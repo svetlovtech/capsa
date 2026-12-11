@@ -263,7 +263,7 @@ A **task** is a concept of `type: Task`: its lifecycle is in the OKF `status` fi
 
 ## MCP tools
 
-Fifteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget.
+Fifteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget. `memory_search` asks its search by `mode`: `hybrid`, the default, runs the vector and the word search at once and fuses them by reciprocal rank (k = 60); `vector` and `word` ask one leg.
 
 | Group (`CAPSA_TOOLS`) | Tools | Scope |
 | --- | --- | --- |

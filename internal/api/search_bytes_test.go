@@ -140,8 +140,9 @@ func TestSearchAnswerBytes(t *testing.T) {
 	// tool's — this answer is under it.
 	assert.JSONEq(t, toolText, agentCopy, "agent_answer is memory_search's answer")
 	assert.Len(t, agentCopy, len(toolText), "and the same count of bytes")
-	_, wide, vectorCopy := screen("/search mode=vector", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector")
-	assert.JSONEq(t, toolText, vectorCopy, "a vector leg with the reranker on is the server's choice")
+	// The vector leg, named: a leg's answer under its own score, not the server's
+	// fused choice any more.
+	_, wide, _ := screen("/search mode=vector", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector")
 	screen("/search mode=vector rerank=off", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector&rerank=off")
 	_, _, wordCopy := screen("/search mode=word", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=word")
 	screen("/search mode=word rerank=off", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=word&rerank=off")

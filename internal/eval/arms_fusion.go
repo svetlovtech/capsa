@@ -57,9 +57,6 @@ const (
 	CutShare = 0.5
 )
 
-// rrfK is rrf-60's k.
-const rrfK = 60
-
 // Arms is every fusion `--arm` takes, in the order the document's tables
 // carry them.
 var Arms = []string{ArmFusionAbs, ArmRRF60, ArmW06, ArmMaxMin03}
@@ -115,6 +112,17 @@ func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 	if a.Fusion == ArmFusionAbs && !boundOK(bm25max) {
 		return nil, ErrNoBM25Max
 	}
+	if a.Fusion == ArmRRF60 {
+		// One copy of the formula: the service's own, the one its hybrid runs.
+		fused, scores := service.FuseRRF(vector, word, chunkKey)
+		for i := range fused {
+			fused[i].Score, fused[i].Source = float32(scores[i]), FusionMode
+		}
+		if a.Cut {
+			fused = Cut(fused, CutTop, CutShare)
+		}
+		return fused, nil
+	}
 	u := union(vector, word)
 	if len(u) == 0 {
 		return nil, nil
@@ -140,13 +148,12 @@ func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 
 // scoreBy gives every chunk of the union its fused score by the fusion: the
 // bound is fusion-abs's alone, vmax and fmax the legs' best. A fusion that is
-// no arm is ErrUnknownArm.
+// no arm is ErrUnknownArm. rrf-60 is not here: it is the service's FuseRRF,
+// read before the union is laid.
 func scoreBy(a Fusion, u []*candidate, bm25max, vmax, fmax float64) error {
 	switch a.Fusion {
 	case ArmFusionAbs:
 		scoreAbs(u, bm25max)
-	case ArmRRF60:
-		scoreRRF(u)
 	case ArmW06:
 		scoreWeighted(u, vmax, fmax)
 	case ArmMaxMin03:
@@ -160,17 +167,6 @@ func scoreBy(a Fusion, u []*candidate, bm25max, vmax, fmax float64) error {
 func scoreAbs(u []*candidate, bm25max float64) {
 	for _, c := range u {
 		c.score = 0.5*unit(c.v) + 0.5*unit(ratio(c.f, bm25max))
-	}
-}
-
-func scoreRRF(u []*candidate) {
-	for _, c := range u {
-		if c.rv > 0 {
-			c.score += 1 / (rrfK + float64(c.rv))
-		}
-		if c.rf > 0 {
-			c.score += 1 / (rrfK + float64(c.rf))
-		}
 	}
 }
 
@@ -204,13 +200,11 @@ func Cut(hits []service.Hit, top int, share float64) []service.Hit {
 }
 
 // candidate is a chunk of the union of the two legs: the hit of the leg that
-// returned it first, each leg's score and rank (0 where a leg did not return
-// it), and the fused score.
+// returned it first, each leg's score, and the fused score.
 type candidate struct {
-	hit    service.Hit
-	v, f   float64
-	rv, rf int
-	score  float64
+	hit   service.Hit
+	v, f  float64
+	score float64
 }
 
 // union lays the two legs' chunks together, keyed by bundle, path and the
@@ -220,16 +214,16 @@ func union(vector, word []service.Hit) []*candidate {
 	out := make([]*candidate, 0, len(vector)+len(word))
 	byKey := make(map[string]*candidate, len(vector)+len(word))
 	for i := range vector {
-		c := &candidate{hit: vector[i], v: legScore(&vector[i]), rv: i + 1}
+		c := &candidate{hit: vector[i], v: legScore(&vector[i])}
 		byKey[chunkKey(&c.hit)] = c
 		out = append(out, c)
 	}
 	for i := range word {
 		if c, ok := byKey[chunkKey(&word[i])]; ok {
-			c.f, c.rf = legScore(&word[i]), i+1
+			c.f = legScore(&word[i])
 			continue
 		}
-		c := &candidate{hit: word[i], f: legScore(&word[i]), rf: i + 1}
+		c := &candidate{hit: word[i], f: legScore(&word[i])}
 		byKey[chunkKey(&c.hit)] = c
 		out = append(out, c)
 	}
@@ -274,15 +268,17 @@ func boundOK(bm25max float64) bool {
 type BM25Max func(ctx context.Context, text string) (float64, error)
 
 // ask is one question's search: the service's own, or — with a fusion — the
-// two legs asked apart and fused. The product's own arm asks for the reranker
-// the run named (rerankOn) on every question, whatever the switch of the mode
-// says; a run that named none asks the service as a server's search does. The
-// legs are asked as a server without a reranker answers them (SkipRerank: the
-// fusion is without a model), the vector leg by name so that a fallback is
-// seen, and a leg that answered as another refuses the arm.
-func ask(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, a *Fusion, bm25max BM25Max, rerankOn bool) (*service.Result, error) {
+// two legs asked apart and fused. The product's own arm asks the mode the run
+// named (mode, as the service's Query reads it), so the hybrid is asked even
+// where the default already is, and asks for the reranker the run named
+// (rerankOn) on every question, whatever the switch of the mode says; a run
+// that named none asks the service as a server's search does. The legs are
+// asked as a server without a reranker answers them (SkipRerank: the fusion
+// is without a model), the vector leg by name so that a fallback is seen, and
+// a leg that answered as another refuses the arm.
+func ask(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, a *Fusion, bm25max BM25Max, rerankOn bool, mode string) (*service.Result, error) {
 	if a == nil || a.Fusion == "" {
-		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, RerankOn: rerankOn})
+		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: mode, RerankOn: rerankOn})
 		if err != nil {
 			return nil, fmt.Errorf("the search: %w", err)
 		}
@@ -331,6 +327,19 @@ func twoLegs(ctx context.Context, svc *service.Service, tok *store.Token, text s
 		legs[i] = res.Hits
 	}
 	return legs, nil
+}
+
+// serviceMode names a run's mode as the service's Query reads it: the hybrid
+// is the service's default, and "" names it.
+func serviceMode(mode string) string {
+	switch mode {
+	case ModeVector:
+		return service.ModeVector
+	case ModeFTS:
+		return service.ModeWord
+	default:
+		return ""
+	}
 }
 
 // Answer is what an answer holds, as a mean over the questions asked: its

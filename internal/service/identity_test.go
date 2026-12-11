@@ -42,7 +42,7 @@ func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, "fake@768", svc.chunkIdentity())
-	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
+	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	require.Equal(t, "vector", res.Mode)
 	require.NotEmpty(t, res.Hits)
@@ -53,7 +53,7 @@ func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 
 	svc.embed = &renamedProvider{Provider: embed.NewFake(768), name: fixtureOtherModel}
 	assert.Equal(t, "other-model@768", svc.chunkIdentity())
-	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
+	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, "vector", res.Mode)
 	assert.Empty(t, res.Hits, "refused rather than mixed: no vector of another model is ranked")

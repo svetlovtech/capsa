@@ -92,7 +92,7 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 			return err
 		}},
 		{"a search by words", func() error { return words(&Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"}) }},
-		{"a search by vector", func() error { return search(&Query{Text: "docker", Bundle: "kb"}, "vector") }},
+		{"a search by vector", func() error { return search(&Query{Text: "docker", Bundle: "kb", Mode: ModeVector}, "vector") }},
 		{"a second concept, deprecated", func() error {
 			if _, _, err := svc.PutConcept(ctx, writer, "kb", "notes/old", notes("Старый путь.")); err != nil {
 				return err
@@ -104,7 +104,7 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 			return words(&Query{Text: "путь", IncludeNotCurrent: true})
 		}},
 		{"a search over every bundle with include_deprecated, by vector", func() error {
-			return search(&Query{Text: "старый", IncludeNotCurrent: true}, "vector")
+			return search(&Query{Text: "старый", IncludeNotCurrent: true, Mode: ModeVector}, "vector")
 		}},
 		{"a get", func() error { _, err := svc.GetConcept(ctx, reader, "kb", path); return err }},
 		{"a listing", func() error { _, err := svc.ListConcepts(ctx, reader, "kb", "", false); return err }},

@@ -46,7 +46,7 @@ func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	require.NoError(t, err)
 
 	got := storeNear(t, svc, reader)
-	assert.Equal(t, ModeVector, got.Mode, "no reranker on this path")
+	assert.Equal(t, ModeHybrid, got.Mode, "no reranker on this path")
 	assert.Empty(t, got.Fallback)
 	assert.LessOrEqual(t, len(got.Related), nearHits, "the nearest three, and no more")
 	nearestFirst(t, got.Related)

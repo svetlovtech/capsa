@@ -53,12 +53,14 @@ func TestEvalRunUsageErrors(t *testing.T) {
 	scratch(t)
 	for _, tc := range [][]string{
 		{cmdEval, cmdEvalRun},
-		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, "hybrid"},
+		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, "nope"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagLimit, "0"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagLimit, "51"},
 		{cmdEval, cmdEvalRun, "--no-import", flagQuestions, fileQuestions},
-		// A fusion goes with the vectors' search and takes no reranker.
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "vector"},
+		// A fusion goes with the vectors' search and takes no reranker; the
+		// hybrid is the fused answer the fusion arms are measured against.
+		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, "hybrid", flagArm, "w-06"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-06"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-05+cut-05"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, modeFTS, flagArm, priorRRF60},
