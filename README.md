@@ -28,7 +28,7 @@ Four things a reader can check:
 
 An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setup` installs capsa. `capsa-resume` says where the work stood at the start of a session; `capsa-checkpoint` writes where it stands into the bundle while the session lives; [`capsa-curate`](skills/capsa-curate/SKILL.md) tidies a bundle, its plan first and a write after the user's yes.
 
-To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search.
+To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search. A web chat that fetches the repository starts at [llms.txt](llms.txt): what capsa is, and what it is not.
 
 capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text by choice: Markdown goes in. A PDF, an image or a binary is read by the agent with its own tools, and the agent stores what it learned. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
@@ -346,7 +346,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_EMBEDDINGS_BASE_URL` | *(empty)* | An OpenAI-compatible `/embeddings` base, any provider ([embeddings](#embeddings)). **Empty turns vector search off: the words alone answer** (`mode: fts`). |
 | `CAPSA_EMBEDDINGS_API_KEY` | *(empty)* | Bearer key for a hosted provider; empty for a local endpoint. |
 | `CAPSA_EMBEDDINGS_MODEL` | `perplexity/pplx-embed-v2-context-0.6b` | The model, whatever the endpoint is; set it for a local provider. Recorded per chunk: a switch is this variable changed and `capsa index` run. |
-| `CAPSA_EMBEDDINGS_DIM` | `1024` | The width of the model's vectors, from `64` to `4096`: what the provider is asked for and the width the vectors are stored at. A database that holds vectors of another width opens under that width — name it here — or starts again on a fresh database. |
+| `CAPSA_EMBEDDINGS_DIM` | `1024` | The width of the model's vectors, from `64` to `2000`: what the provider is asked for and the width the vectors are stored at. A width past 2,000 is refused when the configuration is read — pgvector's index over `vector` takes up to 2,000 dimensions (its README at v0.8.7, read 2026-12-11), so ask the model for fewer. A database that holds vectors of another width opens under that width — name it here — or starts again on a fresh database. |
 | `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | *what the named model needs* | Unset: a model of the Qwen3-Embedding family gets Qwen's instruction before every query, any other model none. An explicit value is sent as written; an explicitly empty one sends none. |
 | `CAPSA_EMBEDDINGS_DOC_PREFIX` | *(empty)* | Put before every document text (e5 wants `passage:`). |
 | `CAPSA_EMBEDDINGS_INPUT_TYPE` | `true` | Sends `input_type: query\|document` with each request; set `false` for a provider that rejects the field. |

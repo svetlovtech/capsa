@@ -67,7 +67,7 @@ const (
 	msgHTTPSURL         = "http(s) URL"
 	msgUnknownRerankAPI = "unknown rerank API"
 
-	msgDimRange        = "must be from 64 to 4096"
+	msgDimRange        = "must be from 64 to 2000"
 	msgNotAnInteger    = "must be an integer"
 	msgScoreRange      = "0 to 1"
 	msgPrice           = "must be a number of USD per million tokens, zero or more"
@@ -687,9 +687,9 @@ func TestValidate(t *testing.T) {
 		{name: "an address that is not the URL form", cfg: Config{DatabaseURL: "capsa:5432/capsa"}, want: "CAPSA_DATABASE_URL is not a connection string in the URL form"},
 		{name: "a zero dimension is the stored one", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: "http://x", EmbeddingsModel: "m"}},
 		{name: "the narrowest dimension", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 64}},
-		{name: "the widest dimension", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 4096}},
-		{name: "a dimension under the range", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 7}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
-		{name: "a dimension over the range", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 4097}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
+		{name: "the widest dimension", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 2000}},
+		{name: "a dimension under the range", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 7}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 2000"},
+		{name: "a dimension over the range", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 2001}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 2000, got 2001: the vector index takes up to 2,000 dimensions — ask the model for fewer"},
 		{name: caseBaseURLNotHTTP, cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: hostTei}, want: msgHTTPSURL},
 		{name: "an API key without a model", cfg: Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: "http://x", EmbeddingsAPIKey: "k"}, want: "CAPSA_EMBEDDINGS_MODEL is required"},
 		{name: "an unknown rerank API", cfg: Config{DatabaseURL: urlLocalDatabase, RerankBaseURL: "https://x", RerankAPI: tokenNope}, want: msgUnknownRerankAPI},
@@ -905,11 +905,11 @@ func TestTheDefaultModelIsPplxEmbedV2(t *testing.T) {
 	assert.Equal(t, 1024, int(cfg.VectorWidth()), "and the vector indexes are built at it")
 }
 
-// The width is the configured model's: CAPSA_EMBEDDINGS_DIM takes 64 to 4096,
+// The width is the configured model's: CAPSA_EMBEDDINGS_DIM takes 64 to 2000,
 // the provider is asked for it and the indexes are built at it. Unset is the shipped width.
 func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 	withDatabase(t)
-	for _, dim := range []string{"64", "512", "768", "4096"} {
+	for _, dim := range []string{"64", "512", "768", "2000"} {
 		t.Setenv(envEmbeddingsDim, dim)
 		t.Setenv(envEmbeddingsBaseURL, "http://127.0.0.1:8080/v1")
 		cfg, err := LoadConfig("")

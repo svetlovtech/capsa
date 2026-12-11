@@ -2,12 +2,14 @@
 
 ### Changed
 
+- **docs** — `llms.txt` at the root says what capsa is by the convention of llmstxt.org: one short page of sections of links — what capsa is, and what it is not by choice. The Pages workflow copies it onto the site, and the README names it beside the install page for agents. The eleven link definitions of releases whose tags are gone (`[0.4.0]` … `[0.2.0]`) are dropped; the next release writes its own.
 - **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.
 - **docs** — The README, the benchmark and the CHANGELOG tell what capsa is: one store, for whom — one person or a small team and their agents — and what capsa leaves to the agent (a PDF, an image or a binary; TLS and the rate limiting of the HTTP routes; the restoring of an old version).
 - **docs** — storage is described by its protection: the places of the README, `SECURITY.md`, `docs/hardening.md` and `llms-install.md` that described the store as unprotected say how the data is protected instead, and a test pins the rule.
 
 ### Fixed
 
+- **config** — `CAPSA_EMBEDDINGS_DIM` over 2000 is refused when the configuration is read: pgvector's index over `vector` takes up to 2,000 dimensions, so a width of 2001 to 4096 passed the old range check and left the store unable to open (the start answered SQLSTATE 54000). The refusal names the reason and asks the model for fewer.
 - **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
 - **store** — the schema's lock is not left to a connection pool: when the release of the ledger's advisory lock failed under a pool of one connection, the connection went back to the pool with the lock, and every later start of the schema waited on it. The connection is discarded first — the end of its session releases the lock — and the holder's process is ended after, from a connection the pool can give.
 - **api** — the status names every group that is on for a configuration built by hand.
@@ -369,14 +371,3 @@ First public preview.
 [Unreleased]: https://github.com/svetlovtech/capsa/commits/main
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
-[0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0
-[0.3.8]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.8
-[0.3.7]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.7
-[0.3.6]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.6
-[0.3.5]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.5
-[0.3.4]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.4
-[0.3.3]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.3
-[0.3.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.2
-[0.3.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.1
-[0.3.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.0
-[0.2.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.2.0
