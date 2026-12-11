@@ -291,7 +291,9 @@ commit of `internal/adminui/static/` — if the page shows it. A body that is a
 stream and not JSON — an archive — is asked for by its content type (415 for
 another) and read once, never held whole: its bounds are constants of the
 package, named in the document, and nothing of the body reaches a log line
-(`transfer.go` is the model).
+(`transfer.go` is the model). A line of the table gets its line in the matrix of
+rights the day it is added — `matrixOf` in `internal/api/matrix_test.go`, a row
+in `docs/roles.md`: `TestTheMatrixOfRights` refuses a route without one.
 
 **Change the schema.** The schema is the binary's: a migration file
 `NNNN_name.sql` under `internal/store/postgres/migrations/`, embedded in it,
