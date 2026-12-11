@@ -72,9 +72,8 @@ A person at a terminal: `capsa init` alone asks the way (the database, the port,
 
 ## 3. Verify
 
-- [ ] The default home (`~/.config/capsa`): no `ENV_FILE` — every later capsa command on this host reads its
-  env file, and a `CAPSA_` setting exported for one command wins over it. A home made with `--home` elsewhere:
-  `export ENV_FILE=<env_file of the document>`. The steps below leave it out.
+- [ ] The default home (`~/.config/capsa`) needs no `ENV_FILE`: a `CAPSA_` setting exported for one command wins
+  over its env file. With `--home` elsewhere: `export ENV_FILE=<env_file of the document>`; the steps below leave it out.
 - [ ] With `--database` capsa itself is not started: Linux with systemd, `systemctl --user link <server.unit> &&
   systemctl --user enable --now capsa`; elsewhere run it in the foreground, `capsa serve`, or ask before a service.
 - [ ] `capsa doctor` — `"ready": true` (a `"status": "warn"` row leaves it true: read its `fix`); `capsa ready` — `ok`.
