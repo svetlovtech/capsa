@@ -41,6 +41,7 @@ A patch release on 0.5.1: a server that already preloads another library starts 
 
 ### Fixed
 
+- **store** — a session answers the user's grants in slug order, as the user's row does: the session's read ordered them by id, so the two listings could disagree when the ids' order was not the slugs'. `bearer.SessionOn` builds a request's view from the one read; the store's suite pins the order.
 - **config** — `CAPSA_EMBEDDINGS_DIM` over 2000 is refused when the configuration is read: pgvector's index over `vector` takes up to 2,000 dimensions, so a width of 2001 to 4096 passed the old range check and left the store unable to open (the start answered SQLSTATE 54000). The refusal names the reason and asks the model for fewer.
 - **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
 - **store** — the schema's lock is not left to a connection pool: when the release of the ledger's advisory lock failed under a pool of one connection, the connection went back to the pool with the lock, and every later start of the schema waited on it. The connection is discarded first — the end of its session releases the lock — and the holder's process is ended after, from a connection the pool can give.
