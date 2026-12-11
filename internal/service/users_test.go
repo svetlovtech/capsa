@@ -828,14 +828,6 @@ func assertClean(t *testing.T, text string, secrets ...string) {
 	}
 }
 
-// detailOf answers a row's detail as an object.
-func detailOf(t *testing.T, row store.AuditEntry) map[string]any {
-	t.Helper()
-	var detail map[string]any
-	require.NoError(t, json.Unmarshal(row.Detail, &detail), string(row.Detail))
-	return detail
-}
-
 // A console user's role and the bundles they are given, through the service: each refusal is one error and comes
 // before anything is written — a role outside the two, a slug that is no bundle, a user left with no bundle,
 // the last admin demoted —; the audit rows are `user.add`, `user.role` and `user.bundles`, with identifiers

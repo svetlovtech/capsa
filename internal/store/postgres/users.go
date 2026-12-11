@@ -92,7 +92,7 @@ func scanSession(scan func(dest ...any) error) (*store.Session, error) {
 	if err := scan(&s.ID, &s.UserID, &s.UserLogin, &s.Hash, &s.CreatedAt, &s.ExpiresAt, &seen, &s.Role, &bundles); err != nil {
 		return nil, err
 	}
-	if len(s.Role) == 0 {
+	if s.Role == "" {
 		s.Role = store.RoleAdmin // the absence of the property is the admin's
 	}
 	if len(bundles) > 0 {
@@ -267,7 +267,7 @@ func (s *Store) SetUserBundles(ctx context.Context, id string, bundleIDs []strin
 		}
 		var moved int
 		if err := q.QueryRowContext(ctx, setUserBundlesSQL, id, ids).Scan(&moved); err != nil {
-			return false, err
+			return false, mapErr(err)
 		}
 		return moved > 0, nil
 	})

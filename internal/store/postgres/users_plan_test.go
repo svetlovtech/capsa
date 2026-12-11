@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"context"
 	"database/sql"
 	"strings"
 	"testing"
@@ -35,7 +34,7 @@ func TestTheSessionReadAndTheJanitorGoThroughTheirIndexes(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ANALYZE sessions`)
 	require.NoError(t, err)
 
-	plan := func(query string, args ...any) string { return planOf(t, ctx, db, query, args...) }
+	plan := func(query string, args ...any) string { return planOf(t, db, query, args...) }
 
 	read := plan(getSessionSQL, strings.Repeat("0", 59)+"abc")
 	t.Logf("the read's plan:\n%s", read)
@@ -54,9 +53,9 @@ func TestTheSessionReadAndTheJanitorGoThroughTheirIndexes(t *testing.T) {
 }
 
 // planOf answers the plan of a query, its lines joined: costs are off, the nodes and their indexes are named.
-func planOf(t *testing.T, ctx context.Context, db *sql.DB, query string, args ...any) string {
+func planOf(t *testing.T, db *sql.DB, query string, args ...any) string {
 	t.Helper()
-	rows, err := db.QueryContext(ctx, `EXPLAIN (COSTS OFF) `+query, args...)
+	rows, err := db.QueryContext(t.Context(), `EXPLAIN (COSTS OFF) `+query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var lines []string
@@ -92,7 +91,7 @@ func TestTheSessionReadTakesTheGrantsUnderTheirPrimaryKey(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ANALYZE user_bundles`)
 	require.NoError(t, err)
 
-	read := planOf(t, ctx, db, getSessionSQL, strings.Repeat("0", 59)+"abc")
+	read := planOf(t, db, getSessionSQL, strings.Repeat("0", 59)+"abc")
 	t.Logf("the read's plan:\n%s", read)
 	assert.Contains(t, read, "using user_bundles_pkey on user_bundles ub", read)
 	assert.NotContains(t, read, "Seq Scan on user_bundles", read)

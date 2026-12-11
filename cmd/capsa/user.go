@@ -36,7 +36,7 @@ type userView struct {
 	DisabledAt *time.Time `json:"disabled_at,omitempty"`
 }
 
-func viewOf(u store.User) userView {
+func viewOf(u *store.User) userView {
 	v := userView{Login: u.Login, Role: u.Role, Bundles: []string{}, CreatedAt: u.CreatedAt, DisabledAt: u.DisabledAt}
 	for _, b := range u.Bundles {
 		v.Bundles = append(v.Bundles, b.Slug)
@@ -47,7 +47,7 @@ func viewOf(u store.User) userView {
 // slugList is a list of slugs as a flag gives it: apart by commas, trimmed, the empty ones left out.
 func slugList(list string) []string {
 	out := []string{} // never nil: an empty list prints as [], not null
-	for _, slug := range strings.Split(list, ",") {
+	for slug := range strings.SplitSeq(list, ",") {
 		if slug = strings.TrimSpace(slug); slug != "" {
 			out = append(out, slug)
 		}
@@ -109,7 +109,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 			}
 			out := map[string]any{loginKey: u.Login, "role": u.Role, "bundles": slugs, "created_at": u.CreatedAt}
 			if len(u.Bundles) > 0 {
-				out["bundles"] = viewOf(*u).Bundles // as stored: in slug order
+				out["bundles"] = viewOf(u).Bundles // as stored: in slug order
 			}
 			if len(before) == 0 {
 				out["note"] = "the first user: the console is at " + consoleAddress(c.cfg.HTTPAddr) +
@@ -145,7 +145,7 @@ func newUserListCmd(c *cli) *cobra.Command {
 			}
 			out := make([]userView, 0, len(users))
 			for i := range users {
-				out = append(out, viewOf(users[i]))
+				out = append(out, viewOf(&users[i]))
 			}
 			printJSON(out)
 			return nil

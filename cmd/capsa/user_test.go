@@ -300,13 +300,13 @@ func TestUserRolesAndBundles(t *testing.T) {
 	users, err = svc.ListUsers(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, roleUser, users[1].Role)
-	assert.ElementsMatch(t, []string{bundleOps}, slugsOf(users[1]))
+	assert.ElementsMatch(t, []string{bundleOps}, slugsOf(&users[1]))
 	assert.Equal(t, roleAdmin, users[0].Role, "the last admin stands")
-	assert.ElementsMatch(t, []string{bundleBeta}, slugsOf(users[0]), "a refused command changed nothing")
+	assert.ElementsMatch(t, []string{bundleBeta}, slugsOf(&users[0]), "a refused command changed nothing")
 }
 
 // slugsOf answers the slugs of the bundles a user holds.
-func slugsOf(u store.User) []string {
+func slugsOf(u *store.User) []string {
 	out := make([]string, 0, len(u.Bundles))
 	for _, b := range u.Bundles {
 		out = append(out, b.Slug)
