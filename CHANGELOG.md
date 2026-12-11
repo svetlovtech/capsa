@@ -10,6 +10,7 @@
 - **docs** — `llms.txt` at the root says what capsa is by the convention of llmstxt.org: one short page of sections of links — what capsa is, and what it is not by choice. The Pages workflow copies it onto the site, and the README names it beside the install page for agents. The eleven link definitions of releases whose tags are gone (`[0.4.0]` … `[0.2.0]`) are dropped; the next release writes its own.
 - **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.
 - **docs** — The README, the benchmark and the CHANGELOG tell what capsa is: one store, for whom — one person or a small team and their agents — and what capsa leaves to the agent (a PDF, an image or a binary; TLS and the rate limiting of the HTTP routes; the restoring of an old version).
+- **docs** — storage is described by its protection: the places of the README, `SECURITY.md`, `docs/hardening.md`, `llms-install.md` and `llms.txt` that described the store as unprotected say how the data is protected instead, and a test pins the rule.
 
 ### Fixed
 
@@ -17,6 +18,7 @@
 - **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
 - **store** — the schema's lock is not left to a connection pool: when the release of the ledger's advisory lock failed under a pool of one connection, the connection went back to the pool with the lock, and every later start of the schema waited on it. The connection is discarded first — the end of its session releases the lock — and the holder's process is ended after, from a connection the pool can give.
 - **api** — the status names every group that is on for a configuration built by hand.
+- **init** — a server that already preloads another library (`pg_stat_statements` is the common one) starts again after `capsa init --database`: its `shared_preload_libraries` line was written as one name, and the server refused it at its next start; the line is written as a list now, each library a name of its own.
 
 ## [0.5.1] - 2026-12-11
 

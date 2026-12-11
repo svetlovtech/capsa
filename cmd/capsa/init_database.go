@@ -340,7 +340,8 @@ func (p *initPreparer) say(step string) {
 	_, _ = fmt.Fprintf(p.w, "database: %s\n", step)
 }
 
-// preload writes pg_textsearch's line when the library is not loaded, and names the server's next start. A server
+// preload writes pg_textsearch's line when the library is not loaded, and names the server's next start: a list,
+// every name an identifier of its own, for the server reads a list in one string literal as one name. A server
 // that takes the parameter on its command line is not written to: the command line stands over the file. One that
 // refuses the line is a provider's console's to set.
 func (p *initPreparer) preload(ctx context.Context, res *initDatabase) error {
@@ -348,14 +349,14 @@ func (p *initPreparer) preload(ctx context.Context, res *initDatabase) error {
 		return nil
 	}
 	res.Restart = true
-	res.View.PreloadValue = strings.Join(append(slices.Clone(p.facts.preload), postgres.TextSearchExt), ", ")
+	list := initPreloadList(p.facts.preload)
+	res.View.PreloadValue = initPreloadValue(list)
 	if p.facts.preloadSource == initPreloadCommandLine {
 		res.View.Status = initDatabaseLine
 		return nil
 	}
 	p.say("writing " + initPreloadParameter + " for the server's next start: " + res.View.PreloadValue)
-	value := strings.ReplaceAll(res.View.PreloadValue, "'", "''")
-	err := initExec(ctx, p.admin, "write "+initPreloadParameter, "ALTER SYSTEM SET "+initPreloadParameter+" = '"+value+"'")
+	err := initExec(ctx, p.admin, "write "+initPreloadParameter, initPreloadStatement(list))
 	switch _, refused := initRefusedCode(err); {
 	case err == nil:
 		res.View.Status = initDatabaseRestart
@@ -734,12 +735,77 @@ func initAddressAs(dsn, role, password, database string) (string, error) {
 	return u.String(), nil
 }
 
-// initSplitPreload is shared_preload_libraries as a list: whitespace around a name is not a name's.
+// initPreloadList is the line the run writes: the names as the server answered them, and pg_textsearch last.
+// It is asked when the standing list names no pg_textsearch, so the list carries it once.
+func initPreloadList(standing []string) []string {
+	return append(slices.Clone(standing), postgres.TextSearchExt)
+}
+
+// initPreloadStatement is the statement that writes the list to the server's configuration: every name an
+// identifier of its own, a quote of the name's doubled inside. The server takes a list in one string literal as
+// ONE name, whatever commas are in it, and its next start fails on it.
+func initPreloadStatement(list []string) string {
+	names := make([]string, len(list))
+	for i, name := range list {
+		names[i] = `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	}
+	return "ALTER SYSTEM SET " + initPreloadParameter + " = " + strings.Join(names, ", ")
+}
+
+// initPreloadValue is the list as a configuration file and a command line read it: names apart by commas, and one
+// that holds a comma, a quote or whitespace in double quotes, a quote of its own doubled inside.
+func initPreloadValue(list []string) string {
+	values := make([]string, len(list))
+	for i, name := range list {
+		values[i] = name
+		if initPreloadNeedsQuotes(name) {
+			values[i] = `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+		}
+	}
+	return strings.Join(values, ", ")
+}
+
+// initPreloadSpace is the whitespace the server reads around a name: the C locale's.
+const initPreloadSpace = " \t\n\r\v\f"
+
+// initPreloadNeedsQuotes says whether the server reads a name as one inside double quotes alone: it holds a
+// comma, a quote or whitespace.
+func initPreloadNeedsQuotes(name string) bool {
+	return strings.ContainsAny(name, `,"`) || strings.ContainsAny(name, initPreloadSpace)
+}
+
+// initSplitPreload is shared_preload_libraries as the server answers it: names apart by commas, whitespace around
+// a name not a name's, and a name in double quotes one name to its closing quote, a quote of its own doubled
+// inside — such a name holds a comma or whitespace.
 func initSplitPreload(value string) []string {
 	var list []string
-	for lib := range strings.SplitSeq(value, ",") {
-		if lib = strings.TrimSpace(lib); lib != "" {
-			list = append(list, lib)
+	for rest := strings.Trim(value, initPreloadSpace); rest != ""; rest = strings.TrimLeft(rest, initPreloadSpace+",") {
+		var name string
+		if rest[0] == '"' {
+			body := rest[1:]
+			end := len(body)
+			for i := 0; i < len(body); i++ {
+				if body[i] != '"' {
+					continue
+				}
+				if strings.HasPrefix(body[i:], `""`) {
+					i++
+					continue
+				}
+				end = i
+				break
+			}
+			name = strings.ReplaceAll(body[:end], `""`, `"`)
+			rest = body[min(end+1, len(body)):]
+		} else {
+			i := strings.IndexAny(rest, ","+initPreloadSpace)
+			if i < 0 {
+				i = len(rest)
+			}
+			name, rest = rest[:i], rest[i:]
+		}
+		if name != "" {
+			list = append(list, name)
 		}
 	}
 	return list

@@ -341,21 +341,14 @@ func TestInitDatabasePreparesAcrossARestart(t *testing.T) {
 		_ = exec.Command("docker", "stop", firstName).Run()
 		_ = exec.Command("docker", "volume", "rm", volume).Run()
 	})
-	image := initTestImage()
 	start := func(name string, preload bool) string {
-		args := []string{"run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::5432",
-			"-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-v", volume + ":/var/lib/postgresql/data",
-			image, "postgres", "-c", "fsync=off"}
-		if preload {
-			// As the compose file starts the image: the three libraries, auto_explain loaded and off, and its
-			// guard beside them.
-			args = append(args, "-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain", "-c", "pg_stat_statements.track_utility=off",
-				"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=-1")
+		if !preload {
+			return initContainer(t, name, volume)
 		}
-		dockerRun(t, args...)
-		dsn := "postgres://postgres@127.0.0.1:" + containerPort(t, name) + "/postgres?sslmode=disable"
-		initTestWaitReady(t, dsn)
-		return dsn
+		// As the compose file starts the image: the three libraries, auto_explain loaded and off, and its
+		// guard beside them.
+		return initContainer(t, name, volume, "-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain", "-c", "pg_stat_statements.track_utility=off",
+			"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=-1")
 	}
 	opt := initDatabaseOptions{Role: "capsa_init_x_r", Database: "capsa_init_x_d"}
 
@@ -383,6 +376,80 @@ func TestInitDatabasePreparesAcrossARestart(t *testing.T) {
 	var rows int
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM schema_migrations`).Scan(&rows))
 	require.Positive(t, rows)
+}
+
+// initContainer runs one container of the image on a volume, the server's command line the caller's after the
+// image's own, and waits until the server answers. A restart story starts the server again by another call.
+func initContainer(t *testing.T, name, volume string, serverArgs ...string) string {
+	t.Helper()
+	args := append([]string{"run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::5432",
+		"-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-v", volume + ":/var/lib/postgresql/data",
+		initTestImage(), "postgres", "-c", "fsync=off"}, serverArgs...)
+	dockerRun(t, args...)
+	dsn := "postgres://postgres@127.0.0.1:" + containerPort(t, name) + "/postgres?sslmode=disable"
+	initTestWaitReady(t, dsn)
+	return dsn
+}
+
+// The story of a server that preloads another library — pg_stat_statements, the common one — and not pg_textsearch,
+// from its configuration file: capsa init writes the line as a list, every library a name of its own, and the
+// server starts again with the two. The line in one string literal was one name to the server, and its next start
+// failed on it. On a volume and three containers of the test's own, removed when the test ends; without Docker the
+// test is skipped, as the restart story is.
+func TestInitDatabaseKeepsTheLibrariesOfTheLine(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("the story needs Docker: no docker on the PATH")
+	}
+	volume := fmt.Sprintf("%s-line-%d", initTestVolumePrefix, os.Getpid())
+	firstName, secondName, thirdName := volume+"-plain", volume+"-other", volume+"-both"
+	t.Cleanup(func() {
+		for _, name := range []string{thirdName, secondName, firstName} {
+			_ = exec.Command("docker", "stop", name).Run()
+		}
+		_ = exec.Command("docker", "volume", "rm", volume).Run()
+	})
+	stop := func(name string) { require.NoError(t, exec.Command("docker", "stop", name).Run()) }
+	shown := func(dsn string) string {
+		var line string
+		require.NoError(t, adminOf(t, dsn).QueryRowContext(t.Context(), "SHOW "+initPreloadParameter).Scan(&line))
+		return line
+	}
+	opt := initDatabaseOptions{Role: "capsa_init_l_r", Database: "capsa_init_l_d"}
+
+	// Another library's line, where the server reads it at its start: its configuration file.
+	_, err := adminOf(t, initContainer(t, firstName, volume)).ExecContext(t.Context(),
+		"ALTER SYSTEM SET "+initPreloadParameter+" = 'pg_stat_statements'")
+	require.NoError(t, err)
+	stop(firstName)
+
+	// The server preloads the other library: the run writes the line as a list, and names the restart.
+	second := initContainer(t, secondName, volume)
+	require.Equal(t, "pg_stat_statements", shown(second))
+	var first strings.Builder
+	res, err := prepareExistingDatabase(t.Context(), second, "", opt, &first)
+	require.ErrorIs(t, err, errInitRestart)
+	require.Equal(t, initDatabaseRestart, res.View.Status)
+	require.Equal(t, "pg_stat_statements, pg_textsearch", res.View.PreloadValue)
+	require.Contains(t, first.String(), "writing "+initPreloadParameter+" for the server's next start: pg_stat_statements, pg_textsearch")
+	var line string
+	require.NoError(t, adminOf(t, second).QueryRowContext(t.Context(),
+		`SELECT pg_read_file('postgresql.auto.conf')`).Scan(&line))
+	require.Contains(t, line, initPreloadParameter+" = 'pg_stat_statements, pg_textsearch'", "the line is a list: each library a name of its own")
+	stop(secondName)
+
+	// The server is started again: it comes up, and names each library as an item of its own.
+	third := initContainer(t, thirdName, volume)
+	require.Equal(t, []string{"pg_stat_statements", postgres.TextSearchExt}, initSplitPreload(shown(third)))
+
+	// The second run finishes, and the role alone passes what a start asks.
+	var secondRun strings.Builder
+	res2, err := prepareExistingDatabase(t.Context(), third, res.URL, opt, &secondRun)
+	require.NoError(t, err, "%s", secondRun.String())
+	require.Equal(t, initDatabaseKept, res2.View.Status)
+	db, err := postgres.Open(res2.URL)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, postgres.Require(t.Context(), db))
 }
 
 // A server whose password_encryption is md5 keeps the SCRAM verifier as it is: the verifier is never md5, and the

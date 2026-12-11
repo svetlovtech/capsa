@@ -312,11 +312,11 @@ Each of these is a setting of the database's or of its host's; [docker-compose.y
 - **Durable storage** — the database's own. `capsa doctor` warns when its storage has fsync off: acknowledged writes may be lost at a crash or a power cut.
 - **An encrypted volume** for the database's data — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 
-The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the database holds its content in plaintext behind its port, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory for the database's volume, a backup by `pg_dump` and a restore into a fresh installation.
+The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the database keeps its content behind its port, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory for the database's volume, a backup by `pg_dump` and a restore into a fresh installation.
 
 ### A copy of the data
 
-A dump of the database (`pg_dump`) is the whole knowledge base. It holds the concepts with their chunks and vectors, the tokens, the users and the sessions, and the two logs — in plaintext, as sensitive as the database itself. `capsa export` carries the concepts alone; a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the database's named volume. Keep the configuration beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
+A dump of the database (`pg_dump`) is the whole knowledge base. It holds the concepts with their chunks and vectors, the tokens, the users and the sessions, and the two logs — as sensitive as the database itself; keep the dump under a key, like the database's own disk. `capsa export` carries the concepts alone; a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the database's named volume. Keep the configuration beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
 
 ### The model
 
