@@ -970,7 +970,7 @@ func TestALevelIsGivenMovedAndAudited(t *testing.T) {
 	// A level outside the three is refused before anything is written — by a change and by a make.
 	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"docs", "ops:root"}), ErrBadLevel)
 	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:READ"}), ErrBadLevel, "a level is lowercase")
-	_, _, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:root"})
+	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:root"})
 	require.ErrorIs(t, err, ErrBadLevel)
 	_, err = svc.ParseGrants([]string{"ops:root"})
 	require.ErrorIs(t, err, ErrBadLevel)
