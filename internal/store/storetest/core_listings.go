@@ -13,7 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// listingPage is the width of a page the HelixDB store reads a listing with: here it is a limit like any other.
+// listingPage is the width of a page the store reads a listing with: here it is a limit like any other.
 const listingPage = 500
 
 // skillType is the type a Skill concept keeps in a graph that has one: the

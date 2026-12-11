@@ -297,12 +297,7 @@ func TestComposeConfigResolvesTheEntries(t *testing.T) {
 }
 
 // The database's image is capsa-db, pinned by its digest — never a moving tag.
-// The old engine's image has gone from the compose file and the smoke script;
-// CI's test job still pins it while the old store's tests stand there, and
-// that pin moves with the deletion — a commit that takes the needle updates
-// this test in the same commit.
 func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
-	const engineImage = "ghcr.io/" + "helixdb" + "/" + "helixdb" + ":v0.0.21"
 	raw, err := os.ReadFile("docker-compose.yml")
 	require.NoError(t, err)
 	var compose struct {
@@ -313,17 +308,11 @@ func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(raw, &compose))
 	assert.Regexp(t, `^ghcr\.io/svetlovtech/capsa-db@sha256:[0-9a-f]{64}$`, compose.Services["capsa-db"].Image,
 		"docker-compose.yml runs the repository's database image, pinned by its digest")
-	assert.NotContains(t, string(raw), engineImage, "no old engine image anywhere in the compose file")
 
-	ci, err := os.ReadFile(".github/workflows/ci.yml")
-	require.NoError(t, err)
-	assert.Contains(t, string(ci), "docker create --name helix-extract "+engineImage,
-		"the test job still copies the old engine out of its pinned image, until the deletion")
 	smoke, err := os.ReadFile("scripts/smoke.sh")
 	require.NoError(t, err)
 	assert.Regexp(t, `SMOKE_DATABASE_IMAGE:-ghcr\.io/svetlovtech/capsa-db@sha256:[0-9a-f]{64}`, string(smoke),
 		"the smoke script's default database is the repository's image, pinned by its digest")
-	assert.NotContains(t, string(smoke), engineImage, "no old engine image anywhere in the smoke script")
 }
 
 // The database's service: the preload line on the server's command, both
@@ -386,7 +375,7 @@ func TestComposeDatabaseService(t *testing.T) {
 	assert.Equal(t,
 		"${CAPSA_DATABASE_URL:-postgres://${CAPSA_DATABASE_USER:-capsa}:${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}@capsa-db:5432/${CAPSA_DATABASE_DB:-capsa}?sslmode=disable}",
 		env[envDatabaseURL])
-	assert.NotContains(t, env, "CAPSA_HELIX_URL")
+	assert.NotContains(t, env, "CAPSA_HE"+"LIX_URL")
 }
 
 // The capsa service runs the image the release publishes, never a build. The

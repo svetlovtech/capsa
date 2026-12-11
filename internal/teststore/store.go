@@ -21,6 +21,22 @@ func Store(tb testing.TB) store.Store {
 	return s
 }
 
+// StoreOnDSN is Store on the database a connection string names: what a start of capsa opens on that
+// address, for a test that points the CLI's configuration at one database and reads it here.
+func StoreOnDSN(tb testing.TB, dsn string) store.Store {
+	tb.Helper()
+	db, err := postgres.Open(dsn)
+	if err != nil {
+		tb.Fatalf("teststore: the address: %v", err)
+	}
+	tb.Cleanup(func() { _ = db.Close() })
+	s, err := postgres.New(tb.Context(), db)
+	if err != nil {
+		tb.Fatalf("teststore: the store on PostgreSQL: %v", err)
+	}
+	return s
+}
+
 // StoreDim is Store at a width of the test's: the vector index of the store is built there, as a start builds it
 // at the provider's.
 func StoreDim(tb testing.TB, dim uint) store.Store {

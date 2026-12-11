@@ -154,7 +154,7 @@ func TestTokenCreateApply(t *testing.T) {
 			assert.Contains(t, env, "STUB_ARGS="+argsFile+"\n", "the stub's own variables reach it")
 			assert.NotContains(t, env, token, "the token does not reach the child's environment")
 			assert.NotContains(t, env, tokenEnv+"=", "capsa's own CAPSA_TOKEN does not reach it")
-			assert.NotContains(t, env, envHelixURL, "nor the configuration")
+			assert.NotContains(t, env, envDatabaseURL, "nor the configuration")
 		})
 	}
 

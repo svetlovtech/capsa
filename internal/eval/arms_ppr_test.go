@@ -137,7 +137,7 @@ func TestParseArmTakesThePPRArms(t *testing.T) {
 // engine's own index — is exactly the chunks the rule says carry the term.
 // Both ways: a term the rule finds matches, and one it does not cut out of a
 // chunk does not reach it (no prefix, no splitting of camelCase). With
-// HELIX_URL the server is the one named; the harness's otherwise.
+// CAPSA_DATABASE_URL the store is the one named; the harness's otherwise.
 func TestPPRTheRuleAgainstTheEngineOnTenChunks(t *testing.T) {
 	const bundle = "pprlive"
 	texts := []string{

@@ -42,7 +42,7 @@ func TestDoctorCommand(t *testing.T) {
 	// An address that is not the URL form is refused, not a crash.
 	t.Setenv("CAPSA_DATABASE_URL", "mysql://user@host/capsa")
 	code, out = runArgs(t, "doctor")
-	assert.Equal(t, exitUsage, code)
+	assert.Equal(t, exitFail, code)
 	assert.Empty(t, out.stdout)
 	assert.Contains(t, out.stderr, "CAPSA_DATABASE_URL")
 
@@ -70,7 +70,7 @@ func TestDoctorCommand(t *testing.T) {
 	users := check(t, got, "users")
 	assert.Equal(t, "warn", users["status"])
 	assert.Contains(t, users["detail"], "no user")
-	assert.Equal(t, "capsa user add --login NAME", users["fix"])
+	assert.Equal(t, "run capsa user add --login NAME", users["fix"])
 	st, db, _ := teststore.StoreOnDB(t)
 	_ = st
 	_, err := db.ExecContext(t.Context(), `INSERT INTO users (login, password_hash) VALUES ('alice', 'not-a-hash')`)

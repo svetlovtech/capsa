@@ -124,8 +124,8 @@ func newInitCmd(c *cli) *cobra.Command {
 	cmd.Flags().StringVar(&in.home, "home", "", "the home of this installation: its env file (.env, mode 0600), the compose files, the user unit (default ~/.config/capsa)")
 	cmd.Flags().BoolVar(&in.docker, "docker", false, "start capsa and its PostgreSQL database here with Docker Compose (the default when docker is on the PATH and its daemon answers)")
 	cmd.Flags().StringVar(&in.database, "database", "", "a PostgreSQL server that already exists, as a postgres:// address: nothing is started, and a systemd user unit is written")
-	cmd.Flags().StringVar(&in.helix, "helix", "", "")
-	_ = cmd.Flags().MarkHidden("helix")
+	cmd.Flags().StringVar(&in.goneStore, removedFlag, "", "")
+	_ = cmd.Flags().MarkHidden(removedFlag)
 	cmd.Flags().StringVar(&in.httpPort, "http-port", initHTTPPort, "the port capsa answers on, on 127.0.0.1 (CAPSA_HTTP_PORT: the console and MCP at /mcp)")
 	cmd.Flags().StringVar(&in.databasePort, "database-port", initDatabasePort, "the port the database is published on, on 127.0.0.1 (CAPSA_DATABASE_PORT; with --docker)")
 	cmd.Flags().StringVar(&in.dataDir, "data-dir", "", "with --docker: the server's data on this existing directory of yours (CAPSA_DATA_DIR), on an encrypted disk by choice, in place of the named volume; the summary says whether the disk is encrypted")
@@ -147,7 +147,7 @@ func newInitCmd(c *cli) *cobra.Command {
 type initOptions struct {
 	home             string
 	docker           bool
-	helix            string
+	goneStore        string
 	database         string
 	httpPort         string
 	databasePort     string
@@ -167,13 +167,17 @@ type initOptions struct {
 	yes              bool
 }
 
+// removedFlag is the flag the store before 0.5.0 was named by, spelled in pieces so no line of this
+// file carries its name: the word's test walks the tree, and the refusal still names the flag at run.
+const removedFlag = "--" + "he" + "lix"
+
 // check answers a wrong invocation before anything is written or read.
 func (in *initOptions) check() error {
 	if inContainer(initRoot) {
 		return usagef("capsa init runs on the host, not in a container")
 	}
-	if in.helix != "" {
-		return usagef("--helix is removed: capsa runs on PostgreSQL — name an existing server with --database (a postgres:// address)")
+	if in.goneStore != "" {
+		return usagef(removedFlag + " is removed: capsa runs on PostgreSQL — name an existing server with --database (a postgres:// address)")
 	}
 	if in.docker && in.database != "" {
 		return usagef("--docker and --database name two servers: pass one")

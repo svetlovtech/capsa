@@ -845,7 +845,7 @@ func Core(t *testing.T, newStore Factory) {
 		assert.Empty(t, page)
 	})
 
-	// The listings, lifted from the HelixDB store's tests as they were.
+	// The listings, lifted from the store's earlier tests as they were.
 	for _, lifted := range []struct {
 		name string
 		test func(*testing.T, Factory)

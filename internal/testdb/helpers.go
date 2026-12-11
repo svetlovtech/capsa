@@ -158,7 +158,7 @@ func workDir() (string, error) {
 	return dir, nil
 }
 
-const workDirPrefix = "capsa-helix-"
+const workDirPrefix = "capsa-testdb-"
 
 // sweepWorkDirs removes the working directories of test binaries that are gone: one that ends normally removes its own (Main), one that is killed leaves them.
 func sweepWorkDirs() {

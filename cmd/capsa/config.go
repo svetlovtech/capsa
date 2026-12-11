@@ -624,7 +624,7 @@ func writePrivate(path, text string, force bool) error {
 }
 
 // checkReport is what `capsa config check` answers: whether this machine can
-// use the HelixDB server and every database of the table. IndexesBuilt names
+// use the database and every database of the table. IndexesBuilt names
 // the indexes this check built on the home.
 type checkReport struct {
 	OK       bool          `json:"ok"`
@@ -641,7 +641,7 @@ type checkReport struct {
 	Error string `json:"error,omitempty"`
 }
 
-// checkDatabase is the HelixDB server that was checked, its password masked.
+// checkDatabase is the database that was checked, its password masked.
 type checkDatabase struct {
 	URL       string `json:"url"`
 	Reachable bool   `json:"reachable"`

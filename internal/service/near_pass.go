@@ -12,7 +12,7 @@ const nearKept = 3
 
 // NearPass makes the near edges of the concepts that wait for them: at most
 // page, the first after the key after — one step of the pass. No provider and
-// no model is asked (docs/helixdb.md §5). A concept whose chunks do not all
+// no model is asked. A concept whose chunks do not all
 // carry the configured identity's vector stays waiting. next is the key the
 // next step starts after: "" when the page was short, and the pass then
 // starts again from the beginning. The error is nil unless the page ended
