@@ -113,6 +113,9 @@ type Store interface {
 	ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]Reads, error)
 	ListConceptsByReads(ctx context.Context, slug string, q ReadQuery, after ReadCursor, limit int) ([]ConceptWithReads, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
+	CreateUserAs(ctx context.Context, login, passwordHash, role string, bundleIDs []string, audit *AuditRow) (*User, error)
+	SetUserRole(ctx context.Context, id, role string, audit *AuditRow) error
+	SetUserBundles(ctx context.Context, id string, bundleIDs []string, audit *AuditRow) error
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)
