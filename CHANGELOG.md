@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **docs** — The README, the benchmark and the CHANGELOG tell what capsa is: one store, for whom — one person or a small team and their agents — and what capsa leaves to the agent (a PDF, an image or a binary; TLS and the rate limiting of the HTTP routes; the restoring of an old version).
+
 ### Fixed
 
 - **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
@@ -50,7 +54,7 @@ The search narrows further — by a concept's last change in the store, by its f
 - **tests** — the suite runs against PostgreSQL alone: a container of the repository's database image (`PG_IMAGE`), a server of the host's own (`PG_BIN`) or an adopted one (`DATABASE_URL`); without one of the three the tests say so and skip.
 - **adminui** — System — State names the database: the server's version, the two extensions with theirs, and the ledger (applied, pending). Identifiers and versions, never an address.
 - **search** — the hybrid of the vector search and the word search is the search's default: both legs are asked at once under one filter and their orders are fused by reciprocal rank at k = 60; a hit's `score` is its rank's share. `memory_search` takes `mode` (`hybrid`, the default; `vector`; `word`), the HTTP API's search the same, and `capsa eval run --mode hybrid` asks it. One leg failing leaves the other to answer, and `fallback_reason` names which.
-- **smoke** — `scripts/smoke.sh` walks PostgreSQL: it starts the repository's database image (pinned by its digest, the preload line on the server's command, the two extensions made by the first start's init script), or takes `SMOKE_DATABASE_URL`; `SMOKE_HELIX_URL` and `SMOKE_HELIX_IMAGE` are gone, and the Makefile passes the new names through.
+- **smoke** — `scripts/smoke.sh` walks PostgreSQL: it starts the repository's database image (pinned by its digest, the preload line on the server's command, the two extensions made by the first start's init script), or takes `SMOKE_DATABASE_URL`.
 - **build** — the toolchain `go.mod` names is go1.27.5 (released 2026-12-08): `net/http`'s GO-2026-7052, CVE-2026-97047, is fixed there.
 - **mcp** — the server's instructions are a working agreement: five rules — search before you decide, a task is a capsa task, store while the context lives, capsa is the store, no secrets — a rule that names a tool sent only to a token that has it (the task's needs `task_create`, the store's `memory_store`), the text of `CAPSA_INSTRUCTIONS_FILE` standing after the agreement instead of replacing it, and every tool's description saying when to reach for it.
 - **adminui** — the Board is three columns by what a task needs — Ready, In progress, Needs a look — with a narrow Closed rail and Waiting folded under Ready; `/board` is every bundle's tasks in one Board, a card is read in one second and its menu names the transitions its state allows.
@@ -74,12 +78,6 @@ The search narrows further — by a concept's last change in the store, by its f
 - **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
 - **compose** — the engine's network holds capsa alone: the `embeddings` service, of the `local-embeddings` profile, stands on a network of its own, `tools`, which it shares with capsa. A service of your own that reached capsa over the file's one network reaches neither capsa nor `embeddings` until it is given `tools`; and the earlier `docker-compose.host.yml` beside the first file is refused (`service capsa declares mutually exclusive network_mode and networks`): fetch it again with the first file.
 - **clients** — capsa follows no redirect from the embeddings endpoint, the reranker, the release check or the probe of `capsa ready`. The error of each is a class — a status with its code, a transport error, a timeout — and never the provider's own text or address, which its own log keeps. An endpoint reached through a redirect, http to https or a proxy, now fails with its status: name the address it ends at.
-
-### Removed
-
-- **benchmark** — the harnesses of the public sets (BEIR, RuBQ 2.0, LoCoMo and the resource tables) leave with the store before 0.5.0: they spoke to it. Their figures stay in `docs/benchmark.md` with their day and their commands as they were run; the harnesses are made again on PostgreSQL. The workflows «Eval RuBQ» and the provider's count go with them.
-- **store** — HelixDB leaves the repository: the graph's store, `internal/helixdb` and `docs/helixdb.md` are gone, and the tests stand on PostgreSQL; the pins that stood on its wire alone — the console's login, the bearer's gate, the change feed's rows of an import — are made again in #524.
-- **config** — `CAPSA_HELIX_URL`, `CAPSA_HELIX_API_KEY`, `CAPSA_HELIX_DATABASES` and a name's `CAPSA_HELIX_API_KEY_*` are read no more: an environment that holds one is refused by its name (`... was removed: capsa stores on PostgreSQL; name CAPSA_DATABASE_URL (a postgres:// address)`).
 
 ## [0.4.0] - 2026-12-09
 
@@ -113,7 +111,6 @@ The episode log is gone and an agent stores while the session lives — with eve
 - **service** — the episode queue leaves the service: the inbox, the mark, the backlog vectors and the worker's pass of them. `memory_health` answers the hygiene alone — `episodes_waiting` leaves a bundle's line and `backlog` the block.
 - **mcp** — `memory_put`, the former name of `memory_store` since 0.2.0, is an unknown tool: a former name stood for one release.
 - **cli** — `capsa hook session-start` prints no line of the waiting episodes, and `capsa lint` no «Backlog» line in the text format.
-- **store** — the episode log leaves the graph's contract: the `Episode` label, the `HAS_EPISODE` and `CITES` edges and their indexes are asked for by no request, and `Indexes` builds one vector index, `chunk.embedding`. What a server holds of them stays — a start drops nothing, and no request reads a stored episode. `episode.consolidate` leaves the change feed's kinds (seventeen), a bundle's counts and its graph answer no waiting column, and a bundle's delete leaves its stored episodes in place.
 
 ## [0.3.8] - 2026-12-09
 
@@ -139,8 +136,6 @@ bundle's vectors and a revoked token's name that is free again.
 
 ### Added
 
-- **cli** — `capsa init --data-dir DIR`: the HelixDB server's data on a directory of the operator's, in place of the named volume,
-  and a summary that says whether its disk is encrypted; [docs/hardening.md](docs/hardening.md) opens with the three protections.
 - **adminui** — the palette: Ctrl+K (⌘K on a Mac), `/` outside a text control or «Find…» in the rail opens one field over every
   screen, bundle and concept of every bundle — whatever their status and whatever a page's filter hides — found by path, title and
   description, in the query's other writings too (the look-alikes of a path, the other keyboard's layout); a choice opens the
@@ -160,8 +155,6 @@ bundle's vectors and a revoked token's name that is free again.
 ### Changed
 
 - **adminui** — the last class name that no rule and no script read is gone from the console's shared view.
-- **docs** — the documents say the present: one store holds the graph, the vectors and the words, and how the data is protected
-  is in [docs/hardening.md](docs/hardening.md); the figures of 2026-12-04 stand under their own label in the benchmark.
 - **search** — a logged search keeps the concepts it found: its row of the query log stores the keys (`slug/path`) of the first eight
   hits of its answer, a concept once, in the answer's order, and the admin API's `/queries` and `/queries/{id}` answer them as `hits`
   beside `token_id` and `bundle` (each absent when the row has none). Identifiers only — no text, no score; a row written before
@@ -198,7 +191,7 @@ skill: what an agent that installed capsa on a fresh host wrote down.
 
 - **cli** — `capsa init`: one command from nothing to a working capsa — the home's env file written first (`0600`;
   every later command on the host is given `ENV_FILE=<home>/.env`), a server started by Compose from the two compose
-  files the binary embeds and waited for, or a HelixDB server that already exists and a systemd user unit, the
+  files the binary embeds and waited for, the
   console's login (the password read with `--password-stdin`, or generated without a terminal and shown once), two
   tokens shown once (`admin`, `agent`), an import through `capsa import`'s door and a client handed the agent token
   with `--apply`. The compose file runs the published image and builds nothing — one file, fetched into an empty
@@ -216,8 +209,6 @@ skill: what an agent that installed capsa on a fresh host wrote down.
   name, at most one line a minute — one line at start says when the bind is not loopback's, and `GET /` leads to the
   console from loopback: the 404 behind a container's published port is no longer silent.
 - **adminui** — A locked dialog holds its quiet way out while its request is in flight.
-- **store** — What the seek by a time answers after the server's clock stepped back is pinned by tests, and
-  `docs/helixdb.md` says what is measured and what is only pinned.
 - **docs** — The setup skill is a checklist around `capsa init` (149 lines); its Troubleshooting table is
   `docs/troubleshooting.md`; the README, the skill and the landing name no release's number — the current release is
   on `releases/latest`; the counts are held by tests; `install.sh` says what failed.
@@ -227,11 +218,6 @@ skill: what an agent that installed capsa on a fresh host wrote down.
 The console's old windows in milliseconds, every dialog that stays until its answer, a catalogue that opens
 filtered, and the hygiene of a bundle kept as files.
 
-- **store** — The console's episode page inside a window reads through the seek: two searches over the log's counter
-  open the window and one request reads its rows, each kept by its own time. A day's window costs 26–50 ms at any
-  point of a year of 50,000 episodes, where the read from the head took about a second (measured 2026-12-08,
-  `docs/helixdb.md`). The route's answer does not move: a test pins the two readings equal. What the two searches
-  assume is written beside the table: the counter and the server's clock rise together.
 - **adminui** — Every dialog that runs a request stays until its answer — Escape and the backdrop do nothing while it
   is in flight, and a confirm that closes on its answer holds until it comes. The catalogue's route carries its
   prefix and its type: a folder's row on Hygiene opens the catalogue filtered.
@@ -253,7 +239,6 @@ and a doctor that reads the engine's own word on indexes.
   no index in the contract.
 - **cli** — `capsa doctor` reads the engine's `queries.missing_indexes`, the line of its diagnostics it did not read.
 - **api** — The episodes' route takes `until`: a window of the log through the admin API.
-- **docs** — `docs/helixdb.md` records what was measured on the engine for a seek by a time, with and without an index.
 
 ## [0.3.3] - 2026-12-08
 
@@ -325,7 +310,7 @@ The console rebuilt around the user's tasks, an HTTP API for automations, and Sk
   least scope that fits it, with the token's bundle restriction on every route, an index of the routes the calling token may
   call, and one contract generated from the handlers' own types ([`docs/api.md`](docs/api.md)). `/status` carries the
   provider's failure as a class, and the episode log takes its four filters on both doors.
-- **skills** — Skills leave capsa: the tools, the scope, the type, the files, the routes and the flags. A skill 0.2.0 stored stays in the graph as an ordinary concept.
+- **skills** — Skills leave capsa: the tools, the scope, the type, the files, the routes and the flags.
 - **fixes** — A token minted under a taken name is a 409 with its reason; `ErrExists` says what is taken; the OpenAPI
   document keeps every method of a path; the README's figures are read from their reports; the registry entry's package
   carries its version where the registry takes it.
@@ -334,17 +319,7 @@ The console rebuilt around the user's tasks, an HTTP API for automations, and Sk
 
 ## [0.2.0] - 2026-12-06
 
-The first release of the build on HelixDB.
-
-- **storage** — The store is HelixDB: one server named by `CAPSA_HELIX_URL` (`CAPSA_HELIX_API_KEY` for an
-  authenticating proxy), tested on the image `v0.0.21` (engine 3.9.0). The graph's indexes are built at every
-  process's start; a write is one request whose audit row is its last entry; a page is a native read with one bound;
-  `capsa doctor` says whether the server is reached and ready.
-- **search** — A search by meaning and by words, and no LLM is called in either: the engine's vector index over the
-  query's embedding, and its BM25 over a chunk's text with its own tokeniser. Measured on the graph through the
-  product ([the benchmark](docs/benchmark.md), 2026-12-05): the default model 84.3 % R@5 with recipe `v2`;
-  `qwen3-embedding-8b` 90.0 % with the cross-encoder `rerank-3-lite` (opt-in, `CAPSA_RERANK_BASE_URL`); the words
-  alone, 58.6 %.
+- **search** — A search by meaning and by words, and no LLM is called in either.
 - **embeddings** — The default model is `perplexity/pplx-embed-v2-context-0.6b` — open weights under MIT, about
   0.02 USD a million tokens — at `CAPSA_EMBEDDINGS_RECIPE=v2` (the concept's title before the chunk's text) and
   `CAPSA_EMBEDDINGS_DIM=1024`. A vector's identity is the model, the recipe and the width, recorded per chunk, and
@@ -382,8 +357,6 @@ The first release of the build on HelixDB.
   every GitHub Action is pinned to its commit.
 - **site** — The landing page redesigned: an interactive search example, a setup request to copy for an assistant,
   and an optional galaxy of up to 72 linked notes.
-- **docs** — the README written for the build on HelixDB, with the price and who it is for; `docs/mcp.md`,
-  `docs/helixdb.md`, `docs/lint.md`, `docs/hardening.md`.
 
 ## [0.1.0] - 2026-12-02
 
@@ -395,7 +368,7 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/commits/main
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
 [0.4.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.4.0
