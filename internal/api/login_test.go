@@ -408,10 +408,10 @@ func deadStore(t *testing.T) store.Store {
 type secretStore struct {
 	store.Store
 
-	mu          sync.Mutex
-	saw         []string
-	failUser    atomic.Bool
-	failLogout  atomic.Bool
+	mu         sync.Mutex
+	saw        []string
+	failUser   atomic.Bool
+	failLogout atomic.Bool
 }
 
 func (r *secretStore) note(vs ...string) {
