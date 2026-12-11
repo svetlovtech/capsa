@@ -121,11 +121,18 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   `stale_embeddings`) until `capsa index` makes it again.
 4. The word leg, which is always read in the hybrid and answers alone when no
   provider is configured or the provider fails. It is BM25 by pg_textsearch
-  over a chunk's text column, under the tokeniser `simple`; the tokeniser
-  splits the query. A word is matched whole: no prefix, no stemming, no
-  crossing of a language. Measured through the product on PostgreSQL, 75
-  questions (2026-12-11): 52.9 % R@5 and MRR@10 0.375 under the default, 58.6 %
-  and 0.410 with `CAPSA_FTS_NORM=1`.
+  under the tokeniser `simple`. By default the words are normalised
+  (`CAPSA_FTS_NORM`): a chunk's heading and text are stored lower-cased, `ё`
+  made `е`, a Russian word reduced to its stem by the product's own stemmer —
+  it stems Russian alone — and the query is made the same way; a word is found
+  in another case or form, the heading's words among them, and there is no
+  prefix. While a chunk of the database has no normalised words, written with
+  the setting off, the search reads a chunk's text as written and finds no less
+  than before; the worker of `capsa serve` gives the waiting chunks their words.
+  With `0` a word is matched whole: no stemming, no crossing of a language.
+  Measured through the product on PostgreSQL, 75 questions (2026-12-11): 58.6 %
+  R@5 and MRR@10 0.410 under the default, 52.9 % and 0.375 with
+  `CAPSA_FTS_NORM=0`.
 5. The order. The hybrid's answer is reciprocal-rank fusion at k = 60, one
   copy in the service: a chunk's score is `1 / (60 + rank)` summed over the
   legs that found it, each rank one-based in its leg; a tie keeps the vector

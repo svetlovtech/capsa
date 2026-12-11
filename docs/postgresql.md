@@ -439,13 +439,20 @@ nor one with `foo` alone.
 ### The normalised words
 
 `chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
-stemmer makes them when `CAPSA_FTS_NORM` is on. With the setting on, a write
-carries the column and the word search reads it, the query made by the same
-stemmer; with it off, a write leaves the column empty and the search reads a
-chunk's text. `FillTextNorm` makes the column for the chunks that have none,
-written before the setting was turned on: a page of concepts in key order
-behind a cursor, 200 chunks a statement, no audit row. A chunk a later write
-takes over keeps the column as it had it, empty or not.
+stemmer makes them — it stems Russian alone — under `CAPSA_FTS_NORM`, on by
+default. With the setting on, a write carries the column and the word search
+reads it, the query made by the same stemmer, once no chunk of the database
+waits for it: while one does, written with the setting off, the search reads a
+chunk's text as written and finds it as it did before. The store asks whether a
+chunk waits with one statement when the setting is turned on, at the end of a
+pass, and at a search once the answer has stood for thirty seconds; a stale
+answer costs the improvement, never a hit. `FillTextNorm` makes the column for
+the chunks that have none — the worker of `capsa serve` and `capsa index` run
+it: a page of concepts in key order behind a cursor, 200 chunks a statement, no
+audit row. `CountChunksWithoutNorm` is how many wait, and `capsa stats` answers
+it as `words_waiting`. With the setting off, a write leaves the column empty and
+the search reads a chunk's text. A chunk a later write takes over keeps the
+column as it had it, empty or not.
 
 ### The grep
 
