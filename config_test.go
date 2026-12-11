@@ -79,7 +79,7 @@ var settings = []string{envDatabaseURL, envDatabases, envServerURL, "CAPSA_HTTP_
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FTS_CAMEL",
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
@@ -120,19 +120,6 @@ func TestSearchConfig(t *testing.T) {
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.True(t, cfg.FTSNorm)
-
-	// The rule a Latin identifier is normalised by (CAPSA_FTS_CAMEL): whole until another is named — 1 or 2.
-	assert.Zero(t, cfg.FTSCamel, "unset is the first rule's")
-	t.Setenv("CAPSA_FTS_CAMEL", "2")
-	cfg, err = LoadConfig("")
-	require.NoError(t, err)
-	assert.Equal(t, 2, cfg.FTSCamel)
-	t.Setenv("CAPSA_FTS_CAMEL", "1")
-	cfg, err = LoadConfig("")
-	require.NoError(t, err)
-	assert.Equal(t, 1, cfg.FTSCamel)
-	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FTS_CAMEL": "3"}), `CAPSA_FTS_CAMEL must be 0, 1 or 2, got "3"`)
-	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FTS_CAMEL": "maybe"}), `CAPSA_FTS_CAMEL must be 0, 1 or 2, got "maybe"`)
 
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FTS_NORM": "maybe"}), `CAPSA_FTS_NORM must be a boolean, got "maybe"`)
 }

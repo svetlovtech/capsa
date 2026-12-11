@@ -41,7 +41,8 @@ const (
 	NormRuleWhole NormRule = 1 + iota
 	// NormRuleCase cuts an identifier at its case boundaries: memoryList, HTTPServer, 404Error.
 	NormRuleCase
-	// NormRuleDigit is NormRuleCase, and a digit beside a letter is a boundary too: bge3, E4021.
+	// NormRuleDigit is NormRuleCase, and a digit beside a letter is a boundary too: bge3, E4021. It is the store's
+	// rule: every normalised word is made by it, and a base made by another rule is made again by the pass.
 	NormRuleDigit
 )
 
@@ -333,16 +334,6 @@ func (s *Store) SetNormalisedWords(on bool) {
 		s.refreshNormWaiting(context.Background())
 		return
 	}
-	s.normWaiting.Store(true)
-}
-
-// SetNormRule gives the store the rule it makes the normalised words by (NormRule): a write's text_norm, the
-// pass's and the query's words come from it, and a chunk made by another rule waits for the pass as one with no
-// words does — the word search reads a chunk's text until none waits. It is called before the first request and
-// before the normalisation is turned on, whose statement then asks under this rule; a store nobody told is the
-// first rule's. Until a statement says none does, a chunk is taken to wait.
-func (s *Store) SetNormRule(rule NormRule) {
-	s.normRule = rule
 	s.normWaiting.Store(true)
 }
 

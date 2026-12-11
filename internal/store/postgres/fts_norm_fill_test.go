@@ -105,7 +105,7 @@ func TestTheFillOfNormalisedWordsWalksTheConceptsInKeyOrder(t *testing.T) {
 		var norm sql.NullString
 		require.NoError(t, rows.Scan(&h, &text, &norm))
 		require.True(t, norm.Valid, "a chunk was left without its normalised words")
-		assert.Equal(t, normChunkText(h, text, NormRuleWhole), norm.String)
+		assert.Equal(t, normChunkText(h, text, s.normRule), norm.String)
 		seen++
 	}
 	require.NoError(t, rows.Err())

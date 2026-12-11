@@ -11,6 +11,13 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// underRule puts the store under another rule, as a start under it would leave it: until a statement says none
+// does, a chunk is taken to wait.
+func underRule(s *Store, rule NormRule) {
+	s.normRule = rule
+	s.normWaiting.Store(true)
+}
+
 // A base made by another rule waits for the pass again, and until the pass has reached it the word search reads a
 // chunk's text — as it does a chunk with no normalised words. A write under a rule carries it, and the pass makes
 // nothing again. The rule is taken before the normalisation is on; taken while it is on, a search asks again at
@@ -53,6 +60,7 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	}
 
 	// The base, by the first rule: an identifier stays whole, and its parts find nothing.
+	underRule(s, NormRuleWhole)
 	s.SetNormalisedWords(true)
 	writeNorm(t, s, b, "notes/one", "H", "Резервная копия: the tool "+identifier+" lists")
 	rule, words := ruleAndWords("notes/one")
@@ -61,8 +69,8 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	assert.Equal(t, []string{"notes/one"}, paths(otherCase), "the column is read")
 	assert.Empty(t, paths(byParts))
 
-	// Another rule: the base waits, and the search reads the text — the other form is not in it.
-	s.SetNormRule(NormRuleCase)
+	// The store's own rule: the base waits, and the search reads the text — the other form is not in it.
+	underRule(s, NormRuleDigit)
 	assert.True(t, s.normWaiting.Load(), "until a statement says none does, a chunk is taken to wait")
 	assert.Empty(t, paths(otherCase), "a chunk waits: the text is read, as with the setting off")
 	n, err := s.CountChunksWithoutNorm(ctx)
@@ -71,7 +79,7 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	pass(1)
 	assert.False(t, s.normWaiting.Load())
 	rule, words = ruleAndWords("notes/one")
-	assert.Equal(t, int16(NormRuleCase), rule)
+	assert.Equal(t, int16(NormRuleDigit), rule)
 	assert.Contains(t, words.String, byParts)
 	assert.NotContains(t, words.String, "memorylist")
 	assert.Equal(t, []string{"notes/one"}, paths(byParts), "found by its parts")
@@ -80,7 +88,7 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	// A write under the rule carries it, and the pass makes nothing again.
 	writeNorm(t, s, b, "notes/two", "H", "Резервная копия: "+identifier+" again")
 	rule, words = ruleAndWords("notes/two")
-	assert.Equal(t, int16(NormRuleCase), rule)
+	assert.Equal(t, int16(NormRuleDigit), rule)
 	assert.Contains(t, words.String, byParts)
 	n, err = s.CountChunksWithoutNorm(ctx)
 	require.NoError(t, err)
@@ -89,7 +97,7 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 
 	// A store under the first rule — the setting turned off — finds the base made by another: its search reads the
 	// text, and its pass makes every chunk again, whole.
-	s.SetNormRule(NormRuleWhole)
+	underRule(s, NormRuleWhole)
 	assert.Empty(t, paths(otherCase), "asked again under another rule: the text is read")
 	assert.True(t, s.normWaiting.Load())
 	pass(2)
@@ -110,7 +118,7 @@ func TestTheRuleIsNothingWithTheNormalisationOff(t *testing.T) {
 	ctx := t.Context()
 	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
 	require.NoError(t, err)
-	s.SetNormRule(NormRuleCase)
+	underRule(s, NormRuleCase)
 	s.SetNormalisedWords(false)
 	writeNorm(t, s, b, "notes/one", "H", "the tool memoryList lists")
 	var bare, rules int

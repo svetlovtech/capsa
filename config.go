@@ -153,11 +153,6 @@ type Config struct {
 	// chunk's words are normalised at the write into `text_norm`, under an index of their
 	// own. Off is the word search over a chunk's text as it was written.
 	FTSNorm bool
-	// FTSCamel is the rule a Latin identifier is normalised by under it, while the rule is
-	// measured (CAPSA_FTS_CAMEL): 0, the default, leaves it whole; 1 cuts it at its case
-	// boundaries (memoryList is memory list); 2 cuts where a digit meets a letter too. With
-	// CAPSA_FTS_NORM off it changes nothing.
-	FTSCamel int
 	// UpdateCheck is whether `capsa serve` asks GitHub whether a newer release is
 	// out (CAPSA_UPDATE_CHECK=off turns it off): the one call capsa makes on its
 	// own to a third party — a GET that carries its version and nothing else.
@@ -449,8 +444,7 @@ func (c *Config) readEmbeddings() error {
 	return nil
 }
 
-// readSearch reads the word search's normalisation: on until CAPSA_FTS_NORM turns it off; and the rule a Latin
-// identifier is normalised by under it, CAPSA_FTS_CAMEL — 0, the first rule, 1 or 2.
+// readSearch reads the word search's normalisation: on until CAPSA_FTS_NORM turns it off.
 func (c *Config) readSearch() error {
 	c.FTSNorm = true
 	if v := os.Getenv("CAPSA_FTS_NORM"); v != "" {
@@ -459,14 +453,6 @@ func (c *Config) readSearch() error {
 			return fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
 		}
 		c.FTSNorm = b
-	}
-	c.FTSCamel = 0
-	if v := os.Getenv("CAPSA_FTS_CAMEL"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 || n > 2 {
-			return fmt.Errorf("CAPSA_FTS_CAMEL must be 0, 1 or 2, got %q", v)
-		}
-		c.FTSCamel = n
 	}
 	return nil
 }
@@ -954,9 +940,7 @@ func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, Rea
 		_ = db.Close()
 		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
 	}
-	// The rule is set before the normalisation, so the statement of the setting asks under it: the words a write
-	// makes, the words the pass makes and the words a search asks by are one rule's.
-	st.SetNormRule(normRuleOf(c.FTSCamel))
+	// The normalisation is read by a write and by a search alike: set here, before the first statement.
 	st.SetNormalisedWords(c.FTSNorm)
 	schema, err := postgres.Schema()
 	if err != nil {
@@ -980,7 +964,7 @@ type ReadLedger func(ctx context.Context) (applied, pending []int, err error)
 
 // openStore is NewStore on an open database: what a start asks of it, then the ledger and the index of the
 // vector search at the width given — none built with no width, as without an embeddings provider.
-func openStore(ctx context.Context, db *sql.DB, width uint) (*postgres.Store, postgres.Facts, error) {
+func openStore(ctx context.Context, db *sql.DB, width uint) (store.Store, postgres.Facts, error) {
 	facts, err := reachDatabase(ctx, db)
 	if err != nil {
 		return nil, postgres.Facts{}, err
@@ -990,18 +974,6 @@ func openStore(ctx context.Context, db *sql.DB, width uint) (*postgres.Store, po
 		return nil, postgres.Facts{}, err
 	}
 	return st, facts, nil
-}
-
-// normRuleOf is the rule CAPSA_FTS_CAMEL names: the first one for 0 — and for anything else, since readSearch
-// refused what is not 0, 1 or 2.
-func normRuleOf(camel int) postgres.NormRule {
-	switch camel {
-	case 1:
-		return postgres.NormRuleCase
-	case 2:
-		return postgres.NormRuleDigit
-	}
-	return postgres.NormRuleWhole
 }
 
 // reachDatabase asks of the database what a start needs, each question in its own time: a server that stops
@@ -1022,9 +994,7 @@ func reachDatabase(ctx context.Context, db *sql.DB) (postgres.Facts, error) {
 
 // toSchema brings the database to the schema this binary carries and builds the index of the vector search at
 // the width given, under one bound: a statement left half-way by its end is taken back with its transaction.
-// toSchema answers the store on PostgreSQL: the concrete one, for what only it is told before the first request —
-// the rule of the normalised words.
-func toSchema(ctx context.Context, db *sql.DB, width uint) (*postgres.Store, error) {
+func toSchema(ctx context.Context, db *sql.DB, width uint) (store.Store, error) {
 	start, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
 	st, err := postgres.NewDim(start, db, width)

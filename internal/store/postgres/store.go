@@ -25,8 +25,7 @@ type Store struct {
 	norm    bool
 	normErr error
 	// normRule is the rule this store makes the normalised words by (NormRule): a write's text_norm, the pass's and
-	// the query's words come from it. Set by SetNormRule before the first request; a store nobody told is the first
-	// rule's, an identifier whole.
+	// the query's words come from it. It is the normaliser's own rule, set at the open; nothing changes it.
 	normRule NormRule
 	// normWaiting says whether a chunk may still wait for its text_norm — made by no rule or by another: while one
 	// does, the word search reads a
@@ -59,7 +58,7 @@ func NewDim(ctx context.Context, db *sql.DB, dim uint) (*Store, error) {
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleWhole}
+	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleDigit}
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.
 	if err := s.ensureVectorIndex(ctx); err != nil {
