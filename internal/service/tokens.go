@@ -218,7 +218,7 @@ func (s *Service) tokenBundles(ctx context.Context, bundles []string) ([]string,
 }
 
 // mintPrefix is what every token minted begins with: a capsa token tells itself by its shape.
-// A token minted before the older `mem_` shape authenticates as before — the lookup is by the
+// A token minted before — the older `mem_` shape — authenticates as before: the lookup is by the
 // hash of the whole value, and no door refuses a value by its prefix.
 const mintPrefix = "sk-capsa-"
 
