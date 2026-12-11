@@ -73,11 +73,20 @@ docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
   -c auto_explain.log_min_duration=-1
 ```
 
+The image is for linux/amd64 and linux/arm64: each is built on the processor
+it runs on, with no emulation, and the two stand under the same two tags.
+
 `.github/workflows/db-image.yml` builds the image and pushes it to GHCR with
-two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore file or
-the NOTICE changes on `main`, and by hand. On a pull request it builds and
-pushes nothing. The image is for linux/amd64 and runs on another processor
-architecture through emulation.
+two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore file, the
+NOTICE or the workflow itself changes on `main`, and by hand. A leg — one
+processor, on GitHub's own runner for it — pushes its image by digest, and
+the job that needs both puts the two tags on the list of the two in one
+command: a tag moves only when both stand, never from one leg alone. On a
+pull request, and by hand on a branch, each leg builds its image, loads it and
+pushes nothing. The proof runs on every leg, on its own runner: the server
+starts with `pg_textsearch` preloaded, both extensions stand in it, and
+`SELECT version()` names the leg's processor. Nothing else is proved there —
+the suite with a server stays on Linux amd64 (`ci.yml`).
 
 ### Where the time goes
 
@@ -508,6 +517,27 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
   their concepts and sorts by the concept's key and the chunk's place. That
   scan is its cost, and nothing narrows it before.
 
+**When the statistics are made fresh.** A big import or an indexing pass
+leaves the planner on the statistics of before, where the word search is
+scored whole and sorted instead of walking its index. So `capsa import` that
+created or updated a concept, and `capsa index` that embedded or normalised
+a chunk, end with `ANALYZE` of the tables the plans read — `chunks`,
+`concepts`, `bundles`, `tags` and `concept_tags` — one statement a table,
+awaited, through the store. The refresh runs on what the command committed,
+whatever a later step of it does; a run that changed nothing calls none, and
+the server's worker runs none: autovacuum does the rest there. A role that
+owns no table and is no member of `pg_maintain` is not refused its statement:
+the server skips it with a warning. Whether the role may take each table is
+read from the catalog before the statement — PostgreSQL 17's `MAINTAIN`
+privilege — never from the statistics' stamps, which a server with
+`track_counts` off keeps unmoved by a successful `ANALYZE`; the five
+statements run whatever the statistics say, and the store answers
+`ErrAnalyzeDenied` when the role may not. The command says once on stderr what
+to run as the owner — the document says `analyzed: false`, and the command's
+exit status is its own: a refused refresh changes nothing in it, so an import
+whose prune is refused above the line exits 1 with `analyzed: false` in its
+document, for what it wrote stands.
+
 ## 6. The links
 
 A link is one row of `links`. The primary key on `src_id`, `kind` and `dst_id`
@@ -748,9 +778,10 @@ day by role, kind, model and host.
 
 ## 8. The users
 
-The console's login: twelve methods on `users` and `sessions`, two tables of
-the first migration. The family needed no migration of its own: the tables, a
-session's foreign key to its user and the four indexes serve every statement.
+The console's login: fourteen methods on `users`, `sessions` and
+`user_bundles`. The first two are of the first migration; `0009_user_roles.sql`
+adds a user's role and the table of the bundles a user is given. A session's
+foreign key to its user and the indexes below serve every statement.
 
 | Index | What it serves |
 | --- | --- |
@@ -758,6 +789,7 @@ session's foreign key to its user and the four indexes serve every statement.
 | `sessions_by_hash` (unique, `hash`) | The read of a session: one statement. |
 | `sessions_of_user` (`user_id`) | `DeleteUserSessions`: every session of a user goes together. |
 | `sessions_that_ran_out` (`expires_at`) | The janitor's page: `expires_at <= now()`, the earliest first, stopped by the limit. |
+| `user_bundles_pkey` (`user_id`, `bundle_id`) | The grants of one user: a session's read and a user's read take them by the user's id. |
 
 The store hashes nothing and compares nothing: PBKDF2 and the comparison are
 the service's. `User.PasswordHash` and `Session.Hash` are never JSON, and no
@@ -766,7 +798,7 @@ error and no audit row carries either. An audit row names the user by its id.
 | Statement | Clock | Answer |
 | --- | --- | --- |
 | `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
-| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at` | The database's | Ran out or unknown: `ErrNotFound`; the user disabled: `ErrUserDisabled`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
 | `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
 
 - `CreateUser` reads the login first. A creator that raced another is refused
@@ -776,6 +808,21 @@ error and no audit row carries either. An audit row names the user by its id.
 - `DeleteSession` judges nothing. `DeleteUserSessions` writes one row, when
   something went.
 - `ListUsers` has no bound: every user, in login order.
+- `users.role` is `admin` or `user` under a check, and its default is `admin`:
+  a user made before the column stood is an admin. `user_bundles` stands under
+  two foreign keys, `ON DELETE CASCADE` — a bundle deleted takes its grants, a
+  user deleted takes theirs — with the pair as its primary key. It holds ids
+  alone.
+- `CreateUserAs` makes the user and its grants under one audit row. A role is
+  never written outside the two: the check refuses it.
+- `SetUserRole` is one statement. Its `admins` CTE locks every admin in id order
+  and counts them where they stand, so two admins demoting themselves at once
+  leave one (`ErrLastAdmin`); a user is made only where a bundle is given
+  (`ErrUserNoBundle`). A role already the user's moves nothing and writes no row.
+- `SetUserBundles` is one statement: a grant outside the list goes, one of the
+  list that stands not comes in, and the count of what moved decides the audit
+  row — the same list again writes none. A user of role `user` keeps at least
+  one: an empty list is `ErrUserNoBundle`; an admin's may be emptied.
 
 ## 9. The tasks and their leases
 

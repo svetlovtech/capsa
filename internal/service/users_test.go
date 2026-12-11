@@ -827,3 +827,116 @@ func assertClean(t *testing.T, text string, secrets ...string) {
 		require.NotContains(t, text, secret)
 	}
 }
+
+// A console user's role and the bundles they are given, through the service: each refusal is one error and comes
+// before anything is written — a role outside the two, a slug that is no bundle, a user left with no bundle,
+// the last admin demoted —; the audit rows are `user.add`, `user.role` and `user.bundles`, with identifiers
+// alone; the grants are read at each request of a live session; and a user whose last bundle is deleted is
+// closed out, the login naming the cause and the throttle counting nothing.
+func TestAUsersRoleAndBundlesAreGivenAndRefused(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	ops, err := svc.CreateBundle(ctx, "cli:user", "ops", "", "")
+	require.NoError(t, err)
+	beta, err := svc.CreateBundle(ctx, "cli:user", "beta", "", "")
+	require.NoError(t, err)
+	addUser(t, svc, fixtureAlice)
+	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleAdmin, []string{"beta"})
+	require.NoError(t, err)
+
+	// Refused before anything is written: a role outside the two, a slug that is no bundle, a user
+	// given none.
+	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, "owner", []string{"ops"})
+	require.ErrorIs(t, err, ErrBadRole)
+	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops", "ghost"})
+	require.ErrorIs(t, err, ErrNoBundle)
+	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, nil)
+	require.ErrorIs(t, err, store.ErrUserNoBundle)
+	users, err := svc.ListUsers(ctx)
+	require.NoError(t, err)
+	require.Len(t, users, 2, "nothing was written")
+
+	// Made a user over two bundles: the session is a token with read and write over them, and no admin.
+	bob, err := svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{" beta ", "ops"})
+	require.NoError(t, err)
+	assert.Equal(t, RoleUser, bob.Role)
+	require.Len(t, bob.Bundles, 2)
+	assert.Equal(t, []string{"beta", "ops"}, []string{bob.Bundles[0].Slug, bob.Bundles[1].Slug})
+	token, _, err := svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	tok, err := svc.SessionToken(ctx, token)
+	require.NoError(t, err)
+	assert.Equal(t, []string{store.ScopeRead, store.ScopeWrite}, tok.Scopes)
+	assert.False(t, tok.AllBundles)
+	assert.ElementsMatch(t, []string{ops.ID, beta.ID}, tok.BundleIDs)
+	assert.Equal(t, "user:bob", tok.Name)
+
+	// The same three refusals on a user who stands, and the fourth: the last admin. Alice holds a
+	// bundle, so what refuses her is the admin count, not an empty grant.
+	rowsOf := func(action string) []store.AuditEntry {
+		var out []store.AuditEntry
+		for _, row := range recentRows(t, repo, 100) {
+			if row.Action == action {
+				out = append(out, row)
+			}
+		}
+		return out
+	}
+	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", nil), store.ErrUserNoBundle)
+	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ghost"}), ErrNoBundle)
+	require.ErrorIs(t, svc.SetUserRole(ctx, "cli:user", "bob", "owner"), ErrBadRole)
+	require.ErrorIs(t, svc.SetUserRole(ctx, "cli:user", "nobody", RoleUser), store.ErrNotFound)
+	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "nobody", nil), store.ErrNotFound)
+	require.ErrorIs(t, svc.SetUserRole(ctx, "cli:user", "alice", RoleUser), store.ErrUserNoBundle)
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "alice", []string{"ops"}))
+	// Carol, an admin holding a bundle, is made a user — she is not the last: one row, with identifiers
+	// alone — and a role already the user's writes nothing.
+	roleRows := len(rowsOf("user.role"))
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "carol", RoleUser))
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "carol", RoleUser))
+	rows := rowsOf("user.role")
+	require.Len(t, rows, roleRows+1)
+	assert.Equal(t, "cli:user", rows[0].Actor)
+	assert.JSONEq(t, `{"login":"carol","role":"user"}`, string(rows[0].Detail))
+
+	// Alice holds a bundle, so what refuses her is the admin count: she is the last, and the refusal
+	// writes no row.
+	roleRows = len(rowsOf("user.role"))
+	require.ErrorIs(t, svc.SetUserRole(ctx, "cli:user", "alice", RoleUser), store.ErrLastAdmin)
+	require.Equal(t, roleRows, len(rowsOf("user.role")), "a refused write writes no row")
+
+	// The grants are read at each request of the live session: taken, then given again — no new login.
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops"}))
+	tok, err = svc.SessionToken(ctx, token)
+	require.NoError(t, err)
+	assert.Equal(t, []string{ops.ID}, tok.BundleIDs)
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"beta"}))
+	tok, err = svc.SessionToken(ctx, token)
+	require.NoError(t, err)
+	assert.Equal(t, []string{beta.ID}, tok.BundleIDs)
+
+	// The last bundle deleted: the live session is closed, the login names the cause, and the password
+	// was right — five refusals spend none of the throttle's failures.
+	require.NoError(t, svc.DeleteBundle(ctx, "cli:user", "beta"))
+	_, err = svc.SessionToken(ctx, token)
+	require.ErrorIs(t, err, store.ErrUserDisabled)
+	throttled(t, svc)
+	for i := 1; i <= 5; i++ {
+		_, _, err = svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+		require.ErrorIs(t, err, store.ErrUserNoBundle, "refusal %d", i)
+	}
+	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	require.NoError(t, err, "the refusals counted nothing")
+
+	// The rows carry identifiers and the grants, never a password.
+	added := rowsOf(auditUserAdd)
+	require.Len(t, added, 3)
+	assert.JSONEq(t, `{"login":"bob","role":"user","bundles":["beta","ops"]}`, string(added[0].Detail))
+	grants := rowsOf("user.bundles")
+	require.NotEmpty(t, grants)
+	assert.JSONEq(t, `{"login":"bob","bundles":["beta"]}`, string(grants[0].Detail))
+	for _, row := range append(added, append(grants, rowsOf("user.role")...)...) {
+		assert.Equal(t, "cli:user", row.Actor)
+	}
+	assertNoPassword(t, recentRows(t, repo, 100), testPassword, token)
+}

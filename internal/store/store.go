@@ -77,6 +77,10 @@ type Store interface {
 	Resends() ResendStats
 	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
 	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
+	// RefreshSearchStatistics runs ANALYZE of the tables whose statistics the plans of the two searches read:
+	// one statement a table, awaited. A role that owns no table and is no member of pg_maintain is answered
+	// as ErrAnalyzeDenied: the caller says so and does not fail what it had done.
+	RefreshSearchStatistics(ctx context.Context) error
 	ExpireTaskLeases(ctx context.Context, limit int) ([]StaleTask, error)
 	GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bool, error)
 	ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease, error)
@@ -109,6 +113,9 @@ type Store interface {
 	ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]Reads, error)
 	ListConceptsByReads(ctx context.Context, slug string, q ReadQuery, after ReadCursor, limit int) ([]ConceptWithReads, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
+	CreateUserAs(ctx context.Context, login, passwordHash, role string, bundleIDs []string, audit *AuditRow) (*User, error)
+	SetUserRole(ctx context.Context, id, role string, audit *AuditRow) error
+	SetUserBundles(ctx context.Context, id string, bundleIDs []string, audit *AuditRow) error
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)

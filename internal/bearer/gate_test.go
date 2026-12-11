@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,12 +143,15 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	require.NotNil(t, got)
 
-	// A scope the session does not carry is refused, as a token's would be.
-	strict := WrapAdmin(svc, store.ScopeWrite, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Error("a session has no write scope")
+	// A session of an admin is held to the admin scope on every route, its own scope included: a route of a bundle,
+	// which asks a token for read or write, admits the session unchanged. What an admin's session gets today is
+	// what it keeps.
+	route := WrapAdminAs(svc, store.ScopeAdmin, store.ScopeWrite, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = From(r.Context())
 	}))
-	assertRefusal(t, send(t, strict, hostConsole, peerBrowser, theCookie(token)), http.StatusForbidden,
-		`this token (`+got.Name+`) has no "write" scope`)
+	rec = send(t, route, hostConsole, peerBrowser, theCookie(token))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "alice", strings.TrimPrefix(got.Name, "user:"))
 }
 
 // originOnly carries the cookie with an Origin header and no fetch header.
