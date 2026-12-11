@@ -13,8 +13,8 @@ import (
 )
 
 // The journal: every call of a tool is one row, with identifiers alone — the token, the tool's name, the slug
-// the call names, the outcome and the wall time. The recorder is one receiving middleware, added before the
-// gates, so a call a gate refuses is a row too: a scope's refusal never reaches a tool's handler.
+// the call names, the outcome and the wall time. The recorder is one receiving middleware, the outermost of
+// the chain, so a call a gate refuses is a row too: a scope's refusal never reaches a tool's handler.
 
 // unknownTool is what a row names when the call names no tool of the catalog: the name a client sends is
 // its own text, and a row holds identifiers alone.

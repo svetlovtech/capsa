@@ -40,11 +40,18 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalMarked))
 	reader.fails(toolMemoryGet, `{"bundle":"notes","path":"gone"}`)
 	reader.fails(putTool.Name, `{"bundle":"notes","path":"other","content":"x"}`)
-	unknown, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": journalMarked, "arguments": map[string]any{"query": journalMarked}}})
+	unknown, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+		"_meta": map[string]any{
+			"io.modelcontextprotocol/protocolVersion":    revision,
+			"io.modelcontextprotocol/clientInfo":         map[string]string{keyName: testVersion, keyVersion: "0"},
+			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+		},
+		"name":      journalMarked,
+		"arguments": map[string]any{"query": journalMarked},
+	}})
 	require.NoError(t, err)
 	status, _ := reader.post("tools/call", unknown, map[string]string{"X-Journal-Mark": journalMarked})
-	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, http.StatusBadRequest, status, "a tool the catalog has not is refused as unknown")
 	reader.must(toolMemoryWhoami, `{}`)
 
 	zero := int64(0)

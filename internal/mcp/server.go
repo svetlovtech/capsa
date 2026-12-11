@@ -251,13 +251,14 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 	})
 	order, skipped, bounds := s.registerTools(sdk, set, eff)
 	s.registerEvents(sdk)
-	// The journal's recorder is added first, so it stands outside every gate: a call a gate refuses is a row.
-	sdk.AddReceivingMiddleware(s.journal(order, skipped, bounds))
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
 		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
 	}
 	sdk.AddReceivingMiddleware(refuseOverBound(bounds))
+	// The journal's recorder is added last, so it stands outside every gate: the SDK wraps the chain at each
+	// add, and a middleware added last is the outermost. A call a gate refuses is a row.
+	sdk.AddReceivingMiddleware(s.journal(order, skipped, bounds))
 	s.servers[key] = sdk
 	return sdk
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,12 +38,12 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(second.raw), &page))
 	require.Len(t, page.Journal, 4, "four calls, and the journal's own read among none")
 	want := []struct {
-		name, bundle, status string
+		name, bundle, status, actor string
 	}{
-		{"POST /api/admin/bundles", "", "201"},
-		{"PUT /api/v1/bundles/{slug}/concepts/{path...}", "ops", "201"},
-		{"GET /api/admin/bundles/{slug}/concepts/{path...}", "ops", "200"},
-		{"GET /api/v1/search", "ops", "200"},
+		{"POST /api/admin/bundles", "", "201", "admin:journal-writer"},
+		{"PUT /api/v1/bundles/{slug}/concepts/{path...}", "ops", "201", "api:journal-writer"},
+		{"GET /api/admin/bundles/{slug}/concepts/{path...}", "ops", "200", "admin:journal-writer"},
+		{"GET /api/v1/search", "ops", "200", "api:journal-writer"},
 	}
 	for i, w := range want {
 		row := page.Journal[i]
@@ -53,7 +52,7 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 		assert.Equal(t, w.status, row.Status, "row %d", i)
 		assert.Equal(t, store.JournalAPI, row.Kind, "row %d", i)
 		assert.NotEmpty(t, row.TokenID, "row %d: the token of the call", i)
-		assert.True(t, strings.HasPrefix(row.Actor, "admin:"), "row %d: the name the audit log gives the token, %q", i, row.Actor)
+		assert.Equal(t, w.actor, row.Actor, "row %d: the name the audit log gives the token on that door", i)
 		assert.GreaterOrEqual(t, row.Ms, 0, "row %d: a wall time", i)
 	}
 	assert.NotContains(t, second.raw, journalMarked, "a concept's path and a query are in no column")
