@@ -52,9 +52,9 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      write (no vector, no backfill), and `store.SearchFTS` matches the query's
      terms with that tokeniser —
      no language named, no stemming, no prefix, the terms ORed, the heading not
-     matched; the tokeniser is the measured one. **Its recall
-     on the store before 0.5.0 was 58.6 % R@5 and
-     MRR@10 0.419** — through the product, 75 questions, 2026-12-05
+     matched. **Its recall through the product
+     on PostgreSQL is 52.9 % R@5 and MRR@10 0.375 under the default, and
+     58.6 % and 0.410 with `CAPSA_FTS_NORM=1`** — 75 questions, 2026-12-11
      ([the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
      `status` field, dependencies in `x-capsa-depends-on`, a lease on every
@@ -290,12 +290,11 @@ pg_textsearch runs under `simple`, and a language's rule never enters the code;
 error carries the SQLSTATE class alone, never the server's message (rule 1).
 Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
-The store before 0.5.0, measured through the product (2026-12-05): the vectors
-80.0 % R@5, 90.0 % with `rerank-3-lite`; the word search 58.6 % R@5. The store
-on PostgreSQL is measured the same way, and its figures stand in the same
-document with their day. A number is written only after it is measured, with its
-day and its conditions, and the README quotes it from there
-(`TestReadmeQuotesTheBenchmark`).
+The store on PostgreSQL is measured the same way, and its figures stand in the
+same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 under
+the default (2026-12-11); no figure of the vector search stands there yet. A
+number is written only after it is measured, with its day and its conditions,
+and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
 `capsa eval run` writes the JSON that `capsa eval compare` sets against the last
 run, exiting 1 on a drop (README, "Measure").
 
@@ -467,10 +466,9 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   It carries the service's configuration (`Config.NewService` builds it). The
   token is in the process's environment, which every child process reads: a stdio
   server gets the least token that suffices.
-- The vector indexes are pgvector's; the recall measured so far is the store
-  before 0.5.0's, at one scale — 5,758 chunks: 80.0 % R@5
-  ([the benchmark](docs/benchmark.md), 2026-12-05); another scale is not
-  measured, and no figure for pgvector's indexes stands yet.
+- The vector indexes are pgvector's; no recall of the vector search measured
+  through the product stands in [the benchmark](docs/benchmark.md) yet, and no
+  figure for pgvector's indexes does.
   `CAPSA_VECTOR_EF_SEARCH` is no setting.
 - A vector another *known* model made is never ranked; one with no recorded
   model keeps being ranked and is pending. Do not re-import — `capsa index` is

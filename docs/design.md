@@ -118,15 +118,14 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   index, which orders by distance alone, and sets the order among equal
   distances itself. Only a vector of the configured model is ranked; one with
   no recorded model keeps being ranked and is pending (`capsa stats`:
-  `stale_embeddings`) until `capsa index` makes it again. Measured through the
-  product on the store before 0.5.0, 5,758 chunks (2026-12-05): 80.0 % R@5,
-  MRR@10 0.641.
+  `stale_embeddings`) until `capsa index` makes it again.
 4. The word leg, which is always read in the hybrid and answers alone when no
   provider is configured or the provider fails. It is BM25 by pg_textsearch
   over a chunk's text column, under the tokeniser `simple`; the tokeniser
   splits the query. A word is matched whole: no prefix, no stemming, no
-  crossing of a language. Measured through the product on the store before
-  0.5.0, the same day: 58.6 % R@5, MRR@10 0.419.
+  crossing of a language. Measured through the product on PostgreSQL, 75
+  questions (2026-12-11): 52.9 % R@5 and MRR@10 0.375 under the default, 58.6 %
+  and 0.410 with `CAPSA_FTS_NORM=1`.
 5. The order. The hybrid's answer is reciprocal-rank fusion at k = 60, one
   copy in the service: a chunk's score is `1 / (60 + rank)` summed over the
   legs that found it, each rank one-based in its leg; a tie keeps the vector
@@ -176,12 +175,7 @@ chunks' vectors, a page of 256 concepts a tick; `capsa index` runs it to the
 end. `memory_get` answers them when asked (`near: true`), or says
 `near_pending: true` while they are not made. The answer a write gives
 (`memory_store`'s `near`) stays a search at once: a new path's chunks have no
-vector yet, so it cannot wait for the pass. Measured on the store before
-    0.5.0, one bundle of 1,500 concepts and 6,000 chunks, every chunk a unit
-    vector of 1024 dimensions, `k = 13` (2026-12-09): the mean of the chunks'
-    vectors keyed the search at 158.3 ms p50 against 160.1 ms for the first
-    chunk alone and 607.9 ms for a search a chunk. The next measurement is set
-    against it.
+vector yet, so it cannot wait for the pass.
 
 | Question | Decision | Reason |
 |---|---|---|

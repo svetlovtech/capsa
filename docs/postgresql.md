@@ -311,7 +311,7 @@ operator is a score and not a condition: the ordered scan of the index answers
 the matches alone. A plan that scores every row — the planner may prefer it on
 a small table — answers the rest at a score of zero, and the store drops them.
 The statistics are the whole index's: another bundle carrying the same words
-weighs a bundle's hits down, as on the store before 0.5.0. The order among
+weighs a bundle's hits down. The order among
 equal scores is set in Go: the path, the concept, the chunk's place.
 
 ### The tokeniser
@@ -319,20 +319,18 @@ equal scores is set in Go: the path, the concept, the chunk's place.
 `simple` is PostgreSQL's own parser under the dictionary that lower-cases
 alone: no stem, no prefix. The terms of a query are ORed, and the heading is
 not indexed. The table comes from a probe of 2026-12-10 on pg_textsearch 1.6.1
-and PostgreSQL 17.12, on invented words. On the store before 0.5.0 a term is a
-run of letters or digits and everything else separates terms; that column
-follows the rule.
+and PostgreSQL 17.12, on invented words.
 
-| Text | The store before 0.5.0 | Under `simple` |
-| --- | --- | --- |
-| `backend_runet_ip` | `backend`, `runet`, `ip` | the same |
-| `camelCase` | `camelcase` | `camelcase` |
-| `кое-как` | `кое`, `как` | `кое-как`, `кое`, `как` |
-| `foo/bar` | `foo`, `bar` | `foo/bar` |
-| `user@example.com` | `user`, `example`, `com` | `user@example.com` |
-| `db.local:5432` | `db`, `local`, `5432` | `db.local:5432` |
-| `v1.2.3`, `10.0.0.1` | the numbers | the whole |
-| `https://example.com/page` | `https`, `example`, `com`, `page` | `example.com`, `/page` |
+| Text | Under `simple` |
+| --- | --- |
+| `backend_runet_ip` | `backend`, `runet`, `ip` |
+| `camelCase` | `camelcase` |
+| `кое-как` | `кое-как`, `кое`, `как` |
+| `foo/bar` | `foo/bar` |
+| `user@example.com` | `user@example.com` |
+| `db.local:5432` | `db.local:5432` |
+| `v1.2.3`, `10.0.0.1` | the whole |
+| `https://example.com/page` | `example.com`, `/page` |
 
 A query is cut the same way as a chunk: `foo/bar` asked of the word search is
 one term. It finds a chunk with `foo/bar`, and neither a chunk with `foo bar`
