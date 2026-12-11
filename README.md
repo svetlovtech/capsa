@@ -12,6 +12,8 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 **capsa** is a personal memory and knowledge base for AI agents, over one PostgreSQL database you run yourself: nothing is hosted but the database. It is for one person or a small team and their agents, not a service for many. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and stores what it learns while the session lives. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
 
+The terms are in [the glossary](docs/glossary.md).
+
 [![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
 
 [![ghcr.io/svetlovtech/capsa:edge](https://img.shields.io/badge/ghcr.io-svetlovtech%2Fcapsa%3Aedge-333333?logo=docker&labelColor=555)](https://github.com/svetlovtech/capsa/pkgs/container/capsa) [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-333333)](https://modelcontextprotocol.io/specification/2026-07-28/) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-00675a)](CONTRIBUTING.md)

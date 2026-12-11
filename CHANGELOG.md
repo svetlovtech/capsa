@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **docs** — `docs/glossary.md`: one page names every term the documents use in passing, each in one to three sentences from those documents with a link to the page that says more; the README links it where «What capsa is» ends, and a test pins that the page holds the fixed list of terms, that each section carries a link, and that the README links it once.
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
