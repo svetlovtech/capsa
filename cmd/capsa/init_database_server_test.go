@@ -381,3 +381,40 @@ func TestInitDatabasePreparesAcrossARestart(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM schema_migrations`).Scan(&rows))
 	require.Positive(t, rows)
 }
+
+// A server whose password_encryption is md5 keeps the SCRAM verifier as it is: the verifier is never md5, and the
+// run logs in as the role it made. (A verifier already in the SCRAM form is stored as it is under either setting, and
+// a role holding one authenticates by SCRAM under an md5 line of pg_hba.conf: measured on the database's image,
+// 2026-12-11.)
+func TestInitDatabaseOnAServerSetToMd5(t *testing.T) {
+	p := testdb.NewPG(t)
+	admin := adminOf(t, p.URL)
+	t.Cleanup(func() {
+		_, _ = admin.Exec(`ALTER SYSTEM SET password_encryption = 'scram-sha-256'`)
+		_, _ = admin.Exec(`SELECT pg_reload_conf()`)
+	})
+	_, err := admin.ExecContext(t.Context(), `ALTER SYSTEM SET password_encryption = 'md5'`)
+	require.NoError(t, err)
+	_, err = admin.ExecContext(t.Context(), `SELECT pg_reload_conf()`)
+	require.NoError(t, err)
+
+	opt := initDatabaseOptions{Role: "capsa_init_md5r", Database: "capsa_init_md5d"}
+	var out strings.Builder
+	res, err := prepareExistingDatabase(t.Context(), p.URL, "", opt, &out)
+	require.NoError(t, err, "%s", out.String())
+	require.Equal(t, initDatabaseMade, res.View.Status)
+
+	var verifier string
+	require.NoError(t, admin.QueryRowContext(t.Context(),
+		`SELECT rolpassword FROM pg_authid WHERE rolname = $1`, opt.Role).Scan(&verifier))
+	require.True(t, strings.HasPrefix(verifier, "SCRAM-SHA-256$"), "SCRAM's verifier under md5 too (%d bytes)", len(verifier))
+
+	// The setting stood while the role was made: a session opened now reads it.
+	var setting string
+	require.NoError(t, admin.QueryRowContext(t.Context(), `SHOW password_encryption`).Scan(&setting))
+	require.Equal(t, "md5", setting)
+
+	db, err := postgres.Open(res.URL)
+	require.NoError(t, err)
+	_ = db.Close()
+}

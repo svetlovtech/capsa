@@ -19,29 +19,18 @@ const (
 	initTestWord  = "a-made-up-one"
 )
 
+// The verifier is SCRAM-SHA-256's always: the server keeps it as it is under either password_encryption
+// (the server's tests log in as the role the form made), and no md5 verifier is made.
 func TestInitStoredPasswordIsTheFormTheServerKeeps(t *testing.T) {
-	t.Run("scram", func(t *testing.T) {
-		stored, err := initStoredPassword(initTestWord, "capsa", "scram-sha-256")
-		require.NoError(t, err)
-		parts := strings.Split(stored, "$")
-		require.Len(t, parts, 3)
-		require.Equal(t, "SCRAM-SHA-256", parts[0])
-		require.Equal(t, "4096", strings.Split(parts[1], ":")[0])
-		require.Len(t, strings.Split(parts[2], ":"), 2)
-		require.NotContains(t, stored, initTestWord)
-	})
-	t.Run("md5", func(t *testing.T) {
-		stored, err := initStoredPassword(initTestWord, "capsa", "md5")
-		require.NoError(t, err)
-		require.True(t, strings.HasPrefix(stored, "md5"), stored)
-		require.Len(t, stored, 35)
-		require.NotContains(t, stored, initTestWord)
-	})
-	t.Run("the case of the setting is not read", func(t *testing.T) {
-		stored, err := initStoredPassword(initTestWord, "capsa", "MD5")
-		require.NoError(t, err)
-		require.True(t, strings.HasPrefix(stored, "md5"), stored)
-	})
+	stored, err := initStoredPassword(initTestWord, "capsa")
+	require.NoError(t, err)
+	parts := strings.Split(stored, "$")
+	require.Len(t, parts, 3)
+	require.Equal(t, "SCRAM-SHA-256", parts[0])
+	require.Equal(t, "4096", strings.Split(parts[1], ":")[0])
+	require.Len(t, strings.Split(parts[2], ":"), 2)
+	require.NotContains(t, stored, initTestWord)
+	require.NotContains(t, stored, "md5")
 }
 
 func TestInitServerFactsAbsentNamesWhatNoSQLCanInstall(t *testing.T) {

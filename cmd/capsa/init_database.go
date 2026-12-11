@@ -3,13 +3,11 @@ package main
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/md5" // #nosec G401 G501 -- the server's own form of a password where it authenticates by md5; nothing is signed
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -207,16 +205,14 @@ type initServerFacts struct {
 	// databaseOurs says the database carries the mark; its owner is compared apart.
 	databaseOurs  bool
 	databaseOwner string
-	// encryption is the server's password_encryption: what form it keeps a password in.
-	encryption string
 }
 
 // readInitServer reads the facts and changes nothing. A role that is not a superuser's is answered with that alone:
 // the rest is a superuser's to read.
 func readInitServer(ctx context.Context, admin *sql.DB, dsn string, opt initDatabaseOptions) (initServerFacts, error) {
 	var f initServerFacts
-	err := admin.QueryRowContext(ctx, `SELECT current_setting('server_version'), current_setting('password_encryption'),
-		(SELECT rolsuper FROM pg_roles WHERE rolname = current_user)`).Scan(&f.version, &f.encryption, &f.superuser)
+	err := admin.QueryRowContext(ctx, `SELECT current_setting('server_version'),
+		(SELECT rolsuper FROM pg_roles WHERE rolname = current_user)`).Scan(&f.version, &f.superuser)
 	if err != nil {
 		return f, initRead("the server's version and the role", err)
 	}
@@ -407,7 +403,7 @@ func initRolePassword(keptPassword string) (password string, shown bool, err err
 // makeRole makes the role. It may log in, and may do nothing a superuser, a maker of roles or a maker of databases
 // does. The mark says it is capsa init's.
 func (p *initPreparer) makeRole(ctx context.Context, password string) error {
-	stored, err := initStoredPassword(password, p.opt.Role, p.facts.encryption)
+	stored, err := initStoredPassword(password, p.opt.Role)
 	if err != nil {
 		return err
 	}
@@ -537,7 +533,7 @@ func (p *initPreparer) apply(ctx context.Context, address string) error {
 
 // setPassword sets the role's password again.
 func (p *initPreparer) setPassword(ctx context.Context, password string) error {
-	stored, err := initStoredPassword(password, p.opt.Role, p.facts.encryption)
+	stored, err := initStoredPassword(password, p.opt.Role)
 	if err != nil {
 		return err
 	}
@@ -675,13 +671,11 @@ func initRoleWord(role string, err error) error {
 	return fmt.Errorf("the server refused the role %s or its password: %w", role, err)
 }
 
-// initStoredPassword is a role's password in the form the server keeps it, by the server's own password_encryption.
+// initStoredPassword is a role's password in the SCRAM-SHA-256 form, always. The server stores a verifier that is
+// already in that form as it is, whatever its password_encryption, and a role holding one authenticates by SCRAM
+// under an md5 line of pg_hba.conf too (measured on the database's image, 2026-12-11): no md5 verifier is made.
 // The statement carries no plaintext: the log and the statistics of a server keep the text of a statement.
-func initStoredPassword(password, role, encryption string) (string, error) {
-	if strings.EqualFold(strings.TrimSpace(encryption), "md5") {
-		sum := md5.Sum([]byte(password + role)) // #nosec G401 G501 -- the server's own form; nothing is signed
-		return "md5" + hex.EncodeToString(sum[:]), nil
-	}
+func initStoredPassword(password, role string) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("make the role's password: %w", err)
