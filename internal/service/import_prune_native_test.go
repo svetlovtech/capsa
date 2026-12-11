@@ -11,18 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // A bundle agents write into is theirs: a prune takes back only what an import gave. A task made in capsa
 // stands an import with --prune that no longer holds its file, counted kept_native and named in the log;
 // a concept an import gave and a tool changed since stands too.
 func TestImportPruneKeepsWhatWasWrittenInCapsa(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	fst := teststore.Store(t)
+	repo := fst
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	f := serviceFixture{svc: svc, repo: repo, client: client, slug: "kb"}
+	f := serviceFixture{svc: svc, repo: repo, db: nil, slug: "kb"}
 	reader := token(t, svc, store.ScopeRead)
 	writer := token(t, svc, store.ScopeWrite)
 	root := writeFiles(t, map[string]string{

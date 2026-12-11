@@ -25,7 +25,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -44,7 +44,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, plain: map[string]string{}, wake: feedsignal.New()}
 	repo.SetWake(f.wake)

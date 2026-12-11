@@ -471,7 +471,7 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 func TestConfigCheck(t *testing.T) {
 	smoke := smokeBundle(t) // before any runArgs: those change the directory
 	clearSettings(t)
-	t.Setenv(envHelixURL, refusingURL(t))
+	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
 	code, out := runArgs(t, cmdConfig, "check")
 	assert.Equal(t, exitFail, code)
 	got := mustJSON(t, out)

@@ -12,35 +12,36 @@ func TestDoctorTransport(t *testing.T) {
 		address string
 		want    Status
 	}{
-		{"https://graph.example.test", StatusOK},
-		{"http://localhost.:6969", StatusOK},
-		{"http://helix:8080", StatusOK},
-		{"http://127.42.0.1", StatusOK},
-		{"http://10.255.255.254", StatusOK},
-		{"http://172.16.0.1", StatusOK},
-		{"http://172.31.255.254", StatusOK},
-		{"http://192.168.7.2", StatusOK},
-		{"http://[::1]:8080", StatusOK},
-		{"http://[fd00::1]", StatusOK},
-		{"http://[::ffff:192.168.7.2]", StatusOK},
-		{"http://172.15.255.254", StatusWarn},
-		{"http://172.32.0.1", StatusWarn},
-		{"http://198.51.100.1", StatusWarn},
-		{"http://[2001:db8::1]", StatusWarn},
-		{"http://[::ffff:198.51.100.1]", StatusWarn},
-		{"http://[fe80::1%25eth0]", StatusWarn},
-		{"http://user:test-secret@graph.example.test:8080", StatusWarn},
+		{"postgres://capsa@db.example.test:5432/capsa?sslmode=verify-full", StatusOK},
+		{"postgres://capsa@db.example.test:5432/capsa?sslmode=verify-ca", StatusOK},
+		{"postgres://capsa@localhost.:5432/capsa", StatusOK},
+		{"postgres://capsa@db:5432/capsa", StatusOK},
+		{"postgres://capsa@127.42.0.1:5432/capsa", StatusOK},
+		{"postgres://capsa@10.255.255.254:5432/capsa", StatusOK},
+		{"postgres://capsa@172.16.0.1:5432/capsa", StatusOK},
+		{"postgres://capsa@172.31.255.254:5432/capsa", StatusOK},
+		{"postgres://capsa@192.168.7.2:5432/capsa", StatusOK},
+		{"postgres://capsa@[::1]:5432/capsa", StatusOK},
+		{"postgres://capsa@[fd00::1]:5432/capsa", StatusOK},
+		{"postgres://capsa@[::ffff:192.168.7.2]:5432/capsa", StatusOK},
+		{"postgres://capsa@172.15.255.254:5432/capsa", StatusWarn},
+		{"postgres://capsa@172.32.0.1:5432/capsa", StatusWarn},
+		{"postgres://capsa@198.51.100.1:5432/capsa", StatusWarn},
+		{"postgres://capsa@[2001:db8::1]:5432/capsa", StatusWarn},
+		{"postgres://capsa@[::ffff:198.51.100.1]:5432/capsa", StatusWarn},
+		{"postgres://capsa@[fe80::1%25eth0]:5432/capsa", StatusWarn},
+		{"postgres://capsa:test-secret@db.example.test:5432/capsa", StatusWarn},
 	} {
 		t.Run(tc.address, func(t *testing.T) {
 			report := &Report{}
-			report.checkTransport(tc.address)
+			report.checkTransportDSN(tc.address)
 			require.Len(t, report.Checks, 1)
 			check := report.Checks[0]
 			assert.Equal(t, "transport", check.Name)
 			assert.Equal(t, tc.want, check.Status)
 			assert.NotContains(t, check.Detail+check.Fix, "test-secret")
 			if tc.want == StatusWarn {
-				assert.Contains(t, check.Fix, "https://")
+				assert.Contains(t, check.Fix, "sslmode=verify-full")
 			}
 		})
 	}

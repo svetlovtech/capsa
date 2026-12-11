@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -48,7 +48,7 @@ var hygieneSecrets = []string{
 // service. A foreign bundle answers like an unknown one.
 func TestHygieneOfAStoredBundle(t *testing.T) {
 	var logs bytes.Buffer
-	svc := New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	svc := New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
 	writer := token(t, svc, store.ScopeWrite)
 	for _, f := range hygieneFiles {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", f.path, f.content)

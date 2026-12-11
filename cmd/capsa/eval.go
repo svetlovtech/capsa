@@ -505,39 +505,19 @@ func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit in
 	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsSubstring(a.Fusion) }) {
 		return nil, nil, nil
 	}
-	if c.cfg.DatabaseURL != "" {
-		st, _, _, err := c.cfg.NewStore(cmd.Context())
-		if err != nil {
-			return nil, nil, fmt.Errorf("open the database: %w", err)
-		}
-		if err := st.EnsureSubstring(cmd.Context()); err != nil {
-			_ = st.Close()
-			return nil, nil, fmt.Errorf("the substring index: %w", err)
-		}
-		literal := func(ctx context.Context, needle string) ([]store.Hit, error) {
-			// One more than the rare arm's bound, so it can tell a full answer.
-			return st.SearchGrep(ctx, needle, &store.Filter{}, max(limit, eval.SubstrRare+1))
-		}
-		return literal, func() { _ = st.Close() }, nil
-	}
-	client, err := c.cfg.NewClient()
+	st, _, _, err := c.cfg.NewStore(cmd.Context())
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the database: %w", err)
 	}
-	repo, err := c.cfg.NewRepo(cmd.Context(), client)
-	if err != nil {
-		_ = client.Close()
-		return nil, nil, fmt.Errorf("configuration: %w", err)
-	}
-	if err := repo.EnsureSubstring(cmd.Context()); err != nil {
-		_ = client.Close()
+	if err := st.EnsureSubstring(cmd.Context()); err != nil {
+		_ = st.Close()
 		return nil, nil, fmt.Errorf("the substring index: %w", err)
 	}
 	literal := func(ctx context.Context, needle string) ([]store.Hit, error) {
 		// One more than the rare arm's bound, so it can tell a full answer.
-		return repo.SearchGrep(ctx, needle, &store.Filter{}, max(limit, eval.SubstrRare+1))
+		return st.SearchGrep(ctx, needle, &store.Filter{}, max(limit, eval.SubstrRare+1))
 	}
-	return literal, func() { _ = client.Close() }, nil
+	return literal, func() { _ = st.Close() }, nil
 }
 
 // write asks every arm in this one process; a list prints as a list.
@@ -733,44 +713,21 @@ func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 		cfg.RerankModel = rerank
 	}
 	ctx := context.Background()
-	if cfg.DatabaseURL != "" {
-		st, _, _, err := cfg.NewStore(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("open the database: %w", err)
-		}
-		provider, err := cfg.NewProvider()
-		if err != nil {
-			_ = st.Close()
-			return nil, fmt.Errorf("embeddings configuration: %w", err)
-		}
-		svc, err := cfg.NewService(st, provider, c.logger)
-		if err != nil {
-			_ = st.Close()
-			return nil, fmt.Errorf("configuration: %w", err)
-		}
-		c.st, c.svc = st, svc
-		return svc, nil
-	}
-	client, err := cfg.NewClient()
+	st, _, _, err := cfg.NewStore(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
 	provider, err := cfg.NewProvider()
 	if err != nil {
-		_ = client.Close()
+		_ = st.Close()
 		return nil, fmt.Errorf("embeddings configuration: %w", err)
 	}
-	repo, err := cfg.NewRepo(ctx, client)
+	svc, err := cfg.NewService(st, provider, c.logger)
 	if err != nil {
-		_ = client.Close()
+		_ = st.Close()
 		return nil, fmt.Errorf("configuration: %w", err)
 	}
-	svc, err := cfg.NewService(repo, provider, c.logger)
-	if err != nil {
-		_ = client.Close()
-		return nil, fmt.Errorf("configuration: %w", err)
-	}
-	c.client, c.svc = client, svc
+	c.st, c.svc = st, svc
 	return svc, nil
 }
 

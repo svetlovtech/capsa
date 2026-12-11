@@ -10,7 +10,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // The identity of a vector carries its width beside the model and the recipe, and one function
@@ -33,8 +33,8 @@ func TestVectorIdentityCarriesTheWidth(t *testing.T) {
 // vector with the identity of that width, on the store's and the server's width. A change of model
 // at the same width is refused, counted, made again.
 func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
-	client := testdb.NewDim(t, 768)
-	svc := New(store.NewDim(client, 768), embed.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	client := teststore.StoreDim(t, 768)
+	svc := New(client, embed.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 	for _, p := range []string{fixtureDeploy, "restore"} {

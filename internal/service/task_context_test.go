@@ -172,8 +172,8 @@ func TestTaskContextWithoutProviderTitleOrBundle(t *testing.T) {
 
 	// A title is stored by the write from the frontmatter; the one read here is blanked by a statement
 	// of the fixture's — the kind the store has no way of its own to make — as the context must answer a task written so.
-	_, err = f.client.Cypher(t.Context(), "blank_title", "MATCH (c:Concept {key: $key}) SET c.title = ''",
-		map[string]any{fixtureKey: contextSlug + "/" + contextTask})
+	_, err = f.db.ExecContext(t.Context(), `UPDATE concepts SET title = '' WHERE key = $1`,
+		contextSlug+"/"+contextTask)
 	require.NoError(t, err)
 	got, err = f.svc.TaskContext(t.Context(), reader, contextSlug, contextTask)
 	require.NoError(t, err)

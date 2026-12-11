@@ -9,14 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/service"
-	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // `capsa lint --fix --yes` on a stored read-only bundle says the policy and stores nothing: the
 // finding it would fix is still there.
 func TestLintFixIsRefusedByAReadOnlyBundle(t *testing.T) {
-	client := testdb.New(t)
-	t.Setenv(envHelixURL, client.URL())
+	t.Setenv(envDatabaseURL, scratch(t))
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 

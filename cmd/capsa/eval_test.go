@@ -99,7 +99,7 @@ func TestEvalRunUsageErrors(t *testing.T) {
 func TestEvalRunBaselines(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
-	t.Setenv(envHelixURL, url)
+	t.Setenv(envDatabaseURL, url)
 	set := evalQuestions(t)
 	code, out := runArgs(t, cmdEval, cmdEvalRun, flagQuestions, set, flagBaseline, baselineNoMemory)
 	require.Equal(t, 0, code, out.stderr)
@@ -526,7 +526,7 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 	other := filepath.Join(dir, "other.json")
 	require.NoError(t, os.WriteFile(other, []byte(strings.Replace(body, `"set":"made"`, `"set":"another"`, 1)), 0o600))
 	// No store is asked: the address is one nothing listens on.
-	t.Setenv(envHelixURL, "http://127.0.0.1:1")
+	t.Setenv(envDatabaseURL, "postgres://capsa@127.0.0.1:1/capsa")
 	code, out = runArgs(t, cmdEval, cmdEvalRun, flagQuestions, set, "--slug", "evaltest", "--no-import", flagMode, modeFTS, "--split", split, "--gate", other)
 	assert.Equal(t, 2, code, out.stdout)
 	assert.Contains(t, out.stderr, "--gate is written for the set another and --split is made's")

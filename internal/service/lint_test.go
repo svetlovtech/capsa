@@ -377,9 +377,9 @@ func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
 		require.NoError(t, err)
 	}
-	// The fault: the fix of notes/b writes its content back with the marker word in it and its own
-	// row under it. The dry run is a read and passes; only the applying write of b is taken.
-	f.gun.refuse([]string{auditConceptPut, stop})
+	// The fault: the applying write of notes/b fails — its audit row is refused. The dry run
+	// is a read and passes; the fix of notes/a went through before the refusal.
+	refuseAuditWhen(t, f.db, `NEW.path = 'notes/b'`)
 
 	_, fixed, err := svc.FixBundle(t.Context(), owner, f.slug, true)
 	require.Error(t, err)
