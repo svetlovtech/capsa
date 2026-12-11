@@ -118,16 +118,33 @@ func namesOf(databases []DatabaseBackup) []string {
 }
 
 // heldMigrations is what makes the schema of a database of the archive: the files this capsa carries for the rows
-// of its ledger, ascending. The ledger is read as a start reads it — a newer capsa's or a changed file is refused
-// — and then a row whose file this capsa does not carry is refused too: a start leaves such a row as it is, but
-// here its tables would not be made.
+// of its ledger, ascending, of a ledger a restore can replay (replayable).
 func heldMigrations(d *DatabaseBackup, known []Migration) ([]Migration, error) {
 	applied := make([]appliedRow, 0, len(d.Ledger))
 	for _, row := range d.Ledger {
 		applied = append(applied, appliedRow{version: row.Version, name: row.Name, checksum: row.Checksum})
 	}
-	if _, err := pendingMigrations(applied, known); err != nil {
+	held, err := replayable(applied, known)
+	if err != nil {
 		return nil, fmt.Errorf("the backup's ledger: %w", err)
+	}
+	var out []Migration
+	for _, m := range known {
+		if held[m.Version] {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// replayable sets the rows of a ledger against the migrations this capsa carries, and answers the versions it holds.
+// The ledger is read as a start reads it — a newer capsa's or a changed file is refused — and then a row whose file
+// this capsa does not carry is refused too: a start leaves such a row as it is, but no schema can be made from it.
+// A restore asks it of an archive's ledger, and a backup of the database it reads: nothing is published that a
+// restore would refuse.
+func replayable(applied []appliedRow, known []Migration) (map[int]bool, error) {
+	if _, err := pendingMigrations(applied, known); err != nil {
+		return nil, err
 	}
 	carrying := make(map[int]bool, len(known))
 	for _, m := range known {
@@ -137,20 +154,14 @@ func heldMigrations(d *DatabaseBackup, known []Migration) ([]Migration, error) {
 	for _, row := range applied {
 		switch {
 		case !carrying[row.version]:
-			return nil, fmt.Errorf("the backup's ledger holds version %d (%s), a migration this capsa does not carry: the schema cannot be made from it",
+			return nil, fmt.Errorf("the ledger holds version %d (%s), a migration this capsa does not carry: the schema cannot be made from it",
 				row.version, row.name)
 		case held[row.version]:
-			return nil, fmt.Errorf("the backup's ledger holds version %d twice", row.version)
+			return nil, fmt.Errorf("the ledger holds version %d twice", row.version)
 		}
 		held[row.version] = true
 	}
-	var out []Migration
-	for _, m := range known {
-		if held[m.Version] {
-			out = append(out, m)
-		}
-	}
-	return out, nil
+	return held, nil
 }
 
 // requireEmpty refuses a database that holds a table of its own, before anything is written, and asks of it what a

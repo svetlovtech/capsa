@@ -215,7 +215,10 @@ capsa backup --out capsa.bak
 ~~~
 
 Each database is read in one snapshot while capsa serves: nothing stops, nothing blocks, and
-the backup writes nothing to the store. The command prints the manifest — the capsa that made
+the backup writes nothing to the store. A database a restore could not replay is refused by
+name, the migration or the table, and nothing is written: a ledger that holds a migration this
+capsa does not carry or whose file changed, or a table no migration of the ledger makes. The
+command prints the manifest — the capsa that made
 the archive, the count of every table and the digest of the data. Without `--out` the file is
 `capsa-<UTC stamp>.bak` in the working directory; a file that stands is refused unless `--yes`
 replaces it.

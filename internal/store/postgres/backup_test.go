@@ -365,13 +365,7 @@ func TestHeldMigrations(t *testing.T) {
 	assert.Equal(t, known[0].Version, changed.Version)
 
 	// A number this capsa skips: no file of its own, below its last.
-	gap := known[0].Version
-	for _, m := range known {
-		if m.Version > gap {
-			break
-		}
-		gap = m.Version + 1
-	}
+	gap := versionGap(known)
 	foreign := append([]LedgerRow{}, rows(3)...)
 	foreign = append(foreign, LedgerRow{Version: gap, Name: "another_family", Checksum: "c"})
 	_, err = heldMigrations(&DatabaseBackup{Ledger: foreign}, known)
@@ -450,6 +444,141 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	i := slices.IndexFunc(d.Tables, func(tb TableCount) bool { return tb.Name == "concepts" })
 	require.NoError(t, target.QueryRowContext(t.Context(), `SELECT count(*) FROM concepts`).Scan(&concepts))
 	assert.Equal(t, d.Tables[i].Rows, concepts, "the data stayed")
+}
+
+// versionGap is a number below the last migration this capsa carries that no file has: a row of it in a ledger
+// is another's, and no schema can be made from it.
+func versionGap(known []Migration) int {
+	gap := known[0].Version
+	for _, m := range known {
+		if m.Version > gap {
+			break
+		}
+		gap = m.Version + 1
+	}
+	return gap
+}
+
+// appliedOf is a ledger of the first n files this capsa carries, as the table of the ledger holds their rows.
+func appliedOf(known []Migration, n int) []appliedRow {
+	out := make([]appliedRow, 0, n)
+	for _, m := range known[:n] {
+		out = append(out, appliedRow{version: m.Version, name: m.Name, checksum: m.Checksum})
+	}
+	return out
+}
+
+// ledgerOf is what a backup writes of a ledger into its manifest.
+func ledgerOf(applied []appliedRow) []LedgerRow {
+	out := make([]LedgerRow, 0, len(applied))
+	for _, row := range applied {
+		out = append(out, LedgerRow{Version: row.version, Name: row.name, Checksum: row.checksum})
+	}
+	return out
+}
+
+// ledgerHolds, the catalog against the ledger: every table the ledger's files make is carried, and nothing else is —
+// schema_migrations aside. A ledger a restore could not replay is refused as a restore refuses it: both read it by
+// the one function.
+func TestLedgerHolds(t *testing.T) {
+	known, err := Load(mustSchema(t))
+	require.NoError(t, err)
+	made := []string{ledgerTable}
+	for _, m := range known {
+		for _, name := range tableNames(createTable, m.sql) {
+			require.NotContains(t, made, name, "a table is made by one file")
+			made = append(made, name)
+		}
+	}
+	older := len(known) - 2
+	theirTables := []string{ledgerTable}
+	for _, m := range known[:older] {
+		theirTables = append(theirTables, tableNames(createTable, m.sql)...)
+	}
+
+	assert.NoError(t, ledgerHolds(appliedOf(known, len(known)), known, made))
+	assert.NoError(t, ledgerHolds(appliedOf(known, older), known, theirTables), "an older ledger, its tables alone")
+
+	missing := slices.Delete(slices.Clone(made), 1, 2)
+	err = ledgerHolds(appliedOf(known, len(known)), known, missing)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the schema's table "+made[1]+" is not in the database")
+
+	err = ledgerHolds(appliedOf(known, len(known)), known, append(slices.Clone(made), "scratch"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the table scratch, which no migration of its ledger makes")
+
+	last := known[len(known)-1]
+	ahead, changed, gap := &LedgerAheadError{}, &MigrationChangedError{}, versionGap(known)
+	variants := []struct {
+		name    string
+		ledger  []appliedRow
+		refused string
+	}{
+		{"a newer capsa's", append(appliedOf(known, len(known)), appliedRow{version: last.Version + 1, name: "new", checksum: "c"}),
+			fmt.Sprintf("version %d where this capsa carries version %d", last.Version+1, last.Version)},
+		{"a changed file", []appliedRow{{version: known[0].Version, name: known[0].Name, checksum: "another"}},
+			fmt.Sprintf("%04d_%s is not the file this capsa carries", known[0].Version, known[0].Name)},
+		{"a row in a version gap", append(appliedOf(known, 3), appliedRow{version: gap, name: "another_family", checksum: "c"}),
+			fmt.Sprintf("version %d (another_family)", gap)},
+	}
+	for _, v := range variants {
+		t.Run(v.name, func(t *testing.T) {
+			err := ledgerHolds(v.ledger, known, made)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), v.refused)
+			_, err = heldMigrations(&DatabaseBackup{Ledger: ledgerOf(v.ledger)}, known)
+			require.Error(t, err, "a restore refuses the same ledger")
+			assert.Contains(t, err.Error(), v.refused)
+		})
+	}
+	assert.ErrorAs(t, ledgerHolds(variants[0].ledger, known, made), &ahead)
+	assert.ErrorAs(t, ledgerHolds(variants[1].ledger, known, made), &changed)
+}
+
+// A backup publishes only what a restore takes. A ledger a restore could not replay, and a table of the schema no
+// migration of the ledger makes, end the backup before anything is written, naming the migration or the table.
+// Each case has a database of its own, which backs up as it stood.
+func TestBackupRefusesWhatARestoreWould(t *testing.T) {
+	known, err := Load(mustSchema(t))
+	require.NoError(t, err)
+	first, last, gap := known[0], known[len(known)-1], versionGap(known)
+	row := func(version int, name string) string {
+		return fmt.Sprintf(`INSERT INTO schema_migrations (version, name, checksum) VALUES (%d, '%s', 'c')`, version, name)
+	}
+	cases := []struct{ name, change, refused string }{
+		{"a row in a version gap", row(gap, "another_family"), fmt.Sprintf("version %d (another_family)", gap)},
+		{"a changed checksum", fmt.Sprintf(`UPDATE schema_migrations SET checksum = 'another' WHERE version = %d`, first.Version),
+			fmt.Sprintf("%04d_%s is not the file this capsa carries", first.Version, first.Name)},
+		{"a newer capsa's ledger", row(last.Version+1, "new"),
+			fmt.Sprintf("version %d where this capsa carries version %d", last.Version+1, last.Version)},
+		{"a table of another hand", `CREATE TABLE scratch (id integer)`, "the table scratch, which no migration of its ledger makes"},
+		{"a table a migration makes, missing", `DROP TABLE meta`, "the schema's table meta is not in the database"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testdb.NewPG(t)
+			db := p.DB(t)
+			withExtensions(t, db)
+			_, err := NewDim(t.Context(), db, uint(about.Width))
+			require.NoError(t, err)
+			backupOf(t, home(p))
+
+			_, err = db.ExecContext(t.Context(), tc.change)
+			require.NoError(t, err)
+			path := filepath.Join(t.TempDir(), "capsa.bak")
+			file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+			require.NoError(t, err)
+			defer func() { _ = file.Close() }()
+			_, err = Backup(t.Context(), file, about, []Source{home(p)})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), HomeName)
+			assert.Contains(t, err.Error(), tc.refused)
+			info, err := file.Stat()
+			require.NoError(t, err)
+			assert.Zero(t, info.Size(), "nothing was written")
+		})
+	}
 }
 
 func mustSchema(t *testing.T) fs.FS {

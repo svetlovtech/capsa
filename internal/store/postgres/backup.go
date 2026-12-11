@@ -441,26 +441,34 @@ func carriedTables(rels []relation, schema string) ([]string, error) {
 	return out, nil
 }
 
-// ledgerHolds sets the ledger against the catalog: every table a migration the ledger holds as applied makes — a
-// file this capsa carries — is in the database, or the backup ends naming it.
+// ledgerHolds sets the ledger against the catalog, both ways, before anything is written: a backup publishes only
+// what a restore takes. The ledger is read as a restore reads it (replayable). Then every table a migration the
+// ledger holds makes is in the database, and every table of the schema is one they made — schema_migrations
+// aside, which a start makes: a table of another hand would go into a schema no restore makes. No migration renames
+// a table, so a name is read from its CREATE TABLE alone.
 func ledgerHolds(applied []appliedRow, known []Migration, carried []string) error {
-	by := make(map[int]Migration, len(known))
+	held, err := replayable(applied, known)
+	if err != nil {
+		return err
+	}
+	created := make([]string, 0, len(held))
+	dropped := make([]string, 0, len(held))
 	for _, m := range known {
-		by[m.Version] = m
-	}
-	created := make([]string, 0, len(applied))
-	dropped := make([]string, 0, len(applied))
-	for _, row := range applied {
-		m, ok := by[row.version]
-		if !ok {
-			continue // another family's migration: its tables are the catalog's to say
+		if held[m.Version] {
+			created = append(created, tableNames(createTable, m.sql)...)
+			dropped = append(dropped, tableNames(dropTable, m.sql)...)
 		}
-		created = append(created, tableNames(createTable, m.sql)...)
-		dropped = append(dropped, tableNames(dropTable, m.sql)...)
 	}
+	still := func(name string) bool { return slices.Contains(created, name) && !slices.Contains(dropped, name) }
 	for _, name := range created {
-		if !slices.Contains(dropped, name) && !slices.Contains(carried, name) {
+		if still(name) && !slices.Contains(carried, name) {
 			return fmt.Errorf("the schema's table %s is not in the database", name)
+		}
+	}
+	for _, name := range carried {
+		if name != ledgerTable && !still(name) {
+			return fmt.Errorf("the database holds the table %s, which no migration of its ledger makes: the backup would carry it into a schema no restore makes",
+				name)
 		}
 	}
 	return nil
