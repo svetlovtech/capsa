@@ -192,11 +192,11 @@ func (o *archiveOut) raw(p []byte) (int, error) {
 	return n, nil
 }
 
-// Backup writes the archive of every source to file — made by the caller: new, or opened over an earlier archive by
-// --yes — and answers its manifest. Each database is read in one transaction at the REPEATABLE READ
-// level, read only: one snapshot, and nothing blocked for the reader. The tables are the schema's, read from the catalog and held against
-// the ledger: a table the archive does not carry ends the backup with an error naming it. Nothing is written before
-// every database is read; on an error what stands is the caller's to remove.
+// Backup writes the archive of every source to file — a new, empty file made by the caller — and answers its
+// manifest. Each database is read in one transaction at the REPEATABLE READ level, read only: one snapshot, and
+// nothing blocked for the reader. The tables are the schema's, read from the catalog and held against the ledger: a
+// table the archive does not carry ends the backup with an error naming it. Nothing is written before every
+// database is read; on an error what stands is the caller's to remove.
 func Backup(ctx context.Context, file *os.File, about About, sources []Source) (Manifest, error) {
 	m := Manifest{Format: archiveFormat, Capsa: about.Build, EmbeddingsModel: about.Model, EmbeddingsWidth: about.Width}
 	if len(sources) == 0 {
