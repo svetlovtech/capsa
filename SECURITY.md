@@ -34,7 +34,7 @@ on loopback only), so the boundary is the network and the connection string:
 |---|---|
 | The database's port | On loopback or on a private network with capsa, never exposed. Where it must leave the host: `sslmode=verify-full` in `CAPSA_DATABASE_URL`, or `verify-ca` over a private CA. |
 | The database's storage | The database's own — fsync on, `capsa doctor` warns when it is off — on an encrypted volume, read by the host's own users alone. |
-| Backups | A file by `capsa backup`, or a dump by `pg_dump`: the whole store, as sensitive as the database itself. `capsa backup` writes its file with mode `0600`; keep it as the database's own disk is kept. |
+| Backups | A file by `capsa backup`, or a dump by `pg_dump`: the whole store, as sensitive as the database itself. `capsa backup` writes its file with mode `0600` — on Windows, where a mode is the read-only attribute alone, the folder's access list is its protection; keep it as the database's own disk is kept. |
 | A key that slips into a bundle | A warning: the linter names a line that looks like a secret (`CAPSA-W007`, [docs/lint.md](docs/lint.md)) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given. |
 
 [docs/hardening.md](docs/hardening.md) has each recipe, run as written.
@@ -345,8 +345,8 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   crash or a power cut.
 - **Backups:** a file by `capsa backup`, or a dump by `pg_dump`, is the
   knowledge base itself — as sensitive as the database. `capsa backup`
-  writes its file with mode `0600`; keep it as the database's own disk is
-  kept ([the backup and the restore](docs/hardening.md)).
+  writes its file with mode `0600` — on Windows the folder's access list alone; keep it
+  as the database's own disk is kept ([the backup and the restore](docs/hardening.md)).
   `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`,
   directories `0750`): treat the directory as you treat the database.
   Its sidecar (`.capsa/vectors.jsonl.gz`, from `capsa export --vectors`) is derived
@@ -371,8 +371,8 @@ trade-off, promised as nothing. The backup of an installation is one file by
 `capsa backup`, or a dump by `pg_dump` of its home database and of each
 content database it names: either holds the installation's tokens, users,
 versions and audit log, and its content. It is as sensitive as the database:
-`capsa backup` writes its file with mode `0600`, and it is kept as the
-database's own disk is kept.
+`capsa backup` writes its file with mode `0600`, on Windows the folder's access list alone,
+and it is kept as the database's own disk is kept.
 The address of the database may carry a password: it is masked wherever capsa
 quotes it. The two extensions are packages of PostgreSQL's own repositories;
 installing them on a server and `CREATE EXTENSION` are an administrator's,

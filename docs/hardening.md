@@ -205,7 +205,10 @@ need no other tool. One file holds every database the configuration names: the d
 `CAPSA_DATABASE_URL` names and each one `CAPSA_DATABASES` names. What it holds is everything
 the databases hold — the concepts, their chunks with the vectors, the users, the tokens' hashes
 and the two logs — so it is as sensitive as the database itself. The file is written with mode
-`0600`: whoever can read it reads the store. Keep it as the database's own disk is kept.
+`0600`: whoever can read it reads the store. Keep it as the database's own disk is kept. On
+Windows a mode is the read-only attribute alone: there the archive is protected by the access
+list of the folder it is written to, and by nothing else — name with `--out` a folder that the
+account of capsa alone may read.
 
 ~~~bash
 capsa backup --out capsa.bak
@@ -230,6 +233,13 @@ every table are counted against the manifest before anything is committed. A fil
 which changed, or one cut short, is refused. A backup of an older capsa loads as it stood and
 the next start brings its schema to today's; one of a newer capsa is refused, naming the two
 versions. A restore writes one row of its own to the audit log, and nothing else.
+
+Each database is made whole on its own: its count and its commit are its own, and the databases
+are loaded one after the other, as the manifest names them. When the second of two fails, the
+first stands restored and the error names both. A retry is refused there, for it is no longer
+empty. To try again: drop each database the error names as restored and make it empty with the
+two extensions, then run the command once more — it loads every database of the archive anew,
+and nothing is merged into a database that stands.
 
 `pg_dump` is the engine's own way, and stays beside the two commands. It makes a consistent
 dump while capsa serves: nothing stops, nothing blocks, nothing is lost (read on 2026-12-10).
