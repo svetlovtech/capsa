@@ -256,7 +256,7 @@ func TestRunRefusesAnArmThatCannotStand(t *testing.T) {
 
 	plain := serviceOf(t, false)
 	stored(t, plain)
-	_, err = ask(t.Context(), plain, &store.Token{}, "a question", 5, &Fusion{Fusion: ArmRRF60}, nil, false)
+	_, err = ask(t.Context(), plain, &store.Token{}, "a question", 5, &Fusion{Fusion: ArmRRF60}, nil, false, "")
 	require.ErrorIs(t, err, ErrLegFellBack)
 	assert.NotErrorIs(t, err, ErrNoBM25Max)
 }

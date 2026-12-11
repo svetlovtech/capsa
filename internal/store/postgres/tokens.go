@@ -1,0 +1,295 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A token is one row. Its two unique indexes are named as the graph's were, because a refused create answers the
+// index by its name and the store tells a taken name from a taken hash by it.
+
+const (
+	idxTokenName = "token.name"
+	idxTokenHash = "token.hash"
+
+	// tokenColumns is what every read of a token selects, in scanToken's order.
+	tokenColumns = `id, name, hash, data, created_at, last_used_at, revoked_at` //nolint:gosec // G101: a list of column names, not a credential
+)
+
+// tokenData is what a token's data holds: no bundle_ids is every bundle, no tool_groups the installation's groups.
+type tokenData struct {
+	Prefix     string   `json:"prefix"`
+	Scopes     []string `json:"scopes"`
+	BundleIDs  []string `json:"bundle_ids,omitempty"`
+	ToolGroups []string `json:"tool_groups,omitempty"`
+	Called     string   `json:"called,omitempty"`
+}
+
+// The two statements that free a token's name: `called` keeps what it was named and `name` takes the form no create
+// accepts. Each stands on the row as it was read: the revoke's on a live token under its name, the release's on a
+// revoked one that still holds its plain name.
+const (
+	//nolint:gosec // G101: a statement's text, not a credential
+	revokeTokenSQL = `UPDATE tokens
+		SET name = $3, data = jsonb_set(data, '{called}', to_jsonb($2::text)), revoked_at = clock_timestamp()
+		WHERE id = $1 AND name = $2 AND revoked_at IS NULL`
+	//nolint:gosec // G101: a statement's text, not a credential
+	releaseTokenNameSQL = `UPDATE tokens
+		SET name = $3, data = jsonb_set(data, '{called}', to_jsonb($2::text))
+		WHERE id = $1 AND name = $2 AND revoked_at IS NOT NULL AND data->>'called' IS NULL`
+)
+
+// revokedName is the name a revoked token's row takes: what it was named, the mark and the first eight of its id.
+func revokedName(name, id string) string {
+	return name + store.RevokedMark + id[:min(len(id), 8)]
+}
+
+// scanToken decodes one row of tokenColumns: the token as it is stored, its times the server's, in UTC.
+func scanToken(scan func(dest ...any) error) (*store.Token, error) {
+	var (
+		t   store.Token
+		raw []byte
+	)
+	if err := scan(&t.ID, &t.Name, &t.TokenHash, &raw, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt); err != nil {
+		return nil, err
+	}
+	var d tokenData
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("a token's data: %w", err)
+	}
+	t.Prefix, t.Scopes, t.Called = d.Prefix, d.Scopes, d.Called
+	t.BundleIDs, t.ToolGroups = d.BundleIDs, d.ToolGroups
+	if len(t.BundleIDs) == 0 {
+		t.BundleIDs = nil // an empty restriction is no restriction: every bundle
+	}
+	if len(t.ToolGroups) == 0 {
+		t.ToolGroups = nil // an empty list is no list of the token's own
+	}
+	t.AllBundles = t.BundleIDs == nil
+	t.CreatedAt = utc(t.CreatedAt)
+	if t.LastUsedAt != nil {
+		last := utc(*t.LastUsedAt)
+		t.LastUsedAt = &last
+	}
+	if t.RevokedAt != nil {
+		at := utc(*t.RevokedAt)
+		t.RevokedAt = &at
+	}
+	return &t, nil
+}
+
+// oneToken reads one token by an indexed column. No row is ErrNotFound.
+func oneToken(row *sql.Row, op string) (*store.Token, error) {
+	tok, err := scanToken(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	return tok, nil
+}
+
+// nameTaken answers a failed create: ErrTokenNameTaken, naming the name, when the name's unique index refused it —
+// and any other error as it is. A taken hash is never read as a taken name: it stays the violation that names its
+// index, and its text carries neither the value nor the server's message.
+func nameTaken(name string, err error) error {
+	taken, ok := errors.AsType[*store.UniqueViolationError](err)
+	if ok && taken.Index == idxTokenName {
+		return fmt.Errorf("create token: %w: %s", store.ErrTokenNameTaken, name)
+	}
+	if err != nil {
+		return fmt.Errorf("create token: %w", err)
+	}
+	return nil
+}
+
+// CreateToken stores a token and, when audit is given, records its row in the same transaction. See
+// CreateTokenWithGroups.
+func (s *Store) CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *store.AuditRow) (*store.Token, error) {
+	return s.CreateTokenWithGroups(ctx, name, hash, prefix, scopes, bundleIDs, nil, audit)
+}
+
+// CreateTokenWithGroups stores a token — the hash and a prefix alone, never the plaintext — and, when audit is
+// given, records its row in the same transaction, naming the token by its id with its name as the path. A bundle
+// restriction that is nil or empty is every bundle, and tool groups that are nil or empty are the installation's:
+// neither is written. The id is the server's own uuid and created_at its clock, read back in the transaction. A
+// name that is taken is refused by its unique index and answered ErrTokenNameTaken; a hash that is taken is
+// refused by its index, and that error names it. A refused create writes neither the token nor its row.
+func (s *Store) CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *store.AuditRow) (*store.Token, error) {
+	if len(bundleIDs) == 0 {
+		bundleIDs = nil // an empty restriction is no restriction
+	}
+	if len(toolGroups) == 0 {
+		toolGroups = nil // an empty list is no list of the token's own
+	}
+	if scopes == nil {
+		scopes = []string{}
+	}
+	raw, err := json.Marshal(tokenData{Prefix: prefix, Scopes: scopes, BundleIDs: bundleIDs, ToolGroups: toolGroups})
+	if err != nil {
+		return nil, fmt.Errorf("create token: a token's data: %w", err)
+	}
+	var made *store.Token
+	err = s.transact(ctx, func(tx *sql.Tx) error {
+		tok, err := scanToken(tx.QueryRowContext(ctx, `INSERT INTO tokens (id, name, hash, data, created_at)
+			VALUES (gen_random_uuid(), $1, $2, $3::jsonb, clock_timestamp()) RETURNING `+tokenColumns, name, hash, raw).Scan)
+		if err != nil {
+			return nameTaken(name, mapErr(err))
+		}
+		if audit != nil {
+			a := *audit
+			a.TokenID = tok.ID
+			if err := auditRow(ctx, tx, a, nil, tok.Name, a.Extra); err != nil {
+				return fmt.Errorf("create token: %w", err)
+			}
+		}
+		made = tok
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if audit != nil {
+		s.wakeFeed()
+	}
+	return made, nil
+}
+
+// GetTokenByHash resolves a token's hash: the bearer gate's read, on every request — one lookup by a unique index.
+func (s *Store) GetTokenByHash(ctx context.Context, hash string) (*store.Token, error) {
+	return oneToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE hash = $1`, hash), "get token by hash")
+}
+
+// GetToken returns the token by id.
+func (s *Store) GetToken(ctx context.Context, id string) (*store.Token, error) {
+	return oneToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE id = $1`, id), "get token")
+}
+
+// GetTokenByName returns the token by its name.
+func (s *Store) GetTokenByName(ctx context.Context, name string) (*store.Token, error) {
+	return oneToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE name = $1`, name), "get token by name")
+}
+
+// ListTokens returns every token, newest first — by the clock at its creation and by its id where two share an
+// instant. Revoked tokens are included. More than maxListing tokens is ErrListingBounded, never a cut listing.
+func (s *Store) ListTokens(ctx context.Context) ([]store.Token, error) {
+	const op = "list tokens"
+	rows, err := s.db.QueryContext(ctx, `SELECT `+tokenColumns+` FROM tokens ORDER BY created_at DESC, id DESC LIMIT $1`, listingLimit)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	list := make([]store.Token, 0, 8)
+	for rows.Next() {
+		tok, err := scanToken(rows.Scan)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		list = append(list, *tok)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if len(list) >= listingLimit {
+		return nil, fmt.Errorf("%s: more than %d tokens, and a listing is bounded at %d: %w", op, maxListing, maxListing, store.ErrListingBounded)
+	}
+	return list, nil
+}
+
+// RevokeToken revokes a token and, when audit is given, records its row in the same transaction, naming the token
+// by its id. The row is read under a lock and the write stands on the row the read saw: live and under its name.
+// Its name becomes a form no create accepts and `called` keeps what it was named, so the name is free again.
+// Revoking twice is not an error and writes no second row; an unknown id is ErrNotFound.
+func (s *Store) RevokeToken(ctx context.Context, id string, audit *store.AuditRow) error {
+	var wrote bool
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		var name string
+		var revoked bool
+		err := tx.QueryRowContext(ctx, `SELECT name, revoked_at IS NOT NULL FROM tokens WHERE id = $1 FOR UPDATE`, id).Scan(&name, &revoked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("revoke token: %w", mapErr(err))
+		}
+		if revoked {
+			return nil // revoked already: nothing more to do
+		}
+		freed, err := freeTokenName(ctx, tx, revokeTokenSQL, id, name)
+		if err != nil {
+			return fmt.Errorf("revoke token: %w", err)
+		}
+		wrote = freed
+		if audit != nil {
+			a := *audit
+			a.TokenID = id
+			if err := auditRow(ctx, tx, a, nil, id, a.Extra); err != nil {
+				return fmt.Errorf("revoke token: %w", err)
+			}
+		}
+		wrote = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if wrote {
+		s.wakeFeed()
+	}
+	return nil
+}
+
+// freeTokenName runs one of the two statements that free a token's name on the row named by id and still called
+// name. It answers whether the statement wrote: false when the row was not as the caller read it.
+func freeTokenName(ctx context.Context, tx *sql.Tx, statement, id, name string) (bool, error) {
+	res, err := tx.ExecContext(ctx, statement, id, name, revokedName(name, id))
+	if err != nil {
+		return false, mapErr(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("a token's name: %w", err)
+	}
+	return n == 1, nil
+}
+
+// ReleaseTokenName frees the name of a token revoked before `called` was kept: its row still holds the name, and
+// no create under that name can stand while it does. One guarded write. It answers false, writing nothing, when
+// the row is not as expected — live, renamed already or gone. No audit row: the revoke's row named the token.
+func (s *Store) ReleaseTokenName(ctx context.Context, id string) (bool, error) {
+	tok, err := s.GetToken(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if tok.Active() || tok.Called != "" {
+		return false, nil
+	}
+	var done bool
+	err = s.transact(ctx, func(tx *sql.Tx) error {
+		var err error
+		done, err = freeTokenName(ctx, tx, releaseTokenNameSQL, tok.ID, tok.Name)
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("release token name: %w", err)
+	}
+	return done, nil
+}
+
+// TouchToken records a use of the token: last_used_at is the server's clock. A missing id is not an error. The
+// send options are the graph's own: a statement is always awaited.
+func (s *Store) TouchToken(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = clock_timestamp() WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("touch token: %w", mapErr(err))
+	}
+	return nil
+}

@@ -5,23 +5,19 @@ From a clone to a passing pull request. How the pieces fit and why:
 
 ## Prerequisites
 
-- **Go 1.27** — the module pins `go 1.27.0`, toolchain `go1.27.4`; a newer
+- **Go 1.27** — the module pins `go 1.27.0`, toolchain `go1.27.5`; a newer
   toolchain downloads itself.
 - **golangci-lint v2** — the lint gate; the configuration is `.golangci.yml` at
   the repo root.
-- **A HelixDB server**, for the tests that touch the store. The harness
-  (`internal/testdb`) copies the server binary out of the image
-  `ghcr.io/helixdb/helixdb:v0.0.21` once, into `os.UserCacheDir()/capsa/`, and
-  starts one server per test binary. `HELIX_BIN` names a binary you already
-  have and `HELIX_URL` a server that already runs — one that keeps its graph in
-  memory, with no `HELIX_DATA_DIR` on a volume, because the harness empties it
-  before every test and refuses one on a volume. By hand, on loopback:
-
-  ```bash
-  docker run -d --rm -p 127.0.0.1:6969:8080 -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21
-  ```
-
-  The image's telemetry is on by default; the line above turns it off. How the
+- **A PostgreSQL server**, for the tests that touch the store. The harness
+  (`internal/testdb`) starts one server per test binary and gives each test an
+  empty database of its own. Three ways to name the server:
+  `DATABASE_URL` adopts one that already runs (a superuser's role, with pgvector
+  and pg_textsearch installed and pg_textsearch in `shared_preload_libraries`),
+  `PG_BIN` starts one as a child process from a binary of your own, and
+  `PG_IMAGE` runs a container — `ghcr.io/svetlovtech/capsa-db:17`, the
+  repository's database image, when none is named. The ways and what each
+  needs: [docs/postgresql.md](docs/postgresql.md) §2. How the
   data is protected: [docs/hardening.md](docs/hardening.md).
 
 ## Setup
@@ -44,9 +40,8 @@ golangci-lint fmt --diff ./...   # gofmt + goimports; exits 1 on a file it would
 golangci-lint run ./...          # the CI gate
 ```
 
-Without `HELIX_BIN`, `HELIX_URL` or Docker the server tests skip, and a skip is
-not a pass. The live tests run against a throwaway named by `HELIX_URL`, and one
-of them empties the whole graph: never point it at a server that holds anything.
+Without `DATABASE_URL`, `PG_BIN` or `PG_IMAGE` the server tests skip, and a skip is
+not a pass.
 
 ### Worktrees: several changes at once
 
@@ -82,9 +77,10 @@ Who owns which file, how the merges are done and when a worktree is removed:
   thin: parse flags, call `internal/service`, print JSON with `printJSON`;
   return errors rather than calling `os.Exit`, so exit codes (0 / 1 / 2 for a
   usage error) come from one place.
-- **The store's requests** are built with the official HelixDB SDK and never
-  written as wire forms by hand: `internal/helixdb` is the client of the server,
-  and every request's shape lives in `internal/store` ([docs/helixdb.md](docs/helixdb.md)).
+- **The store's requests** are SQL sent with their parameters bound through
+  `database/sql` over pgx: `internal/store/postgres` is the one package that
+  speaks to the database, and its contract is
+  [docs/postgresql.md](docs/postgresql.md).
 
 ### Rules that are specific to this repo
 
@@ -111,7 +107,7 @@ an issue with a closing keyword (`closes #12`) so it closes on merge.
 2. Open the PR against `svetlovtech/capsa:main`. Describe what changes for the
    user, not what the diff contains.
 3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences
-   of the bundled modules, `go test -race -shuffle=on` with a HelixDB server,
+   of the bundled modules, `go test -race -shuffle=on` with a test database,
    the coverage gate, govulncheck, the GoReleaser config, a build of every
    release target, the smoke test. The title is a Conventional Commit, and a
    change under `.github/` passes actionlint and zizmor too (the `Workflows`
@@ -119,13 +115,6 @@ an issue with a closing keyword (`closes #12`) so it closes on merge.
 4. Keep the PR to one change. A refactor and a feature in one PR are two PRs.
 5. Update `CHANGELOG.md` under `[Unreleased]` for anything a user would notice,
    and the README when a flag, a variable or a tool changes.
-
-## HelixDB image updates
-
-The [HelixDB image watch](.github/workflows/helix-watch.yml) runs every Monday
-at 08:17 UTC and opens an upgrade checklist when a tag of the server image is
-newer than the Compose pin. To test the comparison, use **Run workflow** and set
-`expect` to a tag such as `v0.0.99`.
 
 ## Security reports
 

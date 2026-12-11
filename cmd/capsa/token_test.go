@@ -188,7 +188,7 @@ func TestTokenCreateClientUsage(t *testing.T) {
 			assert.Contains(t, out.stderr, tt.want)
 			assert.Contains(t, out.stderr, "run `capsa --help` for usage")
 			assert.Empty(t, out.stdout, "nothing is printed as a result")
-			assert.NotContains(t, out.stderr, "CAPSA_HELIX_URL is required", "the configuration was not read")
+			assert.NotContains(t, out.stderr, "CAPSA_DATABASE_URL is required", "the configuration was not read")
 		})
 	}
 }
@@ -282,7 +282,7 @@ func TestTokenCreateClientStdio(t *testing.T) {
 	url := scratch(t)
 	key := "MARKER-embeddings-api-key"
 	envFile := filepath.Join(t.TempDir(), "capsa.env")
-	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_HELIX_URL="+url+"\nCAPSA_EMBEDDINGS_API_KEY="+key+"\nCAPSA_LOG_LEVEL=debug\n"), 0o600))
+	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_DATABASE_URL="+url+"\nCAPSA_EMBEDDINGS_API_KEY="+key+"\nCAPSA_LOG_LEVEL=debug\n"), 0o600))
 	t.Setenv("ENV_FILE", envFile)
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -340,14 +340,14 @@ func TestTokenCreateClientStdio(t *testing.T) {
 
 	// The file wins over the environment: one that sets CAPSA_TOKEN is refused.
 	withToken := filepath.Join(t.TempDir(), "with-token.env")
-	require.NoError(t, os.WriteFile(withToken, []byte("CAPSA_HELIX_URL="+url+"\nexport CAPSA_TOKEN=mem_someoneelses\n"), 0o600))
+	require.NoError(t, os.WriteFile(withToken, []byte("CAPSA_DATABASE_URL="+url+"\nexport CAPSA_TOKEN=mem_someoneelses\n"), 0o600))
 	t.Setenv("ENV_FILE", withToken)
 	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "x", flagClient, clientOpencode, flagTransport, transportStdio)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "sets CAPSA_TOKEN")
 	assert.Empty(t, out.stdout)
 	clearSettings(t) // the refused run loaded that file into the environment
-	t.Setenv(envHelixURL, url)
+	t.Setenv(envDatabaseURL, url)
 	code, out = runArgs(t, "stats")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, len(clients), mustJSON(t, out)["tokens"], "nothing was minted for the refused entry")

@@ -10,7 +10,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // wakePending takes a wake when one waits, and says whether it did: without blocking.
@@ -27,9 +27,9 @@ func wakePending(wakes <-chan struct{}) bool {
 // there is something to read. A write the server refuses wakes it too — the ping says that something
 // may have changed and never what — and the feed then has nothing new.
 func TestAWriteWakesTheChangeFeed(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix}, nil)
-	require.NoError(t, srv.Start(context.Background(), client, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "feed", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	for wakePending(srv.feed.Wake()) { // what the start and the token wrote

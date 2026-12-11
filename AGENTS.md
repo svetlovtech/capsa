@@ -36,18 +36,24 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      `capsa import` is a way in once and `capsa export` a way out. `memory_store`
      is the tool for knowledge that must be found later, and its description
      says so.
-  2. Retrieval is **vector search + re-scoring, with a word search as the
-     fallback**. The cross-encoder reranker (`internal/rerank`) is an opt-in
-     second stage behind `CAPSA_RERANK_BASE_URL` — once configured, on for the
-     words and off for the vectors (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`)
-     — and judges the best chunk of each of the first twenty concepts, never the
-     first twenty chunks ([the benchmark](docs/benchmark.md)). **No LLM call is
-     in the retrieval path.** The word search is **BM25 on the engine's own
-     index over a chunk's text**: every chunk is in it from its write (no
-     vector, no backfill), and `store.SearchFTS` matches the query's terms with
-     the engine's tokeniser —
+  2. Retrieval is **the hybrid of the vector and the word search by default** —
+     both legs asked at once under the one filter, fused by reciprocal rank at
+     k = 60, one copy in `internal/service`; `memory_search` takes `mode`
+     (`hybrid`, the default, `vector`, `word`). Without a provider, or when it
+     fails, the word search answers alone and `fallback_reason` says why. The
+     cross-encoder reranker (`internal/rerank`) is an opt-in second stage
+     behind `CAPSA_RERANK_BASE_URL` — once configured, on for the words and off
+     for the vectors and the hybrid (`CAPSA_RERANK_WORDS`,
+     `CAPSA_RERANK_VECTOR`) — and judges the best chunk of each of the first
+     twenty concepts, never the first twenty chunks
+     ([the benchmark](docs/benchmark.md)). **No LLM call is
+     in the retrieval path.** The word search is **a BM25 over a chunk's text
+     by pg_textsearch, under `simple`**: every chunk is in its index from its
+     write (no vector, no backfill), and `store.SearchFTS` matches the query's
+     terms with that tokeniser —
      no language named, no stemming, no prefix, the terms ORed, the heading not
-     matched. It is a fallback. **Its recall on the graph is 58.6 % R@5 and
+     matched; the tokeniser is the measured one. **Its recall
+     on the store before 0.5.0 was 58.6 % R@5 and
      MRR@10 0.419** — through the product, 75 questions, 2026-12-05
      ([the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
@@ -79,9 +85,11 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
 ## 1. What capsa is
 
 A memory and knowledge base for AI agents. OKF v0.3 markdown bundles (typed
-concepts with YAML frontmatter and links) live in **HelixDB** — one server, named
-by `CAPSA_HELIX_URL`, that only capsa talks to (the graph's shape is the package
-comment of `internal/helixdb/schema.go`). Agents reach them over MCP —
+concepts with YAML frontmatter and links) live in **PostgreSQL** — PostgreSQL 17
+with pgvector and pg_textsearch, one database named by `CAPSA_DATABASE_URL`, that
+only capsa talks to (the store's contract is
+[docs/postgresql.md](docs/postgresql.md); the schema's ledger is applied at every
+start). Agents reach them over MCP —
 Streamable HTTP at `/mcp` and stdio (`capsa mcp`), protocol revision
 2026-07-28 — with bearer tokens that carry scopes (`read`, `write`, `admin`)
 and an optional bundle restriction. What a token sees is the configured tool
@@ -94,9 +102,10 @@ peer under a loopback name in `Host` alone (404 from any other).
 
 Request flow: agent → `internal/bearer` (token → scope; the session's cookie on
 the admin API) → `internal/mcp` or `internal/api` (handlers, no logic) →
-`internal/service` (domain logic; it never speaks to the graph) →
-`internal/store` (the only place that reads or writes content and builds a
-request) → `internal/helixdb` (the client of one server) → HelixDB.
+`internal/service` (domain logic; it never speaks to the database) →
+`internal/store` (the contract: the types, the errors, the cursors, `Store`) →
+`internal/store/postgres` (the one implementation, the only package that speaks
+to the database) → PostgreSQL.
 
 ## 2. Commands
 
@@ -106,11 +115,10 @@ pass.
 ```bash
 go build ./... && go vet ./...
 go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages: no server
-go test -race ./...                         # unit + server tests. testdb starts a HelixDB (v0.0.21) per test binary — from the pinned image (Docker), HELIX_BIN or HELIX_URL; without one they skip
+go test -race ./...                         # unit + server tests. testdb starts a PostgreSQL per test binary — from DATABASE_URL, PG_BIN or PG_IMAGE (Docker); without one they skip
 go test -race -count=1 -p 1 ./internal/store/postgres/  # the tests on PostgreSQL: testdb starts a server from DATABASE_URL, PG_BIN or PG_IMAGE; without one they skip (docs/postgresql.md §2)
-go test -race -count=1 -p 1 ./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/   # the store's suite on both servers at once: HELIX_BIN names the HelixDB server and one of PG_IMAGE, PG_BIN, DATABASE_URL the PostgreSQL one; with both set nothing skips, and a skip is not a pass
-HELIX_URL=http://127.0.0.1:6969 go test -race -count=1 ./internal/helixdb/ -run '^TestLive'   # the live tests: a server that is already running, a throwaway
-go test -race ./internal/store/ -run TestSearchFTSMatchesWordsAsTheIndexTokenises -v   # one test
+go test -race -count=1 -p 1 ./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/   # the store's suite: one of PG_IMAGE, PG_BIN, DATABASE_URL names the server; without one nothing skips, and a skip is not a pass
+go test -race -count=1 -p 1 ./internal/store/postgres/ -run TestSuiteSearch -v   # one family of the store's suite over the PostgreSQL store
 make cover                                  # the suite with a profile
 golangci-lint run ./...                     # the CI gate (.golangci.yml; from the repo root)
 golangci-lint fmt ./...                     # gofmt + goimports
@@ -121,14 +129,15 @@ CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as 
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence
 ```
 
-`scripts/smoke.sh` takes `CAPSA_BIN` and optionally `SMOKE_HELIX_URL` (a server
-used as it is — nothing in it is emptied, so no bundle of it may be named
-`smoke` or `harbor`; without it a throwaway container of the pinned image is
-started). By hand, with a server at `127.0.0.1:6969` (`docker compose up -d helix`):
+`scripts/smoke.sh` takes `CAPSA_BIN` and optionally `SMOKE_DATABASE_URL` (a
+database used as it is — nothing in it is emptied, so no bundle of it may be
+named `smoke` or `harbor`; without it a throwaway container of the pinned image
+is started). By hand, with a database named in `CAPSA_DATABASE_URL`
+(`docker compose up -d` starts the compose file's):
 
 ```bash
-CAPSA_HELIX_URL=http://127.0.0.1:6969 go run ./cmd/capsa doctor --fix
-CAPSA_HELIX_URL=http://127.0.0.1:6969 CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1 CAPSA_EMBEDDINGS_MODEL=bge-m3 CAPSA_EMBEDDINGS_QUERY_INSTRUCTION= go run ./cmd/capsa serve
+CAPSA_DATABASE_URL=postgres://…/capsa go run ./cmd/capsa doctor --fix
+CAPSA_DATABASE_URL=postgres://…/capsa CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1 CAPSA_EMBEDDINGS_MODEL=bge-m3 CAPSA_EMBEDDINGS_QUERY_INSTRUCTION= go run ./cmd/capsa serve
 go run ./cmd/capsa import --dir testdata/smoke --slug smoke
 ```
 
@@ -138,12 +147,11 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 
 | Path | What | Rules |
 |---|---|---|
-| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `user.go` (`user add`, `list`, `passwd`, `disable`, `enable`), `token.go` (`token create`, `list`, `revoke`; a revoke frees the name for the next token, the node keeps it as `called`; `--client` prints a client's entry over `--transport http\|stdio` — opencode, claude-code, codex — and `--apply` runs it), `bundle.go` (`import` with `--exclude` and `--prune`, `export` — `--vectors` adds the sidecar, taken by an import of the same identity —, `index`, `stats`), `init.go` (`init`: the env file first, `0600`; a usage error before anything is written; a failed step leaves what stands), `hook.go` (`hook session-start`, `hook pre-compact` — with `--summary`, the instruction for a compaction summary; both fail open), `mcp.go` (`mcp`: stdio, as the token in `CAPSA_TOKEN`; an entry names an env file through `ENV_FILE`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. JSON on stdout (`printJSON`), diagnostics on stderr. Commands never touch the graph: `c.service()`. `user add`: the password twice from the tty, or `--password-stdin` — never a flag, never an output; no token of its own, the audit actor `cli:user`. `--client`'s shape is looked up anew the day it is written. `cli.load` makes the process's meter (`Config.Meter`), `cli.wire` binds it to the repository and `cli.close` flushes it at the command's end — `capsa mcp`'s too. |
+| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `user.go` (`user add`, `list`, `passwd`, `disable`, `enable`), `token.go` (`token create`, `list`, `revoke`; a revoke frees the name for the next token, the node keeps it as `called`; `--client` prints a client's entry over `--transport http\|stdio` — opencode, claude-code, codex — and `--apply` runs it), `bundle.go` (`import` with `--exclude` and `--prune`, `export` — `--vectors` adds the sidecar, taken by an import of the same identity —, `index`, `stats`), `init.go` (`init`: the env file first, `0600`; a usage error before anything is written; a failed step leaves what stands), `hook.go` (`hook session-start`, `hook pre-compact` — with `--summary`, the instruction for a compaction summary; both fail open), `mcp.go` (`mcp`: stdio, as the token in `CAPSA_TOKEN`; an entry names an env file through `ENV_FILE`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. JSON on stdout (`printJSON`), diagnostics on stderr. Commands never speak to the database: `c.service()`. `user add`: the password twice from the tty, or `--password-stdin` — never a flag, never an output; no token of its own, the audit actor `cli:user`. `--client`'s shape is looked up anew the day it is written. `cli.load` makes the process's meter (`Config.Meter`), `cli.wire` binds it to the repository and `cli.close` flushes it at the command's end — `capsa mcp`'s too. |
 | `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif`, `--rules`, `--exclude PATTERN`, `--strict`, `--fix` with `--yes`. A lint that is not a fix prints the bundle's hygiene (`okf.HygieneOf`). | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change. The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
-| `cmd/capsa/config.go` | `capsa config`: `show` (secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]`, `check`. The shared keys live once in `configSettings`; a database's key is a pattern there, and `settingsOf` makes its row at run for each database named. | Usage errors through `usagef` first. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_HELIX_URL` is masked wherever capsa quotes it. |
+| `cmd/capsa/config.go` | `capsa config`: `show` (secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]`, `check`. The shared keys live once in `configSettings`; a database's key is a pattern there, and `settingsOf` makes its row at run for each database named. | Usage errors through `usagef` first. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_DATABASE_URL` is masked wherever capsa quotes it. |
 | `internal/api/` | Admin REST handlers under `/api/admin`, the HTTP API for automations under `/api/v1` (`v1.go`: the routes and the index; `openapi.go`: [docs/api.md](docs/api.md)), the login's three routes (`login.go`: `POST /login`, `POST /logout`, `GET /me`). One file per resource — `bundles.go`, `concepts.go`, `search.go`, `status.go`, `usage.go` (`GET /api/admin/usage`: the providers' use over the days asked — whole-installation data, 403 to a bundle-restricted token), `update.go`, `tokens.go`, `lint.go`, `hygiene.go`, `tasks.go` — mounted by `admin.go` (`Register`, `wholeInstallation`, `existingBundle`); `keys.go` holds the repeated strings. | Routes only; logic in `service`. The document is generated and never edited (`TestOpenAPIDocument`). The login's routes are outside the bearer, mounted through `bearer.MountLoopbackOnly` (`loopback.go`), and the login is under the origin check too. |
 | `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)` and `WrapAdmin` (`gate.go`); `LoopbackOnly`, `MountLoopbackOnly`, `LoopbackRoutes` (the six loopback-only routes, each with a method-less twin of its pattern), `RefusalLog` (`loopback.go`), `SetSessionCookie`, `Peer`, `LoopbackHost`, `LoopbackName` (`gate.go`). | MCP and admin API both go through it; never authenticate elsewhere. `/mcp` keeps `Wrap` and reads no cookie (`internal/mcp/cookie_test.go`). A session's cookie is admitted on the admin API alone, from the console's own origin and from loopback (the TCP peer — never a header). A bearer is exempt from the origin check; a session carries the `admin` scope alone and no bundle restriction. A refusal is one line a minute for each kind, by the peer and by the name, at `warn`: the peer's address and the route's name. The loopback-only routes answer a loopback peer under a loopback name in `Host` alone (`LoopbackHost`): another name gets the mux's own 404. |
-| `internal/helixdb/` | The client of one HelixDB server: `Client.Exec`, `Client.Cypher`, `RetryPolicy` (a 409 is sent again, a bounded number of times; an unknown outcome never is), `Ensure(ctx, dim)`, `Indexes(dim)`. The graph's contract is the package comment of `schema.go`. | It speaks to the server and nothing else: the shape of the graph and every request live in `internal/store`. Nothing is sent that was not measured first ([docs/helixdb.md](docs/helixdb.md)). |
 | `internal/embed/` | `Provider` (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, three attempts on what can change), `cache.go` (`NewCached`: the query vectors, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror), `NewFake(dim)` for tests; every HTTP exchange is reported to the meter once it has returned (`OpenAIConfig.Report`). | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses. |
 | `internal/feedsignal/` | The change feed's wake: `New()`, `(*Signal).Ping()`, `(*Signal).Wake()`. | A leaf: the repository pings it after a write (`repo.SetWake`) and the event streams' reader waits on it. A wake says that something changed and never what — the rows are read from the feed. A nil `Signal` is nobody's: `Ping` does nothing, `Wake` never yields. |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
@@ -151,27 +159,27 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/updatecheck/` | The release check: `New(current, on, …)`, `(*Checker).Check`, `.Latest`, `.State`, `.Run`, `Newer`, `RetryAfter`. | The one call capsa makes on its own to a third party: one GET of GitHub's latest release, no token, no body, the running version in the `User-Agent`. `capsa serve` alone runs its schedule (a minute after the start, then once a day); never `capsa mcp`, never a test — a Config built by hand is off, and a test sets the clock, the client and the address. A failure is a class (`timeout`, `unreachable`, `status`, `shape`), never an error to a user and never a line above `debug`. |
 | `internal/rerank/` | The optional cross-encoder stage: `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set, then on for the words and off for the vectors (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`); one call is bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s); a failure falls back to the search order. Every HTTP exchange is reported to the meter once it has returned (`Config.Report`). |
 | `internal/usage/` | `Call`, `Role`, `Kind`, `Reporter`, `Send`, `HostOf`; the `Meter` (`meter.go`: `NewMeter`, `Bind`, `Report`, `Flush`, `Close`, `Held`). | One call per HTTP exchange, reported by the client that sent it once it has returned: a batch split in two is two, a retried request's failure is a call that failed, the fallback's is on its own host, and a cached query sends nothing and counts nothing. The endpoint's host alone — never the user info of an address. The tokens are the provider's own: a call whose answer reports none is counted under `no_usage` and adds none. The meter holds its deltas and grows the rows in one unawaited request ten seconds after its last flush, and once more before the process ends; a failed flush is held again and is one log line of counts. `Config.Meter` is made once per process in `cli.load`; a `Config` built by hand has none and counts nothing. |
-| `internal/service/` | Domain logic: import/export, put/deprecate (`near.go`: `NearOf`), `Search` (vector → reranker → `lexRerank` → `diversify`), the near pass (`near_pass.go`: `NearPass`, `NearPassAll`, `NearWaiting`, `NearEdges`), the hygiene of a stored bundle (`hygiene.go`), tokens, indexing, logs, the providers' use as the route answers it (`usage.go`: `Usage`, the rows of the days asked and their sums per role and kind, `usd` at the operator's price), `users.go` (the console's login: PBKDF2-HMAC-SHA256 at 600,000, the throttle, `Login`, `SessionToken` (ONE read; the token is named by the login the session carries), `Logout`, `ExpireSessions`, `AddUser`), and `mayWrite`, the write-scope check at every tool and route that writes a concept, and `writable` (`scopes.go`), the bundle's policy beside it: `x-capsa-write: read_only` refuses every write but the import's, before any read. | It holds `store.Store`, the interface, and never the concrete repository. It never speaks to the graph. `NearOf` is a read of its own after the write, never inside its request, and unlogged. The near pass asks no provider and no model. The reranker gets the best chunk of each of the first `RerankCandidates` concepts (`onePerConcept`); `diversify` keeps one chunk of a concept among the first eight hits. |
+| `internal/service/` | Domain logic: import/export, put/deprecate (`near.go`: `NearOf`), `Search` (the hybrid's two legs, fused — the default; the reranker; `diversify`; `lexRerank` in the `vector` mode alone), the near pass (`near_pass.go`: `NearPass`, `NearPassAll`, `NearWaiting`, `NearEdges`), the hygiene of a stored bundle (`hygiene.go`), tokens, indexing, logs, the providers' use as the route answers it (`usage.go`: `Usage`, the rows of the days asked and their sums per role and kind, `usd` at the operator's price), `users.go` (the console's login: PBKDF2-HMAC-SHA256 at 600,000, the throttle, `Login`, `SessionToken` (ONE read; the token is named by the login the session carries), `Logout`, `ExpireSessions`, `AddUser`), and `mayWrite`, the write-scope check at every tool and route that writes a concept, and `writable` (`scopes.go`), the bundle's policy beside it: `x-capsa-write: read_only` refuses every write but the import's, before any read. | It holds `store.Store`, the interface, and never the concrete repository. It never speaks to the database. `NearOf` is a read of its own after the write, never inside its request, and unlogged. The near pass asks no provider and no model. The reranker gets the best chunk of each of the first `RerankCandidates` concepts (`onePerConcept`); `diversify` keeps one chunk of a concept among the first eight hits. |
 | `internal/service/edit.go`, `write_options.go` | `EditConcept` (`Edit{Section, Content, Append, Delete, Rename}`); `ExpectVersion`, `MustNotExist`, `ErrVersionConflict`, `StoredVersion`. | `expected_version` means one thing everywhere: absent is no check, `0` creates only, `n` must match. A retried write of unchanged content is a no-op success, never a conflict. A section edit refuses every Task (`ErrTaskBody`). |
 | `internal/service/rows.go` | `chunkInputs`, `linkInputs`, `conceptRow`: a parsed concept onto the rows the store takes — the concept, its chunks, its links — and the links made again from the stored files (`relinkBundleWith`). | |
 | `internal/service/changes.go` | The change feed: `Changes(ctx, tok, since *int64, bundle, limit)`, `ChangesAt(ctx, tok, at, bundle, limit)`, `Change`, `ChangePage`. | Identifiers and versions only. An absent `since` is a baseline at the head; `0` is the beginning. A time no row is at or after answers the baseline's page. The token's bundle restriction holds as on every read. |
 | `internal/service/tasks.go`, `task_*.go` | The task transitions around the lease: `TaskCreate`, `ClaimTask`, `ClaimNextTask`, `RenewTask`, `ReleaseTask`, `CompleteTask`, `FailTask`, `ListTasks`, `ReleaseExpiredTasks`; `task_caller.go`, `task_notes.go`. | Every transition is a version through `PutConcept`. Only the lease's token renews, completes, fails or releases. The audit detail carries identifiers, never a title, a reason or a body. |
 | `internal/service/lint.go` | `LintBundle`, `LintBundleAs`, `FixBundle`, `FixBundleAs` (audit `bundle.lint_fix`), `LintContent`. | Reads through `ListConceptContents`, writes through `PutConcept`. A bundle the token may not read answers `ErrNoBundle`, like an unknown one. |
-| `internal/store/` | The store on the graph, one file per family — `bundles.go`, `concepts.go`, `concepts_write.go`, `concepts_delete.go`, `chunks.go`, `chunk_*.go`, `versions.go`, `links_read.go`, `relink.go`, `near.go`, `listings.go`, `audit.go`, `seek.go`, `querylog.go`, `usage.go`, `tokens.go`, `tasks.go`, `task_*.go` — over `repo.go`, `types.go`, `page.go`, `write.go`, `decode.go`, `lease.go`, `props.go`, `doc.go` (the contract), `unbounded.go`, `missing_index.go`. `UpsertConceptIf` is the one write, under `WriteOptions`. | **The only package that reads or writes content, and the only one that builds a request.** Every value is stored as written. A write is one request whose audit row is its last entry; a page is a native read with one bound (doc.go). No transaction across requests and no lock: what needs several is a sequence, and its audit row says whether it completed. A limit bounds a read only when it stands before the order. `Bundle.Settings` holds how a bundle is indexed and, under `manifest`, what its last import's `index.md` said of it. After a write's request the repository pings the change feed's wake (`repo.SetWake`): the wake says that something changed, never what. |
-| `internal/store/search.go` | The two searches over one filter: `SearchVector` and `SearchFTS` (the word search: the query's text is a parameter, the engine's tokeniser splits it). | A chunk is indexed from its write. The word search names no language (§0). A chunk is ranked in `vector` mode only when the configured model made its vector. |
-| `internal/store/usage.go` | The usage rows: `GrowUsage` (the meter's sink — every delta in ONE request, sent unawaited: a row is looked up by its key and grown where it stands, made with the delta where it does not) and `UsageRows` (one page: the days asked, the newest first). | A row is a day, role, kind, model and host with counts — names and numbers, never a text. It is no audit row, grows no counter and is in no change feed: a write that records use (doc.go's one exception). Two writers leave the sum of their deltas: a conflicting request is sent again whole. |
-| `internal/store/tasks.go`, `task_*.go` | The lease is four properties of a `Task` concept: `ClaimTask` (one guarded request), `RenewTaskLease`, `ReleaseTaskLease`, `ClaimNextReadyTask`, `ListHeldTasks`, `ExpireTaskLeases`, the rank, the notes. | The server's clock decides when a lease has run out. A zombie task (in progress, no lease) is returned to every replica that reads it, and only the expected-version write lets one land. |
-| `internal/store/postgres/` | The store on PostgreSQL, built family by family beside the one on the graph; nothing reaches it yet. `New` applies the ledger (`Load`, `Apply` — the table `schema_migrations`, every migration in one transaction with its row) and the migrations in `migrations/` (`0001` holds every table). The core is ported: bundles, concepts, their versions and chunks, and the one write — one transaction, `auditRow` (`audit_write.go`) the one function that writes a row of the feed, called last by every write that carries one. Every other method is a stub in `stub_<family>.go`, answering `ErrNotBuilt`. The contract: [docs/postgresql.md](docs/postgresql.md). | The driver is `github.com/jackc/pgx/v5` through `database/sql`. `Apply` refuses a ledger that stands ahead of the binary and an applied migration whose file changed; a migration that fails leaves nothing of itself. A family deletes its own pair of stub files and touches no other. A server's message never leaves the package: every error is the package's own, made by the SQLSTATE (`errors.go`). |
-| `internal/store/storetest/` | The store's suite: black-box tests over `store.Store`, one function by family (`Core`, `CoreAudit`, …), each in a file of its own and run from a test file of each implementation with a `Factory` that gives an empty store. | A test seeds through the interface alone and asserts through its answers alone: the same function passes on both stores. Never `t.Parallel()`. A family lifts its tests here as they are, and calls its function in a test file of its own beside each store. |
+| `internal/store/` | The store's contract: `Store` (`store.go`), the types (`types.go`, and one file per family beside them — `bundles.go`, `chunks.go`, `tasks.go`, `tokens.go`, `usage.go`, `users.go`, `versions.go`, and the rest), the errors (`errors.go`). `UpsertConceptIf` is the one write, under `WriteOptions`. | The service holds this interface and never the concrete store. Every value crosses it as written. |
+| `internal/store/postgres/search.go` | The two searches over one filter: `SearchVector` and `SearchFTS` (the word search: the query's text is a parameter; pg_textsearch's tokeniser splits it), declared on `store.Store`. | A chunk is indexed from its write. The word search names no language (§0). A chunk is ranked in `vector` mode only when the configured model made its vector. |
+| `internal/store/usage.go`, `internal/store/postgres/usage.go` | The usage rows: `GrowUsage` (the meter's sink — every delta in ONE request, sent unawaited: a row is looked up by its key and grown where it stands, made with the delta where it does not) and `UsageRows` (one page: the days asked, the newest first). | A row is a day, role, kind, model and host with counts — names and numbers, never a text. It is no audit row, grows no counter and is in no change feed: a write that records use (the one exception). Two writers leave the sum of their deltas: a conflicting request is sent again whole. |
+| `internal/store/tasks.go`, `task_*.go`, `internal/store/postgres/task_*.go` | The lease is four properties of a `Task` concept: `ClaimTask` (one guarded request), `RenewTaskLease`, `ReleaseTaskLease`, `ClaimNextReadyTask`, `ListHeldTasks`, `ExpireTaskLeases`, the rank, the notes. | The server's clock decides when a lease has run out. A zombie task (in progress, no lease) is returned to every replica that reads it, and only the expected-version write lets one land. |
+| `internal/store/postgres/` | The store on PostgreSQL — the one implementation of `store.Store`. `New` applies the ledger (`Load`, `Apply` — the table `schema_migrations`, every migration in one transaction with its row) and the migrations in `migrations/` (`0001` holds every table). The families: bundles, concepts and their versions and chunks, the two searches and the word normalisation, the links, the literal lines, the near edges, tasks and their leases, the audit and the feed, the query log, the usage, the tokens, the users — and the one write is one transaction, `auditRow` (`audit_write.go`) the one function that writes a row of the feed, called last by every write that carries one. The contract: [docs/postgresql.md](docs/postgresql.md). | The driver is `github.com/jackc/pgx/v5` through `database/sql`. `Apply` refuses a ledger that stands ahead of the binary and an applied migration whose file changed; a migration that fails leaves nothing of itself. A server's message never leaves the package: every error is the package's own, made by the SQLSTATE (`errors.go`). |
+| `internal/store/storetest/` | The store's suite: black-box tests over `store.Store`, one function by family (`Core`, `CoreAudit`, …), each in a file of its own and run from an implementation's test file with a `Factory` that gives an empty store. | A test seeds through the interface alone and asserts through its answers alone. Never `t.Parallel()`. A family lifts its tests here as they are, and calls its function in a test file beside the store. |
 | `Dockerfile.db` | The database image `ghcr.io/svetlovtech/capsa-db`: PostgreSQL 17 with pgvector and pg_textsearch, and their NOTICE inside. | CI builds it from the tree for the tests; `.github/workflows/db-image.yml` pushes it when the file or the NOTICE changes on `main` ([docs/postgresql.md](docs/postgresql.md) §1). |
 | `internal/adminui/` | The admin console at `/admin/`: a React application — the sources in `ui/`, the committed bundle in `static/` (what the binary embeds). The design notes are `internal/adminui/DESIGN.md`. | The page is built with `npm run build` in `ui/` (Vite; Node v22): it writes `static/` and the hash of `ui/` beside it, and a test fails on a bundle that does not match its sources. The CSP: no inline script, no inline style (React's styles go through the CSSOM, never a `style` attribute), no CDN, no source map; API strings are text nodes. |
 | `server.go` | `Server`: the routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/api/v1`, `/admin/`, `/` — 302 to the console from loopback), the relink pass at start, the worker (the lease janitor always; chunks and a page of near edges when there is an embeddings provider), and the change feed's wake (`repo.SetWake`, the MCP server's `Options.Wake`) and the meter bound to the repository (`wire`).  The release check runs from `RunWorker` on a schedule of its own (`internal/updatecheck`); `wire` builds it. |
 | `okf/` | **Public** package: the OKF v0.3 consumer (the bundle scan with `ScanBundleOptions.Exclude`: a name at any depth, a directory with its tree, no `!`, no `**`), the Task vocabulary, the linter (`lint.go`, `fix.go`), `manifest.go` (`ParseManifest`: capsa's keys in a bundle's `index.md`) and `hygiene.go` (`HygieneOf`, `FactsOf`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
-| `internal/testdb/` | The tests' HelixDB: `New(t)`, `Another(t, …)`, `Main(m)` — every package that uses it carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }` — and, beside it, their PostgreSQL (`pg.go`): `NewPG(tb)` gives a test an empty database of its own, dropped when the test ends. | One server per test binary, its graph emptied before every test: never `t.Parallel()` with it. Without `HELIX_URL`, `HELIX_BIN` or Docker a test skips — a skip is not a pass. The PostgreSQL server comes from `DATABASE_URL` (adopted), `PG_BIN` (a child process) or `PG_IMAGE` (a container); without one of the three the test skips the same way ([docs/postgresql.md](docs/postgresql.md) §2). |
-| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, `Config.NewClient()`, `Config.NewRepo(ctx, client)` (the graph's indexes: built when missing, refused when one exists with another definition), `Config.NewService`. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. `UpdateCheck` is on unless `CAPSA_UPDATE_CHECK` is `off`: the one setting that makes capsa call a third party on its own. The two prices (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`) are the operator's, in USD per million tokens: unset they are nil and the tokens stand alone. `Config.Databases` is the table `CAPSA_HELIX_DATABASES` names: each meant for content — nothing is stored in or read from one yet; `capsa config check` alone asks them and builds their indexes — with a key of its own (`CAPSA_HELIX_API_KEY_<NAME>`); the home — the server `CAPSA_HELIX_URL` names — holds the installation, and `Config.NewDatabaseClient` opens one of the table as `NewClient` opens the home's. |
+| `internal/testdb/` | The tests' PostgreSQL (`pg.go`): `NewPG(tb)` gives a test an empty database of its own, dropped when the test ends; `Main(m)` — every package that uses it carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. | One server per test binary: never `t.Parallel()` with it. The server comes from `DATABASE_URL` (adopted), `PG_BIN` (a child process) or `PG_IMAGE` (a container); without one of the three the test skips — a skip is not a pass ([docs/postgresql.md](docs/postgresql.md) §2). |
+| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, `Config.NewStore(ctx)` (the schema's ledger: applied at every start; a ledger ahead of the binary, or an applied file that changed, is refused by name). | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. `UpdateCheck` is on unless `CAPSA_UPDATE_CHECK` is `off`: the one setting that makes capsa call a third party on its own. The two prices (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`) are the operator's, in USD per million tokens: unset they are nil and the tokens stand alone. `Config.Databases` is the table `CAPSA_DATABASES` names: `name=address`, an address a connection string in the URL form; the home — the database `CAPSA_DATABASE_URL` names — holds the installation, and each database the table names holds content; `capsa config check` asks each of them. |
 | `skills/` | `capsa-setup`, `capsa-resume`, `capsa-checkpoint`, `capsa-curate`. | Keep them in step with the CLI, the tools and the settings; every command in the setup skill must run, and every tool a skill names is in the catalog (`TestSkillsAreHeldToTheCatalog`). |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
-| `docs/` | `benchmark.md` (every figure the README quotes, with its day), `design.md`, `helixdb.md`, `postgresql.md` (the contract of the store on PostgreSQL, a section for every family), `mcp.md` and `api.md` (the two contracts), `lint.md`, `tasks.md`, `hooks.md` (the two hooks, and what each host does with what they print), `releases.md`, `hardening.md`, `licenses/`, `media/`. | A figure the README quotes is held by `benchmark.md` (`TestReadmeQuotesTheBenchmark`); no number is rounded anew. A number in a document is measured, and the document names its day. Nothing in the tree names a step, a lane or a run's report (rule 11). |
+| `docs/` | `benchmark.md` (every figure the README quotes, with its day), `design.md`, `postgresql.md` (the contract of the store on PostgreSQL, a section for every family), `mcp.md` and `api.md` (the two contracts), `lint.md`, `tasks.md`, `hooks.md` (the two hooks, and what each host does with what they print), `releases.md`, `hardening.md`, `licenses/`, `media/`. | A figure the README quotes is held by `benchmark.md` (`TestReadmeQuotesTheBenchmark`); no number is rounded anew. A number in a document is measured, and the document names its day. Nothing in the tree names a step, a lane or a run's report (rule 11). |
 | `site/` | The landing page, published by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts are SIL OFL 1.1; their licence is in `docs/licenses/`. |
 | `.goreleaser.yml`, `.github/workflows/release.yml`, `server.json` | The release chain ([docs/releases.md](docs/releases.md)). | One product name, one pitch line, the same asset names everywhere. |
 
@@ -219,8 +227,8 @@ machine); `.env.example` with a comment (`TestEnvExampleListsOnlyWhatTheServerRe
 
 **Add a write path** (a service method that stores a concept, a
 token, a bundle). A method of the store that another package calls is added to
-`store.Store`, the interface the service holds — and its port or its stub on PostgreSQL in the same pull
-request (`internal/store/postgres`): a stub names its method in the test beside its file. A concept goes through `UpsertConceptIf` under `WriteOptions`
+`store.Store`, the interface the service holds — and implemented on PostgreSQL in the same pull
+request (`internal/store/postgres`). A concept goes through `UpsertConceptIf` under `WriteOptions`
 — the expected version, the lease rule (`ExceptLeaseOf` with the calling token's
 id whenever the file is a Task), the scope check before anything is written —
 and the store records its audit row as the request's last entry, under the same
@@ -261,30 +269,32 @@ error it does not know is a 500, so add it there. Test in `admin_test.go`
 `internal/adminui/ui/src/` — then `npm run build` in `internal/adminui/ui` and a
 commit of `internal/adminui/static/` — if the page shows it.
 
-**Change the schema.** No migration ledger: a label, a property or an index is
-added to the package comment of `internal/helixdb/schema.go` and to `Indexes(dim)`;
-`Ensure` builds a missing index at the next start. An absent property is not
-there (never null), so a new one needs no backfill: its absence is the default,
-and a test pins that. An index that exists with another definition is refused,
-never dropped: that is a person's decision, and `capsa doctor` names it.
+**Change the schema.** The schema is the binary's: a migration file
+`NNNN_name.sql` under `internal/store/postgres/migrations/`, embedded in it,
+applied by the ledger at a start. A file that is applied is never edited: the
+ledger refuses a changed one. An index that exists with another definition is
+refused, never dropped: that is a person's decision, and `capsa doctor` names it.
 
-**Add a property that holds content.** Only `internal/store` reads or writes it:
-the decode of a node (`decode.go`) and the one request that writes it. A test
-pins that no log line, no error and no answer carries it.
+**Add a property that holds content.** Only `internal/store/postgres` reads or
+writes it: the column, plaintext, in the one place the row is written and in the
+reads that answer it. A test pins that no log line, no error and no answer
+carries it.
 
-**Change search.** The filter lives once: `store.Filter` and the one prefilter
-in `internal/store/search.go` — the token's restriction is the start of the
-traversal, tags go through `HAS_TAG` edges.
+**Change search.** The filter lives once: `store.Filter` and the one prefilter —
+the token's restriction stands in the SQL of both searches from the first bound.
 `TestTokenBundleRestrictionHoldsInEverySearchMode` and the default exclusion of
-non-current concepts are not negotiable. The word search names no language: a
-language's rule never enters the code; `CAPSA_FTS_NORM`, opt-in, is the one
-exception. Each search is one read request; its error carries the server's code,
-never its message (rule 1). Measure before you claim, through the product
-(`memory_search`), never through a spike's own loader, and on one corpus:
-[docs/benchmark.md](docs/benchmark.md). The graph's figures (2026-12-05): the
-vectors 80.0 % R@5, 90.0 % with `rerank-3-lite`; the word search 58.6 %. A number
-for the graph is written only after it is measured on it, with its day and its
-conditions, and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
+non-current concepts are not negotiable. The word search names no language:
+pg_textsearch runs under `simple`, and a language's rule never enters the code;
+`CAPSA_FTS_NORM`, opt-in, is the one exception. Each search is one query; its
+error carries the SQLSTATE class alone, never the server's message (rule 1).
+Measure before you claim, through the product (`memory_search`), never through a
+spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
+The store before 0.5.0, measured through the product (2026-12-05): the vectors
+80.0 % R@5, 90.0 % with `rerank-3-lite`; the word search 58.6 % R@5. The store
+on PostgreSQL is measured the same way, and its figures stand in the same
+document with their day. A number is written only after it is measured, with its
+day and its conditions, and the README quotes it from there
+(`TestReadmeQuotesTheBenchmark`).
 `capsa eval run` writes the JSON that `capsa eval compare` sets against the last
 run, exiting 1 on a drop (README, "Measure").
 
@@ -299,8 +309,9 @@ skill.
 and exits non-zero on one it does not recognise or on a `NOTICE` file not
 reproduced under `docs/licenses/notices/<module>/` (`docs/licenses/README.md`);
 the release ships a generated `THIRD-PARTY.md`. A licence it has never seen gets
-a signature in the script. The HelixDB image's tag is the container's line
-(v0.0.N): when it moves, the engine's version in the person-facing texts (the
+a signature in the script. The database image's tag (`ghcr.io/svetlovtech/capsa-db`)
+is the container's line (17): when it moves, the engine's version in the
+person-facing texts (the
 README, CONTRIBUTING, the env template, the Dockerfile's comment, `server.json`,
 the setup skill, the landing) moves in the same pull request.
 
@@ -322,8 +333,8 @@ agent's run has ended — a clean tree proves nothing about a running one.
 1. **Never log content, query text or secrets.** Log identifiers (slug, path,
    token name) and counts. A token, a concept body, a chunk text and a search
    query never reach a log line, an error or an HTTP body.
-2. **Content is read and written only in `internal/store`**, the only package
-   that speaks to the graph; the service and the transports never do.
+2. **Content is read and written only in `internal/store/postgres`**, the only
+   package that speaks to the database; the service and the transports never do.
 3. **Every search mode applies the token's bundle restriction** through
    `store.Filter.BundleIDs`, never in a branch that resolves a bundle name. A
    foreign bundle answers as an unknown one on every route and every tool, a
@@ -337,23 +348,20 @@ agent's run has ended — a clean tree proves nothing about a running one.
 5. **No setting takes a key.** Storage is described by its protection, never
    by the absence of one: a document that mentions storage says how the data is
    protected, with a link to `docs/hardening.md`, or says nothing.
-6. **The word search index is there before any search.** A chunk is in it from
-   its write, and every process finds the graph's indexes built at its start
-   (`Config.NewRepo` through `helixdb.Ensure`); anything that needs a chunk's
-   words reads through the store.
-7. **No LLM in retrieval; hybrid ranking is never the default.** A failing
-   reranker falls back to the search order, never to an error.
+6. **The word search index is there before any search.** The BM25 index is over
+   the chunk's text column and is created with its table; a chunk is in it from
+   its write, and anything that needs a chunk's words reads through the store.
+7. **No LLM in retrieval; the hybrid of the vectors and the words is the
+   search's default** ([docs/design.md](docs/design.md) §7). A failing reranker
+   falls back to the search order, never to an error.
 8. **Tests come in kinds, and a test says its kind by what it calls — never by
-   its name alone** (`TestLive*` is the one name that is a kind):
+   its name alone**:
    - Unit — no server: the logic under an interface, `embed.NewFake`,
      `httptest`. A unit test never imports `internal/testdb`.
-   - With the test server — `testdb.New(t)`, or `testdb.Another(t, …)` for a
-     second one; never `t.Parallel()`; the package carries
+   - With the test server — `testdb.NewPG(t)` gives the store's tests an empty
+     database; never `t.Parallel()`; the package carries
      `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. Without a server
      (§2) it skips, and a skip is not a pass.
-   - Live — `TestLive*`, in `internal/helixdb` alone: what the engine does with
-     a request, on a throwaway named by `HELIX_URL` — one empties the whole
-     graph. CI fails on a skip.
    - Over private material — skips without it, on purpose (`X1_KEPT_DIR`,
      `X1_QUESTIONS`): such a test never runs on a runner and never carries the
      material.
@@ -384,8 +392,8 @@ agent's run has ended — a clean tree proves nothing about a running one.
 The installer's messages, each with its cause and its fix: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 - A green `go test ./...` proves what ran, not what was skipped — the server
-  tests skip without Docker, `HELIX_BIN` or `HELIX_URL`, the live tests wherever
-  `HELIX_URL` is unset. Count the skips with the exit status of `go test` kept,
+  tests skip without `DATABASE_URL`, `PG_BIN` or `PG_IMAGE`. Count the skips
+  with the exit status of `go test` kept,
   never through a pipe: `go test -race -json ./... > suite.json; echo "go test
   exit=$?"; grep -c '"Action":"skip"' suite.json`.
 - `.env` in the working directory wins over the environment (`godotenv.Overload`);
@@ -411,11 +419,10 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   command exits 1 naming what would go. `--exclude` leaves its patterns out:
   never linted, never stored, counted `excluded`; with `--prune` it needs
   `--yes`.
-- `capsa doctor`: a `warn` leaves `ready` true and names what to run — a server
-  without `HELIX_DATA_DIR` (all is lost at its stop), a query without its index
-  under `queries.missing_indexes` (the seek by a time needs none). A server that
-  does not answer, and an index that exists with another definition, are
-  failures: `ready: false`.
+- `capsa doctor`: a `warn` leaves `ready` true and names what to run — a role
+  that may not create in its schema (a ledger at the head runs without it), a
+  database whose storage has fsync off. A server that does not answer, and an
+  index that exists with another definition, are failures: `ready: false`.
 - A word is matched whole: no prefix, no stemming (`backend` finds
   `backend_runet_ip`). A question in one language does not find an answer in
   another. Another bundle carrying the same words weighs a bundle's hits down
@@ -459,10 +466,11 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   It carries the service's configuration (`Config.NewService` builds it). The
   token is in the process's environment, which every child process reads: a stdio
   server gets the least token that suffices.
-- The vector indexes are the engine's; their recall on the graph is measured at
-  one scale — 5,758 chunks: 80.0 % R@5 ([the benchmark](docs/benchmark.md),
-  2026-12-05); another scale is not measured. `CAPSA_VECTOR_EF_SEARCH` is no
-  setting.
+- The vector indexes are pgvector's; the recall measured so far is the store
+  before 0.5.0's, at one scale — 5,758 chunks: 80.0 % R@5
+  ([the benchmark](docs/benchmark.md), 2026-12-05); another scale is not
+  measured, and no figure for pgvector's indexes stands yet.
+  `CAPSA_VECTOR_EF_SEARCH` is no setting.
 - A vector another *known* model made is never ranked; one with no recorded
   model keeps being ranked and is pending. Do not re-import — `capsa index` is
   the remedy.
@@ -476,8 +484,8 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   refused with the scope it needs; `write` does not imply `read`.
 - `memory_changes` with no `since` is a baseline at the head; a test that wants
   the history asks `since: 0`.
-- A page through the seek is not complete after the server's clock stepped back
-  ([docs/helixdb.md](docs/helixdb.md) §3).
+- A page is one indexed query with a keyset cursor; the cursor stays opaque
+  ([docs/postgresql.md](docs/postgresql.md)).
 - Over stdio a client sends `initialize` before any call; over HTTP the core is
   stateless.
 
@@ -517,7 +525,8 @@ on `main`.
 12. Native loading, after 0.3.0: Skills over MCP, if anyone asks for them —
     design.md §7's rejection of MCP resources is reversed for that extension
     alone when the work starts, with a commit that says why.
-13. Word search as BM25 — done. Not built: a hybrid with the vectors.
+13. Word search as BM25 — done. The hybrid of the vectors and the words is the
+    search's default (2026-12-10).
 14. Near edges — done: made from the stored vectors, by no model, and answered
     by `memory_get` with `near: true` ([docs/design.md](docs/design.md) §3). The
     console's Map draws them: a control chooses the links or the near edges.

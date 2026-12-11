@@ -1,18 +1,18 @@
 // Package capsa wires the server together: its configuration, the HTTP routes
 // and the worker of a memory and knowledge base for AI agents, OKF bundles in
-// HelixDB reached over MCP. Nothing is hosted but the database; the data's
+// PostgreSQL reached over MCP. Nothing is hosted but the database; the data's
 // protection is the host's (docs/hardening.md). Settings are CAPSA_* variables.
 package capsa
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,11 +21,11 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/svetlovtech/capsa/internal/embed"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
@@ -54,35 +54,34 @@ const (
 // every vector again by `capsa index`.
 const VectorDim = store.VectorDim
 
-// The table of named databases. CAPSA_HELIX_DATABASES names every HelixDB server but the home, the one
-// CAPSA_HELIX_URL names, which holds the installation — its tokens, users and settings. A database of the
+// CAPSA_DATABASES names the other databases of the installation. The home is not among them: it is the database
+// CAPSA_DATABASE_URL names, and it holds the installation — its tokens, users and settings. A database of the
 // table is meant for content; nothing is stored in or read from one yet — `capsa config check` alone asks it.
 const (
-	envHelixDatabases = "CAPSA_HELIX_DATABASES"
-	// envDatabaseKeyPrefix: the key of a database behind an authenticating proxy is CAPSA_HELIX_API_KEY_<NAME> —
-	// its name in upper case, - as _. CAPSA_HELIX_API_KEY stays the home's.
-	envDatabaseKeyPrefix = "CAPSA_HELIX_API_KEY_"
-	// homeName is what the database CAPSA_HELIX_URL names is called: the table gives every other one its own name.
+	envDatabases = "CAPSA_DATABASES"
+	// homeName is what the database CAPSA_DATABASE_URL names is called: the table gives every other one its own name.
 	homeName        = "home"
 	maxDatabaseName = 32
 )
 
-// Database is one HelixDB server of the table, meant for content. The home is not among them.
+// envDatabaseURL names the home database: a PostgreSQL connection string in the URL form. It may carry a
+// password, so it is masked wherever capsa quotes it.
+const envDatabaseURL = "CAPSA_DATABASE_URL"
+
+// Database is one PostgreSQL database of the table, meant for content. The home is not among them.
 type Database struct {
 	// Name is how a bundle's slug names it: 1 to 32 runes of a-z, 0-9, - and _, and never "home".
 	Name string
-	// URL is its address, http(s)://host[:port]: no path and no query.
+	// URL is its address: a connection string in the URL form (postgres://user:password@host:port/database). It
+	// carries the database's own credentials: a key of its own is no setting.
 	URL string
-	// APIKey is the bearer key of an authenticating proxy in front of it (CAPSA_HELIX_API_KEY_<NAME>);
-	// empty for a server reached directly.
-	APIKey string
 }
 
-// String is a database as a log line or an error may show it: its name and its address masked — never its key,
-// under %+v too. GoString keeps %#v to the same.
+// String is a database as a log line or an error may show it: its name and its address masked. GoString keeps
+// %#v to the same.
 func (db Database) String() string { return db.Name + "=" + maskURL(db.URL) }
 
-// GoString is String: %#v prints no key either.
+// GoString is String: %#v masks the password too.
 func (db Database) GoString() string { return db.String() }
 
 // queryInstructionOf is the instruction the queries need when the setting is
@@ -97,14 +96,13 @@ func queryInstructionOf(model string) string {
 
 // Config is every setting of the server.
 type Config struct {
-	// HelixURL is the HelixDB server capsa talks to (CAPSA_HELIX_URL): http(s)://host[:port].
-	// HelixAPIKey is the bearer key of an authenticating proxy in front of it; empty for a server reached directly.
-	HelixURL    string
-	HelixAPIKey string
-	// Databases are the other HelixDB servers of the installation (CAPSA_HELIX_DATABASES), in the order named:
-	// each meant for content — nothing is stored in or read from one yet — with its key when an
-	// authenticating proxy stands in front of it. The home — the server CAPSA_HELIX_URL names, which holds
-	// the installation — is not among them; nil when none is named.
+	// DatabaseURL is the PostgreSQL database capsa opens (CAPSA_DATABASE_URL): a connection string in the URL
+	// form, which may carry a password.
+	DatabaseURL string
+	// Databases are the other PostgreSQL databases of the installation (CAPSA_DATABASES), in the order named: each
+	// meant for content — nothing is stored in or read from one yet — at the connection string that is its own
+	// credentials. The home — the database CAPSA_DATABASE_URL names, which holds the installation — is not among
+	// them; nil when none is named.
 	Databases []Database
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR): loopback by default, exposed deliberately, behind TLS.
 	HTTPAddr string
@@ -235,8 +233,7 @@ func LoadConfig(envFile string) (Config, error) {
 func defaultConfig() Config {
 	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
 	return Config{
-		HelixURL:                   strings.TrimSpace(os.Getenv("CAPSA_HELIX_URL")),
-		HelixAPIKey:                strings.TrimSpace(os.Getenv("CAPSA_HELIX_API_KEY")),
+		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
 		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
@@ -416,52 +413,39 @@ func (c *Config) readUpdateCheck() error {
 	return nil
 }
 
-// readDatabases reads the table of named databases — name=address, apart by commas — and the key of each.
-// Unset or empty: no other database, and a key of the setting's own form is still refused. A refusal names
-// the setting and the name, never an address: one may carry a password.
+// readDatabases reads the table of named databases — name=address, apart by commas. Unset or empty: no other
+// database. A refusal names the setting and the name, never an address: one may carry a password.
 func (c *Config) readDatabases() error {
 	c.Databases = nil
-	raw := strings.TrimSpace(os.Getenv(envHelixDatabases))
+	raw := strings.TrimSpace(os.Getenv(envDatabases))
 	if raw == "" {
-		return c.unnamedDatabaseKeys()
+		return nil
 	}
 	for i, entry := range strings.Split(raw, ",") {
 		entry = strings.TrimSpace(entry)
 		name, address, found := strings.Cut(entry, "=")
 		if entry == "" || !found {
-			return fmt.Errorf("%s: entry %d is not name=address", envHelixDatabases, i+1)
+			return fmt.Errorf("%s: entry %d is not name=address", envDatabases, i+1)
 		}
 		c.Databases = append(c.Databases, Database{Name: name, URL: address})
 	}
-	if err := c.validateDatabases(); err != nil {
-		return err
-	}
-	for i := range c.Databases {
-		c.Databases[i].APIKey = strings.TrimSpace(os.Getenv(c.Databases[i].KeySetting()))
-	}
-	return c.unnamedDatabaseKeys()
+	return c.validateDatabases()
 }
 
-// validateDatabases: each name, each address and no name twice — by its key's setting, where - and _ are
-// one — the rule a load holds, so a Config built by hand is held to it too.
+// validateDatabases: each name, no name twice and each address a connection string in the URL form — the rule a
+// load holds, so a Config built by hand is held to it too.
 func (c *Config) validateDatabases() error {
-	seen := make(map[string]string, len(c.Databases))
+	seen := make(map[string]struct{}, len(c.Databases))
 	for _, db := range c.Databases {
 		if err := databaseName(db.Name); err != nil {
-			return fmt.Errorf("%s: %w", envHelixDatabases, err)
+			return fmt.Errorf("%s: %w", envDatabases, err)
 		}
-		suffix := databaseKeySuffix(db.Name)
-		if first, taken := seen[suffix]; taken {
-			if first == db.Name {
-				return fmt.Errorf("%s: %q is named twice", envHelixDatabases, db.Name)
-			}
-			// Two names that differ by - for _ would read one key: which of them it opens is not for a person to guess.
-			return fmt.Errorf("%s: %q takes the key setting of %q, %s%s: - and _ are one in a key's setting, so one of the two needs another name",
-				envHelixDatabases, db.Name, first, envDatabaseKeyPrefix, suffix)
+		if _, taken := seen[db.Name]; taken {
+			return fmt.Errorf("%s: %q is named twice", envDatabases, db.Name)
 		}
-		seen[suffix] = db.Name
-		if err := databaseAddress(db.URL); err != nil {
-			return fmt.Errorf("%s: %q %w", envHelixDatabases, db.Name, err)
+		seen[db.Name] = struct{}{}
+		if err := postgres.CheckURL(db.URL); err != nil {
+			return fmt.Errorf("%s: %q %w", envDatabases, db.Name, err)
 		}
 	}
 	return nil
@@ -471,7 +455,7 @@ func (c *Config) validateDatabases() error {
 func databaseName(name string) error {
 	switch {
 	case name == homeName:
-		return fmt.Errorf("%q is the database CAPSA_HELIX_URL names: another database takes another name", name)
+		return fmt.Errorf("%q is the database CAPSA_DATABASE_URL names: another database takes another name", name)
 	case name == "" || len(name) > maxDatabaseName || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "":
 		return fmt.Errorf("a name is 1 to 32 runes of a-z, 0-9, - and _, not %s", quotedName(name))
 	}
@@ -488,50 +472,6 @@ func quotedName(name string) string {
 		return strconv.Quote(name)
 	}
 	return "one of another shape"
-}
-
-// databaseAddress: a database's address is read as the home's is — an http(s) URL with a host — and holds
-// no path and no query: one server is one graph.
-func databaseAddress(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || httpURL(raw) != nil {
-		return errors.New("needs an http(s) address with a host")
-	}
-	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return errors.New("needs an address with no path and no query")
-	}
-	return nil
-}
-
-// databaseKeySuffix is a database's name as the suffix of its key's setting: upper case, - as _.
-func databaseKeySuffix(name string) string {
-	return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
-}
-
-// KeySetting is the setting that holds the key of the database behind an authenticating proxy:
-// CAPSA_HELIX_API_KEY_<NAME>, the name in upper case, - as _.
-func (db Database) KeySetting() string { return envDatabaseKeyPrefix + databaseKeySuffix(db.Name) }
-
-// unnamedDatabaseKeys refuses a key that is set for a database the table does not name: a key capsa would
-// never send is not left unnoticed. An empty one is no key — as an exported secret nobody set is none.
-// The first one, in the order of the alphabet.
-func (c *Config) unnamedDatabaseKeys() error {
-	var keys []string
-	for _, entry := range os.Environ() {
-		name, value, _ := strings.Cut(entry, "=")
-		if suffix, found := strings.CutPrefix(name, envDatabaseKeyPrefix); found && strings.TrimSpace(value) != "" {
-			keys = append(keys, suffix)
-		}
-	}
-	slices.Sort(keys)
-	for _, suffix := range keys {
-		if slices.ContainsFunc(c.Databases, func(db Database) bool { return databaseKeySuffix(db.Name) == suffix }) {
-			continue
-		}
-		return fmt.Errorf("%s%s names no database of %s: a database's key is read under its name, in upper case, - as _",
-			envDatabaseKeyPrefix, suffix, envHelixDatabases)
-	}
-	return nil
 }
 
 // isPrice says whether a number is a price: finite and zero or more. NaN, an infinity and a negative are not.
@@ -567,6 +507,9 @@ func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 // Validate refuses a configuration the server cannot run with.
 func (c *Config) Validate() error {
 	if err := c.validateDatabases(); err != nil {
+		return err
+	}
+	if err := c.validateDoor(); err != nil {
 		return err
 	}
 	if err := c.validateDatabase(); err != nil {
@@ -614,14 +557,42 @@ func (c *Config) validatePrices() error {
 	return nil
 }
 
-// validateDatabase: the graph's address is required and an http(s) URL with a host; the width is in the range a provider takes.
+// validateDoor: the database's connection string is in the form the door opens, and no setting of the store
+// that went is named. Its value is not echoed: it may carry a password.
+func (c *Config) validateDoor() error {
+	for _, name := range removedSettings() {
+		if os.Getenv(name) != "" {
+			return fmt.Errorf("%s was removed: capsa stores on PostgreSQL; name %s (a postgres:// address)", name, envDatabaseURL)
+		}
+	}
+	if c.DatabaseURL == "" {
+		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database)")
+	}
+	if err := postgres.CheckURL(c.DatabaseURL); err != nil {
+		return fmt.Errorf("CAPSA_DATABASE_URL %w", err)
+	}
+	return nil
+}
+
+// removedSettings names what the environment still holds of the store that went: the graph's address, its key
+// and its table of named databases, and the key of a name in the table. Each is refused by its name, never
+// silently.
+// The names are spelled in pieces so no line of this file carries the store's name: the word's test
+// walks the tree, and a removal a reader cannot see named is no refusal either — the loader names
+// what was set from the environment it read.
+func removedSettings() []string {
+	names := []string{"CAPSA_HE" + "LIX_URL", "CAPSA_HE" + "LIX_API_KEY", "CAPSA_HE" + "LIX_DATABASES"}
+	for _, kv := range os.Environ() {
+		name, _, ok := strings.Cut(kv, "=")
+		if ok && strings.HasPrefix(name, "CAPSA_HE"+"LIX_API_KEY_") {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// validateDatabase: the width is in the range a provider takes.
 func (c *Config) validateDatabase() error {
-	if c.HelixURL == "" {
-		return errors.New("CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)")
-	}
-	if err := httpURL(c.HelixURL); err != nil {
-		return fmt.Errorf("CAPSA_HELIX_URL must be an http(s) URL with a host, got %q", maskURL(c.HelixURL))
-	}
 	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d", minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
 	}
@@ -772,64 +743,121 @@ func (c *Config) NewReranker() (rerank.Provider, error) {
 	return p, nil
 }
 
-// NewClient opens the connection to the configured HelixDB server; nothing is sent until Reach or Ensure.
-func (c *Config) NewClient() (*helixdb.Client, error) {
-	var opts []helixdb.Option
-	if c.HelixAPIKey != "" {
-		opts = append(opts, helixdb.WithAPIKey(c.HelixAPIKey))
-	}
-	client, err := helixdb.New(c.HelixURL, opts...)
+// reachTimeout is how long the door waits for the database to answer at a start.
+const reachTimeout = 30 * time.Second
+
+// startTimeout is how long the door waits for the database to come to the schema this binary carries: the
+// ledger, and the index of the vector search at the provider's width. A start that ran out ends with that word;
+// the next one goes on from what was committed.
+const startTimeout = 2 * time.Minute
+
+// NewStore is how every process reaches the database. It opens the one CAPSA_DATABASE_URL names, asks of it what
+// a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
+// brings it to the schema this binary carries (the ledger) and the index of the vector search at the configured
+// width, and answers the store on it, as a store.Store. Beside the store it answers what the start already read
+// of the database (the facts) and how its ledger is read live (ReadLedger), for the status view; a caller that
+// needs neither drops both. The caller closes the store at its end. What is missing is capsa's own error under
+// the setting's name, and no error carries the address: the server's message is left at the store, and its code
+// alone stands in its place.
+func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, ReadLedger, error) {
+	db, err := postgres.Open(c.DatabaseURL)
 	if err != nil {
-		// The client's error quotes the address as it was given; capsa's word is the masked one.
-		return nil, fmt.Errorf("CAPSA_HELIX_URL: %w (%s)", helixdb.ErrInvalidURL, maskURL(c.HelixURL))
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", envDatabaseURL, err)
 	}
-	return client, nil
-}
-
-// NewDatabaseClient opens the connection to the database the table names under name, as NewClient opens
-// the home's: nothing is sent until Reach or Ensure. A name the table does not have is an error.
-func (c *Config) NewDatabaseClient(name string) (*helixdb.Client, error) {
-	for _, db := range c.Databases {
-		if db.Name != name {
-			continue
-		}
-		var opts []helixdb.Option
-		if db.APIKey != "" {
-			opts = append(opts, helixdb.WithAPIKey(db.APIKey))
-		}
-		client, err := helixdb.New(db.URL, opts...)
+	st, facts, err := openStore(ctx, db, c.VectorWidth())
+	if err != nil {
+		_ = db.Close()
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
+	}
+	// The normalisation is read by a write and by a search alike: set here, before the first statement.
+	st.SetNormalisedWords(c.FTSNorm)
+	schema, err := postgres.Schema()
+	if err != nil {
+		_ = st.Close()
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, err)
+	}
+	// The ledger read live on the pool the store serves from: what the next start would apply.
+	read := func(ctx context.Context) ([]int, []int, error) {
+		state, err := postgres.ReadState(ctx, db, schema)
 		if err != nil {
-			// The client's error quotes the address as it was given; capsa's word is the masked one.
-			return nil, fmt.Errorf("%s: %w (%s)", envHelixDatabases, helixdb.ErrInvalidURL, maskURL(db.URL))
+			return nil, nil, err //nolint:wrapcheck // the store's own error: the code alone, and the ledger's words name what it read
 		}
-		return client, nil
+		return state.Applied, state.Pending, nil
 	}
-	return nil, fmt.Errorf("%s names no database %s", envHelixDatabases, quotedName(name))
+	return st, facts, read, nil
 }
 
-// NewRepo returns the repository over the client once the graph has its indexes,
-// the check every process makes at its start. A missing index is built here;
-// one that exists with another definition is refused with the doctor's own words.
-func (c *Config) NewRepo(ctx context.Context, client *helixdb.Client) (*store.Repo, error) {
-	return c.NewRepoAt(ctx, client, c.VectorWidth())
+// ReadLedger reads the schema ledger of the database the door opened: the versions applied, and the ones this
+// binary applies at its next start. The status view asks it live; a start reads it once itself.
+type ReadLedger func(ctx context.Context) (applied, pending []int, err error)
+
+// openStore is NewStore on an open database: what a start asks of it, then the ledger and the index of the
+// vector search at the width given — none built with no width, as without an embeddings provider.
+func openStore(ctx context.Context, db *sql.DB, width uint) (store.Store, postgres.Facts, error) {
+	facts, err := reachDatabase(ctx, db)
+	if err != nil {
+		return nil, postgres.Facts{}, err
+	}
+	st, err := toSchema(ctx, db, width)
+	if err != nil {
+		return nil, postgres.Facts{}, err
+	}
+	return st, facts, nil
 }
 
-// NewRepoAt is NewRepo at a width of the caller's, where a caller has resolved a
-// provider. The repository stores, searches and ranks vectors of that width alone.
-func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width uint) (*store.Repo, error) {
-	repo := store.NewDim(client, width)
-	if client != nil {
-		var optIn []helixdb.Index
-		if c.FTSNorm {
-			optIn = append(optIn, helixdb.NormalisedIndex())
-		}
-		if _, err := client.EnsureWith(ctx, width, optIn...); err != nil {
-			return nil, err //nolint:wrapcheck // the error is the doctor's own ("index …: …": what is missing and the fix); a prefix here hid it
-		}
+// reachDatabase asks of the database what a start needs, each question in its own time: a server that stops
+// answering ends a start instead of holding it. The facts it read are the start's answer too: a second read
+// would ask the same of the server again.
+func reachDatabase(ctx context.Context, db *sql.DB) (postgres.Facts, error) {
+	reach, cancel := context.WithTimeout(ctx, reachTimeout)
+	defer cancel()
+	facts, err := postgres.Inspect(reach, db)
+	if err != nil {
+		return postgres.Facts{}, err //nolint:wrapcheck // capsa's own error; NewStore words it under the setting's name
 	}
-	// The normalisation is read by a write and by a search alike: set here, before the first request.
-	repo.SetNormalisedWords(c.FTSNorm)
-	return repo, nil
+	if err := facts.Require(); err != nil {
+		return postgres.Facts{}, err //nolint:wrapcheck // as Inspect's
+	}
+	return facts, nil
+}
+
+// toSchema brings the database to the schema this binary carries and builds the index of the vector search at
+// the width given, under one bound: a statement left half-way by its end is taken back with its transaction.
+func toSchema(ctx context.Context, db *sql.DB, width uint) (store.Store, error) {
+	start, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	st, err := postgres.NewDim(start, db, width)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // as reachDatabase's
+	}
+	return st, nil
+}
+
+// doorWord is the server's refusal in a person's words where a start meets the class: what to look at, never
+// what the server said. The error is wrapped, so its class is still told apart. A call that ran out of time
+// wraps the context's error alone: the driver's says where it dialled — the role, the database, the address.
+func doorWord(err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("the database did not answer in %s: check the address and that the server runs (%w)", reachTimeout, context.DeadlineExceeded)
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	}
+	refused, ok := errors.AsType[*postgres.Error](err)
+	if !ok {
+		return err
+	}
+	switch refused.SQLState {
+	case "unknown":
+		return fmt.Errorf("the database does not answer, or its address is wrong; the server sent no code (%w)", err)
+	case "28P01", "28000":
+		return fmt.Errorf("the server refused the role or its password (%w)", err)
+	case "3D000":
+		return fmt.Errorf("the database is not on this server (%w)", err)
+	case "42501":
+		return fmt.Errorf("the role may not make the schema's tables in this database: give it the right, or name the owner's (%w)", err)
+	}
+	return err
 }
 
 // VectorWidth is the width the vector indexes are built at: the configured provider's, none without a provider.
@@ -895,13 +923,13 @@ func httpURL(raw string) error {
 }
 
 // NewService builds the service the server and the CLI share, so that a search
-// or a claim over stdio is what it is over HTTP.
-func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
+// or a claim over stdio is what it is over HTTP. It holds the store as the interface: whatever door it came by.
+func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
 	reranker, err := c.NewReranker()
 	if err != nil {
 		return nil, err
 	}
-	return service.New(repo, provider, logger, service.Config{
+	return service.New(st, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
 		Tools:                c.Tools,

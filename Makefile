@@ -1,10 +1,11 @@
 # capsa — build, test and run. `make help` lists the targets.
 #
 # Everything runs with GOWORK=off: the module builds on its own, as in CI.
-# Tests need a HelixDB server: HELIX_BIN names the server binary the harness
-# starts one of per test binary (or HELIX_URL points at a running server) —
-# without either the tests that need a server skip themselves.
-#   make test HELIX_BIN=/path/to/helix-server
+# Tests need a store server: DATABASE_URL names a server that already runs,
+# PG_BIN a binary of one's own, PG_IMAGE an image (the pinned capsa-db image
+# when none is named). Without one of them the tests that need a server skip
+# themselves.
+#   make test DATABASE_URL=postgres://capsa:test@127.0.0.1:5432/capsa_test
 
 BINARY     := bin/capsa
 GO         := go
@@ -14,9 +15,9 @@ GOLANGCI   := golangci-lint
 # Coverage floor of `make coverage-gate`, the same as CI.
 COVERAGE_MIN := 70
 
-# Test and smoke settings pass through to the tools: `make test HELIX_BIN=…`.
-export HELIX_URL HELIX_BIN
-export SMOKE_HELIX_URL SMOKE_HELIX_IMAGE
+# Test and smoke settings pass through to the tools: `make test PG_BIN=…`.
+export DATABASE_URL PG_BIN PG_IMAGE
+export SMOKE_DATABASE_URL SMOKE_DATABASE_IMAGE
 export GOWORK := off
 
 .DEFAULT_GOAL := build
@@ -27,14 +28,14 @@ export GOWORK := off
 build:
 	$(GO) build $(LDFLAGS) -o $(BINARY) ./cmd/capsa
 
-## test: unit and server tests (HELIX_URL or HELIX_BIN from the environment)
+## test: unit and server tests (DATABASE_URL, PG_BIN or PG_IMAGE, from the environment)
 test:
-	@test -n "$(HELIX_URL)$(HELIX_BIN)" || echo "Neither HELIX_URL nor HELIX_BIN is set: the tests that need a server will skip themselves (e.g. make test HELIX_BIN=/path/to/helix-server)" >&2
+	@test -n "$(DATABASE_URL)$(PG_BIN)$(PG_IMAGE)" || echo "No store server is set (DATABASE_URL, PG_BIN or PG_IMAGE): the tests that need a server will skip themselves" >&2
 	$(GO) test -count=1 -coverprofile=coverage.out ./...
 
 ## test-race: the CI gate — race detector, shuffled order, no cache
 test-race:
-	@test -n "$(HELIX_URL)$(HELIX_BIN)" || echo "Neither HELIX_URL nor HELIX_BIN is set: the tests that need a server will skip themselves (e.g. make test-race HELIX_BIN=/path/to/helix-server)" >&2
+	@test -n "$(DATABASE_URL)$(PG_BIN)$(PG_IMAGE)" || echo "No store server is set (DATABASE_URL, PG_BIN or PG_IMAGE): the tests that need a server will skip themselves" >&2
 	$(GO) test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
 
 ## coverage-gate: the CI gate in one target — test-race, then fail below $(COVERAGE_MIN)%
@@ -78,7 +79,7 @@ image:
 	scripts/thirdparty.sh --notices > THIRD-PARTY.md
 	docker build --build-arg VERSION=$(VERSION) -t capsa:$(VERSION) .
 
-## up: start capsa and HelixDB with docker compose
+## up: start capsa and its database with docker compose
 up:
 	docker compose up -d
 

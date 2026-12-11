@@ -15,20 +15,20 @@
 # What it costs: nothing is published for capsa — the server is where the
 # host's own processes are, bound to loopback alone (CAPSA_HTTP_ADDR below),
 # on the port of the first file's published one: CAPSA_HTTP_PORT, 8116 by
-# default, set where CAPSA_HELIX_PORT is — the shell's environment first,
+# default, set where CAPSA_DATABASE_PORT is — the shell's environment first,
 # then the .env beside the compose file (`--env-file` names another file in
 # its place; docs.docker.com/compose/how-tos/environment-variables/
 # variable-interpolation, "Ways to set variables with interpolation", read
 # on 2026-12-08).
 # Reach it from another machine through a tunnel or a proxy on the host, as
-# the README says. HelixDB stays where the first file puts it — a container
-# on the bridge, its port published on loopback — and capsa reaches it where
-# it is published, 127.0.0.1:6969 (CAPSA_HELIX_PORT): the name `helix` is
-# Compose's network's, which the host's network does not resolve. Under the
-# `local-embeddings` profile the same: the endpoint published for it,
-# 127.0.0.1:8081 (CAPSA_EMBEDDINGS_PORT), named through COMPOSE_PROFILES as
-# the first file names the profile. A provider on the host is its loopback
-# address too — an Ollama at http://127.0.0.1:11434/v1.
+# the README says. The database stays where the first file puts it — a
+# container on the bridge, its port published on loopback — and capsa reaches
+# it where it is published, 127.0.0.1:5432 (CAPSA_DATABASE_PORT): the name
+# `capsa-db` is Compose's network's, which the host's network does not
+# resolve. Under the `local-embeddings` profile the same: the endpoint
+# published for it, 127.0.0.1:8081 (CAPSA_EMBEDDINGS_PORT), named through
+# COMPOSE_PROFILES as the first file names the profile. A provider on the
+# host is its loopback address too — an Ollama at http://127.0.0.1:11434/v1.
 #
 # Everything else of the service is the first file's — read_only, cap_drop,
 # security_opt, the staging volume, the environment list and what the
@@ -49,8 +49,11 @@ services:
     ports: !reset []
     networks: !reset []
     environment:
-      # The HelixDB container, where the first file publishes it on loopback.
-      - CAPSA_HELIX_URL=http://127.0.0.1:${CAPSA_HELIX_PORT:-6969}
+      # The database container, where the first file publishes it on loopback.
+      # The password is the same variable the first file's service refuses to
+      # start without; an operator's own CAPSA_DATABASE_URL in the shell or in
+      # the .env wins over this entry.
+      - CAPSA_DATABASE_URL=${CAPSA_DATABASE_URL:-postgres://${CAPSA_DATABASE_USER:-capsa}:${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}@127.0.0.1:${CAPSA_DATABASE_PORT:-5432}/${CAPSA_DATABASE_DB:-capsa}?sslmode=disable}
       # Bound to loopback on the host, on the port the first file publishes
       # (CAPSA_HTTP_PORT, 8116 by default). `:8116` as the first file has it
       # would be every interface of the host.

@@ -24,7 +24,7 @@ func TestTwoBundlesConnectByNothing(t *testing.T) {
 	}
 	// A search with no bundle spans the two; one that names a bundle stays in it.
 	both := e.must(toolMemorySearch, `{"query":"Paris Lisbon"}`)
-	assert.Equal(t, "vector", both["mode"])
+	assert.Equal(t, "hybrid", both["mode"])
 	assert.ElementsMatch(t, []string{"personal", "work"}, bundlesOf(both))
 	assert.ElementsMatch(t, []string{"work"}, bundlesOf(e.must(toolMemorySearch, `{"query":"Paris Lisbon","bundle":"work"}`)))
 

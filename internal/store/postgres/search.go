@@ -1,0 +1,233 @@
+package postgres
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+	"unicode"
+
+	"github.com/pgvector/pgvector-go"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The two searches. Each is one statement over the chunks of the concepts the filter keeps, and the ranking is the
+// index's: the vector search asks the index of the configured width, the word search the BM25 index. Neither calls
+// a model. The order among equal scores is Go's, as on the graph: the engine's tie is not an answer.
+
+// wordsIndex is the word search's index, over a chunk's text: the migration 0002 builds it with the schema.
+const wordsIndex = "chunks_by_words"
+
+// SearchVector ranks the chunks whose vector the configured model made — and, at the first width, those of no
+// recorded model — by cosine similarity to the query vector. A vector another model left is never ranked, and one of
+// another width is not a candidate. Everything the filter names stands before the ranking. The query vector is the
+// store's width; another is refused before anything is sent. The score is 1 − the cosine distance.
+func (s *Store) SearchVector(ctx context.Context, query []float32, f *store.Filter, limit int) ([]store.Hit, error) {
+	if s.dim <= 0 {
+		return nil, errors.New("vector search needs the width of the configured model: this store has none")
+	}
+	if len(query) != s.dim {
+		return nil, fmt.Errorf("query vector has %d dimensions, want %d", len(query), s.dim)
+	}
+	if !s.usableVector(query) {
+		return nil, errors.New("query vector is unusable: NaN, Inf or all zero")
+	}
+	if f.EmbeddingModel == "" {
+		return nil, errors.New("vector search needs the model the query vector was made with: without it a chunk of another model would be ranked beside it")
+	}
+	allowed, ok := allowedBundles(f)
+	if !ok || limit <= 0 {
+		return nil, nil // a bundle outside the token's restriction, or nothing asked: no statement
+	}
+	hits, err := s.searchVectors(ctx, query, f, allowed, limit)
+	if err != nil {
+		return nil, err
+	}
+	orderHits(hits)
+	return hits, nil
+}
+
+// What the vector search's transaction sets: how wide the index's list of candidates is, the scan that goes on past
+// the first candidates until the filter is satisfied — in the exact order of the distance — and where that scan
+// ends, so a filter that keeps nothing does not walk the whole index. The end is of tuples visited: a filter that
+// keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own.
+const (
+	vectorEFSearch       = `SET LOCAL hnsw.ef_search = 100`
+	vectorIterativeScan  = `SET LOCAL hnsw.iterative_scan = strict_order`
+	vectorMaxScanTuples  = `SET LOCAL hnsw.max_scan_tuples = 20000`
+	vectorCastExpression = `k.embedding::vector(%d)`
+)
+
+// searchVectors runs the statement of the vector search in a transaction of its own, so the settings hold for its
+// statements alone.
+func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Filter, allowed []string, limit int) ([]store.Hit, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("vector search: %w", mapErr(err))
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := setVectorSettings(ctx, tx); err != nil {
+		return nil, fmt.Errorf("vector search: %w", err)
+	}
+	hits, err := s.vectorStatement(query, f, allowed, limit).hits(ctx, tx, "vector search")
+	if err != nil {
+		return nil, err
+	}
+	return hits, mapErr(tx.Commit())
+}
+
+// setVectorSettings sets the three in the transaction given, so they hold for its statements alone.
+func setVectorSettings(ctx context.Context, tx *sql.Tx) error {
+	for _, setting := range []string{vectorEFSearch, vectorIterativeScan, vectorMaxScanTuples} {
+		if _, err := tx.ExecContext(ctx, setting); err != nil {
+			return mapErr(err)
+		}
+	}
+	return nil
+}
+
+// vectorStatement is the statement of the vector search, on the store's width. The index is over the expression the
+// order names, under the predicate the WHERE repeats: a vector stands, is as wide, and was made by the configured
+// model — or, at the first width, by no recorded model. The filter stands before the order, and the score is
+// 1 − the cosine distance.
+func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
+	q := &stmt{}
+	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, q.param(pgvector.NewVector(query).String()))
+	score := `1 - ` + distance
+	model := q.param(f.EmbeddingModel)
+	q.sql = hitColumns + score + hitFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
+		` AND (k.embedding_model = ` + model
+	if s.dim == store.FirstVectorDim {
+		// A vector of the time before the model was kept is ranked at the first width alone.
+		q.add(` OR k.embedding_model IS NULL`)
+	}
+	q.add(`)`)
+	q.filter(f, allowed)
+	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
+	return q
+}
+
+// SearchFTS ranks the chunks by the words of the query with BM25, over the same filter: the fallback when no
+// embedding provider answers. The word search names no language: the index is under PostgreSQL's own parser and the
+// configuration that lower-cases alone, the terms of the query are ORed, and the heading is not matched. The text
+// is a parameter: no syntax reaches a parser, and the index is named, as a prepared statement must name it. With
+// the normalisation on, the column read is text_norm and the query is made by the same normaliser (fts_norm.go).
+func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
+	if !hasTerm(text) {
+		return nil, nil
+	}
+	allowed, ok := allowedBundles(f)
+	if !ok || limit <= 0 {
+		return nil, nil
+	}
+	column, indexName, asked := `k.text`, wordsIndex, text
+	if s.norm {
+		if s.normErr != nil {
+			return nil, s.normErr
+		}
+		column, indexName, asked = `k.text_norm`, normWordsIndex, normWords(text)
+	}
+	hits, err := s.wordsStatement(column, indexName, asked, f, allowed, limit).hits(ctx, s.db, "word search")
+	if err != nil {
+		return nil, err
+	}
+	// The ordered scan of the index answers the matches alone. A plan that scores every row — the planner may
+	// prefer it on a small table — answers the rest at a score of zero, last: they are not hits.
+	hits = slices.DeleteFunc(hits, func(h store.Hit) bool { return h.Score <= 0 })
+	if len(hits) == 0 {
+		return nil, nil
+	}
+	orderWords(hits)
+	return hits, nil
+}
+
+// wordsStatement is the statement of the word search over one column, text or text_norm, through the index over it.
+// The score is the negative BM25, so the best rows come first; a row without the column scores NULL, not zero.
+func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, allowed []string, limit int) *stmt {
+	q := &stmt{}
+	query, index := q.param(asked), q.param(indexName)
+	rank := column + ` <@> to_bm25query(` + query + `, ` + index + `)`
+	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + hitFrom + ` WHERE true`
+	q.filter(f, allowed)
+	q.add(` ORDER BY ` + rank + ` LIMIT ` + q.param(limit))
+	return q
+}
+
+// hitColumns and hitFrom are what each search reads of a hit: the chunk's, its concept's and its bundle's slug.
+const (
+	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
+	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, `
+	hitFrom = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id`
+)
+
+// hits runs the statement, whose last column is the score, and reads one hit a row.
+func (b *stmt) hits(ctx context.Context, q querier, op string) ([]store.Hit, error) {
+	rows, err := q.QueryContext(ctx, b.sql, b.args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	hits := make([]store.Hit, 0)
+	for rows.Next() {
+		var (
+			h     store.Hit
+			score float64
+			raw   []byte
+		)
+		if err := rows.Scan(&h.Ord, &h.Heading, &h.Text, &h.EmbeddingModel,
+			&h.ConceptID, &h.BundleID, &h.BundleSlug, &h.Path, &h.Type, &h.Status, &h.Version, &raw, &score); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+		}
+		var d conceptData
+		if err := json.Unmarshal(raw, &d); err != nil {
+			return nil, fmt.Errorf("%s: a concept's data: %w", op, err)
+		}
+		h.Title, h.Description, h.TrustTier = d.Title, d.Description, d.TrustTier
+		if d.StaleAfter != nil {
+			at := time.UnixMilli(*d.StaleAfter).UTC()
+			h.StaleAfter = &at
+		}
+		h.StaleMalformed = d.StaleMalformed
+		h.Score = float32(score)
+		hits = append(hits, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if len(hits) == 0 {
+		return nil, nil
+	}
+	return hits, nil
+}
+
+// orderHits puts a vector search's hits in the promised order: the nearest first, among equal scores the older
+// concept first, then the chunk's place. The index returns equal distances in its own order.
+func orderHits(hits []store.Hit) {
+	slices.SortStableFunc(hits, func(a, b store.Hit) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
+	})
+}
+
+// orderWords puts a word search's hits in the promised order: the best score first, among equal scores the path,
+// the concept, the chunk's place.
+func orderWords(hits []store.Hit) {
+	slices.SortStableFunc(hits, func(a, b store.Hit) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
+	})
+}
+
+// hasTerm reports whether the text has a letter or a digit: a query of anything else names no term.
+func hasTerm(text string) bool {
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}

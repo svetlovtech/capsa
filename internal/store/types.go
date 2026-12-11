@@ -604,3 +604,7 @@ type DependencyEdge struct {
 	DstPath   string
 	DstStatus string
 }
+
+// Millis is an instant in milliseconds since the epoch, UTC at millisecond
+// precision: the form a rank's instant keeps.
+func Millis(t time.Time) int64 { return t.UnixMilli() }

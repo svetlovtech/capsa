@@ -57,7 +57,6 @@ type Store interface {
 	NearPass(ctx context.Context, model, after string, limit int) (made int, next string, err error)
 	NearOf(ctx context.Context, conceptID int64, model string, limit int) (edges []NearEdge, pending bool, err error)
 	CountNearWaiting(ctx context.Context) (int64, error)
-	Rows(ctx context.Context, p *Page) ([]Row, error)
 	ChangeTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []ChangeTick, cut bool, err error)
 	QueryTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []QueryTick, cut bool, err error)
 	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, opts ...SendOption) error
@@ -71,6 +70,10 @@ type Store interface {
 	CountLinks(ctx context.Context, bundleID string) (int, error)
 	SetNormalisedWords(on bool)
 	SetWake(s *feedsignal.Signal)
+	// Close releases the store's connections to the database: a process's end.
+	Close() error
+	// Ping asks the store's database for one answer: the door's own probe, /readyz and a start's wait answer it.
+	Ping(ctx context.Context) error
 	Resends() ResendStats
 	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
 	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
@@ -98,6 +101,9 @@ type Store interface {
 	ReleaseTokenName(ctx context.Context, id string) (bool, error)
 	TouchToken(ctx context.Context, id string) error
 	GrowUsage(ctx context.Context, deltas []usage.Delta, opts ...SendOption) error
+	// Grow is the usage meter's sink (usage.Sink): the deltas grow their rows. A process binds its meter to the
+	// store as this interface, never to one store's concrete type.
+	Grow(ctx context.Context, deltas []usage.Delta) error
 	UsageRows(ctx context.Context, since time.Time, limit int) ([]UsageRow, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
 	GetUser(ctx context.Context, id string) (*User, error)
@@ -117,6 +123,3 @@ type Store interface {
 	StoredHashes(ctx context.Context, bundleID string) (map[string]StoredConcept, error)
 	UpsertConceptInSeq(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error)
 }
-
-// A *Repo is a Store.
-var _ Store = (*Repo)(nil)

@@ -17,8 +17,8 @@ import (
 
 // The concept write: one transaction. The concept's row is written by one statement that carries its guards — the
 // version the write read, and the lease rule — then what hangs under it (the version, the chunks, the links, the
-// tags, the near queue), and last the audit row; or none of it is. A write that changed nothing writes nothing but
-// its row.
+// tags, the near queue, the note of a handoff), and last the audit row; or none of it is. A write that changed
+// nothing writes nothing but its row.
 //
 // A write whose statement found the concept moved on since its read — another writer got there first — is read
 // again and sent again, a bounded number of times (writeRounds).
@@ -87,13 +87,13 @@ func (s *Store) UpsertConceptInSeq(ctx context.Context, c *store.Concept, b *sto
 
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (s *Store) writeConcept(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) {
-	if o.Handoff != "" {
-		// A note of a task's journal is not stored here yet: refused before anything is written.
-		return store.UpsertConceptResult{}, fmt.Errorf("upsert concept: the handoff of a task's note: %w", ErrNotBuilt)
+	text, err := handoffOf(&o, c, b)
+	if err != nil {
+		return store.UpsertConceptResult{}, err
 	}
 	var read int
 	for range writeRounds {
-		res, at, err := s.writeOnce(ctx, c, b, draft, actor, o)
+		res, at, err := s.writeOnce(ctx, c, b, draft, actor, o, text)
 		if !errors.Is(err, errWriteAgain) {
 			return res, err
 		}
@@ -103,10 +103,11 @@ func (s *Store) writeConcept(ctx context.Context, c *store.Concept, b *store.Bun
 }
 
 // writeOnce is one read and one write of a concept. read is the version the read saw, for the conflict a write
-// answers when every round moved on.
+// answers when every round moved on. handoff is the note the write leaves in the task's journal when it changes a
+// stored task ("" when it carries none).
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions) (res store.UpsertConceptResult, read int, err error) {
+func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, err error) {
 	key := b.Slug + "/" + c.Path
 	d := conceptDataOf(c, linkPaths(o.Links))
 	isTask := c.Type == okf.TaskType
@@ -114,10 +115,15 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 	if isTask && c.Rank != nil {
 		rank = c.Rank
 	}
+	var left *store.TaskNote
 	err = s.transact(ctx, func(tx *sql.Tx) error {
 		stored, chunks, err := readStored(ctx, tx, key)
 		if err != nil {
 			return fmt.Errorf("upsert concept: %w", err)
+		}
+		if handoff != "" && stored == nil {
+			// A handoff goes with the write that changes a stored task: nothing under the key leaves none.
+			return fmt.Errorf("upsert concept: the task of the handoff is not there: %w", store.ErrNotFound)
 		}
 		switch {
 		case stored == nil && o.ExpectedVersion > 0:
@@ -144,7 +150,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		switch {
 		case stored == nil:
 			// The create lane: nothing under the key, and a bundle to hang it in.
-			made, bundle, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank)
+			made, bundle, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, s.norm)
 			if err != nil {
 				return err
 			}
@@ -163,10 +169,18 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
 			return &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
 		default:
-			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank); err != nil {
+			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.norm); err != nil {
 				return err
 			}
 			id = stored.ID
+			if handoff != "" {
+				// After the version, before the audit row: the write's guards are the note's.
+				note, err := addHandoff(ctx, tx, id, o.Audit.TokenID, handoff)
+				if err != nil {
+					return fmt.Errorf("upsert concept: %w", err)
+				}
+				left = note
+			}
 		}
 		created, version := stored == nil, 1
 		if stored != nil {
@@ -177,11 +191,13 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 				return fmt.Errorf("upsert concept: %w", err)
 			}
 		}
-		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created}
+		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left}
 		return nil
 	})
-	if err == nil && o.Audit != nil {
-		s.ping()
+	if o.Audit != nil {
+		// A refused write carries its audit row too (the row is the request's last entry, under
+		// the same condition), so it changed the feed as a landed write did.
+		s.wakeFeed()
 	}
 	return res, read, err
 }
@@ -191,7 +207,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 // it stands.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64) (id int64, made *store.Bundle, err error) {
+func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm bool) (id int64, made *store.Bundle, err error) {
 	if !stands {
 		// The bundle is stored as a draft is made: its id when it names one, a fresh one when it names none — two
 		// bundles cannot share an empty one — and the defaults of an empty version and empty settings.
@@ -244,7 +260,7 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 		}
 		return 0, nil, fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
-	if err := writeChunks(ctx, tx, id, key, o.Chunks); err != nil {
+	if err := writeChunks(ctx, tx, id, key, o.Chunks, norm); err != nil {
 		return 0, nil, fmt.Errorf("upsert concept: %w", err)
 	}
 	if err := writeUnder(ctx, tx, id, b.Slug, 1, actor, o, c); err != nil {
@@ -259,7 +275,7 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 // the lease rule refused answers ErrLeaseHeld.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64) error {
+func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm bool) error {
 	d.CreatedBy = stored.CreatedBy
 	raw, err := d.raw()
 	if err != nil {
@@ -311,7 +327,7 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	if _, err := tx.ExecContext(ctx, `DELETE FROM near_edges WHERE src_id = $1 OR dst_id = $1`, stored.ID); err != nil {
 		return fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
-	if err := replaceChunks(ctx, tx, stored.ID, key, o.Chunks, chunks); err != nil {
+	if err := replaceChunks(ctx, tx, stored.ID, key, o.Chunks, chunks, norm); err != nil {
 		return fmt.Errorf("upsert concept: %w", err)
 	}
 	return writeUnder(ctx, tx, stored.ID, slug, stored.Version+1, actor, o, c)
@@ -409,18 +425,21 @@ func readStored(ctx context.Context, q querier, key string) (*store.Concept, []c
 // digits — the concepts by their key, a concept's chunks by their ordinal.
 func queuedOf(key string, ord int) string { return fmt.Sprintf("%s %06d", key, ord) }
 
-// writeChunks stores chunks as new pending ones: no vector, a place in the indexer's page.
-func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput) error {
+// writeChunks stores chunks as new pending ones: no vector, a place in the indexer's page, and its text_norm only
+// under the word search's normalisation (textNormOf, fts_norm.go).
+func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, norm bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
 	ords, texts, queued, headings := make([]int, len(rows)), make([]string, len(rows)), make([]string, len(rows)), make([]string, len(rows))
+	norms := make([]*string, len(rows))
 	for i, ch := range rows {
-		ords[i], texts[i], headings[i], queued[i] = ch.Ord, ch.Text, ch.Heading, queuedOf(key, ch.Ord)
+		ords[i], texts[i], headings[i], queued[i], norms[i] = ch.Ord, ch.Text, ch.Heading, queuedOf(key, ch.Ord), textNormOf(norm, ch.Heading, ch.Text)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO chunks (concept_id, ord, text, pending, queued, data)
-		SELECT $1, x.ord, x.text, true, x.queued, jsonb_build_object('heading', x.heading)
-		FROM unnest($2::int[], $3::text[], $4::text[], $5::text[]) AS x(ord, text, queued, heading)`, id, ords, texts, queued, headings)
+	_, err := tx.ExecContext(ctx, `INSERT INTO chunks (concept_id, ord, text, text_norm, pending, queued, data)
+		SELECT $1, x.ord, x.text, x.norm, true, x.queued, jsonb_build_object('heading', x.heading)
+		FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[]) AS x(ord, text, queued, heading, norm)`,
+		id, ords, texts, queued, headings, norms)
 	return mapErr(err)
 }
 
@@ -431,7 +450,7 @@ type chunkTake struct{ from, to int }
 // stays as it stands. Another row with a stored twin takes that chunk: the chunk keeps its vector, its model and its
 // flag, and takes the row's ordinal — and, while it is pending, its place in the indexer's page. A row without one
 // is a new pending chunk. When the new chunking is the stored one, no statement is sent.
-func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, stored []chunkRow) error {
+func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, stored []chunkRow, norm bool) error {
 	byOrd := make(map[int]chunkRow, len(stored))
 	for _, k := range stored {
 		byOrd[k.ord] = k
@@ -491,7 +510,7 @@ func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows [
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chunks WHERE concept_id = $1 AND ord <= $2`, id, untakenOrd); err != nil {
 		return mapErr(err)
 	}
-	return writeChunks(ctx, tx, id, key, fresh)
+	return writeChunks(ctx, tx, id, key, fresh, norm)
 }
 
 // writeLinks replaces the concept's links: one edge per link whose target is stored — by its key, so a target of

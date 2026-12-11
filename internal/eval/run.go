@@ -20,6 +20,10 @@ import (
 
 // The modes a run can ask.
 const (
+	// ModeHybrid asks the search's default: both legs at once, fused by the
+	// service's own reciprocal rank. It needs the embeddings endpoint the
+	// way ModeVector does; without one the words answer.
+	ModeHybrid = "hybrid"
 	// ModeVector asks the search with the configured embeddings provider. A
 	// provider that fails is the product's own fallback: the words answer.
 	ModeVector = "vector"
@@ -163,8 +167,8 @@ type Options struct {
 	Corpus    string
 	Questions []Question
 	Slug      string
-	// Mode is the search asked for: ModeVector or ModeFTS. The service decides
-	// which it is — it is built with a provider or without one.
+	// Mode is the search asked for: ModeHybrid, ModeVector or ModeFTS. The service
+	// decides which it is — it is built with a provider or without one.
 	Mode string
 	// Limit is the hits a question asks for (0: DefaultLimit).
 	Limit int
@@ -459,7 +463,7 @@ func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q Quest
 	case opts.Arm != nil && IsShape(opts.Arm.Fusion):
 		return askShape(ctx, svc, tok, q, limit, opts.Arm.Fusion, opts.Shape)
 	default:
-		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "")
+		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "", serviceMode(opts.Mode))
 	}
 }
 

@@ -22,13 +22,13 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
 func newService(t *testing.T, provider embed.Provider) (*Service, store.Store) {
 	t.Helper()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := New(repo, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	return svc, repo
 }
@@ -204,11 +204,10 @@ func TestImportExportRoundTrip(t *testing.T) {
 // §3). A claim rewrites the status, so the directory the task came from differs
 // from it already: the file is left as its holder has it. A lease that ran out is free.
 func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	repo, db, _ := teststore.StoreOnDB(t)
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	f := serviceFixture{svc: svc, repo: repo, client: client, slug: "kb"}
+	f := serviceFixture{svc: svc, repo: repo, db: db, slug: "kb"}
 	holder := token(t, svc, store.ScopeWrite)
 	const (
 		factFile = "---\ntype: Note\ntitle: Fact\ndescription: A fact.\n---\n# Fact\n\nA fact that [held](../tasks/held.md) relies on.\n"
@@ -248,7 +247,6 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	changed := strings.Replace(heldFile, "status: open\n", "status: open\nx-capsa-depends-on: [tasks/free]\n", 1)
 	changed = strings.Replace(changed, "Do it, and see [fact](../notes/fact.md).", "Changed by the operator: do it differently.", 1)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err, "the import did what it could: it succeeds")
 	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Kept: 1, Conflicts: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
@@ -298,7 +296,6 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	// note goes, the task stays — with its row, its lease and its edges.
 	require.NoError(t, os.Remove(filepath.Join(root, "tasks", "held.md")))
 	require.NoError(t, os.Remove(filepath.Join(root, "notes", "gone.md")))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Removed, "the note")
@@ -327,7 +324,6 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	require.NoError(t, err)
 	released := f.get(t, "tasks/held")
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 2, Kept: 1, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true,
@@ -413,7 +409,7 @@ title: runet-ip
 	assert.Equal(t, 2, v.Version)
 
 	// Vector search through the fake embedder finds the concept by its words.
-	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой порт у контейнера runet-ip", Bundle: "kb"})
+	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой порт у контейнера runet-ip", Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode)
 	require.Len(t, res.Hits, 1)
@@ -688,9 +684,9 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	assert.Equal(t, []int64{1, 2}, []int64{hits[0].ConceptID, hits[1].ConceptID})
 
 	assert.True(t, lowConfidence(nil))
-	assert.True(t, lowConfidence([]store.Hit{{Score: 0.2}}))
-	assert.True(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.595}}))
-	assert.False(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.5}}))
+	assert.True(t, lowConfidence([]float32{0.2}))
+	assert.True(t, lowConfidence([]float32{0.6, 0.595}))
+	assert.False(t, lowConfidence([]float32{0.6, 0.5}))
 }
 
 // Grep is narrowed to a path prefix and to what is not stale, as Search is:
@@ -782,17 +778,25 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		}
 		return bundles
 	}
-	for name, tc := range map[string]struct {
+	// The hybrid is the default, so its case is first: the fusion reads both legs, and the
+	// restriction is the start of each. The word case asks the leg by name; the fallback case
+	// is the hybrid's when the provider fails.
+	for _, tc := range []struct {
+		name string
+		mode string
 		down bool
 	}{
-		ModeVector: {down: false},
-		ftsMode:    {down: true},
+		{ModeHybrid, "", false},
+		{modeFTS, "", true},
+		{ModeVector, ModeVector, false},
+		{modeFTS, ModeWord, false},
 	} {
+		name := tc.name
 		fake.Err = nil
 		if tc.down {
 			fake.Err = errors.New("provider down")
 		}
-		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Mode: tc.mode})
 		require.NoError(t, err, name)
 		require.NotEmpty(t, res.Hits, name)
 		assert.Equal(t, name, res.Mode, "the mode the case is named after")
@@ -867,13 +871,18 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
 	withRerank := New(svc.repo, fake, svc.logger, Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
-	for name, down := range map[string]bool{modeVectorRerank: false, "fts+rerank": true} {
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{ModeHybrid + rerankSuffix, ""},
+		{ModeVector + rerankSuffix, ModeVector},
+		{modeFTS + rerankSuffix, ModeWord},
+	} {
+		name := tc.name
 		fake.Err = nil
-		if down {
-			fake.Err = errors.New("provider down")
-		}
 		base, _, _ := strings.Cut(name, "+")
-		res, err := withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}})
+		res, err := withRerank.Search(t.Context(), reader, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}, Mode: tc.mode})
 		require.NoError(t, err, name)
 		assert.True(t, strings.HasPrefix(res.Mode, base), "%s: got %s", name, res.Mode)
 		assert.NotEmpty(t, only(res), "%s: the token's own deprecated, tagged Playbook is there", name)
@@ -882,7 +891,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		require.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle named is not found", name)
 		// The unrestricted writer sees both bundles' Playbooks, deprecated or not — and with
 		// four candidates the reranker does run, on a pool that was filtered before it.
-		res, err = withRerank.Search(t.Context(), writer, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook"})
+		res, err = withRerank.Search(t.Context(), writer, &Query{Text: fixtureDeployRu, Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Mode: tc.mode})
 		require.NoError(t, err, name)
 		assert.Equal(t, name, res.Mode, "the reranker ran")
 		assert.Len(t, res.Hits, 4, name)
@@ -1013,17 +1022,17 @@ func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 // The reranker orders the candidates and its scores are the answer's; when it fails
 // the search order stands and the answer says why; a floor drops the weak ones.
 func TestSearchWithReranker(t *testing.T) {
-	client := testdb.New(t)
+	client := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
 	rr := &fakeReranker{order: []int{2, 0, 1}}
-	svc := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
 		require.NoError(t, err)
 	}
-	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
+	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, modeVectorRerank, res.Mode)
 	assert.Equal(t, "fake-reranker", res.Reranker)
@@ -1038,8 +1047,8 @@ func TestSearchWithReranker(t *testing.T) {
 	// A failing reranker is a fallback, not a failure: the vector order with
 	// the lexical pass, and the reason in the answer.
 	down := &fakeReranker{err: errors.New("provider down")}
-	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down, RerankWords: true, RerankVector: true})
-	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
+	svc = New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down, RerankWords: true, RerankVector: true})
+	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeVector})
 	require.NoError(t, err)
 	assert.Equal(t, ModeVector, res.Mode)
 	assert.Contains(t, res.Fallback, "reranker failed")
@@ -1047,7 +1056,7 @@ func TestSearchWithReranker(t *testing.T) {
 	require.Len(t, res.Hits, 3)
 
 	// A floor drops what the reranker deems barely relevant.
-	floored := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	floored := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: &fakeReranker{order: []int{0, 1, 2}}, RerankMinScore: 0.85, RerankWords: true, RerankVector: true})
 	res, err = floored.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
@@ -1055,7 +1064,7 @@ func TestSearchWithReranker(t *testing.T) {
 
 	// Full-text mode gets reranked too.
 	fake.Err = errors.New("embeddings down")
-	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}, RerankWords: true, RerankVector: true})
+	svc = New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}, RerankWords: true, RerankVector: true})
 	res, err = svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 3, "full-text finds all three, then the reranker orders them")

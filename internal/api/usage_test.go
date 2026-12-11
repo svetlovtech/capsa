@@ -13,7 +13,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
@@ -33,7 +33,7 @@ type usageAnswer struct {
 // 400. The route is whole-installation data: a bundle-restricted admin token is refused, and no token is admitted.
 func TestAdminUsageAnswersTheDaysAsked(t *testing.T) {
 	price := 0.5
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := service.New(repo, nil, logger, service.Config{EmbeddingsUSDPerMTok: &price})
 	mux := http.NewServeMux()

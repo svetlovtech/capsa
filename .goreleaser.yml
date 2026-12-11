@@ -71,7 +71,7 @@ nfpms:
     homepage: https://svetlovtech.github.io/capsa/
     maintainer: Aleksei Svetlov <svetlovtech@users.noreply.github.com>
     description: >-
-      A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP.
+      A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP.
     license: Apache-2.0
     formats:
       - deb
@@ -106,7 +106,7 @@ scoops:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP."
     license: Apache-2.0
     # A pre-release tag (v1.2.3-rc1) does not move the stable channels.
     skip_upload: auto
@@ -134,7 +134,7 @@ homebrew_casks:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP."
     caveats: |
       capsa is not signed with an Apple Developer ID. The cask clears the
       quarantine flag at install time; if macOS still refuses to run it:
@@ -170,22 +170,22 @@ release:
   header: |
     ## capsa {{ .Tag }}
 
-    A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, served over MCP.
+    A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP.
 
-    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.3.8:**
+    The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.4.0:**
 
-    - **The episode log is gone.** `memory_remember`, `memory_inbox` and `memory_consolidate` leave the catalog with the `consolidate` group. The routes of a bundle's episodes leave the HTTP API. An agent stores while the session lives: `memory_store`, a draft when its place is unsure, or a task through `task_create`. Fifteen tools are on by default; [docs/mcp.md](https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md) §6b says how a draft is stored.
-    - **capsa is the store.** An agent writes a concept, a task and a task's note into it with its tools. Nothing is left to a file to import later: `capsa import` is a way in once, and `capsa export` a way out.
-    - **Events over MCP.** The change feed as the `io.modelcontextprotocol/events` extension: `events/list`, `events/poll` and, on `/mcp`, `events/stream` — each change a frame of identifiers under the token's restriction ([docs/mcp.md](https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md) §6a).
-    - **A bundle's manifest.** `x-capsa-links` and `x-capsa-write`, in the frontmatter of the root `index.md`, travel with the bundle. A field that `x-capsa-links` maps is an edge of that kind: made at an import, at a write and by the relink pass.
-    - **A search is narrowed.** `memory_search` and `memory_grep` take `path_prefix` and `stale`, in the vector and in the word mode. The answer's `filtered` says how many candidates staleness took out.
-    - **Reading by the part.** `memory_get` takes `section` and `version`; `memory_changes` takes `path` with `bundle`.
-    - **The console.** The Map's «Links · Near» shows a bundle's near edges; a write made from the console is audited under the user's login.
+    - **The store is PostgreSQL 17** with pgvector and pg_textsearch: the concepts, their chunks, the vectors and the words in one database you run yourself. The engine before it leaves the repository; the history of commits stays. [docs/postgresql.md](https://github.com/svetlovtech/capsa/blob/main/docs/postgresql.md) is the store's contract.
+    - **Two ways to install.** Docker Compose runs capsa and the database together, the database from the repository's image pinned by its digest. On a PostgreSQL 17 server that stands already, an administrator installs the two extensions' packages once, and `capsa init --database` — given a superuser's address — does what SQL can and names the rest.
+    - **The hybrid search is the default.** `memory_search` asks the vector search and the word search at once, under one filter, and fuses the two orders by reciprocal rank (k = 60). `mode: "vector"` and `mode: "word"` ask one leg; the HTTP API's search takes the same `mode`.
+    - **The way from 0.4.x.** `capsa export` on 0.4.x and `capsa import` on 0.5.0: a bundle comes across as it was. The users and the tokens are made again — no tool moves a stored installation.
+    - **What else it holds.** `capsa init` in two ways (`--docker`, `--database`); `CAPSA_DATABASE_URL` names the store and `CAPSA_DATABASES` the other databases of an installation; `capsa doctor` and `capsa config check` examine a PostgreSQL database; `memory_search` and `memory_grep` take `created_after` and `created_before`; a configured reranker has a switch per mode; `x-capsa-write: read_only` makes a bundle read-only for every token; an import does not store a file over a change made in capsa since the last one; `capsa serve` says whether a newer release is out; every call to the embeddings endpoint and to the reranker is counted per day; the console has the Board, a Release figure and the use of the models.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.3.8:** the binary or the image replaced. A client that calls a tool that left gets an unknown tool: `memory_remember`, `memory_inbox`, `memory_consolidate`, and the former name `memory_put`. `CAPSA_TOOLS` naming `consolidate` is refused at start as removed. A graph that holds episodes keeps them: nothing reads them, and a start builds nothing and drops nothing.
-    - The HelixDB server answers to no password of its own: the compose file keeps it on loopback, with its data on a volume. `docs/hardening.md` says how to put the data on an encrypted disk, a proxy in front of it and a backup under a key.
+    - **Upgrading from 0.4.x is a move, not a replacement.** Install 0.5.0 beside the old installation: a new database, `capsa export` on 0.4.x, `capsa import` on 0.5.0, the users (`capsa user add`) and the tokens (`capsa token create`) made again. `CAPSA_DATABASE_URL` names the store and `CAPSA_DATABASES` the other databases of an installation — the settings that named the store before are read no more, and a connection string carries its own credentials.
+    - **The word search, measured.** Through the product on PostgreSQL the word search finds 52.9 % R@5 and MRR@10 0.375 where the store before found 58.6 % and 0.419 (the private corpus, 70 answerable questions, 2026-12-11; [the benchmark](https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md)). With `CAPSA_FTS_NORM=1`, which stems Russian words, it finds 58.6 % and 0.410. The vectors' and the hybrid's figures on PostgreSQL are being measured; on the store before the fusion was below the vectors on this corpus, and the hybrid is the default by its owner's decision.
+    - **The backup is `pg_dump`** of the home database and of each database `CAPSA_DATABASES` names. A dump is plaintext, as sensitive as the database. capsa stores plaintext: there is no key and no setting that takes one.
+    - **The database's port** is published on loopback alone by the compose file. [docs/hardening.md](https://github.com/svetlovtech/capsa/blob/main/docs/hardening.md) says who reaches it, TLS where it leaves the host, an encrypted volume and the backups.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
     packages (`.deb`, `.rpm`, `.apk`), the Docker image
@@ -204,6 +204,6 @@ release:
     | macOS (Homebrew) | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` |
     | From source (Go 1.27) | `go install github.com/svetlovtech/capsa/cmd/capsa@{{ .Version }}` |
 
-    Then `capsa doctor --fix` against a HelixDB server, named in
-    `CAPSA_HELIX_URL` (the compose file runs one). Settings are
+    Then `capsa doctor --fix` against the database named in
+    `CAPSA_DATABASE_URL` (the compose file runs one). Settings are
     `CAPSA_*` environment variables — see the README and `.env.example`.

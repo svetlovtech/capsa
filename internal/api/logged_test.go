@@ -10,7 +10,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // loggedAPI mounts the admin routes over an empty graph, with no embeddings
@@ -19,7 +19,7 @@ import (
 func loggedAPI(t *testing.T) (*service.Service, http.Handler, string, *bytes.Buffer) {
 	t.Helper()
 	logs := &bytes.Buffer{}
-	svc := service.New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(logs, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(logs, nil)), service.Config{})
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)

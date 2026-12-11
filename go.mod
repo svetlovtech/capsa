@@ -2,7 +2,7 @@ module github.com/svetlovtech/capsa
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 // These versions' sources, as the Go module proxy keeps them, differ from the
 // repository's: take a later one.
@@ -14,7 +14,6 @@ retract (
 
 require (
 	github.com/google/jsonschema-go v0.4.3
-	github.com/helixdb/helix-db/sdks/go v0.5.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/joho/godotenv v1.5.1
 	github.com/modelcontextprotocol/go-sdk v1.9.0

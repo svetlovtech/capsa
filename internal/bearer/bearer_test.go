@@ -3,10 +3,8 @@ package bearer
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,39 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
-const (
-	detailMissingAuth  = "Missing or invalid Authorization header"
-	detailInvalidToken = "Invalid or inactive bearer token"
-)
-
-// credential is a token and its plaintext, as CreateToken hands them out: the plaintext exists only there.
-type credential struct {
-	plaintext string
-	token     *store.Token
-}
-
-// newService is the service over an empty graph on the test binary's server.
-func newService(t *testing.T) *service.Service {
-	t.Helper()
-	client := testdb.New(t)
-	return service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
-}
-
-// mint issues a token of the scopes on the service.
-func mint(t *testing.T, svc *service.Service, name string, scopes ...string) credential {
-	t.Helper()
-	plaintext, token, err := svc.CreateToken(t.Context(), "admin", name, scopes, nil)
-	require.NoError(t, err)
-	return credential{plaintext: plaintext, token: token}
-}
-
-// call sends one request through h with the Authorization header given (none when empty) and returns what was written.
+// call sends one GET through h with the Authorization header given (none when empty) and returns what was written.
 func call(t *testing.T, h http.Handler, header string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
@@ -57,24 +28,6 @@ func call(t *testing.T, h http.Handler, header string) *httptest.ResponseRecorde
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
-}
-
-// detail decodes the {"detail": ...} body of an error answer.
-func detail(t *testing.T, rec *httptest.ResponseRecorder) string {
-	t.Helper()
-	var body struct {
-		Detail string `json:"detail"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
-	return body.Detail
-}
-
-// assertRefusal checks the answer of the gate: the status, JSON, and its detail.
-func assertRefusal(t *testing.T, rec *httptest.ResponseRecorder, status int, want string) {
-	t.Helper()
-	assert.Equal(t, status, rec.Code)
-	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-	assert.Equal(t, want, detail(t, rec))
 }
 
 func TestWrapRejects(t *testing.T) {
@@ -148,12 +101,11 @@ func TestWrapAccepts(t *testing.T) {
 // A token is never locked out by a removed scope: the token of a past build whose stored scopes carry `skills`
 // still authenticates, and its other scopes hold. A scope the token never had is refused as before.
 func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
-	client := testdb.New(t)
-	r := store.New(client)
-	svc := service.New(r, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	repo := teststore.Store(t)
+	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	const plaintext = "mem_legacy0000000000000000000000"
 	sum := sha256.Sum256([]byte(plaintext))
-	tok, err := r.CreateToken(t.Context(), "legacy", hex.EncodeToString(sum[:]), plaintext[:12],
+	tok, err := repo.CreateToken(t.Context(), "legacy", hex.EncodeToString(sum[:]), plaintext[:12],
 		[]string{store.ScopeRead, store.ScopeWrite, "skills"}, nil, nil)
 	require.NoError(t, err)
 	got, err := svc.Authenticate(t.Context(), plaintext)
@@ -175,27 +127,17 @@ func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
 }
 
 // A token store that fails answers 503, not 403: "invalid token" made agents re-issue tokens that were perfectly
-// good. The store fails behind a client of a server nothing runs.
+// good. The store is the one whose pool is closed: every question of it fails at once.
 func TestWrapStoreUnavailable(t *testing.T) {
 	svc := newService(t)
 	writer := mint(t, svc, "writer", store.ScopeWrite)
-	dead := service.New(store.New(closedClient(t)), embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	st, db, _ := teststore.StoreOnDB(t)
+	require.NoError(t, db.Close())
+	dead := service.New(st, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 
 	var reached bool
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
 	rec := call(t, Wrap(dead, store.ScopeWrite, next), "Bearer "+writer.plaintext)
 	assert.False(t, reached)
 	assertRefusal(t, rec, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
-}
-
-// closedClient is a client of a server nothing listens on: every request to it is refused at once.
-func closedClient(t *testing.T) *helixdb.Client {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	c, err := helixdb.New("http://" + l.Addr().String())
-	require.NoError(t, err)
-	require.NoError(t, l.Close())
-	t.Cleanup(func() { _ = c.Close() })
-	return c
 }

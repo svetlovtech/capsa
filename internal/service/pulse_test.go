@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // pulseFixture stores two notes in each of two bundles, under two actors.
@@ -31,7 +31,7 @@ func pulseFixture(t *testing.T, svc *Service) {
 // log's hours alike — and no count carries a body or a query's text. A restricted token's query
 // count names its bundles' searches alone: a search of every bundle is in none of them.
 func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
-	svc := New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	pulseFixture(t, svc)
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)
@@ -148,7 +148,7 @@ func TestPulseWindowLatencyIsTheNearestRankOverEverySearch(t *testing.T) {
 // — the newest of them quick, the oldest slow — and its p50 and p95 are the nearest rank over all of
 // them, as the hours hold them together, where the listing's page alone would have said otherwise.
 func TestPulseWindowLatencyHoldsBeyondTheListingsPage(t *testing.T) {
-	svc := New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	const slow, quick, page = 900, 10, 1000
 	const older = 53 // 5 % of the window past the page's 1,000: the p95's tail
 	for i := range older + page {

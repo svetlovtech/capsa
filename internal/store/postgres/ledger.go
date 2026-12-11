@@ -154,7 +154,12 @@ func checksum(body []byte) string {
 //
 // It refuses a ledger that holds a migration past the ones fsys carries (LedgerAheadError: a newer capsa made the
 // database, so capsa is to be upgraded) and an applied migration whose file is not the one that was applied
-// (MigrationChangedError). A migration the server refuses is MigrationFailedError.
+// (MigrationChangedError). A migration the server refuses is MigrationFailedError. An error of the server carries
+// its code alone (Error): the message may quote a literal of a statement or name the address that was reached.
+//
+// A role that may not create in its schema opens a schema that stands: the table of the ledger is made when it
+// stands not, and then alone. CREATE TABLE IF NOT EXISTS asks the right to create even of a table that stands, so
+// it is not asked here.
 func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	known, err := Load(fsys)
 	if err != nil {
@@ -166,14 +171,20 @@ func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	}
 	defer unlock(ctx, conn, pid, db)
 	// Every statement runs on the connection that holds the lock: a pool that holds one connection is not left
-	// waiting for a second.
-	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version    integer PRIMARY KEY,
-		name       text NOT NULL,
-		checksum   text NOT NULL,
-		applied_at timestamptz NOT NULL DEFAULT now()
-	)`); err != nil {
+	// waiting for a second. The question and the making run there too, so two starts make the table once.
+	var there bool
+	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&there); err != nil {
 		return fmt.Errorf("the table schema_migrations: %w", mapErr(err))
+	}
+	if !there {
+		if _, err := conn.ExecContext(ctx, `CREATE TABLE schema_migrations (
+			version    integer PRIMARY KEY,
+			name       text NOT NULL,
+			checksum   text NOT NULL,
+			applied_at timestamptz NOT NULL DEFAULT now()
+		)`); err != nil {
+			return fmt.Errorf("the table schema_migrations: %w", mapErr(err))
+		}
 	}
 	applied, err := appliedRows(ctx, conn)
 	if err != nil {

@@ -11,8 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -47,8 +46,8 @@ func TestTopRulesRankTheFindings(t *testing.T) {
 // An excluded file is not in the directory as the import reads it: it is
 // not stored, it is counted, and under prune the concept it was goes.
 func TestImportLeavesExcludedFilesOut(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	client := teststore.Store(t)
+	repo := client
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
 	root := writeFiles(t, map[string]string{
@@ -82,8 +81,8 @@ func TestImportLeavesExcludedFilesOut(t *testing.T) {
 // The import's lint names the rules its findings come from — in the document, and in the log
 // line beside the counts. An info is a finding too.
 func TestImportNamesTheRulesOfItsLint(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	client := teststore.Store(t)
+	repo := client
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
 	generated := "generated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n"
@@ -144,8 +143,8 @@ func importedLine(t *testing.T, logs string) string {
 // written — no bundle, no concept, no audit row — and the error names where and what kind, never the
 // value. Under AllowSecrets the import goes on and its document counts what it let through.
 func TestImportRefusesWhatLooksLikeASecret(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	client := teststore.Store(t)
+	repo := client
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
 	generated := "generated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n"
@@ -235,8 +234,8 @@ func TestWrappedFilesAreGatedOnTheBytesStored(t *testing.T) {
 // The root index.md is gated like any file: the import stores its description, and a key in it
 // refuses the directory before anything is written.
 func TestImportRefusesASecretInTheIndex(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	client := teststore.Store(t)
+	repo := client
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), Config{})
 	line := "ghp_" + "A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
 	root := writeFiles(t, map[string]string{

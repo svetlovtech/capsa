@@ -1,52 +1,44 @@
 package service
 
 import (
-	"bytes"
+	"context"
 	"io"
 	"log/slog"
-	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// door is a transport that holds one request before the graph: before the first request whose body
-// carries the marker goes on, it runs the step once — a write of the test's own, through a client of
-// its own. A change lands between a read and the write that read meant, every time: no goroutine races for it.
-type door struct {
-	http.RoundTripper
-	marker []byte
-	once   sync.Once
-	step   func()
+// claimDoor is a store whose one write of a concept runs a step before it
+// forwards: the step of the test's own lands a claim between the editor's
+// read and its write, every time, where a transport stood on the graph. A
+// write made before the step is set goes through as it is.
+type claimDoor struct {
+	store.Store
+	once sync.Once
+	step func()
 }
 
-func (d *door) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Body != nil {
-		body, err := io.ReadAll(req.Body)
-		if err != nil {
-			return nil, err
-		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, d.marker) {
-			d.once.Do(d.step)
-		}
+func (d *claimDoor) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's signature
+	if d.step != nil {
+		d.once.Do(d.step)
 	}
-	return d.RoundTripper.RoundTrip(req)
+	return d.Store.UpsertConceptIn(ctx, c, b, actor, o)
 }
 
 // The editor's save is made to the task as it stands when its write lands. A claim lands between
-// EditTask's read of an open task and its first write — deterministically, through the transport. The
-// same token's claim lets the edit through the lease rule, and a file read before the claim wrote the
-// task back to `open` with the claim's lease still on it: without an expected version the edit is made
-// again on the claimed task, and with one the conflict is the caller's answer, nothing written. Another
-// token's claim is the refusal it always was, whoever lands between the read and the write.
+// EditTask's read of an open task and its first write — deterministically, through the store of the
+// test's own. The same token's claim lets the edit through the lease rule, and a file read before
+// the claim wrote the task back to `open` with the claim's lease still on it: the write is
+// conditional on the version it read, so without an expected version the edit is made again on the
+// claimed task, and with one the conflict is the caller's answer, nothing written. Another token's
+// claim is the refusal it always was, whoever lands between the read and the write.
 func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 	type raced struct {
 		v    *ConceptView
@@ -61,26 +53,17 @@ func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 	// when it names one.
 	saveRaced := func(t *testing.T, expected *int, another bool) raced {
 		t.Helper()
-		base := testdb.New(t)
+		repo := teststore.Store(t)
 		var (
 			other *Service
 			tok   *store.Token
 			by    *store.Token
 			path  string
 		)
-		d := &door{RoundTripper: http.DefaultTransport, marker: []byte(`"concept.edit"`), step: func() {
-			_, err := other.ClaimTask(t.Context(), by, "kb", path, "")
-			require.NoError(t, err, "the claim between the read and the write")
-		}}
-		client, err := helixdb.New(base.URL(), helixdb.WithHTTPClient(&http.Client{Transport: d}))
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = client.Close() })
-		plain, err := helixdb.New(base.URL())
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = plain.Close() })
+		d := &claimDoor{Store: repo}
 		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-		svc := New(store.New(client), nil, logger, Config{})
-		other = New(store.New(plain), nil, logger, Config{})
+		svc := New(d, nil, logger, Config{})
+		other = New(repo, nil, logger, Config{})
 		tok = token(t, svc, store.ScopeWrite)
 		by = tok
 		if another {
@@ -90,6 +73,12 @@ func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, made.Version)
 		path = made.Path
+		// The door is armed now: the edit's write is the first it steps
+		// aside, and the claim lands between the read and it.
+		d.step = func() {
+			_, err := other.ClaimTask(t.Context(), by, "kb", path, "")
+			require.NoError(t, err, "the claim between the read and the write")
+		}
 		title := "Raced: edited"
 		v, err := svc.EditTask(t.Context(), tok, "kb", TaskEdit{Path: path, Title: &title, ExpectedVersion: expected})
 		return raced{v: v, err: err, svc: svc, tok: tok, path: path}
@@ -171,16 +160,10 @@ func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 // claim that holds Sixth was made with a lease of a nanosecond, by a second service over the same
 // store.
 func TestTaskBoardNamesTheLaneOfEveryCard(t *testing.T) {
-	base := testdb.New(t)
-	client, err := helixdb.New(base.URL())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Close() })
-	plain, err := helixdb.New(base.URL())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = plain.Close() })
+	repo := teststore.Store(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := New(store.New(client), nil, logger, Config{})
-	brief := New(store.New(plain), nil, logger, Config{TaskLease: time.Nanosecond})
+	svc := New(repo, nil, logger, Config{})
+	brief := New(repo, nil, logger, Config{TaskLease: time.Nanosecond})
 	tok := token(t, svc, store.ScopeWrite)
 	binder := token(t, svc, store.ScopeWrite)
 	made := map[string]string{}
@@ -206,7 +189,7 @@ func TestTaskBoardNamesTheLaneOfEveryCard(t *testing.T) {
 	eighth := create("tasks/h", "Eighth")
 	ninth := create("tasks/i", "Ninth")
 	claim(fourth)
-	_, err = svc.FailTask(t.Context(), tok, "kb", fourth, "", "gave up")
+	_, err := svc.FailTask(t.Context(), tok, "kb", fourth, "", "gave up")
 	require.NoError(t, err)
 	_, err = brief.ClaimTask(t.Context(), binder, "kb", sixth, "binder")
 	require.NoError(t, err)

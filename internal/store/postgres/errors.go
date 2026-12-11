@@ -40,7 +40,7 @@ const uniqueViolation = "23505"
 
 // mapErr makes the store's own error of a failed statement; nil stays nil. A call that was cut off answers the
 // context's error itself, so errors.Is still knows it. A unique violation is store.UniqueViolationError, naming the
-// index that refused the value, as on HelixDB. Everything else is an Error by its code: the class is what the
+// index that refused the value. Everything else is an Error by its code: the class is what the
 // service may tell apart, and the message is dropped here, at the one boundary that saw it.
 func mapErr(err error) error {
 	if err == nil {

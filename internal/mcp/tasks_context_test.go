@@ -13,7 +13,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -126,7 +126,7 @@ func TestTaskClaimContextAnswersTheNearestAndTheDependencies(t *testing.T) {
 	got := e.must(toolTaskClaim, `{"bundle":"kb","path":"tasks/waiting","context":true}`)
 	assert.Equal(t, "tasks/waiting", got["task"].(map[string]any)[keyPath])
 	ctx := claimContextOf(t, got)
-	assert.Equal(t, "vector", ctx["mode"])
+	assert.Equal(t, "hybrid", ctx["mode"])
 	assert.NotContains(t, ctx, "fallback_reason")
 	assert.NotContains(t, ctx, "truncated", "five of the eight concepts: nothing to cut")
 
@@ -169,7 +169,7 @@ func TestTaskClaimContextAnswersTheNearestAndTheDependencies(t *testing.T) {
 	// way is the one open.
 	next := e.must(toolTaskClaim, `{"bundle":"kb","next":true,"context":true}`)
 	assert.Equal(t, "tasks/deploy-payment-again", next["task"].(map[string]any)[keyPath])
-	assert.Equal(t, "vector", claimContextOf(t, next)["mode"])
+	assert.Equal(t, "hybrid", claimContextOf(t, next)["mode"])
 
 	// The log is the searches an agent asked for.
 	rows, err := f.svc.RecentQueries(t.Context(), 10)
@@ -246,7 +246,7 @@ func TestFitContextCutsTheOnesNotDoneFirst(t *testing.T) {
 // Without an embeddings provider the word search answers: mode fts, and
 // the reason.
 func TestTaskClaimContextWithoutProvider(t *testing.T) {
-	svc := service.New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{srv: New(svc, Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)

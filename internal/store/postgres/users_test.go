@@ -1,0 +1,244 @@
+package postgres_test
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
+	"github.com/svetlovtech/capsa/internal/store/storetest"
+	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+// The users' suite over the PostgreSQL store, and the cases its function does not hold: two connections side by
+// side, the two hashes and TouchSession, which the interface does not carry.
+
+// A password's hash and a session's length as the store holds them. The hash is a string the store never reads.
+const (
+	hashHeld = "held-for-a-user"
+	soon     = 1500 * time.Millisecond
+)
+
+// sessionHashOf stands for a session's hash: sixty-four hex characters, another one per n.
+func sessionHashOf(n int) string { return fmt.Sprintf("%064x", n) }
+
+// TestSuiteUsers is the suite of the users, lifted from the graph's store: what it asserts is the same there.
+func TestSuiteUsers(t *testing.T) {
+	storetest.Users(t, newEmptyStore)
+}
+
+// usersStore is the store on an empty database, and the database: a test that holds a connection of its own
+// beside the store's asks for both.
+func usersStore(t *testing.T) (store.Store, *testdb.PG) {
+	t.Helper()
+	pg := testdb.NewPG(t)
+	db := pg.DB(t)
+	for _, extension := range []string{"vector", "pg_textsearch"} {
+		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		require.NoError(t, err)
+	}
+	s, err := postgres.New(t.Context(), db)
+	require.NoError(t, err)
+	return s, pg
+}
+
+// mustUserOf makes a user with no audit row.
+func mustUserOf(t *testing.T, r store.Store, login string) *store.User {
+	t.Helper()
+	u, err := r.CreateUser(t.Context(), login, hashHeld, nil)
+	require.NoError(t, err)
+	return u
+}
+
+// Six creators reach a login while another connection holds it uncommitted. Each read finds nothing, each write
+// waits for the holder, and the login's unique index refuses every one of them: the same ErrLoginTaken a read
+// answers once the row stands.
+func TestSixCreatorsHeldOnOneLoginAreRefusedByTheIndex(t *testing.T) {
+	r, pg := usersStore(t)
+	ctx := t.Context()
+	db := pg.DB(t)
+
+	holder, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer holder.Close()
+	_, err = holder.ExecContext(ctx, `BEGIN`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = holder.ExecContext(ctx, `ROLLBACK`) })
+	_, err = holder.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at)
+		VALUES ('00000000-0000-4000-8000-000000000001', 'racer', $1, now())`, hashHeld)
+	require.NoError(t, err)
+
+	const creators = 6
+	start := make(chan struct{})
+	results := make(chan error, creators)
+	for range creators {
+		go func() {
+			<-start
+			_, err := r.CreateUser(ctx, "racer", hashHeld, nil)
+			results <- err
+		}()
+	}
+	close(start)
+
+	// Every creator is held once its write waits on the holder's transaction.
+	var holderPID int
+	require.NoError(t, holder.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID))
+	deadline := time.Now().Add(30 * time.Second)
+	for waiting := 0; waiting < creators; {
+		require.True(t, time.Now().Before(deadline), "not every creator reached the index")
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(DISTINCT l.pid) FROM pg_locks l
+			JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE NOT l.granted AND a.datname = current_database() AND l.pid <> $1`, holderPID).Scan(&waiting))
+		if waiting < creators {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	_, err = holder.ExecContext(ctx, `COMMIT`)
+	require.NoError(t, err)
+
+	for range creators {
+		err := <-results
+		require.ErrorIs(t, err, store.ErrLoginTaken, "refused by the index")
+		var violated *store.UniqueViolationError
+		require.False(t, errors.As(err, &violated), "the index's name stays the store's")
+	}
+	_, err = r.CreateUser(ctx, "racer", hashHeld, nil)
+	require.ErrorIs(t, err, store.ErrLoginTaken, "refused by the read")
+	users, err := r.ListUsers(ctx)
+	require.NoError(t, err)
+	require.Len(t, users, 1, "one user is left")
+	assert.Equal(t, hashHeld, users[0].PasswordHash, "the holder's")
+}
+
+// A session is read through connections of its own while the database's clock passes its end: answered until
+// then, ErrNotFound from then on. The test asks nothing of this process's clock: it waits for the database's
+// answer to change and counts what was answered before. A session refused at its first read is made again, three
+// times at most: a slow machine may let its end pass between the write and the read, and the database says
+// whether it did.
+func TestASessionIsReadLiveUntilTheDatabaseClockPassesItsEnd(t *testing.T) {
+	r, pg := usersStore(t)
+	ctx := t.Context()
+	reader, err := postgres.New(ctx, pg.DB(t))
+	require.NoError(t, err)
+	ada := mustUserOf(t, r, "ada")
+
+	var (
+		live     *store.Session
+		answered int
+	)
+	for n := 1; ; n++ {
+		live, err = r.CreateSession(ctx, ada.ID, sessionHashOf(n), soon, nil)
+		require.NoError(t, err)
+		for {
+			got, err := reader.GetSession(ctx, live.Hash)
+			if err != nil {
+				require.ErrorIs(t, err, store.ErrNotFound)
+				break
+			}
+			answered++
+			assert.Equal(t, live.ID, got.ID)
+			// The bound ends a loop whose session is never refused. It holds this process's clock against an end
+			// the database's clock wrote, and a server's clock may lag behind this process's: the thirty seconds
+			// are its room.
+			require.True(t, time.Now().Before(live.ExpiresAt.Add(30*time.Second)), "the session was never refused")
+			time.Sleep(5 * time.Millisecond)
+		}
+		if answered > 0 {
+			break
+		}
+		var ranOut bool
+		require.NoError(t, pg.DB(t).QueryRowContext(ctx, `SELECT expires_at <= now() FROM sessions WHERE hash = $1`, live.Hash).Scan(&ranOut))
+		require.True(t, ranOut, "a session whose end the database's clock has not passed is refused")
+		require.Less(t, n, 3, "three sessions in a row ran out between the write and their first read")
+	}
+	require.Positive(t, answered, "a live session is answered at least once")
+	t.Logf("the session was answered live %d times before the database refused it", answered)
+	for range 3 {
+		_, err := reader.GetSession(ctx, live.Hash)
+		require.ErrorIs(t, err, store.ErrNotFound, "a session that ran out stays refused")
+	}
+}
+
+// Neither hash reaches an error or an audit row. The server's own message of a refused unique index quotes the
+// value it refused; the store's error does not.
+func TestNeitherHashReachesAnErrorOrAnAuditRow(t *testing.T) {
+	r, pg := usersStore(t)
+	ctx := t.Context()
+	session := sessionHashOf(11)
+	ada, err := r.CreateUser(ctx, "ada", hashHeld, &store.AuditRow{Actor: "cli", Action: "user.add"})
+	require.NoError(t, err)
+	_, err = r.CreateSession(ctx, ada.ID, session, time.Hour, &store.AuditRow{Actor: "user:ada", Action: "session.login"})
+	require.NoError(t, err)
+
+	_, err = r.CreateSession(ctx, ada.ID, session, time.Hour, nil)
+	var violated *store.UniqueViolationError
+	require.ErrorAs(t, err, &violated)
+	assert.Equal(t, "sessions_by_hash", violated.Index)
+
+	// The index's refusal and the six reads beside it.
+	texts := make([]string, 0, 7)
+	texts = append(texts, err.Error())
+	for _, err := range []error{
+		func() error { _, err := r.GetUserByLogin(ctx, "nobody"); return err }(),
+		func() error { _, err := r.GetSession(ctx, sessionHashOf(12)); return err }(),
+		func() error { return r.DeleteSession(ctx, sessionHashOf(12), nil) }(),
+		func() error { return r.SetUserPassword(ctx, "nobody", hashHeld, nil) }(),
+		func() error { return r.SetUserDisabled(ctx, "nobody", true, nil) }(),
+		func() error { _, err := r.CreateSession(ctx, "nobody", sessionHashOf(13), time.Hour, nil); return err }(),
+	} {
+		require.Error(t, err)
+		texts = append(texts, err.Error())
+	}
+	text := strings.Join(texts, "\n")
+	assert.NotContains(t, text, session)
+	assert.NotContains(t, text, hashHeld)
+
+	require.NoError(t, r.SetUserPassword(ctx, ada.ID, hashHeld, &store.AuditRow{Actor: "cli", Action: "user.password"}))
+	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, nil))
+	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, false, nil))
+	require.NoError(t, r.DeleteSession(ctx, session, &store.AuditRow{Actor: "user:ada", Action: "session.logout"}))
+	var rows string
+	require.NoError(t, pg.DB(t).QueryRowContext(ctx, `SELECT string_agg(action || ' ' || path || ' ' || data::text, ' | ') FROM audit_log`).Scan(&rows))
+	for _, action := range []string{"user.add", "session.login", "user.password", "session.logout"} {
+		assert.Contains(t, rows, action)
+	}
+	assert.NotContains(t, rows, session)
+	assert.NotContains(t, rows, hashHeld)
+}
+
+// TouchSession moves last_seen_at alone. Nothing is judged: a session that ran out is touched too, and a hash
+// that is not there is no error.
+func TestTouchSessionMovesOnlyLastSeenAt(t *testing.T) {
+	r, pg := usersStore(t)
+	ctx := t.Context()
+	ps, ok := r.(*postgres.Store)
+	require.True(t, ok)
+	ada := mustUserOf(t, r, "ada")
+	live, err := r.CreateSession(ctx, ada.ID, sessionHashOf(21), time.Hour, nil)
+	require.NoError(t, err)
+	ranOut, err := r.CreateSession(ctx, ada.ID, sessionHashOf(22), -time.Minute, nil)
+	require.NoError(t, err)
+
+	require.NoError(t, ps.TouchSession(ctx, live.Hash))
+	got, err := r.GetSession(ctx, live.Hash)
+	require.NoError(t, err)
+	require.NotNil(t, got.LastSeenAt, "touched")
+	assert.WithinDuration(t, time.Now(), *got.LastSeenAt, time.Minute)
+	touched := *got
+	touched.LastSeenAt = nil
+	assert.Equal(t, *live, touched, "nothing else moved")
+	var seen bool
+	require.NoError(t, pg.DB(t).QueryRowContext(ctx, `SELECT last_seen_at IS NOT NULL FROM sessions WHERE hash = $1`, ranOut.Hash).Scan(&seen))
+	assert.False(t, seen, "another session is not touched")
+
+	require.NoError(t, ps.TouchSession(ctx, ranOut.Hash))
+	require.NoError(t, pg.DB(t).QueryRowContext(ctx, `SELECT last_seen_at IS NOT NULL FROM sessions WHERE hash = $1`, ranOut.Hash).Scan(&seen))
+	assert.True(t, seen, "a session that ran out is touched")
+	require.NoError(t, ps.TouchSession(ctx, sessionHashOf(23)))
+}

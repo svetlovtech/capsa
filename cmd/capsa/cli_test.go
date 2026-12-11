@@ -8,21 +8,19 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa"
-	"github.com/svetlovtech/capsa/internal/helixdb"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // settings: a test that does not set one wants it unset, so the shell's own value must not leak in.
 var settings = []string{
 	"ENV_FILE", "READINESS_ADDR",
-	envHelixURL, envHelixAPIKey, envHelixDatabases, envHTTPAddr, envLogLevel, envLogFormat,
+	envDatabaseURL, envDatabases, envHTTPAddr, envLogLevel, envLogFormat,
 	"CAPSA_EMBEDDINGS_BASE_URL", envEmbeddingsAPIKey, envEmbeddingsModel, "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
 	"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", "CAPSA_EMBEDDINGS_USD_PER_MTOK",
@@ -32,37 +30,13 @@ var settings = []string{
 	envInstructionsFile, "CAPSA_MCP_MAX_RESULT_BYTES", envTools, tokenEnv,
 }
 
-// envDatabaseKeyPrefix: a database's key is CAPSA_HELIX_API_KEY_<NAME>.
-const envDatabaseKeyPrefix = "CAPSA_HELIX_API_KEY_"
-
-// clearSettings unsets every setting for the test and restores the environment afterwards. A database's key
-// is CAPSA_HELIX_API_KEY_<NAME>: unset by its prefix, whichever is named in the shell.
+// clearSettings unsets every setting for the test and restores the environment afterwards.
 func clearSettings(t *testing.T) {
 	t.Helper()
-	names := slices.Clone(settings)
-	for _, entry := range os.Environ() {
-		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, envDatabaseKeyPrefix) {
-			names = append(names, name)
-		}
-	}
-	for _, k := range names {
+	for _, k := range slices.Clone(settings) {
 		t.Setenv(k, "") // registers the restore to whatever the variable was
 		require.NoError(t, os.Unsetenv(k))
 	}
-}
-
-// A shell that carries a database's key would refuse every load of the suite: the harness unsets it under
-// the key's prefix, whichever database is named.
-func TestClearSettingsUnsetsADatabaseKey(t *testing.T) {
-	t.Setenv(envDatabaseKeyPrefix+"WORK", "MARKER-shell-key")
-	clearSettings(t)
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		assert.False(t, strings.HasPrefix(name, envDatabaseKeyPrefix), "%s is left in the environment", name)
-	}
-	t.Setenv(envHelixURL, "http://127.0.0.1:1")
-	_, err := capsa.LoadConfig("")
-	require.NoError(t, err, "no key of the shell reaches a load")
 }
 
 // captured is what a command printed, on stdout and on stderr.
@@ -109,12 +83,13 @@ func runArgs(t *testing.T, args ...string) (int, captured) {
 	return code, read()
 }
 
-// scratch points the CLI at the test binary's HelixDB server: an empty graph, the indexes built.
+// scratch points the CLI at a database of the test's own: the store's schema applied.
 func scratch(t *testing.T) string {
 	t.Helper()
-	client := testdb.New(t)
-	t.Setenv(envHelixURL, client.URL())
-	return client.URL()
+	st, _, dsn := teststore.StoreOnDB(t)
+	_ = st
+	t.Setenv(envDatabaseURL, dsn)
+	return dsn
 }
 
 // loadedCLI is a cli of the harness's server with its configuration loaded, for the tests that call the helpers directly.
@@ -143,21 +118,18 @@ func refusingURL(t *testing.T) string {
 	return "http://nobody:nothing@" + closedPort(t)
 }
 
-// closedServer is a client of a server nothing runs: a request to it is refused at once.
-func closedServer(t *testing.T) *helixdb.Client {
+// closedServer is the store of a database that is closed: every question fails.
+func closedServer(t *testing.T) store.Store {
 	t.Helper()
-	c, err := helixdb.New("http://" + closedPort(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = c.Close() })
-	return c
+	st, db, _ := teststore.StoreOnDB(t)
+	require.NoError(t, db.Close())
+	return st
 }
 
-// anotherServer is a second server of the test's own, with an empty graph.
+// anotherServer is a second database of the test's own, with nothing in it.
 func anotherServer(t *testing.T) string {
 	t.Helper()
-	client := testdb.Another(t)
-	t.Setenv(envHelixURL, client.URL())
-	return client.URL()
+	return scratch(t)
 }
 
 // mustJSON decodes the JSON object a command printed on stdout.

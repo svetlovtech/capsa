@@ -59,7 +59,7 @@
         "name": "capsa",
         "url": "https://svetlovtech.github.io/capsa/",
         "codeRepository": "https://github.com/svetlovtech/capsa",
-        "description": "Self-hosted memory and knowledge for AI agents over MCP: OKF Markdown files in one HelixDB server.",
+        "description": "Self-hosted memory and knowledge for AI agents over MCP: OKF Markdown files in one PostgreSQL database.",
         "operatingSystem": "Linux, macOS, Windows",
         "applicationCategory": "DeveloperApplication",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -345,7 +345,7 @@ docker compose exec capsa /capsa token create --name guide-agent --scopes read,w
                 The current release is on
                 <a href="https://github.com/svetlovtech/capsa/releases/latest">the releases page</a>: install it with Go 1.27 using
                 <code>go install github.com/svetlovtech/capsa/cmd/capsa@latest</code>, or run the
-                <code>ghcr.io/svetlovtech/capsa:latest</code> image alongside HelixDB.
+                <code>ghcr.io/svetlovtech/capsa:latest</code> image alongside its PostgreSQL database.
                 <a href="https://github.com/svetlovtech/capsa#get-it">The Linux packages, Scoop and Homebrew are in the install table</a>.
                 An agent installs it from <a href="https://github.com/svetlovtech/capsa/blob/main/llms-install.md">the install page</a>.
               </p>
@@ -467,8 +467,8 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               </li>
               <li
                 class="flow-stop"
-                data-vector-detail="HelixDB · nearest chunks for this embedding model"
-                data-detail="HelixDB · BM25 over indexed chunk text"
+                data-vector-detail="pgvector · nearest chunks for this embedding model"
+                data-detail="pg_textsearch · BM25 over indexed chunk text"
               >
                 <span class="flow-glyph" aria-hidden="true"
                   ><svg viewBox="0 0 68 64" focusable="false">
@@ -496,7 +496,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <noscript
               ><p class="flow-fallback">
                 For search by meaning an embeddings endpoint returns a query vector to capsa, which searches the
-                HelixDB vector index.
+                pgvector index.
               </p></noscript
             >
             <div class="flow-readout">
@@ -578,7 +578,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             ></a>
           </div>
           <figure class="chart">
-            <figcaption><strong>Recall at five</strong><span>HelixDB · 5 Dec 2026</span></figcaption>
+            <figcaption><strong>Recall at five</strong><span>the previous store · 5 Dec 2026</span></figcaption>
             <dl class="bars">
               <div>
                 <dt>Word search <small>BM25</small></dt>
@@ -677,8 +677,8 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             <details id="sealed">
               <summary>Where does the data live?</summary>
               <p>
-                Your HelixDB holds the knowledge and the vectors. Keep the server on
-                loopback or behind a trusted proxy, and protect its data volume and backups.
+                Your PostgreSQL database holds the knowledge and the vectors. Keep it on
+                loopback or behind a trusted proxy, and protect its credentials, storage and backups.
                 <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md"
                   >Read the security model</a
                 >.

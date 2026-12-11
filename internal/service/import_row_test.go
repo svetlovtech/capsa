@@ -1,19 +1,19 @@
 package service
 
 import (
-	"fmt"
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // linkedNotes is a directory of two notes, the first linking to the second: imported twice, the
@@ -26,12 +26,27 @@ func linkedNotes(t *testing.T) string {
 	})
 }
 
-// rowService is a service on a client of its own: a test reaches the graph through it.
-func rowService(t *testing.T) (*Service, store.Store, *helixdb.Client) {
+// rowService is a service over the binary's store, with its database open
+// beside it: a test reaches the rows the store wrote and drops what stands
+// behind the store's answers.
+func rowService(t *testing.T) (*Service, store.Store) {
 	t.Helper()
-	client := testdb.New(t)
-	repo := store.New(client)
-	return New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}), repo, client
+	svc, repo, _ := faultService(t)
+	return svc, repo
+}
+
+// linkRefuser is a store whose relink pass fails when armed: every other read
+// and write goes through to the store it wraps — the pass alone.
+type linkRefuser struct {
+	store.Store
+	on atomic.Bool
+}
+
+func (r *linkRefuser) RelinkBundle(ctx context.Context, slug, path string, linksOf func(store.RelinkSource) ([]store.LinkInput, error), opts ...store.SendOption) (int, error) {
+	if r.on.Load() {
+		return 0, errors.New("refused: the relink")
+	}
+	return r.Store.RelinkBundle(ctx, slug, path, linksOf, opts...)
 }
 
 // assertImportRows holds the number of kb's import rows: in the audit log, and in the change feed
@@ -61,7 +76,7 @@ func assertImportRows(t *testing.T, svc *Service, repo store.Store, want int) {
 // and has nothing to prune writes no row. A stored file, the bundle's own record and a prune that
 // took a concept are changes, and each is a row.
 func TestAnImportThatChangesNothingWritesNoRow(t *testing.T) {
-	svc, repo, _ := rowService(t)
+	svc, repo := rowService(t)
 	root := linkedNotes(t)
 	_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
@@ -114,22 +129,29 @@ func TestAnImportThatChangesNothingWritesNoRow(t *testing.T) {
 // A bundle whose edges were lost is linked again by the next import, unchanged as its directory is:
 // a link that became an edge is a change, and its row is written.
 func TestAnImportThatMakesALostEdgeAgainWritesARow(t *testing.T) {
-	svc, repo, client := rowService(t)
+	svc, repo, db := faultService(t)
 	root := linkedNotes(t)
 	_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
 	assertImportRows(t, svc, repo, 1)
 	b, err := svc.bundle(t.Context(), "kb")
 	require.NoError(t, err)
-	_, err = client.Cypher(t.Context(), "drop_links", fmt.Sprintf("MATCH (c:Concept {bundle_id: $b})-[l:%s]->() DELETE l", helixdb.EdgeLinks), map[string]any{"b": b.ID})
+	// The bundle's edges are dropped behind the store's back, as a lost
+	// relink leaves them: the next import finds the link and makes the edge
+	// again.
+	_, err = db.ExecContext(t.Context(),
+		`DELETE FROM links WHERE src_id IN (SELECT id FROM concepts WHERE bundle_id = $1)`, b.ID)
 	require.NoError(t, err)
+	n, err := repo.CountLinks(t.Context(), b.ID)
+	require.NoError(t, err)
+	assert.Zero(t, n, "the edges are gone")
 
 	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
 	assert.Zero(t, st.changed(), "no concept was stored")
 	assert.Equal(t, 1, st.Edges, "the link is an edge again")
 	assertImportRows(t, svc, repo, 2)
-	n, err := repo.CountLinks(t.Context(), b.ID)
+	n, err = repo.CountLinks(t.Context(), b.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 }
@@ -137,23 +159,26 @@ func TestAnImportThatMakesALostEdgeAgainWritesARow(t *testing.T) {
 // A run that fails before it writes anything writes no row: what stands is the last run's, whose
 // row is there. One that fails after a write keeps its row, complete:false.
 func TestAnImportThatFailsBeforeAnyWriteWritesNoRow(t *testing.T) {
-	svc, repo, gun := faultService(t)
-	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	const stop = "STOP-IMPORT-4d2"
+	_, repo, _ := faultService(t)
+	lr := &linkRefuser{Store: repo}
+	svc := New(lr, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	root := writeFiles(t, map[string]string{
-		fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nCarrying " + stop + ".\n",
+		fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nA.\n",
 		fileNameB: "---\ntype: Note\ntitle: B\n---\n# B\n\nB.\n",
 	})
 	_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
-	assertImportRows(t, svc, repo, 1)
+	assertImportRows(t, svc, lr, 1)
 
-	gun.refuse([]string{stop})
+	// Nothing changed in the directory: the run stores nothing, and the pass
+	// that follows the files fails. Nothing was written before it, so no row
+	// stands beside the first run's.
+	lr.on.Store(true)
 	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
-	require.Error(t, err, "the import fails on a's write")
+	require.Error(t, err, "the run fails on the pass")
 	require.NotNil(t, st)
 	assert.Zero(t, st.changed())
-	assertImportRows(t, svc, repo, 1)
+	assertImportRows(t, svc, lr, 1)
 }
 
 // An import that changes nothing between two exports of a delta leaves the delta as it was: no

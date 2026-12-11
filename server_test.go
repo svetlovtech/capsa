@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,26 +22,12 @@ import (
 	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
-	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
-}
-
-// closedClient is a client of a server nothing runs: a connection to it is refused at once.
-func closedClient(t *testing.T) *helixdb.Client {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := l.Addr().String()
-	require.NoError(t, l.Close())
-	c, err := helixdb.New("http://" + addr)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = c.Close() })
-	return c
 }
 
 // logging builds a server logger over a buffer, with the handler the binary uses.
@@ -52,11 +37,10 @@ func logging() (*slog.Logger, *bytes.Buffer) {
 }
 
 func TestServerWiresEverything(t *testing.T) {
-	client := testdb.New(t)
-	repo := store.New(client)
+	st := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 50 * time.Millisecond, EmbeddingsModel: providerFake}, fake)
-	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 50 * time.Millisecond, EmbeddingsModel: providerFake}, fake)
+	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
 
 	// Routes: health open, the admin API behind the admin scope, MCP at /mcp. Every
@@ -143,7 +127,7 @@ func TestServerWiresEverything(t *testing.T) {
 	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		n, err := repo.CountPendingChunks(context.Background(), "", "")
+		n, err := st.CountPendingChunks(context.Background(), "", "")
 		require.NoError(t, err)
 		if n == 0 || time.Now().After(deadline) {
 			assert.Equal(t, 0, n, "the worker embedded the pending chunk")
@@ -155,12 +139,12 @@ func TestServerWiresEverything(t *testing.T) {
 	<-done
 
 	// A bad configuration is reported at startup with an injected provider too: Validate always runs.
-	bad := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsDim: 63}, embed.NewFake(store.VectorDim))
-	err = bad.Start(context.Background(), client, quietLogger())
+	bad := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 63}, embed.NewFake(store.VectorDim))
+	err = bad.Start(context.Background(), st, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), msgDimRange)
-	mismatch := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsDim: 512}, embed.NewFake(768))
-	err = mismatch.Start(context.Background(), client, quietLogger())
+	mismatch := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 512}, embed.NewFake(768))
+	err = mismatch.Start(context.Background(), st, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "768 dimensions")
 	assert.Contains(t, err.Error(), "512")
@@ -169,9 +153,9 @@ func TestServerWiresEverything(t *testing.T) {
 // From outside, every method on every loopback-only route reads as an unknown
 // path; from loopback a wrong method keeps the mux's 405, the Allow included.
 func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
-	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
 	type answer struct {
 		code   int
 		header http.Header
@@ -245,10 +229,10 @@ func TestStartNamesTheConsoleLoopbackRule(t *testing.T) {
 // it is the mux's bare 404, with one line in the log: the peer and the route's
 // name, and nothing of the request. A wrong method keeps the mux's 405.
 func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
 	logger, logs := logging()
-	require.NoError(t, srv.Start(context.Background(), client, logger))
+	require.NoError(t, srv.Start(context.Background(), st, logger))
 	h := srv.Handler()
 	const outside, inside = "192.0.2.1:1234", "127.0.0.1:4000"
 	const needle = "NEEDLE-7f3a"
@@ -295,10 +279,10 @@ func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
 // not loopback does: a site on a name that resolves to loopback is served nothing. The line of the log is the one of
 // a refusal by Host, with the peer's address and the route's name.
 func TestLoopbackRoutesAnswerAsAnUnknownPathToAnotherHost(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
 	logger, logs := logging()
-	require.NoError(t, srv.Start(context.Background(), client, logger))
+	require.NoError(t, srv.Start(context.Background(), st, logger))
 	h := srv.Handler()
 	const inside = "127.0.0.1:4000"
 	get := func(method, target, host string) *httptest.ResponseRecorder {
@@ -330,10 +314,10 @@ func TestLoopbackRoutesAnswerAsAnUnknownPathToAnotherHost(t *testing.T) {
 }
 
 func TestServerWithoutProvider(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix}, nil)
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
 	logger, logs := logging()
-	require.NoError(t, srv.Start(context.Background(), client, logger))
+	require.NoError(t, srv.Start(context.Background(), st, logger))
 	assert.False(t, srv.svc.HasEmbeddings())
 	assert.Contains(t, logs.String(), "CAPSA_EMBEDDINGS_BASE_URL is empty", "said once, at startup")
 	rec := httptest.NewRecorder()
@@ -349,7 +333,7 @@ func TestServerWithoutProvider(t *testing.T) {
 // the route says `unchecked` until the schedule's first check, a minute after
 // the start, which nothing here waits for: the worker ends before it.
 func TestServerAnswersTheReleaseCheck(t *testing.T) {
-	client := testdb.New(t)
+	st := teststore.Store(t)
 	tests := []struct {
 		name  string
 		on    bool
@@ -360,8 +344,8 @@ func TestServerAnswersTheReleaseCheck(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := NewServer(&Config{HelixURL: urlLocalHelix, UpdateCheck: tc.on}, nil)
-			require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
+			srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, UpdateCheck: tc.on}, nil)
+			require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			require.NoError(t, srv.RunWorker(ctx), "the worker and the check's own goroutine end with ctx")
@@ -382,30 +366,23 @@ func TestServerAnswersTheReleaseCheck(t *testing.T) {
 
 // What Start refuses, before the first request: a provider or a reranker that cannot be built, a server that does not answer.
 func TestServerStartRefusals(t *testing.T) {
-	client := testdb.New(t)
+	st := teststore.Store(t)
 	tests := []struct {
 		name string
 		srv  *Server
 		want string
 	}{
-		{"a provider that cannot be built", NewServer(&Config{HelixURL: urlHelixContainer, EmbeddingsBaseURL: urlXV1}, nil), "embeddings provider:"},
-		{"a reranker that cannot be built", NewServer(&Config{HelixURL: urlHelixContainer, RerankBaseURL: "https://x/v1", RerankAPI: tokenNope}, embed.NewFake(store.VectorDim)), "unknown rerank API"},
+		{"a provider that cannot be built", NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: urlXV1}, nil), "embeddings provider:"},
+		{"a reranker that cannot be built", NewServer(&Config{DatabaseURL: urlLocalDatabase, RerankBaseURL: "https://x/v1", RerankAPI: tokenNope}, embed.NewFake(store.VectorDim)), "unknown rerank API"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.srv.Start(t.Context(), client, quietLogger())
+			err := tt.srv.Start(t.Context(), st, quietLogger())
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 			assert.Nil(t, tt.srv.Handler(), "nothing is served by a server that did not start")
 		})
 	}
-
-	// A server that does not answer: the refusal is the configuration's, in the doctor's own words.
-	refused := closedClient(t)
-	err := NewServer(&Config{HelixURL: refused.URL()}, nil).Start(t.Context(), refused, quietLogger())
-	require.Error(t, err, "a nil logger is the default one")
-	assert.Contains(t, err.Error(), "capsa: configuration:")
-	assert.Contains(t, err.Error(), "transport error", "the class of the failure: the network's own reason carries the address")
 
 	fresh := NewServer(&Config{}, nil)
 	assert.Nil(t, fresh.Handler(), "no routes before Start")
@@ -413,11 +390,11 @@ func TestServerStartRefusals(t *testing.T) {
 
 // A configured reranker is said at startup with its name, how many candidates it sees, and the switch of each mode.
 func TestServerWithReranker(t *testing.T) {
-	client := testdb.New(t)
-	cfg := &Config{HelixURL: urlLocalHelix, RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
+	st := teststore.Store(t)
+	cfg := &Config{DatabaseURL: urlLocalDatabase, RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
 	srv := NewServer(cfg, embed.NewFake(store.VectorDim))
 	logger, logs := logging()
-	require.NoError(t, srv.Start(t.Context(), client, logger))
+	require.NoError(t, srv.Start(t.Context(), st, logger))
 	assert.Contains(t, logs.String(), "capsa: reranker on")
 	assert.Contains(t, logs.String(), "reranker=rerank:127.0.0.1")
 	assert.Contains(t, logs.String(), "candidates=7")
@@ -428,14 +405,14 @@ func TestServerWithReranker(t *testing.T) {
 
 // One pass of the worker: nothing pending, a provider down, and the chunks embedded once it answers.
 func TestIndexOnce(t *testing.T) {
-	client := testdb.New(t)
+	st := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix}, fake)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, fake)
 	logger, logs := logging()
-	require.NoError(t, srv.Start(t.Context(), client, logger))
+	require.NoError(t, srv.Start(t.Context(), st, logger))
 	logs.Reset() // the pass's own words alone: a hand-built Config binds no loopback, and Start says so
 	pending := func() int {
-		n, err := store.New(client).CountPendingChunks(t.Context(), "", "")
+		n, err := st.CountPendingChunks(t.Context(), "", "")
 		require.NoError(t, err)
 		return n
 	}
@@ -469,8 +446,8 @@ func TestIndexOnce(t *testing.T) {
 	// A chunk the provider cannot take does not hold the others back: it stays pending, and is named.
 	logs.Reset()
 	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
-	srv = NewServer(&Config{HelixURL: urlLocalHelix}, picky)
-	require.NoError(t, srv.Start(t.Context(), client, logger))
+	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase}, picky)
+	require.NoError(t, srv.Start(t.Context(), st, logger))
 	root = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\ntype: x\n---\nalpha beta\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "b.md"), []byte("---\ntype: y\n---\n"+pickyChunk+" is a chunk the model cannot take.\n"), 0o644))
@@ -498,10 +475,10 @@ func TestIndexOnce(t *testing.T) {
 // One pass of the worker makes the near edges in the tick that gave the
 // concepts their vectors; a concept whose chunk is still pending waits on.
 func TestIndexOnceMakesNearEdges(t *testing.T) {
-	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: urlLocalHelix}, embed.NewFake(store.VectorDim))
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, embed.NewFake(store.VectorDim))
 	logger, logs := logging()
-	require.NoError(t, srv.Start(t.Context(), client, logger))
+	require.NoError(t, srv.Start(t.Context(), st, logger))
 	logs.Reset()
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
@@ -525,12 +502,16 @@ func TestIndexOnceMakesNearEdges(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, pending)
 	require.Len(t, edges, 2, "the two other concepts of the bundle")
-	assert.Equal(t, "b", edges[0].Path)
+	// a's neighbours are symmetric to the embedder, so which of b and c is
+	// first is the store's rounding, not a promise: the set is, and the
+	// nearest first with it.
+	assert.ElementsMatch(t, []string{"b", "c"}, []string{edges[0].Path, edges[1].Path})
+	assert.GreaterOrEqual(t, edges[0].Score, edges[1].Score, "nearest first")
 
 	// A concept whose chunk the provider refuses keeps waiting: the pass leaves it alone.
 	logs.Reset()
-	srv = NewServer(&Config{HelixURL: urlLocalHelix}, &picky{Fake: embed.NewFake(store.VectorDim)})
-	require.NoError(t, srv.Start(t.Context(), client, logger))
+	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase}, &picky{Fake: embed.NewFake(store.VectorDim)})
+	require.NoError(t, srv.Start(t.Context(), st, logger))
 	root = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "d.md"), []byte("---\ntype: Note\n---\n# d\n\n"+pickyChunk+" is a chunk the model cannot take.\n"), 0o644))
 	_, err = srv.svc.ImportBundle(t.Context(), "test", root, "kb", false, false)

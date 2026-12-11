@@ -729,7 +729,7 @@ paths:
           in: query
           required: false
           description: >-
-            vector or word; empty is the server's choice
+            hybrid (the default: both searches, fused by reciprocal rank), vector or word; empty is the default
           schema:
             type: string
         - name: rerank

@@ -1,13 +1,18 @@
-# capsa with its own HelixDB server — a local run in one command, from this
-# file alone: no clone, nothing is built.
+# capsa with its own database — a local run in one command, from this file
+# alone: no clone, nothing is built.
 #
 #   curl -fsSL -o compose.yaml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml
-#   docker compose up -d                      # helix + capsa on 127.0.0.1:8116
+#   CAPSA_DATABASE_PASSWORD=<a password of yours> docker compose up -d      # capsa-db + capsa on 127.0.0.1:8116
 #   # another port on the host: CAPSA_HTTP_PORT=<port>, the header below
-#   docker compose exec capsa /capsa doctor   # the server is reached, its indexes built
+#   docker compose exec capsa /capsa doctor   # the database is reached, its indexes built
 #   docker compose exec capsa /capsa token create --name admin --scopes admin
 #   docker compose logs capsa
 #   docker compose down                       # add -v to drop the data too
+#
+# The database's password is the file's one requirement: the service refuses
+# to start without it (CAPSA_DATABASE_PASSWORD below). The shell's environment
+# carries it, or the .env beside this file; `capsa init --docker` writes a
+# generated one there. No password is defaulted in this file.
 #
 # The capsa service runs the image the release publishes,
 # ghcr.io/svetlovtech/capsa:<tag>. The tag is the release's: the default below
@@ -19,14 +24,14 @@
 # `CAPSA_IMAGE_TAG=local docker compose up -d` (`make image` builds the source
 # too, as `capsa:<version>`).
 #
-# From the host, the same server is reachable on 127.0.0.1:6969 (override the
-# port with CAPSA_HELIX_PORT), so the CLI works against it — the image's own
-# binary, the server's version, taken out with `docker compose cp
-# capsa:/capsa ./capsa` (`./capsa version` says which), or one built locally:
-#   CAPSA_HELIX_URL=http://127.0.0.1:6969 capsa stats
+# From the host, the same database is reachable on 127.0.0.1:5432 (override
+# the port with CAPSA_DATABASE_PORT), so the CLI works against it — the
+# image's own binary, taken out with `docker compose cp capsa:/capsa ./capsa`
+# (`./capsa version` says which), or one built locally:
+#   CAPSA_DATABASE_URL=postgres://capsa:<the password>@127.0.0.1:5432/capsa?sslmode=disable capsa stats
 #
 # capsa itself is published on the host at 127.0.0.1:8116 — the port is
-# CAPSA_HTTP_PORT's, 8116 by default, set where CAPSA_HELIX_PORT is: the
+# CAPSA_HTTP_PORT's, 8116 by default, set where CAPSA_DATABASE_PORT is: the
 # shell's environment first, then the .env beside this file (`--env-file`
 # names another file in its place; docs.docker.com/compose/how-tos/
 # environment-variables/variable-interpolation, "Ways to set variables with
@@ -53,11 +58,11 @@
 # is not pointed at it (Compose v2.40.3, 2026-12-06). Without the profile
 # every entry resolves to what it did before the profile existed.
 #
-# The server's protection is this file's — a loopback port, a named volume,
-# a network of its own — and the operator's; docs/hardening.md says what to add
-# to it (an encrypted volume, encrypted backups). A HelixDB server has no
-# authentication of its own: the server's port is published on loopback only,
-# as capsa's is — expose it to nothing but a proxy you trust.
+# The database's protection is this file's — a loopback port, a named volume,
+# a network of its own, its password, the capabilities its image needs and no
+# more — and the operator's; docs/hardening.md says what to add to it (an
+# encrypted volume, encrypted backups, TLS). The database's port is published
+# on loopback only, as capsa's is: expose it to nothing but a proxy you trust.
 #
 # The environment is a list on purpose. An entry with no `=` —
 # CAPSA_EMBEDDINGS_QUERY_INSTRUCTION below — is unset in the container unless
@@ -67,49 +72,56 @@
 # default model would be queried without its instruction.
 
 services:
-  helix:
-    # HelixDB's image, pinned to the version capsa is tested on (the same tag
-    # as internal/testdb's default). The graph is kept on a named volume —
-    # in memory without one, lost at every stop — mounted where the image has
-    # its own directory, /var/lib/helix, owned by the image's user (65532): a
-    # fresh volume mounted anywhere else is root's, and the server cannot
-    # create a directory in it. Telemetry is off: it is
-    # on by default, and connects to telemetry.helix-db.com after the first
-    # queries. The server listens on 8080 inside the network and is
-    # published on loopback only: it has no authentication of its own.
-    image: ghcr.io/helixdb/helixdb:v0.0.21
+  capsa-db:
+    # The database capsa runs in: PostgreSQL 17 with pgvector and pg_textsearch
+    # (Dockerfile.db builds it; the image db-image.yml publishes). Pinned by its
+    # digest, never a moving tag. The data is kept on a named volume mounted
+    # where the image has its own directory, /var/lib/postgresql/data.
+    image: ghcr.io/svetlovtech/capsa-db@sha256:4d33dbef33730499f5f5cb8e953dd4dc8a1ba4d1b80d1062effcffb09608db23
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    # The five the image's own entrypoint needs: the first start changes the
+    # data directory's owner and becomes the server's user (cap_drop ALL took
+    # them; the server refuses to start without them).
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - FOWNER
+      - SETGID
+      - SETUID
+    # pg_textsearch must be preloaded before a server can create it: the line
+    # goes on the server's command line, and an administrator of an existing
+    # instance writes it once in postgresql.conf. The init script is written
+    # before the entrypoint starts, and the first start of an empty data
+    # directory runs it: both extensions are created there, a superuser's
+    # act the container does so that no hand is wanted for it.
+    command:
+      - /bin/bash
+      - -c
+      - |
+        printf 'CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n' \
+          > /docker-entrypoint-initdb.d/capsa-extensions.sql
+        exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch
     environment:
-      - HELIX_DATA_DIR=/var/lib/helix
-      - HELIX_TELEMETRY_LEVEL=off
-      # How often the server flushes its write-ahead log (the engine's
-      # default is 100 ms). An awaited write — every put, every claim, an
-      # import's audit row — returns at the next flush, so the interval is
-      # what a write costs beyond its own work. Measured 2026-12-05 on a
-      # durable server, p50 / p95: a put 70.3 / 80.1 ms at 100 ms and 22.3 /
-      # 28.9 at 5. The flush's price: a quarter more of the server's CPU
-      # under a sustained load of writes, and 1.8 % of a core idle against
-      # 0.4 (docs/helixdb.md, section 6). capsa sets it here and nowhere
-      # else: a server it does not start is the operator's to configure.
-      - HELIX_WAL_FLUSH_INTERVAL_MS=5
+      # The name and the owner of the database capsa's store uses. The
+      # password has no default here: `${VAR:?}` makes the service refuse to
+      # start until the operator names it, so an empty one can never stand.
+      - POSTGRES_DB=${CAPSA_DATABASE_DB:-capsa}
+      - POSTGRES_USER=${CAPSA_DATABASE_USER:-capsa}
+      - POSTGRES_PASSWORD=${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}
     volumes:
-      - helixdata:/var/lib/helix
+      - dbdata:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:${CAPSA_HELIX_PORT:-6969}:8080"
+      - "127.0.0.1:${CAPSA_DATABASE_PORT:-5432}:5432"
     networks:
       - db
-    ulimits:
-      # As the image's README asks.
-      nofile:
-        soft: 65536
-        hard: 65536
+    restart: unless-stopped
 
   capsa:
     # The image the release publishes, not a build: the tag is the release's
     # (the header), and CAPSA_IMAGE_TAG names another.
-    image: ghcr.io/svetlovtech/capsa:${CAPSA_IMAGE_TAG:-0.4.0}
+    image: ghcr.io/svetlovtech/capsa:${CAPSA_IMAGE_TAG:-0.5.0}
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -120,20 +132,24 @@ services:
     # Runs as the distroless nonroot user (65532).
     depends_on:
       # Start order only: the image has no shell, so it carries no
-      # healthcheck; `capsa serve` waits for the server's readiness itself
+      # healthcheck; `capsa serve` waits for the database's readiness itself
       # (bounded, 30 s).
-      - helix
+      - capsa-db
     # The port on the host is CAPSA_HTTP_PORT's (8116 by default); the
     # container listens on 8116 whatever it is (CAPSA_HTTP_ADDR below).
     ports:
       - "127.0.0.1:${CAPSA_HTTP_PORT:-8116}:8116"
     # Both networks: capsa alone passes from the embeddings service to the
-    # engine.
+    # database.
     networks:
       - db
       - tools
     environment:
-      - CAPSA_HELIX_URL=http://helix:8080
+      # The database of this file's own service, by its name on the compose
+      # network. The operator's own CAPSA_DATABASE_URL (an existing instance)
+      # wins over it; the password is the same variable the service above
+      # refuses to start without.
+      - CAPSA_DATABASE_URL=${CAPSA_DATABASE_URL:-postgres://${CAPSA_DATABASE_USER:-capsa}:${CAPSA_DATABASE_PASSWORD:?set CAPSA_DATABASE_PASSWORD to the database's password}@capsa-db:5432/${CAPSA_DATABASE_DB:-capsa}?sslmode=disable}
       - CAPSA_HTTP_ADDR=:8116
       - CAPSA_LOG_FORMAT=json
       # Embeddings (OpenAI-compatible /embeddings endpoint). Empty: search
@@ -214,9 +230,9 @@ services:
   # speaks. The model comes from the Hub at the first start and is kept on a
   # named volume, so it is downloaded once; a gated model would need a token
   # (HF_TOKEN), and the default is not one. It has no authentication of its
-  # own: published on loopback only, as helix is, so a CLI built on the host
-  # embeds with the same model (127.0.0.1:8081). It needs no key, and capsa
-  # sends none it does not have.
+  # own: published on loopback only, as the database is, so a CLI built on the
+  # host embeds with the same model (127.0.0.1:8081). It needs no key, and
+  # capsa sends none it does not have.
   #
   # Three flags against the image's defaults (its `--help`, 2026-12-06). The
   # port: the image listens on 80 (its own `PORT`), so a `command` in its
@@ -247,14 +263,14 @@ services:
       - tools
     restart: unless-stopped
 
-# The engine has no authentication of its own, so its network holds capsa
-# alone: a service that need not reach the engine is given `tools` alone.
+# The database's network holds capsa alone: a service that need not reach the
+# database is given `tools` alone.
 networks:
   db: {}
   tools: {}
 
 volumes:
-  helixdata:
+  dbdata:
   embeddings:
   staging:
     driver: local

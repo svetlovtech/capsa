@@ -25,7 +25,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -44,7 +44,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, plain: map[string]string{}, wake: feedsignal.New()}
 	repo.SetWake(f.wake)
@@ -405,7 +405,7 @@ func TestMemoryTools(t *testing.T) {
 	assert.Equal(t, put[keyVersion], again[keyVersion])
 
 	search := e.must(toolMemorySearch, `{"query":"какой порт у runet-ip","bundle":"ops","limit":3}`)
-	assert.Equal(t, modeVector, search["mode"])
+	assert.Equal(t, "hybrid", search["mode"])
 	assert.NotContains(t, search, "truncated", "a small answer is not cut")
 	hits := search["hits"].([]any)
 	require.Len(t, hits, 1)
@@ -421,7 +421,7 @@ func TestMemoryTools(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Result.StructuredContent, &structured))
 	assert.Equal(t, structured, mustJSON(t, text))
 	assert.NotContains(t, text, "\n", "compact: the text parses as the structured object")
-	assert.Contains(t, text, `"mode":"vector"`)
+	assert.Contains(t, text, `"mode":"hybrid"`)
 
 	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"hosts/contabo-main"}`)
 	assert.Equal(t, conceptFile, get["content"])

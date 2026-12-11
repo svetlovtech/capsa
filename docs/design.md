@@ -8,23 +8,21 @@ Why capsa is the way it is: what it stores, how a search is answered, how the
 
 ## One server holds all of it
 
-- One HelixDB server holds the graph, search by meaning (a vector index) and
-  search by words (BM25). HelixDB is a young database written in Rust, under
-  Apache-2.0. The MCP server, the admin API and the console are one capsa
-  binary. To run: two processes. No search engine, no separate graph store, no
-  cache beside them. An agent installs it with `capsa init` ([the setup
+- One PostgreSQL 17 server holds the graph (its tables), search by meaning
+  (pgvector) and search by words (BM25 by pg_textsearch). The MCP server, the
+  admin API and the console are one capsa binary. To run: two processes. No
+  search engine, no separate graph store, no cache beside them. An agent
+  installs it with `capsa init` ([the setup
   skill](../skills/capsa-setup/SKILL.md)).
-- The same on a relational database is more to run. Search by meaning needs a
-  vector extension, search by words needs a search extension for BM25, and the
-  links need recursive queries or a graph extension. Each is installed,
-  versioned and backed up on its own.
+- The two extensions are one install: both are packages of PostgreSQL's own
+  repository (PGDG) and both ship in the database's image (`Dockerfile.db`); on
+  an existing instance an administrator installs the packages once and runs
+  `CREATE EXTENSION`, which takes a superuser ([postgresql.md](postgresql.md)).
 - The data can be taken out at any moment. A bundle is a directory of OKF
   Markdown files: `capsa import` stores it and `capsa export` gives the same
   files back, byte for byte.
 
-The store moves to PostgreSQL 17 with pgvector and pg_textsearch — decided,
-    with the port in progress (§7) — and until it lands this page describes the
-    store as it runs today, on HelixDB.
+The store's contract is [postgresql.md](postgresql.md).
 
 ## 1. Goals and non-goals
 
@@ -34,9 +32,9 @@ Goals:
   reads a few kilobytes, not the whole corpus.
 - The knowledge stays in a format that outlives the tool: OKF v0.3 Markdown
   bundles. The database is a projection of the files.
-- One HelixDB server (`CAPSA_HELIX_URL`): no second store, no message queue, no
-  object storage.
-- No LLM in capsa. A search is a vector comparison and a sort; what a remembered
+- One PostgreSQL database (`CAPSA_DATABASE_URL`): no second store, no message
+  queue, no object storage.
+- No LLM in capsa. A search is a comparison and a sort; what a remembered
   note becomes is the agent's decision, which capsa records.
 - Every search and every write is logged: the query log decides what is built
   next.
@@ -55,10 +53,12 @@ Non-goals:
 
 ## 2. Data model
 
-The graph's shape — every label, property and index — is in one place, the
-    package comment of `internal/helixdb/schema.go`, with the reasons in
-    [helixdb.md](helixdb.md). The binary embeds no schema and runs no migrations:
-    every process builds a missing index at its start.
+The schema — every table, column and index — is the migrations under
+    `internal/store/postgres/migrations/`, embedded in the binary and applied
+    by the ledger at every start (`Config.NewStore`). A migration that is
+    applied is never edited: the ledger refuses a changed one. An index that
+    exists with another definition is refused, never dropped: that is a
+    person's decision, and `capsa doctor` names it.
 
 A bundle is one OKF bundle, named by its `slug`. A concept is one Markdown file
     with YAML frontmatter, stored verbatim and parsed. A chunk is a piece of the
@@ -88,59 +88,73 @@ What the OKF consumer does with a file (`okf/okf.go`):
 
 ## 3. Retrieval pipeline
 
-`service.Search` answers one `memory_search`. In order:
+`service.Search` answers one `memory_search`. The request's `mode` asks the
+legs: `hybrid` — the default, absent `mode` — runs both at once under the one
+filter and fuses their answers; `vector` and `word` ask one leg. In order:
 
 1. Terms. `Terms(text)` splits the query into lowercase runs of letters and
   digits of at least two characters: unique, at most 32. They feed the key-term
   boost alone.
 2. The shared filter. `store.Filter` holds one bundle when the request names
   one, the token's bundle restriction, the type, the tags and
-  `IncludeNotCurrent`. Both search modes start at the bundles it names, so the
-  restriction holds whether or not a bundle is named
+  `IncludeNotCurrent`. Both legs start at the bundles it names, so the
+  restriction holds whether or not a bundle is named, in every mode
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
   `stable` concepts match by default (§2); a task's status is outside that
   vocabulary. `PathPrefix` keeps the concepts whose path starts with it, in
-  the same request and in both modes. `CreatedAfter` and `CreatedBefore` keep
+  the same request and in every mode. `CreatedAfter` and `CreatedBefore` keep
   the concepts whose first write in the store falls between them, in the same
-  request and in both modes. The time is the store's own: every node carries
+  request and in every mode. The time is the store's own: every node carries
   it, and a first write does not move with a later one. The document's own
   date is not on the node, so it is not a filter. `Stale` is not in the request:
   staleness is under no index, so the service applies it to the candidates a
   search read, before the reranker chooses its documents and the answer is cut.
-3. Vector search, when a provider is configured and answers. The service asks a
-  pool of `limit × 4` candidates (wider with a reranker) from the engine's
-  vector index, which orders by distance alone, and sets the order among equal
+3. The vector leg, when a provider is configured and answers. The service asks a
+  pool of `limit × 4` candidates (wider with a reranker) from pgvector's
+  index, which orders by distance alone, and sets the order among equal
   distances itself. Only a vector of the configured model is ranked; one with
   no recorded model keeps being ranked and is pending (`capsa stats`:
   `stale_embeddings`) until `capsa index` makes it again. Measured through the
-  product on 5,758 chunks (2026-12-05): 80.0 % R@5, MRR@10 0.641.
-4. Word search, when no provider is configured or the provider fails: `mode` is
-  `fts` and `fallback_reason` says why. It is BM25 on the engine's own index
-  over a chunk's text; the engine's tokeniser splits the query. A word is
-  matched whole: no prefix, no stemming, no crossing of a language. Measured
-  the same day: 58.6 % R@5, MRR@10 0.419.
-5. Re-scoring. A chunk that contains a query term of four or more characters
-  gains `0.02` a term, capped at `0.06`, so identifiers stay findable. Then a
-  stable sort, and one chunk per concept among the first eight hits. Cut to
-  `limit` (8 by default, 50 at most).
-6. Confidence. `low_confidence` is true for a vector answer with no hits, a best
-  score under `0.3`, or a top-two gap under `0.01`. It is advisory: no model
-  tells an unanswerable question from an answerable one by cosine (§7).
-7. Log. One `QueryLog` node (tool, query, mode, latency, result count, top
+  product on the store before 0.5.0, 5,758 chunks (2026-12-05): 80.0 % R@5,
+  MRR@10 0.641.
+4. The word leg, which is always read in the hybrid and answers alone when no
+  provider is configured or the provider fails. It is BM25 by pg_textsearch
+  over a chunk's text column, under the tokeniser `simple`; the tokeniser
+  splits the query. A word is matched whole: no prefix, no stemming, no
+  crossing of a language. Measured through the product on the store before
+  0.5.0, the same day: 58.6 % R@5, MRR@10 0.419.
+5. The order. The hybrid's answer is reciprocal-rank fusion at k = 60, one
+  copy in the service: a chunk's score is `1 / (60 + rank)` summed over the
+  legs that found it, each rank one-based in its leg; a tie keeps the vector
+  leg's rank, then the word leg's. The answer's `mode` is `hybrid`, `vector`
+  for the vector leg alone, `fts` for the words — by name or as the fallback,
+  with `fallback_reason` saying why. In the `vector` mode alone, a chunk that
+  contains a query term of four or more characters gains `0.02` a term, capped
+  at `0.06`, so identifiers stay findable; a fused order takes no lexical
+  pass. Then one chunk per concept among the first eight hits. Cut to `limit`
+  (8 by default, 50 at most).
+6. Confidence. `low_confidence` is read where the cosines are: the vector
+  mode's order is their order — a reranked answer carries the reranker's
+  scores and is never low — and the hybrid reads the vector leg's cosines of
+  the hits kept; a word answer has none and is never low. No hits, a best
+  score under `0.3`, or a top-two gap under `0.01` makes it true. It is
+  advisory: no model tells an unanswerable question from an answerable one by
+  cosine (§7).
+7. Log. One row of the query log (tool, query, mode, latency, result count, top
   score, the keys of at most eight concepts answered).
 
 The reranker is opt-in, behind `CAPSA_RERANK_BASE_URL`. Once one is
 configured, the switch of the mode that answered decides whether it runs:
 `CAPSA_RERANK_WORDS` for the word search, on by default, and
-`CAPSA_RERANK_VECTOR` for the vector search, off by default. It runs after
-`stale` is applied and before item 5, and judges the best chunk of each of the
-first twenty concepts. Its order is final — the lexical tweaks of item 5 do not
-touch it — and `mode` carries `+rerank`, with `reranker` naming the model, only
-when it ran. The admin route's `rerank=on` or `rerank=off` chooses over the
-switch for one search; `memory_search` takes the mode's default. One call is
-bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s). A reranker that fails, or runs
-out of its bound, is a fallback in either mode: the leg's own order stands and
-`fallback_reason` says why.
+`CAPSA_RERANK_VECTOR` for the vector search and the hybrid, off by default. It
+runs after `stale` is applied and before item 5, and judges the best chunk of
+each of the first twenty concepts. Its order is final — the lexical tweaks of
+item 5 do not touch it — and `mode` carries `+rerank`, with `reranker` naming
+the model, only when it ran. The admin route's `rerank=on` or `rerank=off`
+chooses over the switch for one search; `memory_search` takes the mode's
+default. One call is bounded by `CAPSA_RERANK_TIMEOUT_SECONDS` (30 s). A
+reranker that fails, or runs out of its bound, is a fallback in either mode:
+the leg's own order stands and `fallback_reason` says why.
 
 The writes, the optional reranker stage and the indexing worker are in
     [mcp.md](mcp.md) and the README's configuration table. No model is called on
@@ -158,16 +172,20 @@ chunks' vectors, a page of 256 concepts a tick; `capsa index` runs it to the
 end. `memory_get` answers them when asked (`near: true`), or says
 `near_pending: true` while they are not made. The answer a write gives
 (`memory_store`'s `near`) stays a search at once: a new path's chunks have no
-vector yet, so it cannot wait for the pass. The figures are in
-[helixdb.md](helixdb.md) §5.
+vector yet, so it cannot wait for the pass. Measured on the store before
+    0.5.0, one bundle of 1,500 concepts and 6,000 chunks, every chunk a unit
+    vector of 1024 dimensions, `k = 13` (2026-12-09): the mean of the chunks'
+    vectors keyed the search at 158.3 ms p50 against 160.1 ms for the first
+    chunk alone and 607.9 ms for a search a chunk. The next measurement is set
+    against it.
 
 | Question | Decision | Reason |
 |---|---|---|
 | Which vector asks | The mean of the concept's vectors, one search a concept | It costs what the first chunk's search costs and every chunk counts; every chunk's search is four searches and four times the time |
-| What is not measured | Which key finds the neighbours a reader would pick ([helixdb.md](helixdb.md) §8): the mean's against every chunk's search | To measure it: on a bundle with real vectors and links, the share of a concept's links among its three nearest. The key may change on that figure |
-| What the score is | The cosine the engine answers for that search | The index ranks; capsa compares nothing |
+| What is not measured | Which key finds the neighbours a reader would pick (§3): the mean's against every chunk's search | To measure it: on a bundle with real vectors and links, the share of a concept's links among its three nearest. The key may change on that figure |
+| What the score is | The cosine the store answers for that search | The index ranks; capsa compares nothing |
 | The candidates | The bundle's `draft` and `stable` concepts; three are kept | The write's answer gives the same three |
-| The edge | `NEAR` from a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
+| The edge | One row of the store's near edges, a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
 | How a waiting concept is found | Two properties of the concept: `near_queued`, its key while it waits, and `near_model`, the identity that made its edges | A concept with no neighbour would be searched again at every pass |
 | A model switch | The adopt pass makes every concept wait again; an edge of another model is not answered meanwhile | An edge another model made is never answered, as such a vector is never ranked |
 | A changed write | Drops the concept's edges, out and in, and makes the concept and the concepts that pointed to it wait again | Its vectors are new, and so is the score of an edge that points to it |
@@ -184,7 +202,8 @@ Any OpenAI-compatible `/embeddings` endpoint. A vector's identity is the model
     (`CAPSA_EMBEDDINGS_DIM`, 1024 by default, 64 to 4096, at which the vector
     indexes are built). The model is recorded on each chunk, so vectors of two
     models are never mixed in a ranking: a model switch is the setting changed and
-    `capsa index` run. A change of width on a graph that holds vectors is not
+    `capsa index` run. A change of width on a database that holds vectors is
+    not
     supported: the old vectors must be cleared first, and no path of capsa clears
     them.
 
@@ -196,17 +215,15 @@ The default model is `perplexity/pplx-embed-v2-context-0.6b`, 1024 wide. Among
     of the repository-docs corpus. `bge-m3` on a local endpoint is the option with
     no external dependency.
 
-## 5. What the graph holds, and the boundaries
+## 5. What the database holds, and the boundaries
 
-The graph holds every content property as written, the properties the filters
-    need, the vectors with the model that made each, the tokens and the two logs.
-    The full lists are in [SECURITY.md](../SECURITY.md).
+The database holds every content property as written, the properties the
+    filters need, the vectors with the model that made each, the tokens and the
+    two logs. The full lists are in [SECURITY.md](../SECURITY.md).
 
-The graph is HelixDB's until the store's move to PostgreSQL lands (§7).
-
-How the data is protected is in [hardening.md](hardening.md): the server has no
-    authentication of its own beyond the optional `CAPSA_HELIX_API_KEY`, so the
-    boundary is the network.
+How the data is protected is in [hardening.md](hardening.md): the database
+    answers the connections that carry its credentials, so the boundary is the
+    network and the credentials.
 
 No setting takes a key: there is none to give. Tokens, the audit log
     and the query log have no export.
@@ -246,25 +263,26 @@ A day is given where the decision has one. The tables behind the comparisons are
 | Day | Decision | Reason | Rejected |
 |---|---|---|---|
 | — | OKF Markdown is the format | Agents and people read it, it diffs, and it survives the tool | A schema of capsa's own |
-| — | One HelixDB server for the graph, the vectors and the words — until 2026-12-10, the next row | One thing to operate; no embedded schema, no migrations | A second vector store: two to operate, and a consistency problem |
-| 2026-12-10 | The store moves to PostgreSQL 17 with pgvector and pg_textsearch | Measured on one corpus, one embedding model, the same vectors and the top-20 of each store's own order, 2026-12-10 ([the benchmark](benchmark.md), «The two stores on one corpus»): by vectors pgvector at `hnsw.ef_search` 100 reaches 80.0 % R@5 and MRR@10 0.650 against HelixDB's 81.4 % and 0.664 — one question of 70 apart — at a warm p50 of 3.7 ms against 288 ms; by words pg_textsearch under `simple` reaches 61.4 % R@5 and MRR@10 0.476 against HelixDB's 57.1 % and 0.416. Under `russian` it reaches 62.9 % and 0.481, and `russian` is not built: the word search names no language. HelixDB holds 88 MiB at rest and 470 MiB after the searches, PostgreSQL (the image with `pg_search` and pgvector) 392 MB and 290 MB; on disk 199–395 MB against 216 MB. Both extensions are under the PostgreSQL Licence, the database's own. The install is one container, or the home database on an existing instance after an administrator has put the two packages on the server, set `shared_preload_libraries` and run `CREATE EXTENSION`; each content database the installation names holds content beside the home. The backup is `pg_dump` of the home database and of each content database it names. HelixDB leaves the repository in the release that carries the move (0.5.0). | ParadeDB's image and `pg_search` (AGPL-3.0); `VectorChord-bm25` (AGPL-3.0 or Elastic License v2); `pgx-bm25` and `pg_fts` (under the PostgreSQL Licence, but too young: `pgx-bm25` has two commits and was first released 2026-10-07); a plugin for graphs (Apache AGE under Apache-2.0 is the proven one; the graph is a tree two hops deep and four kinds of one-hop links, and no request of the store walks further, so tables and a recursive CTE hold it; PostgreSQL 19.0, released 2026-11-19, came out without property graph queries; both looked up on 2026-12-10); staying on HelixDB (the figures of speed, memory and disk in this row) |
+| — | One server for the graph, the vectors and the words — until 2026-12-10, the next row | One thing to operate; no embedded schema, no migrations | A second vector store: two to operate, and a consistency problem |
+| 2026-12-10 | The store moves to PostgreSQL 17 with pgvector and pg_textsearch | Measured on one corpus, one embedding model, the same vectors and the top-20 of each store's own order, 2026-12-10 ([the benchmark](benchmark.md), «The two stores on one corpus»): by vectors pgvector at `hnsw.ef_search` 100 reaches 80.0 % R@5 and MRR@10 0.650 against the store before 0.5.0's 81.4 % and 0.664 — one question of 70 apart — at a warm p50 of 3.7 ms against 288 ms; by words the direct read of the day stood two BM25 indexes on one column and is not trusted, and the word search on PostgreSQL is measured through the product; the word search names no language. The store before 0.5.0 holds 88 MiB at rest and 470 MiB after the searches, PostgreSQL (the image with `pg_search` and pgvector) 392 MB and 290 MB; on disk 199–395 MB against 216 MB. Both extensions are under the PostgreSQL Licence, the database's own. The install is one container, or the home database on an existing instance after an administrator has put the two packages on the server, set `shared_preload_libraries` and run `CREATE EXTENSION`; each content database the installation names holds content beside the home. The backup is `pg_dump` of the home database and of each content database it names. | ParadeDB's image and `pg_search` (AGPL-3.0); `VectorChord-bm25` (AGPL-3.0 or Elastic License v2); `pgx-bm25` and `pg_fts` (under the PostgreSQL Licence, but too young: `pgx-bm25` has two commits and was first released 2026-10-07); a plugin for graphs (Apache AGE under Apache-2.0 is the proven one; the graph is a tree two hops deep and four kinds of one-hop links, and no request of the store walks further, so tables and a recursive CTE hold it; PostgreSQL 19.0, released 2026-11-19, came out without property graph queries; both looked up on 2026-12-10); staying on the store before 0.5.0 (the figures of speed, memory and disk in this row) |
 | — | No transaction across requests, no lock | A conflicting write commits nothing and is sent again whole; a link is resolved inside the request that writes its source | A lock |
-| — | A write carries its audit row or not at all | The row is the request's last entry, its number from a counter grown inside it: the change feed cannot skip a change ([helixdb.md](helixdb.md) §4) | An audit written after the write |
-| — | An import is not atomic | The engine caps a request at 16 MiB; a failed run leaves what it wrote, its row says `complete: false` | One request an import |
-| — | A page is one native read with one bound | A Cypher `ORDER BY … LIMIT` with a projection walks the index from the cursor to its end ([helixdb.md](helixdb.md) §3) | A Cypher page |
+| — | A write carries its audit row or not at all | The row is the request's last entry, its number from a counter grown inside it: the change feed cannot skip a change ([postgresql.md](postgresql.md)) | An audit written after the write |
+| — | An import is not atomic | A failed run leaves what it wrote, its row says `complete: false` | One request an import |
+| — | A page is one indexed query with a keyset cursor | One query, the cursor opaque, the walk along the index from the cursor ([postgresql.md](postgresql.md)) | An offset page |
 | — | A bundle's vectors are written beside its files, not into them | The files stay byte for byte what an export wrote. The sidecar names the identity of its vectors (the model, the recipe, the width) and carries the hash of the text each was made from. An import takes it under the same identity, and a vector only where the hashes equal | Vectors written into the files; an import that embeds the bundle again |
-| 2026-12-04 | Word search is BM25 on the engine's own index | At parity with an offline BM25 (56 % against 59 % R@5) the ranking lives in the store. Its statistics are the installation's: 3,000 decoy chunks in another bundle moved a corpus from 56 % to 46 % | A term-statistics table and a re-ranking pass |
-| — | The vector indexes are the engine's, built at every start at the provider's width | No threshold, no knob; the service sets the order among equal distances | A vector index of capsa's own |
+| 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | At parity with an offline BM25 (56 % against 59 % R@5) the ranking lives in the store. Its statistics are the installation's: 3,000 decoy chunks in another bundle moved a corpus from 56 % to 46 % | A term-statistics table and a re-ranking pass |
+| — | The vector index is pgvector's HNSW, built at every start at the provider's width; an index of another width is replaced | No threshold, no knob; the service sets the order among equal distances | A vector index of capsa's own |
 | — | A vector with no recorded model keeps being ranked, and is pending | Refusing it would turn search by meaning off for a whole corpus; a vector of another known model is never ranked | Refusing every vector without a model |
 | — | A retried write is a no-op success | The version is compared after the content hash: a client re-issues a request whose answer was lost | A conflict on any mismatch |
 | — | A whole-file put stamps the generation when its text changes | A `verified` badge does not survive a changed text (OKF §5.3) | A badge that outlives its text |
 | — | 1024 dimensions by default | The default model's own width, and the width the benchmark was measured at | 512: 28 % faster on `qwen3-embedding-8b` at an equal R@5 (2026-12-05), not measured for `pplx-embed-v2` |
-| — | Vectors with a key-term boost as the default ranking | Free, and identifiers stay findable | Vectors alone |
+| — | Vectors with a key-term boost as the default ranking — until 2026-12-10, the hybrid's row (the boost stays in the `vector` mode) | Free, and identifiers stay findable | Vectors alone |
 | — | No LLM in retrieval; a cross-encoder reranker only as an opt-in second stage | An LLM rerank of the top 15: R@5 93 % against 91 %, for 5–30 s and tokens a query. `rerank-3-lite` through the product: 80.0 → 90.0 % R@5 (2026-12-05) | An LLM in retrieval; the reranker by default |
 | 2026-12-09 | A configured reranker is on for the words and off for the vectors; a request chooses | `rerank-3-lite` through the product (2026-12-05): the words under `CAPSA_FTS_NORM` 61.4 % R@5 without it and 75.7 % with it; the recipe `v2`'s vectors 88.6 % and 85.7 % ([the benchmark](benchmark.md)) | One switch for both modes; the reranker over the vectors by default |
-| 2026-12-03 | `memory_search` has no `mode` argument | The vectors beat the word search in every category, identifiers included (`exact` 87 % against 47 %) | A word search on demand; a literal search |
+| 2026-12-03 | `memory_search` has no `mode` argument — reversed 2026-12-10, the hybrid's row | The vectors beat the word search in every category, identifiers included (`exact` 87 % against 47 %) | A word search on demand; a literal search |
 | 2026-12-09 | Near edges are made from the vectors a concept already has, by the mean of its chunks' vectors; no model is asked | One search a concept costs what the first chunk's search does and every chunk counts | Every chunk's search (not measured, §3); a reranker |
-| — | No hybrid of vectors and words | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |
+| — | No hybrid of vectors and words — until 2026-12-10, the next row | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |
+| 2026-12-10 | The hybrid of the vectors and the words is `memory_search`'s default — reciprocal-rank fusion at k = 60, one copy in the service; `mode` asks `vector` or `word` alone | The owner's decision for 0.5.0: the corpus will grow, and the hybrid gains with it. Measured on the store before 0.5.0 (2026-12-05): the fusion 75.7 % R@5 and MRR@10 0.566 against the vectors' 80.0 % and 0.641 ([the benchmark](benchmark.md)) | Vectors alone as the default; waiting for a larger corpus to measure the hybrid first |
 | — | No GraphRAG for ranking | Expansion over the links scored MRR 0.61 against 0.68 | Ranking over the links |
 | — | Bearer tokens with scopes | No signing key to leak; revocation is a timestamp | JWT |
 | — | A session cookie for a person, read by the admin API alone | The console and the login answer a loopback peer under a loopback name in `Host`. Defaults taken: twelve hours a session, 429 for a throttled login. Behind a proxy every browser is one peer to the throttle; a trusted-proxy setting is not built | A person's way in through a token |
@@ -297,7 +315,7 @@ lives, and a directory synced from files must not take that write away in silenc
 the content hash of the concept's newest version an import wrote, and the file and the store are
 each compared with it: the file alone changed is stored, the store alone changed stands
 (`kept`), and both changed is a conflict that `--yes` or the file settles. A concept with no
-version on record is stored as before (`taken_unknown_base`), so that a graph from before
+version on record is stored as before (`taken_unknown_base`), so that a store from before
 versions were kept is not a wall. A bundle that must stay a mirror of its files says
 `x-capsa-write: read_only`, and every write but the import's is refused.
 
@@ -322,8 +340,8 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
   — done.
 - Near edges, made from the stored vectors and answered by `memory_get` with
   `near: true` — done (§3), and drawn by the console's Map, where a control chooses them or the links.
-- The store on PostgreSQL 17, with pgvector and pg_textsearch (§7) — decided;
-  the port is in progress.
+- The store on PostgreSQL 17, with pgvector and pg_textsearch (§7) — done
+  (2026-12-10).
 
 - Memory and forgetting — an agent stores while the session lives and capsa
   calls no model; no queue is built or planned. Not built: `memory_restore`, and
@@ -373,11 +391,11 @@ The presets and the price of a call at the store are in [the
 
 What the providers are asked is counted, and nothing is estimated. Every HTTP
 exchange with the embeddings endpoint and with the reranker is reported by the
-client that sent it and lands on a row in the graph — a node per day, role,
-kind, model and host, with its calls, errors, texts and the tokens the
-provider's answer reported. The rows are in the graph because the counts must
-outlive the process: a server that restarts and the command line's short-lived
-processes keep them. A provider that reports no usage has its calls counted and
+client that sent it and lands on a row of the usage table — a row per day,
+role, kind, model and host, with its calls, errors, texts and the tokens the
+provider's answer reported. The rows are in the database because the counts
+must outlive the process: a server that restarts and the command line's
+short-lived processes keep them. A provider that reports no usage has its calls counted and
 its tokens not; capsa owns no tokeniser, so it estimates none. The money is a
 setting — a price in USD per million tokens for each role — because capsa knows
 no provider's price list and a number remembered is a wrong number; unset, the
