@@ -79,7 +79,7 @@ func TestLlmsTxtWalksItsLinks(t *testing.T) {
 	page := llmsBytes(t)
 	section := ""
 	perSection := map[string]int{}
-	for _, line := range strings.Split(page, "\n") {
+	for line := range strings.SplitSeq(page, "\n") {
 		if h := llmsHeading.FindStringSubmatch(line); h != nil {
 			section = h[1]
 			continue
