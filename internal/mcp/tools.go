@@ -116,6 +116,27 @@ var (
 	}
 )
 
+// whereBounds bound a search's `where`: the schema names them and the SDK holds a client to them; the handlers ask
+// again, so nothing past them reaches a statement. A key's own length the schema does not name: the handler does.
+const (
+	maxWhereKeys  = 16
+	maxWhereValue = 256
+)
+
+// whereRefused names a where past its bounds: more keys than maxWhereKeys, a key or a value longer than
+// maxWhereValue. A client's text is echoed nowhere.
+func whereRefused(tool string, where map[string]string) *gomcp.CallToolResult {
+	if len(where) > maxWhereKeys {
+		return invalid(tool, "where: at most %d keys", maxWhereKeys)
+	}
+	for key, value := range where {
+		if len(key) > maxWhereValue || len(value) > maxWhereValue {
+			return invalid(tool, "where: a key and a value are at most %d characters", maxWhereValue)
+		}
+	}
+	return nil
+}
+
 type searchInput struct {
 	Query  string   `json:"query"`
 	Bundle string   `json:"bundle"`
@@ -490,6 +511,9 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if in.TagsMatch != "" && in.TagsMatch != "any" && in.TagsMatch != "all" {
 		return invalid("memory_search", "tags_match: any or all"), out, nil
 	}
+	if res := whereRefused("memory_search", in.Where); res != nil {
+		return res, out, nil
+	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
 		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
@@ -759,6 +783,9 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	limit := in.Limit
 	if limit <= 0 {
 		limit = defaultListPage
+	}
+	if res := whereRefused("memory_list", in.Where); res != nil {
+		return res, out, nil
 	}
 	page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, after, in.Where, limit, in.IncludeDeprecated)
 	if err != nil {
