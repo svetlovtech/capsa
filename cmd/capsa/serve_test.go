@@ -120,7 +120,7 @@ func TestReadyCommand(t *testing.T) {
 // `capsa serve` with exit 1, after the line about the console's loopback is written.
 func TestServeCommandFailsOnItsAddress(t *testing.T) {
 	clearSettings(t)
-	scratch(t) // the graph's indexes are ensured first
+	scratch(t) // the database is ready first: the failure below is the address's
 	t.Setenv(envHTTPAddr, "bogus")
 	code, out := runArgs(t, "serve")
 	assert.Equal(t, exitFail, code)
