@@ -25,6 +25,29 @@ R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): with `CAPSA_FTS_NORM
 
 **The tokeniser of pg_textsearch under `simple`**, probed on invented words: `backend_runet_ip` makes three terms (a split at `_`, as the product's word search does); `camelCase` stays one term, lowercased; `don't` makes `don` and `t`; a run of Han characters is one term; a hyphenated word gives both parts and the whole word — wider than the product's rule, which splits at a hyphen; an ORed query returns every row holding any term. Under `russian` the behaviour moves: stop words and stemming (`как` makes no term, `don't` makes none).
 
+## The words beside another bundle (2026-12-11)
+
+**Measured, and not built: an index of the words for each bundle.** The word search has one BM25 index, and every bundle's chunks are in it: the weight of a word and the average length of a chunk are the whole index's, so a bundle's hits are ranked beside the chunks of every bundle stored with it. Whether a bundle loses by that was measured through the product on 2026-12-11 — `capsa eval run --mode fts --no-import`, the default limit (50), the 75 questions of the private corpus, no embeddings endpoint, no reranker, `ANALYZE` run by hand before each measured search. **A** is the private corpus alone. **B** is the same corpus with a bundle of another text beside it: RuBQ 2.0's paragraphs ([the method](#the-method)), every third by position, each one OKF document — 18,984 files, 22,336 chunks, 3.9 times the private corpus. Each was asked twice: over every bundle, and with `--restrict`, as a token of the private bundle alone is asked.
+
+| Stored | The search | R@1 | R@3 | R@5 | R@10 | MRR@10 | At R@5: both · A alone · B |
+|---|---|---|---|---|---|---|---|
+| A | `CAPSA_FTS_NORM=0`, over every bundle | 25.7 % | 44.3 % | 52.9 % | 62.9 % | 0.376 | — |
+| B | `CAPSA_FTS_NORM=0`, over every bundle | 27.1 % | 48.6 % | 58.6 % | 64.3 % | 0.400 | 37 · 0 · 4 |
+| A | `CAPSA_FTS_NORM=0`, restricted to the bundle | 25.7 % | 42.9 % | 52.9 % | 61.4 % | 0.373 | — |
+| B | `CAPSA_FTS_NORM=0`, restricted to the bundle | 27.1 % | 51.4 % | 58.6 % | 68.6 % | 0.414 | 37 · 0 · 4 |
+| A | `CAPSA_FTS_NORM=1`, the default, over every bundle | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 | — |
+| B | `CAPSA_FTS_NORM=1`, the default, over every bundle | 37.1 % | 52.9 % | 61.4 % | 68.6 % | 0.471 | 40 · 1 · 3 |
+| A | `CAPSA_FTS_NORM=1`, the default, restricted to the bundle | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 | — |
+| B | `CAPSA_FTS_NORM=1`, the default, restricted to the bundle | 37.1 % | 52.9 % | 64.3 % | 70.0 % | 0.475 | 40 · 1 · 5 |
+
+A alone stands within one question of the two rows above: each state was imported again to be measured.
+
+**The rule, written before the measurement:** a bundle loses when B is under A by more than one question of R@5 (1.4 points) on the restricted search — the noise of a second import is one question. **No bundle loses.** On the restricted search B is above A by four questions of R@5 with either setting (52.9 % → 58.6 % with `CAPSA_FTS_NORM=0`, 58.6 % → 64.3 % under the default); at R@10 by five with `CAPSA_FTS_NORM=0` (61.4 % → 68.6 %) and by three under the default (65.7 % → 70.0 %). `capsa eval compare` of A against B says «no regression» four times; at R@5, B alone has the hit on four questions where A has none with `CAPSA_FTS_NORM=0`, on three and five under the default, and A alone on one, under the default alone. So one index stays.
+
+**What it does not say.** Beside a second copy of the corpus — the same words in the same distribution, 11,516 chunks — no figure moved by more than one question, measured the same day the same way. A foreign corpus of the *same* words in another distribution was not measured: no public one is at hand. Why the figures rise is a reading, not a measurement: with another text beside it the words common to both lose weight and the corpus's own words keep theirs, and the average length of a chunk in the index falls. Which of the two carries the gain is not established.
+
+**A latency finding, and no loss.** With `--restrict` the plan is the ordered scan of the same index with the bundle as a filter on its rows: it walks past the other bundle's chunks. The statement's median was 172–176 ms with the restriction and 111–131 ms over every bundle (161–171 ms with A alone), on a host shared with other work; the 600 plans of the measured searches were that one, and none sorted.
+
 ## A provider's price
 
 A model's price is its provider's, whatever the store. The hosted router's list, USD per 1M input tokens, read on 2026-12-05 and on 2026-12-07: `qwen3-embedding-8b` 0.01, `pplx-embed-v2` 0.02. With a local endpoint it is 0.
