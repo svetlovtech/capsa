@@ -90,16 +90,6 @@ func linksOfStored(src store.RelinkSource, m okf.Manifest) ([]store.LinkInput, e
 	return linkInputs(c, m), nil
 }
 
-// relinkBundle links every concept of the bundle again from its stored file,
-// under the bundle's manifest.
-func (s *Service) relinkBundle(ctx context.Context, slug string, opts ...store.SendOption) (int, error) {
-	m, err := s.Manifest(ctx, slug)
-	if err != nil {
-		return 0, wrap("relink bundle", err)
-	}
-	return s.relinkBundleWith(ctx, slug, m, opts...)
-}
-
 // relinkBundleWith links every concept of the bundle again from its stored
 // file, under the manifest the caller read: a pass over many bundles reads
 // each one's once, with its row. A concept's own links are replaced at its
