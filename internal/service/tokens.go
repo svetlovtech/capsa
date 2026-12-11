@@ -112,12 +112,13 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 		return "", nil, err
 	}
 	// The row is written in the token's request; the value exists once, so a token that could not be
-	// recorded is not minted at all.
-	extra := map[string]any{"scopes": scopes, "bundles": ids}
+	// recorded is not minted at all. The audit detail carries the prefix — an identifier, like the
+	// scopes — and never the value.
+	extra := map[string]any{"scopes": scopes, "bundles": ids, "prefix": plaintext[:mintPrefixLen]}
 	if len(tools) > 0 {
 		extra["tools"] = tools // the audit detail carries identifiers, never a secret
 	}
-	tok, err := s.storeMint(ctx, actor, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools, extra)
+	tok, err := s.storeMint(ctx, actor, name, hashToken(plaintext), plaintext[:mintPrefixLen], scopes, ids, tools, extra)
 	if err != nil {
 		return "", nil, mintRefused(name, err)
 	}
@@ -216,14 +217,23 @@ func (s *Service) tokenBundles(ctx context.Context, bundles []string) ([]string,
 	return ids, nil
 }
 
-// mintToken is a token's value: `mem_` and 24 bytes of the system's randomness, URL-safe — shown once,
-// and stored as a hash.
+// mintPrefix is what every token minted begins with: a capsa token tells itself by its shape.
+// A token minted before the older `mem_` shape authenticates as before — the lookup is by the
+// hash of the whole value, and no door refuses a value by its prefix.
+const mintPrefix = "sk-capsa-"
+
+// mintPrefixLen is how much of the value a token row keeps: the prefix and seven characters of
+// the random tail, so two tokens stay apart in a listing.
+const mintPrefixLen = len(mintPrefix) + 7 // 16
+
+// mintToken is a token's value: `sk-capsa-` and 24 bytes of the system's randomness, URL-safe —
+// 41 characters, shown once, and stored as a hash.
 func mintToken() (string, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return "", fmt.Errorf("token randomness: %w", err)
 	}
-	return "mem_" + base64.RawURLEncoding.EncodeToString(raw), nil
+	return mintPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 // normalizeToolGroups reads a token's tool groups as given: trimmed, the empty names dropped, sorted

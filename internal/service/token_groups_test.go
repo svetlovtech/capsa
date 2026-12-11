@@ -25,7 +25,7 @@ func TestATokenCarriesItsToolGroups(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "token.create", entries[0].Action)
-	assert.JSONEq(t, `{"scopes":["read"],"bundles":[],"tools":["core","tasks"]}`, string(entries[0].Detail))
+	assert.JSONEq(t, `{"scopes":["read"],"bundles":[],"tools":["core","tasks"],"prefix":"`+plain[:16]+`"}`, string(entries[0].Detail))
 
 	// Without the field: none of the token's own — the installation's groups.
 	asInstalled, _, err := svc.CreateToken(t.Context(), "admin", "as-the-installation", []string{store.ScopeRead}, nil)

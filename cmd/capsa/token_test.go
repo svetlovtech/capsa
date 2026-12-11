@@ -50,7 +50,7 @@ func TestTokenCommands(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	token, _ := got[cmdToken].(string)
-	assert.Contains(t, token, "mem_", "the secret is shown once, with its prefix")
+	assert.Contains(t, token, "sk-capsa-", "the secret is shown once, with its prefix")
 	assert.Equal(t, "agent", got["name"])
 	assert.Equal(t, []any{scopeRead, "write"}, got["scopes"], "the comma-separated list is split")
 	assert.Nil(t, got["bundles"], "no restriction")
@@ -232,7 +232,7 @@ func TestTokenCreateClientHTTP(t *testing.T) {
 		t.Run(cl.name, func(t *testing.T) {
 			got, cc, stderr := clientEntryOf(t, "http-"+cl.name, flagClient, cl.name)
 			token, _ := got[cmdToken].(string)
-			require.True(t, strings.HasPrefix(token, "mem_"))
+			require.True(t, strings.HasPrefix(token, "sk-capsa-"))
 			assert.Equal(t, cl.name, cc["client"])
 			assert.Equal(t, "http", cc["transport"])
 			assert.Equal(t, cl.place, cc["file"])
