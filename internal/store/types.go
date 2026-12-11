@@ -286,6 +286,10 @@ type Filter struct {
 	Type string
 	// Tags limits to concepts carrying at least one of the tags.
 	Tags []string
+	// TagsAll makes Tags keep only the concepts that carry every tag of the
+	// list; false (the zero) keeps those that carry any one of them. With no
+	// tag named, neither way filters.
+	TagsAll bool
 	// IncludeNotCurrent also returns deprecated concepts and concepts of an
 	// unknown status; current knowledge is draft and stable (OKF §5.4).
 	IncludeNotCurrent bool

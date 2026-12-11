@@ -15,6 +15,7 @@ const searchSchema = `{
     "bundle": {"type": "string", "description": "Omit: every bundle this token may read"},
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
+    "tags_match": {"type": "string", "enum": ["any", "all"], "description": "all: a concept must carry every tag of tags; any, the default: one of them is enough"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 8"},
     "mode": {"type": "string", "enum": ["hybrid", "vector", "word"], "description": "hybrid, the default: both searches at once, fused by reciprocal rank; vector: meaning only, needs the embeddings model; word: BM25 over the words, no model"},
     "include_deprecated": {"type": "boolean"},

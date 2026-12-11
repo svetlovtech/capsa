@@ -73,6 +73,9 @@ type Query struct {
 	Bundle string   `json:"bundle"`
 	Type   string   `json:"type"`
 	Tags   []string `json:"tags"`
+	// TagsAll makes Tags keep only the concepts that carry every tag of the
+	// list; the default keeps those that carry any one of them.
+	TagsAll bool `json:"tags_all,omitempty"`
 	// IncludeNotCurrent also returns deprecated concepts — the tool's `include_deprecated`.
 	IncludeNotCurrent bool `json:"include_deprecated"`
 	// Limit is 0 for DefaultLimit.
@@ -206,7 +209,7 @@ func (q *Query) textOf() (string, error) {
 // filter, never to a branch that resolves a bundle name.
 func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
 	filter := store.Filter{
-		Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
+		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
 		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
 		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore, Where: q.Where,
 	}

@@ -117,12 +117,15 @@ var (
 )
 
 type searchInput struct {
-	Query             string   `json:"query"`
-	Bundle            string   `json:"bundle"`
-	Type              string   `json:"type"`
-	Tags              []string `json:"tags"`
-	Limit             int      `json:"limit"`
-	IncludeDeprecated bool     `json:"include_deprecated"`
+	Query  string   `json:"query"`
+	Bundle string   `json:"bundle"`
+	Type   string   `json:"type"`
+	Tags   []string `json:"tags"`
+	// TagsMatch names how Tags keeps: all — every tag of the list; absent
+	// or any — one of them is enough.
+	TagsMatch         string `json:"tags_match"`
+	Limit             int    `json:"limit"`
+	IncludeDeprecated bool   `json:"include_deprecated"`
 	// PathPrefix narrows the search to the concepts whose path starts with it; empty is every path.
 	PathPrefix string `json:"path_prefix"`
 	// Stale keeps the stale hits (only), leaves them out (exclude) or either (any, the default).
@@ -484,8 +487,11 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if res != nil {
 		return res, out, nil
 	}
+	if in.TagsMatch != "" && in.TagsMatch != "any" && in.TagsMatch != "all" {
+		return invalid("memory_search", "tags_match: any or all"), out, nil
+	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
-		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags,
+		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
 		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
 		Where: in.Where,

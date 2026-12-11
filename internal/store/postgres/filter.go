@@ -75,8 +75,15 @@ func (b *stmt) filter(f *store.Filter, allowed []string) {
 		b.sql += ` AND c.updated_at <= ` + b.param(f.UpdatedBefore.Truncate(time.Millisecond).UTC())
 	}
 	if len(f.Tags) > 0 {
-		b.sql += ` AND EXISTS (SELECT 1 FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id
-			WHERE ct.concept_id = c.id AND t.name = ANY(` + b.param(f.Tags) + `::text[]))`
+		if f.TagsAll {
+			for _, tag := range f.Tags {
+				b.sql += ` AND EXISTS (SELECT 1 FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id
+					WHERE ct.concept_id = c.id AND t.name = ` + b.param(tag) + `)`
+			}
+		} else {
+			b.sql += ` AND EXISTS (SELECT 1 FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id
+				WHERE ct.concept_id = c.id AND t.name = ANY(` + b.param(f.Tags) + `::text[]))`
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(f.Where)) {
 		b.sql += ` AND c.data->>` + b.param(k) + ` = ` + b.param(f.Where[k])

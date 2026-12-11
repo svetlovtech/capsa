@@ -2,6 +2,7 @@
 
 ### Added
 
+- **search** — `memory_search` takes `tags_match` (`any`, the default, or `all`): `all` keeps only the concepts that carry every tag of `tags`, `any` one that carries any of them.
 - **search** — `memory_search` and `memory_list` take `where`, an object of strings: only the concepts whose frontmatter carries every key with the value as its scalar text; a key whose stored value is not a scalar never matches, and an empty object is no filter.
 
 ## [0.5.0] - 2026-12-11
