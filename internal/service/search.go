@@ -512,12 +512,17 @@ func lowConfidence(scores []float32) bool {
 }
 
 // lowConfidenceOf reads the answer's advisory signal where the cosines are: the vector mode's
-// order is their order; the hybrid reads them from the vector leg of the hits kept, best first —
+// order is their order (a reranked answer carries the reranker's scores, and is not low); the
+// hybrid reads them from the vector leg of the hits kept, best first —
 // a hit the vectors did not return is not low by itself. A word answer has no cosine to read.
 func lowConfidenceOf(st *searchState) bool {
 	var cosines []float32
 	switch strings.TrimSuffix(st.mode, rerankSuffix) {
 	case ModeVector:
+		if strings.HasSuffix(st.mode, rerankSuffix) {
+			// The reranker's scores stand where the cosines were: nothing is read from them.
+			return false
+		}
 		cosines = make([]float32, len(st.hits))
 		for i := range st.hits {
 			cosines[i] = st.hits[i].Score
