@@ -138,6 +138,9 @@ type searchInput struct {
 	// or after the one and at or before the other; absent is that side open.
 	UpdatedAfter  *string `json:"updated_after"`
 	UpdatedBefore *string `json:"updated_before"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its
+	// scalar text; absent is no filter.
+	Where map[string]string `json:"where"`
 	// Fields projects each hit to the named keys; empty is every key.
 	Fields []string `json:"fields"`
 }
@@ -322,6 +325,9 @@ type listInput struct {
 	IncludeDeprecated bool   `json:"include_deprecated"`
 	Limit             int    `json:"limit"`
 	Cursor            string `json:"cursor"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its
+	// scalar text; absent is no filter.
+	Where map[string]string `json:"where"`
 	// Fields projects each row to the named keys; empty is every key, or
 	// the slim five on a long default page (slimAbove).
 	Fields []string `json:"fields"`
@@ -482,6 +488,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags,
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
 		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
+		Where: in.Where,
 	})
 	if err != nil {
 		return fail("memory_search", err), out, nil
@@ -747,7 +754,7 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	if limit <= 0 {
 		limit = defaultListPage
 	}
-	page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, after, limit, in.IncludeDeprecated)
+	page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, after, in.Where, limit, in.IncludeDeprecated)
 	if err != nil {
 		return fail("memory_list", err), out, nil
 	}

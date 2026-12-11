@@ -98,6 +98,9 @@ type Query struct {
 	// that side open.
 	UpdatedAfter  time.Time `json:"updated_after,omitzero"`
 	UpdatedBefore time.Time `json:"updated_before,omitzero"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its scalar
+	// text; nil is no filter.
+	Where map[string]string `json:"where,omitempty"`
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
@@ -205,7 +208,7 @@ func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) 
 	filter := store.Filter{
 		Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
 		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
-		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore,
+		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore, Where: q.Where,
 	}
 	if !q.Stale.Valid() {
 		return filter, ErrInvalidStale

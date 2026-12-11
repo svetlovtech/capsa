@@ -322,6 +322,10 @@ type Filter struct {
 	// own date, and a concept outside is never a candidate.
 	UpdatedAfter  time.Time
 	UpdatedBefore time.Time
+	// Where keeps the concepts whose data carries every named key with the
+	// value as its scalar text: a key whose stored value is not a scalar never
+	// equals. An empty map is no filter.
+	Where map[string]string
 }
 
 // StaleFilter is what a read keeps of the stale concepts.

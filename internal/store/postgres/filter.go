@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -76,6 +77,9 @@ func (b *stmt) filter(f *store.Filter, allowed []string) {
 	if len(f.Tags) > 0 {
 		b.sql += ` AND EXISTS (SELECT 1 FROM concept_tags ct JOIN tags t ON t.id = ct.tag_id
 			WHERE ct.concept_id = c.id AND t.name = ANY(` + b.param(f.Tags) + `::text[]))`
+	}
+	for _, k := range slices.Sorted(maps.Keys(f.Where)) {
+		b.sql += ` AND c.data->>` + b.param(k) + ` = ` + b.param(f.Where[k])
 	}
 }
 

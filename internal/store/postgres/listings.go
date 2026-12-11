@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -43,8 +45,8 @@ func keyAfterPrefix(prefix string) string {
 }
 
 // listingQuery is a listing's statement: the columns it reads, the condition that names the bundle's rows (its
-// parameters first), then the type and the statuses, in the order of the keys.
-func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string) (query string, args []any) {
+// parameters first), then the type, the statuses and the where keys, in the order of the keys.
+func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string, where map[string]string) (query string, args []any) {
 	query = `SELECT ` + columns + `, c.key FROM concepts c WHERE ` + keyCond
 	args = keys
 	if typ != "" {
@@ -55,6 +57,10 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 		args = append(args, statuses)
 		query += fmt.Sprintf(` AND c.status = ANY($%d::text[])`, len(args))
 	}
+	for _, k := range slices.Sorted(maps.Keys(where)) {
+		args = append(args, k, where[k])
+		query += fmt.Sprintf(` AND c.data->>$%d = $%d`, len(args)-1, len(args))
+	}
 	return query + ` ORDER BY c.key`, args
 }
 
@@ -64,7 +70,7 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 // answers that key. The concept whose path is the prefix itself sorts before the prefix's own bound: it is read
 // first, by its key. The range ends where the prefix does: a listing under a narrow prefix of a large bundle reads
 // no row of another path.
-func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string, statuses []string, limit int, columns string, each func(*sql.Rows) (string, error), gathered func() int) error {
+func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string, statuses []string, where map[string]string, limit int, columns string, each func(*sql.Rows) (string, error), gathered func() int) error {
 	read := func(q string, args ...any) (n int, last string, err error) {
 		rows, err := s.db.QueryContext(ctx, q, args...)
 		if err != nil {
@@ -82,7 +88,7 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 		return n, last, mapErr(rows.Err())
 	}
 	if prefix != "" && prefix > after {
-		q, args := listingQuery(columns, `c.key = $1`, []any{slug + "/" + prefix}, typ, statuses)
+		q, args := listingQuery(columns, `c.key = $1`, []any{slug + "/" + prefix}, typ, statuses, where)
 		if _, _, err := read(q+` LIMIT 1`, args...); err != nil {
 			return err
 		}
@@ -104,7 +110,7 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 		if cursor != "" {
 			lo = cursor
 		}
-		q, args := listingQuery(columns, `c.key > $1 AND c.key < $2`, []any{lo, hi}, typ, statuses)
+		q, args := listingQuery(columns, `c.key > $1 AND c.key < $2`, []any{lo, hi}, typ, statuses, where)
 		n, last, err := read(q+fmt.Sprintf(` LIMIT %d`, ask), args...)
 		switch {
 		case err != nil:
@@ -119,19 +125,19 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 // ListConcepts lists every concept of the bundle under a path prefix, in path order. Not-current concepts
 // (deprecated, of an unknown status) are listed only on request.
 func (s *Store) ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]store.ConceptSummary, error) {
-	return s.ListConceptsPage(ctx, slug, prefix, "", 0, includeNotCurrent)
+	return s.ListConceptsPage(ctx, slug, prefix, "", nil, 0, includeNotCurrent)
 }
 
 // ListConceptsPage lists up to limit concepts of the bundle slug whose path is under prefix and comes after the
 // cursor after, in path order; a limit of zero or less is every one of them. Not-current concepts are listed only
 // on request.
-func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string, limit int, includeNotCurrent bool) ([]store.ConceptSummary, error) {
+func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]store.ConceptSummary, error) {
 	var statuses []string
 	if !includeNotCurrent {
 		statuses = currentStatuses
 	}
 	var out []store.ConceptSummary
-	err := s.listBundle(ctx, slug, prefix, after, "", statuses, limit,
+	err := s.listBundle(ctx, slug, prefix, after, "", statuses, nil, limit,
 		`c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at`,
 		func(rows *sql.Rows) (string, error) {
 			var v store.ConceptSummary
@@ -157,7 +163,7 @@ func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string
 // page; zero or less is every concept of the type.
 func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q store.TypedQuery) ([]store.TypedConcept, error) {
 	var out []store.TypedConcept
-	err := s.listBundle(ctx, slug, q.Prefix, q.After, typ, q.Statuses, q.Limit,
+	err := s.listBundle(ctx, slug, q.Prefix, q.After, typ, q.Statuses, nil, q.Limit,
 		// The frontmatter is read as it stands — absent is nil, an empty one is empty bytes — never filled in.
 		`c.id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, c.data->>'frontmatter', c.rank`,
 		func(rows *sql.Rows) (string, error) {
@@ -193,7 +199,7 @@ func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q stor
 // status — in path order: what the service parses the links of a bundle from, and what an export writes back.
 func (s *Store) ListConceptContents(ctx context.Context, slug string) ([]store.ConceptContent, error) {
 	var out []store.ConceptContent
-	err := s.listBundle(ctx, slug, "", "", "", nil, 0,
+	err := s.listBundle(ctx, slug, "", "", "", nil, nil, 0,
 		`c.id, c.path, COALESCE(c.data->>'content', ''), c.rank`,
 		func(rows *sql.Rows) (string, error) {
 			var (

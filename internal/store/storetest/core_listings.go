@@ -58,7 +58,7 @@ func listConceptsPageIsAKeysetOnTheKey(t *testing.T, newStore Factory) {
 		seedFull(t, r, kb, &conceptSpec{path: p, typ: typeNote, title: p, description: "note " + p, content: "body " + p, version: 3})
 	}
 
-	page, err := r.ListConceptsPage(ctx, "kb", "", "", 2, false)
+	page, err := r.ListConceptsPage(ctx, "kb", "", "", nil, 2, false)
 	require.NoError(t, err)
 	require.Len(t, page, 2)
 	assert.Equal(t, []string{pathA1, pathA2}, listed(page))
@@ -76,7 +76,7 @@ func listConceptsPageIsAKeysetOnTheKey(t *testing.T, newStore Factory) {
 		{"", pathA5, 2, nil}, // a cursor past the end is an empty page
 		{"a/", pathA1, 10, []string{pathA2, pathA3, pathA4, pathA5}},
 	} {
-		page, err = r.ListConceptsPage(ctx, "kb", tc.prefix, tc.after, tc.limit, false)
+		page, err = r.ListConceptsPage(ctx, "kb", tc.prefix, tc.after, nil, tc.limit, false)
 		require.NoError(t, err, tc.after)
 		assert.Equal(t, tc.want, listed(page), "after %q, prefix %q", tc.after, tc.prefix)
 	}
@@ -84,7 +84,7 @@ func listConceptsPageIsAKeysetOnTheKey(t *testing.T, newStore Factory) {
 	all, err := r.ListConcepts(ctx, "kb", "", false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{pathA1, pathA2, pathA3, pathA4, pathA5}, listed(all), "ListConcepts is the whole bundle")
-	page, err = r.ListConceptsPage(ctx, "kb", "", "", 0, false)
+	page, err = r.ListConceptsPage(ctx, "kb", "", "", nil, 0, false)
 	require.NoError(t, err)
 	assert.Len(t, page, 5, "a limit of zero is no limit")
 	assert.Empty(t, mustList(t, r, pathNowhere, ""), "an unknown bundle lists nothing")
@@ -123,18 +123,18 @@ func listConceptsShowCurrentKnowledgeInByteOrder(t *testing.T, newStore Factory)
 	assert.Equal(t, []string{pathZeta, pathAdam, pathNotesDep, pathNotesDepY, pathNotesDeployX, pathOld}, listed(rows), "asked for, the deprecated one is back")
 
 	assert.Equal(t, []string{pathNotesDep, pathNotesDepY, pathNotesDeployX}, listed(mustList(t, r, "kb", pathNotesDep)), "a raw string prefix, as LIKE was — and the prefix itself first")
-	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, pathNotesDep, 0, false)
+	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, pathNotesDep, nil, 0, false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{pathNotesDepY, pathNotesDeployX}, listed(rows))
-	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, pathNotesDepY, 0, false)
+	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, pathNotesDepY, nil, 0, false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{pathNotesDeployX}, listed(rows))
-	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, "", 1, false)
+	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, "", nil, 1, false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{pathNotesDep}, listed(rows), "a limit of one is one")
 	assert.Empty(t, mustList(t, r, "kb", "notes/deX"), "no such path")
 	assert.Empty(t, mustList(t, r, "kb", pathOld), "the row read by its key goes through the page's filters: a deprecated concept is not current")
-	rows, err = r.ListConceptsPage(ctx, "kb", pathOld, "", 0, true)
+	rows, err = r.ListConceptsPage(ctx, "kb", pathOld, "", nil, 0, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{pathOld}, listed(rows))
 }
@@ -163,7 +163,7 @@ func listConceptsReadPastOnePage(t *testing.T, newStore Factory) {
 		require.Len(t, rows, n, prefix)
 		assert.False(t, slices.ContainsFunc(rows, func(c store.ConceptSummary) bool { return !strings.HasPrefix(c.Path, prefix) }), "%s: every row is under the prefix", prefix)
 	}
-	page, err := r.ListConceptsPage(ctx, "kb", "", "", listingPage, false)
+	page, err := r.ListConceptsPage(ctx, "kb", "", "", nil, listingPage, false)
 	require.NoError(t, err)
 	require.Len(t, page, listingPage)
 	assert.Equal(t, "p/0000", page[0].Path)
@@ -171,7 +171,7 @@ func listConceptsReadPastOnePage(t *testing.T, newStore Factory) {
 
 	// One row under the prefix, then a thousand outside it: the pages widen
 	// until the bundle ends, and the one row is the answer.
-	page, err = r.ListConceptsPage(ctx, "kb", "p/", "p/1005", 5, false)
+	page, err = r.ListConceptsPage(ctx, "kb", "p/", "p/1005", nil, 5, false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"p/1006"}, listed(page))
 }

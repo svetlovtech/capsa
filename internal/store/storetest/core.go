@@ -153,7 +153,7 @@ func Core(t *testing.T, newStore Factory) {
 		require.Len(t, list, 2)
 		assert.Equal(t, "Zeta", list[0].Path, "the byte order, not a collation's")
 		assert.Equal(t, "adam", list[1].Path)
-		page, err := r.ListConceptsPage(ctx, "kb", "", "Zeta", 1, false)
+		page, err := r.ListConceptsPage(ctx, "kb", "", "Zeta", nil, 1, false)
 		require.NoError(t, err)
 		require.Len(t, page, 1)
 		assert.Equal(t, "adam", page[0].Path)
