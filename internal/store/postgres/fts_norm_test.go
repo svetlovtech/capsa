@@ -91,14 +91,14 @@ func TestNormWords(t *testing.T) {
 		"  —— !!! ":                                   "",
 		wordStopBackup:                                wordStopBackup,
 	} {
-		assert.Equal(t, want, normWords(text), "%q", text)
+		assert.Equal(t, want, normWordsBy(text, NormRuleWhole), "%q", text)
 	}
-	assert.Equal(t, "заголовок текст", normChunkText("Заголовок", "текст"))
-	assert.Equal(t, "текст", normChunkText("", "текст"), "no heading: the text alone")
+	assert.Equal(t, "заголовок текст", normChunkText("Заголовок", "текст", NormRuleWhole))
+	assert.Equal(t, "текст", normChunkText("", "текст", NormRuleWhole), "no heading: the text alone")
 }
 
-// An identifier by the rules (normRule): whole under normRuleWhole, cut at its case boundaries under
-// normRuleCase, and where a digit meets a letter too under normRuleDigit. The first letter is never cut, a run
+// An identifier by the rules (normRule): whole under NormRuleWhole, cut at its case boundaries under
+// NormRuleCase, and where a digit meets a letter too under NormRuleDigit. The first letter is never cut, a run
 // of capitals stays one term — before a word (HTTPServer) and before the one letter of a plural (APIs) — and
 // the rest of the normaliser stands: lower case, a Russian stem.
 func TestNormWordsByCutsAnIdentifier(t *testing.T) {
@@ -122,9 +122,9 @@ func TestNormWordsByCutsAnIdentifier(t *testing.T) {
 		{"don't", "don t", "don t", "don t"},
 		{"", "", "", ""},
 	} {
-		assert.Equal(t, c.whole, normWordsBy(c.text, normRuleWhole), "whole: %q", c.text)
-		assert.Equal(t, c.whole, normWords(c.text), "normWords is the whole rule: %q", c.text)
-		assert.Equal(t, c.caseCut, normWordsBy(c.text, normRuleCase), "case: %q", c.text)
-		assert.Equal(t, c.digit, normWordsBy(c.text, normRuleDigit), "digit: %q", c.text)
+		assert.Equal(t, c.whole, normWordsBy(c.text, NormRuleWhole), "whole: %q", c.text)
+		assert.Equal(t, c.whole, normWordsBy(c.text, NormRuleWhole), "the whole rule: %q", c.text)
+		assert.Equal(t, c.caseCut, normWordsBy(c.text, NormRuleCase), "case: %q", c.text)
+		assert.Equal(t, c.digit, normWordsBy(c.text, NormRuleDigit), "digit: %q", c.text)
 	}
 }

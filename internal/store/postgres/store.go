@@ -24,7 +24,12 @@ type Store struct {
 	// it, since the setter answers nothing.
 	norm    bool
 	normErr error
-	// normWaiting says whether a chunk may still wait for its text_norm: while one does, the word search reads a
+	// normRule is the rule this store makes the normalised words by (NormRule): a write's text_norm, the pass's and
+	// the query's words come from it. Set by SetNormRule before the first request; a store nobody told is the first
+	// rule's, an identifier whole.
+	normRule NormRule
+	// normWaiting says whether a chunk may still wait for its text_norm — made by no rule or by another: while one
+	// does, the word search reads a
 	// chunk's text, as with the setting off, and a chunk the pass has not reached is found as it was. True until a
 	// statement says none does. normChecked is when that statement last answered; a search asks again once
 	// normRefresh has passed, so a chunk written meanwhile by a process with the setting off is found again. The three
@@ -54,7 +59,7 @@ func NewDim(ctx context.Context, db *sql.DB, dim uint) (*Store, error) {
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery}
+	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleWhole}
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.
 	if err := s.ensureVectorIndex(ctx); err != nil {

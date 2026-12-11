@@ -19,64 +19,36 @@ import (
 // reached it, so no search finds less than it did before the setting came on. Nothing here calls a model, and with
 // the setting off nothing of this is on any path.
 
-// normChunkText is the text_norm of a chunk: its heading and its text, normalised. The heading is in it, although
+// normChunkText is the text_norm of a chunk: its heading and its text, normalised by a rule. The heading is in it, although
 // the index over text never held it: the index over text_norm is this column's own.
-func normChunkText(heading, text string) string {
-	return normWords(heading + "\n" + text)
-}
-
-// normWords normalises a text: a term is a run of letters or digits and everything else separates terms. A term
-// is lower-cased and its `ё` made `е`; one of Cyrillic letters only is reduced to its stem (stemRU); any other is
-// left as it is — a Latin identifier stays whole, and the word search's own tokeniser splits it as it does a
-// chunk's text. The terms are joined by one space, which is all that tokeniser needs.
-func normWords(text string) string {
-	var b strings.Builder
-	b.Grow(len(text))
-	for text != "" {
-		r, size := utf8.DecodeRuneInString(text)
-		if !isTermRune(r) {
-			text = text[size:]
-			continue
-		}
-		end := size
-		for end < len(text) {
-			r, size = utf8.DecodeRuneInString(text[end:])
-			if !isTermRune(r) {
-				break
-			}
-			end += size
-		}
-		if b.Len() > 0 {
-			b.WriteByte(' ')
-		}
-		b.WriteString(normTerm(text[:end]))
-		text = text[end:]
-	}
-	return b.String()
+func normChunkText(heading, text string, rule NormRule) string {
+	return normWordsBy(heading+"\n"+text, rule)
 }
 
 // isTermRune reports whether a rune continues a term: a letter or a digit.
 func isTermRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// normRule is the rule the normalised words are made by. A chunk's text_norm is made by one, and the store
-// asks the rule a chunk was made by before its word search reads that column: a base made by another rule is
-// made again by the pass, and until then the search reads a chunk's text.
-type normRule int16
+// NormRule is the rule the normalised words are made by. A chunk's text_norm is made by one, the column
+// norm_rule says which, and the store asks it before its word search reads that column: a base made by another
+// rule is made again by the pass, and until then the search reads a chunk's text. The zero value is no rule: a
+// write carries no normalised words at all.
+type NormRule int16
 
 const (
-	// normRuleWhole leaves an identifier whole: a term is a run of letters and digits, and the word search's
-	// own tokeniser splits a Latin identifier as it does a chunk's text.
-	normRuleWhole normRule = 1 + iota
-	// normRuleCase cuts an identifier at its case boundaries: memoryList, HTTPServer, 404Error.
-	normRuleCase
-	// normRuleDigit is normRuleCase, and a digit beside a letter is a boundary too: bge3, E4021.
-	normRuleDigit
+	// NormRuleWhole leaves an identifier whole: a term is a run of letters or digits, and the word search's
+	// own tokeniser splits a Latin identifier as it does a chunk's text. It is the rule of every base made before
+	// the rule was recorded.
+	NormRuleWhole NormRule = 1 + iota
+	// NormRuleCase cuts an identifier at its case boundaries: memoryList, HTTPServer, 404Error.
+	NormRuleCase
+	// NormRuleDigit is NormRuleCase, and a digit beside a letter is a boundary too: bge3, E4021.
+	NormRuleDigit
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
 // terms — cut where the rule says a term is two (termEnd) — and each term is normalised by normTerm. The terms
 // are joined by one space, which is all that tokeniser needs. Nothing is allocated but the result.
-func normWordsBy(text string, rule normRule) string {
+func normWordsBy(text string, rule NormRule) string {
 	var b strings.Builder
 	b.Grow(len(text))
 	for text != "" {
@@ -111,8 +83,8 @@ func normWordsBy(text string, rule normRule) string {
 // capital of a run of capitals that two lower-case letters follow at least — a run of capitals stays one term,
 // at the end of a word and before the one letter of a plural (APIs) — and, under normRuleDigit, where a digit
 // and a letter meet. The first letter is never cut.
-func termEnd(part string, rule normRule) int {
-	if rule == normRuleWhole {
+func termEnd(part string, rule NormRule) int {
+	if rule == NormRuleWhole {
 		return len(part)
 	}
 	var before, prev rune
@@ -132,13 +104,13 @@ func termEnd(part string, rule normRule) int {
 
 // isCut says whether a term is cut before r, which follows prev — before is the rune before prev, and zero
 // when prev is the term's first letter — and is followed by next and next2, zero at the term's end.
-func isCut(rule normRule, before, prev, r, next, next2 rune) bool {
+func isCut(rule NormRule, before, prev, r, next, next2 rune) bool {
 	switch {
 	case unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)):
 		return true // memoryList, 404Error
 	case unicode.IsUpper(r) && unicode.IsUpper(prev) && before != 0 && unicode.IsLower(next) && unicode.IsLower(next2):
 		return true // HTTPServer, JSONParser: the last capital of a run begins a word
-	case rule == normRuleDigit && unicode.IsDigit(r) != unicode.IsDigit(prev):
+	case rule == NormRuleDigit && unicode.IsDigit(r) != unicode.IsDigit(prev):
 		return true // bge3, E4021
 	}
 	return false
@@ -343,16 +315,17 @@ const normWordsIndex = "chunks_by_norm_words"
 // found until a restart. Under it, such a chunk is not seen for as long as this and one statement.
 const normRefreshEvery = 30 * time.Second
 
-// aChunkWaits is the one statement the store knows a waiting chunk by: it stops at the first.
-const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks WHERE text_norm IS NULL)`
+// aChunkWaits is the one statement the store knows a waiting chunk by — no normalised words, or words made by
+// another rule than the store's: it stops at the first.
+const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks WHERE text_norm IS NULL OR norm_rule <> $1)`
 
 // SetNormalisedWords turns the word search's normalisation (CAPSA_FTS_NORM) on or off. On, a write carries each new
 // chunk's text_norm and the word search reads that column; off, the column is left alone and the search reads a
 // chunk's text. The index over the column is built here, at the door every process passes and before the first
 // request, as the vector index is. The method answers nothing, so a build the server refused is kept and is
 // answered by the first search that needs the index. It is called before the first request: the two fields are not
-// guarded against a goroutine. Turned on, one statement says whether a chunk of the database waits for its column;
-// turned off, none is sent.
+// guarded against a goroutine. Turned on, one statement says whether a chunk of the database waits for its column
+// under the store's rule; turned off, none is sent.
 func (s *Store) SetNormalisedWords(on bool) {
 	s.norm, s.normErr = on, error(nil)
 	if on {
@@ -362,6 +335,19 @@ func (s *Store) SetNormalisedWords(on bool) {
 	}
 	s.normWaiting.Store(true)
 }
+
+// SetNormRule gives the store the rule it makes the normalised words by (NormRule): a write's text_norm, the
+// pass's and the query's words come from it, and a chunk made by another rule waits for the pass as one with no
+// words does — the word search reads a chunk's text until none waits. It is called before the first request and
+// before the normalisation is turned on, whose statement then asks under this rule; a store nobody told is the
+// first rule's. Until a statement says none does, a chunk is taken to wait.
+func (s *Store) SetNormRule(rule NormRule) {
+	s.normRule = rule
+	s.normWaiting.Store(true)
+}
+
+// normWords is a query's text normalised by the store's rule: the column and the query come from one normaliser.
+func (s *Store) normWords(text string) string { return normWordsBy(text, s.normRule) }
 
 // wordsReadText reports whether the word search, the normalisation on, answers from a chunk's text: while a chunk
 // waits for its normalised words — and until normRefresh has passed since the last one was said to. The answer is
@@ -375,23 +361,24 @@ func (s *Store) wordsReadText(ctx context.Context) bool {
 	return s.normWaiting.Load()
 }
 
-// refreshNormWaiting asks whether a chunk of the database waits for its normalised words and keeps the answer. A
-// statement that fails keeps the search on the text — the column that never finds less — and is asked again after
-// normRefresh, not at every search.
+// refreshNormWaiting asks whether a chunk of the database waits for its normalised words under the store's rule and
+// keeps the answer. A statement that fails keeps the search on the text — the column that never finds less — and is
+// asked again after normRefresh, not at every search.
 func (s *Store) refreshNormWaiting(ctx context.Context) {
 	s.normChecked.Store(time.Now().UnixNano())
 	var waiting bool
-	if err := s.db.QueryRowContext(ctx, aChunkWaits).Scan(&waiting); err != nil {
+	if err := s.db.QueryRowContext(ctx, aChunkWaits, int16(s.normRule)).Scan(&waiting); err != nil {
 		waiting = true
 	}
 	s.normWaiting.Store(waiting)
 }
 
-// CountChunksWithoutNorm is how many chunks of the whole database have no text_norm: those a write left while the
-// normalisation was off and the pass has not reached. The store keeps the same answer for its searches.
+// CountChunksWithoutNorm is how many chunks of the whole database wait for its normalised words under the store's
+// rule: those a write left while the normalisation was off, and those made by another rule — the pass has reached
+// neither. The store keeps the same answer for its searches.
 func (s *Store) CountChunksWithoutNorm(ctx context.Context) (int, error) {
 	var n int64
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE text_norm IS NULL`).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE text_norm IS NULL OR norm_rule <> $1`, int16(s.normRule)).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count the chunks without normalised words: %w", mapErr(err))
 	}
 	s.normChecked.Store(time.Now().UnixNano())
@@ -399,14 +386,24 @@ func (s *Store) CountChunksWithoutNorm(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
-// textNormOf is the text_norm a new chunk is written with: its heading and its text, normalised, when the word
-// search's normalisation is on; nil — the column empty — when it is off.
-func textNormOf(on bool, heading, text string) *string {
-	if !on {
-		return nil
+// normColumns is a new chunk's text_norm and the rule it was made by: the heading and the text normalised under the
+// rule a write carries; under the zero rule — the normalisation off — the column is empty and the rule is the
+// first one's, the column's default: nothing was made.
+func normColumns(rule NormRule, heading, text string) (*string, int16) {
+	if rule == 0 {
+		return nil, int16(NormRuleWhole)
 	}
-	n := normChunkText(heading, text)
-	return &n
+	n := normChunkText(heading, text, rule)
+	return &n, int16(rule)
+}
+
+// writeRule is what a write of this store makes a chunk's normalised words by: its rule under the normalisation,
+// the zero rule — the column empty — with the setting off.
+func (s *Store) writeRule() NormRule {
+	if !s.norm {
+		return 0
+	}
+	return s.normRule
 }
 
 // ensureNormIndex builds the index of the normalised word search where the database has none. A second start
@@ -422,21 +419,21 @@ func (s *Store) ensureNormIndex(ctx context.Context) error {
 // pageOfConcepts is the concepts of one page of a fill: their keys after the cursor, in key order.
 const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDER BY c.key LIMIT $2`
 
-// chunksWithoutNorm is the chunks of a page's concepts that have no text_norm: their concept, ordinal, heading and
-// text.
+// chunksWithoutNorm is the chunks of a page's concepts that wait for their normalised words under a rule — none, or
+// another rule's: their concept, ordinal, heading and text.
 const chunksWithoutNorm = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'heading', ''), k.text
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id
-	WHERE c.id = ANY($1::bigint[]) AND k.text_norm IS NULL
+	WHERE c.id = ANY($1::bigint[]) AND (k.text_norm IS NULL OR k.norm_rule <> $2)
 	ORDER BY c.key, k.ord`
 
-// setTextNorm is one statement of a fill: each chunk named takes its normalised heading and text, only while it has
-// none. The count is the chunks it set.
-const setTextNorm = `UPDATE chunks k SET text_norm = v.norm
+// setTextNorm is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
+// were made by, only while it has none or another rule's. The count is the chunks it set.
+const setTextNorm = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $4
 	FROM unnest($1::bigint[], $2::int[], $3::text[]) AS v(concept_id, ord, norm)
-	WHERE k.concept_id = v.concept_id AND k.ord = v.ord AND k.text_norm IS NULL`
+	WHERE k.concept_id = v.concept_id AND k.ord = v.ord AND (k.text_norm IS NULL OR k.norm_rule <> $4)`
 
-// FillTextNorm makes the text_norm of the chunks that have none, concept by concept: the concepts in key order
-// after the key after, up to limit of them in a page, and the chunks under them that lack the column. No audit
+// FillTextNorm makes the text_norm of the chunks that wait for it under the store's rule, concept by concept: the
+// concepts in key order after the key after, up to limit of them in a page, and the chunks under them that wait. No audit
 // row: the content is what it was. It answers how many it made, the key of the last concept of the page — the
 // cursor of the next call — and whether the page was full. What a page made stands if a later statement fails:
 // the cursor stays where the page began, and the chunks done are skipped next time. A page of nothing (limit zero
@@ -497,10 +494,10 @@ type normChunk struct {
 	text      string
 }
 
-// chunksWithoutNorm reads the chunks of the page's concepts that have no text_norm, in the order of the concepts'
-// keys and the chunks' ordinals.
+// chunksWithoutNorm reads the chunks of the page's concepts that wait for their normalised words, in the order of the
+// concepts' keys and the chunks' ordinals.
 func (s *Store) chunksWithoutNorm(ctx context.Context, ids []int64) ([]normChunk, error) {
-	rows, err := s.db.QueryContext(ctx, chunksWithoutNorm, ids)
+	rows, err := s.db.QueryContext(ctx, chunksWithoutNorm, ids, int16(s.normRule))
 	if err != nil {
 		return nil, fmt.Errorf("fill normalised words: %w", mapErr(err))
 	}
@@ -522,9 +519,9 @@ func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error)
 	ords := make([]int, len(batch))
 	norms := make([]string, len(batch))
 	for i, c := range batch {
-		ids[i], ords[i], norms[i] = c.conceptID, c.ord, normChunkText(c.heading, c.text)
+		ids[i], ords[i], norms[i] = c.conceptID, c.ord, normChunkText(c.heading, c.text, s.normRule)
 	}
-	res, err := s.db.ExecContext(ctx, setTextNorm, ids, ords, norms)
+	res, err := s.db.ExecContext(ctx, setTextNorm, ids, ords, norms, int16(s.normRule))
 	if err != nil {
 		return 0, fmt.Errorf("fill normalised words: %w", mapErr(err))
 	}
