@@ -56,7 +56,9 @@ func (s *Service) NearOf(ctx context.Context, tok *store.Token, slug, conceptPat
 		out.Fallback = noTextReason
 		return out, nil
 	}
-	res, err := s.Search(ctx, tok, &Query{Text: text, Bundle: b.Slug, Limit: nearHits + 1, SkipRerank: true, Unlogged: true})
+	// The vector leg by name: the near view answers cosines ("the nearest by their
+	// vectors"), never the fusion's shares; without a provider it falls to the words.
+	res, err := s.Search(ctx, tok, &Query{Text: text, Bundle: b.Slug, Limit: nearHits + 1, Mode: ModeVector, SkipRerank: true, Unlogged: true})
 	if err != nil {
 		return nil, wrap("the near search", err)
 	}

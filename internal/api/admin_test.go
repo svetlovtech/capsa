@@ -323,28 +323,34 @@ func TestAdminSearchPlayground(t *testing.T) {
 		return res
 	}
 
-	// The server's choice: the vectors, then the reranker — each hit keeps
-	// the score of its source beside the reranker's.
+	// The server's choice: the hybrid, then the reranker — each hit keeps
+	// the fused score beside the reranker's.
 	res := search("")
-	assert.Equal(t, "vector+rerank", res["mode"], "the fake provider answers and the reranker ranks")
+	assert.Equal(t, "hybrid+rerank", res["mode"], "the fake provider answers and the reranker ranks the fused order")
 	assert.Equal(t, "stub-reranker", res["reranker"])
 	assert.Empty(t, res["fallback_reason"], "a chosen leg is not a fallback")
 	require.NotEmpty(t, hits(res))
 	for _, hit := range hits(res) {
-		assert.Equal(t, "vector", hit["source"])
-		assert.Contains(t, hit, "search_score", "the vector's score stays beside the reranker's")
+		assert.Contains(t, []any{"vector", "word"}, hit["source"], "the hit names the leg that placed it")
+		assert.Contains(t, hit, "search_score", "the fused score stays beside the reranker's")
 		assert.NotContains(t, hit, "embedding", "never a vector in the answer")
-		assert.Equal(t, "fake", hit["embedding_model"], "the hit names the model that made its vector")
-		assert.Equal(t, false, hit["pending"], "a vector leg ranks the configured model's chunks alone")
+		if hit["source"] == "vector" {
+			assert.Equal(t, "fake", hit["embedding_model"], "the hit names the model that made its vector")
+			assert.Equal(t, false, hit["pending"], "a vector leg ranks the configured model's chunks alone")
+		}
 	}
 
-	// Rerank off: the vector's own order, and no second score.
+	// Rerank off: the fused order as the legs made it, and no second score.
 	res = search("&rerank=off")
-	assert.Equal(t, "vector", res["mode"])
+	assert.Equal(t, "hybrid", res["mode"])
 	for _, hit := range hits(res) {
-		assert.Equal(t, "vector", hit["source"])
+		assert.Contains(t, []any{"vector", "word"}, hit["source"])
 		assert.NotContains(t, hit, "search_score")
 	}
+
+	// The hybrid, named: the same answer the default gives.
+	res = search("&mode=hybrid&rerank=off")
+	assert.Equal(t, "hybrid", res["mode"])
 
 	// The word leg, named: BM25's answer with no vector built, and no
 	// fallback reason — the caller asked for it. With the reranker on it is
@@ -373,7 +379,7 @@ func TestAdminSearchPlayground(t *testing.T) {
 
 	// What the route refuses: a leg that is not one, a rerank that is not
 	// on or off.
-	for _, query := range []string{"&mode=hybrid", "&rerank=maybe", "&stale=maybe", "&created_after=yesterday", "&created_before="} {
+	for _, query := range []string{"&mode=nope", "&rerank=maybe", "&stale=maybe", "&created_after=yesterday", "&created_before="} {
 		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/search?q=canary"+query, admin, "").status, query)
 	}
 
@@ -431,9 +437,9 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 		return r.obj()
 	}
 	res := search("")
-	assert.Equal(t, "vector", res["mode"], "absent: the vector switch leaves the reranker out")
+	assert.Equal(t, "hybrid", res["mode"], "absent: the vector switch leaves the reranker out")
 	assert.NotContains(t, res, "reranker")
-	assert.Equal(t, "vector+rerank", search("&rerank=on")["mode"], "on asks for it over the switch")
+	assert.Equal(t, "hybrid+rerank", search("&rerank=on")["mode"], "on asks for it over the switch")
 	assert.Equal(t, "fts+rerank", search("&mode=word")["mode"], "absent: the word switch lets it run")
 	assert.Equal(t, "fts", search("&mode=word&rerank=off")["mode"], "off leaves it out over the switch")
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/search?q=canary&rerank=maybe", admin, "").status)
