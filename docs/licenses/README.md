@@ -76,7 +76,6 @@ What it finds today, on this tree (2026-12-10, 18 modules):
 | Bundled | Module | Version | Licence | NOTICE |
 | --- | --- | --- | --- | --- |
 | direct | `github.com/google/jsonschema-go` | v0.4.3 | MIT | none |
-| direct | `github.com/helixdb/helix-db/sdks/go` (the HelixDB client) | v0.5.0 | Apache-2.0 | none |
 | direct, tests only | `github.com/jackc/pgx/v5` (the PostgreSQL driver) | v5.13.0 | MIT | none |
 | direct | `github.com/joho/godotenv` | v1.5.1 | MIT | none |
 | direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | v1.9.0 | Apache-2.0 and MIT | none |
@@ -93,10 +92,6 @@ What it finds today, on this tree (2026-12-10, 18 modules):
 | indirect | `golang.org/x/sync` | v0.22.0 | BSD-3-Clause | none |
 | indirect | `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | none |
 | indirect | `golang.org/x/time` | v0.15.0 | BSD-3-Clause | none |
-
-The HelixDB client came with `internal/helixdb` on 2026-12-04,
-v0.5.0, zero dependencies of its own; the migration tool of the store before
-it is gone with its indirect modules.
 
 The PostgreSQL driver came back for the store on PostgreSQL:
 `github.com/jackc/pgx/v5` v5.13.0, MIT (`Copyright (c) 2013-2021 Jack
