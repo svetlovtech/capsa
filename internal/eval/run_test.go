@@ -87,11 +87,16 @@ func stored(t *testing.T, svc *service.Service) {
 }
 
 // mcpSearch asks `memory_search` over the MCP handler, on a real server, the
-// way a client does: the paths of the answer, in its order.
-func mcpSearch(t *testing.T, url, token, query string) []string {
+// way a client does: the paths of the answer, in its order, in the mode named
+// — absent, the handler answers its default, the hybrid.
+func mcpSearch(t *testing.T, url, token, query, mode string) []string {
 	t.Helper()
+	arguments := map[string]any{"query": query, "limit": DefaultLimit}
+	if mode != "" {
+		arguments["mode"] = mode
+	}
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
-		"name": "memory_search", "arguments": map[string]any{"query": query, "limit": DefaultLimit},
+		"name": "memory_search", "arguments": arguments,
 		"_meta": map[string]any{
 			"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
 			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": nameTest, "version": "0"},
@@ -165,7 +170,7 @@ func TestRunAsksWhatMemorySearchAnswers(t *testing.T) {
 			t.Cleanup(srv.Close)
 			want := map[string][]string{}
 			for _, q := range set {
-				want[q.ID] = mcpSearch(t, srv.URL+"/mcp", plain, q.Question)
+				want[q.ID] = mcpSearch(t, srv.URL+"/mcp", plain, q.Question, serviceMode(tc.mode))
 			}
 			rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: slugEvaltest, Mode: tc.mode, NoImport: true})
 			require.NoError(t, err)
