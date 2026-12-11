@@ -98,7 +98,9 @@ services:
     # the server's log. By default auto_explain writes every parameter of
     # such a statement there too, and a parameter of capsa's statements is
     # content — so its guard goes with the preload, and never one without the
-    # other: auto_explain.log_parameter_max_length = 0. The init script is
+    # other: auto_explain.log_parameter_max_length = 0. pg_stat_statements
+    # tracks no utility statement (track_utility = off): its text is kept as
+    # it was written, and capsa init names a role's password in one. The init script is
     # written before the entrypoint starts, and the first start of an empty
     # data directory runs it: the extensions are created there, a superuser's
     # act the container does so that no hand is wanted for it. A data
@@ -112,6 +114,7 @@ services:
           > /docker-entrypoint-initdb.d/capsa-extensions.sql
         exec docker-entrypoint.sh postgres \
           -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
+          -c pg_stat_statements.track_utility=off \
           -c auto_explain.log_parameter_max_length=0 \
           -c auto_explain.log_min_duration=1s
     environment:

@@ -37,7 +37,9 @@ const pgPreload = "shared_preload_libraries=pg_textsearch,pg_stat_statements,aut
 // parameter of a statement over the threshold into the server's log, and a parameter of capsa's statements is
 // content: the first line switches that off, and goes wherever the library goes. The second is the threshold — the
 // estimated plan of a statement over a second is logged — a choice, not a measure.
-var pgGuard = []string{"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s"}
+// The first line is pg_stat_statements': a utility statement's text is kept there as it was written, and capsa init
+// names a role's password in one.
+var pgGuard = []string{"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s"}
 
 // serverLogName is the file, beside a child's cluster, that its whole output goes to.
 const serverLogName = "server.log"

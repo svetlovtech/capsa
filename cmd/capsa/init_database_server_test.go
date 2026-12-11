@@ -349,7 +349,7 @@ func TestInitDatabasePreparesAcrossARestart(t *testing.T) {
 		if preload {
 			// As the compose file starts the image: the three libraries and, beside them, the guard that keeps a
 			// parameter of a slow statement out of the server's log.
-			args = append(args, "-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
+			args = append(args, "-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain", "-c", "pg_stat_statements.track_utility=off",
 				"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s")
 		}
 		dockerRun(t, args...)

@@ -126,8 +126,8 @@ func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
 	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
 		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster",
 		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
-		"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s",
-		"-c", "fsync=off"}, args)
+		"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0",
+		"-c", "auto_explain.log_min_duration=1s", "-c", "fsync=off"}, args)
 	for _, a := range args {
 		require.NotContains(t, a, "/var/run")
 	}
@@ -147,8 +147,8 @@ func TestPGContainerArgsCarryTheLibrariesAndTheGuard(t *testing.T) {
 		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
 		"capsa-db:test", "postgres",
 		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
-		"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s",
-		"-c", "fsync=off"}, args)
+		"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0",
+		"-c", "auto_explain.log_min_duration=1s", "-c", "fsync=off"}, args)
 	plain := containerArgs("capsa-pg-plain-1-second", "capsa-pg-plain-1", false)
 	require.Equal(t, []string{"run", "-d", "--rm", "--name", "capsa-pg-plain-1-second",
 		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",

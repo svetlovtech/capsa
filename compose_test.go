@@ -358,6 +358,8 @@ func TestComposeDatabaseService(t *testing.T) {
 	assert.Contains(t, command, "docker-entrypoint.sh postgres", "the preload goes on the server's command")
 	assert.Contains(t, command, "-c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
 		"the three libraries are preloaded, by this one name")
+	assert.Contains(t, command, "-c pg_stat_statements.track_utility=off",
+		"a utility statement's text is kept as it was written, and capsa init names a role's password in one")
 	assert.Contains(t, command, "-c auto_explain.log_parameter_max_length=0",
 		"the guard: no parameter of a slow statement reaches the server's log")
 	assert.Contains(t, command, "-c auto_explain.log_min_duration=1s", "the plan of a statement over a second is logged")
