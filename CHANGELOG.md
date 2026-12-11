@@ -2,6 +2,7 @@
 
 ### Added
 
+- **ci** — the packages that need no server (`cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx`) are tested on Windows, macOS and Linux by the `cli-platforms` job, built as the release builds them (`CGO_ENABLED=0`). The tests that need a server skip there and are counted and named, never passed; the job is red on a failed test and on a package that ran none of its own.
 - **init** — `capsa init` at a terminal, with neither `--docker` nor `--database`, asks the way before anything is read of the home or written: what it found of the machine, the port when the one named is taken, a home that holds an env file, and the database — Compose here, or a PostgreSQL server that already exists, whose superuser's address is built in memory from the host, the port, the database, the login and a password read hidden, and reaches no flag, no output and no log. The answers set what the flags set; with a flag, or without a terminal, no question is asked. `q`, the end of the input or an interrupt leave nothing behind (exit 1, the two flags named).
 
 ## [0.5.2] - 2026-12-11
