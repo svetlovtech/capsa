@@ -9,11 +9,10 @@ and is looked up again before it moves.
 
 ## 1. The image
 
-`Dockerfile.db` builds `ghcr.io/svetlovtech/capsa-pg` (`ghcr.io/svetlovtech/capsa-db`
-is its alias): the official image of
-PostgreSQL 17 with pgvector and pg_textsearch, both packages of PostgreSQL's
-own repository (PGDG), which the base already carries. Nothing of capsa is in
-it and it holds no key.
+`Dockerfile.db` builds `ghcr.io/svetlovtech/capsa-pg` — `ghcr.io/svetlovtech/capsa-db`
+is its alias: the official image of PostgreSQL 17 with pgvector and
+pg_textsearch, both packages of PostgreSQL's own repository (PGDG), which the
+base already carries. Nothing of capsa is in it and it holds no key.
 
 | What | Version | Package, looked up on 2026-12-10 |
 | --- | --- | --- |

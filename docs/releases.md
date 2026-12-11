@@ -25,7 +25,8 @@ Scoop manifest, the cask, `:latest` and the registry entry are skipped.
 
 `.github/workflows/db-image.yml` is a workflow of its own, not a job of the
 release: it builds `ghcr.io/svetlovtech/capsa-pg` — PostgreSQL 17 with
-pgvector and pg_textsearch, [docs/postgresql.md](postgresql.md) §1 — and
+pgvector and pg_textsearch for linux/amd64 and linux/arm64,
+[docs/postgresql.md](postgresql.md) §1 — and
 pushes two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore
 file, the NOTICE or the workflow changes on `main`, and by hand. On a pull
 request it builds and pushes nothing. The compose file pins the digest; a
