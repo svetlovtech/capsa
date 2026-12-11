@@ -181,12 +181,9 @@ log "capsa binary: $CAPSA_BIN (version $("$CAPSA_BIN" version 2>/dev/null || ech
 
 # The settings of the run. ENV_FILE names an env file that does not exist: a
 # developer's .env in the working directory would otherwise win over these.
-# A stale CAPSA_HELIX_* in the environment would be refused beside the
-# database's URL: the old engine is not part of this run.
 export ENV_FILE="$SMOKE_TMP/no.env"
 export CAPSA_LOG_FORMAT=text CAPSA_LOG_LEVEL=info
 unset CAPSA_EMBEDDINGS_BASE_URL CAPSA_EMBEDDINGS_API_KEY
-unset CAPSA_HELIX_URL CAPSA_HELIX_DATABASES
 
 # ---------------------------------------------------------------------------
 # 1. PostgreSQL server
