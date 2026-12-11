@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **search** — a query over 8,192 characters is no longer refused: it is cut to its first 8,192 characters, on `memory_search` and on both HTTP routes, and the answer names `query_runes` — the length the query had — when it happened. The tool's schema carries `minLength: 1` alone; a query of nothing but space is refused as before.
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
