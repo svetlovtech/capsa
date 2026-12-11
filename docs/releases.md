@@ -38,7 +38,7 @@ database's image is theirs to have:
 
 - The compose file: `docker compose up -d` starts the database and capsa
   together, both images the repository publishes, the database's pinned by
-  its digest. One command, nothing else to prepare.
+  its digest. One command, and one thing to give it: the file reads the database's password, `CAPSA_DATABASE_PASSWORD`, from the environment or the `.env` beside it, and refuses to start without it (`capsa init --docker` makes one and writes it there).
 - A binary (an archive, a package, `go install`) against a PostgreSQL 17
   server that stands already: the two extensions' packages and the preload
   line are the server administrator's ([docs/postgresql.md](postgresql.md)
@@ -55,7 +55,7 @@ database's image is theirs to have:
 | Alpine | `sudo apk add --allow-untrusted ./capsa_X.Y.Z_linux_amd64.apk` | the package is not signed with an Alpine key |
 | Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | Scoop reads `capsa.json` from this repository; amd64 and arm64; the `.zip` from the release works without Scoop |
 | macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | a cask installed from a URL is not upgraded by `brew upgrade`: re-run the command; the binary is not signed with an Apple Developer ID, and the cask clears the quarantine flag |
-| Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa:X.Y.Z` | `docker compose up` of the compose file alone is the first setup |
+| Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa:X.Y.Z` | `docker compose up` of the compose file alone is the first setup, with `CAPSA_DATABASE_PASSWORD` in the environment or the `.env` beside it: the file refuses to start without it |
 | From source | `go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z` | Go 1.27 |
 
 ## Not built, and what it takes

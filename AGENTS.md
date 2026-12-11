@@ -133,7 +133,7 @@ scripts/thirdparty.sh                        # every module the binary bundles, 
 database used as it is — nothing in it is emptied, so no bundle of it may be
 named `smoke` or `harbor`; without it a throwaway container of the pinned image
 is started). By hand, with a database named in `CAPSA_DATABASE_URL`
-(`docker compose up -d` starts the compose file's):
+(`docker compose up -d` starts the compose file's, once the shell or the clone's `.env` carries `CAPSA_DATABASE_PASSWORD` — the file refuses to start without it; `capsa init --docker` writes one):
 
 ```bash
 CAPSA_DATABASE_URL=postgres://…/capsa go run ./cmd/capsa doctor --fix
