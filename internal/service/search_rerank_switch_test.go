@@ -41,8 +41,8 @@ func (g *gammaFirst) Rerank(_ context.Context, _ string, texts []string) ([]rera
 }
 
 // searchOver builds a service over the test's server, its graph left as it is.
-func searchOver(st store.Store, provider embed.Provider, cfg Config) *Service {
-	return New(st, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+func searchOver(st store.Store, provider embed.Provider, cfg *Config) *Service {
+	return New(st, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), *cfg)
 }
 
 // The switch of the mode that answers decides whether a configured reranker runs, and a request's own
@@ -66,7 +66,7 @@ func TestSearchRerankSwitchPerMode(t *testing.T) {
 			for _, ask := range []string{"absent", "on", "off"} {
 				t.Run(fmt.Sprintf("%s/switch=%t/rerank=%s", mode, on, ask), func(t *testing.T) {
 					rr := &gammaFirst{}
-					svc := searchOver(client, fake, Config{Reranker: rr, RerankCandidates: 20, RerankWords: on, RerankVector: on})
+					svc := searchOver(client, fake, &Config{Reranker: rr, RerankCandidates: 20, RerankWords: on, RerankVector: on})
 					res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: mode,
 						RerankOn: ask == "on", SkipRerank: ask == "off"})
 					require.NoError(t, err)
@@ -111,7 +111,7 @@ func TestSearchRerankerFailsInEachMode(t *testing.T) {
 		require.NoError(t, err)
 	}
 	for mode, leg := range map[string]string{ModeVector: ModeVector, ModeWord: modeFTS} {
-		svc := searchOver(client, fake, Config{Reranker: &fakeReranker{err: errors.New("down")}, RerankWords: true, RerankVector: true})
+		svc := searchOver(client, fake, &Config{Reranker: &fakeReranker{err: errors.New("down")}, RerankWords: true, RerankVector: true})
 		res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: mode})
 		require.NoError(t, err, mode)
 		assert.Equal(t, leg, res.Mode, mode)
@@ -140,7 +140,7 @@ func TestSearchRerankerOverItsBound(t *testing.T) {
 	require.NoError(t, err)
 	client := teststore.Store(t)
 	fake := embed.NewFake(store.VectorDim)
-	svc := searchOver(client, fake, Config{Reranker: bounded, RerankWords: true, RerankVector: true})
+	svc := searchOver(client, fake, &Config{Reranker: bounded, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
