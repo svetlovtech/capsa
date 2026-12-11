@@ -337,7 +337,7 @@ func (s *pgServer) ask(ctx context.Context) (pgNeeds, error) {
 }
 
 // spawnPG starts the server binary PG_BIN names as a child process. A start that finds its port taken is made
-// again on another, as the HelixDB server's is.
+// again on another.
 func spawnPG(ctx context.Context, bin string) (*pgServer, error) {
 	if info, err := os.Stat(bin); err != nil || info.IsDir() {
 		return nil, fmt.Errorf("%w (the server binary %s is not a file)", errNoPGServer, bin)

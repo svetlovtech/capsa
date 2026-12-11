@@ -543,7 +543,8 @@ func TestLintDirectoryHygiene(t *testing.T) {
 // holds no lease: a fix that would change a claimed task is refused, exit 1.
 func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	clearSettings(t)
-	t.Setenv(envDatabaseURL, scratch(t))
+	st, _, dsn := teststore.StoreOnDB(t)
+	t.Setenv(envDatabaseURL, dsn)
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 
 	root := t.TempDir()
@@ -558,7 +559,7 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	require.NoError(t, err)
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	worker, err := svc.Authenticate(t.Context(), plain)

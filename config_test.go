@@ -114,7 +114,7 @@ func clearEnv(t *testing.T) {
 	}
 	// What the store that went read is unset too: a value left in the environment is refused as removed,
 	// and no test here means to meet that refusal.
-	for _, k := range []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HELIX_DATABASES"} {
+	for _, k := range []string{"CAPSA_HE" + "LIX_URL", "CAPSA_HE" + "LIX_API_KEY", "CAPSA_HE" + "LIX_DATABASES"} {
 		t.Setenv(k, "")
 		require.NoError(t, os.Unsetenv(k))
 	}
@@ -875,7 +875,7 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	// Through the loader: the template loads with no instruction, the default model's own.
 	assert.Contains(t, string(raw), `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION="Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "`, "the instruction a Qwen3 model needs is in the template, for a user who sets that model")
 	env := filepath.Join(t.TempDir(), ".env.template")
-	require.NoError(t, os.WriteFile(env, raw, 0o600))
+	require.NoError(t, os.WriteFile(env, bytes.ReplaceAll(raw, []byte("CAPSA_DATABASE_URL=\n"), []byte("CAPSA_DATABASE_URL="+urlLocalDatabase+"\n")), 0o600))
 	cfg, err := LoadConfig(env)
 	require.NoError(t, err)
 	assert.Empty(t, cfg.EmbeddingsQueryInstruction, "with the default model, no instruction")

@@ -22,7 +22,7 @@ func TestCLILoad(t *testing.T) {
 	c := &cli{}
 	err := c.load("stats")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "configuration: CAPSA_HELIX_URL")
+	assert.Contains(t, err.Error(), "configuration: CAPSA_DATABASE_URL")
 
 	t.Setenv(envDatabaseURL, "postgres://u:p@db:5432/capsa")
 	t.Setenv(envLogLevel, "debug")
@@ -33,7 +33,7 @@ func TestCLILoad(t *testing.T) {
 
 	// ENV_FILE names the file, and the file wins over the environment.
 	env := filepath.Join(t.TempDir(), "capsa.env")
-	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL=warn\nCAPSA_HELIX_URL=http://from-file@db:6969\n"), 0o600))
+	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL=warn\nCAPSA_DATABASE_URL=postgres://from-file@db:5432/capsa\n"), 0o600))
 	t.Setenv("ENV_FILE", env)
 	t.Setenv(envLogLevel, "debug")
 	require.NoError(t, c.load("stats"))
@@ -70,8 +70,8 @@ func TestCLIService(t *testing.T) {
 		c := &cli{cfg: capsa.Config{DatabaseURL: "postgres://nobody@127.0.0.1:1/capsa"}, logger: quiet}
 		_, err := c.service()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "configuration:", "the indexes are the first question, and the refusal is the doctor's own words")
-		assert.Contains(t, err.Error(), "transport error", "the class of the failure: the network's own reason carries the address")
+		assert.Contains(t, err.Error(), "open the database: CAPSA_DATABASE_URL:", "the door names the setting")
+		assert.Contains(t, err.Error(), "does not answer", "the refusal is the door's own words, the server's message none")
 		assert.Nil(t, c.svc)
 	})
 	t.Run("the embeddings configuration", func(t *testing.T) {

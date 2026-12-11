@@ -26,7 +26,7 @@ var ErrConflict = errors.New("capsa: the write kept conflicting")
 
 // UniqueViolationError: a unique index refused a value. Nothing committed,
 // and the same request fails again: an unguarded create, a bug in the
-// caller. Index is capsa's name of the index (internal/helixdb/schema.go).
+// caller. Index is capsa's name of the index.
 type UniqueViolationError struct {
 	Index string
 	Err   error

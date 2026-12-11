@@ -470,7 +470,8 @@ func TestImportAnswersOneDocumentWhenItsIndexingStepFails(t *testing.T) {
 // waits for a lease; a prune that loses the directory's file counts it `kept_native`. Exit 0 all along.
 func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	clearSettings(t)
-	t.Setenv(envDatabaseURL, scratch(t))
+	st, _, dsn := teststore.StoreOnDB(t)
+	t.Setenv(envDatabaseURL, dsn)
 	root := t.TempDir()
 	task := "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it.\n"
 	write := func(rel, content string) {
@@ -484,7 +485,7 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["claimed_left"], "nothing is claimed yet")
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	worker, err := svc.Authenticate(t.Context(), plain)

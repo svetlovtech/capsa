@@ -502,7 +502,11 @@ func TestIndexOnceMakesNearEdges(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, pending)
 	require.Len(t, edges, 2, "the two other concepts of the bundle")
-	assert.Equal(t, "b", edges[0].Path)
+	// a's neighbours are symmetric to the embedder, so which of b and c is
+	// first is the store's rounding, not a promise: the set is, and the
+	// nearest first with it.
+	assert.ElementsMatch(t, []string{"b", "c"}, []string{edges[0].Path, edges[1].Path})
+	assert.GreaterOrEqual(t, edges[0].Score, edges[1].Score, "nearest first")
 
 	// A concept whose chunk the provider refuses keeps waiting: the pass leaves it alone.
 	logs.Reset()

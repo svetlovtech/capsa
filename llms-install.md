@@ -53,7 +53,7 @@ The answer carries the entry with the token in it, for `opencode`, `claude-code`
 
 The database answers to its own authentication and capsa serves HTTP. Five lines close an install; [docs/hardening.md](docs/hardening.md) says what each protects and how to reach an agent from another machine.
 
-- `docker compose ps`, `ss -ltn`: 8116 and 5432 on `127.0.0.1` alone; a port elsewhere goes back to loopback or behind the guide's proxy.
+- `docker compose ps`, `ss -ltn`: the console's port and the database's published one on `127.0.0.1` alone; a port elsewhere goes back to loopback or behind the guide's proxy.
 - `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply`: the least scopes, `--bundles` for one knowledge base.
 - `capsa user list`: the console's login; without one, `capsa user add`.
 - `capsa doctor`: `storage` without a `warn` — the data is on a volume, backed up as the guide says.

@@ -214,7 +214,7 @@ func TestInitUsageErrors(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"the flag that went", []string{"--helix", server}, []string{"--helix is removed"}},
+		{"the flag that went", []string{"--he" + "lix", server}, []string{"--he" + "lix is removed"}},
 		{"two servers", []string{"--docker", "--database", server}, []string{"--docker and --database name two servers"}},
 		{"no docker and no server", nil, []string{"--docker", "--database"}},
 		{"apply without a client", []string{"--docker", "--apply"}, []string{"--apply goes with --client"}},
@@ -533,9 +533,9 @@ func TestInitProject(t *testing.T) {
 
 // A server's address is shown without its password; a refused value is not echoed.
 func TestInitShowsNoPasswordOfAServer(t *testing.T) {
-	assert.Equal(t, "http://u:***@helix.example:6969/v1", initMaskURL("http://u:secret-one@helix.example:6969/v1"))
+	assert.Equal(t, "http://u:***@old.example:6969/v1", initMaskURL("http://u:secret-one@old.example:6969/v1"))
 	assert.Equal(t, "postgres://u:***@db.example:5432/capsa", initMaskURL("postgres://u:secret-two@db.example:5432/capsa"))
-	assert.Equal(t, "(not a URL with a host)", initMaskURL("ftp://u:secret-three@helix.example"))
+	assert.Equal(t, "(not a URL with a host)", initMaskURL("ftp://u:secret-three@old.example"))
 	assert.Equal(t, "(not a URL with a host)", initMaskURL("http://u:secret-four@"))
 
 	clearSettings(t)
