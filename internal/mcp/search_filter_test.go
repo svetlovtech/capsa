@@ -141,5 +141,5 @@ func TestListCursorIsBoundToItsWhere(t *testing.T) {
 
 	plain := e.must(toolMemoryList, `{"bundle":"kb","limit":1}`)
 	empty := e.must(toolMemoryList, `{"bundle":"kb","limit":1,"where":{},"cursor":"`+next(plain)+`"}`)
-	assert.Equal(t, []string{"notes/two"}, pathsOf(empty), "omitted and an empty object are one where")
+	assert.Equal(t, []string{"notes/three"}, pathsOf(empty), "omitted and an empty object are one where: the page after notes/one is notes/three, the keys in order")
 }
