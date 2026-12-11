@@ -16,7 +16,7 @@ Three kinds of figures stand here. Each says who measured it and what a reader c
 
 The rows are in [The public sets](#the-public-sets) and in [RuBQ 2.0](#rubq-20).
 
-**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the graph» to «The cost of one call at the store» are on it, and so is «The two stores on one corpus (2026-12-10)», whose PostgreSQL rows were read through a loader, not the product.
+**The private corpus.** Measured by the authors, through the product, retrieval alone. The corpus and its questions are not published, and nobody outside has reproduced these figures. The sections from «The search modes on the store before 0.5.0» to «The cost of one call at the store» are on it, and so is «The two stores on one corpus (2026-12-10)», whose PostgreSQL rows were read through a loader, not the product.
 
 **The answer's quality.** On the private corpus no figure is published: what is measured there is retrieval, and nothing is promised about how well a conversation is answered. One figure stands on a public set, LoCoMo: 75.9 % of 160 questions answered correctly from the word search's first five sessions, the verdict of a judge model the harness calls (2026-12-06, «LoCoMo: session retrieval and the answer quality»). One judge on one set is not a promise for another corpus.
 
@@ -49,24 +49,24 @@ capsa eval score --questions SET.json HITS.json -o scored.json         # a kept 
 
 **The gate.** A threshold is written before a run, never after its result is known. `capsa eval compare` exits 1 when R@5 or MRR@10 dropped by more than `--max-drop-r5` questions — 1 by default, the noise of a second import; 0 for a gate on one import. `--gate FILE` judges the holdout by a file committed before the run it judges; the run records its SHA-256 and refuses another content.
 
-## The search modes on the graph
+## The search modes on the store before 0.5.0
 
-HelixDB 3.9.0 (the image `v0.0.21`), the private corpus, one `memory_search` a question with `limit: 50`, 2026-12-05.
+The store before 0.5.0 (image `v0.0.21`), the private corpus, one `memory_search` a question with `limit: 50`, 2026-12-05.
 
 | Search mode | R@1 | R@3 | R@5 | R@10 | MRR@10 | Conditions |
 |---|---|---|---|---|---|---|
 | Vectors, no reranker | 51 % | 74 % | **80 %** | 86 % | 0.641 | `qwen3-embedding-8b`, 1024 wide, recipe `v1`, through a hosted provider |
 | The same with the cross-encoder `rerank-3-lite` — the best chunk of each of the first 20 concepts (opt-in) | 64 % | 89 % | **90 %** | 90 % | 0.761 | the same vectors, the reranker's call added |
-| The word search: BM25 on the engine's own index, no embeddings endpoint | 30 % | 50 % | **59 %** | 67 % | 0.419 | no model, nothing billed |
-| The fusion of the two, reciprocal-rank fusion in Go — measured and not shipped | — | — | 75.7 % | — | 0.566 | `qwen3-embedding-8b`, 2026-12-05; the vectors of that run: 80.0 % / 0.637 |
+| The word search: BM25 on the store's own index, no embeddings endpoint | 30 % | 50 % | **59 %** | 67 % | 0.419 | no model, nothing billed |
+| The fusion of the two, reciprocal-rank fusion in Go — measured before it shipped | — | — | 75.7 % | — | 0.566 | `qwen3-embedding-8b`, 2026-12-05; the vectors of that run: 80.0 % / 0.637 |
 
-Asked outside the product on the same corpus, the engine's index gave the same figures (30 / 59 / 67 %, 0.419): the product adds nothing to the engine's BM25. The fusion is below the vectors at every cut and is neither the default nor in the tree.
+Asked outside the product on the same corpus, the store's own index gave the same figures (30 / 59 / 67 %, 0.419): the product adds nothing to the store's BM25. The fusion is below the vectors at every cut on this corpus. The hybrid of the two is the search's default since 0.5.0, by the owner's decision of 2026-12-10; its figures on PostgreSQL stand in this document when the benchmark measures them.
 
 R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): vectors 10 · 11 · 13 · 8 · 10 · 4; with `rerank-3-lite` 11 · 14 · 14 · 10 · 10 · 4; the words 7 · 9 · 12 · 2 · 8 · 3. `xling` is the word search's limit: a question in one language whose answer is written in another is crossed by a shared identifier or not at all.
 
 ## The recipes, the widths and the presets
 
-`qwen3-embedding-8b` on the graph, the private corpus, no reranker unless named, 2026-12-05:
+`qwen3-embedding-8b` on the store before 0.5.0, the private corpus, no reranker unless named, 2026-12-05:
 
 | Recipe · width · reranker | R@1 | R@3 | R@5 | R@10 | MRR@10 |
 |---|---|---|---|---|---|
@@ -82,7 +82,7 @@ R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): vectors 10 · 11 · 
 
 With the cross-encoder `v2` reads 85.7 against 88.6 without it, so the reranker stays opt-in. The Russian normalisation of the words reads 61.4 against 58.6 and loses two questions where one is allowed, so it stays opt-in.
 
-**The presets** — a named choice of a recipe, a model, its width and a reranker or none; the private corpus on the graph, 2026-12-05 and 2026-12-06:
+**The presets** — a named choice of a recipe, a model, its width and a reranker or none; the private corpus on the store before 0.5.0, 2026-12-05 and 2026-12-06:
 
 | Preset | What it is | R@5 / MRR@10 | USD per 1,000 searches | p50 / p95 |
 |---|---|---|---|---|
@@ -105,7 +105,7 @@ The first place is lost on seven questions of 70 and won on none (0 / 34 / 7 at 
 
 ## The line-up of embedding models
 
-Eight models on the graph, each on a server of its own; recipe `v2`, 1024 wide, no reranker, the private corpus; one run on 2026-12-05, `google/gemini-embedding-001` the night after, the 9b of the default's family on 2026-12-07. W / T / L is paired at R@5 against `qwen3-embedding-8b` over the 70 answerable questions, the 9b's against `pplx-embed-v2-context-0.6b`. Prices are the hosted router's list, USD per 1M input tokens, read on 2026-12-05 and on 2026-12-07; tokens and cost are counted at the endpoint.
+Eight models on the store before 0.5.0, each on a server of its own; recipe `v2`, 1024 wide, no reranker, the private corpus; one run on 2026-12-05, `google/gemini-embedding-001` the night after, the 9b of the default's family on 2026-12-07. W / T / L is paired at R@5 against `qwen3-embedding-8b` over the 70 answerable questions, the 9b's against `pplx-embed-v2-context-0.6b`. Prices are the hosted router's list, USD per 1M input tokens, read on 2026-12-05 and on 2026-12-07; tokens and cost are counted at the endpoint.
 
 | Model | R@5 / MRR@10 | W / T / L of 70 | A search, p50 / p95 | The corpus embedded | USD per 1M | The query's embedding, USD per 1,000 |
 |---|---|---|---|---|---|---|
@@ -154,7 +154,7 @@ Paired at eight, the 9b against the 0.6b: one won, 67 tied, two lost. The word s
 
 ## Latency and price of a search
 
-`qwen3-embedding-8b` on the graph, the private corpus; the service's time is the query log's own over 75 calls, the provider's call included; the store's call is 200 calls; 2026-12-05:
+`qwen3-embedding-8b` on the store before 0.5.0, the private corpus; the service's time is the query log's own over 75 calls, the provider's call included; the store's call is 200 calls; 2026-12-05:
 
 | Arm | The service, p50 / p95 | The store's call, p50 / p95 | The query's embedding, USD per 1,000 searches | An import of the 5,758 chunks |
 |---|---|---|---|---|
@@ -185,11 +185,11 @@ A write is 100 ms awaited and 1 ms unawaited, whatever the write: the engine's f
 
 ## The two stores on one corpus (2026-12-10)
 
-The private corpus — 898 concepts, 5,758 chunks, 75 questions, 70 with an answer in it — in HelixDB and in PostgreSQL, read on 2026-12-10. One embedding model on both sides, `pplx-embed-v2-context-0.6b` at 1024 wide on a local endpoint; the same vectors; the top-20 of each store's own order; one scorer. HelixDB was read through the product's binary, PostgreSQL through a loader over the same vectors. The latency of the first measurement, the vectors and `pg_search`, was taken on a quiet host; that of the second, pg_textsearch and `pgx-bm25`, beside an embedding pass of two cores — an upper bound, not a comparison.
+The private corpus — 898 concepts, 5,758 chunks, 75 questions, 70 with an answer in it — on the store before 0.5.0 and on PostgreSQL, read on 2026-12-10. One embedding model on both sides, `pplx-embed-v2-context-0.6b` at 1024 wide on a local endpoint; the same vectors; the top-20 of each store's own order; one scorer. The store before 0.5.0 was read through the product's binary, PostgreSQL through a loader over the same vectors. The latency of the first measurement, the vectors and `pg_search`, was taken on a quiet host; that of the second, pg_textsearch and `pgx-bm25`, beside an embedding pass of two cores — an upper bound, not a comparison.
 
-The product's own figures on HelixDB ([«The search modes on the graph»](#the-search-modes-on-the-graph), 2026-12-05) stand beside these tables: 80.0 % R@5 by vectors and 58.6 % by words. This section's HelixDB rows are the store's own order — one question apart (57 of 70 and 40 of 70).
+The product's own figures on the store before 0.5.0 ([«The search modes on the store before 0.5.0»](#the-search-modes-on-the-store-before-050), 2026-12-05) stand beside these tables: 80.0 % R@5 by vectors and 58.6 % by words. This section's rows of the store before 0.5.0 are the store's own order — one question apart (57 of 70 and 40 of 70).
 
-This section is not the product on PostgreSQL: its figures through the product are added when the store is ported, measured as the rest of this document is.
+This section is not the product on PostgreSQL: its figures through the product are added when that measurement is made, measured as the rest of this document is.
 
 In every row the latency is of the measurement its quality figures come from. A cold figure is the first pass after a restart of the server, alone: 75 searches. A warm one is the two passes after it, pooled: 150. The percentile is the nearest rank, as `capsa eval` counts it.
 
@@ -197,7 +197,7 @@ In every row the latency is of the measurement its quality figures come from. A 
 
 | Store and index | R@1 | R@5 | MRR@10 | warm p50 |
 |---|---|---|---|---|
-| HelixDB (the pinned image) | 52.9 % | 81.4 % | 0.664 | 288 ms |
+| The store before 0.5.0 (the pinned image) | 52.9 % | 81.4 % | 0.664 | 288 ms |
 | PostgreSQL 17, pgvector 0.8.7, HNSW at `hnsw.ef_search` 40 (its default) | 50.0 % | 77.1 % | 0.628 | 2.5 ms |
 | The same at `hnsw.ef_search` 100 | 51.4 % | 80.0 % | 0.650 | 3.7 ms |
 | PostgreSQL 17, the exact scan, no index | 52.9 % | 81.4 % | 0.664 | 56 ms |
@@ -208,7 +208,7 @@ The order of HNSW against the exact one, the top-20 of each question: the same f
 
 | Store and index | R@1 | R@5 | MRR@10 | cold p50 / p95 | warm p50 / p95 |
 |---|---|---|---|---|---|
-| HelixDB, its BM25 | 30.0 % | 57.1 % | 0.416 | 77.6 / 102.3 ms | 67.3 / 83.1 ms |
+| The store before 0.5.0, its BM25 | 30.0 % | 57.1 % | 0.416 | 77.6 / 102.3 ms | 67.3 / 83.1 ms |
 | PostgreSQL 17, `pg_search` 0.28.0 | 28.6 % | 57.1 % | 0.395 | 6.9 / 9.7 ms | 6.8 / 10.3 ms |
 | PostgreSQL 17, pg_textsearch 1.6.1, `text_config = 'simple'` | 37.1 % | 61.4 % | 0.476 | 4.8 / 8.4 ms | 4.3 / 5.7 ms |
 | The same, `text_config = 'russian'` | 37.1 % | 62.9 % | 0.481 | 6.1 / 10.4 ms | 5.5 / 8.3 ms |
@@ -223,11 +223,11 @@ R@5 by category:
 | pgvector, the exact scan | 80.0 % | 66.7 % | 93.3 % | 90.0 % | 80.0 % | 80.0 % |
 | pg_textsearch, `simple` | 46.7 % | 66.7 % | 66.7 % | 40.0 % | 80.0 % | 80.0 % |
 | pg_textsearch, `russian` | 53.3 % | 66.7 % | 66.7 % | 40.0 % | 80.0 % | 80.0 % |
-| `pg_search` and HelixDB's BM25 | 40.0 % | 60.0 % | 80.0 % | 20.0 % | 80.0 % | 60.0 % |
+| `pg_search` and the old store's BM25 | 40.0 % | 60.0 % | 80.0 % | 20.0 % | 80.0 % | 60.0 % |
 
 `pgx-bm25` was measured under `english` alone: with two of its indexes on one column the planner served both arms from that one, so a `russian` index of its own was not measured.
 
-**Cost at 5,758 chunks.** HelixDB: 88 MiB at rest and 470 MiB after the searches, 199–395 MB on disk. PostgreSQL, the image with `pg_search` and pgvector: 392 MB at rest and 290 MB after, 216 MB on disk. pg_textsearch's index under `simple` is 4.69 MB, built in 0.81 s; with `russian`, 3.35 MB in 1.00 s. A cluster holding the two indexes is 78 MB, of which an empty cluster is 47; its RSS is 116 MB at rest.
+**Cost at 5,758 chunks.** The store before 0.5.0: 88 MiB at rest and 470 MiB after the searches, 199–395 MB on disk. PostgreSQL, the image with `pg_search` and pgvector: 392 MB at rest and 290 MB after, 216 MB on disk. pg_textsearch's index under `simple` is 4.69 MB, built in 0.81 s; with `russian`, 3.35 MB in 1.00 s. A cluster holding the two indexes is 78 MB, of which an empty cluster is 47; its RSS is 116 MB at rest.
 
 **The tokeniser of pg_textsearch under `simple`**, probed on invented words: `backend_runet_ip` makes three terms (a split at `_`, as the product's word search does); `camelCase` stays one term, lowercased; `don't` makes `don` and `t`; a run of Han characters is one term; a hyphenated word gives both parts and the whole word — wider than the product's rule, which splits at a hyphen; an ORed query returns every row holding any term. Under `russian` the behaviour moves: stop words and stemming (`как` makes no term, `don't` makes none).
 
@@ -248,7 +248,7 @@ R@5 by category:
 
 The default model is over the published BM25 on both sets and over `bge-m3` on both; the former default, `qwen3-embedding-8b`, reaches 0.411 and 0.767.
 
-**BEIR, the words and a local model** — HelixDB `v0.0.21`, `all-minilm:22m` at 384 wide on a CPU, recipe `v1`, `limit: 50`, no reranker, 2026-12-05:
+**BEIR, the words and a local model** — the store before 0.5.0 (image `v0.0.21`), `all-minilm:22m` at 384 wide on a CPU, recipe `v1`, `limit: 50`, no reranker, 2026-12-05:
 
 | Set | Search | R@5 | R@10 | MRR@10 | nDCG@10 | BM25, published |
 |---|---|---|---|---|---|---|
@@ -288,7 +288,7 @@ Given the evidence, both answer — capsa 114 of 128, the window 83 of 101 — a
 
 ## RuBQ 2.0
 
-56,952 paragraphs of Russian Wikipedia as 67,357 chunks in one bundle; 2,138 questions of 2,910 scored (444 of the development split, 1,694 of the test), asked in Russian verbatim; HelixDB `v0.0.21` with the compose file's 5 ms flush interval; the vector arm `intfloat/multilingual-e5-small` at 384 wide, recipe `v1`, with the model's own prefixes; the reranker a local multilingual cross-encoder; 2026-12-05. The harness is [scripts/rubq.py](../scripts/rubq.py):
+56,952 paragraphs of Russian Wikipedia as 67,357 chunks in one bundle; 2,138 questions of 2,910 scored (444 of the development split, 1,694 of the test), asked in Russian verbatim; the store before 0.5.0 (image `v0.0.21`) with the compose file's 5 ms flush interval; the vector arm `intfloat/multilingual-e5-small` at 384 wide, recipe `v1`, with the model's own prefixes; the reranker a local multilingual cross-encoder; 2026-12-05. The harness is [scripts/rubq.py](../scripts/rubq.py):
 
 | Arm | R@5 | R@10 | MRR@10 |
 |---|---|---|---|
@@ -304,14 +304,14 @@ The normalisation is worth 12.1 points of R@5 here and stays opt-in: on the priv
 
 One GitHub Actions runner of four vCPUs, 15.61 GiB, synthetic bundles of 1,000 and 10,000 concepts, a fresh pair of servers and an empty data directory for each run, 1, 8 and 32 clients admitted for five minutes a level, every client on one connection to `/mcp`; the vector arms `all-minilm:22m` at 384 wide on a CPU; 2026-12-05. The harness is [scripts/resources.sh](../scripts/resources.sh). The table is the 32-client stage:
 
-| Corpus | Search | capsa peak MiB | HelixDB peak MiB | Search p95 ms | Errors / calls |
+| Corpus | Search | capsa peak MiB | store peak MiB | Search p95 ms | Errors / calls |
 |---|---|---|---|---|---|
 | 1,000 | Word | 37.2 | 522.5 | 1189.96 | 94 / 7,516 |
 | 10,000 | Word | 29.2 | 575.9 | 3840.98 | 0 / 3,901 |
 | 1,000 | Vector | 35.2 | 429.9 | 1649.27 | 16 / 6,552 |
 | 10,000 | Vector | 31.4 | 830.6 | 5129.75 | 0 / 2,996 |
 
-From idle to that stage capsa goes from 16.2 MiB to 37.2 and HelixDB from 68.2 MiB (the 10,000 vector run, idle) to 830.6. Every error is a task claim and its follow-on update on the 1,000-concept corpus, under 32 clients at once — measured before a claim was sent again within a budget of time; the stage read again after that change: 1,454 calls, 2 errors (0.1 %).
+From idle to that stage capsa goes from 16.2 MiB to 37.2 and the store before 0.5.0 from 68.2 MiB (the 10,000 vector run, idle) to 830.6. Every error is a task claim and its follow-on update on the 1,000-concept corpus, under 32 clients at once — measured before a claim was sent again within a budget of time; the stage read again after that change: 1,454 calls, 2 errors (0.1 %).
 
 `memory_search`, p50 / p95 / p99 in ms, by clients:
 
@@ -351,7 +351,7 @@ mixes this corpus with another. `or:` is the hosted router's name of a model. Th
 set is not published.
 
 Three rows of the same harness on `agentops-okf`, beside the product's rows of "The search
-modes on the graph":
+modes on the store before 0.5.0":
 
 | method | R@1 | R@3 | R@5 | R@10 | MRR@10 | how |
 |---|---|---|---|---|---|---|

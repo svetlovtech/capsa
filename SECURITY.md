@@ -22,18 +22,19 @@ the issue before disclosing it.
 
 ## What capsa protects, and what it does not
 
-capsa keeps its knowledge in one HelixDB server — the concepts, their chunks and
-vectors, the tokens' hashes and the two logs are that server's
-data — and anyone who can reach the server reads everything, so its protection
-is the server's and its host's. A HelixDB server has no authentication of its
-own ([`docker-compose.yml`](docker-compose.yml) says so, and publishes its port
-on loopback only), so the boundary is the network:
+capsa keeps its knowledge in one PostgreSQL database — the concepts, their chunks and
+vectors, the tokens' hashes and the two logs are the database's
+data — and anyone who can reach the database as capsa's role reads everything, so its
+protection is the database's and its host's. What the database's port answers is
+`pg_hba.conf`'s: a password, or `trust` on a host whose local users are trusted already
+([`docker-compose.yml`](docker-compose.yml) publishes the port
+on loopback only), so the boundary is the network and the connection string:
 
 | Where | How the data is protected |
 |---|---|
-| The server's port | On loopback or on a private network with capsa, never exposed. Where it must leave the host: an authenticating proxy with TLS in front of it, its bearer key to capsa as `CAPSA_HELIX_API_KEY`. |
-| The server's data directory | `HELIX_DATA_DIR` — without one the server keeps everything in memory and loses it at every stop — on an encrypted volume, read by the host's own users alone. |
-| Backups | A copy of the data directory, kept under a key. |
+| The database's port | On loopback or on a private network with capsa, never exposed. Where it must leave the host: `sslmode=verify-full` in `CAPSA_DATABASE_URL`, or `verify-ca` over a private CA. |
+| The database's storage | The database's own — fsync on, `capsa doctor` warns when it is off — on an encrypted volume, read by the host's own users alone. |
+| Backups | A dump by `pg_dump`: the whole store in plaintext, as sensitive as the database itself, kept under a key. |
 | A key that slips into a bundle | A warning: the linter names a line that looks like a secret (`CAPSA-W007`, [docs/lint.md](docs/lint.md)) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given. |
 
 [docs/hardening.md](docs/hardening.md) has each recipe, run as written.
@@ -42,66 +43,63 @@ What is **not** protected:
 
 | Threat | What it means | What to do |
 |---|---|---|
-| The capsa process | It holds the knowledge in memory and the server's address — and the proxy's key — in its environment. Anyone who can run code as the capsa user, attach a debugger or read `/proc/<pid>/environ` reads the knowledge and reaches the graph as capsa. | The host's isolation of that user. |
+| The capsa process | It holds the knowledge in memory and the database's connection string in its environment. Anyone who can run code as the capsa user, attach a debugger or read `/proc/<pid>/environ` reads the knowledge and reaches the database as capsa. | The host's isolation of that user. |
 | The default embeddings model is hosted | Unset, `CAPSA_EMBEDDINGS_MODEL` is `perplexity/pplx-embed-v2-context-0.6b`, served through OpenRouter: every text of the bundle leaves the host for a third party. | The model's weights are open under MIT: run it on a host of one's own (`CAPSA_EMBEDDINGS_BASE_URL` to a local server, the same model's name) — nothing leaves the host, and the vectors are the hosted service's to a cosine of 0.997 at the median (2026-12-06). |
 | The embeddings providers, and the reranker when one is configured | Every chunk text and every query text is sent as written to `CAPSA_EMBEDDINGS_BASE_URL` — and to `CAPSA_EMBEDDINGS_FALLBACK_URL` when the first fails in a way that can change. With `CAPSA_RERANK_BASE_URL` set, the query and the best chunk of each candidate — of the word search, of the vector search, of the modes its switches leave on (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`) — also go to the rerank provider. capsa follows no redirect from either endpoint: a 3xx is a failure with its status, so the text goes where the operator's address says and nowhere else. No text of what a provider answers reaches a log line, an error or a tool answer: a reranker's score is a hit's score, a failure of the embeddings endpoint or of the reranker is named by its class alone, and an answer capsa cannot use by capsa's own verdict on it — which a number of the answer may name (an index given twice). | A local endpoint (Ollama, TEI, vLLM) keeps that text on the host. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` sends OpenRouter's `provider.data_collection: deny` with every call — a request to the providers behind OpenRouter, not a guarantee: OpenRouter describes the flag as "use only providers which do not collect user data" and calls its own data-policy tags "not a definitive source of third party data policies" (its embeddings and provider-routing pages, read 2026-12-03). |
 | The release check | `capsa serve` asks GitHub whether a newer release is out: one `GET` of `https://api.github.com/repos/svetlovtech/capsa/releases/latest` a minute after the start and then once every 24 hours, and when `POST /api/admin/update/check` is called, at most once a minute. No token and no body: the request carries its path, the headers GitHub's documentation asks for and a `User-Agent` of `capsa/<version>`, so GitHub sees the host's address as it does on any request and the version capsa says it is — no slug, no count, no setting. A failure is silence: the route answers `failed` with the class of the failure (`timeout`, `unreachable`, `status` or `shape`), never a message. | `CAPSA_UPDATE_CHECK=off` turns it off: nothing is asked, and the admin API's update routes answer `state: off`. |
-| The search inside the server | The vector index and the BM25 index over the chunks' text are the engine's own, made by the server from the properties capsa writes — derived copies of every chunk's words and vectors, in the server's data directory. They widen nothing a token may see: the token's bundle restriction is the start of every search's traversal. | They are protected as the data directory is; a copy of it carries them. The server is a separate program capsa neither links nor ships (its Go client is Apache-2.0, [`docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. Its telemetry is on by default and reports to its maker after the first queries: turn it off (`HELIX_TELEMETRY_LEVEL=off`) on a server you run by hand, as the compose file does. |
+| The search inside the database | The vector index and the BM25 index over the chunks' text are the database's own, made by PostgreSQL from the rows capsa writes — derived copies of every chunk's words and vectors, in the database. They widen nothing a token may see: the token's bundle restriction stands in the SQL of every search. | They are protected as the database is; a dump carries them. The server is PostgreSQL, a program capsa neither links nor ships (its driver pgx is MIT, [docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. |
 | Anyone with a valid token | A token with `read` reads the knowledge through MCP; one with `admin` reads it through the admin API. | Tokens are the access control: the least scope, the least bundles. |
-| The structure | Paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors are stored as written; a concept path such as `incidents/2026-04-churn` says a lot on its own. | The data directory's protection. |
+| The structure | Paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors are stored as written; a concept path such as `incidents/2026-04-churn` says a lot on its own. | The database's protection. |
 | Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. |
 | The vectors | A vector is a function of the chunk text, and an attacker who has the data can read it back towards that text by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored one. Measured on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only). No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none; capsa's chunks are short — the attacker's easy case. Even without inversion, a vector confirms a guess and lets a dump be sorted by topic. | Treat a stored vector as the text it came from, with the formatting lost. There is no setting that turns this off. |
-| The fingerprints | `content_hash`, a SHA-256 of the whole file, makes an unchanged file a no-op on re-import. It cannot be reversed, but it confirms a guess: with a candidate text you can tell whether it is what a row holds. | The data directory's protection. |
+| The fingerprints | `content_hash`, a SHA-256 of the whole file, makes an unchanged file a no-op on re-import. It cannot be reversed, but it confirms a guess: with a candidate text you can tell whether it is what a row holds. | The database's protection. |
 
 ## The exact list of content and structural properties
 
-The graph has one label per node; [`internal/helixdb/schema.go`](internal/helixdb/schema.go)
-is the contract. Content properties — the ones that hold the knowledge itself —
-are stored as written:
+The database's tables are the store's contract ([docs/postgresql.md](docs/postgresql.md));
+`internal/store/postgres/migrations/` is the schema. Content — the knowledge
+itself — is stored as written:
 
-| Label | Property | What it is |
+| Table | Where the content stands | What it is |
 |---|---|---|
-| `Concept` | `title`, `description`, `body`, `content`, `frontmatter` (a JSON string) | a concept's file |
-| `Version` | `content` | a concept's file as an earlier write left it |
-| `Chunk` | `heading`, `text` | a concept's sections, as the searches read them |
-| `QueryLog` | `query` | the text of a search |
-| `Audit` | `detail` | identifiers and counts, by construction — never a title, a reason, a body or a file's content |
+| `concepts` | `data`: `title`, `description`, `frontmatter`, `body`, `content` | a concept's file |
+| `versions` | `data`: `content` | a concept's file as an earlier write left it |
+| `chunks` | `text` | a concept's sections, as the searches read them |
+| `task_notes` | `data`: the note's text | a task's journal note; it never enters a file |
+| `query_log` | `data`: `query` | the text of a search |
+| `audit_log` | `data`: `detail` | identifiers and counts, by construction — never a title, a reason, a body or a file's content |
 
-Structural properties (the filters, the listings and the pages need them):
+Structural columns (the filters, the listings and the pages need them):
 
-| Label | Properties | What for |
+| Table | Columns | What for |
 |---|---|---|
-| `Bundle` | `slug`, `title`, `description`, `okf_version`, `settings` | a bundle is addressed by its slug; `settings` names the embedding model, which lets a reader of a copy run it on the vectors |
-| `Concept` | `bundle`, `bundle_id`, `path`, `type`, `status`, `stale_after`, `superseded_by`, `trust_tier`, `content_hash`, `version`, `created_by`, timestamps; for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` | search filters, listings, version detection, the lease |
-| `Chunk` | `ord`, `embedding` (vector), `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
-| `Version` | `version`, `content_hash`, `actor`, `created_at` | history |
-| `Token` | `name`, `hash` (hex SHA-256 of the token), `prefix` (the token's first 12 characters), `scopes`, `bundle_ids`, timestamps | authentication and display |
-| `Audit` | `token_id`, `actor`, `action`, `bundle`, `path`, `changed`, `seq`, `at` | the audit trail, and the source of the change feed |
-| `QueryLog` | `token_id`, `tool`, `bundle`, `mode`, `latency_ms`, `results`, `top_score`, `hits` (at most eight keys `slug/path` — the concepts a search answered; identifiers, never a text), `at` | "do the agents use it?" |
-| `Usage` | `day`, `role`, `kind`, `model`, `host`, `calls`, `errors`, `texts`, `tokens`, `no_usage` | what the providers were asked, counted a day: a day, names and counts — `host` is hostname and port alone, never the user info of an address |
-| `User` | `id`, `login`, `password_hash`, `created_at`, `disabled_at` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the server's data guess the password offline; `login` is unique by index |
-| `Session` | `id`, `user_id`, `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
-| `Tag`, `Meta`, `Counter` | a tag's `name`; `embedding_model` (the model the store was last indexed with); the audit counter | the search by tag; the identity of the vectors; the order of the change feed |
+| `bundles` | `slug`; `data`: `title`, `description`, `okf_version`, `settings` | a bundle is addressed by its slug; `settings` names the embedding model, which lets a reader of a dump run it on the vectors |
+| `concepts` | `bundle_id`, `path`, `key`, `type`, `status`, `content_hash`, `near_queued`, timestamps; for a Task only: the seven lease columns (`lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, and who held it) | search filters, listings, version detection, the lease |
+| `chunks` | `embedding`, `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
+| `versions` | `content_hash`, `actor`, `created_at` | history |
+| `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 12 characters), `scopes`, `bundle_ids`, `tool_groups` | authentication and display |
+| `audit_log` | `action`, `bundle_id`, `path`, `seq`, `at` | the audit trail, and the source of the change feed |
+| `query_log` | `mode`, `latency_ms`, `results`, `top_score`, `at`; `data`: the hit keys (at most eight `slug/path` — the concepts a search answered; identifiers, never a text) | "do the agents use it?" |
+| `usage` | `day`, `role`, `kind`, `model`, `host`, `calls`, `errors`, `texts`, `tokens`, `no_usage` | what the providers were asked, counted a day: a day, names and counts — `host` is hostname and port alone, never the user info of an address |
+| `users` | `login`, `password_hash`, `created_at`, `disabled_at` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index |
+| `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
+| `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
-A data directory may hold the label `SkillFile` and the edge `HAS_FILE`, and the
-label `Episode` with the edges `HAS_EPISODE` and `CITES`: nodes served by nothing
-and dropped by nothing, which a copy of it carries. An `Episode` node holds a
-`content` property, so a copy of a graph that has them carries that text too. A
-concept of `type: Skill` is an ordinary concept.
+A concept of `type: Skill` is an ordinary concept, served by nothing.
 
-Edges carry identifiers only: `HAS_CONCEPT`, `HAS_CHUNK`, `HAS_VERSION`,
-`LINKS` (with its `kind`), `HAS_TAG` and `HAS_SESSION` (a user to
-its sessions).
+The store's other tables carry identifiers alone: `concept_tags` and `links`
+(a link's `kind`), `near_edges` (a concept to one of its nearest, by the
+stored vectors — no model makes them).
 
-The word search's index stores every chunk's text as terms, with the whole
-installation's term statistics; the engine keeps it in step from the write itself,
-so a chunk is findable by its words from the moment it is written.
+The word search's BM25 index stores every chunk's text as terms, with the whole
+installation's term statistics; pg_textsearch keeps it in step from the write
+itself, so a chunk is findable by its words from the moment it is written.
 
 ## Tokens
 
 - A token is `mem_` followed by 32 base64url characters of `crypto/rand`. It is
   shown once, at creation (`capsa token create` or `POST /api/admin/tokens`), and
-  never again: the graph stores its hex SHA-256 and its first 12 characters
+  never again: the database stores its SHA-256 and its first 12 characters
   (`prefix`, to recognise a token in a listing).
 - Scopes: `read`, `write`, `admin`. `read` is the readers (`memory_search`,
   `memory_get`, `memory_list`, `memory_changes`, `task_list`, and
@@ -297,19 +295,27 @@ the name. Every sentence of this section is held by a test, in
 the agent that installs it: what the compose file protects as it comes, what it does not,
 three ways to reach `/mcp` from another machine, and a checklist at the install.
 
-- **Harden the server**: on loopback or a private network, never exposed — it
-  has no authentication of its own; an authenticating proxy in front of it where
-  it must leave the host, its key to capsa as `CAPSA_HELIX_API_KEY`; its data
-  directory on an encrypted volume; TLS between capsa and the server when they
-  are not on one host; telemetry off; backups under a key.
+- **Harden the database**: on loopback or a private network, never exposed —
+  the compose file publishes its port on loopback alone, and a server of the
+  operator's own asks the role's password through `pg_hba.conf`; `sslmode=verify-full`
+  in `CAPSA_DATABASE_URL` where it must leave the host; its storage on an
+  encrypted volume; backups under a key.
   [`docker-compose.yml`](docker-compose.yml) is the smallest example.
-- **A server without a data directory loses everything at its stop.** `capsa
-  doctor` warns while it sees one (`storage`): give the server `HELIX_DATA_DIR`,
-  a volume.
-- **Backups:** a copy of the server's data directory is the knowledge base
-  itself — keep it under a key ([the backup and the restore](docs/hardening.md)).
+- **What `capsa init` changes on an existing instance.** On a server capsa did not
+  start it changes one thing: the parameter `shared_preload_libraries`, said before
+  it is written; it never restarts and never signals the server — the packages of the
+  two extensions and the restart are the administrator's. The role it makes may log in
+  and nothing more (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`) and owns its
+  database. The superuser's address serves this one preparation and is kept nowhere:
+  no file, no log, no error and no summary carries it.
+- **The database's storage is durable by default.** `capsa doctor` warns when
+  its storage has fsync off (`storage`): acknowledged writes may be lost at a
+  crash or a power cut.
+- **Backups:** a dump of the database (`pg_dump`) is the knowledge base
+  itself — in plaintext, as sensitive as the database — keep it under a key
+  ([the backup and the restore](docs/hardening.md)).
   `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`,
-  directories `0750`): treat the directory as you treat the server's data.
+  directories `0750`): treat the directory as you treat the database.
   Its sidecar (`.capsa/vectors.jsonl.gz`, from `capsa export --vectors`) is derived
   from that text: treat it the same.
   `capsa config export` writes an env file with the API keys in it: mode `0600`,

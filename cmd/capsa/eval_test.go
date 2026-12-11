@@ -572,7 +572,7 @@ var quoted = []struct{ readme, says string }{
 	{"reaches 0.325 and 0.671", "A small local model reaches nDCG@10 0.325 and 0.671"},
 	// The resource benchmark: the README rounds, and writes the 32-client stage.
 	{"capsa 16 to 37 MiB", "capsa goes from 16.2 MiB to 37.2"},
-	{"HelixDB 68 to 831 MiB", "HelixDB from 68.2 MiB (the 10,000 vector run, idle) to 830.6"},
+	{"the previous store 68 to 831 MiB", "the store before 0.5.0 from 68.2 MiB (the 10,000 vector run, idle) to 830.6"},
 	{"a search by words at p95", "| 1,000 | Word | 37.2 | 522.5 | 1189.96 |"},
 }
 

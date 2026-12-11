@@ -21,6 +21,30 @@ A pre-release tag (`v1.2.3-rc1`) builds the archives, the packages, the
 SBOMs, `checksums.txt` and the image tags `X.Y.Z-rc1` and `sha-<commit>`; the
 Scoop manifest, the cask, `:latest` and the registry entry are skipped.
 
+## The database's image
+
+`.github/workflows/db-image.yml` is a workflow of its own, not a job of the
+release: it builds `ghcr.io/svetlovtech/capsa-db` — PostgreSQL 17 with
+pgvector and pg_textsearch, [docs/postgresql.md](postgresql.md) §1 — and
+pushes two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore
+file or the NOTICE changes on `main`, and by hand. On a pull request it
+builds and pushes nothing. The compose file pins the digest; a release does
+not move it.
+
+## The two ways to install
+
+A user installs capsa one of two ways, and the way decides whether the
+database's image is theirs to have:
+
+- The compose file: `docker compose up -d` starts the database and capsa
+  together, both images the repository publishes, the database's pinned by
+  its digest. One command, nothing else to prepare.
+- A binary (an archive, a package, `go install`) against a PostgreSQL 17
+  server that stands already: the two extensions' packages and the preload
+  line are the server administrator's ([docs/postgresql.md](postgresql.md)
+  §1), `capsa init` prepares the database and names what is missing, and
+  `CAPSA_DATABASE_URL` takes the role's connection string.
+
 ## What each system gets
 
 | System | Command | Notes |
