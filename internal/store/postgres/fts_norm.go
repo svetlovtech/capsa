@@ -58,6 +58,92 @@ func normWords(text string) string {
 // isTermRune reports whether a rune continues a term: a letter or a digit.
 func isTermRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
+// normRule is the rule the normalised words are made by. A chunk's text_norm is made by one, and the store
+// asks the rule a chunk was made by before its word search reads that column: a base made by another rule is
+// made again by the pass, and until then the search reads a chunk's text.
+type normRule int16
+
+const (
+	// normRuleWhole leaves an identifier whole: a term is a run of letters and digits, and the word search's
+	// own tokeniser splits a Latin identifier as it does a chunk's text.
+	normRuleWhole normRule = 1 + iota
+	// normRuleCase cuts an identifier at its case boundaries: memoryList, HTTPServer, 404Error.
+	normRuleCase
+	// normRuleDigit is normRuleCase, and a digit beside a letter is a boundary too: bge3, E4021.
+	normRuleDigit
+)
+
+// normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
+// terms — cut where the rule says a term is two (termEnd) — and each term is normalised by normTerm. The terms
+// are joined by one space, which is all that tokeniser needs. Nothing is allocated but the result.
+func normWordsBy(text string, rule normRule) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	for text != "" {
+		r, size := utf8.DecodeRuneInString(text)
+		if !isTermRune(r) {
+			text = text[size:]
+			continue
+		}
+		end := size
+		for end < len(text) {
+			r, size = utf8.DecodeRuneInString(text[end:])
+			if !isTermRune(r) {
+				break
+			}
+			end += size
+		}
+		for run, start := text[:end], 0; start < len(run); {
+			next := start + termEnd(run[start:], rule)
+			if b.Len() > 0 {
+				b.WriteByte(' ')
+			}
+			b.WriteString(normTerm(run[start:next]))
+			start = next
+		}
+		text = text[end:]
+	}
+	return b.String()
+}
+
+// termEnd is the length of the first term of a run of term runes: the whole run when the rule cuts nothing in
+// it. A cut is before an upper-case letter that follows a lower-case letter or a digit, before the last
+// capital of a run of capitals that two lower-case letters follow at least — a run of capitals stays one term,
+// at the end of a word and before the one letter of a plural (APIs) — and, under normRuleDigit, where a digit
+// and a letter meet. The first letter is never cut.
+func termEnd(part string, rule normRule) int {
+	if rule == normRuleWhole {
+		return len(part)
+	}
+	var before, prev rune
+	for i, r := range part {
+		if i > 0 {
+			rest := part[i+utf8.RuneLen(r):]
+			next, width := utf8.DecodeRuneInString(rest)
+			next2, _ := utf8.DecodeRuneInString(rest[width:])
+			if isCut(rule, before, prev, r, next, next2) {
+				return i
+			}
+		}
+		before, prev = prev, r
+	}
+	return len(part)
+}
+
+// isCut says whether a term is cut before r, which follows prev — before is the rune before prev, and zero
+// when prev is the term's first letter — and is followed by next and next2, zero at the term's end.
+func isCut(rule normRule, before, prev, r, next, next2 rune) bool {
+	switch {
+	case unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)):
+		return true // memoryList, 404Error
+	case unicode.IsUpper(r) && unicode.IsUpper(prev) && before != 0 && unicode.IsLower(next) && unicode.IsLower(next2):
+		return true // HTTPServer, JSONParser: the last capital of a run begins a word
+	case rule == normRuleDigit && unicode.IsDigit(r) != unicode.IsDigit(prev):
+		return true // bge3, E4021
+	}
+	return false
+}
+
 // normTerm normalises one term.
 func normTerm(term string) string {
 	t := strings.ToLower(term)
