@@ -200,3 +200,24 @@ func TestTokenRowsNameTheToken(t *testing.T) {
 		assert.NotContains(t, e.detail+e.path, "hash-1", "a row carries no hash")
 	}
 }
+
+// The listing of the tokens refuses past its bound, it never cuts: 10,001 rows seeded by one statement are one
+// too many, and one row fewer answers whole.
+func TestTokensListingIsBounded(t *testing.T) {
+	s, db := storeWithItsDatabase(t)
+	ctx := t.Context()
+	_, err := db.ExecContext(ctx, `INSERT INTO tokens (id, name, hash, data, created_at)
+		SELECT 'seeded-' || g, 'seeded-' || g, 'seeded-hash-' || g, '{}'::jsonb, to_timestamp(0)
+		FROM generate_series(1, 10001) AS g`)
+	require.NoError(t, err)
+
+	_, err = s.ListTokens(ctx)
+	require.ErrorIs(t, err, store.ErrListingBounded)
+	assert.Contains(t, err.Error(), "10000", "the bound is named")
+
+	_, err = db.ExecContext(ctx, `DELETE FROM tokens WHERE id = 'seeded-10001'`)
+	require.NoError(t, err)
+	tokens, err := s.ListTokens(ctx)
+	require.NoError(t, err)
+	assert.Len(t, tokens, 10000, "at the bound the listing answers whole")
+}
