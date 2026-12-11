@@ -317,7 +317,7 @@ func TestInitProviderView(t *testing.T) {
 // answer.
 func TestInitTryIsOneCall(t *testing.T) {
 	var embedCalls, rerankCalls int
-	var embedKey, rerankKey, embedPath string
+	var embedKey, rerankKey, embedPath, rerankAnswer string
 	var body struct {
 		Model      string   `json:"model"`
 		Input      []string `json:"input"`
@@ -340,7 +340,10 @@ func TestInitTryIsOneCall(t *testing.T) {
 		case "/v1/rerank":
 			rerankCalls++
 			rerankKey = r.Header.Get("Authorization")
-			_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`))
+			if rerankAnswer == "" {
+				rerankAnswer = `{"results":[{"index":0,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`
+			}
+			_, _ = w.Write([]byte(rerankAnswer))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -365,9 +368,23 @@ func TestInitTryIsOneCall(t *testing.T) {
 	assert.Equal(t, "Bearer "+askKey, rerankKey)
 	assert.Equal(t, 2, len(body.Documents), "two texts")
 	assert.Equal(t, 1, rerankCalls)
+
+	// An answer that names no usable score for each of the two texts — an index outside them, or none
+	// for one — is a provider that did not answer, not one to save.
+	for name, answer := range map[string]string{
+		"an index outside": `{"results":[{"index":5,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`,
+		"an index short":   `{"results":[{"index":-1,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`,
+		"no index":         `{"results":[{"relevance_score":0.9}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rerankAnswer = answer
+			require.Error(t, tryRerank(context.Background(), rcfg), "%s: the answer is not one to save", name)
+		})
+	}
+	before := rerankCalls
 	rcfg.BaseURL = "not a url"
 	require.Error(t, tryRerank(context.Background(), rcfg))
 	err = tryRerank(context.Background(), &rerank.Config{BaseURL: srv.URL + "/v1", APIKey: askKey, Model: "r", API: rerank.API("other")})
 	require.Error(t, err)
-	assert.Equal(t, 1, rerankCalls, "an address or a shape that is not one is refused before any call")
+	assert.Equal(t, before, rerankCalls, "an address or a shape that is not one is refused before any call")
 }

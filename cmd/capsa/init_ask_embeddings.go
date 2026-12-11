@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -83,8 +84,20 @@ func tryRerank(ctx context.Context, cfg *rerank.Config) error {
 	if err != nil {
 		return fmt.Errorf("the reranker: %w", err)
 	}
-	if _, err := p.Rerank(ctx, "a query", []string{"the first text", "the second text"}); err != nil {
+	scores, err := p.Rerank(ctx, "a query", []string{"the first text", "the second text"})
+	if err != nil {
 		return fmt.Errorf("the reranker: %w", err)
+	}
+	// The service drops a score whose index is outside the texts: an answer without a usable score for
+	// each of the two is a provider the searches cannot use, not one to save.
+	scored := make([]bool, 2)
+	for _, s := range scores {
+		if s.Index == 0 || s.Index == 1 {
+			scored[s.Index] = true
+		}
+	}
+	if !scored[0] || !scored[1] {
+		return errors.New("the reranker: no usable score for each of the two texts")
 	}
 	return nil
 }
