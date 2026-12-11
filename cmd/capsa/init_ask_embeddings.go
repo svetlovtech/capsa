@@ -21,9 +21,9 @@ const (
 	initKeyEmbedURL    = initFromEnv + "BASE_URL"
 	initKeyEmbedModel  = initFromEnv + "MODEL"
 	initKeyEmbedKey    = initFromEnv + "API_" + "KEY"
-	initKeyRerankURL   = "CAPSA_RERANK_BASE_URL"
-	initKeyRerankModel = "CAPSA_RERANK_MODEL"
-	initKeyRerankKey   = "CAPSA_RERANK_API_" + "KEY"
+	initKeyRerankURL   = initRerankFromEnv + "BASE_URL"
+	initKeyRerankModel = initRerankFromEnv + "MODEL"
+	initKeyRerankKey   = initRerankFromEnv + "API_" + "KEY"
 
 	// initEmbedModel is the model capsa names when none is: a hosted provider is asked with it.
 	initEmbedModel = "perplexity/pplx-embed-v2-context-0.6b"
@@ -38,8 +38,9 @@ const (
 // initEmbedKeys and initRerankKeys are what one question decides: an answer replaces what the env file held
 // and what the environment holds of them.
 var (
-	initEmbedKeys  = []string{initKeyEmbedURL, initKeyEmbedModel, initKeyEmbedKey}
-	initRerankKeys = []string{initKeyRerankURL, initKeyRerankModel, initKeyRerankKey}
+	initEmbedKeys         = []string{initKeyEmbedURL, initKeyEmbedModel, initKeyEmbedKey}
+	initEmbedFallbackKeys = []string{initFromEnv + "FALLBACK_URL", initFromEnv + "FALLBACK_API_" + "KEY"}
+	initRerankKeys        = []string{initKeyRerankURL, initKeyRerankModel, initKeyRerankKey}
 )
 
 // decide records an answer: the keys are the question's, and the lines their values — a key among them
@@ -124,11 +125,13 @@ func (in *initOptions) askEmbeddings(ctx context.Context, ask initAsker) error {
 		}
 		switch ways[i] {
 		case initEmbedNone:
-			in.decide(nil, initEmbedKeys)
+			// None for now clears the endpoint and, with it, a fallback: the server refuses a fallback
+			// whose first endpoint is gone.
+			in.decide(nil, slices.Concat(initEmbedKeys, initEmbedFallbackKeys))
 			return nil
 		case initEmbedLocal:
 			in.localEmbeddings = true
-			in.decide(nil, initEmbedKeys)
+			in.decide(nil, slices.Concat(initEmbedKeys, initEmbedFallbackKeys))
 			return nil
 		}
 		keep, err := in.askEmbeddingsEndpoint(ctx, ask, ways[i] == initEmbedHosted)
@@ -170,7 +173,7 @@ func (in *initOptions) askEmbeddingsEndpoint(ctx context.Context, ask initAsker,
 	return in.askKept(ask, "the embeddings provider at "+usage.HostOf(base)+" did not answer: check the address, "+
 		"the key and the model, or that the server runs", func() {
 		in.decide([]envLine{{initKeyEmbedURL, base}, {initKeyEmbedModel, model}, {initKeyEmbedKey, key}}, initEmbedKeys)
-	}, func() { in.decide(nil, initEmbedKeys) })
+	}, func() { in.decide(nil, slices.Concat(initEmbedKeys, initEmbedFallbackKeys)) })
 }
 
 // askReranker asks the reranker: off unless chosen, a hosted one by its address, its key and its model. The

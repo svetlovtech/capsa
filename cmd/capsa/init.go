@@ -74,8 +74,10 @@ const (
 	initKeyDataDir          = "CAPSA_DATA_DIR"
 	initKeyDataUID          = "CAPSA_DATA_UID"
 	initKeyDataGID          = "CAPSA_DATA_GID"
-	// initFromEnv is the prefix of the settings written from init's environment as they are.
-	initFromEnv = "CAPSA_EMBEDDINGS_"
+	// initFromEnv is the prefix of the settings written from init's environment as they are; initRerankFromEnv,
+	// the reranker's — a rerun carries them as it carries the embeddings'.
+	initFromEnv        = "CAPSA_EMBEDDINGS_"
+	initRerankFromEnv  = "CAPSA_RERANK_"
 
 	initLocalProfile = "local-embeddings"
 )
@@ -457,7 +459,7 @@ func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []
 
 func initPassed(key, mode string) bool {
 	switch {
-	case strings.HasPrefix(key, initFromEnv):
+	case strings.HasPrefix(key, initFromEnv), strings.HasPrefix(key, initRerankFromEnv):
 		return true
 	case key == initKeyImageTag:
 		return mode == initModeDocker

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,8 +99,10 @@ func TestInitSetupAsksTheProviders(t *testing.T) {
 	in := askWith("1\n2\n\n")
 	assert.True(t, in.localEmbeddings, "the local model is --local-embeddings, as the flag sets it")
 	assert.Empty(t, in.answers, "the profile is the flag's line: no setting of a provider")
-	assert.Equal(t, map[string]bool{initKeyEmbedURL: true, initKeyEmbedModel: true, initKeyEmbedKey: true, initKeyRerankURL: true,
-		initKeyRerankModel: true, initKeyRerankKey: true}, in.decided, "the old file's and the environment's endpoint give way to the answers")
+	assert.Equal(t, map[string]bool{initKeyEmbedURL: true, initKeyEmbedModel: true, initKeyEmbedKey: true,
+		initFromEnv + "FALLBACK_URL": true, initFromEnv + "FALLBACK_API_" + "KEY": true,
+		initKeyRerankURL: true, initKeyRerankModel: true, initKeyRerankKey: true}, in.decided,
+		"the local model clears the endpoint and a fallback with it: the old file's and the environment's give way to the answers")
 	assert.Contains(t, out.String(), "  2) The local model through Docker here: a 5 GB image to pull, 4.1 GB of memory while it runs; the import of 898 concepts took 2 h 12 min on a 4-vCPU host's CPU, against 4.5 min hosted\n")
 	assert.Contains(t, out.String(), "Choose 1-4 [4]: ")
 	assert.Contains(t, out.String(), "None for now: the words alone, a lesser search: by words the answer was among the first five hits for 58.6 % of 70 questions")
@@ -143,7 +146,7 @@ func TestInitSetupAsksTheProviders(t *testing.T) {
 	assert.NotContains(t, out.String(), askKey)
 	in = askWith(hosted + "1\n4\n\n")
 	assert.Empty(t, in.answers, "chosen again, then none for now")
-	assert.Len(t, in.decided, 6, "chosen again, then none for now: both questions decided")
+	assert.Len(t, in.decided, 8, "chosen again, then none for now: both questions decided, the embeddings' with the fallback")
 	in = askWith(hosted + "3\n\n")
 	assert.Empty(t, in.answers, "none for now: the words alone")
 	assert.Zero(t, in.localEmbeddings)
@@ -265,28 +268,37 @@ func TestInitSetupAtTheCommandKeepsTheKeys(t *testing.T) {
 
 // The env file holds what the answers made of their keys: what the file held and the environment holds of
 // them gives way, a key that is nothing is not written, and the rest of the family is written again as it stood.
+// None for now, embeddings or reranker, clears what the questions decide: the endpoint, a fallback kept without
+// its first endpoint is refused by the server, the reranker's three.
 func TestInitEnvTakesTheAnswers(t *testing.T) {
 	old := []envLine{{initKeyEmbedURL, "https://old.example/v1"}, {initKeyEmbedModel, "old/model"}, {initFromEnv + "DIM", "768"},
+		{initFromEnv + "FALLBACK_URL", "https://old-fb.example/v1"}, {initFromEnv + "FALLBACK_API_" + "KEY", "old-fb"},
 		{initKeyRerankURL, "https://old.example/v1"}, {initKeyRerankModel, "old/rerank"}}
 	environ := []string{"CAPSA_EMBEDDINGS_MODEL=env/model", "CAPSA_EMBEDDINGS_API_" + "KEY=env-key"}
 	base := initOptions{httpPort: "8116"}
 	none := base
-	none.decide(nil, initEmbedKeys)
+	none.decide(nil, slices.Concat(initEmbedKeys, initEmbedFallbackKeys))
 	none.decide(nil, initRerankKeys)
 	got := envMap(initEnv(&none, initModeDatabase, "postgres://x", environ, old))
 	assert.Equal(t, map[string]string{initFromEnv + "DIM": "768", initKeyDatabaseURL: "postgres://x", initKeyHTTPAddr: "127.0.0.1:8116"}, got,
-		"none for now: no endpoint, from nowhere")
+		"none for now: no endpoint, no fallback and no reranker, from nowhere")
+
 	untouched := envMap(initEnv(&base, initModeDatabase, "postgres://x", environ, old))
 	assert.Equal(t, "env/model", untouched[initKeyEmbedModel], "without the setup: the environment's value wins")
 	assert.Equal(t, "old/model", oldValue(old, initKeyEmbedModel))
 	assert.Equal(t, "https://old.example/v1", untouched[initKeyEmbedURL])
 	assert.Equal(t, "env-key", untouched[initKeyEmbedKey])
+	assert.Equal(t, "https://old-fb.example/v1", untouched[initFromEnv+"FALLBACK_URL"], "the fallback of the file stands")
+	assert.Equal(t, "https://old.example/v1", untouched[initKeyRerankURL], "the reranker's lines of the file stand")
 
 	hosted := base
 	hosted.decide([]envLine{{initKeyEmbedURL, "https://api.example.com/v1"}, {initKeyEmbedModel, "chosen/model"}, {initKeyEmbedKey, askKey}}, initEmbedKeys)
 	got = envMap(initEnv(&hosted, initModeDatabase, "postgres://x", environ, old))
 	assert.Equal(t, map[string]string{initFromEnv + "DIM": "768", initKeyEmbedURL: "https://api.example.com/v1", initKeyEmbedModel: "chosen/model",
-		initKeyEmbedKey: askKey, initKeyDatabaseURL: "postgres://x", initKeyHTTPAddr: "127.0.0.1:8116"}, got, "the answer over the environment and the file; the reranker's keys are the answer's alone")
+		initKeyEmbedKey: askKey, initFromEnv + "FALLBACK_URL": "https://old-fb.example/v1", initFromEnv + "FALLBACK_API_" + "KEY": "old-fb",
+		initKeyRerankURL: "https://old.example/v1", initKeyRerankModel: "old/rerank",
+		initKeyDatabaseURL: "postgres://x", initKeyHTTPAddr: "127.0.0.1:8116"}, got,
+		"the answer over the environment and the file; a chosen endpoint keeps the fallback and the reranker's lines")
 }
 
 // providerView names a provider by the host of its address, never by its user info, and says whether a key is set.
