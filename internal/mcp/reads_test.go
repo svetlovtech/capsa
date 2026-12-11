@@ -185,3 +185,49 @@ func TestListByReadsHoldsTheBundleRestriction(t *testing.T) {
 		}
 	}
 }
+
+// memory_get answers a concept's reads, and each of its calls is one opening — a file, a version and a section
+// alike; this call's opening is in the figure it answers. Before any read the figure is zeros and no stamp. A
+// refused read counts nothing, and a search's hit carries none of it: a lookup of a hit is no verdict.
+func TestGetAnswersReads(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\n## One\n\nFirst.\n\n## Two\n\nSecond.\n")
+	f.put(t, opsBundle, "notes/b", "---\ntype: Note\ntitle: b\n---\nNote with the word quuxbow in it.\n")
+	reads := func(m map[string]any) map[string]any {
+		r, ok := m["reads"].(map[string]any)
+		require.True(t, ok, "memory_get answers reads: %v", m["reads"])
+		return r
+	}
+	a := reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`))
+	assert.Contains(t, a, "last_opened_at")
+	assert.NotContains(t, a, "last_shown_at", "a was never in an answer")
+	delete(a, "last_opened_at")
+	assert.Equal(t, map[string]any{"shown_vector": float64(0), "shown_word": float64(0), "shown_w": float64(0), "opened": float64(1),
+		"rank_weight": float64(0), "use": float64(1)}, a, "this call is the first opening")
+
+	for _, args := range []string{`{"bundle":"ops","path":"notes/a","section":"Two"}`, `{"bundle":"ops","path":"notes/a","version":1}`, `{"bundle":"ops","path":"notes/a","offset":3,"limit":2}`} {
+		e.must(toolMemoryGet, args)
+	}
+	a = reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","section":"One"}`))
+	assert.Equal(t, float64(5), a["opened"], "five calls, five openings")
+
+	// A read that is refused counts nothing; the one that follows sees none of them.
+	for _, args := range []string{`{"bundle":"ops","path":"notes/ghost"}`, `{"bundle":"ops","path":"notes/a","section":"Missing"}`, `{"bundle":"beta","path":"notes/a"}`} {
+		e.fails(toolMemoryGet, args)
+	}
+	a = reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`))
+	assert.Equal(t, float64(6), a["opened"])
+
+	// A show stands beside the openings, by the leg that placed the hit; the hit itself carries no reads.
+	hits := e.must(toolMemorySearch, `{"bundle":"ops","query":"quuxbow","mode":"word"}`)["hits"].([]any)
+	require.Len(t, hits, 1)
+	assert.NotContains(t, hits[0], "reads", "a hit of memory_search carries no reads")
+	b := reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b"}`))
+	assert.Contains(t, b, "last_shown_at")
+	assert.Contains(t, b, "last_opened_at")
+	delete(b, "last_shown_at")
+	delete(b, "last_opened_at")
+	assert.Equal(t, map[string]any{"shown_vector": float64(0), "shown_word": float64(1), "shown_w": float64(1000), "opened": float64(1),
+		"rank_weight": float64(1), "use": float64(2)}, b, "one first place and one opening: use weighs them alike")
+}
