@@ -544,3 +544,140 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 		}
 	}
 }
+
+// signIn opens a session for a user from a peer of their own, and answers the cookie's token.
+func signIn(t *testing.T, h http.Handler, login, peer string) string {
+	t.Helper()
+	req := from(t, http.MethodPost, "/api/admin/login", `{"login":"`+login+`","password":"a password long enough"}`)
+	req.RemoteAddr = peer
+	rec := write(h, req)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	return sessionCookie(t, rec).Value
+}
+
+// bodyOfAHowTo is a concept's whole file as the admin API stores it.
+const bodyOfAHowTo = `{"content":"---\ntype: How-to\n---\nmade from the console\n"}`
+
+// A console user of role user is a token with read and write over the bundles they are given: the session
+// lists those alone, reads and writes there and answers a foreign bundle as an unknown one; every route of
+// the whole installation, and a route of a bundle that is the admin's today, is 403. The grants are read
+// at each request — one given and one taken are seen by the same session — and /me and /logout are open
+// to the session as to an admin's.
+func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
+	svc, h, jwt := adminAPI(t)
+	add(t, svc, userAlice)
+	tok, err := svc.Authenticate(t.Context(), jwt)
+	require.NoError(t, err)
+	for _, slug := range []string{slugOps, slugBeta} {
+		r := get(t, h, from(t, http.MethodPost, "/api/admin/bundles", `{"slug":"`+slug+`"}`, "Authorization", "Bearer "+jwt))
+		require.Equal(t, http.StatusCreated, r.status, r.raw)
+		_, _, err := svc.PutConcept(t.Context(), tok, slug, "howto/x", "---\ntype: How-to\n---\n"+slug+"\n")
+		require.NoError(t, err)
+	}
+	_, err = svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{slugOps})
+	require.NoError(t, err)
+
+	const worker, peerWorker = "worker", "127.0.0.2:4000"
+	cookie := signIn(t, h, worker, peerWorker)
+	as := func(method, path, body string) resp {
+		return get(t, h, carrying(from(t, method, path, body), cookie))
+	}
+	slugs := func() []string {
+		r := as(http.MethodGet, "/api/admin/bundles", "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		list, _ := r.body.([]any)
+		out := make([]string, 0, len(list))
+		for _, one := range list {
+			out = append(out, one.(map[string]any)["slug"].(string))
+		}
+		return out
+	}
+
+	// /me answers the login and the role; the bundles are the user's alone.
+	me := as(http.MethodGet, "/api/admin/me", "")
+	require.Equal(t, http.StatusOK, me.status, me.raw)
+	assert.Equal(t, map[string]any{fieldLogin: worker, fieldRole: service.RoleUser}, me.obj())
+	assert.Equal(t, []string{slugOps}, slugs())
+
+	// Reads and writes in the bundle they are given; another is as unknown, a read and a write alike.
+	assert.Equal(t, http.StatusOK, as(http.MethodGet, "/api/admin/bundles/ops/concepts/howto/x", "").status)
+	r := as(http.MethodPut, "/api/admin/bundles/ops/concepts/howto/y", bodyOfAHowTo)
+	assert.Equal(t, http.StatusCreated, r.status, r.raw)
+	for _, path := range []string{"/api/admin/bundles/beta/concepts", "/api/admin/bundles/beta/concepts/howto/x"} {
+		assert.Equal(t, http.StatusNotFound, as(http.MethodGet, path, "").status, path)
+	}
+	assert.Equal(t, http.StatusNotFound, as(http.MethodPut, "/api/admin/bundles/beta/concepts/howto/y", bodyOfAHowTo).status)
+
+	// The whole installation is closed to the session, and so is a route of a bundle that is the admin's.
+	closed := []struct{ method, path, body string }{
+		{http.MethodPost, "/api/admin/bundles", `{"slug":"new"}`},
+		{http.MethodDelete, "/api/admin/bundles/ops", ""},
+		{http.MethodGet, "/api/admin/tokens", ""},
+		{http.MethodPost, "/api/admin/tokens", `{"name":"minted"}`},
+		{http.MethodGet, "/api/admin/status", ""},
+		{http.MethodGet, "/api/admin/audit", ""},
+		{http.MethodGet, "/api/admin/search?q=x", ""},
+		{http.MethodGet, "/api/admin/bundles/ops/graph", ""},
+	}
+	for _, c := range closed {
+		assert.Equal(t, http.StatusForbidden, as(c.method, c.path, c.body).status, "%s %s", c.method, c.path)
+	}
+
+	// A bundle given is seen by the same session at its next request; one taken is not.
+	require.NoError(t, svc.SetUserBundles(t.Context(), "cli", worker, []string{slugOps, slugBeta}))
+	assert.ElementsMatch(t, []string{slugOps, slugBeta}, slugs())
+	assert.Equal(t, http.StatusOK, as(http.MethodGet, "/api/admin/bundles/beta/concepts/howto/x", "").status)
+	require.NoError(t, svc.SetUserBundles(t.Context(), "cli", worker, []string{slugBeta}))
+	assert.Equal(t, []string{slugBeta}, slugs())
+	assert.Equal(t, http.StatusNotFound, as(http.MethodGet, "/api/admin/bundles/ops/concepts", "").status, "the bundle taken reads as not found")
+
+	// Logout is open to the session: 204, the cookie dropped, the session gone.
+	rec := write(h, carrying(from(t, http.MethodPost, "/api/admin/logout", ""), cookie))
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	assert.Negative(t, sessionCookie(t, rec).MaxAge, "dropped")
+	assert.Equal(t, http.StatusUnauthorized, as(http.MethodGet, "/api/admin/me", "").status)
+
+	// An admin's session gets what a bearer gets.
+	admin := signIn(t, h, userAlice, "127.0.0.3:4000")
+	for _, path := range []string{"/api/admin/bundles", "/api/admin/status", "/api/admin/tokens", "/api/admin/bundles/ops/graph"} {
+		assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, path, ""), admin)).status, path)
+	}
+	me = get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), admin))
+	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin}, me.obj())
+}
+
+// A user whose last bundle is deleted — the cascade takes the grant — is closed out: the next request of
+// a live session of theirs is answered as a disabled user's is, and the login is refused with the cause.
+// The password was right, so the throttle counts nothing: the refusals repeat, and another login from
+// the same peer still opens.
+func TestAUserWithNoBundleIsClosedOut(t *testing.T) {
+	svc, h, jwt := adminAPI(t)
+	add(t, svc, userAlice)
+	r := get(t, h, from(t, http.MethodPost, "/api/admin/bundles", `{"slug":"ops"}`, "Authorization", "Bearer "+jwt))
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	_, err := svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{slugOps})
+	require.NoError(t, err)
+
+	const peer = "127.0.0.2:4000"
+	cookie := signIn(t, h, "worker", peer)
+	assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/bundles", ""), cookie)).status)
+
+	// The bundle goes, and the grant with it: the live session is closed at its next request.
+	r = get(t, h, from(t, http.MethodDelete, "/api/admin/bundles/ops", "", "Authorization", "Bearer "+jwt))
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	rec := write(h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), cookie))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "a live session of theirs is closed")
+	assert.Negative(t, sessionCookie(t, rec).MaxAge, "dropped")
+	assert.Equal(t, http.StatusUnauthorized, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/bundles", ""), cookie)).status)
+
+	for i := 1; i <= 5; i++ {
+		req := from(t, http.MethodPost, "/api/admin/login", `{"login":"worker","password":"a password long enough"}`)
+		req.RemoteAddr = peer
+		r := get(t, h, req)
+		assert.Equal(t, http.StatusForbidden, r.status, "refusal %d", i)
+		assert.Contains(t, r.obj()["detail"], "at least one bundle", r.raw)
+	}
+	req := from(t, http.MethodPost, "/api/admin/login", aliceGood)
+	req.RemoteAddr = peer
+	assert.Equal(t, http.StatusNoContent, write(h, req).Code, "the refusals counted nothing")
+}

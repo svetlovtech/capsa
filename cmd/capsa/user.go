@@ -46,7 +46,7 @@ func viewOf(u store.User) userView {
 
 // slugList is a list of slugs as a flag gives it: apart by commas, trimmed, the empty ones left out.
 func slugList(list string) []string {
-	var out []string
+	out := []string{} // never nil: an empty list prints as [], not null
 	for _, slug := range strings.Split(list, ",") {
 		if slug = strings.TrimSpace(slug); slug != "" {
 			out = append(out, slug)
