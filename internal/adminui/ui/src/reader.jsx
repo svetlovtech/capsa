@@ -397,7 +397,7 @@ function useBody(body, slug, path, base = 3, title) {
 }
 
 // Body is a markdown body without its table of contents.
-export function Body({ body, slug, path, base }) {
+function Body({ body, slug, path, base }) {
   const { nodes } = useBody(body, slug, path, base)
   return <div className="reader">{nodes}</div>
 }

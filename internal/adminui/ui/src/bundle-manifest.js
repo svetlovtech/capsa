@@ -5,7 +5,7 @@
 
 // READ_ONLY is the one policy a manifest states in words; an absent key and
 // `writable` are the same to the store.
-export const READ_ONLY = 'read_only'
+const READ_ONLY = 'read_only'
 
 // mapping is an object that is not a list, or null.
 const mapping = (value) => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null)

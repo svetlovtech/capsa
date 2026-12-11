@@ -154,7 +154,7 @@ export function findRows(items, textsOf, variants) {
 }
 
 // A page of the palette: each group's most, and twelve rows in all.
-export const MOST = { screens: 5, bundles: 3, concepts: 8, all: 12 }
+const MOST = { screens: 5, bundles: 3, concepts: 8, all: 12 }
 
 // fit is what the palette draws of what a query found: the screens and the
 // bundles to their most, the concepts to theirs and to the rows left.

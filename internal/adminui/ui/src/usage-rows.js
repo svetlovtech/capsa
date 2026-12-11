@@ -5,7 +5,7 @@
 
 // A line of the table is a role and a kind: what was asked of a model. The
 // order is the block's.
-export const USES = [
+const USES = [
   { role: 'embeddings', kind: 'document', name: 'Embeddings — stored chunks' },
   { role: 'embeddings', kind: 'query', name: 'Embeddings — queries' },
   { role: 'rerank', kind: 'search', name: 'Reranker' },
