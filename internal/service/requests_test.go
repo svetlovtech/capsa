@@ -76,7 +76,7 @@ func (r *callRecorder) ListDependsOn(ctx context.Context, conceptIDs []int64) ([
 	return r.Store.ListDependsOn(ctx, conceptIDs)
 }
 
-func (r *callRecorder) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) { //nolint:gocritic // the store's signature
+func (r *callRecorder) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
 	r.record("ClaimNextReadyTaskIn")
 	return r.Store.ClaimNextReadyTaskIn(ctx, b, prefix, tokenID, who, lease, opts...)
 }
