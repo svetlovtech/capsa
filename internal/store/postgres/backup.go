@@ -324,22 +324,9 @@ func (s *snapshot) readCatalog(ctx context.Context) error {
 // readSequences reads the state of every sequence of the schema: the identity columns' counters, which a copy of a
 // table does not carry and a restore sets again.
 func (s *snapshot) readSequences(ctx context.Context, schema string) error {
-	rows, err := s.tx.QueryContext(ctx, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = $1 AND c.relkind = 'S' ORDER BY c.relname`, schema)
+	names, err := sequenceNames(ctx, s.tx, schema)
 	if err != nil {
-		return fmt.Errorf("the sequences: %w", mapErr(err))
-	}
-	defer func() { _ = rows.Close() }()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return fmt.Errorf("the sequences: %w", mapErr(err))
-		}
-		names = append(names, name)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("the sequences: %w", mapErr(err))
+		return err
 	}
 	for _, name := range names {
 		q := pgx.Identifier{schema, name}.Sanitize()
@@ -379,9 +366,9 @@ func (s *snapshot) copyTo(ctx context.Context, out *archiveOut) error {
 }
 
 // schemaOf is the schema the ledger's table stands in: the one the migrations made the store's tables in.
-func schemaOf(ctx context.Context, tx *sql.Tx) (string, error) {
+func schemaOf(ctx context.Context, q querier) (string, error) {
 	var schema string
-	err := tx.QueryRowContext(ctx, `SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+	err := q.QueryRowContext(ctx, `SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.oid = to_regclass('`+ledgerTable+`')`).Scan(&schema)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("no table %s: capsa never opened this database", ledgerTable)
@@ -393,8 +380,8 @@ func schemaOf(ctx context.Context, tx *sql.Tx) (string, error) {
 }
 
 // relations is what the catalog says the database holds as a table: every kind, in every schema.
-func relations(ctx context.Context, tx *sql.Tx) ([]relation, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT n.nspname, c.relname, c.relkind::text, c.relispartition,
+func relations(ctx context.Context, q querier) ([]relation, error) {
+	rows, err := q.QueryContext(ctx, `SELECT n.nspname, c.relname, c.relkind::text, c.relispartition,
 		EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind IN ('r', 'p', 'f')
