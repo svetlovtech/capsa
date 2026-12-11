@@ -232,6 +232,17 @@ func (s *Store) SetUserRole(ctx context.Context, id, role string, audit *store.A
 	})
 }
 
+// setUserBundlesSQL replaces the grants of one user in one statement: a row outside the list goes, a row of the
+// list that stands not comes in, and the answer is how many moved — the same list again moves nothing, so no
+// audit row is written for it. Its two parts read one snapshot and never meet: a row goes only when it is
+// outside the list and comes in only when it is inside.
+const setUserBundlesSQL = `WITH gone AS (
+		DELETE FROM user_bundles WHERE user_id = $1 AND NOT (bundle_id = ANY($2::text[])) RETURNING 1),
+	added AS (
+		INSERT INTO user_bundles (user_id, bundle_id)
+		SELECT $1, id FROM bundles WHERE id = ANY($2::text[]) ON CONFLICT DO NOTHING RETURNING 1)
+	SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM added)`
+
 // SetUserBundles replaces the bundles a user is given and, when audit is given, writes its row in the same
 // transaction when something moved; the same list again moves nothing. An unknown id is ErrNotFound, and an id
 // that is no stored bundle gets no row: the service refuses an unknown slug before it comes here. A user of
@@ -251,19 +262,14 @@ func (s *Store) SetUserBundles(ctx context.Context, id string, bundleIDs []strin
 		if role == store.RoleUser && len(ids) == 0 {
 			return false, store.ErrUserNoBundle
 		}
-		gone, err := rowsMoved(q.ExecContext(ctx, `DELETE FROM user_bundles WHERE user_id = $1`, id))
-		if err != nil {
+		if ids == nil {
+			ids = []string{} // an empty list reaches the statement as {}, never as NULL
+		}
+		var moved int
+		if err := q.QueryRowContext(ctx, setUserBundlesSQL, id, ids).Scan(&moved); err != nil {
 			return false, err
 		}
-		if len(ids) == 0 {
-			return gone > 0, nil
-		}
-		n, err := rowsMoved(q.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id)
-			SELECT $1, id FROM bundles WHERE id = ANY($2::text[])`, id, ids))
-		if err != nil {
-			return false, err
-		}
-		return gone > 0 || n > 0, nil
+		return moved > 0, nil
 	})
 }
 
