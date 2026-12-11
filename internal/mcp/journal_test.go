@@ -50,15 +50,15 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	rows := page.Journal
 	writerID, readerID := f.token(t, tokenWriter).ID, f.token(t, tokenReader).ID
 	want := []struct {
-		name, bundle, status, token string
+		name, bundle, status, token, actor string
 	}{
-		{toolMemoryPut, "notes", store.JournalAnswered, writerID},
-		{toolMemorySearch, "notes", store.JournalAnswered, writerID},
-		{toolMemoryGet, "notes", store.JournalAnswered, readerID},
-		{toolMemoryGet, "notes", store.JournalIsError, readerID},
-		{toolMemoryPut, "notes", store.JournalRefused, readerID},
-		{unknownTool, "", store.JournalRefused, readerID},
-		{toolMemoryWhoami, "", store.JournalAnswered, readerID},
+		{toolMemoryPut, "notes", store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
+		{toolMemorySearch, "notes", store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
+		{toolMemoryGet, "notes", store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryGet, "notes", store.JournalIsError, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryPut, "notes", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
+		{unknownTool, "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryWhoami, "", store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
 	}
 	for i, w := range want {
 		row := rows[i]
@@ -67,7 +67,7 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 		assert.Equal(t, w.status, row.Status, "row %d", i)
 		assert.Equal(t, w.token, row.TokenID, "row %d: the token of the call", i)
 		assert.Equal(t, store.JournalTool, row.Kind, "row %d", i)
-		assert.Equal(t, f.token(t, tokenReader).Name, row.Actor, "row %d: the token's name", i)
+		assert.Equal(t, w.actor, row.Actor, "row %d: the token's name", i)
 		assert.GreaterOrEqual(t, row.Ms, 0, "row %d: a wall time", i)
 		assert.False(t, row.At.IsZero(), "row %d: a time", i)
 		assert.Positive(t, row.Seq, "row %d: the page's cursor", i)
