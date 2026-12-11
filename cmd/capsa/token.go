@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/svetlovtech/capsa"
 	// bearergate is internal/bearer under another name: a function of this package holds the name bearer.
 	bearergate "github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -326,8 +327,9 @@ var clients = []client{
 			}
 			var b strings.Builder
 			fmt.Fprintf(&b, "[mcp_servers.%s]\ncommand = %q\nargs = [\"mcp\"]\n\n[mcp_servers.%s.env]\n", serverName, x.exe, serverName)
-			for _, k := range envOrder {
-				fmt.Fprintf(&b, "%s = %q\n", k, x.env[k])
+			for _, kv := range entryEnv(x.env) {
+				k, v, _ := strings.Cut(kv, "=")
+				fmt.Fprintf(&b, "%s = %q\n", k, v)
 			}
 			return b.String()
 		},
@@ -354,21 +356,47 @@ type clientEntry struct {
 	client    client
 	transport string
 	url       string // http
-	envFile   string // stdio: the env file the server is pointed at
-	exe       string // stdio: the capsa binary, by path
+	// envFile is the env file a stdio entry points the server at; empty when only the default home's
+	// stands, which the server reads by itself: the entry then carries no ENV_FILE.
+	envFile string
+	exe     string // stdio: the capsa binary, by path
 }
 
 // stdioNote says what a stdio entry depends on.
 const stdioNote = "the entry hands the server its configuration by reference (ENV_FILE) so the client's file never holds a secret — the server's address, an API key: " +
 	"that path, and the paths the file names, must exist on the machine where the client runs — mint the entry there"
 
+// stdioHomeNote is said of a stdio entry that carries no ENV_FILE: the server reads the default home's
+// env file by itself.
+const stdioHomeNote = "the entry carries no ENV_FILE: the server reads the default home's env file by itself, and the CAPSA_TOKEN of the entry wins over it — " +
+	"a .env in the client's own working directory is read before the home's: name the file in ENV_FILE where one stands"
+
+// envFor is the environment a stdio entry hands the server: the token, and the env file when one is named.
+func (e *clientEntry) envFor(token string) map[string]string {
+	if e.transport != transportStdio {
+		return nil
+	}
+	if e.envFile == "" {
+		return map[string]string{tokenEnv: token}
+	}
+	return map[string]string{"ENV_FILE": e.envFile, tokenEnv: token}
+}
+
+// stdioNote says what a stdio entry depends on.
+func (e *clientEntry) stdioNote() string {
+	if e.envFile == "" {
+		return stdioHomeNote
+	}
+	return stdioNote
+}
+
 // forToken is the client configuration with the token drawn into it.
 func (e *clientEntry) forToken(token string) clientConfig {
 	x := clientArgs{url: e.url, exe: e.exe, token: token}
 	out := clientConfig{Client: e.client.name, Transport: e.transport, File: e.client.place, Note: e.client.note, URL: e.url}
 	if e.transport == transportStdio {
-		x.env = map[string]string{"ENV_FILE": e.envFile, tokenEnv: token}
-		out.Note = strings.Join(nonEmpty(e.client.note, stdioNote), "; ")
+		x.env = e.envFor(token)
+		out.Note = strings.Join(nonEmpty(e.client.note, e.stdioNote()), "; ")
 	}
 	if e.client.command != nil {
 		out.Command = shJoin(e.client.command(x))
@@ -405,6 +433,18 @@ func planClientEntry(clientName, transport, mcpURL string, c *cli) (*clientEntry
 	if err != nil {
 		return nil, err
 	}
+	return e.pointedAt(envFile)
+}
+
+// pointedAt is the stdio entry pointing the server at the env file in use. No path is the default
+// home's file, which the server reads by itself: the entry carries no ENV_FILE, and that file is not
+// looked at — the environment wins over it, so the entry's token stands. A file that sets CAPSA_TOKEN
+// is refused: it wins over the environment, and the server would run as that token, not the entry's.
+func (e *clientEntry) pointedAt(envFile string) (*clientEntry, error) {
+	e.exe = capsaPath()
+	if envFile == "" {
+		return e, nil
+	}
 	sets, err := envFileSetsToken(envFile)
 	if err != nil {
 		return nil, err
@@ -412,7 +452,7 @@ func planClientEntry(clientName, transport, mcpURL string, c *cli) (*clientEntry
 	if sets {
 		return nil, fmt.Errorf("%s sets CAPSA_TOKEN, and an env file wins over the environment: the server would run as that token, not this one — remove the line; the entry passes the token itself", envFile)
 	}
-	e.envFile, e.exe = envFile, capsaPath()
+	e.envFile = envFile
 	return e, nil
 }
 
@@ -557,23 +597,24 @@ func httpURL(s string) bool {
 	return err == nil && (u.Scheme == httpScheme || u.Scheme == "https") && u.Host != ""
 }
 
-// stdioEnvFile is the env file a stdio entry hands the server, by absolute path: the
-// client starts the server from its own working directory. The settings travel by
-// reference, so no secret is printed into the client's file.
+// stdioEnvFile is the env file a stdio entry hands the server, by absolute path: the client starts the
+// server from its own working directory. The settings travel by reference, so no secret is printed
+// into the client's file. The file is the one in use, as every command finds it (capsa.EnvFileOf); when
+// only the default home's stands the path is empty: the server finds that file by itself.
 func stdioEnvFile() (string, error) {
-	path := strings.TrimSpace(os.Getenv("ENV_FILE"))
-	if path == "" {
-		path = ".env"
+	f := capsa.EnvFileOf(strings.TrimSpace(os.Getenv("ENV_FILE")))
+	switch f.Rule {
+	case capsa.EnvNamed, capsa.EnvHere:
+		abs, err := filepath.Abs(f.Path)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", f.Path, err)
+		}
+		return abs, nil
+	case capsa.EnvHome:
+		return "", nil
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", path, err)
-	}
-	if _, err := os.Stat(abs); err != nil { // #nosec G703 -- the operator's env file, read-only
-		return "", errors.New("a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here): " +
-			"export the shared settings with `capsa config export --out FILE` and run again with ENV_FILE=FILE")
-	}
-	return abs, nil
+	return "", errors.New("a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here): " +
+		"export the shared settings with `capsa config export --out FILE` and run again with ENV_FILE=FILE")
 }
 
 // envFileSetsToken reports whether the env file sets CAPSA_TOKEN: the file wins over
@@ -606,10 +647,22 @@ func bearer(token string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + token}
 }
 
+// envArgs is the environment of a stdio entry as a client's command takes it, each pair behind the flag.
 func envArgs(flag string, env map[string]string) []string {
 	out := make([]string, 0, 2*len(envOrder))
+	for _, kv := range entryEnv(env) {
+		out = append(out, flag, kv)
+	}
+	return out
+}
+
+// entryEnv is the environment of a stdio entry as KEY=VALUE lines, in the order every client reads them.
+func entryEnv(env map[string]string) []string {
+	var out []string
 	for _, k := range envOrder {
-		out = append(out, flag, k+"="+env[k])
+		if v, ok := env[k]; ok {
+			out = append(out, k+"="+v)
+		}
 	}
 	return out
 }
@@ -660,9 +713,7 @@ func applyEntry(ctx context.Context, e *clientEntry, plaintext string) (*applied
 	if e.client.reference != "" {
 		x.token = e.client.reference
 	}
-	if e.transport == transportStdio {
-		x.env = map[string]string{"ENV_FILE": e.envFile, tokenEnv: x.token}
-	}
+	x.env = e.envFor(x.token)
 	argv := e.client.command(x)
 	path, err := exec.LookPath(argv[0])
 	if err != nil {

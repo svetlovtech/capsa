@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa"
 )
 
 // What the tests of `capsa token create` share: flags, clients, addresses.
@@ -432,4 +434,46 @@ func TestStdioEnvFile(t *testing.T) {
 	t.Setenv("ENV_FILE", filepath.Join(dir, "missing.env"))
 	_, err = stdioEnvFile()
 	require.Error(t, err, "a file that is not there cannot be pointed at")
+
+	// Only the default home's file stands: no path — the server reads it by itself — and a CAPSA_TOKEN
+	// of that file is not looked at, since the environment wins over it.
+	t.Setenv("ENV_FILE", "")
+	t.Chdir(t.TempDir()) // no .env here
+	homeWithEnvFile(t, "CAPSA_LOG_LEVEL=debug\nCAPSA_TOKEN=mem_someoneelses\n")
+	path, err = stdioEnvFile()
+	require.NoError(t, err)
+	assert.Empty(t, path)
+}
+
+// homeWithEnvFile makes the default home a directory of the test's own with an env file in it, until the
+// test ends; it answers the home. Never the host's.
+func homeWithEnvFile(t *testing.T, text string) string {
+	t.Helper()
+	home := t.TempDir()
+	previous := capsa.SetHomeLookup(func() (string, error) { return home, nil })
+	t.Cleanup(func() { capsa.SetHomeLookup(previous) })
+	file := filepath.Join(home, ".config", serverName, initEnvName)
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+	require.NoError(t, os.WriteFile(file, []byte(text), 0o600))
+	return file
+}
+
+// Only the default home's env file in use: the stdio entry carries no ENV_FILE — the server reads that
+// file by itself — and the CAPSA_TOKEN the entry passes is what the server runs as.
+func TestTokenCreateClientStdioOnTheDefaultHome(t *testing.T) {
+	clearSettings(t)
+	url := scratch(t)
+	t.Setenv(tokenEnv, "") // a value of the file does not outlive the test
+	t.Chdir(t.TempDir())   // no .env here
+	homeWithEnvFile(t, "CAPSA_DATABASE_URL="+url+"\nCAPSA_TOKEN=mem_someoneelses\n")
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	got, cc, stderr := clientEntryOf(t, "stdio-home", flagClient, clientOpencode, flagTransport, transportStdio)
+	token, _ := got[cmdToken].(string)
+	require.NotEmpty(t, token)
+	assert.NotEqual(t, "mem_someoneelses", token)
+	assert.Equal(t, map[string]any{keyType: "local", keyCommand: []any{exe, cmdMCP}, "environment": map[string]any{tokenEnv: token}}, cc["entry"], "no ENV_FILE in the entry")
+	assert.Equal(t, fmt.Sprintf("opencode mcp add capsa --env CAPSA_TOKEN=%s -- %s mcp", token, exe), cc[keyCommand])
+	assert.Contains(t, cc["note"], "the entry carries no ENV_FILE")
+	assert.NotContains(t, stderr, "mem_someoneelses")
 }

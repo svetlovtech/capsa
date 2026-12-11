@@ -146,6 +146,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "30", got["CAPSA_INDEX_INTERVAL_SECONDS"])
 	assert.Equal(t, "45", got["CAPSA_QUERYLOG_RETENTION_DAYS"])
 	assert.Equal(t, "passage: 'quoted' $x \\y", got["CAPSA_EMBEDDINGS_DOC_PREFIX"], "a value with a dollar, a quote and a backslash, as it is")
+	assert.Equal(t, "none — the environment alone", got[envFileKey], "the last row names the file that was read and its rule")
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	code, _ = runArgs(t, cmdConfig, "show", "-j")
