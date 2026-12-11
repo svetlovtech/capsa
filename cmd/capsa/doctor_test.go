@@ -42,12 +42,14 @@ func TestDoctorCommand(t *testing.T) {
 	// An address that is not the URL form is refused, not a crash.
 	t.Setenv("CAPSA_DATABASE_URL", "mysql://user@host/capsa")
 	code, out = runArgs(t, "doctor")
-	assert.Equal(t, exitUsage, code)
+	assert.Equal(t, exitFail, code)
 	assert.Empty(t, out.stdout)
 	assert.Contains(t, out.stderr, "CAPSA_DATABASE_URL")
 
 	// A database of the test's own: reached, ready, the two extensions, the ledger at the binary's head.
-	t.Setenv("CAPSA_DATABASE_URL", scratch(t))
+	// One database for the three runs of the doctor, and the user row goes into it too.
+	_, udb, dsn := teststore.StoreOnDB(t)
+	t.Setenv("CAPSA_DATABASE_URL", dsn)
 	code, out = runArgs(t, "doctor")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
@@ -70,10 +72,8 @@ func TestDoctorCommand(t *testing.T) {
 	users := check(t, got, "users")
 	assert.Equal(t, "warn", users["status"])
 	assert.Contains(t, users["detail"], "no user")
-	assert.Equal(t, "capsa user add --login NAME", users["fix"])
-	st, db, _ := teststore.StoreOnDB(t)
-	_ = st
-	_, err := db.ExecContext(t.Context(), `INSERT INTO users (login, password_hash) VALUES ('alice', 'not-a-hash')`)
+	assert.Equal(t, "run capsa user add --login NAME", users["fix"])
+	_, err := udb.ExecContext(t.Context(), `INSERT INTO users (id, login, password_hash, created_at) VALUES ('u1', 'alice', 'not-a-hash', now())`)
 	require.NoError(t, err)
 	code, out = runArgs(t, "doctor")
 	require.Equal(t, exitOK, code, out.stderr)

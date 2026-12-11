@@ -185,7 +185,7 @@ vector yet, so it cannot wait for the pass. Measured on the store before
 | What is not measured | Which key finds the neighbours a reader would pick (§3): the mean's against every chunk's search | To measure it: on a bundle with real vectors and links, the share of a concept's links among its three nearest. The key may change on that figure |
 | What the score is | The cosine the store answers for that search | The index ranks; capsa compares nothing |
 | The candidates | The bundle's `draft` and `stable` concepts; three are kept | The write's answer gives the same three |
-| The edge | `NEAR` from a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
+| The edge | One row of the store's near edges, a concept to a concept, with `score` and `embedding_model` | The model that made an edge is read off the edge |
 | How a waiting concept is found | Two properties of the concept: `near_queued`, its key while it waits, and `near_model`, the identity that made its edges | A concept with no neighbour would be searched again at every pass |
 | A model switch | The adopt pass makes every concept wait again; an edge of another model is not answered meanwhile | An edge another model made is never answered, as such a vector is never ranked |
 | A changed write | Drops the concept's edges, out and in, and makes the concept and the concepts that pointed to it wait again | Its vectors are new, and so is the score of an edge that points to it |

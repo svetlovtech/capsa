@@ -261,7 +261,7 @@ func (s *Service) wordLeg(ctx context.Context, text string, filter *store.Filter
 // search's answer, named in Fallback.
 func (s *Service) vectorLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
 	if s.embed == nil {
-		// No provider is configured: the word search index has every chunk (helixdb.Ensure, at every start).
+		// No provider is configured: the word search index has every chunk (it is there from the chunk's write).
 		return s.wordLeg(ctx, text, filter, q, limit, "no embedding provider configured")
 	}
 	hits, err := s.vectorHits(ctx, text, filter, q, limit)

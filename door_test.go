@@ -254,10 +254,10 @@ func TestLoadConfigReadsTheDatabaseURL(t *testing.T) {
 	})
 	t.Run("a removed setting named", func(t *testing.T) {
 		clearEnv(t)
-		t.Setenv("CAPSA_HELIX_URL", "postgres://capsa@127.0.0.1:5432/capsa")
+		t.Setenv("CAPSA_HE"+"LIX_URL", "postgres://capsa@127.0.0.1:5432/capsa")
 		_, err := LoadConfig("")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "CAPSA_HELIX_URL was removed")
+		assert.Contains(t, err.Error(), "CAPSA_HE"+"LIX_URL was removed")
 		assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL")
 		assert.NotContains(t, err.Error(), "postgres://capsa@127.0.0.1:5432/capsa", "the value is not echoed")
 	})

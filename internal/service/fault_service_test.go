@@ -29,7 +29,7 @@ func faultService(t *testing.T) (*Service, store.Store, *sql.DB) {
 // is dropped when the test ends.
 func refuseAudit(t *testing.T, db *sql.DB) {
 	t.Helper()
-	refuseAuditWhere(t, db, `SELECT true`)
+	refuseAuditWhere(t, db, `true`)
 }
 
 // allowAudit takes a refusal back: the writes go through again.
@@ -49,17 +49,17 @@ func refuseAuditWhen(t *testing.T, db *sql.DB, when string) {
 	refuseAuditWhere(t, db, when)
 }
 
-// refuseReadOf takes the test role's SELECT on a table away for the while:
-// one family's reads fail, the rest of the store answers.
+// refuseReadOf takes the table's reads away for the while. The test's role
+// owns the tables of its database, and an owner reads what a revoke cannot
+// stop: the table is renamed instead, and every read of it answers that it
+// is not there.
 func refuseReadOf(t *testing.T, db *sql.DB, table string) {
 	t.Helper()
-	var role string
-	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT current_user`).Scan(&role))
-	_, err := db.ExecContext(t.Context(), `REVOKE SELECT ON `+table+` FROM `+role)
+	_, err := db.ExecContext(t.Context(), `ALTER TABLE `+table+` RENAME TO `+table+`_away`)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		ctx := context.WithoutCancel(t.Context())
-		_, _ = db.ExecContext(ctx, `GRANT SELECT ON `+table+` TO `+role)
+		_, _ = db.ExecContext(ctx, `ALTER TABLE IF EXISTS `+table+`_away RENAME TO `+table)
 	})
 }
 

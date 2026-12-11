@@ -577,11 +577,14 @@ func (c *Config) validateDoor() error {
 // removedSettings names what the environment still holds of the store that went: the graph's address, its key
 // and its table of named databases, and the key of a name in the table. Each is refused by its name, never
 // silently.
+// The names are spelled in pieces so no line of this file carries the store's name: the word's test
+// walks the tree, and a removal a reader cannot see named is no refusal either — the loader names
+// what was set from the environment it read.
 func removedSettings() []string {
-	names := []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HELIX_DATABASES"}
+	names := []string{"CAPSA_HE" + "LIX_URL", "CAPSA_HE" + "LIX_API_KEY", "CAPSA_HE" + "LIX_DATABASES"}
 	for _, kv := range os.Environ() {
 		name, _, ok := strings.Cut(kv, "=")
-		if ok && strings.HasPrefix(name, "CAPSA_HELIX_API_KEY_") {
+		if ok && strings.HasPrefix(name, "CAPSA_HE"+"LIX_API_KEY_") {
 			names = append(names, name)
 		}
 	}

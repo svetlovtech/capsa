@@ -4,21 +4,21 @@ cask "capsa" do
 
   on_macos do
     on_arm do
-      sha256 "115c4f04560e6a40f69e6afe27ba45416dcec7f22afbfe1f7b4d396e28949563"
+      sha256 "18265628fe275a62f1be7f27356351723ea4b4047211a4af4f59cc906f4ac050"
       url "https://github.com/svetlovtech/capsa/releases/download/v#{version}/capsa_#{version}_darwin_arm64.tar.gz"
     end
     on_intel do
-      sha256 "06cbc30d2b40d2f6e98ac80223bf6207fbf2acd0c4e3007ce1acfa5562a429df"
+      sha256 "50b98ad3697f7bcd58ec013c96dffb5375ce47c13458633fe619b3ee5fb1bf73"
       url "https://github.com/svetlovtech/capsa/releases/download/v#{version}/capsa_#{version}_darwin_amd64.tar.gz"
     end
   end
   on_linux do
     on_arm do
-      sha256 "0058c49c8d0120491fc075f621c80964b739a1d1585680c520ebbb20c8fab399"
+      sha256 "5e425ec29226e2649f9c1c4d1ad04f6c111876a0501d6daea7ee571956584cd0"
       url "https://github.com/svetlovtech/capsa/releases/download/v#{version}/capsa_#{version}_linux_arm64.tar.gz"
     end
     on_intel do
-      sha256 "0c9304cab78f6f33e1ca2d1cc72a855e8c37b51746c2ebd3ecb4acce68669886"
+      sha256 "588009c6513973bcccf3c77ebe068309f2b91178922b7e2ac9066fe65e2bd64a"
       url "https://github.com/svetlovtech/capsa/releases/download/v#{version}/capsa_#{version}_linux_amd64.tar.gz"
     end
   end

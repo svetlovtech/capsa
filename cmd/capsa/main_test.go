@@ -47,9 +47,9 @@ func TestRunExitCodes(t *testing.T) {
 		{name: "a stray argument on a subcommand", args: []string{cmdToken, "revoke", flagName, "x", argExtra}, wantCode: exitUsage, wantErr: msgUnknownCommand},
 		{name: "import without its flags", args: []string{cmdImport}, wantCode: exitUsage, wantErr: "import needs --dir and --slug"},
 		{name: "export without its flags", args: []string{cmdExport}, wantCode: exitUsage, wantErr: "export needs --dir and --slug"},
-		{name: "a command without a server configured", args: []string{"stats"}, noURL: true, wantCode: exitFail, wantErr: "configuration: CAPSA_HELIX_URL is required"},
+		{name: "a command without a server configured", args: []string{"stats"}, noURL: true, wantCode: exitFail, wantErr: "configuration: CAPSA_DATABASE_URL is required"},
 		{name: "a subcommand without a server configured", args: []string{cmdToken, "revoke", flagName, "x"}, noURL: true, wantCode: exitFail, wantErr: "configuration:"},
-		{name: "a server that does not answer", args: []string{"stats"}, wantCode: exitFail, wantErr: "error: configuration:"},
+		{name: "a server that does not answer", args: []string{"stats"}, wantCode: exitFail, wantErr: "error: open the database: CAPSA_DATABASE_URL:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

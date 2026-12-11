@@ -48,7 +48,7 @@ const (
 var ErrNoLiteral = errors.New("capsa eval: --arm substr needs the engine's literal lookup, and none is given")
 
 // Literal is where the arm reads the engine's literal matches from: the chunks whose text carries
-// needle, whatever the case (store.SearchGrep over helixdb.EnsureSubstring's index).
+// needle, whatever the case (the store's word search matches a chunk's text whole).
 type Literal func(ctx context.Context, needle string) ([]store.Hit, error)
 
 // SubstrArms is every substring arm `--arm` takes.

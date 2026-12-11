@@ -204,10 +204,10 @@ func TestImportExportRoundTrip(t *testing.T) {
 // §3). A claim rewrites the status, so the directory the task came from differs
 // from it already: the file is left as its holder has it. A lease that ran out is free.
 func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
-	repo := teststore.Store(t)
+	repo, db, _ := teststore.StoreOnDB(t)
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	f := serviceFixture{svc: svc, repo: repo, slug: "kb"}
+	f := serviceFixture{svc: svc, repo: repo, db: db, slug: "kb"}
 	holder := token(t, svc, store.ScopeWrite)
 	const (
 		factFile = "---\ntype: Note\ntitle: Fact\ndescription: A fact.\n---\n# Fact\n\nA fact that [held](../tasks/held.md) relies on.\n"
@@ -247,7 +247,6 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	changed := strings.Replace(heldFile, "status: open\n", "status: open\nx-capsa-depends-on: [tasks/free]\n", 1)
 	changed = strings.Replace(changed, "Do it, and see [fact](../notes/fact.md).", "Changed by the operator: do it differently.", 1)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err, "the import did what it could: it succeeds")
 	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Kept: 1, Conflicts: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
@@ -297,7 +296,6 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	// note goes, the task stays — with its row, its lease and its edges.
 	require.NoError(t, os.Remove(filepath.Join(root, "tasks", "held.md")))
 	require.NoError(t, os.Remove(filepath.Join(root, "notes", "gone.md")))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Removed, "the note")
@@ -326,7 +324,6 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	require.NoError(t, err)
 	released := f.get(t, "tasks/held")
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
-	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 2, Kept: 1, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true,

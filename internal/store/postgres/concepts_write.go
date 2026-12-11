@@ -194,7 +194,9 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left}
 		return nil
 	})
-	if err == nil && o.Audit != nil {
+	if o.Audit != nil {
+		// A refused write carries its audit row too (the row is the request's last entry, under
+		// the same condition), so it changed the feed as a landed write did.
 		s.wakeFeed()
 	}
 	return res, read, err

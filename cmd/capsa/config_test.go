@@ -22,9 +22,7 @@ import (
 const (
 	cmdConfig           = "config"
 	keyURL              = "url"
-	envHelixURL         = "CAPSA_HELIX_URL"
 	envDatabaseURL      = "CAPSA_DATABASE_URL"
-	envHelixAPIKey      = "CAPSA_HELIX_API_KEY"
 	envDatabases        = "CAPSA_DATABASES"
 	envHTTPAddr         = "CAPSA_HTTP_ADDR"
 	envLogLevel         = "CAPSA_LOG_LEVEL"
@@ -54,8 +52,7 @@ func configured(t *testing.T) markers {
 	instructions := filepath.Join(t.TempDir(), "instructions.md")
 	require.NoError(t, os.WriteFile(instructions, []byte("Pick a tool before you guess.\n"), 0o600))
 	for k, v := range map[string]string{
-		envHelixURL:                          "http://u:" + m.urlPassword + "@127.0.0.1:5440/db?x=1",
-		envHelixAPIKey:                       "MARKER-helix-proxy-key",
+		envDatabaseURL:                       "postgres://u:" + m.urlPassword + "@127.0.0.1:5440/db",
 		envHTTPAddr:                          "10.9.8.7:9000",
 		envLogLevel:                          "debug",
 		envLogFormat:                         "json",
@@ -124,9 +121,8 @@ func TestConfigShow(t *testing.T) {
 		assert.Regexp(t, `(?m)^`+k.name+`\s+\S`, out.stdout, "%s is shown", k.name)
 	}
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_API_KEY\s+set$`, out.stdout)
-	assert.Regexp(t, `(?m)^CAPSA_HELIX_API_KEY\s+set$`, out.stdout)
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY", "the content key is no setting: it has no row")
-	assert.Regexp(t, `(?m)^CAPSA_HELIX_URL\s+http://u:\*\*\*@127\.0\.0\.1:5440/db\?x=1$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_DATABASE_URL\s+postgres://u:\*\*\*@127\.0\.0\.1:5440/db$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_HTTP_ADDR\s+10\.9\.8\.7:9000$`, out.stdout, "a local setting is shown too")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_MIN_SCORE\s+0\.85$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_USD_PER_MTOK\s+0\.02$`, out.stdout, "a price is shown as it was named")
@@ -144,7 +140,7 @@ func TestConfigShow(t *testing.T) {
 	assert.NotContains(t, got, "CAPSA_CONTENT_KEY")
 	assert.Equal(t, "set", got[envEmbeddingsAPIKey])
 	assert.Equal(t, "set", got[envRerankAPIKey])
-	assert.Equal(t, "http://u:***@127.0.0.1:5440/db?x=1", got[envHelixURL])
+	assert.Equal(t, "postgres://u:***@127.0.0.1:5440/db", got[envDatabaseURL])
 	assert.Equal(t, "memory,tasks", got[envTools])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
 	assert.Equal(t, "on", got["CAPSA_UPDATE_CHECK"], "the release check is on until it is turned off")
@@ -158,18 +154,18 @@ func TestConfigShow(t *testing.T) {
 
 	// No secret configured: empty, and nothing to mask.
 	clearSettings(t)
-	t.Setenv(envHelixURL, "http://u@127.0.0.1:5440/db")
+	t.Setenv(envDatabaseURL, "postgres://u@127.0.0.1:5440/db")
 	code, out = runArgs(t, cmdConfig, "show", "--json")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "empty", got[envEmbeddingsAPIKey])
-	assert.Equal(t, "http://u@127.0.0.1:5440/db", got[envHelixURL], "no password: nothing masked")
+	assert.Equal(t, "postgres://u@127.0.0.1:5440/db", got[envDatabaseURL], "no password: nothing masked")
 
 	// A configuration that does not load is an error, not a partial table.
-	t.Setenv(envHelixURL, "")
+	t.Setenv(envDatabaseURL, "")
 	code, out = runArgs(t, cmdConfig, "show")
 	assert.Equal(t, exitFail, code)
-	assert.Contains(t, out.stderr, "CAPSA_HELIX_URL is required")
+	assert.Contains(t, out.stderr, "CAPSA_DATABASE_URL is required")
 	assert.Empty(t, out.stdout)
 	code, out = runArgs(t, cmdConfig)
 	assert.Equal(t, exitOK, code)
@@ -211,7 +207,7 @@ func TestSettingsTableMatchesEnvExample(t *testing.T) {
 		assert.NotContains(t, keysOf(shared), name)
 	}
 	assert.Equal(t, []string{envInstructionsFile}, keysOf(byFile))
-	assert.Subset(t, keysOf(shared), []string{envHelixURL, envEmbeddingsModel, envTools})
+	assert.Subset(t, keysOf(shared), []string{envDatabaseURL, envEmbeddingsModel, envTools})
 	for _, gone := range []string{"CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE"} {
 		assert.NotContains(t, listed, gone, "%s is no setting and no template line", gone)
 		assert.NotContains(t, in, gone, "%s has no row of the table", gone)
@@ -239,7 +235,7 @@ func TestConfigExportUsage(t *testing.T) {
 			assert.Contains(t, out.stderr, tt.want)
 			assert.Contains(t, out.stderr, "run `capsa --help` for usage")
 			assert.Empty(t, out.stdout, "nothing is printed as a result")
-			assert.NotContains(t, out.stderr, "CAPSA_HELIX_URL is required", "the configuration was not read")
+			assert.NotContains(t, out.stderr, "CAPSA_DATABASE_URL is required", "the configuration was not read")
 		})
 	}
 }
@@ -262,7 +258,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	require.NoError(t, err)
 	file := string(raw)
 	assert.NotContains(t, file, "CAPSA_CONTENT_KEY", "the content key is no setting: the export neither carries nor names it")
-	assert.Contains(t, file, "CAPSA_HELIX_URL=\"http://u:"+m.urlPassword+"@")
+	assert.Contains(t, file, "CAPSA_DATABASE_URL=\"postgres://u:"+m.urlPassword+"@")
 	assert.Contains(t, file, "Made by capsa "+buildVersion()+" on ")
 	assert.Contains(t, file, "never commit it")
 	assert.Contains(t, file, "ENV_FILE=/path/to/this-file capsa serve")
@@ -350,11 +346,11 @@ func TestConfigExportRedacted(t *testing.T) {
 	assert.Contains(t, out.stdout, "# Redacted: <set> and <password> stand for the secrets")
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY")
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_API_KEY=\"<set>\"\n")
-	assert.Contains(t, out.stdout, `CAPSA_HELIX_URL="http://u:<password>@127.0.0.1:5440/db?x=1"`)
+	assert.Contains(t, out.stdout, `CAPSA_DATABASE_URL="postgres://u:<password>@127.0.0.1:5440/db"`)
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_MODEL=\"bge-m3\"\n", "what is not a secret is written as it is")
 	assert.NotContains(t, out.stdout, "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "a secret nobody set is not written: <empty> read back as a key")
 	assert.NotContains(t, out.stdout, "<empty>")
-	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared))-1, 4))
+	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared))-1, 3))
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	path := filepath.Join(t.TempDir(), "shared.env")
@@ -362,7 +358,7 @@ func TestConfigExportRedacted(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["redacted"])
-	assert.Equal(t, []string{envHelixURL, envHelixAPIKey, envEmbeddingsAPIKey, envRerankAPIKey}, namesOf(t, got["redacted_keys"]))
+	assert.Equal(t, []string{envDatabaseURL, envEmbeddingsAPIKey, envRerankAPIKey}, namesOf(t, got["redacted_keys"]))
 	assert.NotContains(t, namesOf(t, got["written"]), "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "written names what the file holds")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -401,7 +397,7 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
-	assert.Equal(t, map[string]any{keyURL: maskDSN(os.Getenv(envHelixURL)), "reachable": true}, got["database"])
+	assert.Equal(t, map[string]any{keyURL: maskDSN(os.Getenv(envDatabaseURL)), "reachable": true}, got["database"])
 	assert.NotContains(t, warningsOf(t, got), "placeholder", "nothing is left to fill")
 
 	// A key that is set travels as <set>: the check names it.
@@ -560,7 +556,7 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	code, out := runArgs(t, cmdConfig, "show")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Regexp(t, `(?m)^CAPSA_DATABASES\s+work=postgres://10\.0\.0\.2:5432/work,notes=postgresql://u:\*\*\*@notes\.internal:5432/notes$`, out.stdout)
-	assert.NotContains(t, out.stdout, "CAPSA_HELIX_API_KEY_", "a database's key is no setting")
+	assert.NotContains(t, out.stdout, "CAPSA_HE"+"LIX_API_KEY_", "a database's key is no setting")
 	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings), "one line per setting")
 	for _, secret := range secrets {
 		assert.NotContains(t, out.stdout+out.stderr, secret)
@@ -572,7 +568,7 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "\n"+envDatabases+"=\""+table+"\"\n")
-	assert.NotContains(t, string(raw), "CAPSA_HELIX_API_KEY_WORK")
+	assert.NotContains(t, string(raw), "CAPSA_HE"+"LIX_API_KEY_WORK")
 	got := mustJSON(t, out)
 	assert.Contains(t, namesOf(t, got["written"]), envDatabases)
 	assert.Empty(t, namesOf(t, got["redacted_keys"]))

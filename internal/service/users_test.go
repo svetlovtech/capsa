@@ -385,17 +385,21 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 	require.Equal(t, []string{"disabled", "", fixturePassword, fixturePassword}, reasonsOf(t, rows))
 	// A refused row names a peer and its reason; a row of a login that is
 	// known names its user, and an unknown login is named nowhere (a
-	// password typed into the login's field must not reach the log).
+	// password typed into the login's field must not reach the log). The
+	// detail is jsonb: its text form is the server's, so the keys are asked
+	// of the decoded row.
 	var unknown string
 	for _, row := range rows {
 		if row.Action != auditSessionLogin {
 			continue
 		}
-		if !strings.Contains(string(row.Detail), `"reason":"`) {
+		var detail map[string]any
+		require.NoError(t, json.Unmarshal(row.Detail, &detail))
+		if _, refused := detail["reason"]; !refused {
 			require.Equal(t, "user:alice", row.Actor)
 			continue
 		}
-		require.Contains(t, string(row.Detail), `"peer":"10.0.0.9"`)
+		require.Equal(t, "10.0.0.9", detail["peer"])
 		if row.Actor == "" {
 			unknown = string(row.Detail)
 		} else {

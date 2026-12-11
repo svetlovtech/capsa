@@ -59,6 +59,11 @@ func DoctorDatabase(ctx context.Context, dsn string, fix bool, logger *slog.Logg
 	if err != nil {
 		return nil, err
 	}
+	if st == nil {
+		// The ledger check failed and said so: the rest reads a schema that is not this binary's.
+		r.setReady()
+		return r, nil
+	}
 	if err := r.checkSettings(ctx, db); err != nil {
 		return nil, err
 	}

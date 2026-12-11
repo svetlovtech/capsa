@@ -40,7 +40,7 @@ func newDoctorCmd(c *cli) *cobra.Command {
 				if c.cfg.DatabaseURL != "" {
 					return errors.New("the database is not ready for capsa: see the checks above")
 				}
-				return errors.New("the HelixDB server is not ready for capsa: see the checks above")
+				return errors.New("the database is not ready for capsa: see the checks above")
 			}
 			return nil
 		},

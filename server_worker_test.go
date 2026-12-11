@@ -263,10 +263,11 @@ func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
 			name:      "a page a pass: a row the page left is never deleted before a fold counts it",
 			retention: 30,
 			seeded:    []seed{{1001, 31 * day}},
-			// A full page folds a thousand less one, and the prune takes what it folded:
-			// two stay, the next pass folds them, and no prune runs again that hour.
+			// A full page folds a thousand, and the prune deletes what the
+			// watermark says was folded: one stays, the next pass folds it,
+			// and no prune runs again that hour.
 			lines: []string{"capsa: query log rows pruned", "capsa: query log rows folded"},
-			want:  queryLogShape{rows: 1_001 - (store.QueryLogFoldPage - 1), oldest: 31 * day, youngest: 31 * day},
+			want:  queryLogShape{rows: 1, oldest: 31 * day, youngest: 31 * day},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

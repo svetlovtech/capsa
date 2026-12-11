@@ -24,9 +24,10 @@
 
 ### Changed
 
+- **backup** — a copy of the data is `pg_dump`: of the home database and of each `CAPSA_DATABASES` names.
+- **tests** — the suite runs against PostgreSQL alone: a container of the repository's database image (`PG_IMAGE`), a server of the host's own (`PG_BIN`) or an adopted one (`DATABASE_URL`); without one of the three the tests say so and skip.
+- **adminui** — System — State names the database: the server's version, the two extensions with theirs, and the ledger (applied, pending). Identifiers and versions, never an address.
 - **search** — the hybrid of the vector search and the word search is the search's default: both legs are asked at once under one filter and their orders are fused by reciprocal rank at k = 60; a hit's `score` is its rank's share. `memory_search` takes `mode` (`hybrid`, the default; `vector`; `word`), the HTTP API's search the same, and `capsa eval run --mode hybrid` asks it. One leg failing leaves the other to answer, and `fallback_reason` names which.
-- **search** — the word search on PostgreSQL is BM25 by pg_textsearch under the `simple` configuration: no language named, no stem. Through the product it finds 52.9 % R@5 and MRR@10 0.375 where the store before found 58.6 % and 0.419 (the private corpus, 70 answerable questions, 2026-12-11; [the benchmark](docs/benchmark.md)); with `CAPSA_FTS_NORM=1` it finds 58.6 % and 0.410.
-- **store** — the store is PostgreSQL 17 with pgvector and pg_textsearch: one database, the one `CAPSA_DATABASE_URL` names, the schema's ledger applied at every start. A write is one transaction with its row of the change feed in it, a page is one indexed query with a keyset cursor, and a task's lease is claimed by one statement on the server's clock. An installation moves the bundles' way: export every bundle with 0.4.x, import it here, and make the tokens and the users again — versions, the audit log, the query log and the usage start anew.
 - **smoke** — `scripts/smoke.sh` walks PostgreSQL: it starts the repository's database image (pinned by its digest, the preload line on the server's command, the two extensions made by the first start's init script), or takes `SMOKE_DATABASE_URL`; `SMOKE_HELIX_URL` and `SMOKE_HELIX_IMAGE` are gone, and the Makefile passes the new names through.
 - **build** — the toolchain `go.mod` names is go1.27.5 (released 2026-12-08): `net/http`'s GO-2026-7052, CVE-2026-97047, is fixed there.
 - **mcp** — the server's instructions are a working agreement: five rules — search before you decide, a task is a capsa task, store while the context lives, capsa is the store, no secrets — a rule that names a tool sent only to a token that has it (the task's needs `task_create`, the store's `memory_store`), the text of `CAPSA_INSTRUCTIONS_FILE` standing after the agreement instead of replacing it, and every tool's description saying when to reach for it.
@@ -40,6 +41,7 @@
 
 ### Fixed
 
+- **import** — a run whose own row the store refuses answers `complete: false`: the row is the one awaited write of the run, and nothing durable says the run is complete while it did not land.
 - **adminui** — a search run again from the query log sets the Search screen's reranker control to the reranker it ran with, On or Off, and the next search sends the same.
 - **tasks** — a task held by another token is refused by its own words, the task and the holder; a refusal never says that a token may not access the bundle it is reading.
 - **eval** — `capsa eval run --rerank MODEL` asks the reranker on every question of its arm, whatever the switch of the mode says; the report names the model only when it ordered an answer, and a run where it ordered none exits 1.
@@ -53,7 +55,8 @@
 
 ### Removed
 
-- **store** — HelixDB leaves the repository: the graph's store, `internal/helixdb` and `docs/helixdb.md` are gone, and every test stands on PostgreSQL.
+- **benchmark** — the harnesses of the public sets (BEIR, RuBQ 2.0, LoCoMo and the resource tables) leave with the store before 0.5.0: they spoke to it. Their figures stay in `docs/benchmark.md` with their day and their commands as they were run; the harnesses are made again on PostgreSQL. The workflows «Eval RuBQ» and the provider's count go with them.
+- **store** — HelixDB leaves the repository: the graph's store, `internal/helixdb` and `docs/helixdb.md` are gone, and the tests stand on PostgreSQL; the pins that stood on its wire alone — the console's login, the bearer's gate, the change feed's rows of an import — are made again in #524.
 - **config** — `CAPSA_HELIX_URL`, `CAPSA_HELIX_API_KEY`, `CAPSA_HELIX_DATABASES` and a name's `CAPSA_HELIX_API_KEY_*` are read no more: an environment that holds one is refused by its name (`... was removed: capsa stores on PostgreSQL; name CAPSA_DATABASE_URL (a postgres:// address)`).
 
 ## [0.4.0] - 2026-12-09
