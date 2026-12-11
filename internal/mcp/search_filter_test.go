@@ -102,3 +102,44 @@ func TestSearchTakesWhereTagsMatchAndTheUpdatedRange(t *testing.T) {
 	assert.ElementsMatch(t, every, paths(`,"updated_before":"`+cutText+`"`))
 	assert.Equal(t, []string{"notes/later"}, paths(`,"updated_after":"`+cutText+`","updated_before":"2999-01-01"`))
 }
+
+// A listing's cursor is bound to its where: one answered for a where and sent with another — or with none — is
+// refused as a cursor of another listing is, and omitted and an empty object are one where.
+func TestListCursorIsBoundToItsWhere(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range []struct{ path, owner string }{{"notes/one", "alice"}, {"notes/two", "bob"}, {"notes/three", "alice"}} {
+		f.put(t, "kb", c.path, "---\ntype: Note\ntitle: "+c.path+"\nowner: "+c.owner+"\n---\nзапись "+c.path+"\n")
+	}
+	e := f.endpoint(t, f.plain[tokenWriter])
+	pathsOf := func(out map[string]any) []string {
+		rows, ok := out["concepts"].([]any)
+		require.True(t, ok, "the answer carries concepts: %v", out)
+		paths := make([]string, 0, len(rows))
+		for _, r := range rows {
+			m, ok := r.(map[string]any)
+			require.True(t, ok)
+			path, ok := m["path"].(string)
+			require.True(t, ok)
+			paths = append(paths, path)
+		}
+		return paths
+	}
+	next := func(out map[string]any) string {
+		cursor, _ := out["next_cursor"].(string)
+		return cursor
+	}
+	withOwner := `"bundle":"kb","limit":1,"where":{"owner":"alice"}`
+	first := e.must(toolMemoryList, `{`+withOwner+`}`)
+	require.NotEmpty(t, next(first), "more rows of the where follow")
+	second := e.must(toolMemoryList, `{`+withOwner+`,"cursor":"`+next(first)+`"}`)
+	assert.Equal(t, []string{"notes/three"}, pathsOf(second))
+	assert.Empty(t, next(second), "the where's last row")
+
+	for _, args := range []string{`"bundle":"kb","limit":1,"where":{"owner":"bob"}`, `"bundle":"kb","limit":1`} {
+		assert.Contains(t, e.fails(toolMemoryList, `{`+args+`,"cursor":"`+next(first)+`"}`), "another listing", args)
+	}
+
+	plain := e.must(toolMemoryList, `{"bundle":"kb","limit":1}`)
+	empty := e.must(toolMemoryList, `{"bundle":"kb","limit":1,"where":{},"cursor":"`+next(plain)+`"}`)
+	assert.Equal(t, []string{"notes/two"}, pathsOf(empty), "omitted and an empty object are one where")
+}

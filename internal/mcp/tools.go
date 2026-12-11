@@ -802,9 +802,10 @@ func listAfter(in *listInput) (string, *gomcp.CallToolResult) {
 		return "", nil
 	}
 	c, err := decodeCursor(in.Cursor)
-	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated
+	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated &&
+		c.Where == whereOf(in.Where)
 	if !same {
-		return "", invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix or include_deprecated); start again without it")
+		return "", invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix, include_deprecated or where); start again without it")
 	}
 	return c.After, nil
 }
@@ -828,7 +829,7 @@ func listPage(s *Server, in *listInput, page *service.ConceptPage) *listOutput {
 	pageOf := func(rows []rowView) *listOutput {
 		o := listOutput{Concepts: rows, Slim: slim}
 		if len(rows) > 0 {
-			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, After: rows[len(rows)-1].Path})
+			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, Where: whereOf(in.Where), After: rows[len(rows)-1].Path})
 		}
 		return &o
 	}
