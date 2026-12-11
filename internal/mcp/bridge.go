@@ -1,0 +1,472 @@
+// The bridge: `capsa mcp` on a machine that reaches a server alone (CAPSA_SERVER_URL). The stdio
+// binding on its own streams, the Streamable HTTP binding to the server's /mcp, built on the SDK's
+// client transport: it posts every message as the revision says and reads both forms of an answer.
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// The two settings the bridge runs on, as its errors name them.
+const (
+	serverEnv = "CAPSA_SERVER_URL"
+	tokenEnv  = "CAPSA_TOKEN"
+)
+
+const (
+	// versionHeader is the revision's MCP-Protocol-Version.
+	versionHeader = "Mcp-Protocol-Version"
+	// pingID names the bridge's own request at the start: its answer is never written.
+	pingID = "capsa-bridge-ping"
+	// outQueue is how many answers may wait for stdout.
+	outQueue = 64
+	// methodCancelled is the client's cancellation of a request.
+	methodCancelled = "notifications/cancelled"
+)
+
+// ErrTokenRefused: the server refused the token in CAPSA_TOKEN.
+var ErrTokenRefused = errors.New(tokenEnv + " is not an active token: the server refused it")
+
+// BridgeOptions names the server the bridge carries to, and as whom.
+type BridgeOptions struct {
+	// ServerURL is the base address CAPSA_SERVER_URL names: a scheme, a host and a port at most.
+	ServerURL string
+	// Token is the bearer, CAPSA_TOKEN.
+	Token string
+	// Logger receives the bridge's diagnostics; nil discards them. Nothing of the protocol
+	// reaches it.
+	Logger *slog.Logger
+}
+
+// Bridge carries the stdio binding on in and out to the /mcp of the server named: every message of
+// the client is posted as the Streamable HTTP binding says, and every message of the server is
+// written to out as the SDK decodes it — params, result and error.data as they came — and nothing
+// else reaches out. Before the first byte of in is read, one ping asks the server whether it is
+// there and the token is active. The end of in ends the bridge: what is in flight is dropped.
+func Bridge(ctx context.Context, in io.Reader, out io.Writer, opts BridgeOptions) error {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	b := &bridge{logger: opts.Logger, inFlight: map[string]*pending{}}
+	base := http.DefaultTransport
+	if t, ok := base.(*http.Transport); ok {
+		base = t.Clone()
+	}
+	tr := &gomcp.StreamableClientTransport{
+		Endpoint:   opts.ServerURL + "/mcp",
+		HTTPClient: &http.Client{Transport: &carrier{base: base, token: opts.Token, b: b}},
+		// The server keeps no session, so an interrupted stream cannot be resumed: a retry ends as
+		// the first attempt did.
+		MaxRetries: -1,
+	}
+	conn, err := tr.Connect(ctx)
+	if err != nil {
+		return fmt.Errorf("%s names a server the bridge cannot address: %w", serverEnv, err)
+	}
+	b.conn = conn
+	defer func() { _ = conn.Close() }()
+	if err := b.probe(ctx); err != nil {
+		return err
+	}
+	return b.run(ctx, in, out)
+}
+
+// bridge is one run: the SDK's connection, the calls in flight and the version the client names.
+type bridge struct {
+	conn   sdkConn
+	logger *slog.Logger
+
+	mu sync.Mutex
+	// inFlight is a call from its posting to its answer, by the key of its id.
+	inFlight map[string]*pending
+	// version is what the client's last request named in its _meta: a notification's body names none.
+	version string
+	// undecodable counts the lines of stdin that were not a message.
+	undecodable int
+}
+
+// sdkConn is the part of the SDK's connection the bridge uses.
+type sdkConn interface {
+	Read(ctx context.Context) (jsonrpc.Message, error)
+	Write(ctx context.Context, msg jsonrpc.Message) error
+	Close() error
+}
+
+// pending is a call in flight: the context its request runs under, and what the server answered.
+type pending struct {
+	cancel context.CancelFunc
+	rep    *reply
+	// dropped: the client cancelled the call; its answer is not written.
+	dropped bool
+}
+
+// replyKey carries a reply through a request's context to the carrier.
+type replyKey struct{}
+
+// reply is what the server answered a request: filled by the carrier.
+type reply struct {
+	status int
+	// got: the headers arrived. stream: the answer is an SSE stream, which a cancellation closes.
+	got, stream bool
+	// body is the answer as it came when the status is not 2xx.
+	body *bytes.Buffer
+}
+
+// carrier is the HTTP client's transport: the bearer on every request, the protocol version a
+// notification's body does not name, and — through the context of a call — what the server answered.
+// The SDK's transport sets the rest of the metadata headers from the body of a message that names a
+// version in its _meta.
+type carrier struct {
+	base  http.RoundTripper
+	token string
+	b     *bridge
+}
+
+func (c *carrier) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	if req.Header.Get(versionHeader) == "" {
+		if v := c.b.versionOf(); v != "" {
+			req.Header.Set(versionHeader, v)
+		}
+	}
+	resp, err := c.base.RoundTrip(req)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // a RoundTripper's error is the client's to word
+	}
+	rep, _ := req.Context().Value(replyKey{}).(*reply)
+	if rep == nil {
+		return resp, nil
+	}
+	c.b.mu.Lock()
+	rep.status, rep.got = resp.StatusCode, true
+	media, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+	rep.stream = strings.EqualFold(strings.TrimSpace(media), "text/event-stream")
+	c.b.mu.Unlock()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		rep.body = &bytes.Buffer{}
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.TeeReader(resp.Body, rep.body), resp.Body}
+	}
+	return resp, nil
+}
+
+func (b *bridge) versionOf() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.version
+}
+
+// probe asks the server once, before stdin is read: a ping through the same transport.
+func (b *bridge) probe(ctx context.Context) error {
+	rep := &reply{}
+	id, err := jsonrpc.MakeID(pingID)
+	if err != nil {
+		return fmt.Errorf("the ping of the start: %w", err)
+	}
+	ping := &jsonrpc.Request{Method: "ping", ID: id}
+	if err := b.conn.Write(context.WithValue(ctx, replyKey{}, rep), ping); err != nil {
+		switch {
+		case refused(rep.status):
+			return ErrTokenRefused
+		case rep.status != 0:
+			return fmt.Errorf("%s names a server that answered %d to a ping", serverEnv, rep.status)
+		}
+		return fmt.Errorf("%s names a server that is not reached: %w", serverEnv, cause(err))
+	}
+	for {
+		msg, err := b.conn.Read(ctx)
+		if err != nil {
+			return fmt.Errorf("%s names a server that did not answer a ping: %w", serverEnv, cause(err))
+		}
+		resp, ok := msg.(*jsonrpc.Response)
+		if !ok || idKey(resp.ID) != idKey(id) {
+			continue
+		}
+		if resp.Error != nil {
+			return fmt.Errorf("%s names a server that refused a ping", serverEnv)
+		}
+		return nil
+	}
+}
+
+// refused: the status of a token the server did not accept.
+func refused(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden
+}
+
+// run is the bridge itself, until in ends or a message fails to be carried.
+func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	outbound := make(chan []byte, outQueue)
+	var once sync.Once
+	var failure error
+	// stop ends the bridge; the first call says why.
+	stop := func(err error) {
+		once.Do(func() {
+			failure = err
+			cancel()
+		})
+	}
+	var carries, readers sync.WaitGroup
+	// carried spawns a message's posting; none is spawned once the bridge stops.
+	carried := func(fn func()) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		carries.Go(fn)
+	}
+	// stdout's one writer. A failed write ends the bridge, and the writer keeps draining.
+	var wrote sync.WaitGroup
+	wrote.Go(func() {
+		for data := range outbound {
+			if _, err := out.Write(data); err != nil {
+				stop(fmt.Errorf("stdout: %w", err))
+				for range outbound {
+				}
+				return
+			}
+		}
+	})
+	// The server's messages.
+	readers.Go(func() {
+		for {
+			msg, err := b.conn.Read(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					stop(fmt.Errorf("the server's stream ended: %w", cause(err)))
+				}
+				return
+			}
+			if resp, ok := msg.(*jsonrpc.Response); ok && !b.answerArrived(resp.ID) {
+				continue
+			}
+			data, err := jsonrpc.EncodeMessage(msg)
+			if err != nil {
+				stop(fmt.Errorf("a message of the server could not be written: %w", cause(err)))
+				return
+			}
+			outbound <- append(data, '\n')
+		}
+	})
+	// The client's messages. The reader is not waited for: a stdin that stays open and silent
+	// cannot be interrupted, and in is closed when the bridge ends.
+	r := bufio.NewReader(in)
+	go func() {
+		for {
+			line, err := r.ReadBytes('\n')
+			if len(bytes.TrimSpace(line)) > 0 {
+				if msg, derr := jsonrpc.DecodeMessage(line); derr != nil {
+					b.undecodable++
+					if b.undecodable == 1 {
+						b.logger.Warn("a line of stdin is not a JSON-RPC message; it is dropped")
+					}
+				} else {
+					// Admitted in the order the lines came: a cancellation finds the call it names.
+					f := b.admit(ctx, msg)
+					carried(func() {
+						if cerr := b.carry(ctx, f, msg, outbound); cerr != nil {
+							stop(cerr)
+						}
+					})
+				}
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					stop(fmt.Errorf("stdin: %w", err))
+				} else {
+					stop(nil)
+				}
+				return
+			}
+		}
+	}()
+	<-ctx.Done()
+	_ = b.conn.Close()
+	carries.Wait()
+	readers.Wait()
+	close(outbound)
+	wrote.Wait()
+	if closer, ok := in.(io.Closer); ok {
+		_ = closer.Close()
+	}
+	return failure
+}
+
+// flight is a message as the stdin reader admits it: a call's own context, and what the server
+// answered it.
+type flight struct {
+	ctx context.Context
+	rep *reply
+	key string // a call's; "" for the rest
+}
+
+// admit is the stdin reader's look at a message, in the order the lines came: the version a request
+// names, the cancellation of a call in flight, and a call's own context. A call is in flight from
+// here to its answer.
+func (b *bridge) admit(ctx context.Context, msg jsonrpc.Message) *flight {
+	f := &flight{ctx: ctx, rep: &reply{}}
+	req, isRequest := msg.(*jsonrpc.Request)
+	if !isRequest {
+		return f
+	}
+	b.rememberVersion(req.Params)
+	if !req.IsCall() {
+		if req.Method == methodCancelled {
+			b.cancelCall(req.Params)
+		}
+		return f
+	}
+	callCtx, cancel := context.WithCancel(context.WithValue(ctx, replyKey{}, f.rep))
+	f.ctx, f.key = callCtx, idKey(req.ID)
+	b.mu.Lock()
+	b.inFlight[f.key] = &pending{cancel: cancel, rep: f.rep}
+	b.mu.Unlock()
+	return f
+}
+
+// carry posts one message of the client as it came, beside the others.
+func (b *bridge) carry(ctx context.Context, f *flight, msg jsonrpc.Message, outbound chan<- []byte) error {
+	if err := b.conn.Write(f.ctx, msg); err != nil {
+		// The context of a cancelled call is not the bridge's to blame: closing the posting is
+		// what the cancellation asked.
+		cancelled := f.ctx.Err() != nil
+		if f.key != "" {
+			b.forget(f.key)
+		}
+		if cancelled {
+			return nil
+		}
+		return b.notCarried(ctx, err, *f.rep, outbound)
+	}
+	return nil
+}
+
+// rememberVersion keeps what a request's _meta names as the protocol version.
+func (b *bridge) rememberVersion(params json.RawMessage) {
+	var p struct {
+		Meta map[string]json.RawMessage `json:"_meta"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return
+	}
+	raw, ok := p.Meta[gomcp.MetaKeyProtocolVersion]
+	if !ok {
+		return
+	}
+	var v string
+	if json.Unmarshal(raw, &v) != nil || v == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.version = v
+}
+
+// cancelCall: the client cancelled a call in flight. A stream is closed by the cancellation, and a
+// posting still in flight; an answer that is being read whole is read, and dropped.
+func (b *bridge) cancelCall(params json.RawMessage) {
+	var p struct {
+		RequestID any `json:"requestId"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return
+	}
+	id, err := jsonrpc.MakeID(p.RequestID)
+	if err != nil || !id.IsValid() {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if call, ok := b.inFlight[idKey(id)]; ok {
+		call.dropped = true
+		if !call.rep.got || call.rep.stream {
+			call.cancel()
+		}
+	}
+}
+
+// forget: a call whose posting failed is out of flight.
+func (b *bridge) forget(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if call, ok := b.inFlight[key]; ok {
+		delete(b.inFlight, key)
+		call.cancel()
+	}
+}
+
+// answerArrived: false for the answer to a call the client cancelled. A call's context ends here.
+func (b *bridge) answerArrived(id jsonrpc.ID) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	call, ok := b.inFlight[idKey(id)]
+	if !ok {
+		return true
+	}
+	delete(b.inFlight, idKey(id))
+	call.cancel()
+	return !call.dropped
+}
+
+// notCarried words the failure of a message that was not carried. The server's own refusal of a
+// message — a JSON-RPC error under a status that is not 2xx — is written as it came.
+func (b *bridge) notCarried(ctx context.Context, err error, rep reply, outbound chan<- []byte) error {
+	switch {
+	case refused(rep.status):
+		return ErrTokenRefused
+	case rep.body != nil && rep.body.Len() > 0:
+		if _, derr := jsonrpc.DecodeMessage(rep.body.Bytes()); derr == nil {
+			outbound <- append(rep.body.Bytes(), '\n')
+			return nil
+		}
+	}
+	if ctx.Err() != nil {
+		return nil //nolint:nilerr // stdin ended, or a signal: the message is dropped with what is in flight
+	}
+	if rep.status != 0 {
+		return fmt.Errorf("the server answered %d to a message: the bridge ends", rep.status)
+	}
+	return fmt.Errorf("a message did not reach the server: %w", cause(err))
+}
+
+// idKey is an id as the bridge keys it: a number and a string never meet.
+func idKey(id jsonrpc.ID) string {
+	if s, ok := id.Raw().(string); ok {
+		return "s" + s
+	}
+	return fmt.Sprintf("n%v", id.Raw())
+}
+
+// cause is an error without the SDK's wording around it: the failure itself.
+func cause(err error) error {
+	if uerr, ok := errors.AsType[*url.Error](err); ok {
+		err = uerr.Err
+	}
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return err
+		}
+		err = next
+	}
+}
