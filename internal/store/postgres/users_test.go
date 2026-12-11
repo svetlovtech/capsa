@@ -33,6 +33,50 @@ func TestSuiteUsers(t *testing.T) {
 	storetest.Users(t, newEmptyStore)
 }
 
+// TestSuiteUserRoles is the suite of a user's role and grants, as storetest writes it.
+func TestSuiteUserRoles(t *testing.T) {
+	storetest.UserRoles(t, newEmptyStore)
+}
+
+// A user made as the first migration made one — with no column for a role — is an admin after the upgrade:
+// the column's default is the absence of the property, and nobody is locked out. The user's sessions are an
+// admin's too, and a role outside the two is refused where it is named.
+func TestAUserWithNoRoleRecordedIsAnAdmin(t *testing.T) {
+	r, pg := usersStore(t)
+	ctx := t.Context()
+	db := pg.DB(t)
+	_, err := db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at) VALUES ('u1', 'ada', 'held', now())`)
+	require.NoError(t, err)
+
+	for name, get := range map[string]func() (*store.User, error){
+		"by id":    func() (*store.User, error) { return r.GetUser(ctx, "u1") },
+		"by login": func() (*store.User, error) { return r.GetUserByLogin(ctx, "ada") },
+	} {
+		got, err := get()
+		require.NoError(t, err, name)
+		assert.Equal(t, store.RoleAdmin, got.Role, name)
+		assert.Empty(t, got.Bundles, name)
+	}
+	users, err := r.ListUsers(ctx)
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	assert.Equal(t, store.RoleAdmin, users[0].Role)
+
+	made, err := r.CreateSession(ctx, "u1", sessionHashOf(1), time.Hour, nil)
+	require.NoError(t, err)
+	assert.Equal(t, store.RoleAdmin, made.Role)
+	read, err := r.GetSession(ctx, made.Hash)
+	require.NoError(t, err)
+	assert.Equal(t, store.RoleAdmin, read.Role)
+	assert.Empty(t, read.BundleIDs, "no grant: every bundle, as an admin's")
+
+	// The check names the two: nothing else is written, on a make or on a change.
+	_, err = db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at, role) VALUES ('u2', 'bob', 'held', now(), 'owner')`)
+	assert.Error(t, err, "a role outside the two is not made")
+	_, err = db.ExecContext(ctx, `UPDATE users SET role = 'root' WHERE id = 'u1'`)
+	assert.Error(t, err, "and is not set")
+}
+
 // usersStore is the store on an empty database, and the database: a test that holds a connection of its own
 // beside the store's asks for both.
 func usersStore(t *testing.T) (store.Store, *testdb.PG) {

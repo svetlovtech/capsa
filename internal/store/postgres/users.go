@@ -3,8 +3,10 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -22,17 +24,28 @@ import (
 // session's, refuses a session made twice under one hash, a caller's bug: its refusal is the index's own.
 const idxUserLogin = "users_by_login"
 
-// userColumns is what every read of a user selects, in scanUser's order.
-const userColumns = `id, login, password_hash, created_at, disabled_at`
+// userColumns is what every read of a user selects, in scanUser's order: the user's row with its role, and the
+// bundles it is given — id and slug, in slug order — read under the primary key of user_bundles.
+const userColumns = `id, login, password_hash, created_at, disabled_at, role, (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug) ORDER BY b.slug), '[]'::json)
+		FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = users.id)`
 
 // sessionColumns is what a stored session answers, in scanSession's order. A session's data holds the login of
-// its user as it stood when the session was made, so the one read of a session names its token.
-const sessionColumns = `id, user_id, data->>'user_login', hash, created_at, expires_at, last_seen_at`
+// its user as it stood when the session was made, so the one read of a session names its token. The two last
+// are the user's grants as they stand where the session is read — the role and the ids of the bundles it is
+// given, and an empty list is none — so a grant given or taken is seen at the next request, with no new login.
+// grantsOfInserted is for the RETURNING of the session's own insert, grantsOfJoined for the read beside its user.
+const (
+	grantsOfInserted = `(SELECT usr.role FROM users usr WHERE usr.id = sessions.user_id),
+		(SELECT COALESCE(json_agg(ub.bundle_id ORDER BY ub.bundle_id), '[]'::json) FROM user_bundles ub WHERE ub.user_id = sessions.user_id)`
+	grantsOfJoined = `u.role, (SELECT COALESCE(json_agg(ub.bundle_id ORDER BY ub.bundle_id), '[]'::json) FROM user_bundles ub WHERE ub.user_id = u.id)`
 
-// getSessionSQL resolves a session in one statement, live on the database's clock, beside its user's state.
-// The read goes through the unique index of the hash.
-const getSessionSQL = `SELECT s.id, s.user_id, s.data->>'user_login', s.hash, s.created_at, s.expires_at, s.last_seen_at, u.disabled_at
-		FROM sessions s JOIN users u ON u.id = s.user_id
+	sessionColumns = `id, user_id, data->>'user_login', hash, created_at, expires_at, last_seen_at, ` + grantsOfInserted
+)
+
+// getSessionSQL resolves a session in one statement, live on the database's clock, beside its user's state and
+// grants. The read goes through the unique index of the hash.
+const getSessionSQL = `SELECT s.id, s.user_id, s.data->>'user_login', s.hash, s.created_at, s.expires_at, s.last_seen_at, ` + grantsOfJoined + `,
+		u.disabled_at FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.hash = $1 AND s.expires_at > now()`
 
 // expireSQL is the janitor's statement: one page of the sessions that ran out, those that ended first at the
@@ -54,8 +67,12 @@ func scanUser(scan func(dest ...any) error) (*store.User, error) {
 		u        store.User
 		disabled sql.NullTime
 	)
-	if err := scan(&u.ID, &u.Login, &u.PasswordHash, &u.CreatedAt, &disabled); err != nil {
+	var bundles []byte
+	if err := scan(&u.ID, &u.Login, &u.PasswordHash, &u.CreatedAt, &disabled, &u.Role, &bundles); err != nil {
 		return nil, err
+	}
+	if err := json.Unmarshal(bundles, &u.Bundles); err != nil {
+		return nil, fmt.Errorf("the bundles of a user: %w", err)
 	}
 	u.CreatedAt = utc(u.CreatedAt)
 	if disabled.Valid {
@@ -68,11 +85,24 @@ func scanUser(scan func(dest ...any) error) (*store.User, error) {
 // scanSession decodes one row of sessionColumns: the session as it is stored, its times the database's, in UTC.
 func scanSession(scan func(dest ...any) error) (*store.Session, error) {
 	var (
-		s    store.Session
-		seen sql.NullTime
+		s       store.Session
+		seen    sql.NullTime
+		bundles []byte
 	)
-	if err := scan(&s.ID, &s.UserID, &s.UserLogin, &s.Hash, &s.CreatedAt, &s.ExpiresAt, &seen); err != nil {
+	if err := scan(&s.ID, &s.UserID, &s.UserLogin, &s.Hash, &s.CreatedAt, &s.ExpiresAt, &seen, &s.Role, &bundles); err != nil {
 		return nil, err
+	}
+	if s.Role == "" {
+		s.Role = store.RoleAdmin // the absence of the property is the admin's
+	}
+	if len(bundles) > 0 {
+		var ids []string
+		if err := json.Unmarshal(bundles, &ids); err != nil {
+			return nil, fmt.Errorf("the bundles of a session's user: %w", err)
+		}
+		if len(ids) > 0 {
+			s.BundleIDs = ids // none is nil, never an empty list: an empty list is every bundle
+		}
 	}
 	s.CreatedAt, s.ExpiresAt = utc(s.CreatedAt), utc(s.ExpiresAt)
 	if seen.Valid {
@@ -92,43 +122,50 @@ func loginTaken(err error) error {
 	return err
 }
 
-// CreateUser stores a user and, when audit is given, records its row in the same transaction: the row names
-// the user by its id. Six creators of one login leave one user. The login is read first, and one that is taken
-// is refused with ErrLoginTaken before anything is written; between that read and the write another creator may
-// land, and the login's unique index refuses the loser the same way. passwordHash is held as it is given.
+// CreateUser stores a user as an admin, given no bundle — the way every user was made before roles were
+// recorded (CreateUserAs is the way with a role and bundles).
 func (s *Store) CreateUser(ctx context.Context, login, passwordHash string, audit *store.AuditRow) (*store.User, error) {
+	return s.CreateUserAs(ctx, login, passwordHash, store.RoleAdmin, nil, audit)
+}
+
+// CreateUserAs stores a user with a role and the bundles it is given — one transaction, so no user of role user
+// stands without a bundle (ErrUserNoBundle, refused before anything is written) — and, when audit is given,
+// records its row in the same transaction: the row names the user by its id. Six creators of one login leave one
+// user. The login is read first, and one that is taken is refused with ErrLoginTaken before anything is written;
+// between that read and the write another creator may land, and the login's unique index refuses the loser the
+// same way. passwordHash is held as it is given. A bundle id that is not stored gets no row and no error: the
+// service refuses an unknown slug before it comes here.
+func (s *Store) CreateUserAs(ctx context.Context, login, passwordHash, role string, bundleIDs []string, audit *store.AuditRow) (*store.User, error) {
 	const op = "create user"
+	if role == store.RoleUser && len(bundleIDs) == 0 {
+		return nil, store.ErrUserNoBundle
+	}
 	if _, err := s.GetUserByLogin(ctx, login); err == nil {
 		return nil, store.ErrLoginTaken
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	insert := func(q userDB) (*store.User, error) {
-		u, err := scanUser(q.QueryRowContext(ctx, `INSERT INTO users (id, login, password_hash, created_at)
-			VALUES (gen_random_uuid()::text, $1, $2, now()) RETURNING `+userColumns, login, passwordHash).Scan)
-		if err != nil {
-			return nil, loginTaken(mapErr(err))
-		}
-		return u, nil
-	}
-	if audit == nil {
-		u, err := insert(s.db)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
-		}
-		return u, nil
-	}
 	var made *store.User
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		u, err := insert(tx)
+		var id string
+		err := tx.QueryRowContext(ctx, `INSERT INTO users (id, login, password_hash, created_at, role)
+			VALUES (gen_random_uuid()::text, $1, $2, now(), $3) RETURNING id`, login, passwordHash, role).Scan(&id)
 		if err != nil {
-			return err
+			return loginTaken(mapErr(err))
 		}
-		if err := auditRow(ctx, tx, *audit, nil, u.ID, audit.Extra); err != nil {
-			return err
+		if len(bundleIDs) > 0 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id)
+				SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, id, uniq(bundleIDs)); err != nil {
+				return mapErr(err)
+			}
 		}
-		made = u
-		return nil
+		if audit != nil {
+			if err := auditRow(ctx, tx, *audit, nil, id, audit.Extra); err != nil {
+				return err
+			}
+		}
+		made, err = scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, id).Scan)
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrLoginTaken) {
@@ -138,6 +175,102 @@ func (s *Store) CreateUser(ctx context.Context, login, passwordHash string, audi
 	}
 	s.wakeFeed()
 	return made, nil
+}
+
+// uniq answers values without a repeat, in their order.
+func uniq(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// setUserRoleSQL changes the role of one user. Two guards stand in the one statement, so two admins demoting
+// themselves at once leave one: the admins are locked in id order and counted where they stand — a row another
+// request demoted meanwhile fails the condition again and is not counted — and the count must be above one;
+// and a user is made only where a bundle is given. A row that needs no change (the role is the one asked) moves
+// nothing.
+const setUserRoleSQL = `WITH admins AS (SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE)
+	UPDATE users SET role = $2 WHERE id = $1 AND role <> $2
+	AND ($2 <> 'user' OR (SELECT count(*) FROM admins) > 1)
+	AND ($2 <> 'user' OR EXISTS (SELECT 1 FROM user_bundles ub WHERE ub.user_id = users.id))`
+
+// SetUserRole sets a user's role and, when audit is given, its row in the same transaction. A user already in
+// the role asked for is no error: nothing is written and no row. The last admin is never demoted — ErrLastAdmin —
+// and role user is given only to a user that holds a bundle: ErrUserNoBundle. An unknown id is ErrNotFound.
+func (s *Store) SetUserRole(ctx context.Context, id, role string, audit *store.AuditRow) error {
+	return s.set(ctx, "set user role", audit, id, func(q userDB) (bool, error) {
+		n, err := rowsMoved(q.ExecContext(ctx, setUserRoleSQL, id, role))
+		if err != nil {
+			return false, err
+		}
+		if n > 0 {
+			return true, nil
+		}
+		// Nothing moved: the user is not there, was in that role already, or was refused.
+		var current string
+		var given bool
+		err = q.QueryRowContext(ctx, `SELECT role, EXISTS (SELECT 1 FROM user_bundles ub WHERE ub.user_id = users.id) FROM users WHERE id = $1`, id).
+			Scan(&current, &given)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, store.ErrNotFound
+		}
+		if err != nil {
+			return false, mapErr(err)
+		}
+		switch {
+		case current == role:
+			return false, nil
+		case role == store.RoleUser && !given:
+			return false, store.ErrUserNoBundle
+		default:
+			return false, store.ErrLastAdmin
+		}
+	})
+}
+
+// setUserBundlesSQL replaces the grants of one user in one statement: a row outside the list goes, a row of the
+// list that stands not comes in, and the answer is how many moved — the same list again moves nothing, so no
+// audit row is written for it. Its two parts read one snapshot and never meet: a row goes only when it is
+// outside the list and comes in only when it is inside.
+const setUserBundlesSQL = `WITH gone AS (
+		DELETE FROM user_bundles WHERE user_id = $1 AND NOT (bundle_id = ANY($2::text[])) RETURNING 1),
+	added AS (
+		INSERT INTO user_bundles (user_id, bundle_id)
+		SELECT $1, id FROM bundles WHERE id = ANY($2::text[]) ON CONFLICT DO NOTHING RETURNING 1)
+	SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM added)`
+
+// SetUserBundles replaces the bundles a user is given and, when audit is given, writes its row in the same
+// transaction when something moved; the same list again moves nothing. An unknown id is ErrNotFound, and an id
+// that is no stored bundle gets no row: the service refuses an unknown slug before it comes here. A user of
+// role user keeps at least one — an empty list is refused with ErrUserNoBundle, before anything is written.
+// An admin's list may be emptied: the grants do nothing under admin.
+func (s *Store) SetUserBundles(ctx context.Context, id string, bundleIDs []string, audit *store.AuditRow) error {
+	return s.set(ctx, "set user bundles", audit, id, func(q userDB) (bool, error) {
+		var role string
+		err := q.QueryRowContext(ctx, `SELECT role FROM users WHERE id = $1`, id).Scan(&role)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, store.ErrNotFound
+		}
+		if err != nil {
+			return false, mapErr(err)
+		}
+		ids := uniq(bundleIDs)
+		if role == store.RoleUser && len(ids) == 0 {
+			return false, store.ErrUserNoBundle
+		}
+		if ids == nil {
+			ids = []string{} // an empty list reaches the statement as {}, never as NULL
+		}
+		var moved int
+		if err := q.QueryRowContext(ctx, setUserBundlesSQL, id, ids).Scan(&moved); err != nil {
+			return false, mapErr(err)
+		}
+		return moved > 0, nil
+	})
 }
 
 // GetUser returns the user by id. A disabled user is returned with DisabledAt set; an unknown one is ErrNotFound.
@@ -319,7 +452,8 @@ func (s *Store) CreateSession(ctx context.Context, userID, hash string, ttl time
 // GetSession resolves a session by the hash of what its holder sent: ONE statement, the read behind every
 // request to the admin API with a cookie. It is judged live on the database's clock where it is read: a
 // session that ran out and an unknown hash are both ErrNotFound. Its user disabled, it is refused in the same
-// statement: ErrUserDisabled.
+// statement: ErrUserDisabled — and a user of role user who holds no bundle (the cascade took the last one) is
+// closed out the same way. The session answers its user's role and the ids of its bundles as they stand there.
 func (s *Store) GetSession(ctx context.Context, hash string) (*store.Session, error) {
 	const op = "get session"
 	var disabled sql.NullTime
@@ -330,9 +464,9 @@ func (s *Store) GetSession(ctx context.Context, hash string) (*store.Session, er
 		return nil, store.ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	if disabled.Valid {
+	if disabled.Valid || (sess.Role == store.RoleUser && len(sess.BundleIDs) == 0) {
 		return nil, store.ErrUserDisabled
 	}
 	return sess, nil
