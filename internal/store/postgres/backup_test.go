@@ -491,7 +491,8 @@ func TestLedgerHolds(t *testing.T) {
 		}
 	}
 	older := len(known) - 2
-	theirTables := []string{ledgerTable}
+	theirTables := make([]string, 1, len(made))
+	theirTables[0] = ledgerTable
 	for _, m := range known[:older] {
 		theirTables = append(theirTables, tableNames(createTable, m.sql)...)
 	}
