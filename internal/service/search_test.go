@@ -16,13 +16,13 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
 func quietService(t *testing.T, provider embed.Provider, cfg Config) *Service {
 	t.Helper()
-	return New(store.New(testdb.New(t)), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+	return New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
 }
 
 // seedMany stores n single-chunk concepts that all match the query words.

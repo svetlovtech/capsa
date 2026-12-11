@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // importNote is the file of one note of a bundle an import fills: the name is its title and its text.
@@ -22,7 +22,7 @@ func importNote(name, text string) string {
 // A concept no import wrote is never taken from capsa.
 func TestImportTakesAFileOnlyOverItsOwnLastWrite(t *testing.T) {
 	var logs strings.Builder
-	svc := New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	svc := New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
 	root := writeFiles(t, map[string]string{
 		"a.md": importNote("A", "Text A."), "b.md": importNote("B", "Text B."), "c.md": importNote("C", "Text C."),
 		"d.md": importNote("D", "Text D."), "e.md": importNote("E", "Text E."),

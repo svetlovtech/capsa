@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -23,7 +23,7 @@ var wantManifest = okf.Manifest{Links: map[string]string{"depends_on": "depends-
 // manifestSvc is a service on the test server and a directory of one concept.
 func manifestSvc(t *testing.T) (svc *Service, root string) {
 	t.Helper()
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc = New(repo, nil, slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), Config{})
 	root = writeFiles(t, map[string]string{
 		"notes/kept.md": "---\ntype: Note\ntitle: Kept\ndescription: A kept note.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# Kept\n\nText.\n",

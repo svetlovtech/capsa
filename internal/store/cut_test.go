@@ -9,6 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// The paths and the needle the cutting's cases repeat.
+const (
+	pathAMD  = "a.md"
+	pathZMD  = "z.md"
+	needleAB = "a.b"
+)
+
 func TestCutLiteralTakesLinesWithTheirContext(t *testing.T) {
 	q := LiteralQuery{Needle: "CAPSA_EMBEDDINGS_MODEL", IgnoreCase: true, Context: 1}
 	concepts := []LiteralConcept{

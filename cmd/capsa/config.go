@@ -60,10 +60,6 @@ type setting struct {
 }
 
 var configSettings = []setting{
-	{name: "CAPSA_HELIX_URL", value: func(c *capsa.Config) string { return c.HelixURL }, dsn: true, scope: shared,
-		note: "the HelixDB server capsa talks to"},
-	{name: "CAPSA_HELIX_API_KEY", value: func(c *capsa.Config) string { return c.HelixAPIKey }, secret: true, scope: shared,
-		note: "the bearer key of an authenticating proxy in front of the server; empty for a server reached directly"},
 	{name: "CAPSA_DATABASE_URL", value: func(c *capsa.Config) string { return c.DatabaseURL }, dsn: true, scope: shared,
 		note: "the PostgreSQL database capsa opens: a connection string in the URL form"},
 	{name: "CAPSA_DATABASES", value: databasesOf, dsnList: true, scope: shared,
@@ -697,19 +693,7 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 			if c.cfg.EmbeddingsAPIKey != "" {
 				r.Embeddings.APIKey = "set"
 			}
-			// The home is examined by the doctor of the door it was named by.
-			examine := func() (*capsa.Report, error) {
-				if c.cfg.DatabaseURL != "" {
-					return capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, false, c.logger)
-				}
-				client, err := c.cfg.NewClient()
-				if err != nil {
-					return nil, err //nolint:wrapcheck // the root's own error, under its setting's name: the report says it as it is
-				}
-				defer func() { _ = client.Close() }()
-				return capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), false, c.logger)
-			}
-			report, err := examine()
+			report, err := capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, false, c.logger)
 			if err != nil {
 				r.Error = err.Error()
 				return r.finish()
@@ -734,13 +718,10 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 	}
 }
 
-// homeURL is the address of the home as it was named: the PostgreSQL connection string, else the graph's
-// address — the door a setting names decides which doctor examines it.
+// homeURL is the address of the home as it was named: the PostgreSQL connection string. Its value is masked
+// wherever it is quoted.
 func homeURL(c *capsa.Config) string {
-	if c.DatabaseURL != "" {
-		return c.DatabaseURL
-	}
-	return c.HelixURL
+	return c.DatabaseURL
 }
 
 // askNamed asks one database of the table what a start asks of it, and folds the answer into its row: reached,

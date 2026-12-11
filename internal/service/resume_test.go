@@ -122,11 +122,11 @@ func TestResumeNamesABundleItCannotRead(t *testing.T) {
 	assert.Equal(t, "tasks/other", own.Tasks[0].Path)
 }
 
-// TestResumeLeavesTheOtherPartsWhole: a refused read is named and the rest of the brief stands.
 func TestResumeLeavesTheOtherPartsWhole(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := seedResume(t, f.svc)
-	f.gun.refuse([]string{"task_note_counts"})
+	// The read of the note counts fails: the role loses the table's SELECT for the while.
+	refuseReadOf(t, f.db, "task_notes")
 
 	before, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
 	require.NoError(t, err)

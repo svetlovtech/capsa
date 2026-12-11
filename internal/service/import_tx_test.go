@@ -28,7 +28,7 @@ func writeFile(root, rel, content string) error {
 // after every write succeeded, so a failed run never prunes. The failure here is the transport's: a
 // request whose body carries one concept's marker word is refused before it leaves.
 func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
-	svc, repo, gun := faultService(t)
+	svc, repo, db := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	reader := token(t, svc, store.ScopeRead)
 	const stop = "STOP-IMPORT-7c1"
@@ -54,7 +54,7 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	// relink, a row that says so.
 	require.NoError(t, writeFile(root, fileNameA, "---\ntype: Note\ntitle: A\n---\n# A\n\nChanged, and still linking [b](b.md).\n"))
 	require.NoError(t, writeFile(root, "b.md", "---\ntype: Note\ntitle: B\n---\n# B\n\nThe second concept carries the stop word "+stop+".\n"))
-	gun.refuse([]string{stop})
+	refuseAudit(t, db)
 	st, err = svc.ImportBundle(t.Context(), "import", root, "atomic", true, false)
 	require.Error(t, err, "the import fails on b's write")
 	require.NotNil(t, st, "what was stored comes back with the error")
@@ -63,7 +63,7 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	assert.Zero(t, st.Created)
 	assert.Zero(t, st.Removed, "the prune never ran")
 	assert.Zero(t, st.Edges, "the relink never ran")
-	gun.allow()
+	allowAudit(t, db)
 
 	got := mustGet(t, svc, reader, "atomic", "a")
 	assert.Equal(t, 2, got.Version, "a's write stands, changed as the directory says")
@@ -99,13 +99,13 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 // made it and the concept ride one request, and the request never landed. No bundle, no row, and
 // the stats say nothing was stored.
 func TestImportThatStoresNothingCreatesNothing(t *testing.T) {
-	svc, repo, gun := faultService(t)
+	svc, repo, db := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	const stop = "STOP-IMPORT-7c1"
 	root := writeFiles(t, map[string]string{
 		fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nCarrying " + stop + " from the first line.\n",
 	})
-	gun.refuse([]string{stop})
+	refuseAudit(t, db)
 	st, err := svc.ImportBundle(t.Context(), "import", root, "fresh", false, false)
 	require.Error(t, err)
 	require.NotNil(t, st)

@@ -12,7 +12,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // wordless is a store whose word search is down, for a leg's failure alone.
@@ -98,7 +98,7 @@ func TestSearchRefusesAnUnknownMode(t *testing.T) {
 // alone is the vectors' order with the lexical pass, named; both failing is the error.
 func TestSearchHybridLegFallbacks(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
-	up := store.New(testdb.New(t))
+	up := teststore.Store(t)
 	svc := New(wordless{up}, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", fixtureDeploy, "---\ntype: Playbook\n---\nДеплой идёт через ansible\n")
@@ -125,7 +125,7 @@ func TestSearchHybridLegFallbacks(t *testing.T) {
 func TestSearchHybridReranksTheFusedOrder(t *testing.T) {
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4}}
 	fake := embed.NewFake(store.VectorDim)
-	svc := New(store.New(testdb.New(t)), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(teststore.Store(t), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20, RerankVector: true})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	for _, path := range []string{fixtureDeploy, "restore", "triage"} {
@@ -156,7 +156,7 @@ func (s vectorless) SearchVector(_ context.Context, _ []float32, _ *store.Filter
 // the vector search and never the provider. The vector search by name keeps what it always had: the
 // provider's failure is the words' to stand in for, the store's is the error.
 func TestSearchNamesTheFailureOfTheVectorLeg(t *testing.T) {
-	up := store.New(testdb.New(t))
+	up := teststore.Store(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	seed := New(up, embed.NewFake(store.VectorDim), log, Config{})
 	writer := token(t, seed, store.ScopeRead, store.ScopeWrite)

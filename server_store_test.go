@@ -24,7 +24,7 @@ func TestServerOnTheStoreAnswersReadyAndNamesTheDatabase(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	srv := NewServer(cfg, nil)
 	srv.DatabaseFrom(facts, read)
-	require.NoError(t, srv.StartStore(context.Background(), st, quietLogger()))
+	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
 
 	get := func(path, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()

@@ -18,7 +18,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -337,8 +337,7 @@ func readFixture(t *testing.T, root, p string) string {
 
 // --slug lints a stored bundle through the service: a dry run changes nothing, --yes stores new versions.
 func TestLintStoredBundle(t *testing.T) {
-	client := testdb.New(t)
-	t.Setenv(envHelixURL, client.URL())
+	t.Setenv(envDatabaseURL, scratch(t))
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 
@@ -406,8 +405,7 @@ func hygieneRoot(t *testing.T) string {
 // `--slug` answers the hygiene after the verdict: a block in the text format,
 // a "hygiene" key in JSON, nothing for SARIF or under --fix, and no title, description or key's value.
 func TestLintStoredHygiene(t *testing.T) {
-	client := testdb.New(t)
-	t.Setenv(envHelixURL, client.URL())
+	t.Setenv(envDatabaseURL, scratch(t))
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 	root := hygieneRoot(t)
@@ -545,8 +543,7 @@ func TestLintDirectoryHygiene(t *testing.T) {
 // holds no lease: a fix that would change a claimed task is refused, exit 1.
 func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	clearSettings(t)
-	client := testdb.New(t)
-	t.Setenv(envHelixURL, client.URL())
+	t.Setenv(envDatabaseURL, scratch(t))
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 
 	root := t.TempDir()
@@ -561,7 +558,7 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	require.NoError(t, err)
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	worker, err := svc.Authenticate(t.Context(), plain)

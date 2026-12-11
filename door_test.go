@@ -252,13 +252,14 @@ func TestLoadConfigReadsTheDatabaseURL(t *testing.T) {
 		assert.Equal(t, "postgres://capsa@127.0.0.1:5432/capsa", cfg.DatabaseURL)
 		assert.NoError(t, cfg.Validate())
 	})
-	t.Run("both doors named", func(t *testing.T) {
+	t.Run("a removed setting named", func(t *testing.T) {
 		clearEnv(t)
-		t.Setenv(envDatabaseURL, "postgres://capsa@127.0.0.1:5432/capsa")
-		t.Setenv("CAPSA_HELIX_URL", urlLocalHelix)
+		t.Setenv("CAPSA_HELIX_URL", "postgres://capsa@127.0.0.1:5432/capsa")
 		_, err := LoadConfig("")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL and CAPSA_HELIX_URL are both set")
+		assert.Contains(t, err.Error(), "CAPSA_HELIX_URL was removed")
+		assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL")
+		assert.NotContains(t, err.Error(), "postgres://capsa@127.0.0.1:5432/capsa", "the value is not echoed")
 	})
 	t.Run("a value that is not the URL form", func(t *testing.T) {
 		clearEnv(t)
@@ -282,10 +283,10 @@ func TestLoadConfigReadsTheDatabaseURL(t *testing.T) {
 		require.ErrorIs(t, err, postgres.ErrPasswordInQuery)
 		assert.NotContains(t, err.Error(), "one-two-three", "the value is not echoed")
 	})
-	t.Run("unset: the other door's word", func(t *testing.T) {
+	t.Run("unset: the door's word", func(t *testing.T) {
 		clearEnv(t)
 		_, err := LoadConfig("")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "CAPSA_HELIX_URL is required")
+		assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL is required")
 	})
 }

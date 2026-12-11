@@ -1,0 +1,79 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+)
+
+// The store's answers that name their case: every one is worded completely,
+// and a transport answers it as it is or wraps it once. None carries the
+// server's own words.
+
+// ErrNotFound is returned for a missing row.
+var ErrNotFound = errors.New("capsa: not found")
+
+// ErrVersionConflict marks a write refused because the concept is not at the
+// version the caller had read.
+var ErrVersionConflict = errors.New("capsa: version conflict")
+
+// ErrLeaseHeld marks a task write refused because another token held the
+// lease when the write ran.
+var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
+
+// ErrConflict marks a write that was sent again, the bounded number of times,
+// and kept answering a transaction conflict. Nothing of it committed.
+var ErrConflict = errors.New("capsa: the write kept conflicting")
+
+// UniqueViolationError: a unique index refused a value. Nothing committed,
+// and the same request fails again: an unguarded create, a bug in the
+// caller. Index is capsa's name of the index (internal/helixdb/schema.go).
+type UniqueViolationError struct {
+	Index string
+	Err   error
+}
+
+func (e *UniqueViolationError) Error() string {
+	return fmt.Sprintf("capsa: the index %s refused a value that is already there: %v", e.Index, e.Err)
+}
+
+func (e *UniqueViolationError) Unwrap() error { return e.Err }
+
+// ErrListingBounded marks a listing that met more nodes than maxListing:
+// nothing is answered, where a cut page would be wrong.
+var ErrListingBounded = errors.New("capsa: the listing is bounded")
+
+// VersionConflictError says which version the concept is at instead of the
+// one the caller expected. For a concept that does not exist, Stored is 0
+// and the error is also ErrNotFound: a transport may answer either. For a
+// concept created while the write was on its way, Stored is 1 and the text
+// says so.
+type VersionConflictError struct {
+	Path     string
+	Stored   int
+	Expected int
+	// MustNotExist says the write was a creation only: the text says the
+	// concept exists rather than that the version is another one.
+	MustNotExist bool
+	// meanwhile says the write was unconditional and the row appeared
+	// under it: the text asks the caller to read the concept and decide.
+	meanwhile bool
+}
+
+func (e *VersionConflictError) Error() string {
+	switch {
+	case e.Stored == 0:
+		return fmt.Sprintf("%v: %s does not exist; expected version %d", ErrVersionConflict, e.Path, e.Expected)
+	case e.MustNotExist:
+		return fmt.Sprintf("%v: %s exists, at version %d; it was to be created new", ErrVersionConflict, e.Path, e.Stored)
+	case e.meanwhile:
+		return fmt.Sprintf("%v: %s was created meanwhile, at version %d; read it and decide", ErrVersionConflict, e.Path, e.Stored)
+	}
+	return fmt.Sprintf("%v: %s is at version %d, not %d", ErrVersionConflict, e.Path, e.Stored, e.Expected)
+}
+
+func (e *VersionConflictError) Unwrap() error { return ErrVersionConflict }
+
+// Is makes a conflict on a missing concept answer to ErrNotFound too.
+func (e *VersionConflictError) Is(target error) bool {
+	return e.Stored == 0 && target == ErrNotFound
+}

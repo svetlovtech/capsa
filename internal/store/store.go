@@ -57,7 +57,6 @@ type Store interface {
 	NearPass(ctx context.Context, model, after string, limit int) (made int, next string, err error)
 	NearOf(ctx context.Context, conceptID int64, model string, limit int) (edges []NearEdge, pending bool, err error)
 	CountNearWaiting(ctx context.Context) (int64, error)
-	Rows(ctx context.Context, p *Page) ([]Row, error)
 	ChangeTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []ChangeTick, cut bool, err error)
 	QueryTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []QueryTick, cut bool, err error)
 	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, opts ...SendOption) error
@@ -124,6 +123,3 @@ type Store interface {
 	StoredHashes(ctx context.Context, bundleID string) (map[string]StoredConcept, error)
 	UpsertConceptInSeq(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error)
 }
-
-// A *Repo is a Store.
-var _ Store = (*Repo)(nil)

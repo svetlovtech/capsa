@@ -33,6 +33,7 @@ func DoctorDatabase(ctx context.Context, dsn string, fix bool, logger *slog.Logg
 	}
 	r := &Report{Checks: []Check{}, IndexesBuilt: []string{}}
 	r.URL = maskURL(dsn)
+	r.Mode = "writer"
 	r.checkTransportDSN(dsn)
 	if fix {
 		logger.Debug("capsa: doctor --fix: nothing to fix by hand — a pending migration is applied as at every start")
@@ -65,8 +66,23 @@ func DoctorDatabase(ctx context.Context, dsn string, fix bool, logger *slog.Logg
 		return nil, err
 	}
 	r.vectorsOf(ctx, st, cfg.identity)
+	r.checkUsers(ctx, st)
 	r.setReady()
 	return r, nil
+}
+
+// checkUsers is the `users` check: nobody who can sign in is a warning that
+// names the command; ready stays true.
+func (r *Report) checkUsers(ctx context.Context, st store.Store) {
+	users, err := st.ListUsers(ctx)
+	switch {
+	case err != nil:
+		r.add("users", StatusWarn, "the users could not be counted: "+storeCodeOf(err), "")
+	case len(users) == 0:
+		r.add("users", StatusWarn, "no user can sign in to the console", "run capsa user add --login NAME")
+	default:
+		r.add("users", StatusOK, fmt.Sprintf("%d users", len(users)), "")
+	}
 }
 
 // checkExtensions is the `extensions` check: the two the schema needs, with their versions. The bool is false
@@ -197,6 +213,7 @@ func (r *Report) checkSettings(ctx context.Context, db *sql.DB) error {
 	switch {
 	case s.MayCreate:
 		r.add("role", StatusOK, "the role may create its tables and indexes in schema "+s.Schema, "")
+		r.Storage = "database"
 	case s.Schema == "":
 		r.add("role", StatusWarn, "the role's search path names no schema: its tables cannot be made", "give the role a schema in its search path")
 	default:

@@ -1,11 +1,10 @@
 package mcp
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
-	"net/http"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -16,10 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
-	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -70,11 +69,13 @@ func sortedKeys(t *testing.T, m map[string]any) []string {
 	return keys
 }
 
-// newFixtureWith builds the fixture around a service of the test's own.
-func newFixtureWith(t *testing.T, svc *service.Service) *fixture {
+// newFixtureWith builds the fixture around a service of the test's own, over the
+// store it reads: the store's wake reaches the server, as newFixture wires it.
+func newFixtureWith(t *testing.T, repo store.Store, svc *service.Service) *fixture {
 	t.Helper()
-	f := &fixture{svc: svc, plain: map[string]string{}}
-	f.srv = New(svc, Options{Version: testVersion})
+	f := &fixture{svc: svc, plain: map[string]string{}, wake: feedsignal.New()}
+	repo.SetWake(f.wake)
+	f.srv = New(svc, Options{Version: testVersion, Wake: f.wake})
 	for name, scopes := range map[string][]string{tokenReader: {store.ScopeRead}, tokenWriter: {store.ScopeRead, store.ScopeWrite}} {
 		plain, _, err := svc.CreateToken(t.Context(), testCompany, name, scopes, nil)
 		require.NoError(t, err)
@@ -87,40 +88,32 @@ func newFixtureWith(t *testing.T, svc *service.Service) *fixture {
 // embeddings provider: the word search answers.
 func newFixtureWithoutProvider(t *testing.T) *fixture {
 	t.Helper()
-	svc := service.New(store.New(testdb.New(t)), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	return newFixtureWith(t, svc)
+	repo := teststore.Store(t)
+	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return newFixtureWith(t, repo, svc)
 }
 
-// searchRefuser passes every request to the server but the search's, once
-// armed: a request whose body carries the vector search is answered with an
-// error before it leaves.
+// searchRefuser is a store whose vector search fails, once armed: every other
+// read and write goes through to the store it wraps — the vector search alone.
 type searchRefuser struct {
-	base http.RoundTripper
-	on   atomic.Bool
+	store.Store
+	on atomic.Bool
 }
 
-func (r *searchRefuser) RoundTrip(req *http.Request) (*http.Response, error) {
-	if r.on.Load() && req.Body != nil {
-		body, _ := io.ReadAll(req.Body)
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte("query_vector")) { // the vector search's request alone carries it
-			return nil, errors.New("refused: the search")
-		}
+func (r *searchRefuser) SearchVector(ctx context.Context, query []float32, f *store.Filter, limit int) ([]store.Hit, error) {
+	if r.on.Load() {
+		return nil, errors.New("refused: the search")
 	}
-	return r.base.RoundTrip(req)
+	return r.Store.SearchVector(ctx, query, f, limit)
 }
 
 // newFixtureWithRefusedSearch arms the refuser after seed: everything a
 // test stores goes through, and the search alone fails.
 func newFixtureWithRefusedSearch(t *testing.T) (*fixture, *searchRefuser) {
 	t.Helper()
-	base := testdb.New(t)
-	tr := &searchRefuser{base: http.DefaultTransport}
-	client, err := helixdb.New(base.URL(), helixdb.WithHTTPClient(&http.Client{Transport: tr}))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Close() })
-	f := newFixtureWith(t, service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{}))
-	return f, tr
+	tr := &searchRefuser{Store: teststore.Store(t)}
+	svc := service.New(tr, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return newFixtureWith(t, tr, svc), tr
 }
 
 // memory_store of a new path answers near — the concepts nearest to the new

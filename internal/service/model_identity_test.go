@@ -11,7 +11,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // renamedProvider is a provider under another model's name: what a model
@@ -121,8 +121,8 @@ func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 	// A graph made before the model was recorded is 1024 wide — the first
 	// width, where an unrecorded vector is ranked, and only there.
 	fake := embed.NewFake(store.FirstVectorDim)
-	client := testdb.NewDim(t, store.FirstVectorDim)
-	svc := New(store.NewDim(client, store.FirstVectorDim), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	client, db, _ := teststore.StoreOnDB(t, store.FirstVectorDim)
+	svc := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 	for _, p := range []string{"legacy", "recorded"} {
@@ -131,10 +131,9 @@ func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 	}
 	svc.embed = &renamedProvider{Provider: fake, name: fixtureOtherModel}
 	// The chunk of "legacy" loses its record — made before the model was
-	// kept: the property goes, the vector stays.
-	_, err := client.Cypher(ctx, "unrecord_model",
-		"MATCH (c:Concept {key: $key})-[:HAS_CHUNK]->(k:Chunk) REMOVE k.embedding_model",
-		map[string]any{fixtureKey: "kb/legacy"})
+	// kept: the column goes, the vector stays.
+	_, err := db.ExecContext(ctx, `UPDATE chunks SET embedding_model = NULL
+		WHERE concept_id IN (SELECT id FROM concepts WHERE key = $1)`, "kb/legacy")
 	require.NoError(t, err)
 	paths := func(q string) []string {
 		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: "kb", Mode: ModeVector})

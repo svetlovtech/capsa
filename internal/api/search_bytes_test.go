@@ -19,7 +19,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // TestSearchAnswerBytes measures what one search costs an agent and what the
@@ -33,7 +33,7 @@ import (
 // becomes a second one, and no vector travels. The smoke bundle is three
 // fictional concepts.
 func TestSearchAnswerBytes(t *testing.T) {
-	repo := store.New(testdb.New(t))
+	repo := teststore.Store(t)
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeRead, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
