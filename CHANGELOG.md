@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.
+
 ### Fixed
 
 - **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
