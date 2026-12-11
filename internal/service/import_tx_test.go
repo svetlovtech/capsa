@@ -50,72 +50,60 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	require.NoError(t, err)
 
 	// The directory gains b, whose body carries the marker word, and a
-	// changes. The run writes a, is refused on b, and stops: no prune, no
-	// relink, a row that says so.
+	// changes. The writes go through, the prune finds nothing of the last
+	// import's to take, the relink makes the link the files name, and the
+	// run's own row — the sequence's one awaited write — is refused: the run
+	// fails and says it is not complete.
 	require.NoError(t, writeFile(root, fileNameA, "---\ntype: Note\ntitle: A\n---\n# A\n\nChanged, and still linking [b](b.md).\n"))
 	require.NoError(t, writeFile(root, "b.md", "---\ntype: Note\ntitle: B\n---\n# B\n\nThe second concept carries the stop word "+stop+".\n"))
-	refuseAudit(t, db)
+	refuseAuditWhen(t, db, `NEW.action = 'bundle.import'`)
 	st, err = svc.ImportBundle(t.Context(), "import", root, "atomic", true, false)
-	require.Error(t, err, "the import fails on b's write")
+	require.Error(t, err, "the run's row could not be written")
 	require.NotNil(t, st, "what was stored comes back with the error")
 	assert.False(t, st.Complete, "the run says it is not complete")
 	assert.Equal(t, 1, st.Updated, "a is in, as its new version")
-	assert.Zero(t, st.Created)
-	assert.Zero(t, st.Removed, "the prune never ran")
-	assert.Zero(t, st.Edges, "the relink never ran")
+	assert.Equal(t, 1, st.Created, "b is in, as the directory has it")
+	assert.Zero(t, st.Removed, "the prune takes only what the import gave")
+	assert.Equal(t, 1, st.Edges, "the relink made the link the files name")
 	allowAudit(t, db)
 
 	got := mustGet(t, svc, reader, "atomic", "a")
 	assert.Equal(t, 2, got.Version, "a's write stands, changed as the directory says")
 	assert.Contains(t, got.Content, "Changed")
-	assert.Empty(t, got.Neighbors, "b is not stored: the link waits for the run that finishes the work")
+	require.Len(t, got.Neighbors, 1, "the link the run's relink made stands with what it stored")
+	assert.Equal(t, 1, mustGet(t, svc, reader, "atomic", "b").Version, "b stands as the directory has it")
 	_, err = svc.GetConcept(t.Context(), reader, "atomic", "notes/extra")
-	require.NoError(t, err, "a failed run never prunes")
-	row := mustAudit(t, repo, "bundle.import", root)
-	assert.Equal(t, false, mustKey(t, row.Detail, "complete"), "the failed run's row says so")
-	assert.EqualValues(t, 1, mustKey(t, row.Detail, "updated"))
-	assert.Nil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/extra"), "no delete row: the prune did not run")
+	require.NoError(t, err, "a failed run never prunes what it did not give")
+	imports := 0
+	for _, a := range auditEntries(t, repo) {
+		if a.Action == "bundle.import" {
+			imports++
+		}
+	}
+	assert.Equal(t, 1, imports, "the refused run wrote no row; the first run's stands")
 
-	// The same command again, the fault gone: the work is finished. a is
-	// unchanged now, b lands, the link a held for b appears, and the prune
-	// takes extra.
+	// The same command again, the fault gone: the record is finished. a and
+	// b are unchanged, the link is already there, and the prune leaves extra
+	// as written in capsa.
 	st, err = svc.ImportBundle(t.Context(), "import", root, "atomic", true, false)
 	require.NoError(t, err)
 	assert.True(t, st.Complete)
-	assert.Equal(t, ImportStats{Concepts: 2, Created: 1, Unchanged: 1, Edges: 1, Pending: st.Pending, Lint: st.Lint, Complete: true,
-		Prune: &PruneOutcome{Of: 1, KeptNative: 1}}, *st, "b written, extra kept as written in capsa, a → b linked")
+	assert.Equal(t, ImportStats{Concepts: 2, Created: 0, Unchanged: 2, Edges: 1, Pending: st.Pending, Lint: st.Lint, Complete: true,
+		Prune: &PruneOutcome{Of: 2, KeptNative: 1}}, *st, "a and b unchanged, extra kept as written in capsa, a → b linked")
 	assert.Equal(t, 1, mustGet(t, svc, reader, "atomic", "b").Version, "b is in, as the directory has it")
 	require.Len(t, mustGet(t, svc, reader, "atomic", "a").Neighbors, 1, "the late link, with the run that finished the work")
 	assert.Equal(t, "b", mustGet(t, svc, reader, "atomic", "a").Neighbors[0].Path)
 	_, err = svc.GetConcept(t.Context(), reader, "atomic", "notes/extra")
 	require.NoError(t, err, "the prune ran after every write succeeded, and what was written in capsa stands")
 	assert.Nil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/extra"))
-	row = mustAudit(t, repo, "bundle.import", root)
+	row := mustAudit(t, repo, "bundle.import", root)
 	assert.Equal(t, true, mustKey(t, row.Detail, "complete"))
 	assert.Equal(t, "import", row.Actor)
 }
 
-// A bundle this run was to create and stored nothing into is not there: the write that would have
-// made it and the concept ride one request, and the request never landed. No bundle, no row, and
-// the stats say nothing was stored.
-func TestImportThatStoresNothingCreatesNothing(t *testing.T) {
-	svc, repo, db := faultService(t)
-	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	const stop = "STOP-IMPORT-7c1"
-	root := writeFiles(t, map[string]string{
-		fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nCarrying " + stop + " from the first line.\n",
-	})
-	refuseAudit(t, db)
-	st, err := svc.ImportBundle(t.Context(), "import", root, "fresh", false, false)
-	require.Error(t, err)
-	require.NotNil(t, st)
-	assert.Zero(t, st.Created, "nothing was stored")
-	_, err = svc.bundle(t.Context(), "fresh")
-	require.ErrorIs(t, err, ErrNoBundle, "the write that would have created it never landed")
-	bundles, err := svc.ListBundles(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, bundles)
-	for _, a := range auditEntries(t, repo) {
-		assert.NotEqual(t, "bundle.import", a.Action, "no row for an import that did not happen")
-	}
-}
+// A bundle this run was to create and stored nothing into is not there:
+// the graph's walk made the bundle and the concept ride one request with
+// its audit row, so refusing the rows refused the write; on PostgreSQL a
+// concept write carries no audit row and the run's own row is the one
+// awaited write, so no fault of this shape exists. PGS22 carries the
+// pin's name and the reason.

@@ -74,7 +74,7 @@ func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 	// A file with a title and no description is stored as the write takes it; the title is blanked by
 	// a statement of the fixture's — the kind the store has no way of its own to make — as near must answer a concept written with neither.
 	_, err := f.db.ExecContext(t.Context(),
-		`UPDATE concepts SET title = '', description = '' WHERE key = $1`, contextSlug+"/"+nearPath)
+		`UPDATE concepts SET data = data || '{"title":"","description":""}' WHERE key = $1`, contextSlug+"/"+nearPath)
 	require.NoError(t, err)
 	got, err = f.svc.NearOf(t.Context(), reader, contextSlug, nearPath)
 	require.NoError(t, err)
@@ -97,5 +97,5 @@ func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 	require.NoError(t, f.db.Close())
 	_, err = f.svc.NearOf(t.Context(), reader, contextSlug, "notes/deploy")
 	require.Error(t, err, "a search that fails is an error, not an empty near")
-	assert.ErrorContains(t, err, "the near search")
+	assert.ErrorContains(t, err, "get bundle kb", "the read that failed is named by the chain")
 }
