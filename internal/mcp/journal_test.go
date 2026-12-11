@@ -34,11 +34,11 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	f := newFixture(t)
 	writer := f.endpoint(t, f.plain[tokenWriter])
 	reader := f.endpoint(t, f.plain[tokenReader])
-	writer.must(toolMemoryPut, fmt.Sprintf(`{"bundle":journalBundle,"path":%q,"content":%q}`, journalMarked+".md", journalMarked))
-	writer.must(toolMemorySearch, fmt.Sprintf(`{"bundle":journalBundle,"query":%q}`, journalMarked))
-	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":journalBundle,"path":%q}`, journalMarked))
-	reader.fails(toolMemoryGet, `{"bundle":journalBundle,"path":"gone"}`)
-	reader.fails(toolMemoryPut, `{"bundle":journalBundle,"path":"other","content":"x"}`)
+	writer.must(toolMemoryPut, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":%q}`, journalMarked+".md", journalMarked))
+	writer.must(toolMemorySearch, fmt.Sprintf(`{"bundle":"notes","query":%q}`, journalMarked))
+	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalMarked))
+	reader.fails(toolMemoryGet, `{"bundle":"notes","path":"gone"}`)
+	reader.fails(toolMemoryPut, `{"bundle":"notes","path":"other","content":"x"}`)
 	unknown, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": journalMarked, "arguments": map[string]any{"query": journalMarked}}})
 	require.NoError(t, err)
@@ -116,8 +116,8 @@ func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
 // protocol, the gates and the handler answered.
 func TestJournalUnitReadsTheCall(t *testing.T) {
 	args := map[string]string{
-		`{"bundle":journalBundle,"path":"x"}`:    journalBundle,
-		`{"bundles":["a"],"path":journalBundle}`: "",
+		`{"bundle":"notes","path":"x"}`:    journalBundle,
+		`{"bundles":["a"],"path":"notes"}`: "",
 		`{"bundle":5}`:                           "",
 		`[]`:                                     "",
 		`{"bundle":""}`:                          "",
