@@ -103,17 +103,19 @@ func TestOpenAPIServedNamesItselfInTheIndex(t *testing.T) {
 	}
 }
 
-// A session from outside loopback is refused on the document's paths as on the console's files, and
-// the other methods are the mux's own 405 — before any gate runs.
+// A session from outside is refused on the document's paths as on the console's files: 403 from
+// another origin, 401 from a peer outside loopback that names the console's own; and the other
+// methods are the mux's own 405 — before any gate runs.
 func TestOpenAPIServedKeepsTheGatesOfTheConsole(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	session := signedIn(t, svc, h)
 	for _, path := range []string{OpenAPIYAMLPath, OpenAPIJSONPath} {
-		// httptest's own peer and host are not loopback's.
+		// httptest's own peer and host are not loopback's, and its request names no site.
 		outside := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 		outside.AddCookie(&http.Cookie{Name: bearer.SessionCookie, Value: session})
-		rec := write(h, outside)
-		assert.Equal(t, http.StatusUnauthorized, rec.Code, "%s: a session from outside is nobody's", path)
+		assert.Equal(t, http.StatusForbidden, write(h, outside).Code, "%s: a session from outside the console's origin", path)
+		outside.Header.Set(headerSecFetchSite, "same-origin")
+		assert.Equal(t, http.StatusUnauthorized, write(h, outside).Code, "%s: a session from a peer outside loopback", path)
 
 		r := call(t, h, http.MethodPost, path, admin, "")
 		assert.Equal(t, http.StatusMethodNotAllowed, r.status, "%s: GET alone", path)

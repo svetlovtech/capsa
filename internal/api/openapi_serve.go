@@ -37,7 +37,7 @@ func (h *Handler) registerOpenAPI(mux *http.ServeMux) {
 // servesOpenAPI is one of the two paths: the document built again at the request — no file is
 // read and no copy is kept, so what is served is what the code says — written by encode.
 func (h *Handler) servesOpenAPI(encode func(*yaml.Node) ([]byte, error), contentType string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		doc, err := openAPIDocument(h.routes())
 		var body []byte
 		if err == nil {
@@ -114,7 +114,7 @@ func writeJSONScalar(buf *bytes.Buffer, n *yaml.Node) error {
 	case "!!str":
 		quoted, err := json.Marshal(n.Value)
 		if err != nil {
-			return err
+			return fmt.Errorf("a string as JSON quotes it: %w", err)
 		}
 		buf.Write(quoted)
 	case "!!bool":
