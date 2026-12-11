@@ -84,8 +84,8 @@ From a binary, `capsa init` does the setup in one command ([the CLI reference](#
 ```bash
 # the env file, a server on 127.0.0.1:8116, the console's login, two tokens (shown once), an import, the client's entry
 capsa init --docker --bundle <an OKF directory> --slug kb --client opencode --apply
-# that it works: reached, ready, its indexes built
-ENV_FILE=~/.config/capsa/.env capsa doctor
+# that it works: reached, ready, its indexes built (the default home's env file is read with no ENV_FILE)
+capsa doctor
 ```
 
 The same by hand, each step a command:
@@ -151,7 +151,7 @@ OpenCode keeps its servers under `mcp.servers`:
 
 `oauth: false` because capsa takes a static bearer token, not an OAuth flow; `{env:CAPSA_TOKEN}` because OpenCode does not expand `$CAPSA_TOKEN`. Then, in the agent's words: *search the memory before you guess.* The tools answer JSON.
 
-A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio. Every call is made as the one token in `CAPSA_TOKEN`. It reads the configuration like every command: a `.env`, or the file `ENV_FILE` names. An entry thus carries the configuration by reference and none of its secrets. OpenCode's local form, as `capsa token create --client opencode --transport stdio` prints it:
+A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio. Every call is made as the one token in `CAPSA_TOKEN`. It reads the configuration like every command: the file `ENV_FILE` names, else a `.env` in its working directory, else the default home's (`~/.config/capsa/.env`) — and over that one the environment wins, so the token the entry passes stands. An entry thus carries the configuration by reference and none of its secrets. OpenCode's local form, as `capsa token create --client opencode --transport stdio` prints it:
 
 ```json
 {
@@ -339,7 +339,7 @@ A dump of the database (`pg_dump`) is the whole knowledge base. It holds the con
 
 ## Configuration
 
-Settings come from the environment with the `CAPSA_` prefix and, when it exists, from a `.env` file in the working directory. The file wins; `ENV_FILE` names another file. Validation is at load: a wrong value is an error at start, not a silent fallback. The table is [`.env.example`](.env.example) with the reasoning; `capsa config show` prints every setting in effect, secrets masked.
+Settings come from the environment with the `CAPSA_` prefix and from an env file, in this order: the one `ENV_FILE` names, else `.env` in the working directory — each, when it stands, wins over the environment —, else the default home's (`~/.config/capsa/.env`, which `capsa init` makes), over which the environment wins: a variable exported for one command does what it says. So no `ENV_FILE` is needed after `capsa init` made the default home; it is for a home made with `--home` elsewhere and for the file of another machine (`capsa config export`). `capsa config show` names the file that was read and its rule. Validation is at load: a wrong value is an error at start, not a silent fallback. The table is [`.env.example`](.env.example) with the reasoning; `capsa config show` prints every setting in effect, secrets masked.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -382,7 +382,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
 | `CAPSA_RERANK_USD_PER_MTOK` | *(empty)* | The price the reranker's tokens are counted at, in USD per million — an estimate at the operator's figure, as `CAPSA_EMBEDDINGS_USD_PER_MTOK`. |
 
-Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their database through `DATABASE_URL`, `PG_BIN` or `PG_IMAGE` instead ([development](#development)).
+Three more variables, not server settings: `ENV_FILE` (an env file named in place of `.env` and of the default home's), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their database through `DATABASE_URL`, `PG_BIN` or `PG_IMAGE` instead ([development](#development)).
 
 ### Embeddings
 
