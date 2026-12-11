@@ -70,14 +70,23 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 
 // Register mounts the table of routes (routes): a line of the admin API under /api/admin behind the
 // admin scope, and a line of /api/v1 under its own scope, behind the bearer gate alone: an automation
-// reads no cookie. GET /api/v1 answers the index.
+// reads no cookie. GET /api/v1 answers the index. A session's cookie on a line both APIs have is held to
+// that line's own scope (bearer.WrapAdminAs): a console user of role user reaches a bundle's routes and
+// no route of the whole installation.
 func (h *Handler) Register(mux *http.ServeMux) {
 	for _, rt := range h.routes() {
 		if rt.planned {
 			continue // in the table and in the document, on no server yet
 		}
 		if rt.admin {
-			mux.Handle(rt.method+" "+Prefix+rt.pattern, bearer.WrapAdmin(h.svc, store.ScopeAdmin, rt.h))
+			// A route both APIs have takes its own scope for a session's cookie — a console user of role user is a
+			// token with read and write over the user's bundles; a route of the whole installation, and a bearer on
+			// any route, take the admin scope.
+			sessionScope := store.ScopeAdmin
+			if rt.v1 {
+				sessionScope = rt.scope
+			}
+			mux.Handle(rt.method+" "+Prefix+rt.pattern, bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, rt.h))
 		}
 		if rt.v1 {
 			mux.Handle(rt.method+" "+V1Prefix+rt.pattern, bearer.Wrap(h.svc, rt.scope, throughV1(rt.h)))
