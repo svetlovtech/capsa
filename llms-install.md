@@ -44,7 +44,7 @@ The answer carries the entry with the token in it, for `opencode`, `claude-code`
     "capsa": {
       "type": "http",
       "url": "http://127.0.0.1:8116/mcp",
-      "headers": { "Authorization": "Bearer mem_…" }
+      "headers": { "Authorization": "Bearer sk-capsa-…" }
     }
   }
 }

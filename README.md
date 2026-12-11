@@ -110,10 +110,10 @@ Chunks left pending wait for an embeddings endpoint (`capsa stats` counts them).
 
 ### Connect an MCP client
 
-The URL is `http://127.0.0.1:8116/mcp`, the header `Authorization: Bearer mem_…`. Claude Code:
+The URL is `http://127.0.0.1:8116/mcp`, the header `Authorization: Bearer sk-capsa-…`. Claude Code:
 
 ```bash
-claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer mem_…"
+claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer sk-capsa-…"
 ```
 
 `capsa token create --client NAME` prints the entry with the token in it — `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop` ([the CLI reference](#cli-reference)). Claude Desktop adds a remote server as a connector in its settings, so for it the command prints the local form below. `--apply` runs the client's own command instead — `opencode`, `claude-code`, `codex` — with a reference to `CAPSA_TOKEN` where the token goes. The token is in neither the command line nor the file: set it in the client's environment first. The answer's `applied` says what ran; a client that is not on `PATH` runs nothing. The entry is printed in every case, to be added by hand.
@@ -126,7 +126,7 @@ Cursor, Windsurf, Cline: a JSON entry under `mcpServers`:
     "capsa": {
       "type": "http",
       "url": "http://127.0.0.1:8116/mcp",
-      "headers": { "Authorization": "Bearer mem_…" }
+      "headers": { "Authorization": "Bearer sk-capsa-…" }
     }
   }
 }
@@ -160,7 +160,7 @@ A client on the same host can also run the server as a process: `capsa mcp` spea
       "capsa": {
         "type": "local",
         "command": ["/usr/local/bin/capsa", "mcp"],
-        "environment": { "ENV_FILE": "/home/me/.config/capsa.env", "CAPSA_TOKEN": "mem_…" }
+        "environment": { "ENV_FILE": "/home/me/.config/capsa.env", "CAPSA_TOKEN": "sk-capsa-…" }
       }
     }
   }
@@ -332,7 +332,7 @@ A dump of the database (`pg_dump`) is the whole knowledge base. It holds the con
 | The capsa process | Holds the knowledge in memory: anyone who can run code as that user reads it and reaches the server as capsa. |
 | The embeddings provider | Sees the text of every chunk and every query — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
 | A model | Is called by capsa nowhere — not in retrieval, not on a write. |
-| A token | Is the access control: anyone with a valid one reads the knowledge. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
+| A token | Is the access control: anyone with a valid one reads the knowledge. A token is `sk-capsa-` plus 32 random base64url characters (41 characters in all), shown once and stored as a hash; no default token exists, the first is made with the CLI. A token of the earlier `mem_` shape keeps authenticating. |
 | A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers as an unknown one on every read and on every write (`not found` over MCP, 404 on the HTTP API). The routes of the whole installation answer 403 to a bundle-restricted admin token. Under a restriction the vector scan's bound stands: the filter is behind the index in the plan, so when the tuples nearest the query belong to other bundles a token restricted to a small bundle answers short, or none — the bound counts the tuples the scan visits and is no recall bound under a restriction ([docs/postgresql.md](docs/postgresql.md)). |
 | The console's session | A token's equal on the admin API alone: the `admin` scope, no bundle restriction, loopback alone. |
 | The server | Speaks plain HTTP on loopback and has no TLS of its own, by choice: TLS is what the reverse proxy in front of capsa speaks, so expose it only behind one. JSON bodies are capped at 4 MiB; the rate limiting of the HTTP routes is the proxy's or the gateway's — capsa rate limits the console's login alone. |
