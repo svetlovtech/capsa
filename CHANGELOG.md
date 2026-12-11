@@ -2,14 +2,23 @@
 
 ### Added
 
+- **ci** — the packages that need no server (`cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx`) are tested on Windows, macOS and Linux by the `cli-platforms` job, built as the release builds them (`CGO_ENABLED=0`). The tests that need a server skip there and are counted and named, never passed; the job is red on a failed test and on a package that ran none of its own.
+- **store** — a concept's reads are kept: how many times a search's answer showed it, by the leg that placed the hit and with the place it had, how many times it was opened directly, and the time of the last of each — one row a concept, counts and stamps alone. They rank nothing: no search reads them. `memory_get` answers them, `memory_list` sorts and filters by them (`sort`, `order`, `unopened`, `unshown`), the `GET` of one concept on either HTTP door counts an opening, and the admin API's listing orders by them.
+
+## [0.5.2] - 2026-12-11
+
+A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
+
+### Added
+
 - **capsa-db** — the database's server preloads `pg_stat_statements` and `auto_explain` beside `pg_textsearch`, wherever the repository starts the image: `pg_stat_statements` is on and shows where the time goes without a load test, and `auto_explain` is loaded and off (`auto_explain.log_min_duration = -1`); under the shipped settings no parameter of capsa's statements reaches the server's log. A plan that auto_explain logs carries the values of a custom plan, so it is turned on for a time, by an administrator, and off again; its guard (`auto_explain.log_parameter_max_length = 0`) stays beside the preload, because the module's default writes every parameter of a statement into the server's log. The binary reads neither. `pg_stat_statements` tracks no utility statement (`track_utility = off`): its text is kept as it was written, and `capsa init` names a role's password in one.
 
-- **store** — a concept's reads are kept: how many times a search's answer showed it, by the leg that placed the hit and with the place it had, how many times it was opened directly, and the time of the last of each — one row a concept, counts and stamps alone. They rank nothing: no search reads them. `memory_get` answers them, `memory_list` sorts and filters by them (`sort`, `order`, `unopened`, `unshown`), the `GET` of one concept on either HTTP door counts an opening, and the admin API's listing orders by them.
 ### Changed
 
 - **docs** — `llms.txt` at the root says what capsa is by the convention of llmstxt.org: one short page of sections of links — what capsa is, and what it is not by choice. The Pages workflow copies it onto the site, and the README names it beside the install page for agents. The eleven link definitions of releases whose tags are gone (`[0.4.0]` … `[0.2.0]`) are dropped; the next release writes its own.
 - **docs** — the landing says what capsa is, and its quick start names the password the compose file requires.
 - **docs** — The README, the benchmark and the CHANGELOG tell what capsa is: one store, for whom — one person or a small team and their agents — and what capsa leaves to the agent (a PDF, an image or a binary; TLS and the rate limiting of the HTTP routes; the restoring of an old version).
+- **docs** — storage is described by its protection: the places of the README, `SECURITY.md`, `docs/hardening.md`, `llms-install.md` and `llms.txt` that described the store as unprotected say how the data is protected instead, and a test pins the rule.
 
 ### Fixed
 
@@ -17,6 +26,7 @@
 - **store** — a concept that stops being a Task carries no rank: written again as a concept of another type, it kept the rank it had as a task, and `capsa export` wrote it into the file's frontmatter. The update of a concept makes its rank NULL, as the insert always did.
 - **store** — the schema's lock is not left to a connection pool: when the release of the ledger's advisory lock failed under a pool of one connection, the connection went back to the pool with the lock, and every later start of the schema waited on it. The connection is discarded first — the end of its session releases the lock — and the holder's process is ended after, from a connection the pool can give.
 - **api** — the status names every group that is on for a configuration built by hand.
+- **init** — a server that already preloads another library (`pg_stat_statements` is the common one) starts again after `capsa init --database`: its `shared_preload_libraries` line was written as one name, and the server refused it at its next start; the line is written as a list now, each library a name of its own.
 
 ## [0.5.1] - 2026-12-11
 
@@ -372,6 +382,7 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/commits/main
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.2
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0

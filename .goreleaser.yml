@@ -172,18 +172,19 @@ release:
 
     A memory and knowledge base for AI agents: OKF markdown in PostgreSQL, searched by meaning and by words, served over MCP.
 
-    A patch release on 0.5.0: the search narrows further, and three defects of the store are fixed. The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.5.0:**
+    A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, and the documents say what capsa is and how the data is protected. The release the README describes — [what it is, and how to run it](https://github.com/svetlovtech/capsa#readme). **What changed since 0.5.1:**
 
-    - **The search narrows further.** `memory_search` takes `updated_after` and `updated_before` (a concept's last change in the store), `where` (a frontmatter key with its value as text) and `tags_match` (`all`: every tag of the list); `memory_list` takes `where`, and the HTTP API's search the two times. [docs/mcp.md](https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md) §6 names the parameters.
-    - **Three defects of the store, fixed.** An answer of an embeddings model that arrived after another model was adopted stored its vector and took the chunk out of the queue, ranked by no search and made again by no pass: such an answer stores nothing now, and the chunk waits for the adopted model. A write that was the victim of a cycle of locks — with an adoption, with a bundle's deletion — is sent again instead of answering the deadlock. An adoption takes a concept's row before its chunks, as a write does, so the two no longer stand in that cycle.
-    - **What else it holds.** The coverage gate of CI reads 65 % (it was 70 %).
+    - **A server that already preloads another library starts again after `capsa init --database`.** The line the command wrote for `shared_preload_libraries` was read by the server as one name, and the server refused to start at its next restart (`pg_stat_statements` is the common library met). The line is written as a list now, each library a name of its own, and a test proves it by a restart.
+    - **Four defects, fixed.** A width of the embeddings over 2,000 — past what pgvector's index takes — is refused when the configuration is read, where before it left the store unable to open. A concept that stops being a Task carries no rank. The schema's lock is not left to a connection pool: under a pool of one connection, a failed release left every later start of the schema waiting on it. The status names every group that is on for a configuration built by hand.
+    - **Where the time goes, without a load test.** Wherever the repository starts the database's image, its server preloads `pg_stat_statements` — on — and `auto_explain` — loaded and off — beside `pg_textsearch`. Under the shipped settings no parameter of capsa's statements reaches the server's log, and the binary reads neither.
+    - **The documents.** `llms.txt` at the root says what capsa is to a web chat; the README, the landing and the benchmark say what capsa is and for whom; and the security documents say how the data is protected.
 
     **Read this before you run it.**
 
-    - **Upgrading from 0.5.0:** the binary, the package or the image replaced. No setting changes, and the schema of the database is the same.
-    - **The sidecar of an import** (`.capsa/vectors.jsonl.gz`, written by `capsa export -v`) is taken while no adoption replaced the configured model: between a switch of `CAPSA_EMBEDDINGS_MODEL` and the first page read after it, its vectors stay pending, and the indexing step makes them again.
-    - **The search's figures were not measured again for this release.** 0.5.0's notes and [the benchmark](https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md) hold them with their day; the filters of this release narrow a search before it is ranked.
-    - capsa stores plaintext: there is no key and no setting that takes one. The backup is `pg_dump` of the database, as sensitive as the database itself.
+    - **Upgrading from 0.5.1:** the binary, the package or the image replaced. No setting changes, and the schema of the database is the same.
+    - **The compose file's server line changed.** `docker compose up -d` with the file of this release starts the database with the three libraries preloaded, on the same image and the same volume. A data directory made before this line has `pg_stat_statements` nowhere: the binary needs neither — an administrator creates it once in capsa's database ([docs/postgresql.md](https://github.com/svetlovtech/capsa/blob/main/docs/postgresql.md) §1).
+    - **The search is not changed by this release.** Its figures on PostgreSQL — the word search's alone, measured on 2026-12-11 — are in [the benchmark](https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md) with their day; no figure of the vector search or of the hybrid stands there yet.
+    - A dump of the database (`pg_dump`) is the whole knowledge base: as sensitive as the database itself. Keep it under a key, like the database's own disk ([docs/hardening.md](https://github.com/svetlovtech/capsa/blob/main/docs/hardening.md)).
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
     packages (`.deb`, `.rpm`, `.apk`), the Docker image

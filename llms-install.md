@@ -2,7 +2,7 @@
 
 capsa is a memory and knowledge base for AI agents, served over the Model Context Protocol. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes. A knowledge base is a bundle: a directory of OKF Markdown files.
 
-The text is stored as plaintext and no setting takes a key. Whoever reaches the database reads all of it, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
+Whoever reaches the database as capsa's role reads all of it, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
 
 One database holds all of it. The tables, search by meaning (pgvector) and search by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one capsa binary. Two processes run: no search engine, no second store, no cache beside them. The data can be taken out at any moment: `capsa export` gives back the same files `capsa import` stored, byte for byte.
 
