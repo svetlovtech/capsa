@@ -205,6 +205,9 @@ func TestScanBundleRefusesWhatItCannotRead(t *testing.T) {
 	require.NoError(t, os.Chmod(secret, 0))
 	t.Cleanup(func() { _ = os.Chmod(secret, 0o600) })
 	t.Run("a file", func(t *testing.T) {
+		if raw, err := os.ReadFile(secret); err == nil {
+			t.Skipf("the file made unreadable still reads here (%d bytes): the filesystem keeps no read permission", len(raw))
+		}
 		_, err := ScanBundle(root)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "okf: read secret.md")
@@ -214,6 +217,9 @@ func TestScanBundleRefusesWhatItCannotRead(t *testing.T) {
 		sub := filepath.Join(root, "sub")
 		require.NoError(t, os.Mkdir(sub, 0))
 		t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+		if names, err := os.ReadDir(sub); err == nil {
+			t.Skipf("the directory made unreadable still lists here (%d entries): the filesystem keeps no read permission", len(names))
+		}
 		_, err := ScanBundle(root)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "okf: scan bundle")
