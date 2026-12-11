@@ -126,6 +126,39 @@ func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
 	assertRefusal(t, call(t, none, "Bearer "+plaintext), http.StatusForbidden, `this token (legacy) has no "admin" scope`)
 }
 
+// A token authenticates by the hash of its whole value, never by its prefix: a row made with the
+// older `mem_` shape is admitted beside a mint of today (`sk-capsa-`), and a value under either
+// prefix that no row holds is looked up and answered as unknown — nothing refuses a prefix before
+// the lookup.
+func TestWrapAdmitsAStoredTokenWhateverItsPrefix(t *testing.T) {
+	repo := teststore.Store(t)
+	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	stored := []struct{ plaintext, prefix string }{
+		{"mem_legacy00legacy00legacy00legacy00", "mem_legacy00"},
+		{"sk-capsa-minted0000000000000000000000000000", "sk-capsa-"},
+	}
+	for _, s := range stored {
+		sum := sha256.Sum256([]byte(s.plaintext))
+		_, err := repo.CreateToken(t.Context(), "agent-"+s.prefix, hex.EncodeToString(sum[:]), s.prefix,
+			[]string{store.ScopeRead}, nil, nil)
+		require.NoError(t, err)
+	}
+	var through *store.Token
+	h := Wrap(svc, store.ScopeRead, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		through = From(req.Context())
+	}))
+	for _, s := range stored {
+		rec := call(t, h, "Bearer "+s.plaintext)
+		require.Equal(t, http.StatusOK, rec.Code, "%s: a stored value is admitted whatever its prefix", s.prefix)
+		require.NotNil(t, through)
+		through = nil
+	}
+	for _, plaintext := range []string{"mem_never-minted000000000000000000", "sk-capsa-never-minted000000000000000"} {
+		rec := call(t, h, "Bearer "+plaintext)
+		assert.Equal(t, http.StatusForbidden, rec.Code, "%s: looked up and answered as unknown", plaintext[:8])
+	}
+}
+
 // A token store that fails answers 503, not 403: "invalid token" made agents re-issue tokens that were perfectly
 // good. The store is the one whose pool is closed: every question of it fails at once.
 func TestWrapStoreUnavailable(t *testing.T) {
