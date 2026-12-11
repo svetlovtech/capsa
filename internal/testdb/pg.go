@@ -83,9 +83,15 @@ type pgServer struct {
 }
 
 var (
-	pgOnce    sync.Once
-	pgShared  *pgServer
-	errPGOnce error
+	// pgMu guards the publication of the binary's two servers against their stop: a start holds it from its first
+	// line to its publication, so a stop on an interrupt waits for a server being started and then stops it.
+	pgMu         sync.Mutex
+	pgOnce       sync.Once
+	pgShared     *pgServer
+	errPGOnce    error
+	plainOnce    sync.Once
+	plainShared  *pgServer
+	errPlainOnce error
 )
 
 // NewPG gives the test an empty database of its own on the test binary's PostgreSQL server and returns a handle to
@@ -102,22 +108,29 @@ func NewPG(tb testing.TB) *PG {
 
 // sharedPG is the binary's PostgreSQL server, started at the first call; a failure is remembered, so every test answers the same way.
 func sharedPG() (*pgServer, error) {
-	pgOnce.Do(func() { pgShared, errPGOnce = startPG(context.Background()) })
+	pgOnce.Do(func() {
+		pgMu.Lock()
+		defer pgMu.Unlock()
+		pgShared, errPGOnce = startPG(context.Background())
+	})
+	pgMu.Lock()
+	defer pgMu.Unlock()
 	return pgShared, errPGOnce
 }
 
+// stopPG stops the binary's two servers. Main calls it when the tests end and on an interrupt, from another
+// goroutine than the one that started a server.
 func stopPG() {
-	if pgShared != nil {
-		pgShared.stop(context.Background())
+	pgMu.Lock()
+	srv, plain := pgShared, plainShared
+	pgMu.Unlock()
+	if srv != nil {
+		srv.stop(context.Background())
 	}
-	stopPlainPG()
+	if plain != nil {
+		plain.stop(context.Background())
+	}
 }
-
-var (
-	plainOnce    sync.Once
-	plainShared  *pgServer
-	errPlainOnce error
-)
 
 // PlainPG gives the test an empty database of its own on a server that lost pg_textsearch's line: one of the
 // binary's own, started with the line and given both extensions, then started again without it — what a restart
@@ -125,18 +138,19 @@ var (
 // the adopted server; without one the test is skipped.
 func PlainPG(tb testing.TB) *PG {
 	tb.Helper()
-	plainOnce.Do(func() { plainShared, errPlainOnce = startPlainPG(context.Background()) })
-	if errPlainOnce != nil {
-		answer(tb, errPlainOnce)
+	plainOnce.Do(func() {
+		pgMu.Lock()
+		defer pgMu.Unlock()
+		plainShared, errPlainOnce = startPlainPG(context.Background())
+	})
+	pgMu.Lock()
+	srv, err := plainShared, errPlainOnce
+	pgMu.Unlock()
+	if err != nil {
+		answer(tb, err)
 		return nil
 	}
-	return plainShared.fresh(tb)
-}
-
-func stopPlainPG() {
-	if plainShared != nil {
-		plainShared.stop(context.Background())
-	}
+	return srv.fresh(tb)
 }
 
 // startPlainPG makes the server that lost the line from PG_BIN's binary, or from the image by Docker.

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,11 +42,50 @@ func dockerOut(tb testing.TB, docker string, args ...string) string {
 	return string(out)
 }
 
-// gone says docker knows nothing of a container or a volume by this name.
+// dockerLists says whether docker, asked and answering, lists a container or a volume by this name. Its error is a
+// docker that did not answer — a daemon down, a permission, a timeout — which is no proof of absence.
+func dockerLists(ctx context.Context, docker, kind, name string) (bool, error) {
+	args := []string{"volume", "ls", "--filter", "name=" + name, "--format", "{{.Name}}"}
+	if kind == "container" {
+		args = []string{"container", "ls", "--no-trunc", "--filter", "id=" + name, "--format", "{{.ID}}"}
+	}
+	out, err := dockerCmd(ctx, docker, args...)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(strings.Fields(string(out)), name), nil
+}
+
+// gone says docker lists neither the container nor the volume by this name. A docker that does not answer fails the
+// test: its silence would pass for a clean host.
 func gone(tb testing.TB, docker, kind, name string) bool {
 	tb.Helper()
-	_, err := dockerCmd(tb.Context(), docker, kind, "inspect", name)
-	return err != nil
+	listed, err := dockerLists(tb.Context(), docker, kind, name)
+	require.NoError(tb, err)
+	return !listed
+}
+
+// Only a docker that answers, and lists nothing by the name, says gone: one that does not answer is an error. The
+// docker here is a script that answers as its body says.
+func TestPGGoneAsksAnAnsweringDocker(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skipf("testdb: no shell to stand for docker: %v", err)
+	}
+	script := func(body string) string {
+		path := filepath.Join(t.TempDir(), "docker")
+		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700))
+		return path
+	}
+	for _, kind := range []string{"container", "volume"} {
+		_, err := dockerLists(t.Context(), script(`echo "Cannot connect to the Docker daemon" >&2; exit 1`), kind, "capsa-gone")
+		require.Error(t, err, "%s: a docker that does not answer", kind)
+		listed, err := dockerLists(t.Context(), script(""), kind, "capsa-gone")
+		require.NoError(t, err)
+		require.False(t, listed, "%s: a listing without the name", kind)
+		listed, err = dockerLists(t.Context(), script("echo capsa-gone"), kind, "capsa-gone")
+		require.NoError(t, err)
+		require.True(t, listed, "%s: the name in the listing", kind)
+	}
 }
 
 // A container the harness stops goes with its anonymous volumes: a test binary leaves no cluster on the host. The
@@ -110,6 +151,8 @@ func beInterrupted() {
 		os.Exit(3) //nolint:revive // deep-exit: the parent reads the code, not a test's failure
 	}
 	if srv.container == "" {
+		// The parent's skip takes a container away alone: a server that is not one is stopped here.
+		stopPG()
 		os.Exit(4) //nolint:revive // deep-exit: the parent skips on this code
 	}
 	docker, err := exec.LookPath("docker")
