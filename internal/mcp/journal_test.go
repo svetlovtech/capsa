@@ -20,6 +20,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
+// journalBundle is the slug the calls of the journal's tests name.
+const journalBundle = journalBundle
+
 // journalMarked is the text no row of the journal may hold: a query, a path, a content, a tool's name a client
 // made up, and a header carry it in the tests.
 const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
@@ -31,11 +34,11 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	f := newFixture(t)
 	writer := f.endpoint(t, f.plain[tokenWriter])
 	reader := f.endpoint(t, f.plain[tokenReader])
-	writer.must(toolMemoryPut, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":%q}`, journalMarked+".md", journalMarked))
-	writer.must(toolMemorySearch, fmt.Sprintf(`{"bundle":"notes","query":%q}`, journalMarked))
-	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalMarked))
-	reader.fails(toolMemoryGet, `{"bundle":"notes","path":"gone"}`)
-	reader.fails(toolMemoryPut, `{"bundle":"notes","path":"other","content":"x"}`)
+	writer.must(toolMemoryPut, fmt.Sprintf(`{"bundle":journalBundle,"path":%q,"content":%q}`, journalMarked+".md", journalMarked))
+	writer.must(toolMemorySearch, fmt.Sprintf(`{"bundle":journalBundle,"query":%q}`, journalMarked))
+	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":journalBundle,"path":%q}`, journalMarked))
+	reader.fails(toolMemoryGet, `{"bundle":journalBundle,"path":"gone"}`)
+	reader.fails(toolMemoryPut, `{"bundle":journalBundle,"path":"other","content":"x"}`)
 	unknown, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": journalMarked, "arguments": map[string]any{"query": journalMarked}}})
 	require.NoError(t, err)
@@ -52,11 +55,11 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	want := []struct {
 		name, bundle, status, token, actor string
 	}{
-		{toolMemoryPut, "notes", store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
-		{toolMemorySearch, "notes", store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
-		{toolMemoryGet, "notes", store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
-		{toolMemoryGet, "notes", store.JournalIsError, readerID, f.token(t, tokenReader).Name},
-		{toolMemoryPut, "notes", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryPut, journalBundle, store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
+		{toolMemorySearch, journalBundle, store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
+		{toolMemoryGet, journalBundle, store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryGet, journalBundle, store.JournalIsError, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryPut, journalBundle, store.JournalRefused, readerID, f.token(t, tokenReader).Name},
 		{unknownTool, "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
 		{toolMemoryWhoami, "", store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
 	}
@@ -113,12 +116,12 @@ func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
 // protocol, the gates and the handler answered.
 func TestJournalUnitReadsTheCall(t *testing.T) {
 	args := map[string]string{
-		`{"bundle":"notes","path":"x"}`:    "notes",
-		`{"bundles":["a"],"path":"notes"}`: "",
-		`{"bundle":5}`:                     "",
-		`[]`:                               "",
-		`{"bundle":""}`:                    "",
-		`{}`:                               "",
+		`{"bundle":journalBundle,"path":"x"}`:    journalBundle,
+		`{"bundles":["a"],"path":journalBundle}`: "",
+		`{"bundle":5}`:                           "",
+		`[]`:                                     "",
+		`{"bundle":""}`:                          "",
+		`{}`:                                     "",
 		`{"bundle":"` + strings.Repeat("b", maxBundleArg+1) + `"}`: "",
 	}
 	for raw, want := range args {
