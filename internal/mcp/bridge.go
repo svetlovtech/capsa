@@ -350,7 +350,10 @@ func (b *bridge) carry(ctx, callCtx context.Context, f *flight, msg jsonrpc.Mess
 	// The context of a cancelled call is not the bridge's to blame: closing the posting is
 	// what the cancellation asked.
 	cancelled := callCtx.Err() != nil
-	if f.key != "" {
+	// A call that was posted stays in flight to its answer, and its context with it: the SDK
+	// reads the answer's body under that context — a whole one, or a stream to its end — and one
+	// ended early takes the answer with it. A call whose posting failed is out of flight.
+	if err != nil && f.key != "" {
 		b.forget(f.key)
 	}
 	switch {

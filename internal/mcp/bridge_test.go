@@ -303,6 +303,7 @@ func TestBridgeLegacyInitializeVerbatim(t *testing.T) {
 // is written, and the bridge stands.
 func TestBridgeCancellationClosesRequest(t *testing.T) {
 	ended := make(chan struct{})
+	halt := make(chan struct{})
 	var st *stand
 	st = newStand(t, func(w http.ResponseWriter, r *http.Request, a asked) {
 		if a.method != "tools/call" {
@@ -311,9 +312,15 @@ func TestBridgeCancellationClosesRequest(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		st.flush(w)
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-halt: // a test that failed before its cancellation: the stand must be able to close
+			return
+		}
 		close(ended)
 	}, 0)
+	// Registered after the stand's own Close, so it runs before it.
+	t.Cleanup(func() { close(halt) })
 	s := start(t, st)
 	s.say(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"memory_search"}}`)
 	st.await(t, 2)
@@ -335,8 +342,6 @@ func TestBridgeCancellationDropsAnswer(t *testing.T) {
 	release := make(chan struct{})
 	var released sync.Once
 	letGo := func() { released.Do(func() { close(release) }) }
-	// A failure before the release must not keep the stand's handler waiting for it.
-	t.Cleanup(letGo)
 	var st *stand
 	st = newStand(t, func(w http.ResponseWriter, _ *http.Request, a asked) {
 		if a.method != "tools/call" {
@@ -348,6 +353,9 @@ func TestBridgeCancellationDropsAnswer(t *testing.T) {
 		<-release
 		_, _ = fmt.Fprint(w, st.echo(a.id, `{"content":[]}`))
 	}, 0)
+	// Registered after the stand's own Close, so it runs before it: a failure before the release
+	// must not keep the stand's handler waiting for it.
+	t.Cleanup(letGo)
 	s := start(t, st)
 	s.say(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"memory_search"}}`)
 	st.await(t, 2)
