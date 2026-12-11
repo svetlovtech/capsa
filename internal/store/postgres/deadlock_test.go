@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -49,8 +50,8 @@ func cycleClosed(t *testing.T, statement func() error) bool {
 	}
 }
 
-// note is a concept of a bundle, stored or to store, with the content named and the links given.
-func note(b *store.Bundle, path, content string, links []store.LinkInput) *store.Concept {
+// note is a concept of a bundle, stored or to store, with the content named.
+func note(b *store.Bundle, path, content string) *store.Concept {
 	return &store.Concept{
 		BundleID: b.ID, Path: path, Type: "Note", Title: path, Status: "stable", Content: content, ContentHash: content,
 	}
@@ -58,12 +59,11 @@ func note(b *store.Bundle, path, content string, links []store.LinkInput) *store
 
 // hand is a transaction of the test's own on a connection of its own: its backend's number, for the server's view
 // of who waits for whom.
-func hand(t *testing.T, db *sql.DB) (*sql.Tx, int) {
+func hand(ctx context.Context, t *testing.T, db *sql.DB) (tx *sql.Tx, pid int) {
 	t.Helper()
-	tx, err := db.BeginTx(t.Context(), nil)
+	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	var pid int
-	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid))
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
 	return tx, pid
 }
 
@@ -77,7 +77,7 @@ func TestAWriteTakesTheRoundAgainFromACycleWithAnAdoption(t *testing.T) {
 	ctx := t.Context()
 	b, err := s.UpsertBundle(ctx, "cycle", "Knowledge", "", "0.3", nil)
 	require.NoError(t, err)
-	made, err := s.UpsertConceptIn(ctx, note(b, "a", "x", nil), b, "editor",
+	made, err := s.UpsertConceptIn(ctx, note(b, "a", "x"), b, "editor",
 		store.WriteOptions{Chunks: []store.ChunkInput{{Ord: 0, Heading: "a", Text: "x"}}})
 	require.NoError(t, err)
 	_, err = s.ListPendingChunks(ctx, 10, "first")
@@ -94,9 +94,8 @@ func TestAWriteTakesTheRoundAgainFromACycleWithAnAdoption(t *testing.T) {
 		require.Equal(t, 1, n, "the chunk takes the first model's vector again")
 
 		// The adoption, by hand: the chunks flagged, and the transaction left open.
-		adopt, holder := hand(t, db)
+		adopt, holder := hand(ctx, t, db)
 		defer func() { _ = adopt.Rollback() }()
-		//nolint:gosec // G202: the statement is the package's own text; the model travels as a parameter
 		_, err = adopt.ExecContext(ctx, flagStaleVectors+fmt.Sprintf(chunkStale, "k", 1), "second")
 		require.NoError(t, err)
 
@@ -105,10 +104,11 @@ func TestAWriteTakesTheRoundAgainFromACycleWithAnAdoption(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			var err error
-			res, err = s.UpsertConceptIf(ctx, note(b, "a", content, nil), "editor",
+			res, err = s.UpsertConceptIf(ctx, note(b, "a", content), "editor",
 				store.WriteOptions{Chunks: []store.ChunkInput{{Ord: 0, Heading: "a", Text: content}}})
 			done <- err
 		}()
+		//nolint:contextcheck // the helper waits on a state the server reports and reads t.Context() itself
 		awaitBlockedBy(t, db, holder, done)
 
 		// The cycle closes: the victim is the write, and nothing of it stands. Without the round again it would
@@ -123,6 +123,7 @@ func TestAWriteTakesTheRoundAgainFromACycleWithAnAdoption(t *testing.T) {
 		}
 
 		// The round again: the write waits for the adoption's row, and lands when the hand lets go.
+		//nolint:contextcheck // the helper waits on a state the server reports and reads t.Context() itself
 		awaitBlockedBy(t, db, holder, done)
 		require.NoError(t, adopt.Rollback())
 		require.NoError(t, <-done)
@@ -154,15 +155,15 @@ func TestAWriteTakesTheRoundAgainFromACycleWithADeletion(t *testing.T) {
 	ctx := t.Context()
 	b, err := s.UpsertBundle(ctx, "cycle", "Knowledge", "", "0.3", nil)
 	require.NoError(t, err)
-	first, err := s.UpsertConceptIn(ctx, note(b, "a", "a", nil), b, "editor", store.WriteOptions{})
+	first, err := s.UpsertConceptIn(ctx, note(b, "a", "a"), b, "editor", store.WriteOptions{})
 	require.NoError(t, err)
-	second, err := s.UpsertConceptIn(ctx, note(b, "b", "b", nil), b, "editor", store.WriteOptions{})
+	second, err := s.UpsertConceptIn(ctx, note(b, "b", "b"), b, "editor", store.WriteOptions{})
 	require.NoError(t, err)
 	toFirst := []store.LinkInput{{Kind: "related", Path: "a"}}
 
 	play := func(round int) (res store.UpsertConceptResult, victim bool) {
 		// The deletion, by hand: the cascade has taken the first concept, and the transaction is left open.
-		dele, holder := hand(t, db)
+		dele, holder := hand(ctx, t, db)
 		defer func() { _ = dele.Rollback() }()
 		_, err := dele.ExecContext(ctx, `DELETE FROM concepts WHERE id = $1`, first.ID)
 		require.NoError(t, err)
@@ -172,9 +173,10 @@ func TestAWriteTakesTheRoundAgainFromACycleWithADeletion(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			var err error
-			res, err = s.UpsertConceptIf(ctx, note(b, "b", content, toFirst), "editor", store.WriteOptions{Links: toFirst})
+			res, err = s.UpsertConceptIf(ctx, note(b, "b", content), "editor", store.WriteOptions{Links: toFirst})
 			done <- err
 		}()
+		//nolint:contextcheck // the helper waits on a state the server reports and reads t.Context() itself
 		awaitBlockedBy(t, db, holder, done)
 
 		// The cycle closes: the victim is the write, and nothing of it stands.
@@ -187,6 +189,7 @@ func TestAWriteTakesTheRoundAgainFromACycleWithADeletion(t *testing.T) {
 		}
 
 		// The round again: the rewrite waits for the deletion's second row, and lands when the hand lets go.
+		//nolint:contextcheck // the helper waits on a state the server reports and reads t.Context() itself
 		awaitBlockedBy(t, db, holder, done)
 		require.NoError(t, dele.Rollback())
 		require.NoError(t, <-done)
