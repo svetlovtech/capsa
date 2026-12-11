@@ -450,9 +450,11 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
 - With `CAPSA_FTS_NORM=0` a word is matched whole: no prefix, no stemming
   (`backend` finds `backend_runet_ip`). Under the default a Russian word is
   found by its stem, in any case or form; an identifier is left as it is. A
-  question in one language does not find an answer in another. Another bundle
-  carrying the same words weighs a bundle's hits down (the restriction still
-  holds). None of it is a bug to fix in the code.
+  question in one language does not find an answer in another. The statistics
+  are the whole index's, and no bundle lost by it where it was measured
+  (2026-12-11, [the benchmark](docs/benchmark.md)); a restricted search walks
+  the whole index with the bundle as a filter on its rows. None of it is a bug
+  to fix in the code.
 - The sidecar is taken by the identity that made it. `capsa export --vectors` writes
   `.capsa/vectors.jsonl.gz` beside the files, and `capsa import` takes a record only where
   the identity is its own and both hashes equal the bytes it stored. Another model, recipe

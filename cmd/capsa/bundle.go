@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
@@ -53,18 +54,27 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 			// A prune above a tenth of what an import gave is no failed import: the files are stored, the
 			// document is answered whole, and the refusal is the command's error.
 			refused, aboveLine := errors.AsType[*service.PruneNeedsYesError](err)
+			// What the import committed is made fresh on every way out from here, whatever a later
+			// step does: a retry that finds nothing changed runs none, so a run failing after its
+			// writes would leave the statistics of before. A refused refresh is a line on stderr,
+			// never the error.
+			refresh := func() bool {
+				return refreshStatistics(cmd.Context(), cmd.ErrOrStderr(), svc,
+					st != nil && st.Created+st.Updated > 0, "what the import wrote stands")
+			}
 			if err != nil && !aboveLine {
 				if gate, refused := errors.AsType[*service.SecretsError](err); refused {
 					noteSecrets(cmd.ErrOrStderr(), gate)
 				}
 				if st != nil {
-					printJSON(importReport{ImportStats: *st, Error: err.Error()})
+					printJSON(importReport{ImportStats: *st, Analyzed: refresh(), Error: err.Error()})
 				}
 				return fmt.Errorf("import: %w", err)
 			}
 			report := importReport{ImportStats: *st}
 			// The sidecar's vectors go in before the indexing step, so only what is left is embedded.
 			if report.Vectors, err = svc.ImportVectors(cmd.Context(), slug, dir); err != nil {
+				report.Analyzed = refresh()
 				report.Error = err.Error()
 				printJSON(report)
 				return fmt.Errorf("import: %w", err)
@@ -76,6 +86,7 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
 					// The files are stored, and the chunks embedded that were: the document says how many wait still.
 					report.Pending = pendingOf(cmd.Context(), svc, slug)
+					report.Analyzed = refresh()
 					report.Error = err.Error()
 					printJSON(report)
 					return fmt.Errorf("import: %w", err)
@@ -84,6 +95,8 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 				// Pending is counted again: the import's count is from before the sidecar's vectors went in.
 				report.Pending = pendingOf(cmd.Context(), svc, slug)
 			}
+			// Before the document goes out, so the next search is planned on what is stored now.
+			report.Analyzed = refresh()
 			printJSON(report)
 			noteLint(cmd.ErrOrStderr(), st.Lint)
 			if aboveLine {
@@ -155,6 +168,9 @@ type importReport struct {
 	// Vectors is what the import did with the directory's sidecar (.capsa/vectors.jsonl.gz):
 	// the chunks whose vectors it took, kept, found stale or refused, or why it took none.
 	Vectors service.VectorsOutcome `json:"vectors"`
+	// Analyzed says the statistics the searches' plans read were made fresh: true when the import
+	// changed a concept and the store's ANALYZE ran, false when nothing changed or the role may not.
+	Analyzed bool `json:"analyzed"`
 	// Error is set when the run stopped: what was stored stands.
 	Error string `json:"error,omitempty"`
 }
@@ -178,6 +194,33 @@ func noteRefused(w io.Writer, r service.IndexResult) {
 	if r.Failed > 0 {
 		_, _ = fmt.Fprintf(w, "%d chunk(s) the provider refused, each tried alone, stay pending, in %s\n", r.Failed, strings.Join(r.FailedPaths, ", "))
 	}
+}
+
+// refreshStatistics makes the statistics the searches' plans read fresh after a run that changed
+// content — a created or updated concept, a chunk embedded or normalised: the planner plans the next
+// search on what is stored now (docs/postgresql.md §5). Best-effort: a role that may not run ANALYZE
+// is one line on stderr — the class of the refusal, and what to run as the owner — and the command
+// still succeeds, its document saying `analyzed: false`. The exit status is the command's own: a
+// refused refresh changes nothing in it.
+func refreshStatistics(ctx context.Context, w io.Writer, svc *service.Service, changed bool, tail string) bool {
+	if !changed {
+		return false
+	}
+	if err := svc.RefreshSearchStatistics(ctx); err != nil {
+		noteStatistics(w, err, tail)
+		return false
+	}
+	return true
+}
+
+// noteStatistics says once on stderr why the statistics were not refreshed: the way out, never a
+// name and never the server's own message.
+func noteStatistics(w io.Writer, err error, tail string) {
+	if errors.Is(err, store.ErrAnalyzeDenied) {
+		_, _ = fmt.Fprintf(w, "the search statistics were not refreshed: this role may not run ANALYZE — run it as the owner of the store's tables; %s\n", tail)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "the search statistics were not refreshed: %v; %s\n", err, tail)
 }
 
 // cursorKey is the field of an export's document with the cursor the next --since starts from.
@@ -308,12 +351,18 @@ func newIndexCmd(c *cli) *cobra.Command {
 			}
 			step, err := embedPending(cmd.Context(), svc, true)
 			noteRefused(os.Stderr, step.IndexResult)
+			// The pass's writes stand whatever its end: the statistics the searches' plans read follow
+			// them before the document goes out, by the counts of what it completed — a pass that
+			// makes some and then fails is refreshed too, for a retry finds nothing pending.
+			analyzed := refreshStatistics(cmd.Context(), os.Stderr, svc,
+				step.Embedded > 0 || step.Normalised > 0, "what the pass wrote stands")
 			// What was done stands, even when the embedding step failed; why is the error, on stderr.
 			printJSON(struct {
 				service.IndexResult
-				Normalised int `json:"normalised_words,omitempty"`
-				Near       int `json:"near_edges,omitempty"`
-			}{step.IndexResult, step.Normalised, step.Near})
+				Normalised int  `json:"normalised_words,omitempty"`
+				Near       int  `json:"near_edges,omitempty"`
+				Analyzed   bool `json:"analyzed"`
+			}{step.IndexResult, step.Normalised, step.Near, analyzed})
 			if err != nil {
 				return err
 			}
