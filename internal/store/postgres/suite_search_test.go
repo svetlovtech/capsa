@@ -19,6 +19,7 @@ func TestSuiteSearch(t *testing.T) {
 	storetest.NormalisedWords(t, newEmptyStore)
 	storetest.CreatedRange(t, newDatedStore)
 	storetest.UpdatedRange(t, newUpdatedStore)
+	storetest.WhereSuite(t, newEmptyStore)
 	storetest.AnotherWidth(t, atWidth)
 }
 

@@ -137,7 +137,7 @@ func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string
 		statuses = currentStatuses
 	}
 	var out []store.ConceptSummary
-	err := s.listBundle(ctx, slug, prefix, after, "", statuses, nil, limit,
+	err := s.listBundle(ctx, slug, prefix, after, "", statuses, where, limit,
 		`c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at`,
 		func(rows *sql.Rows) (string, error) {
 			var v store.ConceptSummary

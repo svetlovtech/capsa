@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **search** — `memory_search` and `memory_list` take `where`, an object of strings: only the concepts whose frontmatter carries every key with the value as its scalar text; a key whose stored value is not a scalar never matches, and an empty object is no filter.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added
