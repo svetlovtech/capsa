@@ -402,9 +402,8 @@ func deadStore(t *testing.T) store.Store {
 // secretStore is a store that records every string its user and session
 // questions carry — a login's name, a session's hash, a user's id — and
 // whose one read or one delete fails when armed: the gate's read goes
-// through, the handler's question after it fails. What reaches the store on
-// PostgreSQL is the statement's arguments; the record is what a wire capture
-// was on the graph.
+// through, the handler's question after it fails. What reaches the store is
+// the statement's arguments.
 type secretStore struct {
 	store.Store
 
