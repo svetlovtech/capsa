@@ -405,7 +405,7 @@ func TestMemoryTools(t *testing.T) {
 	assert.Equal(t, put[keyVersion], again[keyVersion])
 
 	search := e.must(toolMemorySearch, `{"query":"какой порт у runet-ip","bundle":"ops","limit":3}`)
-	assert.Equal(t, modeVector, search["mode"])
+	assert.Equal(t, "hybrid", search["mode"])
 	assert.NotContains(t, search, "truncated", "a small answer is not cut")
 	hits := search["hits"].([]any)
 	require.Len(t, hits, 1)

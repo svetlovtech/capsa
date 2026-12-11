@@ -78,7 +78,7 @@ func TestStoreAnswerNamesTheClassOfAProvidersFailureInNear(t *testing.T) {
 	put := e.must(toolMemoryStore, args)
 	near, ok := put["near"].(map[string]any)
 	require.True(t, ok, "a create answers near")
-	assert.Equal(t, "embedding provider failed: embed 0..1 of 1 with m: embeddings API status 400", near["fallback_reason"])
+	assert.Equal(t, "embedding provider failed: embedding the query: embed 0..1 of 1 with m: embeddings API status 400", near["fallback_reason"])
 	raw, err := json.Marshal(put)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), sentMarker, "no tool answer")
