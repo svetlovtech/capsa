@@ -50,7 +50,7 @@ type Store interface {
 	ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error)
 	ListDependsOn(ctx context.Context, conceptIDs []int64) ([]DependencyEdge, error)
 	ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]ConceptSummary, error)
-	ListConceptsPage(ctx context.Context, slug, prefix, after string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
+	ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
 	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
 	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)

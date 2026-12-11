@@ -95,8 +95,10 @@ type ConceptPage struct {
 
 // ListConceptsPage lists up to limit concepts of a bundle under a prefix, in
 // path order, starting after cursor (the path the previous page ended at).
-// limit 0 is DefaultListLimit; anything else is clamped to 1..MaxListLimit.
-func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
+// where keeps the concepts whose frontmatter carries every named key with
+// the value as its scalar text; nil is no filter. limit 0 is DefaultListLimit;
+// anything else is clamped to 1..MaxListLimit.
+func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, where map[string]string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -110,7 +112,7 @@ func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, 
 	default:
 		limit = min(max(limit, 1), MaxListLimit)
 	}
-	rows, err := s.repo.ListConceptsPage(ctx, b.Slug, NormalizePath(prefix), cursor, limit+1, includeNotCurrent)
+	rows, err := s.repo.ListConceptsPage(ctx, b.Slug, NormalizePath(prefix), cursor, where, limit+1, includeNotCurrent)
 	if err != nil {
 		return nil, wrap("list concepts", err)
 	}

@@ -24,7 +24,7 @@ func TestTheConceptsNamingALinkAreReadThroughTheIndexOfTheArray(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ANALYZE concepts`)
 	require.NoError(t, err)
 
-	query, args := listingQuery(`c.id`, namingCond, []any{"kb/", bundleEnd("kb"), "p/1500"}, "", nil)
+	query, args := listingQuery(`c.id`, namingCond, []any{"kb/", bundleEnd("kb"), "p/1500"}, "", nil, nil)
 	var plan string
 	require.NoError(t, db.QueryRowContext(ctx, `EXPLAIN (FORMAT JSON) `+query, args...).Scan(&plan))
 	assert.Contains(t, plan, `"Index Name": "concepts_naming_a_link"`, "the index of the array answers the question")

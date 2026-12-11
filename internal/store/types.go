@@ -286,6 +286,10 @@ type Filter struct {
 	Type string
 	// Tags limits to concepts carrying at least one of the tags.
 	Tags []string
+	// TagsAll makes Tags keep only the concepts that carry every tag of the
+	// list; false (the zero) keeps those that carry any one of them. With no
+	// tag named, neither way filters.
+	TagsAll bool
 	// IncludeNotCurrent also returns deprecated concepts and concepts of an
 	// unknown status; current knowledge is draft and stable (OKF §5.4).
 	IncludeNotCurrent bool
@@ -315,6 +319,18 @@ type Filter struct {
 	// candidate: both searches compare the time before the ranking.
 	CreatedAfter  time.Time
 	CreatedBefore time.Time
+	// UpdatedAfter and UpdatedBefore keep the concepts whose last write in
+	// the store (`updated_at`) is at or after the one and at or before the
+	// other; the zero leaves that side open. The same two shapes of time and
+	// the same bounds as the created range: a last change is not a document's
+	// own date, and a concept outside is never a candidate.
+	UpdatedAfter  time.Time
+	UpdatedBefore time.Time
+	// Where keeps the concepts whose frontmatter carries every named key with
+	// the value as its scalar text — a string, a number or a boolean: a key
+	// that is absent, or whose stored value is an array, an object or a null,
+	// never equals. An empty map is no filter.
+	Where map[string]string
 }
 
 // StaleFilter is what a read keeps of the stale concepts.

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -116,13 +117,39 @@ var (
 	}
 )
 
+// whereBounds bound a search's `where`: the schema names them and the SDK holds a client to them; the handlers ask
+// again, so nothing past them reaches a statement. A key's own length the schema does not name: the handler does.
+const (
+	maxWhereKeys  = 16
+	maxWhereValue = 256
+)
+
+// whereRefused names a where past its bounds: more keys than maxWhereKeys, a key or a value longer than
+// maxWhereValue — in characters, as the schema counts a string. A value over the bound is refused before
+// the SDK reads the call (refuseOverBound), whose word a client meets first; this is the tool's own, and
+// the only one for a key, whose length the schema does not name. A client's text is echoed nowhere.
+func whereRefused(tool string, where map[string]string) *gomcp.CallToolResult {
+	if len(where) > maxWhereKeys {
+		return invalid(tool, "where: at most %d keys", maxWhereKeys)
+	}
+	for key, value := range where {
+		if utf8.RuneCountInString(key) > maxWhereValue || utf8.RuneCountInString(value) > maxWhereValue {
+			return invalid(tool, "where: a key and a value are at most %d characters", maxWhereValue)
+		}
+	}
+	return nil
+}
+
 type searchInput struct {
-	Query             string   `json:"query"`
-	Bundle            string   `json:"bundle"`
-	Type              string   `json:"type"`
-	Tags              []string `json:"tags"`
-	Limit             int      `json:"limit"`
-	IncludeDeprecated bool     `json:"include_deprecated"`
+	Query  string   `json:"query"`
+	Bundle string   `json:"bundle"`
+	Type   string   `json:"type"`
+	Tags   []string `json:"tags"`
+	// TagsMatch names how Tags keeps: all — every tag of the list; absent
+	// or any — one of them is enough.
+	TagsMatch         string `json:"tags_match"`
+	Limit             int    `json:"limit"`
+	IncludeDeprecated bool   `json:"include_deprecated"`
 	// PathPrefix narrows the search to the concepts whose path starts with it; empty is every path.
 	PathPrefix string `json:"path_prefix"`
 	// Stale keeps the stale hits (only), leaves them out (exclude) or either (any, the default).
@@ -134,6 +161,13 @@ type searchInput struct {
 	// after the one and at or before the other; absent is that side open.
 	CreatedAfter  *string `json:"created_after"`
 	CreatedBefore *string `json:"created_before"`
+	// UpdatedAfter and UpdatedBefore narrow the search to the concepts last written in the store at
+	// or after the one and at or before the other; absent is that side open.
+	UpdatedAfter  *string `json:"updated_after"`
+	UpdatedBefore *string `json:"updated_before"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its
+	// scalar text; absent is no filter.
+	Where map[string]string `json:"where"`
 	// Fields projects each hit to the named keys; empty is every key.
 	Fields []string `json:"fields"`
 }
@@ -318,6 +352,9 @@ type listInput struct {
 	IncludeDeprecated bool   `json:"include_deprecated"`
 	Limit             int    `json:"limit"`
 	Cursor            string `json:"cursor"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its
+	// scalar text; absent is no filter.
+	Where map[string]string `json:"where"`
 	// Fields projects each row to the named keys; empty is every key, or
 	// the slim five on a long default page (slimAbove).
 	Fields []string `json:"fields"`
@@ -470,14 +507,21 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if res != nil {
 		return res, out, nil
 	}
-	after, before, res := createdRange("memory_search", in.CreatedAfter, in.CreatedBefore)
+	after, before, updAfter, updBefore, res := createdRange("memory_search", in.CreatedAfter, in.CreatedBefore, in.UpdatedAfter, in.UpdatedBefore)
 	if res != nil {
 		return res, out, nil
 	}
+	if in.TagsMatch != "" && in.TagsMatch != "any" && in.TagsMatch != "all" {
+		return invalid("memory_search", "tags_match: any or all"), out, nil
+	}
+	if res := whereRefused("memory_search", in.Where); res != nil {
+		return res, out, nil
+	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
-		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags,
+		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
-		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before,
+		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
+		Where: in.Where,
 	})
 	if err != nil {
 		return fail("memory_search", err), out, nil
@@ -493,25 +537,26 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	return nil, out, nil
 }
 
-// createdRange reads a search's two bounds, created_after and created_before. Absent is the zero —
-// that side is open — and a string given, empty or not, is read or refused before anything is: the
-// schema describes the shapes and enforces none of them.
-func createdRange(tool string, after, before *string) (from, to time.Time, refused *gomcp.CallToolResult) {
+// createdRange reads a search's four bounds, created_after, created_before, updated_after and
+// updated_before. Absent is the zero — that side is open — and a string given, empty or not, is read
+// or refused before anything is: the schema describes the shapes and enforces none of them.
+func createdRange(tool string, after, before, updatedAfter, updatedBefore *string) (from, to, updFrom, updTo time.Time, refused *gomcp.CallToolResult) {
 	for _, b := range []struct {
 		name  string
 		given *string
 		at    *time.Time
-	}{{"created_after", after, &from}, {"created_before", before, &to}} {
+	}{{"created_after", after, &from}, {"created_before", before, &to},
+		{"updated_after", updatedAfter, &updFrom}, {"updated_before", updatedBefore, &updTo}} {
 		if b.given == nil {
 			continue
 		}
 		at, err := service.ParseTimeBound(*b.given)
 		if err != nil {
-			return from, to, invalid(tool, "%s: %v", b.name, err)
+			return from, to, updFrom, updTo, invalid(tool, "%s: %v", b.name, err)
 		}
 		*b.at = at
 	}
-	return from, to, nil
+	return from, to, updFrom, updTo, nil
 }
 
 // fitSearch brings a search answer within the byte budget: first every chunk text is shortened,
@@ -742,7 +787,10 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	if limit <= 0 {
 		limit = defaultListPage
 	}
-	page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, after, limit, in.IncludeDeprecated)
+	if res := whereRefused("memory_list", in.Where); res != nil {
+		return res, out, nil
+	}
+	page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, after, in.Where, limit, in.IncludeDeprecated)
 	if err != nil {
 		return fail("memory_list", err), out, nil
 	}
@@ -757,9 +805,10 @@ func listAfter(in *listInput) (string, *gomcp.CallToolResult) {
 		return "", nil
 	}
 	c, err := decodeCursor(in.Cursor)
-	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated
+	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated &&
+		c.Where == whereOf(in.Where)
 	if !same {
-		return "", invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix or include_deprecated); start again without it")
+		return "", invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix, include_deprecated or where); start again without it")
 	}
 	return c.After, nil
 }
@@ -783,7 +832,7 @@ func listPage(s *Server, in *listInput, page *service.ConceptPage) *listOutput {
 	pageOf := func(rows []rowView) *listOutput {
 		o := listOutput{Concepts: rows, Slim: slim}
 		if len(rows) > 0 {
-			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, After: rows[len(rows)-1].Path})
+			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, Where: whereOf(in.Where), After: rows[len(rows)-1].Path})
 		}
 		return &o
 	}

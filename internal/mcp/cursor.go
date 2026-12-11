@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 )
@@ -34,6 +36,25 @@ type cursor struct {
 	Ord   int    `json:"n,omitempty"`
 	Lines int    `json:"c,omitempty"`
 	Of    string `json:"f,omitempty"`
+	// Where binds a concept listing's cursor to its `where` (memory_list):
+	// the keys and their values, digested by whereOf. Omitted and an empty
+	// object are one, and a cursor made before the filter was is its own still.
+	Where string `json:"w,omitempty"`
+}
+
+// whereOf digests a listing's where — the keys sorted, as JSON writes a map —
+// so a cursor sent with another is refused rather than continued. No where
+// given, or an empty one, is "": no binding.
+func whereOf(where map[string]string) string {
+	if len(where) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(where) //nolint:errchkjson // strings
+	if err != nil {
+		return "unreadable"
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }
 
 var errBadCursor = errors.New("not a cursor this server issued")

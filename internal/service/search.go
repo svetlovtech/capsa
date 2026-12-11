@@ -73,6 +73,9 @@ type Query struct {
 	Bundle string   `json:"bundle"`
 	Type   string   `json:"type"`
 	Tags   []string `json:"tags"`
+	// TagsAll makes Tags keep only the concepts that carry every tag of the
+	// list; the default keeps those that carry any one of them.
+	TagsAll bool `json:"tags_all,omitempty"`
 	// IncludeNotCurrent also returns deprecated concepts — the tool's `include_deprecated`.
 	IncludeNotCurrent bool `json:"include_deprecated"`
 	// Limit is 0 for DefaultLimit.
@@ -93,6 +96,14 @@ type Query struct {
 	// before the other: the store's time of a first write, never a document's own date. The zero leaves that side open.
 	CreatedAfter  time.Time `json:"created_after,omitzero"`
 	CreatedBefore time.Time `json:"created_before,omitzero"`
+	// UpdatedAfter and UpdatedBefore narrow the search to the concepts last written at or after the one and at or
+	// before the other: the store's time of a concept's last change, never a document's own date. The zero leaves
+	// that side open.
+	UpdatedAfter  time.Time `json:"updated_after,omitzero"`
+	UpdatedBefore time.Time `json:"updated_before,omitzero"`
+	// Where keeps the concepts whose frontmatter carries every named key with the value as its scalar
+	// text; nil is no filter.
+	Where map[string]string `json:"where,omitempty"`
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
@@ -198,8 +209,9 @@ func (q *Query) textOf() (string, error) {
 // filter, never to a branch that resolves a bundle name.
 func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
 	filter := store.Filter{
-		Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
+		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
 		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
+		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore, Where: q.Where,
 	}
 	if !q.Stale.Valid() {
 		return filter, ErrInvalidStale

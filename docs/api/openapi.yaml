@@ -765,6 +765,20 @@ paths:
             a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused
           schema:
             type: string
+        - name: updated_after
+          in: query
+          required: false
+          description: >-
+            the same two shapes: last changed in the store at or after it; any other value is refused
+          schema:
+            type: string
+        - name: updated_before
+          in: query
+          required: false
+          description: >-
+            the same two shapes: last changed in the store at or before it; any other value is refused
+          schema:
+            type: string
       responses:
         "200":
           description: A search, the answer memory_search gives
