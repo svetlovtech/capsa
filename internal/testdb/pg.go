@@ -571,14 +571,16 @@ func waitPGReady(ctx context.Context, srv *pgServer, ch *child) error {
 	}
 }
 
-// stop ends the server, the child or the container; an adopted server (DATABASE_URL) is left running.
+// stop ends the server, the child or the container; an adopted server (DATABASE_URL) is left running. A container
+// and its anonymous volumes go in one command: nothing is left to docker run's --rm, which acts only when the
+// container exits by itself.
 func (s *pgServer) stop(ctx context.Context) {
 	if s.child != nil {
 		s.child.kill()
 	}
 	if s.container != "" {
 		if docker, err := exec.LookPath("docker"); err == nil {
-			_, _ = dockerCmd(ctx, docker, "stop", s.container)
+			_, _ = dockerCmd(ctx, docker, "rm", "--force", "--volumes", s.container)
 		}
 	}
 	if s.admin != nil {

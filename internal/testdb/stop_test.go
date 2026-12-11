@@ -1,0 +1,123 @@
+package testdb
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// The mounts' names of a container, as docker lists them: one anonymous volume for the image's data directory.
+const mountNames = "{{range .Mounts}}{{.Name}} {{end}}"
+
+// isChildOfTheInterruptTest says the binary was started by TestPGAnInterruptStopsTheServer to be sent the signal.
+const isChildOfTheInterruptTest = "CAPSA_TESTDB_INTERRUPT_CHILD"
+
+// dockerPath is the docker on the PATH. The two tests that use it are skipped where there is none, or the image
+// is not on the host: there the tests' server comes another way, and no container is the harness's to stop.
+func dockerPath(t *testing.T) string {
+	t.Helper()
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Skipf("testdb: no Docker on this host: %v", err)
+	}
+	if _, err := dockerCmd(t.Context(), docker, "image", "inspect", pgImage()); err != nil {
+		t.Skipf("testdb: the image %s is not on this host", pgImage())
+	}
+	return docker
+}
+
+// dockerOut runs docker and fails the test on a refusal.
+func dockerOut(tb testing.TB, docker string, args ...string) string {
+	tb.Helper()
+	out, err := dockerCmd(tb.Context(), docker, args...)
+	require.NoError(tb, err, "docker %s: %s", strings.Join(args, " "), lastLine(out))
+	return string(out)
+}
+
+// gone says docker knows nothing of a container or a volume by this name.
+func gone(tb testing.TB, docker, kind, name string) bool {
+	tb.Helper()
+	_, err := dockerCmd(tb.Context(), docker, kind, "inspect", name)
+	return err != nil
+}
+
+// A container the harness stops goes with its anonymous volumes: a test binary leaves no cluster on the host. The
+// container is started without --rm, so what takes it away is the stop and no flag of its start; it is not waited
+// for.
+func TestPGAStoppedContainerGoesWithItsVolumes(t *testing.T) {
+	docker := dockerPath(t)
+	out, err := dockerCmd(t.Context(), docker, "run", "-d", "--name", fmt.Sprintf("capsa-pg-stop-%d", os.Getpid()),
+		"-e", "POSTGRES_HOST_AUTH_METHOD=trust", pgImage(), "postgres")
+	require.NoError(t, err, "docker run: %s", lastLine(out))
+	container := strings.TrimSpace(string(out))
+	t.Cleanup(func() { _, _ = dockerCmd(context.Background(), docker, "rm", "--force", "--volumes", container) })
+	volumes := strings.Fields(dockerOut(t, docker, "inspect", container, "--format", mountNames))
+	require.Len(t, volumes, 1, "the image's data directory is one anonymous volume")
+
+	(&pgServer{container: container}).stop(t.Context())
+
+	require.True(t, gone(t, docker, "container", container), "the container is gone")
+	require.True(t, gone(t, docker, "volume", volumes[0]), "its anonymous volume is gone")
+}
+
+// An interrupt ends a test binary with the code a shell reports for a ^C, after its server was stopped. The
+// binary is started again as a child and sent the signal: the child names its server's container and volumes
+// first, and the parent counts what is left.
+func TestPGAnInterruptStopsTheServer(t *testing.T) {
+	if os.Getenv(isChildOfTheInterruptTest) != "" {
+		beInterrupted()
+		return
+	}
+	docker := dockerPath(t)
+	child := exec.Command(os.Args[0], "-test.run=^TestPGAnInterruptStopsTheServer$")
+	child.Env = append(os.Environ(), isChildOfTheInterruptTest+"=1")
+	out, err := child.CombinedOutput()
+	state := child.ProcessState
+	require.NotNil(t, state, "the child did not start: %v\n%s", err, out)
+	// A child whose interrupt stopped nothing leaves its server running: it goes by the name the harness gives it.
+	t.Cleanup(func() {
+		_, _ = dockerCmd(context.Background(), docker, "rm", "--force", "--volumes", fmt.Sprintf("capsa-pg-test-%d", child.Process.Pid))
+	})
+	code := state.ExitCode()
+	if code == 4 {
+		t.Skipf("testdb: the server of this binary is not a container:\n%s", out)
+	}
+	// An ended child answers an *exec.ExitError: its code is what is asserted.
+	require.Equal(t, 130, code, "the child's output:\n%s", out)
+	container, volumes, found := strings.Cut(string(out), " volumes ")
+	require.True(t, found, "the child named its server's container and volumes:\n%s", out)
+	container = strings.TrimSpace(strings.TrimPrefix(container, "container "))
+
+	require.True(t, gone(t, docker, "container", container), "the server's container is gone")
+	for volume := range strings.FieldsSeq(volumes) {
+		require.True(t, gone(t, docker, "volume", volume), "its anonymous volume is gone")
+	}
+}
+
+// beInterrupted is the child's part: the binary's server is started, named, and the binary sends itself the
+// interrupt. The handler in Main stops the server and ends the binary; one that does not lets this wait end.
+func beInterrupted() {
+	srv, err := sharedPG()
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(3) //nolint:revive // deep-exit: the parent reads the code, not a test's failure
+	}
+	if srv.container == "" {
+		os.Exit(4) //nolint:revive // deep-exit: the parent skips on this code
+	}
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		os.Exit(5) //nolint:revive // deep-exit: the parent reads the code
+	}
+	mounts, _ := dockerCmd(context.Background(), docker, "inspect", srv.container, "--format", mountNames)
+	fmt.Printf("container %s volumes %s", srv.container, mounts)
+	_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+	<-time.After(5 * time.Minute)
+}
