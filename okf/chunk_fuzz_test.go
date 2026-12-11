@@ -1,11 +1,13 @@
 package okf
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // chunkFuzzSeeds are the seed bodies the chunker target starts from: the shapes a person's text
@@ -49,9 +51,10 @@ func mustSmokeFiles(f *testing.F) [][]byte {
 }
 
 // FuzzChunkBody is a body a person wrote, with bounds of the caller's choosing. What the chunker
-// promises on any input: no panic, chunks numbered from 0, each with text of its own, and the
-// bound the suite pins — a chunk grows past Max + Min/2 of its pieces only when one of its own
-// heading lines is to blame, and a heading line is kept whole and never cut.
+// promises on any input: no panic, chunks numbered from 0, each with text of its own, no rune cut
+// (a body that is valid UTF-8 gives chunks that are), and the bound the suite pins — a chunk grows
+// past Max + Min/2 of its pieces only when one of its own heading lines or a rune wider than Max is
+// to blame: a heading line is kept whole and never cut, and so is a rune.
 func FuzzChunkBody(f *testing.F) {
 	raw := chunkFuzzSeeds()
 	for _, body := range raw {
@@ -62,6 +65,9 @@ func FuzzChunkBody(f *testing.F) {
 	}
 	f.Add("# Only\n\none small section.\n", 1, 2)
 	f.Add("# Deep > Bread\n\n"+strings.Repeat("word ", 200)+"\n", 64, 256)
+	f.Add("あ", 1, 2)           // a first rune wider than Max: the cut must still consume it
+	f.Add("\U0001F600", 1, 3)  // four bytes under Max 3
+	f.Add("x", 1, math.MaxInt) // a Max at the greatest int: the bound must not wrap
 
 	f.Fuzz(func(t *testing.T, body string, minSize, maxSize int) {
 		opt := ChunkOptions{Min: minSize, Max: maxSize}
@@ -73,9 +79,13 @@ func FuzzChunkBody(f *testing.F) {
 			}
 			opt = DefaultChunkOptions()
 		}
+		valid := utf8.ValidString(body)
 		for i, ch := range chunks {
 			if ch.Ord != i {
 				t.Fatalf("chunk %d carries Ord %d", i, ch.Ord)
+			}
+			if valid && (!utf8.ValidString(ch.Text) || !utf8.ValidString(ch.Heading)) {
+				t.Fatalf("chunk %d: a cut fell inside a rune of a body that is valid UTF-8", i)
 			}
 			if ch.Text == "" || ch.Text != strings.TrimSpace(ch.Text) {
 				t.Fatalf("chunk %d: %d bytes, not a trimmed text of its own", i, len(ch.Text))
@@ -92,10 +102,11 @@ func FuzzChunkBody(f *testing.F) {
 					blame = len(line)
 				}
 			}
-			bound := int64(opt.Max) + int64(opt.Min)/2 + 2*int64(blame) + 8
-			if int64(len(ch.Heading))+1+int64(len(ch.Text)) > bound {
-				t.Fatalf("chunk %d: %d+%d bytes is past %d (Max %d, Min %d, heading blame %d), and no heading line that long is in it",
-					i, len(ch.Heading), len(ch.Text), bound, opt.Max, opt.Min, blame)
+			// The bound in pieces: a Max near the greatest int would wrap the sum.
+			size := int64(len(ch.Heading)) + 1 + int64(len(ch.Text))
+			if size-int64(opt.Max) > int64(opt.Min)/2+2*int64(blame)+8 {
+				t.Fatalf("chunk %d: %d+%d bytes is over Max %d by more than Min/2 + twice the heading blame %d + 8 (Min %d), and no heading line that long is in it",
+					i, len(ch.Heading), len(ch.Text), opt.Max, blame, opt.Min)
 			}
 		}
 	})
