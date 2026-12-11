@@ -322,6 +322,19 @@ Rejected outright: typed relations, MCP resources as a second read path for conc
     asks for it, with a commit that says why), an LLM gateway and agent-issued
     queries.
 
+**A concept's reads (2026-12-11).** capsa keeps, for each concept, how many
+times a search's answer showed it — by the leg that placed the hit, and with
+its place in the answer — and how many times it was opened directly. They are
+kept so that a person and an agent see what is asked for and what never is:
+`memory_list` sorts by them and keeps the lists of the never-shown and the
+never-opened, and the agent curates. They are not a signal of the search: no
+statement of a search names the table, and a figure fed back into a ranker
+would feed the ranker its own bias. They are not a verdict: `use` is a key to
+sort by, every input of it stands beside it, and nothing is deleted,
+deprecated or rewritten by a count. Nothing decays: a half-life is the
+corpus's to choose and it buries the rare-but-critical fact; the time of the
+last read stands in the row for the one who wants to weigh it.
+
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP

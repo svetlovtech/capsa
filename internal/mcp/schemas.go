@@ -56,7 +56,11 @@ const listSchema = `{
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Rows per page, 1 to 500; default 100"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"},
     "where": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}, "maxProperties": 16, "description": "Only concepts whose frontmatter carries every key with the value as its scalar text (at most 16 keys of 256 characters); a key whose stored value is not a scalar never matches"},
-    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row; absent: every key, the slim five on a default page of over 50 rows"}
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at", "reads"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row (reads: its counts of use, zeros when never read); absent: every key — and reads on a listing by reads — the slim five on a default page of over 50 rows"},
+    "sort": {"type": "string", "enum": ["path", "use", "opened", "shown", "last_read"], "description": "path, the default; use: the direct reads plus the shows weighed by their place; opened: the direct reads; shown: both legs; last_read: the later stamp, never read the oldest. A listing by a figure answers each row's reads"},
+    "order": {"type": "string", "enum": ["asc", "desc"], "description": "asc for path and last_read, desc for the others, by default"},
+    "unopened": {"type": "boolean", "description": "Only the concepts never read directly (memory_get)"},
+    "unshown": {"type": "boolean", "description": "Only the concepts never in a search's answer"}
   },
   "required": ["bundle"],
   "additionalProperties": false

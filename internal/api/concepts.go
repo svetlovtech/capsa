@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,14 +22,82 @@ type leaseView struct {
 	Lease *service.LeaseFact `json:"lease"`
 }
 
+// listConcepts lists a bundle's concepts under a prefix. Asked by reads — a sort, an order, one of the two
+// filters or a cursor — it is the listing by reads: one page ordered and filtered as memory_list's is, each
+// row with its reads, next_cursor where the next page starts; a cursor of another listing, and an unknown
+// sort or order, are 400. Without them it is the whole listing as it was, its rows without their reads.
 func (h *Handler) listConcepts(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.ListConcepts(r.Context(), adminToken(r), r.PathValue("slug"), r.URL.Query().Get("prefix"),
-		r.URL.Query().Get("include_deprecated") == "true")
-	respond(w, conceptListView{Concepts: out}, err)
+	q := r.URL.Query()
+	slug := r.PathValue("slug")
+	sort, order := q.Get("sort"), q.Get("order")
+	unopened, unshown := q.Get("unopened") == "true", q.Get("unshown") == "true"
+	if sort == "" && order == "" && !unopened && !unshown && !q.Has("cursor") {
+		out, err := h.svc.ListConcepts(r.Context(), adminToken(r), slug, q.Get("prefix"), q.Get("include_deprecated") == "true")
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		rows := make([]conceptRow, len(out))
+		for i := range out {
+			rows[i] = conceptRow{ConceptSummary: out[i]}
+		}
+		respond(w, conceptListView{Concepts: rows}, nil)
+		return
+	}
+	query, err := service.ReadQueryOf(q.Get("prefix"), sort, order, unopened, unshown, q.Get("include_deprecated") == "true", nil)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	after, err := conceptReadsAfter(q.Get("cursor"), query)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	page, err := h.svc.ListConceptsByReads(r.Context(), adminToken(r), slug, query, after, httpx.QueryInt(r, "limit", 0))
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	view := conceptListView{Concepts: make([]conceptRow, len(page.Concepts))}
+	for i := range page.Concepts {
+		reads := page.Concepts[i].Reads
+		view.Concepts[i] = conceptRow{ConceptSummary: page.Concepts[i].ConceptSummary, Reads: &reads}
+	}
+	if page.Next.Path != "" {
+		view.NextCursor = encodeConceptReadsCursor(page.Next, query)
+	}
+	respond(w, view, nil)
 }
 
+// conceptReadsAfter is where a listing by reads starts: the start without a cursor; with one, the row it
+// names when it is this listing's own. Another listing's cursor is refused: following it would skip or
+// repeat rows.
+func conceptReadsAfter(cursor string, q store.ReadQuery) (store.ReadCursor, error) {
+	if cursor == "" {
+		return store.ReadCursor{}, nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	var c conceptReadsCursor
+	if err != nil || json.Unmarshal(raw, &c) != nil {
+		return store.ReadCursor{}, fmt.Errorf("%w: the cursor is not one this route made; start again without it", service.ErrInvalidSort)
+	}
+	if c.Prefix != q.Prefix || c.Sort != q.Sort || c.Desc != q.Desc || c.Unopened != q.Unopened || c.Unshown != q.Unshown {
+		return store.ReadCursor{}, fmt.Errorf("%w: the cursor belongs to another listing (another prefix, sort, order, unopened or unshown); start again without it", service.ErrInvalidSort)
+	}
+	return c.ReadCursor, nil
+}
+
+// encodeConceptReadsCursor is the cursor that continues the listing after the page's last row.
+func encodeConceptReadsCursor(next store.ReadCursor, q store.ReadQuery) string {
+	raw, _ := json.Marshal(conceptReadsCursor{ReadCursor: next, Prefix: q.Prefix, Sort: q.Sort, Desc: q.Desc, Unopened: q.Unopened, Unshown: q.Unshown})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// getConcept answers one concept with its reads: the GET of one concept on either door is a direct
+// read, and its opening is counted.
 func (h *Handler) getConcept(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.GetConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
+	out, err := h.svc.OpenConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
 	respond(w, out, err)
 }
 

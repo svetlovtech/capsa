@@ -112,7 +112,11 @@ an issue with a closing keyword (`closes #12`) so it closes on merge.
 3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences
    of the bundled modules, `go test -race -shuffle=on` with a test database,
    the coverage gate, govulncheck, the GoReleaser config, a build of every
-   release target, the smoke test. The title is a Conventional Commit, and a
+   release target, the packages that need no server on Windows, macOS and
+   Linux (`cli-platforms`, built as the release builds them; what needs a
+   server, or what cannot stand on that system's filesystem, skips there and
+   is counted, never passed), the smoke test. The title
+   is a Conventional Commit, and a
    change under `.github/` passes actionlint and zizmor too (the `Workflows`
    workflow). A red test step is the failing test itself; read its output.
 4. Keep the PR to one change. A refactor and a feature in one PR are two PRs.
