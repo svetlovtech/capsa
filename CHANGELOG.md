@@ -51,6 +51,7 @@
 
 ### Removed
 
+- **benchmark** — the harnesses of the public sets (BEIR, RuBQ 2.0, LoCoMo and the resource tables) leave with the store before 0.5.0: they spoke to it. Their figures stay in `docs/benchmark.md` with their day and their commands as they were run; the harnesses are made again on PostgreSQL. The workflows «Eval RuBQ» and the provider's count go with them.
 - **store** — HelixDB leaves the repository: the graph's store, `internal/helixdb` and `docs/helixdb.md` are gone, and every test stands on PostgreSQL.
 - **config** — `CAPSA_HELIX_URL`, `CAPSA_HELIX_API_KEY`, `CAPSA_HELIX_DATABASES` and a name's `CAPSA_HELIX_API_KEY_*` are read no more: an environment that holds one is refused by its name (`... was removed: capsa stores on PostgreSQL; name CAPSA_DATABASE_URL (a postgres:// address)`).
 
