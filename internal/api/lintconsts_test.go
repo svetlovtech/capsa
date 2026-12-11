@@ -45,6 +45,8 @@ const (
 	statusFailed     = "failed"
 	// fieldLogin is the "login" field of the console's answers.
 	fieldLogin = "login"
+	fieldRole  = "role"
+	roleAdmin  = "admin"
 	// pathTaskB is the second fixture task's path; pathTaskC the third's.
 	pathTaskB = "tasks/b"
 	pathTaskC = "tasks/c"
