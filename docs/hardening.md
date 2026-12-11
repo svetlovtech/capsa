@@ -38,10 +38,10 @@ loopback sends a loopback `Host`.
 
 ## What is not protected
 
-- The database holds the store in plaintext. Whoever reaches PostgreSQL with the role's
-  connection string reads every concept, the users, the tokens' hashes and the two logs, and
-  writes as the role may. The protection is the port's: loopback, the password in
-  `pg_hba.conf`, and the operator's hand on the connection string.
+- Whoever reaches PostgreSQL with the role's connection string reads every concept, the
+  users, the tokens' hashes and the two logs, and writes as the role may. The protection is
+  the port's: loopback, the password in `pg_hba.conf`, and the operator's hand on the
+  connection string.
 - capsa serves HTTP and has no TLS of its own. A bearer token travels in a header as it is
   written. On loopback it stays inside the host. On any other network it is read wherever that
   network is watched, unless the network is a tunnel's or a proxy's.
@@ -186,15 +186,15 @@ whether the data is encrypted at rest.
 - gocryptfs: a directory under the mount gocryptfs opens.
 
 An encrypted disk protects the data when the drive is taken. It hides nothing from the host's
-root or from the server's own process, which read it in the clear.
+root or from the server's own process.
 
 ## Back up the database and restore it
 
 `pg_dump` makes a consistent dump while capsa serves: nothing stops, nothing blocks, nothing
-is lost (read on 2026-12-10). What a dump carries is the whole store in plaintext — the
-concepts, the users, the tokens' hashes and the two logs — as sensitive as the database
-itself. The plain format is SQL text; the custom and directory formats are compressed, and
-compression is not encryption. A dump is kept encrypted, like the database's own disk.
+is lost (read on 2026-12-10). What a dump carries is the whole store — the concepts, the
+users, the tokens' hashes and the two logs — as sensitive as the database itself. The plain
+format is SQL text; the custom and directory formats are compressed, and compression is not
+encryption. A dump is kept encrypted, like the database's own disk.
 
 ~~~bash
 capsa stats | jq -S . > before.json
