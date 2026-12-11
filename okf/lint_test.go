@@ -2,6 +2,8 @@ package okf
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,6 +104,8 @@ func TestLintRules(t *testing.T) {
 		want   []string          // "path:line:rule", for the case's files and the bundle
 		noWant []string          // rule ids that must not fire anywhere
 		fix    map[string]string // "path:line:rule" → the Fix of that finding
+		// caseOnly: the case's files differ by case alone, which a filesystem may keep one of.
+		caseOnly bool
 	}{
 		// ---- errors: the bundle is not conformant, or a file cannot be read ----
 		{name: "frontmatter never closes", files: map[string]string{uName: "---\ntype: x\n"},
@@ -183,7 +187,7 @@ func TestLintRules(t *testing.T) {
 			want: []string{"c.md:11:OKF-W010"}},
 		{name: "an encoded space is fine", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [a](my%20file.md).\n")},
 			want: []string{"c.md:11:OKF-I007"}},
-		{name: "paths that differ only by case", files: map[string]string{"a/Foo.md": concept(titled("Foo, in capitals"), "# T\n"), "a/foo.md": concept(titled("foo, in small letters"), "# T\n")},
+		{name: "paths that differ only by case", caseOnly: true, files: map[string]string{"a/Foo.md": concept(titled("Foo, in capitals"), "# T\n"), "a/foo.md": concept(titled("foo, in small letters"), "# T\n")},
 			want: []string{":0:OKF-W011", "a/Foo.md:0:CAPSA-I015", "a/foo.md:0:CAPSA-I015"}},
 		{name: "footnote without a source", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nA claim.[^nope] Another.[^nope]\n")},
 			want: []string{"c.md:11:OKF-W012"}},
@@ -354,6 +358,9 @@ func TestLintRules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.caseOnly {
+				requireCaseSensitive(t)
+			}
 			files := baseBundle()
 			var paths []string
 			for p, c := range tc.files {
@@ -400,6 +407,7 @@ func TestLintConformantButUgly(t *testing.T) {
 
 // The report is deterministic: ordered by path, line and rule, and equal from one run to the next.
 func TestLintReportOrder(t *testing.T) {
+	requireCaseSensitive(t)
 	files := map[string]string{
 		indexName:  "---\nokf_version: 0.3\n---\n# KB\n- [Deploy](c.md)\n- [Gone](gone.md)\n",
 		cName:      concept("type: x\nstatus: Active\n", "# T\n\n[[w]] [gone](gone.md) [up](../../x.md)\n"),
@@ -648,4 +656,20 @@ func TestScanBody(t *testing.T) {
 func TestHasDescription(t *testing.T) {
 	assert.False(t, hasDescription("") || hasDescription(" \n") || hasDescription(" - ") || hasDescription(" –.\n"))
 	assert.True(t, hasDescription(" - How to deploy.") && hasDescription(": the thing"))
+}
+
+// requireCaseSensitive skips the test where two files cannot differ by case alone: the filesystem of Windows, and
+// of macOS as it comes, keeps one of the two — the second write replaces the first — and the bundle the test
+// builds cannot exist there. A bundle on such a filesystem has no paths that differ only by case to lint.
+func requireCaseSensitive(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	lower, upper := filepath.Join(dir, "probe"), filepath.Join(dir, "PROBE")
+	require.NoError(t, os.WriteFile(lower, []byte("lower"), 0o600))
+	require.NoError(t, os.WriteFile(upper, []byte("upper"), 0o600))
+	text, err := os.ReadFile(lower)
+	require.NoError(t, err)
+	if string(text) == "upper" {
+		t.Skip("two files cannot differ by case alone on this filesystem: the second replaced the first")
+	}
 }

@@ -104,6 +104,9 @@ type Store interface {
 	// store as this interface, never to one store's concrete type.
 	Grow(ctx context.Context, deltas []usage.Delta) error
 	UsageRows(ctx context.Context, since time.Time, limit int) ([]UsageRow, error)
+	GrowReads(ctx context.Context, deltas []ReadDelta, opts ...SendOption) error
+	ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]Reads, error)
+	ListConceptsByReads(ctx context.Context, slug string, q ReadQuery, after ReadCursor, limit int) ([]ConceptWithReads, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)

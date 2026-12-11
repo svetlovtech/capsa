@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -82,7 +83,8 @@ var (
 		Name: "memory_list",
 		Description: "To see what a folder holds, list a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps the named keys. " +
 			"Over 50 rows without limit or fields: the slim five (slim: true). " +
-			"Deprecated only with include_deprecated; tasks have task_list. Follow next_cursor.",
+			"Deprecated only with include_deprecated; tasks have task_list. " +
+			"To curate: sort=use|opened|shown|last_read. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(listSchema),
 	}
@@ -284,6 +286,9 @@ type conceptOutput struct {
 	Version      int            `json:"version"`
 	Content      string         `json:"content"`
 	Neighbors    []neighborView `json:"neighbors,omitempty"`
+	// Reads is the concept's counts of use — shown by each leg, opened directly, and when each last
+	// happened. They rank nothing: a key to curate by, never a verdict.
+	Reads *service.Reads `json:"reads,omitempty"`
 	// Near is the concept's nearest by their vectors, the nearest first: what
 	// near: true asks for, from the edges the worker's pass made.
 	Near []nearEdgeView `json:"near,omitempty"`
@@ -343,7 +348,7 @@ func viewOf(v *service.ConceptView) conceptOutput {
 	}
 	return conceptOutput{Bundle: v.Bundle, Path: v.Path, Type: v.Type, Title: v.Title, Description: v.Description, Tags: v.Tags,
 		Status: v.Status, TrustTier: v.TrustTier, Stale: v.Stale, StaleAfter: v.StaleAfter, SupersededBy: v.SupersededBy,
-		Version: v.Version, Content: v.Content, Neighbors: neighbors}
+		Version: v.Version, Content: v.Content, Neighbors: neighbors, Reads: v.Reads}
 }
 
 type listInput struct {
@@ -358,6 +363,13 @@ type listInput struct {
 	// Fields projects each row to the named keys; empty is every key, or
 	// the slim five on a long default page (slimAbove).
 	Fields []string `json:"fields"`
+	// Sort orders the page: the path, or a figure of the concepts' reads — the four lists an agent
+	// curates by. Order is the way, asc or desc. Unopened and Unshown keep the concepts never read
+	// directly and never in a search's answer. A listing by reads answers each row's.
+	Sort     string `json:"sort"`
+	Order    string `json:"order"`
+	Unopened bool   `json:"unopened"`
+	Unshown  bool   `json:"unshown"`
 }
 
 type listOutput struct {
@@ -378,19 +390,32 @@ const slimAbove = 50
 var slimKeys = []string{fieldPath, fieldType, fieldTitle, fieldStatus, fieldVersion}
 
 // rowView is a concept of a listing, whole or projected to the keys
-// `fields` named — the same view as a search hit.
+// `fields` named — the same view as a search hit — with its reads where the
+// listing answers them.
 type rowView struct {
-	store.ConceptSummary
+	rowBody
 	keep map[string]bool
+	// next is where the page continues after this row, at the listing's own order.
+	next store.ReadCursor
+}
+
+// rowBody is a listing row as it is written: the summary, and the reads — a concept's counts of use, zeros
+// when it was never read — on the listings by reads and wherever fields names them.
+type rowBody struct {
+	store.ConceptSummary
+	Reads *service.Reads `json:"reads,omitempty"`
 }
 
 // MarshalJSON is the whole row, or only the keys `fields` named.
 func (r rowView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
-	return project(r.ConceptSummary, rowKeys, r.keep)
+	return project(r.rowBody, rowKeys, r.keep)
 }
 
+// fieldReads is a listing row's reads, as fields names them.
+const fieldReads = "reads"
+
 // rowKeys are a listing row's keys.
-var rowKeys = []string{"bundle_id", fieldPath, fieldType, fieldTitle, "description", fieldStatus, fieldVersion, "updated_at"}
+var rowKeys = []string{"bundle_id", fieldPath, fieldType, fieldTitle, "description", fieldStatus, fieldVersion, "updated_at", fieldReads}
 
 type putInput struct {
 	Bundle  string `json:"bundle"`
@@ -644,6 +669,10 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		}
 		base.Near, base.NearPending = nearViews(edges), pending
 	}
+	// Every check is made and the call is answered: its opening is counted here and nowhere earlier,
+	// so an offset past the end and a failed near pass count nothing.
+	s.svc.Opened(ctx, v)
+	base.Reads = v.Reads
 	out = s.concept(base, text, in.Offset, in.Limit)
 	return nil, out, nil
 }
@@ -651,7 +680,8 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // readFile is the read a call asks for — the file, the file of one version, or a section of either
 // — and the answer when it gives none: nil then. A call that names a section is read whole first,
 // at the version it names, and the section is taken from that file. Without a section the file is
-// read once: at a version through ConceptAtVersion, as it stands through GetConcept.
+// read once: at a version through ConceptAtVersion, as it stands through GetConcept. The read counts
+// nothing: get counts the opening once the call is one it answers.
 func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
 	if notBlank(in.Section) {
 		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
@@ -790,55 +820,109 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	if res := whereRefused("memory_list", in.Where); res != nil {
 		return res, out, nil
 	}
-	page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, after, in.Where, limit, in.IncludeDeprecated)
+	q, res := readQueryOf(&in)
+	if res != nil {
+		return res, out, nil
+	}
+	page, err := s.svc.ListConceptsByReads(ctx, tok, in.Bundle, q, after, limit)
 	if err != nil {
 		return fail("memory_list", err), out, nil
 	}
 	return nil, *listPage(s, &in, page), nil
 }
 
+// readQueryOf is the listing as the store takes it: memory_list's four inputs — the sort, with the path
+// for none given, the way, and the two filters — beside the prefix.
+func readQueryOf(in *listInput) (store.ReadQuery, *gomcp.CallToolResult) {
+	q, err := service.ReadQueryOf(in.Prefix, in.Sort, in.Order, in.Unopened, in.Unshown, in.IncludeDeprecated, in.Where)
+	if err != nil {
+		return q, invalid("memory_list", "%v", err)
+	}
+	return q, nil
+}
+
+// byReads says whether the listing's rows carry their reads: one ordered by a figure of them or filtered by
+// them — the lists an agent curates by — and one whose fields names reads.
+func byReads(q store.ReadQuery, fields []string) bool {
+	return q.Sort != store.ReadByPath || q.Unopened || q.Unshown || slices.Contains(fields, fieldReads)
+}
+
 // listAfter is where the page starts: after the row its cursor names when the
 // cursor is this listing's own, the start of the listing without a cursor —
 // and a cursor of another listing is refused, not ignored.
-func listAfter(in *listInput) (string, *gomcp.CallToolResult) {
+func listAfter(in *listInput) (store.ReadCursor, *gomcp.CallToolResult) {
+	q, res := readQueryOf(in)
+	if res != nil {
+		return store.ReadCursor{}, res
+	}
 	if in.Cursor == "" {
-		return "", nil
+		return store.ReadCursor{}, nil
 	}
 	c, err := decodeCursor(in.Cursor)
-	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated &&
-		c.Where == whereOf(in.Where)
-	if !same {
-		return "", invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix, include_deprecated or where); start again without it")
+	// A cursor made before the sort was carried names none: it is the path listing's, then the default
+	// and now.
+	if err == nil && c.Sort == "" {
+		c.Sort = string(store.ReadByPath)
 	}
-	return c.After, nil
+	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated &&
+		c.Where == whereOf(in.Where) && c.Sort == string(q.Sort) && c.Desc == q.Desc && c.Unopened == q.Unopened && c.Unshown == q.Unshown
+	if !same {
+		return store.ReadCursor{}, invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix, sort, order, unopened, unshown, include_deprecated or where); start again without it")
+	}
+	after := store.ReadCursor{Path: c.After, N: c.N}
+	if c.At != "" {
+		at, err := time.Parse(time.RFC3339Nano, c.At)
+		if err != nil {
+			return store.ReadCursor{}, invalid("memory_list", "%v", errBadCursor)
+		}
+		after.At = at
+	}
+	return after, nil
 }
 
 // listPage is the listing's answer for the service's page: each row as the call's fields name them
-// — slim when neither limit nor fields came and the page is long; decided on the service's page, so
-// the answer says it even when the budget cuts rows — then cut to the byte budget, the cursor
-// following the last row kept.
-func listPage(s *Server, in *listInput, page *service.ConceptPage) *listOutput {
+// — slim when neither limit nor fields came and the page is long, the reads beside the slim five on a
+// listing by reads; decided on the service's page, so the answer says it even when the budget cuts rows —
+// then cut to the byte budget, the cursor following the last row kept.
+func listPage(s *Server, in *listInput, page *service.ReadPage) *listOutput {
+	q, _ := readQueryOf(in)
+	reads := byReads(q, in.Fields)
 	keep := projection(in.Fields)
 	slim := in.Limit <= 0 && len(in.Fields) == 0 && len(page.Concepts) > slimAbove
 	if slim {
 		keep = projection(slimKeys)
+		if reads {
+			keep[fieldReads] = true
+		}
 	}
 	rows := make([]rowView, 0, len(page.Concepts))
 	for i := range page.Concepts {
-		rows = append(rows, rowView{ConceptSummary: page.Concepts[i], keep: keep})
+		body := rowBody{ConceptSummary: page.Concepts[i].ConceptSummary}
+		r := rowView{rowBody: body, keep: keep, next: page.Concepts[i].Cursor(q.Sort)}
+		if reads {
+			shown := page.Concepts[i].Reads
+			r.Reads = &shown
+		}
+		rows = append(rows, r)
 	}
 	// The service pages by the limit; the byte budget may cut the page
 	// shorter, and the cursor follows the last row kept.
 	pageOf := func(rows []rowView) *listOutput {
 		o := listOutput{Concepts: rows, Slim: slim}
 		if len(rows) > 0 {
-			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, Where: whereOf(in.Where), After: rows[len(rows)-1].Path})
+			last := rows[len(rows)-1]
+			c := &cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, Where: whereOf(in.Where),
+				After: last.Path, Sort: string(q.Sort), Desc: q.Desc, Unopened: q.Unopened, Unshown: q.Unshown, N: last.next.N}
+			if !last.next.At.IsZero() {
+				c.At = last.next.At.Format(time.RFC3339Nano)
+			}
+			o.NextCursor = encodeCursor(c)
 		}
 		return &o
 	}
 	kept := fitRows(s, rows, func(rows []rowView) any { return pageOf(rows) })
 	out := *pageOf(kept)
-	if len(kept) == len(rows) && page.NextCursor == "" {
+	if len(kept) == len(rows) && page.Next.Path == "" {
 		out.NextCursor = ""
 	}
 	return &out

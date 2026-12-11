@@ -10,7 +10,8 @@ import (
 )
 
 // A usage row is one day's use of one provider: counts by a day, a role, a kind, a model and a host. The row
-// records use, not knowledge: it is grown, never audited and in no feed.
+// records use, not knowledge: it is grown, never audited and in no feed. A concept's reads (concept_reads) are
+// the other write that records use: the two are grown alike, and neither carries an audit row.
 
 // usageColumns is what a read of a usage row selects, in the order a UsageRow is answered.
 const usageColumns = `day::text, role, kind, model, host, calls, errors, texts, tokens, no_usage`

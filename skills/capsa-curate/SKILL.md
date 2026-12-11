@@ -70,6 +70,19 @@ approves those alone.
 To the user, in a short list: proposed (the lines of the plan), done (by
 path), left (by path, and why: not approved, a conflict, a lease).
 
+## 6. The reads
+
+`memory_get` answers a concept's `reads`, and a row of `memory_list` carries them on the lists below. They are counts of use: a rare read is a question to the agent, never a deletion, and no line of the plan names a concept for its counts alone.
+
+| The list | `memory_list` | What it may find |
+| --- | --- | --- |
+| The most asked for | `"sort": "use"` | shown at the first places and opened again and again: the super-useful, the concepts to link from and to keep fresh |
+| Never in an answer | `"unshown": true` | what no search reaches: missing words in the body, or a concept nobody needs |
+| Shown, never opened | `"unopened": true` | what an answer offers and the agent passes over: a candidate for the irrelevant, or a title that misleads |
+| The least read lately | `"sort": "last_read"` | the stale: ascending is the default, so the least read is first |
+
+`use` weighs a direct read like one first place, and `rank_weight` is the mean place of the shows. Read them together, then read the concept (`memory_get`) before a line of the plan names it: a count says what happened, never why.
+
 ## Rules
 
 - The plan comes first: no write before the user's answer.

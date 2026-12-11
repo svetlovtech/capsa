@@ -89,7 +89,13 @@ func (h *Handler) routes() []route {
 		adminOnly("POST", "/bundles", h.createBundle),
 		adminOnly("DELETE", "/bundles/{slug}", h.deleteBundle),
 		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts", kind: kindConcepts, answer: reflect.TypeFor[conceptListView](),
-			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", typeBoolean, "deprecated concepts too: true"}}}),
+			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", typeBoolean, "deprecated concepts too: true"},
+				{"sort", typeString, "orders the listing by a concept's reads — use, opened, shown (the two legs together), last_read (the later of the two stamps) or path — and pages it; each row then carries reads. use is a key to sort by, never a verdict"},
+				{"order", typeString, "asc or desc; the default is asc for path and last_read, desc for the other three"},
+				{"unopened", typeBoolean, "only the concepts never opened directly (memory_get or this route's GET): true"},
+				{"unshown", typeBoolean, "only the concepts never in a search's answer: true"},
+				{paramLimit, typeInteger, "0: the default, on a listing by reads"},
+				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another listing is refused"}}}),
 		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, &opDoc{summary: "One concept's current file", kind: kindConcepts, answer: reflect.TypeFor[*service.ConceptView]()}),
 		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, &opDoc{summary: "A concept's whole file, stored", kind: kindConcepts, status: http.StatusCreated,
 			body: reflect.TypeFor[conceptPutBody](), answer: reflect.TypeFor[conceptPutView]()}),
@@ -235,9 +241,29 @@ func publicPath(pattern string) string {
 // The bodies and the answers of the routes both APIs share, named once: the handlers write them,
 // and the document is generated from them.
 
-// conceptListView is the concept listing's answer.
+// conceptRow is a concept of the listing: the summary, and — on a listing by reads alone — the concept's
+// reads, its counts of use as the service computes them.
+type conceptRow struct {
+	store.ConceptSummary
+	Reads *service.Reads `json:"reads,omitempty"`
+}
+
+// conceptListView is the concept listing's answer: the rows, and next_cursor on a listing by reads — where
+// the next page starts, absent on the last.
 type conceptListView struct {
-	Concepts []store.ConceptSummary `json:"concepts"`
+	Concepts   []conceptRow `json:"concepts"`
+	NextCursor string       `json:"next_cursor,omitempty"`
+}
+
+// conceptReadsCursor is a listing by reads' cursor on the HTTP doors: where the page stopped, and the
+// listing it was made for, so one sent with another of them is refused, not followed.
+type conceptReadsCursor struct {
+	store.ReadCursor
+	Prefix   string         `json:"prefix"`
+	Sort     store.ReadSort `json:"sort"`
+	Desc     bool           `json:"desc"`
+	Unopened bool           `json:"unopened"`
+	Unshown  bool           `json:"unshown"`
 }
 
 // conceptPutBody is the body of a concept's put: the whole file, and the

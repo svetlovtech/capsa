@@ -19,13 +19,24 @@ func fedDisk(t *testing.T, table string, files map[string]string) (mountTable, b
 	require.NoError(t, os.WriteFile(mountTable, []byte(table), 0o600))
 	for name, text := range files {
 		path := filepath.Join(blockDir, name)
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		makeBlockDir(t, filepath.Dir(path))
 		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	prevTable, prevBlock := initMountTable, initBlockDir
 	initMountTable, initBlockDir = mountTable, blockDir
 	t.Cleanup(func() { initMountTable, initBlockDir = prevTable, prevBlock })
 	return mountTable, blockDir
+}
+
+// makeBlockDir makes a directory of the block directory's tree. /sys/block names a
+// device's directory major:minor, a name NTFS refuses: where it cannot stand, the
+// test skips and says why — the mount table is Linux's, and nothing is red there.
+func makeBlockDir(t *testing.T, path string) {
+	t.Helper()
+	err := os.MkdirAll(path, 0o700)
+	if err != nil {
+		t.Skipf("the block directory's %s cannot be made on this filesystem: %v", filepath.Base(path), err)
+	}
 }
 
 // fedRootEncrypted: the root as a mount of gocryptfs, so every directory under it says yes.
@@ -84,7 +95,7 @@ func TestDiskEncryptionIsReadFromTheMountTable(t *testing.T) {
 // The mount that holds the directory is the longest one, and a mount point with a space is read as written.
 func TestDiskEncryptionTakesTheMountThatHoldsTheDirectory(t *testing.T) {
 	_, block := fedDisk(t, "", nil)
-	require.NoError(t, os.MkdirAll(filepath.Join(block, "8:1"), 0o700))
+	makeBlockDir(t, filepath.Join(block, "8:1"))
 	root := "30 2 8:1 / / rw - ext4 /dev/sda1 rw\n"
 	enc := "40 30 0:53 / /srv/my\\040data rw - fuse.gocryptfs gocryptfs /enc rw\n"
 	table := root + enc
@@ -113,12 +124,12 @@ func TestDataDirIsTheOperators(t *testing.T) {
 
 	got, err := dataDirFor(data, uid)
 	require.NoError(t, err)
-	assert.Equal(t, data, got)
+	assert.Equal(t, resolved(t, data), got)
 	link := filepath.Join(dir, "link")
 	require.NoError(t, os.Symlink(data, link))
 	got, err = dataDirFor(link, uid)
 	require.NoError(t, err)
-	assert.Equal(t, data, got, "the link's target is what the env file holds")
+	assert.Equal(t, resolved(t, data), got, "the link's target is what the env file holds")
 
 	_, err = dataDirFor(filepath.Join(dir, "nowhere"), uid)
 	assert.ErrorContains(t, err, "--data-dir must be a directory that exists")
@@ -132,4 +143,13 @@ func TestDataDirIsTheOperators(t *testing.T) {
 		assert.ErrorContains(t, err, "--data-dir must be the operator's directory: ")
 		assert.ErrorContains(t, err, "uid "+strconv.Itoa(uid+1))
 	}
+}
+
+// resolved is a path as the OS names it once every link is followed: the directory a test is given may stand
+// under a link (the temporary directory of macOS is one), and the env file holds the target.
+func resolved(t *testing.T, path string) string {
+	t.Helper()
+	target, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
+	return target
 }
