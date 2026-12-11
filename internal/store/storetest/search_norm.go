@@ -11,14 +11,15 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The word search's opt-in normalisation (CAPSA_FTS_NORM): what a write carries under it, what the search reads,
-// and the pass that makes the normalised words of what was written before it was turned on.
+// The word search's normalisation (CAPSA_FTS_NORM): what a write carries under it, what the search reads, and the
+// pass that makes the normalised words of what was written before it was turned on — a chunk that waits for its
+// column is found through its text until then, so the search never finds less than it did with the setting off.
 
 // fillBatchOfStore is one more than the chunks a statement of the fill sets: a concept of so many is filled by two.
 const fillBatchOfStore = 201
 
-// NormalisedWords is the suite of the word search's opt-in normalisation, for a store whose switch builds the
-// index the normalised search reads: turned on, the search finds what a write carries from then on.
+// NormalisedWords is the suite of the word search's normalisation, for a store whose switch builds the index the
+// normalised search reads: turned on, the search finds what a write carries from then on.
 func NormalisedWords(t *testing.T, newStore Factory) {
 	t.Helper()
 
@@ -41,14 +42,25 @@ func NormalisedWords(t *testing.T, newStore Factory) {
 			assert.Len(t, hits, want, "off: %q", query)
 		}
 
-		// On: the write carries the column, made from the heading and the text.
+		// On, and the write carries the column, made from the heading and the text. A chunk of the store waits — the
+		// one written off — so the search reads the text and finds every chunk as it did off.
 		r.SetNormalisedWords(true)
 		seedConcept(t, r, kb, &concept{path: "on/one", chunks: []store.ChunkInput{{Heading: "Ошибки восстановления", Text: text}}})
+		for query, want := range map[string]int{wordReserve: 2, queryBackend: 2, wordReservnoy: 0, "копией": 0, wordError: 0} {
+			hits, err := r.SearchFTS(ctx, query, in, 10)
+			require.NoError(t, err, query)
+			assert.Len(t, hits, want, "on, a chunk waiting: %q", query)
+		}
+		// The pass made its words: the search reads the column, and a query in another case finds both chunks.
+		made, _, more, err := r.FillTextNorm(ctx, "", 100)
+		require.NoError(t, err)
+		assert.Equal(t, 1, made)
+		assert.False(t, more)
 		for query, want := range map[string]int{
-			wordReservnoy: 1, "копией": 1, "журналом": 1, "настраиваются": 1, // another case, another form
+			wordReservnoy: 2, "копией": 2, "журналом": 2, "настраиваются": 2, // another case, another form
 			"восстановлении": 1, wordError: 1, // the heading, which the text alone never matched
-			queryBackend: 1, termBackendRunetIP: 1, "runet-ip": 1, // an identifier as before
-			wordReserve: 1, // the chunk written off is not seen: it has no normalised words
+			queryBackend: 2, termBackendRunetIP: 2, "runet-ip": 2, // an identifier as before
+			wordReserve: 2,
 		} {
 			hits, err := r.SearchFTS(ctx, query, in, 10)
 			require.NoError(t, err, query)
@@ -67,9 +79,10 @@ func NormalisedWords(t *testing.T, newStore Factory) {
 		}
 	})
 
-	// A mixed store: with the setting on, a chunk written before it has no normalised words and the normalised
-	// search does not see it; FillTextNorm makes them, and the search finds it. The pass walks the concepts on
-	// their keys, behind a cursor, and answers where it stopped. No audit row is written.
+	// A mixed store: with the setting on, a chunk written before it has no normalised words — the count says how
+	// many wait — and the search finds it through its text, as before the switch; FillTextNorm makes them, and the
+	// search finds it through the column, in another case too. The pass walks the concepts on their keys, behind a
+	// cursor, and answers where it stopped.
 	t.Run("the fill makes the words of what was written before", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
@@ -79,10 +92,15 @@ func NormalisedWords(t *testing.T, newStore Factory) {
 		seedConcept(t, r, kb, &concept{path: "old/two", chunks: []store.ChunkInput{{Heading: "Zagolovok", Text: "Архив журналов обновляется"}}})
 		assert.Equal(t, []string{pathOldOne}, hitPaths(mustFTS(t, r, "нормализация", in)), "off: the word as written")
 
-		// On: neither chunk is seen by the normalised search — both were written before the setting.
+		// On: both chunks were written before the setting, and the search reads the text — each is found as it was
+		// written, and the other case is not found yet: that is what the pass brings.
 		r.SetNormalisedWords(true)
-		assert.Empty(t, mustFTS(t, r, "нормализация", in), "no normalised words yet")
-		assert.Empty(t, mustFTS(t, r, "архив", in), "no normalised words yet")
+		waiting, err := r.CountChunksWithoutNorm(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 2, waiting)
+		assert.Equal(t, []string{pathOldOne}, hitPaths(mustFTS(t, r, "нормализация", in)), "on, before the pass")
+		assert.Empty(t, mustFTS(t, r, "нормализации", in), "another case waits for the pass")
+		assert.Equal(t, []string{"old/two"}, hitPaths(mustFTS(t, r, "архив", in)), "on, before the pass")
 		// The pass, a page of one concept: one chunk a call, the cursor the key of the last concept of the page —
 		// and a full page may have more after it.
 		made, last, more, err := r.FillTextNorm(ctx, "", 1)
@@ -99,6 +117,9 @@ func NormalisedWords(t *testing.T, newStore Factory) {
 		assert.False(t, more, "an empty page is the end")
 		assert.Equal(t, []string{pathOldOne}, hitPaths(mustFTS(t, r, "нормализации", in)), "another case, after the pass")
 		assert.Equal(t, []string{"old/two"}, hitPaths(mustFTS(t, r, "архивом журналов", in)))
+		waiting, err = r.CountChunksWithoutNorm(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, waiting)
 
 		// Off again: the search reads the text.
 		r.SetNormalisedWords(false)
@@ -110,6 +131,37 @@ func NormalisedWords(t *testing.T, newStore Factory) {
 		assert.Zero(t, made)
 		assert.Equal(t, "kb", last)
 		assert.False(t, more)
+	})
+
+	// After a pass the column is read. A chunk another process writes with the setting off has none, and is found
+	// again through its text: the count says one waits from its write, and a store turned on once more asks with one
+	// statement. The next pass makes its words, and the column is read again.
+	t.Run("a chunk written with the setting off waits for the next pass", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		in := &store.Filter{BundleID: kb.ID}
+		r.SetNormalisedWords(true)
+		seedConcept(t, r, kb, &concept{path: "on/one", chunks: []store.ChunkInput{{Heading: "Ошибки восстановления", Text: "Резервная копия"}}})
+		waiting, err := r.CountChunksWithoutNorm(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, waiting, "a write under the setting carries the column")
+		assert.Equal(t, []string{"on/one"}, hitPaths(mustFTS(t, r, wordReservnoy, in)), "nothing waits: the column is read")
+
+		// The other process has the setting off: its write leaves the column empty.
+		r.SetNormalisedWords(false)
+		seedConcept(t, r, kb, &concept{path: "off/two", chunks: []store.ChunkInput{{Heading: "H", Text: "Резервная копия"}}})
+		r.SetNormalisedWords(true)
+		waiting, err = r.CountChunksWithoutNorm(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, waiting)
+		assert.Empty(t, mustFTS(t, r, wordReservnoy, in), "a chunk waits: the text is read")
+		assert.Len(t, mustFTS(t, r, wordReserve, in), 2, "both, as written")
+		made, _, more, err := r.FillTextNorm(ctx, "", 100)
+		require.NoError(t, err)
+		assert.Equal(t, 1, made)
+		assert.False(t, more)
+		assert.Len(t, mustFTS(t, r, wordReservnoy, in), 2, "the column is read again")
 	})
 
 	// A page of the fill holds a concept whole, however many of its chunks lack the words: one concept of more
