@@ -205,13 +205,10 @@ Any OpenAI-compatible `/embeddings` endpoint. A vector's identity is the model
     supported: the old vectors must be cleared first, and no path of capsa clears
     them.
 
-The default model is `perplexity/pplx-embed-v2-context-0.6b`, 1024 wide. Among
-    the first eight distinct files of an answer it finds 64 of 70 (2026-12-05):
-    one behind `qwen3-embedding-8b`, ahead of every other, and the fastest arm of
-    the line-up ([the benchmark](benchmark.md), "The first eight distinct files").
-    Money does not decide at this size: 0.005 to 0.024 USD for one full indexation
-    of the repository-docs corpus. `bge-m3` on a local endpoint is the option with
-    no external dependency.
+The default model is `perplexity/pplx-embed-v2-context-0.6b`, 1024 wide: open
+    weights under MIT, served hosted or from a local endpoint. Its price is the
+    provider's ([the benchmark](benchmark.md)). `bge-m3` on a local endpoint is the
+    option with no external dependency.
 
 ## 5. What the database holds, and the boundaries
 
@@ -261,30 +258,30 @@ A day is given where the decision has one. The tables behind the comparisons are
 | Day | Decision | Reason | Rejected |
 |---|---|---|---|
 | — | OKF Markdown is the format | Agents and people read it, it diffs, and it survives the tool | A schema of capsa's own |
-| — | One server for the graph, the vectors and the words — until 2026-12-10, the next row | One thing to operate; no embedded schema, no migrations | A second vector store: two to operate, and a consistency problem |
-| 2026-12-10 | The store moves to PostgreSQL 17 with pgvector and pg_textsearch | Measured on one corpus, one embedding model, the same vectors and the top-20 of each store's own order, 2026-12-10 ([the benchmark](benchmark.md), «The two stores on one corpus»): by vectors pgvector at `hnsw.ef_search` 100 reaches 80.0 % R@5 and MRR@10 0.650 against the store before 0.5.0's 81.4 % and 0.664 — one question of 70 apart — at a warm p50 of 3.7 ms against 288 ms; by words the direct read of the day stood two BM25 indexes on one column and is not trusted, and the word search on PostgreSQL is measured through the product; the word search names no language. The store before 0.5.0 holds 88 MiB at rest and 470 MiB after the searches, PostgreSQL (the image with `pg_search` and pgvector) 392 MB and 290 MB; on disk 199–395 MB against 216 MB. Both extensions are under the PostgreSQL Licence, the database's own. The install is one container, or the home database on an existing instance after an administrator has put the two packages on the server, set `shared_preload_libraries` and run `CREATE EXTENSION`; each content database the installation names holds content beside the home. The backup is `pg_dump` of the home database and of each content database it names. | ParadeDB's image and `pg_search` (AGPL-3.0); `VectorChord-bm25` (AGPL-3.0 or Elastic License v2); `pgx-bm25` and `pg_fts` (under the PostgreSQL Licence, but too young: `pgx-bm25` has two commits and was first released 2026-10-07); a plugin for graphs (Apache AGE under Apache-2.0 is the proven one; the graph is a tree two hops deep and four kinds of one-hop links, and no request of the store walks further, so tables and a recursive CTE hold it; PostgreSQL 19.0, released 2026-11-19, came out without property graph queries; both looked up on 2026-12-10); staying on the store before 0.5.0 (the figures of speed, memory and disk in this row) |
+| — | One database holds the concepts, their vectors and their words | One thing to operate, and a backup is `pg_dump`; nothing to keep in step between a document store and a vector index | A second vector store: two to operate, and a consistency problem |
+| — | The store is PostgreSQL 17 with pgvector and pg_textsearch | Both extensions are under the PostgreSQL Licence, the database's own. The install is one container, or the home database on an existing instance after an administrator has put the two packages on the server, set `shared_preload_libraries` and run `CREATE EXTENSION`; each content database the installation names holds content beside the home. The backup is `pg_dump` of the home database and of each content database it names. The word search names no language | ParadeDB's image and `pg_search` (AGPL-3.0); `VectorChord-bm25` (AGPL-3.0 or Elastic License v2); `pgx-bm25` and `pg_fts` (under the PostgreSQL Licence, but too young: `pgx-bm25` has two commits and was first released 2026-10-07); a plugin for property-graph queries (Apache AGE under Apache-2.0 is the proven one; the links make a tree two hops deep and four kinds of one-hop links, and no request of the store walks further, so tables and a recursive CTE hold them; PostgreSQL 19.0, released 2026-11-19, came out without property-graph queries; both looked up on 2026-12-10) |
 | — | No transaction across requests, no lock | A conflicting write commits nothing and is sent again whole; a link is resolved inside the request that writes its source | A lock |
 | — | A write carries its audit row or not at all | The row is the request's last entry, its number from a counter grown inside it: the change feed cannot skip a change ([postgresql.md](postgresql.md)) | An audit written after the write |
 | — | An import is not atomic | A failed run leaves what it wrote, its row says `complete: false` | One request an import |
 | — | A page is one indexed query with a keyset cursor | One query, the cursor opaque, the walk along the index from the cursor ([postgresql.md](postgresql.md)) | An offset page |
 | — | A bundle's vectors are written beside its files, not into them | The files stay byte for byte what an export wrote. The sidecar names the identity of its vectors (the model, the recipe, the width) and carries the hash of the text each was made from. An import takes it under the same identity, and a vector only where the hashes equal | Vectors written into the files; an import that embeds the bundle again |
-| 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | At parity with an offline BM25 (56 % against 59 % R@5) the ranking lives in the store. Its statistics are the installation's: 3,000 decoy chunks in another bundle moved a corpus from 56 % to 46 % | A term-statistics table and a re-ranking pass |
+| 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | The ranking lives in the store, and its statistics are the installation's. Through the product on PostgreSQL it finds 52.9 % R@5 and MRR@10 0.375 under the default, 58.6 % and 0.410 with `CAPSA_FTS_NORM=1` (2026-12-11; [the benchmark](benchmark.md)) | A term-statistics table and a re-ranking pass |
 | — | The vector index is pgvector's HNSW, built at every start at the provider's width; an index of another width is replaced | No threshold, no knob; the service sets the order among equal distances | A vector index of capsa's own |
 | — | A vector with no recorded model keeps being ranked, and is pending | Refusing it would turn search by meaning off for a whole corpus; a vector of another known model is never ranked | Refusing every vector without a model |
 | — | A retried write is a no-op success | The version is compared after the content hash: a client re-issues a request whose answer was lost | A conflict on any mismatch |
 | — | A whole-file put stamps the generation when its text changes | A `verified` badge does not survive a changed text (OKF §5.3) | A badge that outlives its text |
-| — | 1024 dimensions by default | The default model's own width, and the width the benchmark was measured at | 512: 28 % faster on `qwen3-embedding-8b` at an equal R@5 (2026-12-05), not measured for `pplx-embed-v2` |
+| — | 1024 dimensions by default | The default model's own width | 512: a vector half as wide and so half the bytes, and no figure of its recall through the product on this store |
 | — | Vectors with a key-term boost as the default ranking — until 2026-12-10, the hybrid's row (the boost stays in the `vector` mode) | Free, and identifiers stay findable | Vectors alone |
-| — | No LLM in retrieval; a cross-encoder reranker only as an opt-in second stage | An LLM rerank of the top 15: R@5 93 % against 91 %, for 5–30 s and tokens a query. `rerank-3-lite` through the product: 80.0 → 90.0 % R@5 (2026-12-05) | An LLM in retrieval; the reranker by default |
-| 2026-12-09 | A configured reranker is on for the words and off for the vectors; a request chooses | `rerank-3-lite` through the product (2026-12-05): the words under `CAPSA_FTS_NORM` 61.4 % R@5 without it and 75.7 % with it; the recipe `v2`'s vectors 88.6 % and 85.7 % ([the benchmark](benchmark.md)) | One switch for both modes; the reranker over the vectors by default |
-| 2026-12-03 | `memory_search` has no `mode` argument — reversed 2026-12-10, the hybrid's row | The vectors beat the word search in every category, identifiers included (`exact` 87 % against 47 %) | A word search on demand; a literal search |
+| — | No LLM in retrieval; a cross-encoder reranker only as an opt-in second stage | An LLM in the ranking costs a model's call and its tokens on every query, and a search waits for it. A cross-encoder is asked only when one is configured, and its failure falls back to the search order | An LLM in retrieval; the reranker by default |
+| 2026-12-09 | A configured reranker is on for the words and off for the vectors; a request chooses | The word search's order is the terms' statistics alone, and a cross-encoder reads the text; over the vectors it is a setting away (`CAPSA_RERANK_VECTOR`), for whoever measures a gain on a corpus of their own | One switch for both modes; the reranker over the vectors by default |
+| 2026-12-03 | `memory_search` has no `mode` argument — reversed 2026-12-10, the hybrid's row | The vectors found more than the word search in every category measured, identifiers included | A word search on demand; a literal search |
 | 2026-12-09 | Near edges are made from the vectors a concept already has, by the mean of its chunks' vectors; no model is asked | One search a concept costs what the first chunk's search does and every chunk counts | Every chunk's search (not measured, §3); a reranker |
-| — | No hybrid of vectors and words — until 2026-12-10, the next row | Reciprocal rank fusion: 89 % against 91 % R@5 on the repository-docs corpus, 74–79 % against 87 % on `agentops-okf` (2026-12-04) | Reciprocal rank fusion |
-| 2026-12-10 | The hybrid of the vectors and the words is `memory_search`'s default — reciprocal-rank fusion at k = 60, one copy in the service; `mode` asks `vector` or `word` alone | The owner's decision for 0.5.0: the corpus will grow, and the hybrid gains with it. Measured on the store before 0.5.0 (2026-12-05): the fusion 75.7 % R@5 and MRR@10 0.566 against the vectors' 80.0 % and 0.641 ([the benchmark](benchmark.md)) | Vectors alone as the default; waiting for a larger corpus to measure the hybrid first |
-| — | No GraphRAG for ranking | Expansion over the links scored MRR 0.61 against 0.68 | Ranking over the links |
+| — | No hybrid of vectors and words — until 2026-12-10, the next row | Reciprocal rank fusion found less than the vectors alone on the corpora measured then (2026-12-04) | Reciprocal rank fusion |
+| 2026-12-10 | The hybrid of the vectors and the words is `memory_search`'s default — reciprocal-rank fusion at k = 60, one copy in the service; `mode` asks `vector` or `word` alone | The owner's decision for 0.5.0: the corpus will grow, and the hybrid gains with it. No figure of the hybrid stands in the benchmark on this store yet; it is measured as the rest of that document is ([the benchmark](benchmark.md)) | Vectors alone as the default; waiting for a larger corpus to measure the hybrid first |
+| — | No GraphRAG for ranking | Expansion over the links scored below the vector search alone when it was measured | Ranking over the links |
 | — | Bearer tokens with scopes | No signing key to leak; revocation is a timestamp | JWT |
 | — | A session cookie for a person, read by the admin API alone | The console and the login answer a loopback peer under a loopback name in `Host`. Defaults taken: twelve hours a session, 429 for a throttled login. Behind a proxy every browser is one peer to the throttle; a trusted-proxy setting is not built | A person's way in through a token |
-| — | `low_confidence` is advisory | No model tells an unanswerable question from an answerable one by cosine ([the benchmark](benchmark.md), "The repository-docs corpus") | A threshold that refuses |
+| — | `low_confidence` is advisory | No model tells an unanswerable question from an answerable one by cosine: every model measured answered the unanswerable questions put to it | A threshold that refuses |
 | — | A task is a concept with a lease | The lifecycle is OKF's `status`, so a bundle with tasks exports 1:1 (§9) | A jobs table |
 | — | The linter is permissive | An error is non-conformance or a file that cannot be read; a fix is a line edit checked by re-parsing ([`lint.md`](lint.md)) | A strict linter |
 | — | Changes are pulled; push is a stream the client subscribes to | The official Go SDK cannot send a server's own notification over a session, so a subscription's stream carries each change as a row of the feed ([mcp.md](mcp.md) §6a) | A notification outside a subscription; a private protocol |
@@ -374,14 +371,13 @@ The rules and their decisions are in [`lint.md`](lint.md). The engine is public
 
 ## 11. Economy
 
-The presets and the price of a call at the store are in [the
-    benchmark](benchmark.md). Measured through the product on 2026-12-05:
+A search by meaning pays one provider call, the query's embedding; a search by
+    words pays none; a write pays by the chunk that changed. The reranker stays
+    opt-in: it is a second call on every search it is on for, and what it adds
+    is measured on a corpus of the operator's own (`capsa eval run`,
+    [the benchmark](benchmark.md)). A price is the provider's, and none is
+    quoted here.
 
-- A search pays one provider call and a write pays by the chunk that changed.
-  The reranker stays opt-in: its 0.14 USD per 1,000 searches is 4 to 47 times
-  the rest of a search's price, for ten points of R@5.
-- A bulk sequence ends with one awaited write: 1,000 awaited writes are 1.7
-  minutes, the same writes unawaited 1.1 s.
 - One build or one test at a time, with `-p 1`: a test run leaves about 1.4 GB
   available with the swap full.
 - Not measured: the query-vector cache's share of hits on a real load.

@@ -643,27 +643,29 @@ func docSection(t *testing.T, doc, heading string) string {
 }
 
 // The decision's row quotes the benchmark's own figures: every number its
-// reason carries is in the benchmark's section on the two stores, written as
-// it is there and never rounded anew. Files alone: no server, no configuration.
+// reason carries is in the benchmark's rows of the words through the product,
+// written as it is there and never rounded anew. Files alone: no server, no
+// configuration.
 func TestDesignQuotesTheBenchmark(t *testing.T) {
 	design := readmeBytes(t, "../../docs/design.md")
 	var row string
 	for line := range strings.SplitSeq(design, "\n") {
-		if strings.HasPrefix(line, "| 2026-12-10 | The store moves to PostgreSQL 17") {
+		if strings.HasPrefix(line, "| 2026-12-04 | Word search is BM25") {
 			row = line
 		}
 	}
 	cells := strings.Split(row, "|")
-	require.Len(t, cells, 6, "docs/design.md, §7: the row of the move — a day, a decision, a reason, a rejected")
+	require.Len(t, cells, 6, "docs/design.md, §7: the row of the word search — a day, a decision, a reason, a rejected")
 	quoted := rowFigures(cells[2] + " " + cells[3])
-	require.NotEmpty(t, quoted, "docs/design.md, §7: the row of the move quotes figures")
-	twoStores := docSection(t, readmeBytes(t, "../../docs/benchmark.md"), "## The two stores on one corpus (2026-12-10)")
+	require.NotEmpty(t, quoted, "docs/design.md, §7: the row of the word search quotes figures")
+	words := docSection(t, readmeBytes(t, "../../docs/benchmark.md"),
+		"**The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker, 2026-12-11:")
 	held := map[string]bool{}
-	for _, f := range rowFigures(twoStores) {
+	for _, f := range rowFigures(words) {
 		held[f] = true
 	}
 	for _, f := range quoted {
-		assert.True(t, held[f], "docs/design.md, §7 prints %s: docs/benchmark.md, «The two stores on one corpus», does not", f)
+		assert.True(t, held[f], "docs/design.md, §7 prints %s: docs/benchmark.md, «The words through the product», does not", f)
 	}
 }
 
