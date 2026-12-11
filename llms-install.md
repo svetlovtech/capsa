@@ -22,10 +22,11 @@ Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` 
 ## Check
 
 ```bash
-export ENV_FILE=<env_file of the document>
 capsa doctor
 capsa ready
 ```
+
+The commands read the env file of the default home (`~/.config/capsa/.env`) with no `ENV_FILE`. For a home made with `--home` elsewhere, begin each command with `ENV_FILE=<env_file of the document>`.
 
 `capsa doctor` answers `ready: true`; a `warn` row leaves it true and names what to run. A command that fails: [docs/troubleshooting.md](docs/troubleshooting.md).
 
