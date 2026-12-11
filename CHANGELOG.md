@@ -13,6 +13,7 @@
 
 - **search** — the normalised words of the word search are on by default: a Russian word is found by its stem, in any case or form. `CAPSA_FTS_NORM=0` is the word search over a chunk's text as written. After an upgrade the worker of `capsa serve` gives a stored base its normalised words, and until the last chunk has them the search reads the text: nothing is found less than before. The setting is the database's, alike on every process that writes into it: a process with it on finds a chunk written with it off by the word search within thirty seconds, and then through its text until the pass has made its normalised words. `capsa stats` counts the chunks that wait (`words_waiting`).
 - **search** — a query over 8,192 characters is no longer refused: it is cut to its first 8,192 characters, on `memory_search` and on both HTTP routes, and the answer names `query_runes` — the length the query had — when it happened. The tool's schema carries `minLength: 1` alone; a query of nothing but space is refused as before.
+- **capsa-db** — the database's image is published for linux/arm64 beside linux/amd64: each is built on the processor it runs on, with no emulation, and the two stand under the same two tags, `17` and `sha-<commit>`, which move only when both are built. A pull request builds each and proves it on its own runner, and pushes nothing.
 
 ## [0.5.2] - 2026-12-11
 

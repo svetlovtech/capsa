@@ -73,11 +73,20 @@ docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
   -c auto_explain.log_min_duration=-1
 ```
 
+The image is for linux/amd64 and linux/arm64: each is built on the processor
+it runs on, with no emulation, and the two stand under the same two tags.
+
 `.github/workflows/db-image.yml` builds the image and pushes it to GHCR with
-two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore file or
-the NOTICE changes on `main`, and by hand. On a pull request it builds and
-pushes nothing. The image is for linux/amd64 and runs on another processor
-architecture through emulation.
+two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore file, the
+NOTICE or the workflow itself changes on `main`, and by hand. A leg — one
+processor, on GitHub's own runner for it — pushes its image by digest, and
+the job that needs both puts the two tags on the list of the two in one
+command: a tag moves only when both stand, never from one leg alone. On a
+pull request, and by hand on a branch, each leg builds its image, loads it and
+pushes nothing. The proof runs on every leg, on its own runner: the server
+starts with `pg_textsearch` preloaded, both extensions stand in it, and
+`SELECT version()` names the leg's processor. Nothing else is proved there —
+the suite with a server stays on Linux amd64 (`ci.yml`).
 
 ### Where the time goes
 
