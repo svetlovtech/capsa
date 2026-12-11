@@ -347,7 +347,10 @@ func TestInitDatabasePreparesAcrossARestart(t *testing.T) {
 			"-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-v", volume + ":/var/lib/postgresql/data",
 			image, "postgres", "-c", "fsync=off"}
 		if preload {
-			args = append(args, "-c", "shared_preload_libraries=pg_textsearch")
+			// As the compose file starts the image: the three libraries and, beside them, the guard that keeps a
+			// parameter of a slow statement out of the server's log.
+			args = append(args, "-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
+				"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s")
 		}
 		dockerRun(t, args...)
 		dsn := "postgres://postgres@127.0.0.1:" + containerPort(t, name) + "/postgres?sslmode=disable"

@@ -201,7 +201,7 @@ else
     -e POSTGRES_DB="$DB_NAME" -e POSTGRES_USER="$DB_USER" -e POSTGRES_PASSWORD="$DB_PASSWORD" \
     -p 127.0.0.1::5432 \
     "$DB_IMAGE" \
-    /bin/bash -c 'printf "CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n" > /docker-entrypoint-initdb.d/capsa-extensions.sql; exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch' >/dev/null
+    /bin/bash -c 'printf "CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_stat_statements;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n" > /docker-entrypoint-initdb.d/capsa-extensions.sql; exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain -c auto_explain.log_parameter_max_length=0 -c auto_explain.log_min_duration=1s' >/dev/null
   port="$(docker port "$SMOKE_CONTAINER" 5432/tcp | head -1)"
   port="${port##*:}"
   wait_container_pg "$SMOKE_CONTAINER" "$DB_USER" "$DB_NAME"

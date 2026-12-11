@@ -92,17 +92,28 @@ services:
       - SETUID
     # pg_textsearch must be preloaded before a server can create it: the line
     # goes on the server's command line, and an administrator of an existing
-    # instance writes it once in postgresql.conf. The init script is written
-    # before the entrypoint starts, and the first start of an empty data
-    # directory runs it: both extensions are created there, a superuser's
-    # act the container does so that no hand is wanted for it.
+    # instance writes it once in postgresql.conf. Beside it, two more of
+    # PostgreSQL's own that show where the time goes: pg_stat_statements, and
+    # auto_explain, which writes the plan of a statement over a second into
+    # the server's log. By default auto_explain writes every parameter of
+    # such a statement there too, and a parameter of capsa's statements is
+    # content — so its guard goes with the preload, and never one without the
+    # other: auto_explain.log_parameter_max_length = 0. The init script is
+    # written before the entrypoint starts, and the first start of an empty
+    # data directory runs it: the extensions are created there, a superuser's
+    # act the container does so that no hand is wanted for it. A data
+    # directory made before this line has pg_stat_statements nowhere: an
+    # administrator creates it once in capsa's database (docs/postgresql.md).
     command:
       - /bin/bash
       - -c
       - |
-        printf 'CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n' \
+        printf 'CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_stat_statements;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n' \
           > /docker-entrypoint-initdb.d/capsa-extensions.sql
-        exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch
+        exec docker-entrypoint.sh postgres \
+          -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
+          -c auto_explain.log_parameter_max_length=0 \
+          -c auto_explain.log_min_duration=1s
     environment:
       # The name and the owner of the database capsa's store uses. The
       # password has no default here: `${VAR:?}` makes the service refuse to

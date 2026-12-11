@@ -315,11 +315,14 @@ func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
 		"the smoke script's default database is the repository's image, pinned by its digest")
 }
 
-// The database's service: the preload line on the server's command, both
-// extensions made by the init script of the first start, a password with no
-// default, and capsa pointed at it. pg_textsearch cannot be created before the
-// server preloads it, and CREATE EXTENSION is a superuser's — the container
-// does both, so a hand is wanted for nothing on this way.
+// The database's service: the preload line on the server's command — the
+// three libraries, and the guard beside them — the extensions made by the
+// init script of the first start, a password with no default, and capsa
+// pointed at it. pg_textsearch cannot be created before the server preloads
+// it, and CREATE EXTENSION is a superuser's — the container does both, so a
+// hand is wanted for nothing on this way. auto_explain's default writes every
+// parameter of a slow statement into the server's log, and a parameter of
+// capsa's is content: the library is never preloaded without its guard.
 func TestComposeDatabaseService(t *testing.T) {
 	raw, err := os.ReadFile("docker-compose.yml")
 	require.NoError(t, err)
@@ -352,11 +355,16 @@ func TestComposeDatabaseService(t *testing.T) {
 	var commandLines []string
 	require.NoError(t, db.Command.Decode(&commandLines), "the database's command is a list of lines")
 	command := strings.Join(commandLines, " ")
-	assert.Contains(t, command, "docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch",
-		"the preload line goes on the server's command")
+	assert.Contains(t, command, "docker-entrypoint.sh postgres", "the preload goes on the server's command")
+	assert.Contains(t, command, "-c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
+		"the three libraries are preloaded, by this one name")
+	assert.Contains(t, command, "-c auto_explain.log_parameter_max_length=0",
+		"the guard: no parameter of a slow statement reaches the server's log")
+	assert.Contains(t, command, "-c auto_explain.log_min_duration=1s", "the plan of a statement over a second is logged")
 	assert.Contains(t, command, "docker-entrypoint-initdb.d", "the init script goes where the first start runs it")
 	assert.Contains(t, command, "CREATE EXTENSION IF NOT EXISTS vector;")
 	assert.Contains(t, command, "CREATE EXTENSION IF NOT EXISTS pg_textsearch;")
+	assert.Contains(t, command, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;")
 
 	// The password has no default here: `${VAR:?}` makes the service refuse to
 	// start until the operator names one, so an empty password can never stand.
