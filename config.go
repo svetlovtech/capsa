@@ -44,9 +44,12 @@ const (
 	qwenFamily = "qwen3-embedding"
 	// maxTimeoutSeconds: past it the seconds wrap around, into a negative time the provider reads as the default.
 	maxTimeoutSeconds = math.MaxInt64 / int64(time.Second)
-	// What CAPSA_EMBEDDINGS_DIM takes: the width of the model's vectors.
+	// What CAPSA_EMBEDDINGS_DIM takes: the width of the model's vectors, which the
+	// vector index is built at too — and pgvector's index over `vector` takes up to
+	// 2,000 dimensions (its README at v0.8.7, read 2026-12-11), so a wider width
+	// would leave the store unable to open the index.
 	minEmbeddingsDim = 64
-	maxEmbeddingsDim = 4096
+	maxEmbeddingsDim = 2000
 )
 
 // VectorDim is the shipped width of an embedding vector: the default model's
@@ -115,7 +118,8 @@ type Config struct {
 	EmbeddingsAPIKey  string
 	EmbeddingsModel   string
 	// EmbeddingsDim is the width of the model's vectors (CAPSA_EMBEDDINGS_DIM): the
-	// width the provider is asked for and the indexes are built at. Zero, or unset: the shipped VectorDim. From 64 to 4096.
+	// width the provider is asked for and the indexes are built at. Zero, or unset: the shipped VectorDim. From 64 to 2000 —
+	// pgvector's index over `vector` takes no more, so a wider width is refused at the configuration.
 	EmbeddingsDim              int
 	EmbeddingsQueryInstruction string
 	EmbeddingsDocPrefix        string
@@ -591,10 +595,12 @@ func removedSettings() []string {
 	return names
 }
 
-// validateDatabase: the width is in the range a provider takes.
+// validateDatabase: the width is in the range a provider takes, and one the
+// vector index can be built at.
 func (c *Config) validateDatabase() error {
 	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
-		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d", minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
+		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d: the vector index takes up to 2,000 dimensions — ask the model for fewer",
+			minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
 	}
 	return nil
 }
