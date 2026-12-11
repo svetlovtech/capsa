@@ -1,0 +1,52 @@
+# capsa
+
+> A personal memory and knowledge base for AI agents, over one PostgreSQL database you run yourself — nothing is hosted but the database. It is for one person or a small team and their agents: plaintext OKF Markdown in, plaintext out, and no setting takes a key.
+
+## Get capsa
+
+- [README.md](README.md): what capsa is, the install ways — `capsa init` with `--docker` or `--database`, Docker Compose, `go install`, the Linux packages — and every setting.
+- [llms-install.md](llms-install.md): the page to hand an agent that installs capsa, from the install to the first search.
+
+## Use it from an agent
+
+- [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md): the checklist a coding assistant follows to install capsa and connect a client.
+- [docs/mcp.md](docs/mcp.md): the MCP contract — every tool with its arguments and its errors, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`).
+- [server.json](server.json): the MCP Registry entry — the image, the stdio transport, the settings the server reads.
+
+## Run it
+
+- [docs/postgresql.md](docs/postgresql.md): the store's contract — the schema, every family of tables, the one write.
+- [.env.example](.env.example): every `CAPSA_*` setting, with a comment on each.
+- [docker-compose.yml](docker-compose.yml): capsa and its PostgreSQL database, both images pinned by digest, the data on a named volume.
+- [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, and three ways to reach `/mcp` from another machine.
+- [SECURITY.md](SECURITY.md): what capsa protects and what it does not, and how to report a vulnerability.
+- [docs/troubleshooting.md](docs/troubleshooting.md): the installer's messages, each with its cause and its fix.
+
+## What it keeps
+
+- [okf/](okf/): the public Go package that reads and writes OKF Markdown bundles — the concepts, the chunks, the Task vocabulary.
+- [docs/lint.md](docs/lint.md): the linter's rules, their ids and their severities.
+- [docs/tasks.md](docs/tasks.md): tasks — `type: Task` concepts, the lease, the claim, the notes.
+
+## Measure
+
+- [docs/benchmark.md](docs/benchmark.md): the retrieval benchmark — the method, and every figure with its day.
+- [capsa eval](README.md#measure): `run`, `score`, `compare` — the benchmark in one command, with a gate written before the run.
+
+## For a contributor
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): from a clone to a passing pull request.
+- [AGENTS.md](AGENTS.md): the rules for a coding agent in this repository.
+- [docs/design.md](docs/design.md): the decisions, and the reasons beside each.
+- [CHANGELOG.md](CHANGELOG.md): what changed, release by release.
+
+## What capsa is not
+
+Each of these is left out by choice, and the document named says why:
+
+- Not a service for many: one person or a small team and their agents, not a store for tenants ([docs/design.md](docs/design.md)).
+- Not a load test: what is measured is retrieval, on a corpus of your own ([docs/benchmark.md](docs/benchmark.md)).
+- Not a home for files: a PDF, an image or a binary is read by the agent with its own tools, and the agent stores what it learned ([README.md](README.md)).
+- No TLS of its own, and no rate limiting of the routes but the console's login: the reverse proxy in front of capsa does both ([docs/hardening.md](docs/hardening.md)).
+- No restored versions: `memory_get` reads a version and a write stores what was read — the agent's act, not a tool's ([docs/mcp.md](docs/mcp.md)).
+- No encryption of its own: the database's volume, its backups and the TLS of its connection are the host's ([docs/hardening.md](docs/hardening.md)).

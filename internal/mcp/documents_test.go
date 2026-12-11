@@ -24,6 +24,7 @@ const (
 	documentREADME     = "README.md"
 	documentSetupSkill = "skills/capsa-setup/SKILL.md"
 	documentLanding    = "site/index.html"
+	documentLlms       = "llms.txt"
 
 	// setupSkillLines is the length of the setup skill: a checklist, and what
 	// it does not hold is docs/troubleshooting.md's.
@@ -127,12 +128,13 @@ func releasesNamed(text string) (found []string) {
 	return found
 }
 
-// TestDocumentsNameNoRelease holds the README, the skill and the landing to
-// one rule: no document names a version — a named one ages. The current
-// release is on releases/latest; a tag is written only where the release
-// gate reads it: server.json, the compose file's default tag, docs/releases.md.
+// TestDocumentsNameNoRelease holds the README, the skill, the landing and
+// llms.txt to one rule: no document names a version — a named one ages. The
+// current release is on releases/latest; a tag is written only where the
+// release gate reads it: server.json, the compose file's default tag,
+// docs/releases.md.
 func TestDocumentsNameNoRelease(t *testing.T) {
-	for _, path := range []string{documentREADME, documentSetupSkill, documentLanding} {
+	for _, path := range []string{documentREADME, documentSetupSkill, documentLanding, documentLlms} {
 		found := releasesNamed(document(t, path))
 		require.Empty(t, found, "%s names a release's number: it lives on releases/latest", path)
 	}
