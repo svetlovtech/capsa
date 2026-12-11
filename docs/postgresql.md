@@ -414,12 +414,21 @@ The statistics are the whole index's: another bundle carrying the same words
 weighs a bundle's hits down. The order among
 equal scores is set in Go: the path, the concept, the chunk's place.
 
+The column is `text` under `CAPSA_FTS_NORM=0`, and under the default while a
+chunk of the database waits for its normalised words. Once none does, the
+statement is the same over `k.text_norm` and the index
+`chunks_by_norm_words`, and the query is the normaliser's
+([The normalised words](#the-normalised-words)).
+
 ### The tokeniser
 
 `simple` is PostgreSQL's own parser under the dictionary that lower-cases
-alone: no stem, no prefix. The terms of a query are ORed, and the heading is
-not indexed. The table comes from a probe of 2026-12-10 on pg_textsearch 1.6.1
-and PostgreSQL 17.12, on invented words.
+alone: no stem, no prefix. It cuts both columns: under the default it reads
+words the product's own stemmer has already made, so a Russian word's forms
+are one by then. The terms of a query are ORed. The heading is not in the
+index over the text; the normalised words hold it. The table comes from a
+probe of 2026-12-10 on pg_textsearch 1.6.1 and PostgreSQL 17.12, on invented
+words.
 
 | Text | Under `simple` |
 | --- | --- |
