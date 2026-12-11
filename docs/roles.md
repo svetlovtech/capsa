@@ -55,9 +55,9 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 
 | Action on a base | An admin's session | A session at `owner` | A session at `write` | A session at `read` | A token |
 |---|---|---|---|---|---|
-| Concepts, versions and chunks; the lint report; hygiene; tasks; the task's journal; the change feed of the base | yes | yes | yes | yes | `read` |
+| Concepts, versions and chunks; the lint report; hygiene; tasks; the task's journal; the change feed of the base; the base exported as an archive | yes | yes | yes | yes | `read` |
 | Search inside the base | yes (`GET /api/admin/search`) | **not built** (403) | **not built** (403) | **not built** (403) | `GET /api/v1/search`: `read`; `GET /api/admin/search`: `admin` |
-| Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes | yes | yes | yes | no (403, naming `write`) | `write` |
+| Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes; a base imported from an archive | yes | yes | yes | no (403, naming `write`) | `write` |
 | A lease, the map of a base, the board, the move, the form and the edit of a task, the reorder | yes | no (403) | no (403) | no (403) | `admin` |
 | List the members and their levels | the command line (`capsa user list`) | **not built** | — | — | — |
 | Add a member, remove one, change a level | the command line (`capsa user bundles`); a base may stand with no owner: it is the installation's | **not built** | no | no | — |
@@ -81,8 +81,8 @@ cookie is answered on the admin API:
 |---|---|---|
 | The installation | the admin alone | making a base, the tokens, the status, the usage, the update check, the statistics, the query log, the audit log, the admin API's search, the pulse |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base, a lease, the map, the board, the move, the form and the edit, the reorder |
-| A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal |
-| A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes |
+| A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal, an export of the base |
+| A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes, an import of a base |
 | The union | every member given a base | `GET /bundles`, `GET /changes` |
 
 A route added to the table with no line in the test fails it: the route is ruled here the day it is added.
