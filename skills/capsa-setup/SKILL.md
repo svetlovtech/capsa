@@ -89,6 +89,9 @@ A person at a terminal: `capsa init` alone asks the way (the database, the port,
 
   A `read,write` token sees fifteen tools on by default — `CAPSA_TOOLS` narrows the installation's
   groups, `token create --tools` a token's own.
+- [ ] The HTTP API's contract: an agent with a token may read `GET /api/openapi.json` (or
+  `/api/openapi.yaml`) with that token — the OpenAPI document of `/api/v1` as this server serves it;
+  `GET /api/v1` lists the routes the token may call.
 
 ## 4. Bring the knowledge in
 
