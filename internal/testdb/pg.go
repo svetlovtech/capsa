@@ -33,6 +33,9 @@ const pgPreload = "shared_preload_libraries=pg_textsearch"
 // errNoPGServer: no way to get at a PostgreSQL server was found. The test that met it is skipped; anything else is fatal.
 var errNoPGServer = errors.New("no PostgreSQL server for the tests")
 
+// errPGStopped: the binary's servers were stopped, at the tests' end or on an interrupt; none is started after.
+var errPGStopped = errors.New("the tests' servers are stopped: none is started after the stop")
+
 // What an adopted server (DATABASE_URL) lacks for the tests, one refusal each.
 var (
 	errPGNotSuperuser = errors.New("the role is not a superuser, and CREATE EXTENSION is a superuser's")
@@ -84,8 +87,11 @@ type pgServer struct {
 
 var (
 	// pgMu guards the publication of the binary's two servers against their stop: a start holds it from its first
-	// line to its publication, so a stop on an interrupt waits for a server being started and then stops it.
+	// line to its publication, so a stop on an interrupt waits for a server being started and then stops it. pgStopped
+	// is set by the stop under it and read by a start: no server is started after the stop took the two it found, so
+	// none is left behind while they are being stopped.
 	pgMu         sync.Mutex
+	pgStopped    bool
 	pgOnce       sync.Once
 	pgShared     *pgServer
 	errPGOnce    error
@@ -111,6 +117,10 @@ func sharedPG() (*pgServer, error) {
 	pgOnce.Do(func() {
 		pgMu.Lock()
 		defer pgMu.Unlock()
+		if pgStopped {
+			errPGOnce = errPGStopped
+			return
+		}
 		pgShared, errPGOnce = startPG(context.Background())
 	})
 	pgMu.Lock()
@@ -118,10 +128,12 @@ func sharedPG() (*pgServer, error) {
 	return pgShared, errPGOnce
 }
 
-// stopPG stops the binary's two servers. Main calls it when the tests end and on an interrupt, from another
-// goroutine than the one that started a server.
+// stopPG stops the binary's two servers and ends their starts. Main calls it when the tests end and on an
+// interrupt, from another goroutine than the one that started a server: a start that holds the lock ends first
+// and its server is stopped, and one that comes after is refused.
 func stopPG() {
 	pgMu.Lock()
+	pgStopped = true
 	srv, plain := pgShared, plainShared
 	pgMu.Unlock()
 	if srv != nil {
@@ -138,19 +150,28 @@ func stopPG() {
 // the adopted server; without one the test is skipped.
 func PlainPG(tb testing.TB) *PG {
 	tb.Helper()
-	plainOnce.Do(func() {
-		pgMu.Lock()
-		defer pgMu.Unlock()
-		plainShared, errPlainOnce = startPlainPG(context.Background())
-	})
-	pgMu.Lock()
-	srv, err := plainShared, errPlainOnce
-	pgMu.Unlock()
+	srv, err := plainServer()
 	if err != nil {
 		answer(tb, err)
 		return nil
 	}
 	return srv.fresh(tb)
+}
+
+// plainServer is the binary's plain server, started at the first call; a failure is remembered, as sharedPG's is.
+func plainServer() (*pgServer, error) {
+	plainOnce.Do(func() {
+		pgMu.Lock()
+		defer pgMu.Unlock()
+		if pgStopped {
+			errPlainOnce = errPGStopped
+			return
+		}
+		plainShared, errPlainOnce = startPlainPG(context.Background())
+	})
+	pgMu.Lock()
+	defer pgMu.Unlock()
+	return plainShared, errPlainOnce
 }
 
 // startPlainPG makes the server that lost the line from PG_BIN's binary, or from the image by Docker.

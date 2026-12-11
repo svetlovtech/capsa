@@ -20,6 +20,9 @@ const mountNames = "{{range .Mounts}}{{.Name}} {{end}}"
 // isChildOfTheInterruptTest says the binary was started by TestPGAnInterruptStopsTheServer to be sent the signal.
 const isChildOfTheInterruptTest = "CAPSA_TESTDB_INTERRUPT_CHILD"
 
+// isChildOfTheStoppedTest says the binary was started by TestPGNoServerStartsAfterTheStop to be refused.
+const isChildOfTheStoppedTest = "CAPSA_TESTDB_STOPPED_CHILD"
+
 // dockerPath is the docker on the PATH. The two tests that use it are skipped where there is none, or the image
 // is not on the host: there the tests' server comes another way, and no container is the harness's to stop.
 func dockerPath(t *testing.T) string {
@@ -172,4 +175,37 @@ func beInterrupted() {
 		os.Exit(4) //nolint:revive // deep-exit: the parent skips on this code
 	}
 	<-time.After(5 * time.Minute)
+}
+
+// After the stop no server is started. The stop of an interrupt takes the two servers it finds and ends them
+// outside the lock; a test that asked in that moment for the one not started yet would leave a server behind
+// that nobody stops. The binary is started again as a child, which stops first and asks for both after: each
+// refuses, and no container carries the child's pid.
+func TestPGNoServerStartsAfterTheStop(t *testing.T) {
+	if os.Getenv(isChildOfTheStoppedTest) != "" {
+		beStopped()
+		return
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestPGNoServerStartsAfterTheStop$")
+	child.Env = append(os.Environ(), isChildOfTheStoppedTest+"=1")
+	out, err := child.CombinedOutput()
+	state := child.ProcessState
+	require.NotNil(t, state, "the child did not start: %v\n%s", err, out)
+	// An ended child answers an *exec.ExitError: its code is what is asserted.
+	require.Equal(t, 0, state.ExitCode(), "the child's output:\n%s", out)
+	require.Contains(t, string(out), fmt.Sprintf("server %v | plain %v", errPGStopped, errPGStopped), "both asks were refused:\n%s", out)
+	if docker, err := exec.LookPath("docker"); err == nil {
+		names, _ := dockerCmd(context.Background(), docker, "ps", "-a", "--format", "{{.Names}}")
+		require.NotContains(t, string(names), fmt.Sprintf("-%d", child.Process.Pid), "no container of the child's pid is left:\n%s", names)
+	}
+}
+
+// beStopped is the child's part: the binary's servers are stopped before any was started, and both are asked for
+// after. The refusals are printed for the parent to read.
+func beStopped() {
+	stopPG()
+	_, err := sharedPG()
+	fmt.Printf("server %v | ", err)
+	_, err = plainServer()
+	fmt.Printf("plain %v", err)
 }
