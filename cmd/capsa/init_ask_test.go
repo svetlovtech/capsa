@@ -363,6 +363,56 @@ func TestInitSetupAtTheCommand(t *testing.T) {
 	assert.NoDirExists(t, other)
 }
 
+// The flags that go with Compose are checked against the way the setup chose: an existing server is
+// refused as its flag is — a usage error, and the home holds nothing — and Compose keeps the flag, as a
+// run with --docker does.
+func TestInitSetupChecksTheFlagsAgainstTheWay(t *testing.T) {
+	clearSettings(t)
+	useDocker(t, &fakeDocker{})
+	useDockerPath(t, true)
+	useProbe(t, refused)
+	useTerminal(t, true)
+	fedDisk(t, fedRootEncrypted, nil)
+	data, err := dataDirFor(t.TempDir(), os.Getuid())
+	require.NoError(t, err)
+	dataLine, err := envValue(initKeyDataDir, data)
+	require.NoError(t, err)
+	// The existing server, among three ways: its host, port, database and login by Enter, a password.
+	existing := strings.Join([]string{"2", "", "", "", "", askSecret, ""}, "\n")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+		line string
+	}{
+		{"the profile", []string{"--local-embeddings"}, "--local-embeddings starts a container with Compose: it goes with --docker", initKeyProfiles + "=" + initLocalProfile},
+		{"the data directory", []string{"--data-dir", data}, "--data-dir is where the database Compose starts keeps its data: it goes with --docker", dataLine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "home")
+			port := freePort(t)
+			args := append([]string{"init", "--home", home, "--http-port", port}, tc.args...)
+
+			useAsk(t, existing)
+			code, out := runArgs(t, args...)
+			assert.Equal(t, exitUsage, code, out.stderr)
+			assert.Contains(t, out.stderr, "error: "+tc.want+"\n")
+			assert.Empty(t, out.stdout, "no document: nothing was written")
+			assert.NotContains(t, out.stderr, askSecret, "the password typed is on no output")
+			assert.NoDirExists(t, home)
+
+			useAsk(t, "1\n")
+			code, out, doc := initRun(t, args...)
+			assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
+			assert.Equal(t, initModeDocker, doc.Server.Mode)
+			raw, err := os.ReadFile(filepath.Join(home, initEnvName))
+			require.NoError(t, err)
+			assert.Contains(t, string(raw), tc.line, "the env file holds what the flag set")
+		})
+	}
+}
+
 // An existing server chosen through the setup ends as the flag's run ends: the role, the database and the
 // ledger are capsa's, the env file holds the role's address, and the password typed reaches no output.
 func TestInitSetupOnAnExistingServer(t *testing.T) {
