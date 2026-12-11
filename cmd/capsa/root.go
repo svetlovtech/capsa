@@ -81,6 +81,9 @@ func (c *cli) service() (*service.Service, error) {
 	if c.svc != nil {
 		return c.svc, nil
 	}
+	if c.cfg.DatabaseURL == "" {
+		return nil, fmt.Errorf("this command opens the database: it runs where the database is (CAPSA_DATABASE_URL); with %s set, capsa mcp alone is the server's client", serverEnv)
+	}
 	st, _, _, err := c.cfg.NewStore(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
