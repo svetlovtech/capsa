@@ -87,6 +87,11 @@ func TestServerWiresEverything(t *testing.T) {
 	legacyScript := get(http.MethodGet, "/admin/legacy/static/app.js", "")
 	assert.Equal(t, http.StatusOK, legacyScript.Code)
 	assert.Equal(t, adminPage.Body.String(), legacyScript.Body.String())
+	// None of these is a call of a tool or of the API: the probes, the console's files and a call refused before
+	// a token is known write no row of the journal.
+	rows, _, _, err := st.JournalPage(t.Context(), 0, 100, "", "", "")
+	require.NoError(t, err)
+	assert.Empty(t, rows, "a probe, a file of the console and a refused call are no row of the journal")
 	// The console and its login answer a loopback peer under a loopback name alone, with a session, a bearer or nothing; the bearer routes answer as they did.
 	outside := func(method, path, token string) int {
 		rec := httptest.NewRecorder()
