@@ -170,7 +170,7 @@ most recent write in the store, never a document's own date. A first write is
 `created_*`, a last change is `updated_*`, and a later write moves `updated_*`
 alone. The two shapes of time and the inclusive bounds are the created range's.
 
-`where` narrows both tools by the frontmatter: every key named must carry the
+`where` narrows `memory_search` and `memory_list` by the frontmatter: every key named must carry the
 value given, compared as text against the stored scalar — a key whose stored
 value is an object or an array never matches, and an empty `where` is no
 filter. `{"query": "runbooks", "where": {"status": "active"}}` keeps the
@@ -182,10 +182,12 @@ keeps a concept that carries one tag of the list; `all` keeps only one that
 carries every tag of it. `{"query": "runbooks", "tags": ["ops", "verified"],
 "tags_match": "all"}` keeps the runbooks that name both tags.
 
-A narrow filter can answer fewer hits than the limit asks for in the vector
-leg: its scan ends at its bound of tuples visited, and the concepts the filter
-keeps may not be among the nearest it reached. In the hybrid the word leg fills
-the answer; in `vector` a short answer after a narrow filter is the scan's end.
+A narrow filter can answer fewer hits than the limit asks for. In the vector
+leg the scan ends at its bound of tuples visited, and the concepts the filter
+keeps may not be among the nearest it reached. In the hybrid the word leg adds
+what matches by the words; it does not fill a shortfall, and the fused answer
+too can be shorter than the limit. In `vector` a short answer after a narrow
+filter is the scan's end.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |

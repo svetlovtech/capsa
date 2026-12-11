@@ -253,7 +253,9 @@ candidates the searches' indexes reach. That cost is bounded by the
 candidates visited, not by the table — and in the vector search the scan
 ends at its bound of 20,000 tuples, so a filter that keeps a sliver of a
 corpus larger than that bound can leave the leg short. An index for one of
-these conditions is not built until a bundle's real size asks for it.
+these conditions is not built until a bundle's real size asks for it. The
+frontmatter's condition parses one small JSON a row — the frontmatter, kept
+as one text — before it compares.
 
 ### The vector search
 
