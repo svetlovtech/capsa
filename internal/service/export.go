@@ -35,17 +35,141 @@ func writeBundle(dir string, b *store.Bundle, rows []store.ConceptContent) error
 		return fmt.Errorf("open bundle directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	for _, r := range rows {
-		if _, err := writeConceptFile(root, r, false); err != nil {
-			return err
-		}
+	return walkBundle(b, rows, &dirExport{root: root})
+}
+
+// exportSink is where an export puts a bundle as it walks it: a concept's file as the export writes it, and
+// index.md from the bundle and its concepts. The directory an export writes is one sink, the archive the
+// HTTP API streams another — one walker feeds both. An export in step with the feed takes files away too
+// (deltaSink).
+type exportSink interface {
+	file(c store.ConceptContent) error
+	index(b *store.Bundle, entries []indexEntry) error
+}
+
+// deltaSink is the sink of an export in step with the change feed: besides a file and index.md, a concept's
+// file taken away.
+type deltaSink interface {
+	exportSink
+	remove(conceptPath string) error
+}
+
+// dirExport is the sink of a whole export: the directory its files are written to, through the root.
+type dirExport struct {
+	root *os.Root
+}
+
+func (d *dirExport) file(c store.ConceptContent) error {
+	_, err := writeConceptFile(d.root, c, false)
+	return err
+}
+
+func (d *dirExport) index(b *store.Bundle, entries []indexEntry) error {
+	_, err := writeIndex(d.root, b, entries, false)
+	return err
+}
+
+// streamExport is the sink of an export that streams (ExportBundleTo): each file goes to the ExportSink as
+// it is walked — compared with nothing, counted nowhere. A concept taken away was named to the sink before
+// its first file (ExportHead.Removed), so there is nothing to tell it here.
+type streamExport struct {
+	sink ExportSink
+}
+
+func (e *streamExport) file(c store.ConceptContent) error {
+	content, err := contentAsExported(c)
+	if err != nil {
+		return fmt.Errorf("export %s: %w", c.Path, err)
 	}
+	return e.sink.Put(c.Path+".md", []byte(content))
+}
+
+func (e *streamExport) remove(string) error { return nil }
+
+func (e *streamExport) index(b *store.Bundle, entries []indexEntry) error {
+	return e.sink.Put("index.md", bundleIndex(b, entries))
+}
+
+// walkBundle feeds a whole bundle to an export's sink: each concept's file in the store's order, then
+// index.md — its title as each concept's own file states it.
+func walkBundle(b *store.Bundle, rows []store.ConceptContent, e exportSink) error {
 	entries := make([]indexEntry, 0, len(rows))
 	for _, r := range rows {
+		if err := e.file(r); err != nil {
+			return err
+		}
 		entries = append(entries, indexEntry{path: r.Path, title: indexLinkText(r)})
 	}
-	_, err = writeIndex(root, b, entries, false)
-	return err
+	return e.index(b, entries)
+}
+
+// ExportSink is where an export that streams puts what it walks. Begin comes once, before the first file, with
+// what the export knows of itself; then Put for each file — its name under the bundle's root, / between its
+// directories — with the bytes the export writes it with. Put must not keep data past its return.
+type ExportSink interface {
+	Begin(h ExportHead) error
+	Put(name string, data []byte) error
+}
+
+// ExportHead is what an export that streams knows before its first file: Since, the cursor it started from
+// (0 for a whole export); Cursor, the head of the change feed when it was read, where the next export starts;
+// Whole, whether the feed showed a change of the whole bundle, after which every concept is in the export;
+// and Removed, the paths of the concepts a delete took away, in path order — none in a whole export.
+type ExportHead struct {
+	Since   int64    `json:"since"`
+	Cursor  int64    `json:"cursor"`
+	Whole   bool     `json:"whole"`
+	Removed []string `json:"removed"`
+}
+
+// ExportBundleTo walks the bundle as an export does and hands every file to sink as it is walked — the
+// whole bundle and index.md, or with since what ExportBundleSince would write — under its name and with the
+// bytes the export writes it with. Nothing is written to disk: each concept is read once and handed on,
+// as an export into a directory reads them one at a time.
+func (s *Service) ExportBundleTo(ctx context.Context, slug string, since *int64, sink ExportSink) error {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if since == nil {
+		return s.exportWholeTo(ctx, b, sink)
+	}
+	paths, whole, cursor, err := s.changedSince(ctx, b, *since)
+	if err != nil {
+		return fmt.Errorf("export bundle: %w", err)
+	}
+	gone, err := s.goneConcepts(ctx, b, paths)
+	if err != nil {
+		return err
+	}
+	removed := slices.Sorted(maps.Keys(gone))
+	if err := sink.Begin(ExportHead{Since: *since, Cursor: cursor, Whole: whole, Removed: removed}); err != nil {
+		return err
+	}
+	if err := s.writeDelta(ctx, b, &streamExport{sink: sink}, paths, whole, gone); err != nil {
+		return fmt.Errorf("export bundle: %w", err)
+	}
+	return nil
+}
+
+// exportWholeTo streams the whole bundle: the cursor is read before the files, so a change committed while
+// they are walked is in the next window, where it is written again with the same bytes.
+func (s *Service) exportWholeTo(ctx context.Context, b *store.Bundle, sink ExportSink) error {
+	cursor, err := s.FeedHead(ctx)
+	if err != nil {
+		return fmt.Errorf("export bundle: %w", err)
+	}
+	rows, err := s.repo.ListConceptContents(ctx, b.Slug)
+	if err != nil {
+		return fmt.Errorf("export bundle: %w", err)
+	}
+	if err := sink.Begin(ExportHead{Cursor: cursor, Removed: []string{}}); err != nil {
+		return err
+	}
+	if err := walkBundle(b, rows, &streamExport{sink: sink}); err != nil {
+		return fmt.Errorf("export bundle: %w", err)
+	}
+	return nil
 }
 
 // contentAsExported is a concept's file as an export writes it: a task carries its rank as
@@ -242,23 +366,39 @@ func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since
 	if err != nil {
 		return nil, fmt.Errorf("export bundle: %w", err)
 	}
+	gone, err := s.goneConcepts(ctx, b, paths)
+	if err != nil {
+		return nil, err
+	}
 	root, err := openExportDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
 	e := &deltaExport{root: root, d: &ExportDelta{Since: since, Cursor: cursor, Changed: len(paths), Whole: whole}}
-	stored, err := s.exportWhole(ctx, b, e, whole)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.exportChanged(ctx, b, e, paths, stored); err != nil {
-		return nil, err
-	}
-	if err := s.exportIndex(ctx, b, e); err != nil {
+	if err := s.writeDelta(ctx, b, e, paths, whole, gone); err != nil {
 		return nil, err
 	}
 	return e.d, nil
+}
+
+// writeDelta is the walk of an export in step with the feed: the concepts a delete took away are removed —
+// first, so a sink that streams can name them before its first file —, every concept is written when the feed
+// showed a change of the whole bundle, then the changed ones in path order, then index.md is made again.
+func (s *Service) writeDelta(ctx context.Context, b *store.Bundle, e deltaSink, paths map[string]bool, whole bool, gone map[string]bool) error {
+	for _, p := range slices.Sorted(maps.Keys(gone)) {
+		if err := e.remove(p); err != nil {
+			return err
+		}
+	}
+	stored, err := s.exportWhole(ctx, b, e, whole)
+	if err != nil {
+		return err
+	}
+	if err := s.exportChanged(ctx, b, e, paths, stored, gone); err != nil {
+		return err
+	}
+	return s.exportIndex(ctx, b, e)
 }
 
 // openExportDir is the export's directory, made when it is missing and opened as a root: every file is
@@ -281,10 +421,23 @@ type deltaExport struct {
 	d    *ExportDelta
 }
 
-// write writes a concept's file as it is stored, unless the one there has
+// file writes a concept's file as it is stored, unless the one there has
 // the same bytes, and counts it among the written.
-func (e *deltaExport) write(c store.ConceptContent) error {
+func (e *deltaExport) file(c store.ConceptContent) error {
 	wrote, err := writeConceptFile(e.root, c, true)
+	if err != nil {
+		return fmt.Errorf("export bundle: %w", err)
+	}
+	if wrote {
+		e.d.Written++
+	}
+	return nil
+}
+
+// index writes index.md again from the bundle as it is now, unless the one
+// there has the same bytes, and counts it among the written.
+func (e *deltaExport) index(b *store.Bundle, entries []indexEntry) error {
+	wrote, err := writeIndex(e.root, b, entries, true)
 	if err != nil {
 		return fmt.Errorf("export bundle: %w", err)
 	}
@@ -310,7 +463,7 @@ func (e *deltaExport) remove(conceptPath string) error {
 // exportWhole is what a change of the whole bundle (an import) asks: every concept compared and
 // written as it is stored now. It answers the paths written — the ones the feed names are skipped
 // after it — and nothing to skip when the feed showed no such change.
-func (s *Service) exportWhole(ctx context.Context, b *store.Bundle, e *deltaExport, whole bool) (map[string]bool, error) {
+func (s *Service) exportWhole(ctx context.Context, b *store.Bundle, e exportSink, whole bool) (map[string]bool, error) {
 	stored := map[string]bool{}
 	if !whole {
 		return stored, nil
@@ -321,7 +474,7 @@ func (s *Service) exportWhole(ctx context.Context, b *store.Bundle, e *deltaExpo
 	}
 	for _, r := range rows {
 		stored[r.Path] = true
-		if err := e.write(r); err != nil {
+		if err := e.file(r); err != nil {
 			return nil, err
 		}
 	}
@@ -329,11 +482,11 @@ func (s *Service) exportWhole(ctx context.Context, b *store.Bundle, e *deltaExpo
 }
 
 // exportChanged brings the files of the concepts the feed named in step with the store, in path order.
-// One the whole bundle's comparison wrote is skipped: it is as stored now.
-func (s *Service) exportChanged(ctx context.Context, b *store.Bundle, e *deltaExport, paths, stored map[string]bool) error {
+// One the whole bundle's comparison wrote is skipped: it is as stored now; one taken away above is too.
+func (s *Service) exportChanged(ctx context.Context, b *store.Bundle, e deltaSink, paths, stored, gone map[string]bool) error {
 	for _, p := range slices.Sorted(maps.Keys(paths)) {
-		if stored[p] {
-			continue // written above, as it is stored now
+		if stored[p] || gone[p] {
+			continue // written or removed above
 		}
 		if err := s.exportOne(ctx, b, e, p, paths[p]); err != nil {
 			return err
@@ -345,7 +498,7 @@ func (s *Service) exportChanged(ctx context.Context, b *store.Bundle, e *deltaEx
 // exportOne brings one concept the feed named in step with the store. Gone from it: its file is removed
 // when a delete of it is among the feed's rows, and left alone otherwise — the concept is gone by a row the
 // feed shows too, or the path was never a concept the feed wrote. Stored: it is written as it is now.
-func (s *Service) exportOne(ctx context.Context, b *store.Bundle, e *deltaExport, conceptPath string, deleted bool) error {
+func (s *Service) exportOne(ctx context.Context, b *store.Bundle, e deltaSink, conceptPath string, deleted bool) error {
 	c, err := s.repo.GetConceptOf(ctx, b, conceptPath)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -356,14 +509,14 @@ func (s *Service) exportOne(ctx context.Context, b *store.Bundle, e *deltaExport
 	case err != nil:
 		return fmt.Errorf("export bundle: %w", err)
 	default:
-		return e.write(store.ConceptContent{ID: c.ID, Path: c.Path, Content: c.Content, Rank: c.Rank})
+		return e.file(store.ConceptContent{ID: c.ID, Path: c.Path, Content: c.Content, Rank: c.Rank})
 	}
 }
 
 // exportIndex makes the bundle's index.md again from the bundle as it is now, and leaves it alone
 // when its bytes are the same. The index lists the whole bundle — a new concept is a line in it, and
 // so is a changed title: its rows are the listing without the files.
-func (s *Service) exportIndex(ctx context.Context, b *store.Bundle, e *deltaExport) error {
+func (s *Service) exportIndex(ctx context.Context, b *store.Bundle, e exportSink) error {
 	list, err := s.repo.ListConcepts(ctx, b.Slug, "", true)
 	if err != nil {
 		return fmt.Errorf("export bundle: %w", err)
@@ -373,14 +526,28 @@ func (s *Service) exportIndex(ctx context.Context, b *store.Bundle, e *deltaExpo
 		c := &list[i]
 		entries = append(entries, indexEntry{path: c.Path, title: indexTitle(c.Title, c.Path)})
 	}
-	wrote, err := writeIndex(e.root, b, entries, true)
-	if err != nil {
+	if err := e.index(b, entries); err != nil {
 		return fmt.Errorf("export bundle: %w", err)
 	}
-	if wrote {
-		e.d.Written++
-	}
 	return nil
+}
+
+// goneConcepts names the concepts among the feed's that a delete took away and the store holds no more —
+// the files an export removes, in path order. They are read before any file is written: a sink that streams
+// names them in the entry that comes first. A path the feed named without a delete is not looked at here.
+func (s *Service) goneConcepts(ctx context.Context, b *store.Bundle, paths map[string]bool) (map[string]bool, error) {
+	gone := map[string]bool{}
+	for _, p := range slices.Sorted(maps.Keys(paths)) {
+		if !paths[p] {
+			continue
+		}
+		if _, err := s.repo.GetConceptOf(ctx, b, p); errors.Is(err, store.ErrNotFound) {
+			gone[p] = true
+		} else if err != nil {
+			return nil, fmt.Errorf("export bundle: %w", err)
+		}
+	}
+	return gone, nil
 }
 
 // changedSince walks the change feed of the bundle from the cursor to its head, a page at a time: the
