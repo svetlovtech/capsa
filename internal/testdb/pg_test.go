@@ -119,18 +119,65 @@ func TestPGANamedImageThatDoesNotStartIsFatal(t *testing.T) {
 }
 
 // The server of PG_BIN keeps its socket in the cluster's working directory, so that it starts as a user on a
-// distribution whose own directory only root may write; the line of pg_textsearch and loopback alone come with it.
+// distribution whose own directory only root may write; the line of the three libraries, the guard beside it and
+// loopback alone come with it.
 func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
 	args := pgServerArgs("/cluster/data", 54329, "/cluster", true)
 	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
-		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster", "-c", pgPreload, "-c", "fsync=off"}, args)
+		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster",
+		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
+		"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s",
+		"-c", "fsync=off"}, args)
 	for _, a := range args {
 		require.NotContains(t, a, "/var/run")
 	}
-	// Without the line: the server that lost it starts on the same cluster.
+	// Without the line: the server that lost it starts on the same cluster, and the guard goes with the line.
 	plain := pgServerArgs("/cluster/data", 54329, "/cluster", false)
 	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
 		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster", "-c", "fsync=off"}, plain)
+}
+
+// A container of the image starts with the same line and the same guard as the child and the compose file: the
+// three libraries, and no parameter of a statement in the server's log. The plain server's second life, on the
+// volume the first made, starts without either.
+func TestPGContainerArgsCarryTheLibrariesAndTheGuard(t *testing.T) {
+	t.Setenv("PG_IMAGE", "capsa-db:test")
+	args := containerArgs("capsa-pg-test-1", "", true)
+	require.Equal(t, []string{"run", "-d", "--rm", "--name", "capsa-pg-test-1",
+		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
+		"capsa-db:test", "postgres",
+		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
+		"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s",
+		"-c", "fsync=off"}, args)
+	plain := containerArgs("capsa-pg-plain-1-second", "capsa-pg-plain-1", false)
+	require.Equal(t, []string{"run", "-d", "--rm", "--name", "capsa-pg-plain-1-second",
+		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
+		"-v", "capsa-pg-plain-1:/var/lib/postgresql/data",
+		"capsa-db:test", "postgres", "-c", "fsync=off"}, plain)
+}
+
+// A handle to no server, and one to an adopted server, have no log to read: an adopted one's is its
+// administrator's.
+func TestPGServerLogIsReadFromAStartedServerAlone(t *testing.T) {
+	log, found := (&PG{}).ServerLog(t)
+	require.False(t, found)
+	require.Empty(t, log)
+	log, found = (&PG{server: &pgServer{shared: true}}).ServerLog(t)
+	require.False(t, found, "an adopted server's log (DATABASE_URL) is not the package's to read")
+	require.Empty(t, log)
+}
+
+// The log of a server the package started is the server's own: it said there that it is ready to accept
+// connections, whether it runs as a container or as a child process.
+func TestPGServerLogIsTheServersOwn(t *testing.T) {
+	p := NewPG(t)
+	log, found := p.ServerLog(t)
+	if p.server.shared {
+		require.False(t, found)
+		return
+	}
+	require.True(t, found)
+	require.Contains(t, log, "ready to accept connections")
 }
 
 // The plain server lost pg_textsearch's line after the installation: its databases hold both extensions, and a

@@ -11,8 +11,12 @@
 //   - One container per test binary, of PG_IMAGE or the default ghcr.io/svetlovtech/capsa-db:17. It needs Docker.
 //   - None of these is possible: the test is skipped, and the message names the three ways. A skip is not a pass.
 //
-// A started server takes its port from the loopback, asks no password and loads pg_textsearch: the tests create
-// both extensions in every database.
+// A started server takes its port from the loopback, asks no password and loads three libraries:
+// pg_textsearch, which the tests need — they create both extensions in every database — and
+// pg_stat_statements and auto_explain, which show where the time goes. auto_explain never comes
+// without auto_explain.log_parameter_max_length = 0: its default writes every parameter of a
+// statement over the threshold into the server's log, and a parameter of capsa's is content.
+// PG.ServerLog gives a test that log; an adopted server's is not read.
 package testdb
 
 import (

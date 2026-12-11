@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -27,8 +28,19 @@ const pgDriver = "pgx"
 // defaultPGImage is the image the container runs, unless PG_IMAGE names another: the one Dockerfile.db builds.
 const defaultPGImage = "ghcr.io/svetlovtech/capsa-db:17"
 
-// pgPreload makes pg_textsearch load. It is a server-start parameter: a started server gets it on its command line.
-const pgPreload = "shared_preload_libraries=pg_textsearch"
+// pgPreload makes three libraries load, as the compose file's server does: pg_textsearch, which the store needs,
+// and pg_stat_statements and auto_explain, which show where the time goes. They are server-start parameters: a
+// started server gets them on its command line. The binary reads neither of the two.
+const pgPreload = "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain"
+
+// pgGuard goes wherever pgPreload goes. auto_explain's default (log_parameter_max_length = -1) writes every
+// parameter of a statement over the threshold into the server's log, and a parameter of capsa's statements is
+// content: the first line switches that off, and goes wherever the library goes. The second is the threshold — the
+// estimated plan of a statement over a second is logged — a choice, not a measure.
+var pgGuard = []string{"-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=1s"}
+
+// serverLogName is the file, beside a child's cluster, that its whole output goes to.
+const serverLogName = "server.log"
 
 // errNoPGServer: no way to get at a PostgreSQL server was found. The test that met it is skipped; anything else is fatal.
 var errNoPGServer = errors.New("no PostgreSQL server for the tests")
@@ -51,6 +63,51 @@ type PG struct {
 	URL string
 	// Name is the database's name on its server.
 	Name string
+	// server is the one that holds the database: whose log ServerLog reads.
+	server *pgServer
+}
+
+// ServerLog is what the server wrote to its log since it started: what a test reads to see what a library wrote
+// there. A container's is read through docker logs, a child's from the file beside its cluster. An adopted server's
+// (DATABASE_URL) is not read: found is false then, and the test says what it does without it.
+func (p *PG) ServerLog(tb testing.TB) (log string, found bool) {
+	tb.Helper()
+	s := p.server
+	if s == nil || s.shared {
+		return "", false
+	}
+	if s.container == "" {
+		if s.child == nil || s.child.logPath == "" {
+			return "", false
+		}
+		out, err := os.ReadFile(s.child.logPath)
+		if err != nil {
+			tb.Fatalf("testdb: the server's log: %v", err)
+		}
+		return string(out), true
+	}
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		tb.Fatalf("testdb: the server's log is its container's, and Docker is not on the PATH: %v", err)
+	}
+	out, err := dockerLog(tb.Context(), docker, s.container)
+	if err != nil {
+		tb.Fatalf("testdb: the server's log: %v: %s", err, lastLine(out))
+	}
+	return string(out), true
+}
+
+// dockerLog is a container's whole output, the error output with the rest: a server's log is the former, and
+// docker logs keeps the two apart.
+func dockerLog(ctx context.Context, docker, container string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	//nolint:gosec // G204, G702: docker is the one on the PATH; the rest is this function's own
+	out, err := exec.CommandContext(ctx, docker, "logs", container).CombinedOutput()
+	if err != nil {
+		return out, fmt.Errorf("docker logs: %w", err)
+	}
+	return out, nil
 }
 
 // DB is a pool to the database, closed when the test ends.
@@ -272,7 +329,7 @@ func (s *pgServer) fresh(tb testing.TB) *PG {
 		tb.Fatalf("testdb: the server's address: %v", err)
 	}
 	u.Path, u.RawPath = "/"+name, ""
-	return &PG{URL: u.String(), Name: name}
+	return &PG{URL: u.String(), Name: name, server: s}
 }
 
 // drop removes a test's database; the connections still open on it are ended, since the test that opened them ended.
@@ -436,34 +493,52 @@ func spawnPGOnce(ctx context.Context, bin string, port int) (*pgServer, error) {
 // the test binary, never as a context: the context only names the moment of the start.
 func startPGChild(ctx context.Context, bin string, args []string, dir string) (*child, error) {
 	t := newTail(40)
+	// The tail is for a failure's message; the whole output goes to a file beside the cluster too, which
+	// PG.ServerLog reads. The two lives of one cluster (the plain server's) append to the same file.
+	logPath := filepath.Join(dir, serverLogName)
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("the server's log beside the cluster: %w", err)
+	}
+	out := io.MultiWriter(t, logFile)
 	//nolint:gosec // G204, G702: the binary is PG_BIN's, the operator's own setting
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), bin, args...)
 	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = t, t
+	cmd.Stdout, cmd.Stderr = out, out
 	killWithParent(cmd)
 	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
 		return nil, fmt.Errorf("start %s: %w", bin, err)
 	}
-	ch := &child{cmd: cmd, dir: dir, tail: t, done: make(chan struct{})}
+	ch := &child{cmd: cmd, dir: dir, tail: t, logPath: logPath, done: make(chan struct{})}
 	go func() {
 		ch.err = cmd.Wait()
 		close(ch.done)
+		// The server ended and its output was copied: the file is nobody's to write any more.
+		_ = logFile.Close()
 	}()
 	return ch, nil
 }
 
 // pgServerArgs is the command line of a server of one's own after its binary: loopback alone, nothing synced to disk,
-// the socket inside the cluster's working directory, and pg_textsearch loaded when preload says so. A
-// distribution's server keeps its lock file beside its socket, in a directory only root may write
+// the socket inside the cluster's working directory, and the three libraries with their guard when preload says so.
+// A distribution's server keeps its lock file beside its socket, in a directory only root may write
 // (/var/run/postgresql on Debian and Ubuntu), and ends there before the first connection when the directory is its
 // own default.
 func pgServerArgs(data string, port int, dir string, preload bool) []string {
 	args := []string{"-D", data, "-p", strconv.Itoa(port),
 		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=" + dir}
-	if preload {
-		args = append(args, "-c", pgPreload)
-	}
+	args = append(args, preloadArgs(preload)...)
 	return append(args, "-c", "fsync=off")
+}
+
+// preloadArgs is what a server of the package's is started with when it loads the libraries: the line and the guard
+// beside it. Nothing when preload says no: the plain server lost the line.
+func preloadArgs(preload bool) []string {
+	if !preload {
+		return nil
+	}
+	return append([]string{"-c", pgPreload}, pgGuard...)
 }
 
 // open makes the pool through which a test's database is made and dropped.
@@ -494,17 +569,7 @@ func runPGContainer(ctx context.Context, volume string, preload bool) (*pgServer
 			name = volume + "-second"
 		}
 	}
-	args := []string{"run", "-d", "--rm", "--name", name,
-		"-p", "127.0.0.1::5432",
-		"-e", "POSTGRES_HOST_AUTH_METHOD=trust"}
-	if volume != "" {
-		args = append(args, "-v", volume+":/var/lib/postgresql/data")
-	}
-	args = append(args, pgImage(), "postgres")
-	if preload {
-		args = append(args, "-c", pgPreload)
-	}
-	args = append(args, "-c", "fsync=off")
+	args := containerArgs(name, volume, preload)
 	//nolint:gosec // G204, G702: docker is the one on the PATH; the rest is this function's own
 	out, err := exec.CommandContext(ctx, docker, args...).CombinedOutput()
 	if err != nil {
@@ -532,6 +597,20 @@ func runPGContainer(ctx context.Context, volume string, preload bool) (*pgServer
 		return nil, err
 	}
 	return srv, nil
+}
+
+// containerArgs is the command line of a container of the image, after docker: the server's when preload says so,
+// with the three libraries and their guard; a volume's cluster where one is named.
+func containerArgs(name, volume string, preload bool) []string {
+	args := []string{"run", "-d", "--rm", "--name", name,
+		"-p", "127.0.0.1::5432",
+		"-e", "POSTGRES_HOST_AUTH_METHOD=trust"}
+	if volume != "" {
+		args = append(args, "-v", volume+":/var/lib/postgresql/data")
+	}
+	args = append(args, pgImage(), "postgres")
+	args = append(args, preloadArgs(preload)...)
+	return append(args, "-c", "fsync=off")
 }
 
 // plainPGContainer starts the image twice on one volume: with pg_textsearch's line, to make the template, and

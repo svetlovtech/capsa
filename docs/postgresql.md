@@ -110,14 +110,15 @@ and stopped by `testdb.Main`, so a package keeps one `TestMain`. Never
 | Variable | The server it gives | What it needs |
 | --- | --- | --- |
 | `DATABASE_URL` | One adopted, in the URL form `postgres://host:port/database`. Every test makes a database on it and drops it, under `internal/testlock`. | A superuser's role; pgvector and pg_textsearch installed; pg_textsearch in `shared_preload_libraries`. |
-| `PG_BIN` | A server of one's own as a child process: `initdb`, then `postgres`. | `initdb` beside the binary, and the two extensions installed where the server finds them. |
+| `PG_BIN` | A server of one's own as a child process: `initdb`, then `postgres`. | `initdb` beside the binary, and the two extensions and the modules `pg_stat_statements` and `auto_explain` installed where the server finds them. |
 | `PG_IMAGE` | One container per test binary, of the image it names; unset, `ghcr.io/svetlovtech/capsa-db:17`. | Docker. |
 
 The variables are read in that order: the first that is set decides. A server
-the package starts asks no password, listens on loopback and carries the
-preload line on its command line, so a test creates both extensions in its
-database. Without one of the three the test is skipped, and a skip is not a
-pass: the `test` job of CI builds the image from the tree and names it in
+the package starts asks no password, listens on loopback and carries the three libraries and the guard on its
+command line, as the compose file does, so a test creates both extensions in its
+database. `PG.ServerLog` gives a test the server's log — a container's through `docker logs`, a child's from a file
+beside its cluster; an adopted server's is not read. Without one of the three the test is skipped, and a skip is not
+a pass: the `test` job of CI builds the image from the tree and names it in
 `PG_IMAGE`.
 
 ## 3. The ledger

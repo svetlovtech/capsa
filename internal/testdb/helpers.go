@@ -32,6 +32,8 @@ type child struct {
 	cmd  *exec.Cmd
 	dir  string
 	tail *tail
+	// logPath is the file beside the cluster that the server's whole output goes to; PG.ServerLog reads it.
+	logPath string
 	// done is closed when the process ended, after err got Wait's answer.
 	done chan struct{}
 	err  error
