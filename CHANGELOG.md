@@ -18,6 +18,7 @@
 
 ### Changed
 
+- **store** — the store is PostgreSQL 17 with pgvector and pg_textsearch: one database, the one `CAPSA_DATABASE_URL` names, the schema's ledger applied at every start. A write is one transaction with its row of the change feed in it, a page is one indexed query with a keyset cursor, and a task's lease is claimed by one statement on the server's clock. An installation moves the bundles' way: export every bundle with 0.4.x, import it here, and make the tokens and the users again — versions, the audit log, the query log and the usage start anew.
 - **smoke** — `scripts/smoke.sh` walks PostgreSQL: it starts the repository's database image (pinned by its digest, the preload line on the server's command, the two extensions made by the first start's init script), or takes `SMOKE_DATABASE_URL`; `SMOKE_HELIX_URL` and `SMOKE_HELIX_IMAGE` are gone, and the Makefile passes the new names through.
 - **build** — the toolchain `go.mod` names is go1.27.5 (released 2026-12-08): `net/http`'s GO-2026-7052, CVE-2026-97047, is fixed there.
 - **mcp** — the server's instructions are a working agreement: five rules — search before you decide, a task is a capsa task, store while the context lives, capsa is the store, no secrets — a rule that names a tool sent only to a token that has it (the task's needs `task_create`, the store's `memory_store`), the text of `CAPSA_INSTRUCTIONS_FILE` standing after the agreement instead of replacing it, and every tool's description saying when to reach for it.
@@ -41,6 +42,11 @@
 - **search** — a query is at most 8,192 characters on `memory_search`, `GET /api/v1/search` and `GET /api/admin/search`: a longer one is refused with its length and the bound, never its text (400 over HTTP), and nothing reaches the embeddings endpoint.
 - **compose** — the engine's network holds capsa alone: the `embeddings` service, of the `local-embeddings` profile, stands on a network of its own, `tools`, which it shares with capsa. A service of your own that reached capsa over the file's one network reaches neither capsa nor `embeddings` until it is given `tools`; and the earlier `docker-compose.host.yml` beside the first file is refused (`service capsa declares mutually exclusive network_mode and networks`): fetch it again with the first file.
 - **clients** — capsa follows no redirect from the embeddings endpoint, the reranker, the release check or the probe of `capsa ready`. The error of each is a class — a status with its code, a transport error, a timeout — and never the provider's own text or address, which its own log keeps. An endpoint reached through a redirect, http to https or a proxy, now fails with its status: name the address it ends at.
+
+### Removed
+
+- **store** — HelixDB leaves the repository: the graph's store, `internal/helixdb` and `docs/helixdb.md` are gone, and every test stands on PostgreSQL.
+- **config** — `CAPSA_HELIX_URL`, `CAPSA_HELIX_API_KEY`, `CAPSA_HELIX_DATABASES` and a name's `CAPSA_HELIX_API_KEY_*` are read no more: an environment that holds one is refused by its name (`... was removed: capsa stores on PostgreSQL; name CAPSA_DATABASE_URL (a postgres:// address)`).
 
 ## [0.4.0] - 2026-12-09
 
