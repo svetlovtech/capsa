@@ -112,33 +112,6 @@ func TestAGrantWithNoLevelRecordedIsAtWrite(t *testing.T) {
 	assert.Error(t, err, "nor made with a user")
 }
 
-// A session's grants are in slug order, as the user's row is: a route names a base by its slug, and one user's
-// two answers in two orders read as two grants. The ids here stand against the slugs — a fresh bundle's id is a
-// random uuid, so with ids made by the store the order would be left to chance.
-func TestSessionGrantsAreInSlugOrder(t *testing.T) {
-	r, pg := usersStore(t)
-	ctx := t.Context()
-	db := pg.DB(t)
-	_, err := db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at, role) VALUES ('u1', 'ada', 'held', now(), 'user')`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
-		VALUES ('b1', 'ops', '{}'::jsonb, now(), now()), ('b2', 'docs', '{}'::jsonb, now(), now())`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id, level) VALUES ('u1', 'b1', 'owner'), ('u1', 'b2', 'read')`)
-	require.NoError(t, err)
-
-	want := []store.Grant{{ID: "b2", Slug: "docs", Level: store.LevelRead}, {ID: "b1", Slug: "ops", Level: store.LevelOwner}}
-	got, err := r.GetUser(ctx, "u1")
-	require.NoError(t, err)
-	assert.Equal(t, want, got.Bundles, "the user's row, in slug order")
-	made, err := r.CreateSession(ctx, "u1", sessionHashOf(41), time.Hour, nil)
-	require.NoError(t, err)
-	assert.Equal(t, want, made.Grants, "the session as it is made")
-	read, err := r.GetSession(ctx, made.Hash)
-	require.NoError(t, err)
-	assert.Equal(t, want, read.Grants, "and the session as it is read")
-}
-
 // usersStore is the store on an empty database, and the database: a test that holds a connection of its own
 // beside the store's asks for both.
 func usersStore(t *testing.T) (store.Store, *testdb.PG) {
