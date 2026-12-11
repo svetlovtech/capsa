@@ -84,7 +84,6 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-
 | `all` | `read` | 8 | 16 291 | 16 291 |
 | `all` | `write` | 15 | 26 523 | 26 523 |
 | `all` | `all` | 15 | 26 523 | 26 523 |
