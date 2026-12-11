@@ -274,7 +274,7 @@ func refusedGroup(list string) (string, bool) {
 		if len(parts) <= groupsNamed {
 			continue
 		}
-		for _, name := range strings.Split(parts[groupsNamed], ",") {
+		for name := range strings.SplitSeq(parts[groupsNamed], ",") {
 			if name = strings.TrimSpace(name); name != "" && !slices.Contains(service.TokenGroups, name) {
 				return name, true
 			}

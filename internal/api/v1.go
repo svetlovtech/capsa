@@ -87,8 +87,9 @@ func v1Only(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
 }
 
 // of is the line as the tool group's: the door holds a caller to the group on this line and nowhere else —
-// a second list of routes by group is never written.
-func (rt route) of(group string) route {
+// a second list of routes by group is never written. A line is a value of the table's literal: no pointer
+// names it there.
+func (rt route) of(group string) route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
 	rt.group = group
 	return rt
 }

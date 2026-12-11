@@ -320,15 +320,16 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 		if rt.admin {
 			line := aWriter(key)
 			status, detail := ask(rt.method, Prefix+onDoor, session, "")
-			if rt.group == mcp.GroupTasks {
+			switch {
+			case rt.group == mcp.GroupTasks:
 				// A route of the group the grant leaves out: 403 — naming the group where the level lets them in.
 				assert.Equal(t, http.StatusForbidden, status, "the session on %s, a route of the group left out: %s", key, detail)
 				if line == allowed {
 					assert.Contains(t, detail, `"tasks"`, "the session on %s: the refusal names the group", key)
 				}
-			} else if line == allowed {
+			case line == allowed:
 				assert.True(t, behind(status, line), "the session on %s: %d %s", key, status, detail)
-			} else {
+			default:
 				assert.Equal(t, line, strconv.Itoa(status), "the session on %s: %s", key, detail)
 			}
 			// The same session on the base whose grant names every group: as the matrix says.

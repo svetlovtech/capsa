@@ -321,6 +321,7 @@ func TestUserRolesAndBundles(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, before+1, rows(), "the same list with the same groups again writes no row")
 	code, out = runArgs(t, cmdUser, "bundles", "carol")
+	require.Equal(t, exitOK, code, out.stderr)
 	assert.JSONEq(t, `{"login":"carol","bundles":["beta:read:tasks,lint","ops:owner:tasks"]}`, strings.TrimSpace(out.stdout))
 	code, out = add("dan", "-r", roleUser, "-b", bundleOps+":root")
 	assert.Equal(t, exitFail, code, out.stderr)
