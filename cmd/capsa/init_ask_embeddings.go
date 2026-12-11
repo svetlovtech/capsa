@@ -25,6 +25,7 @@ const (
 	initKeyEmbedModel  = initFromEnv + "MODEL"
 	initKeyEmbedKey    = initFromEnv + "API_" + "KEY"
 	initKeyEmbedDim    = initFromEnv + "DIM"
+	initKeyEmbedInput  = initFromEnv + "INPUT_TYPE"
 	initKeyRerankURL   = initRerankFromEnv + "BASE_URL"
 	initKeyRerankModel = initRerankFromEnv + "MODEL"
 	initKeyRerankKey   = initRerankFromEnv + "API_" + "KEY"
@@ -209,8 +210,14 @@ func (in *initOptions) askEmbeddingsEndpoint(ctx context.Context, ask initAsker,
 	if n, perr := strconv.Atoi(strings.TrimSpace(in.saved(initKeyEmbedDim))); perr == nil && n >= 64 && n <= 2000 {
 		dim = n
 	}
+	// input_type as the service will send it: on unless the saved configuration names it off; a value
+	// that is not a boolean is the default, and the configuration refuses it later.
+	inputType := true
+	if b, perr := strconv.ParseBool(strings.TrimSpace(in.saved(initKeyEmbedInput))); perr == nil {
+		inputType = b
+	}
 	err = initTryEmbed(ctx, &embed.OpenAIConfig{BaseURL: base, APIKey: key, Model: model, Dim: dim,
-		Timeout: initTryTimeout, Attempts: 1})
+		InputType: inputType, Timeout: initTryTimeout, Attempts: 1})
 	if err == nil {
 		ask.say("embeddings: " + usage.HostOf(base) + " answered: one text embedded.")
 		in.decide([]envLine{{initKeyEmbedURL, base}, {initKeyEmbedModel, model}, {initKeyEmbedKey, key}}, initEmbedKeys)
