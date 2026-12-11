@@ -18,7 +18,7 @@ const DELETE = 'concept.delete'
 // is nobody's.
 export const CONSOLE = 'the console'
 export const NO_ACTOR = 'no actor'
-// A concept written in the window and gone from the graph now — deleted
+// A concept written in the window and gone from the link graph now — deleted
 // since — is drawn as a star of this type, from its first write to its
 // delete, and as a hollow ring after.
 export const GONE = 'gone'
@@ -85,9 +85,9 @@ export async function loadReplay(slug, days) {
 }
 
 // buildReplay is the model from what the routes answered: the field (the
-// graph's stars, and a star for each concept written in the window and gone
-// from the graph since), the actors, the events in the order of their time,
-// and what was cut. days is the window's length; 0 is all of it.
+// link graph's stars, and a star for each concept written in the window and
+// gone from the link graph since), the actors, the events in the order of
+// their time, and what was cut. days is the window's length; 0 is all of it.
 export function buildReplay({ slug, bundleId = '', days, graph, changes, queries, tokens, now = Date.now() }) {
   const from = days ? now - days * DAY : 0
   const names = new Map((tokens || []).map((t) => [t.id, t.name]))

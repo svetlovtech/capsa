@@ -51,14 +51,14 @@ test('the events stand in the order of their time, a kind each', () => {
   const m = buildReplay({ ...rows, now: NOW })
   assert.deepEqual(m.events.map((e) => e.feed || e.kind), ['bundle.import', 'concept.put', 'concept.put', 'concept.edit', 'search', 'concept.delete', 'search', 'task.claim', 'search'])
   assert.deepEqual(m.cut, { changes: false, queries: true })
-  // A link to a path outside the graph is not a line; two links between two stars are two lines.
+  // A link to a path outside the link graph is not a line; two links between two stars are two lines.
   assert.deepEqual(m.ends, [
     [0, 1],
     [1, 0],
   ])
 })
 
-test('a star is born at its first write, and a concept gone from the graph is a star until its delete', () => {
+test('a star is born at its first write, and a concept gone from the link graph is a star until its delete', () => {
   const m = buildReplay({ ...rows, now: NOW })
   assert.deepEqual([...m.born], [1, 3, -1, 2])
   assert.deepEqual([...m.lastWrite], [1, 3, -1, 5])
@@ -139,7 +139,7 @@ test('the actors are named once, each with its events counted, and a write witho
   assert.notEqual(m.actors[0].hue, m.actors[1].hue)
 })
 
-test('the cuts of the two listings are said, and the graph says what it left out', () => {
+test('the cuts of the two listings are said, and the link graph says what it left out', () => {
   const m = buildReplay({ ...rows, changes: { rows: [], cut: true }, graph: { ...graph, truncated: true, left_out: 40 } })
   assert.deepEqual(m.cut, { changes: true, queries: true })
   assert.equal(m.truncated, true)

@@ -126,7 +126,7 @@ export default function StateScreen({ release }) {
     }
   }, [])
 
-  // The rows walk every chunk of the graph: a mount and a refresh alone.
+  // The rows walk every chunk of the store: a mount and a refresh alone.
   const loadRows = useCallback(async () => {
     const at = Date.now()
     try {

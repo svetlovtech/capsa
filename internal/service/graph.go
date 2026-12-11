@@ -113,7 +113,7 @@ func graphLimit(limit int) int {
 	return min(limit, maxGraphNodes)
 }
 
-// graphOf is the map of the graph the store read of a bundle.
+// graphOf is the map of the link graph the store read of a bundle.
 func graphOf(slug string, nodes []store.GraphNode, edges []store.GraphLink, near []store.GraphNearEdge, limit int) *Graph {
 	g := &Graph{Bundle: slug, Nodes: []GraphNode{}, Links: []GraphLink{}}
 	drawn, pathOf := drawnNodes(nodes, g)

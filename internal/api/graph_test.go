@@ -42,7 +42,7 @@ func todayAgain(t *testing.T, raw string) string {
 	return string(again)
 }
 
-// The map's route answers the service's graph in one read: the bundle, its
+// The map's route answers the link graph in one read: the bundle, its
 // stars and lines; a limit under the count says what it left out. An unknown
 // bundle is not found, a foreign one as well — its own is open. Without
 // near=1 the answer is what it always was, byte for byte.

@@ -3,7 +3,7 @@
 // is its type's place around the wheel, so a concept is the same mark on
 // both screens; the layout is computed once, here, and is at rest before
 // anything is drawn. Nothing here asks anything of the API: a star is the
-// node the graph answers — identifiers and counters, never a text.
+// node the link graph answers — identifiers and counters, never a text.
 
 export const TAU = Math.PI * 2
 const GOLDEN = Math.PI * (3 - Math.sqrt(5))
@@ -168,9 +168,10 @@ export function fitLayout(canvas, x, y, inset) {
 
 // nearKept is an answer's near edges that join two stars the page draws, as
 // they are — {from, to, score}. An edge to a concept the page did not draw —
-// a bundle that changed between the graph's two reads — is left out here, of
-// the canvas and of a star's list in the reader alike, so the list names
-// stars alone. One that leaves a star and comes back to it is left out too.
+// a bundle that changed between the link graph's two reads — is left out
+// here, of the canvas and of a star's list in the reader alike, so the list
+// names stars alone. One that leaves a star and comes back to it is left out
+// too.
 export function nearKept(edges, nodes) {
   const at = new Set(nodes.map((n) => n.path))
   return (edges || []).filter((e) => at.has(e.from) && at.has(e.to) && e.from !== e.to)

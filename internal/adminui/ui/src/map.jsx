@@ -387,8 +387,8 @@ function StarMap({ slug }) {
   // What joins the stars: the links until a choice says the near edges. One
   // kind of line is on the canvas at a time.
   const [kind, setKind] = useState('links')
-  // The near edges, once read: kept for the graph they belong to, so a graph
-  // read again reads them again — and for no other reason.
+  // The near edges, once read: kept for the link graph they belong to, so a
+  // link graph read again reads them again — and for no other reason.
   const [held, setHeld] = useState(null)
   const canvasRef = useRef(null)
   const progressRef = useRef(null)
