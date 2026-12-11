@@ -15,6 +15,7 @@ const searchSchema = `{
     "bundle": {"type": "string", "description": "Omit: every bundle this token may read"},
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
+    "tags_match": {"type": "string", "enum": ["any", "all"], "description": "all: a concept must carry every tag of tags; any, the default: one of them is enough"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 8"},
     "mode": {"type": "string", "enum": ["hybrid", "vector", "word"], "description": "hybrid, the default: both searches at once, fused by reciprocal rank; vector: meaning only, needs the embeddings model; word: BM25 over the words, no model"},
     "include_deprecated": {"type": "boolean"},
@@ -22,6 +23,9 @@ const searchSchema = `{
     "stale": {"type": "string", "enum": ["any", "only", "exclude"], "description": "only: concepts whose stale_after has passed or is malformed; exclude: none of those; any, the default"},
     "created_after": {"type": "string", "description": "Only concepts first written in the store at or after this time: RFC 3339 with an offset, or a full date, its midnight UTC"},
     "created_before": {"type": "string", "description": "Only concepts first written in the store at or before this time: the same two shapes"},
+    "updated_after": {"type": "string", "description": "Only concepts last changed in the store at or after this time: the store's time of the concept's last write, never a document's own date; the same two shapes as created_after"},
+    "updated_before": {"type": "string", "description": "Only concepts last changed in the store at or before this time: the same two shapes"},
+    "where": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}, "maxProperties": 16, "description": "Only concepts whose frontmatter carries every key with the value as its scalar text (at most 16 keys of 256 characters), e.g. {\"status\": \"active\"}; a key whose stored value is not a scalar never matches"},
     "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each hit; absent: every key. path and score is the search-then-get pattern"}
   },
   "required": ["query"],
@@ -51,6 +55,7 @@ const listSchema = `{
     "include_deprecated": {"type": "boolean"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Rows per page, 1 to 500; default 100"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"},
+    "where": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}, "maxProperties": 16, "description": "Only concepts whose frontmatter carries every key with the value as its scalar text (at most 16 keys of 256 characters); a key whose stored value is not a scalar never matches"},
     "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row; absent: every key, the slim five on a default page of over 50 rows"}
   },
   "required": ["bundle"],

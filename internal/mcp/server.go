@@ -492,10 +492,15 @@ func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
 	}
 }
 
-// argumentBounds is, per tool, the maxLength of each string property of its input schema.
+// argumentBounds is, per tool, the maxLength of each string property of its input schema — and, under
+// the property's name and valuesSuffix, of each value of a property that is an object of strings (where).
 type argumentBounds map[string]map[string]int
 
-// read notes the maxLength of each string property of a tool's input schema.
+// valuesSuffix closes the name under which the values of an object of strings are bounded.
+const valuesSuffix = ".*"
+
+// read notes the maxLength of each string property of a tool's input schema, and the one each value of
+// an object of strings carries (additionalProperties): the SDK's refusal would quote such a value whole.
 func (b argumentBounds) read(t *gomcp.Tool) {
 	raw, err := json.Marshal(t.InputSchema)
 	if err != nil {
@@ -503,18 +508,30 @@ func (b argumentBounds) read(t *gomcp.Tool) {
 	}
 	var schema struct {
 		Properties map[string]struct {
-			MaxLength *int `json:"maxLength"`
+			MaxLength            *int            `json:"maxLength"`
+			AdditionalProperties json.RawMessage `json:"additionalProperties"`
 		} `json:"properties"`
 	}
 	if json.Unmarshal(raw, &schema) != nil { //nolint:errchkjson // a schema that does not parse is the SDK's to refuse
 		return
 	}
 	for name, prop := range schema.Properties {
+		// additionalProperties may be a boolean (false: no more properties): then no value is bounded.
+		var values struct {
+			MaxLength *int `json:"maxLength"`
+		}
+		ofStrings := len(prop.AdditionalProperties) > 0 && json.Unmarshal(prop.AdditionalProperties, &values) == nil && values.MaxLength != nil //nolint:errchkjson // a boolean is not a schema of strings
+		if prop.MaxLength == nil && !ofStrings {
+			continue
+		}
+		if b[t.Name] == nil {
+			b[t.Name] = map[string]int{}
+		}
 		if prop.MaxLength != nil {
-			if b[t.Name] == nil {
-				b[t.Name] = map[string]int{}
-			}
 			b[t.Name][name] = *prop.MaxLength
+		}
+		if ofStrings {
+			b[t.Name][name+valuesSuffix] = *values.MaxLength
 		}
 	}
 }
@@ -550,6 +567,9 @@ func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolR
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(props)) {
+		if strings.HasSuffix(name, valuesSuffix) {
+			continue
+		}
 		raw, is := object[name]
 		if !is {
 			continue
@@ -560,6 +580,27 @@ func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolR
 		}
 		if n := utf8.RuneCountInString(value); n > props[name] {
 			return fail(tool, overBoundError(tool, name, n, props[name]))
+		}
+	}
+	// The values of an object of strings (where), each by its own length: the answer names the argument
+	// and never a key — a key is the client's text too.
+	for _, name := range slices.Sorted(maps.Keys(props)) {
+		prop, is := strings.CutSuffix(name, valuesSuffix)
+		if !is {
+			continue
+		}
+		raw, given := object[prop]
+		if !given {
+			continue
+		}
+		var values map[string]string
+		if json.Unmarshal(raw, &values) != nil { //nolint:errchkjson // not an object of strings: the SDK refuses it
+			continue
+		}
+		for _, key := range slices.Sorted(maps.Keys(values)) {
+			if n := utf8.RuneCountInString(values[key]); n > props[name] {
+				return fail(tool, fmt.Errorf("%s: a value of %d characters, at most %d", prop, n, props[name]))
+			}
 		}
 	}
 	return nil

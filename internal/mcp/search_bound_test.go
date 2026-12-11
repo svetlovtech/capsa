@@ -137,3 +137,48 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 	}
 	assert.Equal(t, 7, bounded, "the bounded arguments of the writer's catalog")
 }
+
+// The values of an object of strings (where, on memory_search and memory_list) carry a bound in the
+// schema as a string argument does, and are refused over it the same way: before the SDK reads the call
+// — its own refusal would quote the value whole — with the argument's name, the length and the bound,
+// and never a key or a letter of the value.
+func TestAValueOfWhereOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	status, env := e.rpc("tools/list", "")
+	require.Equal(t, status, 200)
+	assert.Nil(t, env.Error)
+
+	bounded := 0
+	for _, tool := range env.Result.Tools {
+		raw, err := json.Marshal(tool.InputSchema["properties"])
+		require.NoError(t, err)
+		var props map[string]struct {
+			AdditionalProperties struct {
+				MaxLength int `json:"maxLength"`
+			} `json:"additionalProperties"`
+		}
+		if json.Unmarshal(raw, &props) != nil { //nolint:errchkjson // a schema of another shape lists no object of strings
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(props)) {
+			limit := props[name].AdditionalProperties.MaxLength
+			if limit == 0 {
+				continue
+			}
+			bounded++
+			over := marker + strings.Repeat("a", limit)
+			args, err := json.Marshal(map[string]any{name: map[string]string{marker: over}})
+			require.NoError(t, err)
+			_, raw := e.request("tools/call", `{"name":"`+tool.Name+`","arguments":`+string(args)+`}`)
+			var answer envelope
+			require.NoError(t, json.Unmarshal([]byte(raw), &answer), raw)
+			assert.Nil(t, answer.Error, "%s.%s: an answer, not a protocol error", tool.Name, name)
+			assert.True(t, answer.Result.IsError, "%s.%s is refused", tool.Name, name)
+			text, _ := answer.Result.Content[0]["text"].(string)
+			assert.Equal(t, "Error: "+tool.Name+": "+name+": a value of "+strconv.Itoa(len(over))+" characters, at most "+strconv.Itoa(limit), text, tool.Name+"."+name)
+			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the key or the value", tool.Name, name)
+		}
+	}
+	assert.Equal(t, 2, bounded, "where on memory_search and on memory_list, in the writer's catalog")
+}

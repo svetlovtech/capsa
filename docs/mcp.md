@@ -84,21 +84,21 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 15 159 | 15 159 |
-| `all` | `write` | 15 | 25 391 | 25 391 |
-| `all` | `all` | 15 | 25 391 | 25 391 |
-| `memory` | `read` | 5 | 8 942 | 8 942 |
-| `memory` | `write` | 8 | 12 884 | 12 884 |
-| `memory` | `all` | 8 | 12 884 | 12 884 |
-| `memory+lint` | `read` | 7 | 13 570 | 13 570 |
-| `memory+lint` | `write` | 10 | 17 512 | 17 512 |
-| `memory+lint` | `all` | 10 | 17 512 | 17 512 |
-| `memory+tasks` | `read` | 6 | 10 531 | 10 531 |
-| `memory+tasks` | `write` | 13 | 20 763 | 20 763 |
-| `memory+tasks` | `all` | 13 | 20 763 | 20 763 |
-| `core` | `read` | 3 | 5 858 | 5 858 |
-| `core` | `write` | 5 | 8 952 | 8 952 |
-| `core` | `all` | 5 | 8 952 | 8 952 |
+| `all` | `read` | 8 | 16 291 | 16 291 |
+| `all` | `write` | 15 | 26 523 | 26 523 |
+| `all` | `all` | 15 | 26 523 | 26 523 |
+| `memory` | `read` | 5 | 10 074 | 10 074 |
+| `memory` | `write` | 8 | 14 016 | 14 016 |
+| `memory` | `all` | 8 | 14 016 | 14 016 |
+| `memory+lint` | `read` | 7 | 14 702 | 14 702 |
+| `memory+lint` | `write` | 10 | 18 644 | 18 644 |
+| `memory+lint` | `all` | 10 | 18 644 | 18 644 |
+| `memory+tasks` | `read` | 6 | 11 663 | 11 663 |
+| `memory+tasks` | `write` | 13 | 21 895 | 21 895 |
+| `memory+tasks` | `all` | 13 | 21 895 | 21 895 |
+| `core` | `read` | 3 | 6 696 | 6 696 |
+| `core` | `write` | 5 | 9 790 | 9 790 |
+| `core` | `all` | 5 | 9 790 | 9 790 |
 | — | `instructions` | — | 1 208 |
 | — | `instructions, four rules` | — | 952 |
 | — | `instructions, three rules` | — | 666 |
@@ -163,12 +163,37 @@ is what entered the memory in November and the first millisecond of December 1, 
 both bounds are inclusive. A range that ends with November's last instant takes
 `"created_before": "2026-11-30T23:59:59.999Z"`.
 
+`updated_after` and `updated_before` narrow `memory_search` the same way, by
+the concept's last change instead of its first write: the time of the concept's
+most recent write in the store, never a document's own date. A first write is
+`created_*`, a last change is `updated_*`, and a later write moves `updated_*`
+alone. The two shapes of time and the inclusive bounds are the created range's.
+
+`where` narrows `memory_search` and `memory_list` by the frontmatter: every key named must carry the
+value given, compared as text against the stored scalar — a key whose stored
+value is an object or an array never matches, and an empty `where` is no
+filter. `{"query": "runbooks", "where": {"status": "active"}}` keeps the
+runbooks whose frontmatter says so. At most 16 keys, a key and a value at most 256 characters:
+the schema names the bounds and the tool refuses what is past them.
+
+`tags_match` says how the `tags` list keeps a concept: `any`, the default,
+keeps a concept that carries one tag of the list; `all` keeps only one that
+carries every tag of it. `{"query": "runbooks", "tags": ["ops", "verified"],
+"tags_match": "all"}` keeps the runbooks that name both tags.
+
+A narrow filter can answer fewer hits than the limit asks for. In the vector
+leg the scan ends at its bound of tuples visited, and the concepts the filter
+keeps may not be among the nearest it reached. In the hybrid the word leg adds
+what matches by the words; it does not fill a shortfall, and the fused answer
+too can be shorter than the limit. In `vector` a short answer after a narrow
+filter is the scan's end.
+
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `memory_search` | read | `query` (required: 1 to 8,192 characters), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them), `limit` (1–50, default 8), `mode` (`hybrid`, the default: both searches at once, fused by reciprocal rank; `vector`: meaning only; `word`: BM25 over the words), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `created_after`, `created_before` (a stamp with its offset, or a full date: the concepts first written at or after it and at or before it), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `hybrid` when both searches answered and were fused, `vector` for the vector leg alone, or `fts` when the word search answered — by name, or as the fallback when no embeddings provider is configured, when it failed, or when in the hybrid the store's vector search failed — `fallback_reason` names which — with `+rerank`, and `reranker` naming the model, when a configured reranker ordered the candidates — it runs by the switch of the mode that answered (`CAPSA_RERANK_WORDS`, on by default; `CAPSA_RERANK_VECTOR`, off, for `hybrid` too), which this tool takes as its default. `fallback_reason` is capsa's own sentence, never a byte of the provider's answer: the class of a failure of the embeddings endpoint or of the reranker — a status with its code, a transport error or a timeout — or capsa's verdict on an answer it cannot use, such as `no scores in the response`. `score` is the cosine similarity in `vector`, the BM25 score in `fts`, and in `hybrid` the fused reciprocal-rank share — `1 / (60 + rank)` summed over the legs that found the chunk; the scores of the modes are not comparable. `fields` projects each hit to the named keys. |
+| `memory_search` | read | `query` (required: 1 to 8,192 characters), `bundle`, `type` (an exact, case-sensitive match), `tags[]` (a concept carrying any of them; `tags_match`: `all` makes it every tag of the list, `any`, the default, one of them), `limit` (1–50, default 8), `mode` (`hybrid`, the default: both searches at once, fused by reciprocal rank; `vector`: meaning only; `word`: BM25 over the words), `include_deprecated`, `path_prefix` (only the concepts whose path starts with it, e.g. `facts/`), `stale` (`any`, the default; `only`: `stale_after` has passed; `exclude`: none of those), `created_after`, `created_before` (a stamp with its offset, or a full date: the concepts first written at or after it and at or before it), `updated_after`, `updated_before` (the same two shapes: the concepts last changed at or after it and at or before it), `where` (an object of at most 16 strings of 256 characters: the concepts whose frontmatter carries every key with the value as its scalar text), `fields[]` (the hit's keys; at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?, filtered?}`. `filtered` is how many candidates `stale` took out of the pool before the answer was chosen; a short answer after many is the pool's end. `mode` is `hybrid` when both searches answered and were fused, `vector` for the vector leg alone, or `fts` when the word search answered — by name, or as the fallback when no embeddings provider is configured, when it failed, or when in the hybrid the store's vector search failed — `fallback_reason` names which — with `+rerank`, and `reranker` naming the model, when a configured reranker ordered the candidates — it runs by the switch of the mode that answered (`CAPSA_RERANK_WORDS`, on by default; `CAPSA_RERANK_VECTOR`, off, for `hybrid` too), which this tool takes as its default. `fallback_reason` is capsa's own sentence, never a byte of the provider's answer: the class of a failure of the embeddings endpoint or of the reranker — a status with its code, a transport error or a timeout — or capsa's verdict on an answer it cannot use, such as `no scores in the response`. `score` is the cosine similarity in `vector`, the BM25 score in `fts`, and in `hybrid` the fused reciprocal-rank share — `1 / (60 + rank)` summed over the legs that found the chunk; the scores of the modes are not comparable. `fields` projects each hit to the named keys. |
 
 | `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. |
-| `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
+| `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `where` (an object of strings, as `memory_search` takes it, with the same bounds), `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version` | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
 | `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, version, catalog_hash}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
@@ -218,7 +243,10 @@ An argument outside its schema (`limit: 0`) is refused by the SDK before any
 handler, in its own words (`validating "arguments": …`). A string argument
 over its schema's `maxLength` is refused first by capsa, with the argument's
 name, its length and the bound, never its text: `Error: memory_search: capsa:
-the query must be 1 to 8192 characters, not 8193`.
+the query must be 1 to 8192 characters, not 8193`. A value of `where` — an
+object of strings, each bounded in the schema — is refused the same way,
+never by its key: `Error: memory_search: where: a value of 257 characters, at
+most 256`.
 
 ## 6a. How a client learns about changes
 

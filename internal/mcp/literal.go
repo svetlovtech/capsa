@@ -121,7 +121,7 @@ func (s *Server) grep(ctx context.Context, _ *gomcp.CallToolRequest, in grepInpu
 	if res != nil {
 		return res, out, nil
 	}
-	createdAfter, createdBefore, res := createdRange("memory_grep", in.CreatedAfter, in.CreatedBefore)
+	createdAfter, createdBefore, _, _, res := createdRange("memory_grep", in.CreatedAfter, in.CreatedBefore, nil, nil)
 	if res != nil {
 		return res, out, nil
 	}
