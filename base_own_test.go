@@ -663,3 +663,52 @@ func TestWithTheSettingOnTheFiguresOfABaseAreReadInItsDatabase(t *testing.T) {
 	assert.Len(t, rows, 2)
 	assert.Equal(t, 1, offSpy.lists, "one request: the home's listing")
 }
+
+// With the setting on, the pulse of the change feed asks every database a base of the caller's lives in: a write in
+// the home and one in a base's own database the same day — the day's total is their sum —, the registry is read once,
+// a token's restriction holds in every database asked, and a database that cannot be opened leaves the others' ticks
+// and is named in the log. With the setting off the home's store alone is asked: the registry is not read.
+func TestWithTheSettingOnThePulseCountsEveryBaseTheTokenMayRead(t *testing.T) {
+	s := ownBaseOf(t)
+	var logs bytes.Buffer
+	on := doorConfig(s.p.URL)
+	on.DatabasePerBase = true
+	spy := &registrySpy{Store: s.home}
+	svc, err := on.NewService(spy, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	plain, err := doorConfig(s.p.URL).NewService(s.home, nil, slog.Default())
+	require.NoError(t, err)
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	const content = "---\ntype: Note\n---\nThe canary is kept.\n"
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", content)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, tok, "own", "a/first", content)
+	require.NoError(t, err)
+	own, err := s.home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+
+	today := func(svc *service.Service, tok *store.Token) int {
+		t.Helper()
+		days, err := svc.ChangesByDay(ctx, tok, 1, time.Now())
+		require.NoError(t, err)
+		require.Len(t, days.Days, 1)
+		return days.Days[0].Total
+	}
+	assert.Equal(t, 2, today(svc, tok), "a write in each database: the day's total is their sum")
+	assert.Equal(t, 1, spy.lists, "the registry is read once a read")
+	narrow := &store.Token{ID: "tok-narrow", Name: "narrow", Scopes: []string{store.ScopeRead}, BundleIDs: []string{own.ID}}
+	assert.Equal(t, 1, today(svc, narrow), "the restriction holds in every database asked")
+
+	require.NoError(t, s.home.DropDatabase(ctx, own.Database))
+	assert.Equal(t, 1, today(svc, tok), "a database that cannot be opened: the others answer")
+	assert.Contains(t, logs.String(), "cannot be opened")
+	assert.Contains(t, logs.String(), "base=own", "the log names the base")
+
+	off, err := doorConfig(s.p.URL).NewService(spy, nil, slog.Default())
+	require.NoError(t, err)
+	before := spy.lists
+	assert.Equal(t, 1, today(off, tok), "the home's feed alone")
+	assert.Equal(t, before, spy.lists, "the registry is not read with the setting off")
+}

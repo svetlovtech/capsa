@@ -287,7 +287,7 @@ func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Quer
 		if s.baseStores == nil {
 			return filter, []store.Store{s.repo}, nil
 		}
-		repos, err := s.storesOfEveryBase(ctx, tok)
+		repos, err := s.storesOfEveryBase(ctx, tok, "search")
 		return filter, repos, err
 	}
 	b, err := s.bundle(ctx, q.Bundle)
@@ -309,8 +309,9 @@ func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Quer
 // the home, and every base the caller may read asks for the store of its database — the home's for a base that lives
 // there —, each database once, in the registry's order. A base the caller may not read asks for none, whatever
 // database it lives in. A database that cannot be opened is left out: the search answers without that base, and the
-// log names it. No base of the caller's is in the registry: the home's store alone, asked as it always was.
-func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token) ([]store.Store, error) {
+// log names it. No base of the caller's is in the registry: the home's store alone, asked as it always was. The read
+// names itself for that line.
+func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token, read string) ([]store.Store, error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
@@ -324,7 +325,7 @@ func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token) ([]st
 		}
 		repo, err := s.storeOf(ctx, b)
 		if errors.Is(err, ErrBaseDatabase) {
-			s.logger.Warn("capsa: the database of a base cannot be opened, a search over every base goes on without it", "base", b.Slug)
+			s.logger.Warn("capsa: the database of a base cannot be opened, the read over every base goes on without it", "read", read, "base", b.Slug)
 			continue
 		}
 		if err != nil {

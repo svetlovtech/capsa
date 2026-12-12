@@ -106,11 +106,48 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 	if n < 1 || n > MaxPulseDays {
 		return nil, fmt.Errorf("changes by day: a window of %d days", n)
 	}
-	ticks, cut, err := s.repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+	ticks, cut, err := s.changeTicks(ctx, tok, bundleIDs, since)
 	if err != nil {
 		return nil, fmt.Errorf("changes by day: %w", err)
 	}
 	return countChanges(ticks, since, n, cut), nil
+}
+
+// changeTicks is the feed's ticks of a window, in the token's bundles. With the setting off the home's store alone is
+// asked, as it always was. With it on, the registry is read once and every database a base the caller may read lives
+// in is asked, one after another — the token's restriction is each statement's filter —, and the lists merge by time,
+// newest first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows, as one
+// database's walk is: a window that holds more is counted on its newest rows. A database that cannot be opened is left
+// out and named in the log (storesOfEveryBase); a walk that fails ends the read with its error, as the home's does.
+func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs []string, since time.Time) ([]store.ChangeTick, bool, error) {
+	repos := []store.Store{s.repo}
+	if s.baseStores != nil {
+		var err error
+		repos, err = s.storesOfEveryBase(ctx, tok, "pulse")
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	ticks, cut, err := repos[0].ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+	if err != nil {
+		return nil, false, fmt.Errorf("the feed's walk: %w", err)
+	}
+	if len(repos) == 1 {
+		return ticks, cut, nil
+	}
+	for _, repo := range repos[1:] {
+		part, partCut, err := repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+		if err != nil {
+			return nil, false, fmt.Errorf("the feed's walk: %w", err)
+		}
+		ticks = append(ticks, part...)
+		cut = cut || partCut
+	}
+	slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+	if len(ticks) > MaxPulseRows {
+		return ticks[:MaxPulseRows], true, nil
+	}
+	return ticks, cut, nil
 }
 
 // countChanges is the feed's ticks counted: the days of the window laid out first, oldest first,
