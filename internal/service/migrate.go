@@ -216,3 +216,43 @@ func (s *Service) movedTo(ctx context.Context, b *store.Bundle) (*store.Bundle, 
 	}
 	return current, repo, nil
 }
+
+// onMoved runs a write once more in the store of the database the registry names for the base. The store answered
+// ErrMoved — nothing was written: a move of the base took its rows while the write waited at the registry's row.
+// The base's row and its store are read again, and the write reads and decides again among the rows that stand.
+// The second answer is returned as it is: a write is sent again once.
+func onMoved[T any](ctx context.Context, s *Service, b *store.Bundle, run func(context.Context, *store.Bundle, store.Store) (T, error)) (T, error) {
+	current, repo, err := s.movedTo(ctx, b)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return run(ctx, current, repo)
+}
+
+// releaseMoved releases a task's lease in the database the registry names for the base the task stands in: the
+// task's status was written there — a move of the base took it while the write waited — and the caller holds the
+// store it read the task in. The base is found by its id among the registry's rows. Without the caller's
+// cancellation, as the release's.
+func (s *Service) releaseMoved(ctx context.Context, c *store.Concept, tok *store.Token) (bool, error) {
+	ctx = context.WithoutCancel(ctx)
+	rows, err := s.repo.ListBundles(ctx, "")
+	if err != nil {
+		return false, fmt.Errorf("list bundles: %w", err)
+	}
+	for i := range rows {
+		if rows[i].ID != c.BundleID {
+			continue
+		}
+		_, repo, err := s.movedTo(ctx, &rows[i].Bundle)
+		if err != nil {
+			return false, err
+		}
+		gone, err := repo.ReleaseTaskLease(ctx, c.ID, tok.ID)
+		if err != nil {
+			return false, fmt.Errorf("release the lease in the base's database: %w", err)
+		}
+		return gone, nil
+	}
+	return false, fmt.Errorf("the base of the task %s: %w", c.BundleID, ErrNoBundle)
+}

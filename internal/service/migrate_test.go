@@ -17,6 +17,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The plan picks from the registry's listing, in its order: every base when nothing is named; the named ones in the
@@ -360,6 +361,105 @@ func TestAWriteThatWaitsForABaseMoveLandsInTheBasesDatabase(t *testing.T) {
 			contents, err := repo.ListConceptContents(ctx, tc.slug)
 			require.NoError(t, err)
 			assert.Len(t, contents, 2, "the concept that moved and the one written behind the move stand in the base's database")
+		})
+	}
+}
+
+// A task's claim — one named and the queue's — and a lease's renewal that come while their base is moved wait for
+// the move and land in the base's database: the store answers ErrMoved at the registry's row, and the service makes
+// the write again where the registry names. The order is made by locks alone, as the write's above.
+func TestATasksClaimAndRenewalThatWaitForABaseMoveLandInTheBasesDatabase(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	worker := token(t, svc, store.ScopeWrite)
+	cases := []struct {
+		name    string
+		slug    string
+		claimed bool
+		rank    int64 // the rank a reorder gives; a task not reordered keeps the rank its creation gave it
+		wait    func(ctx context.Context, slug string) error
+	}{
+		{name: "a claim", slug: "older-claim", wait: func(ctx context.Context, slug string) error {
+			_, err := svc.ClaimTask(ctx, worker, slug, "tasks/one", "")
+			return err
+		}},
+		{name: "the queue's claim", slug: "older-next", wait: func(ctx context.Context, slug string) error {
+			_, err := svc.ClaimNextTask(ctx, worker, slug, "", "")
+			return err
+		}},
+		{name: "a renewal", slug: "older-renew", claimed: true, wait: func(ctx context.Context, slug string) error {
+			_, err := svc.RenewTask(ctx, worker, slug, "tasks/one", "")
+			return err
+		}},
+		{name: "a reorder", slug: "older-reorder", rank: 50_000, wait: func(ctx context.Context, slug string) error {
+			rank := int64(50_000)
+			_, err := svc.ReorderTask(ctx, worker, slug, "tasks/one", ReorderInput{Rank: &rank})
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			b, err := older.CreateBundle(ctx, "agent", tc.slug, "", "")
+			require.NoError(t, err)
+			_, err = svc.TaskCreate(ctx, worker, tc.slug, TaskInput{Path: "tasks/one", Title: "one", Body: "do one"})
+			require.NoError(t, err)
+			if tc.claimed {
+				_, err = svc.ClaimTask(ctx, worker, tc.slug, "tasks/one", "")
+				require.NoError(t, err)
+			}
+			t.Cleanup(func() {
+				_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.DatabaseName(b.ID, b.Slug)+`" WITH (FORCE)`)
+			})
+
+			// The registry's row is held by a transaction of the test's own; the move queues at it, the write behind.
+			held, err := db.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = held.Rollback() })
+			var id string
+			require.NoError(t, held.QueryRowContext(ctx, `SELECT id FROM bundles WHERE id = $1 FOR UPDATE`, b.ID).Scan(&id))
+
+			moved := make(chan error, 1)
+			go func() {
+				_, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{tc.slug}, true)
+				moved <- err
+			}()
+			waitForWaiters(t, db, 1)
+
+			waited := make(chan error, 1)
+			go func() { waited <- tc.wait(ctx, tc.slug) }()
+			waitForWaiters(t, db, 2)
+			assert.Equal(t, 1, homeConcepts(t, home, tc.slug), "nothing landed while the row is held")
+
+			require.NoError(t, held.Commit())
+			require.NoError(t, <-moved)
+			require.NoError(t, <-waited)
+
+			// Nothing of the base is left in the home.
+			assert.Zero(t, homeConcepts(t, home, tc.slug), "nothing of the base is left in the home")
+			if tc.rank == 0 {
+				// The lease is held in the base's database: another claim of the task is refused there, and the
+				// holder's renewal is granted.
+				_, err = svc.ClaimTask(ctx, worker, tc.slug, "tasks/one", "")
+				assert.ErrorIs(t, err, ErrTaskClaimed, "the lease stands in the base's database")
+				_, err = svc.RenewTask(ctx, worker, tc.slug, "tasks/one", "")
+				assert.NoError(t, err, "the holder renews it in the base's database")
+				return
+			}
+			// The rank stands in the base's database, and the task is still open there.
+			current, err := svc.bundle(ctx, tc.slug)
+			require.NoError(t, err)
+			repo, err := svc.storeOf(ctx, current)
+			require.NoError(t, err)
+			rows, err := repo.ListConceptsByType(ctx, tc.slug, okf.TaskType, store.TypedQuery{})
+			require.NoError(t, err)
+			require.Len(t, rows, 1, "the task stands in the base's database")
+			require.NotNil(t, rows[0].Rank)
+			assert.Equal(t, tc.rank, *rows[0].Rank, "the rank the move waited for")
 		})
 	}
 }
