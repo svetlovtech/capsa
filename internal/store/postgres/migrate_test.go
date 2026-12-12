@@ -2,6 +2,9 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -117,4 +120,171 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 	assert.EqualValues(t, 12, next, "a tag")
 	require.NoError(t, ddb.QueryRowContext(ctx, `INSERT INTO task_notes (concept_id, at, data) VALUES (7, now(), '{}'::jsonb) RETURNING id`).Scan(&next))
 	assert.EqualValues(t, 22, next, "a note")
+}
+
+// movedRow is a row of the audit log as both logs are compared: the number and what the row carries.
+type movedRow struct {
+	seq          int64
+	at           bool
+	bundle       sql.Null[string]
+	action, path string
+	changed      bool
+	data         string
+}
+
+// auditRowsOf is the audit log's rows that name a bundle, and the rows of no base for "", oldest first.
+func auditRowsOf(t *testing.T, q querier, bundleID string) []movedRow {
+	t.Helper()
+	rows, err := q.QueryContext(context.Background(), `SELECT seq, at IS NOT NULL, action, bundle_id, path, changed, data::text
+		FROM audit_log WHERE bundle_id IS NOT DISTINCT FROM NULLIF($1, '') ORDER BY seq`, bundleID)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var out []movedRow
+	for rows.Next() {
+		var r movedRow
+		require.NoError(t, rows.Scan(&r.seq, &r.at, &r.action, &r.bundle, &r.path, &r.changed, &r.data))
+		out = append(out, r)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+// migrateFixture is a home with two bases and the template at the head: b1 — two concepts, a chunk, a link, an
+// audit row 900 — and b2 — a concept and an audit row 901; 950, the row of no base, is the home's head. It answers
+// the name b1 takes and an opener of a database of the same server as a store.
+func migrateFixture(t *testing.T) (s *Store, db *sql.DB, dsn, name string, open store.OpenDatabase) {
+	t.Helper()
+	s, db, dsn = openedURL(t)
+	ctx := t.Context()
+	pg := emptyWithExtensions(t)
+	templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+	name = store.DatabaseName("b1", "one")
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.TemplateDatabase+`" WITH (FORCE)`)
+	})
+	for _, q := range []string{
+		`INSERT INTO bundles (id, slug, data, created_at, updated_at) VALUES ('b1', 'one', '{}'::jsonb, now(), now())`,
+		`INSERT INTO bundles (id, slug, data, created_at, updated_at) VALUES ('b2', 'two', '{}'::jsonb, now(), now())`,
+		`INSERT INTO concepts (id, bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+		OVERRIDING SYSTEM VALUE VALUES
+		(7, 'b1', 'x', 'one/x', 'Concept', 'stable', 3, 'h', '{}'::jsonb, now(), now()),
+		(8, 'b1', 'y', 'one/y', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now()),
+		(9, 'b2', 'z', 'two/z', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now())`,
+		`INSERT INTO chunks (concept_id, ord, text, embedding, embedding_model, pending, data)
+		VALUES (7, 0, 'words of a chunk', '[1,2,3]', 'fake', false, '{}'::jsonb)`,
+		`INSERT INTO links (src_id, kind, dst_id) VALUES (7, 'link', 8)`,
+		`INSERT INTO audit_log (seq, action, bundle_id, path, data)
+		VALUES (900, 'concept.put', 'b1', 'one/x', '{}'::jsonb), (901, 'concept.put', 'b2', 'two/z', '{}'::jsonb),
+		(950, 'bundle.create', NULL, 'two', '{}'::jsonb)`,
+	} {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+	open = func(ctx context.Context, database string) (store.Store, error) {
+		ddb, err := Open(mustInDatabase(t, dsn, database))
+		if err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() { _ = ddb.Close() })
+		return New(ctx, ddb)
+	}
+	return s, db, dsn, name, open
+}
+
+// A base moves out of the home into a database of its own: its rows stand there with the ids and the numbers they
+// had, the home forgets them and its registry names the database, the move's row stands in both logs under one
+// number above the home's head, and the other base is not touched. A second move is refused and changes nothing.
+func TestMigrateBaseMovesABaseIntoItsOwnDatabase(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+	before, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+
+	moved, err := s.MigrateBase(ctx, b, dsn, open, audit)
+	require.NoError(t, err)
+	assert.Equal(t, &store.BaseMigration{Bundle: "one", Database: name, Rows: before, Head: 951}, moved)
+
+	// The home: the registry names the database; of the base's rows stand its own — the registry's — and the move's.
+	var named string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1'`).Scan(&named))
+	assert.Equal(t, name, named)
+	after, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	left := map[string]int64{}
+	for k := range before {
+		left[k] = 0
+	}
+	left["bundles"], left["audit_log"] = 1, 1
+	assert.Equal(t, left, after, "the home keeps the registry's row and the move's row alone")
+	other, err := baseRowCounts(ctx, db, "b2")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, other["concepts"], "the other base's concept stands")
+	assert.EqualValues(t, 1, other["audit_log"], "the other base's audit row stands")
+
+	// The base's database holds what the home held — the vector as it was — and the move's row, the one the home's took.
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	there, err := baseRowCounts(ctx, ddb, "b1")
+	require.NoError(t, err)
+	withRow := maps.Clone(before)
+	withRow["audit_log"]++
+	assert.Equal(t, withRow, there)
+	var embedding string
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT embedding::text FROM chunks`).Scan(&embedding))
+	assert.Equal(t, "[1,2,3]", embedding)
+	home_ := auditRowsOf(t, db, "b1")
+	assert.Len(t, home_, 1, "the home keeps of the base's log the move's row alone")
+	assert.Equal(t, home_, auditRowsOf(t, ddb, "b1")[1:], "the move's row is the same in both logs, under one number")
+	assert.Equal(t, int64(951), home_[0].seq)
+	assert.Equal(t, int64(951), home_[0].seq, "the move's row is the home's head, one past the row of no base")
+	assert.Equal(t, []movedRow{{seq: 950, at: true, action: "bundle.create", path: "two", changed: true, data: "{}"}},
+		auditRowsOf(t, db, ""), "the row of no base stays in the home")
+	assert.Equal(t, movedRow{seq: 900, at: true, bundle: sql.Null[string]{V: "b1", Valid: true}, action: "concept.put", path: "one/x",
+		changed: true, data: "{}"}, auditRowsOf(t, ddb, "b1")[0], "the base's own row keeps its number")
+
+	// A base that names a database is left: the second move is refused and the database stands.
+	_, err = s.MigrateBase(ctx, b, dsn, open, audit)
+	require.ErrorIs(t, err, store.ErrMoved)
+	stands, err := s.HasDatabase(ctx, name)
+	require.NoError(t, err)
+	assert.True(t, stands)
+}
+
+// A move that fails after its database was made takes the database back and leaves the home as it was; a database
+// that stands registered for no base is dropped before the move and the answer says so; one a base is registered
+// in is never dropped.
+func TestMigrateBaseTakesBackWhatItMade(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+	before, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+
+	failing := func(context.Context, string) (store.Store, error) { return nil, errors.New("the opener refused") }
+	_, err = s.MigrateBase(ctx, b, dsn, failing, audit)
+	require.Error(t, err)
+	stands, err := s.HasDatabase(ctx, name)
+	require.NoError(t, err)
+	assert.False(t, stands, "the database it made is taken back")
+	after, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the home is as it was")
+
+	// A stray database: made by hand, registered for no base.
+	require.NoError(t, s.CreateDatabase(ctx, name, store.TemplateDatabase))
+	moved, err := s.MigrateBase(ctx, b, dsn, open, audit)
+	require.NoError(t, err)
+	assert.True(t, moved.Stray, "the stray database is dropped first and named")
+	assert.Equal(t, before, moved.Rows)
+	dropped, err := s.dropUnregistered(ctx, name)
+	require.NoError(t, err)
+	assert.False(t, dropped, "a database a base is registered in is never dropped")
+	stands, err = s.HasDatabase(ctx, name)
+	require.NoError(t, err)
+	assert.True(t, stands)
 }

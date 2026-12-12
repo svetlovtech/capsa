@@ -3,14 +3,18 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The tables that hold a base's rows, their counts, and the copy of them from the home's open transaction into
@@ -187,14 +191,10 @@ func setBaseSequences(ctx context.Context, tx *sql.Tx) error {
 // identityColumns is every identity column of the tables that hold a base's rows: the table and the column, in the
 // order of the tables' names.
 func identityColumns(ctx context.Context, q querier) ([][2]string, error) {
-	names := make([]string, len(baseTables))
-	for i, t := range baseTables {
-		names[i] = t.name
-	}
 	rows, err := q.QueryContext(ctx, `SELECT c.relname, a.attname FROM pg_attribute a
 		JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[]) AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity <> ''
-		ORDER BY c.relname`, names)
+		ORDER BY c.relname`, baseTableNames())
 	if err != nil {
 		return nil, fmt.Errorf("the identity columns of a base's tables: %w", mapErr(err))
 	}
@@ -239,4 +239,249 @@ func tableColumns(ctx context.Context, q querier, table string) ([]string, error
 		return nil, fmt.Errorf("the columns of %s: none", table)
 	}
 	return out, nil
+}
+
+// The move of one base out of the home — the database of this store — into a database of its own.
+
+// heldTables is every table of baseTables but the audit log, in one statement: under SHARE no statement of another
+// transaction writes them until the move's transaction ends. The audit log is apart: every write of the installation
+// puts its row there, and a row's number is taken under the audit lock, which the move holds instead — from before
+// its copy to its commit, so the base's rows the copy reads are every row the home will forget.
+var heldTables = strings.Join(baseTableNames()[:len(baseTables)-1], ", ")
+
+// MigrateBase moves the base b — in the home, the database of this store — into a database of its own, and answers
+// what moved. The database is made from the template, stood first when it is missing and the role may; open opens
+// it as the base's requests will (the configuration's OpenDatabase); homeURL is the home's connection string, read
+// by the template's standing alone and never kept. The move is one request: the base's rows are read in the home's
+// transaction while no write reaches them, written into the new database in one transaction of its own, and
+// verified there — the counts by table, one concept read — before the home, in its transaction, forgets them, names
+// the database in the registry and writes its audit row. The row is the audit's: action, actor and detail as the
+// caller gave them, and it stands in BOTH logs under ONE number, the home's next — so the base's counter starts
+// above the home's head at the move, and no number is used twice in either log.
+//
+// A failure before the home's commit leaves the home as it was, and the database that was made is dropped — unless
+// it cannot be, which the error names. A database that stands registered for no base — an earlier run that did not
+// end — is recognised and dropped before the move: nothing was ever routed into it. A base that already names a
+// database is refused with ErrExists and nothing of it is touched.
+func (s *Store) MigrateBase(ctx context.Context, b *store.Bundle, homeURL string, open store.OpenDatabase, audit store.AuditRow) (*store.BaseMigration, error) {
+	name := store.DatabaseName(b.ID, b.Slug)
+	role, may, err := createDatabaseRight(ctx, s.db)
+	if err != nil {
+		return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
+	}
+	if !may {
+		return nil, fmt.Errorf("move the base %s: %w: the role %s; an administrator runs ALTER ROLE %s CREATEDB", b.Slug, ErrNoCreatedB, role, role)
+	}
+	moved := &store.BaseMigration{Bundle: b.Slug, Database: name}
+	// A base that names a database was moved: it is left, and nothing below runs.
+	var has sql.Null[string]
+	if err := s.db.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = $1`, b.ID).Scan(&has); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("move the base %s: %w", b.Slug, store.ErrNotFound)
+		}
+		return nil, fmt.Errorf("move the base %s: %w", b.Slug, mapErr(err))
+	}
+	if has.Valid {
+		return nil, fmt.Errorf("move the base %s: %w: it names the database %s", b.Slug, store.ErrMoved, has.V)
+	}
+	stray, err := hasDatabase(ctx, s.db, name)
+	if err != nil {
+		return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
+	}
+	if stray {
+		if moved.Stray, err = s.dropUnregistered(ctx, name); err != nil {
+			return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
+		}
+	}
+	stands, err := hasDatabase(ctx, s.db, store.TemplateDatabase)
+	if err != nil {
+		return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
+	}
+	if !stands {
+		if err := standTemplate(ctx, Source{URL: homeURL}, s.db, uint(s.dim)); err != nil {
+			return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
+		}
+	}
+	if err := createDatabase(ctx, s.db, name, store.TemplateDatabase); err != nil {
+		return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
+	}
+	// What was made is taken back when the move fails after it: a database registered for no base.
+	unmake := func(what error) error {
+		if _, err := s.dropUnregistered(context.WithoutCancel(ctx), name); err != nil {
+			return errors.Join(what, fmt.Errorf("the database %s it made stands, registered for no base: the next move drops it — %w", name, err))
+		}
+		return what
+	}
+	own, err := open(ctx, name)
+	if err != nil {
+		return nil, unmake(fmt.Errorf("move the base %s: %w", b.Slug, err))
+	}
+	defer func() { _ = own.Close() }()
+	dst, ok := own.(*Store)
+	if !ok {
+		return nil, unmake(fmt.Errorf("move the base %s: the database's store is not the store on PostgreSQL", b.Slug))
+	}
+	if err := s.moveBase(ctx, b, name, dst, audit, moved); err != nil {
+		return nil, unmake(fmt.Errorf("move the base %s: %w", b.Slug, err))
+	}
+	s.wakeFeed()
+	return moved, nil
+}
+
+// dropUnregistered drops a database while the registry names it for no base, and says whether it did: the database
+// of a move that did not end, which nothing was routed into. One a base is registered in is never dropped here.
+func (s *Store) dropUnregistered(ctx context.Context, name string) (bool, error) {
+	var named bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM bundles WHERE database = $1)`, name).Scan(&named); err != nil {
+		return false, mapErr(err)
+	}
+	if named {
+		return false, nil
+	}
+	if err := dropDatabase(ctx, s.db, name); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// moveBase is the move itself once the base's database stands and dst is its store: the home's transaction, the
+// copy, the verification and the home's forgetting. It answers with the transaction rolled back when it fails.
+//
+// The base is held against writes from the first statement: the tables that hold a base's rows are locked under
+// SHARE, which every INSERT, UPDATE and DELETE and every row lock of another transaction waits for, and then the
+// base's row is taken FOR UPDATE, as a deletion of the base takes it. The tables are locked before the row: a write
+// waiting for the row holds nothing the tables' lock waits for. Every write that stood in flight has ended when the
+// lock is granted, so the rows the copy reads are the base's whole.
+func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst *Store, audit store.AuditRow, moved *store.BaseMigration) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE `+heldTables+` IN SHARE MODE`); err != nil {
+		return fmt.Errorf("hold the base against writes: %w", mapErr(err))
+	}
+	var named *string
+	if err := tx.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = $1 FOR UPDATE`, b.ID).Scan(&named); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		return mapErr(err)
+	}
+	if named != nil {
+		return fmt.Errorf("%w: it names the database %s", store.ErrMoved, *named)
+	}
+	// The audit lock, held to the commit: no row of any log in the home takes a number meanwhile, so the one read
+	// now is the one the move's row takes in both.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, auditLock); err != nil {
+		return mapErr(err)
+	}
+	var head int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(seq), 0) + 1 FROM audit_log`).Scan(&head); err != nil {
+		return mapErr(err)
+	}
+	rows, err := baseRowCounts(ctx, tx, b.ID)
+	if err != nil {
+		return err
+	}
+
+	dconn, err := dst.db.Conn(ctx)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = dconn.Close() }()
+	dtx, err := dconn.BeginTx(ctx, nil)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = dtx.Rollback() }()
+	if _, err := copyBase(ctx, conn, tx, b.ID, dconn); err != nil {
+		return err
+	}
+	if err := setBaseSequences(ctx, dtx); err != nil {
+		return err
+	}
+	// Verified before the home forgets: the counts by table, and one concept answered from there.
+	there, err := baseRowCounts(ctx, dtx, b.ID)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(rows, there) {
+		return fmt.Errorf("the database holds another count than the home: %v and %v", countsLine(rows), countsLine(there))
+	}
+	if rows["concepts"] > 0 {
+		var path string
+		if err := dtx.QueryRowContext(ctx, `SELECT path FROM concepts WHERE bundle_id = $1 ORDER BY id LIMIT 1`, b.ID).Scan(&path); err != nil {
+			return fmt.Errorf("a concept read from the database: %w", mapErr(err))
+		}
+	}
+	detail := map[string]any{"slug": b.Slug, "database": name, "rows": rows}
+	if err := migrateRow(ctx, dtx, head, audit, b, detail); err != nil {
+		return err
+	}
+	if err := dtx.Commit(); err != nil {
+		return fmt.Errorf("the commit of the base's database: %w", mapErr(err))
+	}
+
+	// The home forgets: the base's concepts with all that hangs under them, and the audit rows that moved — every
+	// one below the move's number, which are the ones the copy read. The base's own row stays: the registry's.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM concepts WHERE bundle_id = $1`, b.ID); err != nil {
+		return fmt.Errorf("the home forgets the base: %w", mapErr(err))
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM audit_log WHERE bundle_id = $1 AND seq < $2`, b.ID, head); err != nil {
+		return fmt.Errorf("the home forgets the base's audit rows: %w", mapErr(err))
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE bundles SET database = $2 WHERE id = $1`, b.ID, name); err != nil {
+		return fmt.Errorf("the registry names the database: %w", mapErr(err))
+	}
+	if err := auditRow(ctx, tx, audit, &store.Bundle{ID: b.ID, Slug: b.Slug}, b.Slug, detail); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("the commit of the home: %w", mapErr(err))
+	}
+	moved.Rows, moved.Head = rows, head
+	return nil
+}
+
+// migrateRow is the move's audit row in the base's database: the row auditRow writes in the home, under the number
+// the home's takes — written by hand, for here the number is given and auditRow reads it.
+func migrateRow(ctx context.Context, tx *sql.Tx, seq int64, a store.AuditRow, b *store.Bundle, detail map[string]any) error {
+	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers and counts
+	if err != nil {
+		return fmt.Errorf("the audit detail: %w", err)
+	}
+	data, err := json.Marshal(auditData{Token: a.TokenID, Actor: a.Actor, Bundle: b.Slug, Detail: raw}) //nolint:errchkjson // as auditRow's
+	if err != nil {
+		return fmt.Errorf("the audit detail: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log (seq, at, action, bundle_id, path, changed, data)
+		VALUES ($1, clock_timestamp(), $2, $3, $4, true, $5::jsonb)`, seq, a.Action, b.ID, b.Slug, data); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
+// baseTableNames is the tables that hold a base's rows, in baseTables' order.
+func baseTableNames() []string {
+	names := make([]string, len(baseTables))
+	for i, t := range baseTables {
+		names[i] = t.name
+	}
+	return names
+}
+
+// countsLine is a count by table as one line, tables in name order: for an error, where the counts are named.
+func countsLine(rows map[string]int64) string {
+	keys := slices.Sorted(maps.Keys(rows))
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + "=" + strconv.FormatInt(rows[k], 10)
+	}
+	return strings.Join(parts, " ")
 }
