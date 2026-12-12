@@ -280,8 +280,10 @@ func errorStatus(err error) int {
 		errors.Is(err, store.ErrLeaseHeld),
 		errors.Is(err, service.ErrVersionConflict):
 		status = http.StatusConflict
-	case errors.Is(err, service.ErrBaseDatabase):
-		// A base in a database of its own whose database cannot be opened: the base's row stands.
+	case errors.Is(err, service.ErrBaseDatabase),
+		errors.Is(err, service.ErrNoCreatedB), errors.Is(err, service.ErrNoTemplate):
+		// A base in a database of its own whose database cannot be opened — its row stands; and one that cannot be
+		// made, for a right the role lacks or the template missing: the server's state, not the token's rights.
 		status = http.StatusServiceUnavailable
 	}
 	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {

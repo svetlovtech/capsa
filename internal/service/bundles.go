@@ -246,10 +246,10 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	} else if !errors.Is(err, ErrNoBundle) {
 		return nil, err
 	}
-	if _, err := s.bundle(ctx, slug); err == nil {
-		return nil, fmt.Errorf("%w: bundle %s", ErrExists, slug)
-	} else if !errors.Is(err, ErrNoBundle) {
-		return nil, err
+	// A base in a database of its own is made by its own sequence: the registry's row, the database, the base's row
+	// in it, the audit row.
+	if s.baseStores != nil {
+		return s.makeOwnBase(ctx, actor, slug, title, description)
 	}
 	b, err := s.repo.CreateBundle(ctx, slug, title, description, "0.3", s.bundleSettings(),
 		&store.AuditRow{Actor: actor, Action: "bundle.create", Extra: map[string]any{"slug": slug}})
