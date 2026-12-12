@@ -77,7 +77,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates)
 	index := journaled(h.svc, "GET "+V1Prefix, http.HandlerFunc(h.v1Index))
 	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", throughV1(index)))
-	h.registerLogin(mux) // the login's three routes, outside the bearer
+	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
+	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
 
 // mountTable mounts every line of the table that is built, through gates: the two handlers a line is mounted as,
