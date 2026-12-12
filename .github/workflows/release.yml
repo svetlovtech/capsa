@@ -5,11 +5,14 @@
 # alias: the same build under the same tags); then server.json is published to
 # the MCP Registry. On a push to main the same image job publishes the :edge
 # tag; on a pull request it only builds (push: false) to prove the Dockerfile. Before
-# it, on every event but a dispatch, the image's gates: hadolint over the Dockerfile and
-# Trivy over the image built for one platform and never pushed — a job with
-# no right to push. A dispatch (one input, the tag) runs the
-# registry job alone, from main's server.json: the way an entry is published
-# when its job failed on the tag and the cause was fixed on main afterwards.
+# it, on every event but a dispatch, the image's gates: hadolint over the two
+# Dockerfiles and Trivy over the image built for one platform and never
+# pushed — a job with no right to push. A dispatch (one input, the tag) runs
+# the registry job alone, from main's server.json: the way an entry is
+# published when its job failed on the tag and the cause was fixed on main.
+# A tag runs the workflow of the all-in-one image
+# (ghcr.io/svetlovtech/capsa-standalone) beside this one: its own legs, and
+# the tags of the server's image under its name. It is no job here.
 name: Release
 
 on:
@@ -195,11 +198,12 @@ jobs:
 
   # -------------------------------------------------------------------------
   # The image's gates, and none of them able to push: hadolint over the
-  # Dockerfile, then Trivy over the image built for linux/amd64 (the arm64
-  # image is the same base and the same binary), loaded into the runner's
-  # docker and never pushed. A CRITICAL or HIGH vulnerability of an OS
-  # package that has a fix fails the job; the unfixed ones do not, and both
-  # go to the Security tab (code scanning, a category a tool). The binary's
+  # Dockerfile and over the all-in-one image's, then Trivy over the image
+  # built for linux/amd64 (the arm64 image is the same base and the same
+  # binary), loaded into the runner's docker and never pushed. A CRITICAL or
+  # HIGH vulnerability of an OS package that has a fix fails the job; the
+  # unfixed ones do not, and both go to the Security tab (code scanning, a
+  # category a tool). The binary's
   # own modules are govulncheck's (ci.yml): it tells whether the vulnerable
   # function is called, and Trivy does not — trivy.dev, "Golang", read on
   # 2026-12-05: "It possibly produces false positives."
@@ -242,6 +246,25 @@ jobs:
         with:
           sarif_file: hadolint-results.sarif
           category: hadolint-dockerfile
+
+      # The all-in-one image's Dockerfile, the same action and the same pin, a
+      # category of its own. Trivy stays over the server's image alone: the
+      # all-in-one's operating system is the database image's, and a gate red
+      # on its packages' fixes waits for that image to be rebuilt
+      # (docs/releases.md, The all-in-one image).
+      - name: hadolint (the all-in-one image's Dockerfile)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: docker/standalone/Dockerfile
+          format: sarif
+          output-file: hadolint-standalone-results.sarif
+
+      - name: hadolint (the all-in-one image) to the Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: hadolint-standalone-results.sarif
+          category: hadolint-standalone-dockerfile
 
       # The Dockerfile of the release's image job, one platform, loaded and
       # never pushed; the provenance and the SBOM are that job's.
