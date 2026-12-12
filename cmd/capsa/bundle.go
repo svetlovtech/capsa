@@ -34,6 +34,7 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 With CAPSA_SERVER_URL set and no database the import goes to that server (/api/v1): the same flags, the
 same document, the token in CAPSA_TOKEN. The directory is sent as the scan reads it — a symbolic link is
 refused — the sidecar's vectors are not carried, and the chunks left pending are the server's worker's.
+--from obsidian is refused there (exit 2): the conversion runs where the database is.
 
 --from obsidian stores an Obsidian vault: a wikilink becomes a link, a tag of the body goes into the
 frontmatter, a note without a type is a Document. It converts once, at the door; a directory that holds
@@ -54,6 +55,12 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 				return usagef("import needs --dir and --slug")
 			}
 			if c.cfg.ServerURL != "" {
+				// The conversion runs where the database is: against a server the flag is refused, never
+				// dropped — the directory would be stored as it is read.
+				if from != "" {
+					return usagef("--from obsidian needs the database: the conversion runs where the database is — "+
+						"run the import there (unset %s, name %s)", serverEnv, databaseEnv)
+				}
 				return importRemote(cmd, c, dir, slug,
 					service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
 			}

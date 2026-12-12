@@ -92,4 +92,13 @@ func TestImportFromObsidian(t *testing.T) {
 	assert.Equal(t, 2, code)
 	assert.Contains(t, captured.stderr+captured.stdout, "--from knows obsidian alone")
 	assert.NotContains(t, strings.ToLower(captured.stderr+captured.stdout), "connect", "no database was asked")
+
+	// Against a server the flag is refused before any request — never dropped, which would store the
+	// vault as it is read: the conversion runs where the database is.
+	s := newTRServer(t, nil)
+	trClient(t, s)
+	code, captured = runArgs(t, "import", flagDir, t.TempDir(), flagSlug, "vault", "--from", "obsidian")
+	assert.Equal(t, exitUsage, code)
+	assert.Contains(t, captured.stderr, "--from obsidian needs the database")
+	assert.Equal(t, 0, s.seen().requests, "refused before any request")
 }
