@@ -19,7 +19,7 @@ import (
 // console's session cookie: a bearer token has no place in a browser. The token's bundle restriction
 // holds on every route: a foreign bundle answers 404 on a read and on a write, like an unknown one.
 // What the API has is the table below (routes), the document built from it (docs/api/openapi.yaml,
-// openapi.go) and the index a token reads first.
+// openapi.go; served at two paths, openapi_serve.go) and the index a token reads first.
 
 // V1Prefix is where the HTTP API for automations is mounted.
 const V1Prefix = "/api/v1"
@@ -200,16 +200,22 @@ func viaV1(r *http.Request) bool {
 	return door == APIVersion
 }
 
-// v1IndexView is the index's answer: the version, and the routes the calling
+// v1IndexView is the index's answer: the version, the routes the calling
 // token may call — a method, a path and a scope each. A scope absent is a
-// route of every active token. The document itself is in the repository
-// (docs/api/openapi.yaml): no route serves it.
+// route of every active token — and the two paths the document of them is
+// served at, to the same callers (openapi_serve.go).
 type v1IndexView struct {
-	Version string        `json:"version"`
-	Routes  []v1RouteView `json:"routes"`
-	Planned []v1RouteView `json:"planned,omitempty"`
+	Version  string        `json:"version"`
+	Routes   []v1RouteView `json:"routes"`
+	Planned  []v1RouteView `json:"planned,omitempty"`
+	Document []string      `json:"document"`
 	// NotInV1 names what the door has not ...
 	NotInV1 []string `json:"not_in_v1"`
+}
+
+// openAPIPaths is where the document of /api/v1 is served, in the index.
+func openAPIPaths() []string {
+	return []string{OpenAPIYAMLPath, OpenAPIJSONPath}
 }
 
 // v1RouteView is one route of the index.
@@ -224,7 +230,7 @@ type v1RouteView struct {
 // allow, and the ones planned that it would be allowed once they are built.
 func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
-	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{},
+	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
 			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the pulse, the link graph, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {
