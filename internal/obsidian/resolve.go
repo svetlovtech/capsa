@@ -62,5 +62,5 @@ func (ix *Index) Resolve(target string) (p string, ambiguous, ok bool) {
 
 // keyOf is a target or a path as the index reads it: lower case, a Markdown file's without ".md".
 func keyOf(s string) string {
-	return strings.ToLower(strings.TrimSuffix(s, ".md"))
+	return strings.TrimSuffix(strings.ToLower(s), ".md")
 }

@@ -159,10 +159,11 @@ func splitAlias(inner string) (target, alias string) {
 	if k < 0 {
 		return strings.TrimSpace(inner), ""
 	}
+	cut := k
 	if k > 0 && inner[k-1] == '\\' {
-		k--
+		cut--
 	}
-	return strings.TrimSpace(inner[:k]), strings.TrimSpace(inner[k+1:])
+	return strings.TrimSpace(inner[:cut]), strings.TrimSpace(inner[k+1:])
 }
 
 // wikilinkAt reads the wikilink that starts at i: the text between its brackets and its width in bytes.
