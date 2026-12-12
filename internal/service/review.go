@@ -103,9 +103,9 @@ type Review struct {
 }
 
 // ReviewHygiene answers the hygiene and the review of a stored bundle from one lint — the one Hygiene
-// makes — and one listing, memory_list's. review names a reason of the review, or all: the candidates are
-// then those that carry it, in the order of all. A bundle the token may not read answers ErrNoBundle, like
-// an unknown one. Nothing is written.
+// makes — and one read of each candidate after it (reviewRows). review names a reason of the review,
+// or all: the candidates are then those that carry it, in the order of all. A bundle the token may not
+// read answers ErrNoBundle, like an unknown one. Nothing is written.
 func (s *Service) ReviewHygiene(ctx context.Context, tok *store.Token, slug, review string) (*Hygiene, *Review, error) {
 	if !KnownReview(review) {
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownReview, review)
@@ -118,7 +118,7 @@ func (s *Service) ReviewHygiene(ctx context.Context, tok *store.Token, slug, rev
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err := repo.ListConcepts(ctx, b.Slug, "", true)
+	rows, err := reviewRows(ctx, repo, b, &report.LintReport, scan.Concepts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("review bundle %s: %w", slug, err)
 	}
@@ -126,10 +126,43 @@ func (s *Service) ReviewHygiene(ctx context.Context, tok *store.Token, slug, rev
 	return h, reviewOf(&report.LintReport, scan.Concepts, rows, review, s.now()), nil
 }
 
+// reviewRows reads the row of every candidate — its version and its last write — in one read with
+// its content, after the lint. The lint read the bundle's files and a listing answers their versions
+// in another: between the two a write can repair a concept, and a finding of the version before would
+// stand labelled with the version after. A candidate's row is the concept as it stands when it is
+// read again. One whose content is no longer the one that was linted moved after the lint and is left
+// out of this page — the next review, after the write, answers it; one that is gone is none.
+func reviewRows(ctx context.Context, repo store.Store, b *store.Bundle, rep *okf.LintReport, concepts []*okf.Concept) ([]store.ConceptSummary, error) {
+	found := make(map[string]bool)
+	for _, f := range rep.Findings {
+		if ReviewPlace(f.Rule) >= 0 {
+			found[strings.TrimSuffix(f.Path, ".md")] = true
+		}
+	}
+	rows := make([]store.ConceptSummary, 0, len(found))
+	for _, c := range concepts {
+		if !found[c.ID] {
+			continue
+		}
+		cur, err := repo.GetConceptOf(ctx, b, c.ID)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, err
+		}
+		// The linter's file is the stored one without its byte order mark (okf.ParseConcept).
+		if strings.TrimPrefix(cur.Content, "\ufeff") != c.Content {
+			continue
+		}
+		rows = append(rows, store.ConceptSummary{Path: c.ID, Type: c.Type, Status: c.Status, Version: cur.Version, UpdatedAt: cur.UpdatedAt})
+	}
+	return rows, nil
+}
+
 // reviewOf ranks the candidates of a lint report. concepts are the bundle's as the read that was linted
-// parsed them, and rows its listing. A concept is a candidate when it carries a finding of a reason's rule
-// (carriesReason). A concept the listing does not hold went between the two reads, and is none. review
-// names one reason, or all.
+// parsed them, and rows the candidates' as reviewRows read them. A concept is a candidate when it carries
+// a finding of a reason's rule (carriesReason) and its row stands. review names one reason, or all.
 func reviewOf(rep *okf.LintReport, concepts []*okf.Concept, rows []store.ConceptSummary, review string, now time.Time) *Review {
 	byID := make(map[string]*okf.Concept, len(concepts))
 	for _, c := range concepts {

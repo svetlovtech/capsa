@@ -68,6 +68,67 @@ func TestReviewHygieneOfAStoredBundle(t *testing.T) {
 	}
 }
 
+// movingStore is the store of a review a writer is at work on: once the lint has read the bundle's
+// files, and before a candidate is read again, it writes.
+type movingStore struct {
+	store.Store
+	after func()
+}
+
+func (m *movingStore) ListConceptContents(ctx context.Context, slug string) ([]store.ConceptContent, error) {
+	rows, err := m.Store.ListConceptContents(ctx, slug)
+	m.after()
+	return rows, err
+}
+
+// A candidate's version is the version that was linted. The lint reads the bundle's files, and a
+// listing read after it answers the versions as they stand then: a write between the two — a link
+// repaired — would leave a finding of the version before labelled with the version after. A
+// candidate is read again with its content: one that moved is left out of the page, and the review
+// after the write answers the version whose content carries the finding.
+func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
+	st := teststore.Store(t)
+	plain := New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	writer := token(t, plain, store.ScopeWrite)
+	for _, f := range hygieneFiles {
+		_, _, err := plain.PutConcept(t.Context(), writer, "kb", f.path, f.content)
+		require.NoError(t, err, f.path)
+	}
+	_, fresh, err := plain.ReviewHygiene(t.Context(), token(t, plain, store.ScopeRead), "kb", ReviewAll)
+	require.NoError(t, err)
+	require.Len(t, fresh.Candidates, 4)
+	assert.Equal(t, ReviewCandidate{Path: "run/deploy", Type: "How-to", Status: "stable", Version: 1,
+		Reasons: []ReviewFinding{{Rule: "OKF-I007"}}}, fresh.Candidates[3], "the premise: one dangling link at version 1, and no count under two findings")
+
+	// The lint read one dangling link; then the concept is written again with three.
+	moved := &movingStore{Store: st}
+	moved.after = func() {
+		view, _, err := plain.PutConcept(t.Context(), writer, "kb", "run/deploy.md",
+			"---\ntype: How-to\ntitle: Deploy\npriority: high\n---\n# deploy\n\nSee [gone](gone.md), [vanished](vanished.md) and [lost](lost.md).\n")
+		require.NoError(t, err)
+		require.Equal(t, 2, view.Version)
+	}
+	svc := New(moved, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	reader := token(t, svc, store.ScopeRead)
+	_, rev, err := svc.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
+	require.NoError(t, err)
+	paths := make([]string, len(rev.Candidates))
+	for i, c := range rev.Candidates {
+		paths[i] = c.Path
+	}
+	assert.Equal(t, []string{"services/joy", "run/notes", "services/alone"}, paths, "the concept that moved after the lint is left out of this page")
+	assert.Equal(t, 0, rev.ByReason["dangling_link"], "and counted by no reason in this page")
+	assert.Equal(t, 1, rev.Candidates[0].Version, "a concept that stood still keeps its version")
+
+	// The next review, after the write: the finding is the new version's, under the new version.
+	_, after, err := plain.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
+	require.NoError(t, err)
+	require.Len(t, after.Candidates, 4)
+	assert.Equal(t, ReviewCandidate{Path: "run/deploy", Type: "How-to", Status: "stable", Version: 2,
+		Reasons: []ReviewFinding{{Rule: "OKF-I007", Figures: ReviewFigure{Findings: 3}}}}, after.Candidates[3],
+		"three dangling links at version 2: a finding of version 1 is never labelled 2")
+}
+
 // With the setting on a review is read in the database of its base, as every read of a base is: its
 // candidates are those that stand there, and what stands in another base's database is none of them.
 func TestAReviewIsReadInTheDatabaseOfItsBase(t *testing.T) {
