@@ -44,9 +44,10 @@ const (
 	// theInstallation: a route of the installation — an admin's alone, a session's and a token's. The users'
 	// six routes are of it: a member's session is refused by all six.
 	theInstallation = "200 403 403 403 403 401"
-	// theInstallationOnABase: a route of a base that is an admin's today. A member's session is refused
-	// whatever their level: the management of a base is not built. A base not given is as an unknown one.
-	theInstallationOnABase = "200 403 403 403 404 401"
+	// anOwnersLine: a line of an owner of the base it names — the management of a base. An administrator's session
+	// and an owner's reach it; a member at read or at write is refused by the door owning, naming the level; a
+	// session given another base reads an unknown one there. A bearer goes by the admin scope alone (adminBearer).
+	anOwnersLine = "200 200 403 403 404 401"
 	// theConsole is a line of the console alone: behind the scope it names for a session and for a bearer
 	// alike. At read it is aBaseAtRead for the sessions; at write, aBaseAtWrite. The line below says which.
 	aConsoleRead  = aBaseAtRead
@@ -57,7 +58,8 @@ const (
 	// writes — the move, the edit and the reorder of a task — are of it too.
 	aBaseAtWrite = "200 200 200 403 404 401"
 	// theUnion: a route naming no base — the bases the member is given, at the union of their levels. The
-	// console's search and pulse are of it: the answer is scoped by the session's bases.
+	// console's search and pulse are of it: the answer is scoped by the session's bases. The journal is of it
+	// too — a session reads the rows it may —, and a bearer reaches it by the admin scope alone (adminBearer).
 	theUnion = "200 200 200 200 200 401"
 	// theTokens: a token route — reached by the session of every account, a reader's too, for who makes,
 	// sees and revokes what is the service's to rule (TestTheTokensRowsOfTheMatrix); a session whose
@@ -70,7 +72,12 @@ const (
 var matrixOf = map[string]string{
 	"GET /bundles":                              theUnion,
 	"POST /bundles":                             theInstallation,
-	"DELETE /bundles/{slug}":                    theInstallationOnABase,
+	"DELETE /bundles/{slug}":                    anOwnersLine,
+	"PATCH /bundles/{slug}":                     anOwnersLine,
+	"GET /bundles/{slug}/members":               anOwnersLine,
+	"PUT /bundles/{slug}/members/{login}":       anOwnersLine,
+	"DELETE /bundles/{slug}/members/{login}":    anOwnersLine,
+	"GET /bundles/{slug}/tokens":                anOwnersLine,
 	"POST /bundles/{slug}/import":               aBaseAtWrite,
 	"GET /bundles/{slug}/export":                aBaseAtRead,
 	"GET /bundles/{slug}/concepts":              aBaseAtRead,
@@ -121,7 +128,7 @@ var matrixOf = map[string]string{
 	"GET /queries/{id}":                         theInstallation,
 	"GET /changes":                              theUnion,
 	"GET /audit":                                theInstallation,
-	"GET /journal":                              theInstallation,
+	"GET /journal":                              theUnion,
 	"PATCH /bundles/{slug}/concepts/{path...}":  aBaseAtWrite,
 	"DELETE /bundles/{slug}/concepts/{path...}": aBaseAtWrite,
 }
@@ -244,14 +251,19 @@ func TestTheMatrixOfRights(t *testing.T) {
 						assert.Equal(t, want[i], strconv.Itoa(status), "the %s's session on %s: %s", c.name, key, detail)
 					}
 					if status == http.StatusForbidden {
-						// A refusal names the scope the route needs, as a token's does.
-						assert.Contains(t, detail, `"`+sessionScope+`"`, "the %s's session on %s", c.name, key)
+						// A refusal names the scope the route needs, as a token's does — or, on an owner's line,
+						// the level its door asks for.
+						needed := sessionScope
+						if rt.owners {
+							needed = service.LevelOwner
+						}
+						assert.Contains(t, detail, `"`+needed+`"`, "the %s's session on %s", c.name, key)
 					}
 				case c.name == "none":
 					assert.Equal(t, http.StatusUnauthorized, status, "no credential on %s", key)
 				default: // a bearer on the admin API: the admin scope, or besides the line's own where it is the console's
 					expected := http.StatusForbidden
-					if c.name == "admintoken" || (rt.console && rt.scope == c.name) {
+					if c.name == "admintoken" || (rt.console && !rt.adminBearer && rt.scope == c.name) {
 						expected = http.StatusOK
 					}
 					assert.Equal(t, expected, status, "the %s token on %s", c.name, key)

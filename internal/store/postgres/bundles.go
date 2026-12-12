@@ -193,6 +193,39 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	return list, nil
 }
 
+// UpdateBundle changes the title and the description of a stored bundle — one statement, the rest of its data as
+// it stands — and records its row in the same transaction: a row that cannot be written takes the change back with
+// it. The slug is the row's key and never changes. An unknown slug is ErrNotFound, and nothing is written. Without
+// an audit row the record alone is written.
+func (s *Store) UpdateBundle(ctx context.Context, slug, title, description string, audit *store.AuditRow) (*store.Bundle, error) {
+	var stored *store.Bundle
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		b, err := scanBundle(tx.QueryRowContext(ctx, `UPDATE bundles
+			SET data = data || jsonb_build_object('title', $2::text, 'description', $3::text), updated_at = now()
+			WHERE slug = $1 RETURNING `+bundleColumns, slug, title, description).Scan)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("update bundle: %w", mapErr(err))
+		}
+		if audit != nil {
+			if err := auditRow(ctx, tx, *audit, b, slug, audit.Extra); err != nil {
+				return fmt.Errorf("update bundle: %w", err)
+			}
+		}
+		stored = b
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if audit != nil {
+		s.wakeFeed()
+	}
+	return stored, nil
+}
+
 // BundleDatabases reads the registry by its databases: the first base by slug of each, among the bundles named —
 // nil or none named is every base's —, by name from the cursor, a page at a time: the home's row is the first and
 // comes with the empty cursor, which is the beginning. One row more than the page is asked for: the name answered

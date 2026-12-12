@@ -130,7 +130,9 @@ func TestRouteTable(t *testing.T) {
 		if !rt.v1 {
 			if rt.console {
 				want := store.ScopeWrite
-				if rt.method == http.MethodGet {
+				// An owner's line, and the journal, stand behind read for every method: who the caller is on the
+				// base is asked by the door owning, naming the level — never by the scope.
+				if rt.method == http.MethodGet || rt.adminBearer {
 					want = store.ScopeRead
 				}
 				require.Equal(t, want, rt.scope, "%s %s: the least scope that fits the console's line", rt.method, rt.pattern)

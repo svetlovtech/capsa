@@ -41,3 +41,16 @@ type JournalEntry struct {
 	Status  string    `json:"status"`
 	Ms      int       `json:"ms"`
 }
+
+// JournalFilter narrows a page of the journal; a field left empty is no filter. Kind, TokenID and Bundle are the
+// page's own. Account and Bundles are a session's: Account is a user's id — the rows of the user's own calls, of
+// their sessions and of the tokens made for their account —, and Bundles the bases — by their slug, as a row names
+// it — whose every row the page keeps: the bases the user owns. Where both are given a row is kept by either, and
+// the page's own filters stand over them.
+type JournalFilter struct {
+	Kind    string
+	TokenID string
+	Bundle  string
+	Account string
+	Bundles []string
+}

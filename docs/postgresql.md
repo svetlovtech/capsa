@@ -390,6 +390,16 @@ none.
   then `DROP DATABASE … WITH (FORCE)`. The row goes first, so a row never names
   a database that is gone. A database the server refused to drop stands without
   its row, and the error says so.
+- **The backup and the restore.** `capsa backup` holds the home, every database
+  the configuration names and every base's database the registry names: the
+  registry is read in the home's own snapshot, so the archive holds the bases
+  that snapshot names and no second reading, whatever `CAPSA_DATABASE_PER_BASE`
+  says at the backup. A restore brings each back where the archive had it — on
+  the home's server, under its name, the home loaded first. One the server
+  lacks is made before anything is loaded, from the template, by a role with
+  `CREATEDB`; a template that is missing is stood first as a start stands it.
+  An archive that holds a base's database is refused where the setting is `off`
+  ([hardening.md](hardening.md)).
 - **A database dropped by hand.** Every path of the base answers 503 naming the
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.
@@ -1087,6 +1097,7 @@ a client's text, and the path's `{slug}` is read the same way.
 | --- | --- | --- |
 | `Journal` | `INSERT INTO journal …` | none |
 | `JournalPage` | `WHERE seq > $1`, the kind, the token and the bundle when named, `ORDER BY seq LIMIT $n`, and the head's `seq`, in one statement | `journal_pkey`; `journal_of_token`, `journal_of_bundle` under a filter |
+| `JournalPageIn` | `JournalPage`'s statement under a `JournalFilter`: the three filters, and a session's — a row is kept by the account's own calls (`token_id` in its sessions and in its tokens) or by the base it names among the bases it owns | the same indexes |
 | `PruneJournal` | `DELETE … WHERE seq IN (SELECT seq … WHERE at < $1 ORDER BY at LIMIT $2)` | `journal_by_at` |
 
 The row is written after the call's work is done, outside the call's own
@@ -1157,6 +1168,12 @@ error and no audit row carries either. An audit row names the user by its id.
   at the same levels again write none and a level moved writes one. A user of
   role `user` keeps at least one: an empty list is `ErrUserNoBundle`; an
   admin's may be emptied.
+- `SetUserBundleGrant` and `RemoveUserBundle` write ONE grant of one user — by
+  an owner's hand or by an administrator's (`Hand`): the first gives a level or
+  moves one, the second takes the base off the user. A grant at `owner` is
+  moved or taken by an administrator's hand alone (`ErrOwnerGrant`); the last
+  base of a user of role `user` stays (`ErrUserNoBundle`); the same grant again
+  writes no row. `BundleGrants` reads the grants of one base in login order.
 
 ## 9. The tasks and their leases
 

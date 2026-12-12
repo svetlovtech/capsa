@@ -53,6 +53,29 @@ type Grant struct {
 	Groups []string `json:"groups,omitempty"`
 }
 
+// Member is one user's grant on a base, as the listing of a base's members answers it: the account by its id and
+// its login, and the grant's level and tool groups. CreatedAt is the account's: a grant keeps no time of its own.
+type Member struct {
+	UserID    string    `json:"-"`
+	Login     string    `json:"login"`
+	Level     string    `json:"level"`
+	Groups    []string  `json:"groups,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Hand is whose hand writes one grant of a user. An owner's hand gives read and write and touches no grant that
+// stands at owner; an administrator's hand gives owner too, and moves or takes off a grant at owner.
+type Hand int
+
+const (
+	OwnersHand Hand = iota
+	AdministratorsHand
+)
+
+// ErrOwnerGrant marks a write of one grant refused because the grant it would move or take off stands at owner: an
+// owner's hand changes no owner's grant and removes no owner. Nothing is written.
+var ErrOwnerGrant = errors.New("capsa: a grant at owner is an administrator's to change")
+
 // Session is one login of a user. Hash is the SHA-256 hex of the token its
 // holder carries, and never JSON. UserLogin is the login of its user as it
 // stood when the session was made, copied from the user by the request that

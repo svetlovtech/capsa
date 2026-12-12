@@ -40,7 +40,7 @@ func restoreOf(t *testing.T, path string, targets ...Source) (Manifest, error) {
 	file, err := os.Open(path)
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
-	m, err := Restore(t.Context(), file, targets)
+	m, err := Restore(t.Context(), file, targets, RestoreOptions{})
 	if err != nil {
 		return Manifest{}, err
 	}
