@@ -42,16 +42,17 @@ func TestTokenCreateExpires(t *testing.T) {
 	assert.NotContains(t, byName["plain"], "expires_at", "the listing says nothing of a token without a life")
 }
 
-// tokenLife reads the units the flag takes, and refuses the rest with errExpiryForm.
+// TestTokenLife reads the units the flag takes, and refuses the rest with errExpiryForm.
 func TestTokenLife(t *testing.T) {
+	padded := " " + "7d" + " " // a value a shell padded
 	for in, want := range map[string]time.Duration{
-		"":      0,
-		"30d":   30 * 24 * time.Hour,
-		"12h":   12 * time.Hour,
-		"90m":   90 * time.Minute,
-		"45s":   45 * time.Second,
-		"1.5d":  36 * time.Hour,
-		" 7d  ": 7 * 24 * time.Hour,
+		"":     0,
+		"30d":  30 * 24 * time.Hour,
+		"12h":  12 * time.Hour,
+		"90m":  90 * time.Minute,
+		"45s":  45 * time.Second,
+		"1.5d": 36 * time.Hour,
+		padded: 7 * 24 * time.Hour,
 	} {
 		got, err := tokenLife(in)
 		require.NoError(t, err, "%q", in)
