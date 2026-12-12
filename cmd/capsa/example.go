@@ -41,8 +41,7 @@ the next command: ` + "`capsa import` where the settings name a database, `capsa
 			if err != nil {
 				return exampleRefusal(dir, err)
 			}
-			next, note := exampleNext(dir)
-			printJSON(exampleDoc{Dir: dir, Files: n, Next: next, Note: note})
+			printJSON(exampleDoc{Dir: dir, Files: n, Next: exampleNext(dir)})
 			return nil
 		},
 	}
@@ -62,20 +61,19 @@ func exampleRefusal(dir string, err error) error {
 	return fmt.Errorf("write the bundle under --dir %s: %w", dir, err)
 }
 
-// exampleNext is the command that stores what was written, and a note where it
-// needs one. The door is read as every command reads the settings — the env
+// exampleNext is the command that stores what was written. The door is read as every command reads the settings — the env
 // files in their order, then the environment. `capsa import` opens the database,
 // as every command that stores does: it is the next one where one is named, and
 // where a server alone is named it walks that server from this machine with
 // CAPSA_TOKEN — the same command, and no note. Where no door is named the way in
 // is the setup in one command. A configuration that does not load is not this
 // command's to report: the next one loads it again and names what is wrong.
-func exampleNext(dir string) (next, note string) {
+func exampleNext(dir string) string {
 	cfg, _, _ := capsa.LoadConfigFrom(os.Getenv("ENV_FILE"))
 	if cfg.DatabaseURL != "" || cfg.ServerURL != "" {
-		return exampleImport(dir), ""
+		return exampleImport(dir)
 	}
-	return "capsa init --docker --bundle " + shQuote(dir) + " --slug " + exampleSlug, ""
+	return "capsa init --docker --bundle " + shQuote(dir) + " --slug " + exampleSlug
 }
 
 func exampleImport(dir string) string {
@@ -88,6 +86,4 @@ type exampleDoc struct {
 	Dir   string `json:"dir"`
 	Files int    `json:"files"`
 	Next  string `json:"next"`
-	// Note says where Next runs when this machine is the client of a server alone.
-	Note string `json:"note,omitempty"`
 }

@@ -171,13 +171,12 @@ func TestExampleNamesTheNextCommand(t *testing.T) {
 		// homeFile says the default home's env file names the database, as `capsa init` leaves it.
 		homeFile bool
 		next     string
-		note     string
 	}{
-		{"a database named by the environment", [][2]string{{envDatabaseURL, aDatabase}}, false, anImport, ""},
-		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport, ""},
-		{"a database named by the default home's env file", nil, true, anImport, ""},
-		{"a database beside a server", [][2]string{{envDatabaseURL, aDatabase}, {serverEnv, aServer}}, false, anImport, ""},
-		{"no door, as on a machine that has no capsa yet", nil, false, setup, ""},
+		{"a database named by the environment", [][2]string{{envDatabaseURL, aDatabase}}, false, anImport,},
+		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport,},
+		{"a database named by the default home's env file", nil, true, anImport,},
+		{"a database beside a server", [][2]string{{envDatabaseURL, aDatabase}, {serverEnv, aServer}}, false, anImport,},
+		{"no door, as on a machine that has no capsa yet", nil, false, setup,},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,11 +202,6 @@ func TestExampleNamesTheNextCommand(t *testing.T) {
 			assert.Equal(t, dir, doc.Dir)
 			assert.Equal(t, 4, doc.Files)
 			assert.Equal(t, fmt.Sprintf(tt.next, shQuote(dir)), doc.Next)
-			if tt.note == "" {
-				assert.Empty(t, doc.Note)
-			} else {
-				assert.Contains(t, doc.Note, tt.note)
-			}
 			assert.DirExists(t, dir, "the bundle is written whatever the settings say")
 		})
 	}
