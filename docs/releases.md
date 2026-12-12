@@ -32,6 +32,19 @@ file, the NOTICE or the workflow changes on `main`, and by hand. On a pull
 request it builds and pushes nothing. The compose file pins the digest; a
 release does not move it.
 
+## The all-in-one image
+
+`.github/workflows/standalone-image.yml` builds
+`ghcr.io/svetlovtech/capsa-standalone` — the database's image by its digest
+and the server's binary in one container ([docs/postgresql.md](postgresql.md)
+§1) — and pushes two tags, `sha-<commit>` and `17`, when the image's own
+files change on `main`, when the server does, and by hand. On a pull request
+each leg builds its image, proves it and pushes nothing. **No version tag is
+made here**: `capsa-standalone:X.Y.Z` is the release workflow's to add, the
+day a release builds it — the standalone carries the server's version as much
+as the server's image does. Until then the tags of `main` carry the server
+`main` has.
+
 ## The two names, and the two they had first
 
 The server's image is `ghcr.io/svetlovtech/capsa-server` and the database's
@@ -52,7 +65,10 @@ commit.
 ## The two ways to install
 
 A user installs capsa one of two ways, and the way decides whether the
-database's image is theirs to have:
+database's image is theirs to have. The all-in-one image
+([above](#the-all-in-one-image)) is the shortest road — one container, for a
+laptop, a demonstration and a branch's tests — and what it holds is
+[docs/postgresql.md](postgresql.md) §1.
 
 - The compose file: `docker compose up -d` starts the database and capsa
   together, both images the repository publishes, the database's pinned by
@@ -74,6 +90,7 @@ database's image is theirs to have:
 | Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | Scoop reads `capsa.json` from this repository; amd64 and arm64; the `.zip` from the release works without Scoop |
 | macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | a cask installed from a URL is not upgraded by `brew upgrade`: re-run the command; the binary is not signed with an Apple Developer ID, and the cask clears the quarantine flag |
 | Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa-server:X.Y.Z` | `docker compose up` of the compose file alone is the first setup, with `CAPSA_DATABASE_PASSWORD` in the environment or the `.env` beside it: the file refuses to start without it |
+| Anywhere with Docker, all in one | `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data ghcr.io/svetlovtech/capsa-standalone:17` | The database and capsa in one container, the cluster on the volume; the two passwords are the operator's. The console answers on the host's network alone (`--network host`; `PGPORT` when the host has a PostgreSQL on `5432`) |
 | From source | `go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z` | Go 1.27 |
 
 ## Not built, and what it takes

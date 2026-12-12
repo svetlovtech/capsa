@@ -14,13 +14,15 @@ capsa example --dir ~/kb
 capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr, and stdout stays the document alone.
+`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. At a terminal, `capsa init` with neither flag asks a person the way first, on stderr.
+
+All in one: `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data ghcr.io/svetlovtech/capsa-standalone:17` — the database and capsa in one container.
 
 The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
 
-Your own directory takes `--bundle` too. With a database that exists, `--docker` gives way to `--database URL`.
+An existing database takes `--database URL`.
 
-Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. With Docker, `--local-embeddings` starts a local model. Without an endpoint the word search answers.
+Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. `--local-embeddings` starts a local model. Without an endpoint the word search answers.
 
 ## Check
 
