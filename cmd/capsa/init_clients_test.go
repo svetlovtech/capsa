@@ -40,7 +40,7 @@ func TestInitFoundClients(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("PATH", clientsPath(t, tc.exes...))
-			var got []string
+			got := make([]string, 0, len(initFound))
 			for _, c := range foundClients() {
 				got = append(got, c.name+":"+initFoundWord(c.found))
 			}
@@ -60,7 +60,7 @@ func TestInitAskClients(t *testing.T) {
 		t.Setenv("PATH", clientsPath(t, "claude", "opencode", "codex"))
 		var out bytes.Buffer
 		in := &initOptions{}
-		require.NoError(t, in.askClients(scripted("1,3\nn\ny\ny\n", &out)))
+		require.NoError(t, in.askClients(scripted("1,3\nn\ny\n"+"y\n", &out)))
 		assert.Equal(t, []chosenClient{{name: "claude-code"}, {name: "codex", writeNow: true}}, in.clients)
 		assert.True(t, in.plugin)
 		assert.Equal(t, menu+
@@ -194,7 +194,7 @@ func TestInitSetupHandsCapsaToTheClients(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(stderr, "left: OpenCode"), "the client's own command ran once")
 
 	// Claude Code chosen and written now, and the plugin asked for: the plugin's commands ran last.
-	doc, stderr, args, _ = run(t, "claude", "1\n\n\n1\ny\ny\n", "0")
+	doc, stderr, args, _ = run(t, "claude", "1\n\n\n1\ny\n"+"y\n", "0")
 	require.Len(t, doc.Clients, 1)
 	assert.Equal(t, "claude-code", doc.Clients[0].Client)
 	assert.Equal(t, "plugin\ninstall\ncapsa@capsa\n", args)

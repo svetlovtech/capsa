@@ -564,12 +564,12 @@ func TestInitOnTheDefaultHomeNeedsNoEnvFile(t *testing.T) {
 	addr, err := godotenv.Unmarshal(string(raw))
 	require.NoError(t, err)
 	server := bridgeAddress(addr["CAPSA_HTTP_ADDR"])
-	assertInitEntryIsTheBridges(t, doc, server)
+	assertInitEntryIsTheBridges(t, &doc, server)
 }
 
 // assertInitEntryIsTheBridges pins a stdio entry of capsa init: its environment holds the server's address
 // and the agent's token, and no ENV_FILE.
-func assertInitEntryIsTheBridges(t *testing.T, doc initDoc, server string) {
+func assertInitEntryIsTheBridges(t *testing.T, doc *initDoc, server string) {
 	t.Helper()
 	require.NotNil(t, doc.Client)
 	entry, err := json.Marshal(doc.Client.Entry)
@@ -602,7 +602,7 @@ func TestInitSaysHowTheServerRuns(t *testing.T) {
 		printInitDoc(cmd, doc)
 		out := done()
 		require.NotContains(t, out.stderr, "stopped at")
-		for _, l := range strings.Split(out.stderr, "\n") {
+		for l := range strings.SplitSeq(out.stderr, "\n") {
 			if strings.HasPrefix(l, "console:") {
 				return l
 			}

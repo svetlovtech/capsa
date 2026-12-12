@@ -1144,7 +1144,7 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	_, _ = fmt.Fprintf(w, "console: %s — sign in as %s", doc.Server.ConsoleURL, doc.Login)
 	switch {
 	case doc.Server.Mode == initModeDocker && len(doc.Server.compose) > 0:
-		_, _ = fmt.Fprintf(w, " — Compose runs capsa (the project %s): in %s, %s stop", doc.Server.Project, doc.Home, composeCommand(doc.Server))
+		_, _ = fmt.Fprintf(w, " — Compose runs capsa (the project %s): in %s, %s stop", doc.Server.Project, doc.Home, composeCommand(&doc.Server))
 	case doc.Server.Unit != "":
 		_, _ = fmt.Fprintf(w, " (once the server runs: systemctl --user link %s && systemctl --user enable --now capsa)", shQuote(doc.Server.Unit))
 	case doc.Server.Mode == initModeDatabase:
@@ -1356,7 +1356,7 @@ func (doc *initDoc) noteClient(label string, written bool) {
 }
 
 // composeCommand is Compose's command for the server of a home, as its files were given to `up`.
-func composeCommand(server initServerView) string {
+func composeCommand(server *initServerView) string {
 	return "docker compose -p " + shQuote(server.Project) + " -f " + strings.Join(server.compose, " -f ")
 }
 

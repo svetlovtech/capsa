@@ -411,7 +411,7 @@ func (e *clientEntry) stdioNote() string {
 // address, as the token of the entry. No env file is named: the client's binary opens no database.
 func (e *clientEntry) bridgedTo(server string) (*clientEntry, error) {
 	if !httpURL(server) {
-		return nil, fmt.Errorf("the server's address is not one with the scheme http or https and a host")
+		return nil, errors.New("the server's address is not one with the scheme http or https and a host")
 	}
 	e.exe, e.server = capsaPath(), server
 	return e, nil
