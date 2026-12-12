@@ -104,8 +104,8 @@ func vaultNotes(t *testing.T, dir, root string) {
 				target = unescaped
 			}
 			from := filepath.Dir(note)
-			if strings.HasPrefix(target, "/") {
-				from, target = root, strings.TrimPrefix(target, "/")
+			if rest, rooted := strings.CutPrefix(target, "/"); rooted {
+				from, target = root, rest
 			}
 			_, err := os.Stat(filepath.Join(from, filepath.FromSlash(target)))
 			require.NoError(t, err, "%s: the link %s resolves under %s", note, dest, root)
