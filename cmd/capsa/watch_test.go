@@ -10,15 +10,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
@@ -37,10 +42,127 @@ type watchDoor struct {
 	archives [][]string
 	held     []map[string]string
 	queries  []string
+	// The store's side: what the base holds (a concept's file under its name), the change feed's rows
+	// and its head, the queries the feed and the export were asked with, and a status they answer
+	// when one is set — 0 is 200.
+	store   map[string]string
+	rows    []change
+	head    int64
+	feeds   []string
+	exports []string
+	own     int
+}
+
+// hold is the store changing between two passes: each file is stored as an agent or a person would write
+// it, each path removed is deleted, and the feed has a row for each.
+func (d *watchDoor) hold(t *testing.T, files map[string]string, removed []string) {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.store == nil {
+		d.store = map[string]string{}
+	}
+	for _, p := range removed {
+		delete(d.store, p+".md")
+		d.head++
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.delete", Actor: "agent", Bundle: "kb", Path: p})
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		d.store[name] = files[name]
+		d.head++
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "agent", Bundle: "kb", Path: strings.TrimSuffix(name, ".md")})
+	}
+}
+
+// storeSide answers the feed and the export as a server does from what the stand's store holds: the rows
+// after the cursor of the bundle named, and an archive of the base since the cursor. own, when set, is
+// the status both answer.
+func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	if strings.HasSuffix(r.URL.Path, "/export") {
+		d.exports = append(d.exports, r.URL.Query().Get("since"))
+	} else {
+		d.feeds = append(d.feeds, r.URL.Query().Encode())
+	}
+	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	var rows []change
+	for _, c := range d.rows {
+		if c.Cursor > since {
+			rows = append(rows, c)
+		}
+	}
+	// A delta since the cursor, as the route answers it: a concept is in it when a row after the cursor
+	// names it and no delete of it does, and a delete names what it removed.
+	store, removed := map[string]string{}, []string{}
+	for _, c := range rows {
+		name := c.Path + ".md"
+		if c.Kind == "concept.delete" {
+			removed = append(removed, c.Path)
+			delete(store, name)
+			continue
+		}
+		if data, ok := d.store[name]; ok {
+			store[name] = data
+		}
+	}
+	if since == 0 {
+		store = d.store // a whole export
+	}
+	head, own := d.head, d.own
+	d.mu.Unlock()
+	if own != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(own)
+		_, _ = fmt.Fprintf(w, `{"detail":%q}`, "the store's side is not answered")
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/changes") {
+		w.Header().Set("Content-Type", "application/json")
+		page, _ := json.Marshal(rows)
+		_, _ = fmt.Fprintf(w, `{"changes":%s,"next":%d,"has_more":false}`, page, head)
+		return
+	}
+	w.Header().Set("Content-Type", apiMIME)
+	_ = writeExport(w, store, service.ExportHead{Since: since, Cursor: head, Whole: since == 0, Removed: removed})
+}
+
+// writeExport is an export's archive as the route answers it: its entry first, then index.md and each
+// concept's file in path order.
+func writeExport(w io.Writer, store map[string]string, head service.ExportHead) error {
+	zw := gzip.NewWriter(w)
+	tw := tar.NewWriter(zw)
+	meta, _ := json.Marshal(head)
+	put := func(name string, data []byte) error {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: archiveMode, Size: int64(len(data))}); err != nil {
+			return err
+		}
+		_, err := tw.Write(data)
+		return err
+	}
+	err := put(apiExportMeta, meta)
+	if err == nil {
+		err = put(apiIndex, []byte("# kb\n"))
+	}
+	for _, name := range slices.Sorted(maps.Keys(store)) {
+		if err == nil {
+			err = put(name, []byte(store[name]))
+		}
+	}
+	if err == nil {
+		err = tw.Close()
+	}
+	if err == nil {
+		err = zw.Close()
+	}
+	return err
 }
 
 // serve is the door.
 func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		d.storeSide(w, r)
+		return
+	}
 	names, files, err := archiveFiles(r.Body)
 	d.mu.Lock()
 	d.hits++
@@ -48,6 +170,21 @@ func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
 	d.held = append(d.held, files)
 	d.queries = append(d.queries, r.URL.Query().Encode())
 	status, detail, answer := d.status, d.detail, d.answer
+	// An import the door takes is stored as it stores it: the base holds what the archive carried, one
+	// row a file.
+	if err == nil && d.status == 0 {
+		if d.store == nil {
+			d.store = map[string]string{}
+		}
+		for _, name := range names {
+			if d.store[name] == files[name] {
+				continue // unchanged: the door writes a row for what it stores alone
+			}
+			d.store[name] = files[name]
+			d.head++
+			d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "api:watch", Bundle: "kb", Path: strings.TrimSuffix(name, ".md")})
+		}
+	}
 	d.mu.Unlock()
 	if err != nil {
 		http.Error(w, "the archive was not read", http.StatusBadRequest)

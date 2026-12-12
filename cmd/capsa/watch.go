@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -85,28 +86,32 @@ func (e *stoppedError) Error() string {
 // write in. A lost file is a first pass again: the door itself stores nothing twice.
 type watchState struct {
 	Version int `json:"version"`
-	// Cursor is the place of the change feed a watch of the store → the folder holds. This command does
-	// not move it.
+	// Cursor is the place of the change feed the store → the folder reads from, the head of the last
+	// export a pass completed.
 	Cursor int64             `json:"cursor"`
 	Files  map[string]string `json:"files"`
+	// Gone is, for a path the folder no longer holds, the hash of what was last sent for it: the store's
+	// own copy of it — seen again by an export of the watch's import — is never written back.
+	Gone map[string]string `json:"gone,omitempty"`
 }
 
-// loadWatchState reads the state file; none, or one that is not the state's, is an empty state.
-func loadWatchState(path string) (watchState, error) {
+// loadWatchState reads the state file; none, or one that is not the state's, is an empty state — and is
+// said so: a watch with no state takes the store's side whole, since the beginning.
+func loadWatchState(path string) (watchState, bool, error) {
 	st := watchState{Version: watchStateVersion, Files: map[string]string{}}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return st, nil
+		return st, false, nil
 	}
 	if err != nil {
-		return st, fmt.Errorf("reading the state file: %w", err)
+		return st, false, fmt.Errorf("reading the state file: %w", err)
 	}
 	var read watchState
 	whole := json.Unmarshal(data, &read) == nil && read.Version == watchStateVersion && read.Files != nil
 	if !whole {
-		return st, nil
+		return st, false, nil
 	}
-	return read, nil
+	return read, true, nil
 }
 
 // save writes the state file in place of the old one: a rename, so a run cut while it writes leaves the
@@ -222,6 +227,8 @@ type watchCounts struct {
 	// skipped is, in the Obsidian way, the paths of the notes the adapter could not convert: they are
 	// left out of the archive, and each is one of failed.
 	skipped []string
+	// store is what the pass took from the store into the folder.
+	store storeCounts
 }
 
 // seen is how many Markdown files the walk found, read or not.
@@ -271,6 +278,8 @@ type watch struct {
 	state watchState
 	// afterWalk stands between the walk and what follows it; a test moves a file there.
 	afterWalk func()
+	// fresh says no state stood at the start: the store's side is taken whole, since the beginning.
+	fresh bool
 }
 
 func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, from string) (*watch, error) {
@@ -279,11 +288,11 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 		return nil, fmt.Errorf("watch: %w", err)
 	}
 	path := filepath.Join(home, watchDirName, slug+".json")
-	state, err := loadWatchState(path)
+	state, stood, err := loadWatchState(path)
 	if err != nil {
 		return nil, fmt.Errorf("watch: the state of %s: %w", slug, err)
 	}
-	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, from: from, path: path, state: state}, nil
+	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, from: from, path: path, state: state, fresh: !stood}, nil
 }
 
 // pass walks the folder, sends it as one archive when it differs from the state, and answers its counts.
@@ -306,10 +315,23 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	if w.afterWalk != nil {
 		w.afterWalk()
 	}
+	synced := w.state.Files
+	if w.from == "" {
+		// The feed first: what comes from the store is in the folder — and known to the store — before
+		// anything of the folder goes to it. The Obsidian way writes nothing back yet.
+		synced = maps.Clone(w.state.Files)
+		c, err := w.pull(ctx, &now, synced)
+		if err != nil {
+			n.took = time.Since(started)
+			return n, err
+		}
+		n, n.store = compare(synced, now), c
+		n.took, n.unread = time.Since(started), now.unread
+	}
 	if n.sent == 0 && n.gone == 0 {
 		// Nothing to send.
-		w.state.Files = now.sums
-		if len(n.unread) == 0 {
+		w.follow(synced, now.sums)
+		if len(n.unread) == 0 && !n.store.asked {
 			return n, errNothingToSend
 		}
 		return n, w.save()
@@ -318,7 +340,7 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		// A file gone alone deprecates nothing: it is dropped from the state, and with --prune the door
 		// is asked to take it from the store by the next pass that sends. In the Obsidian way it is a
 		// change like another — a link to the note is left as written now — and the folder goes again.
-		w.state.Files = now.sums
+		w.follow(w.state.Files, now.sums)
 		if n.gone == 0 && len(n.unread) == 0 {
 			return n, errNothingToSend
 		}
@@ -336,8 +358,26 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		n.note = strings.TrimSpace(n.note + " " + fmt.Sprintf("the prune took nothing: %d would go, more than a tenth of "+
 			"what an import gave", st.Prune.WouldDelete))
 	}
-	w.state.Files = now.sums
+	w.follow(synced, now.sums)
 	return n, w.save()
+}
+
+// follow makes the state's files the walk's, and a path the folder no longer holds keeps the hash of what
+// was last in the store for it: a later export of the watch's own import does not bring back a file the
+// person deleted. A path that comes back is forgotten.
+func (w *watch) follow(was, now map[string]string) {
+	for p, sum := range was {
+		if _, there := now[p]; !there {
+			if w.state.Gone == nil {
+				w.state.Gone = map[string]string{}
+			}
+			w.state.Gone[p] = sum
+		}
+	}
+	for p := range now {
+		delete(w.state.Gone, p)
+	}
+	w.state.Files = now
 }
 
 // noBundleError is the door's 404: the store holds no bundle of that name for this token. The door makes a
@@ -536,6 +576,9 @@ func (w *watch) once(ctx context.Context, out io.Writer, dry bool) error {
 // report prints a pass's lines: its line of counts, the door's account of what it left, and the paths of
 // the files that could not be read. Counts and paths: never a content, on either stream.
 func (w *watch) report(out io.Writer, n *watchCounts) {
+	if n.store.took() {
+		_, _ = fmt.Fprintln(out, n.store.line(w.slug))
+	}
 	_, _ = fmt.Fprintln(out, n.line(w.slug))
 	if n.note != "" {
 		_, _ = fmt.Fprintf(out, "watch %s: %s\n", w.slug, n.note)
@@ -671,6 +714,13 @@ folder goes again and deprecates nothing without --prune.
 
 The archive of a pass is the bytes the walk hashed: a file that moves under the pass — a save in flight —
 sends nothing, and the folder is walked again.
+
+The other direction, the store → the folder, is the feed first: at each pass the change feed is read
+since the cursor the state keeps, and when it names the watched base one export since the cursor is
+unpacked a file at a time — a file whose bytes differ is written as an editor saves, atomically; the
+same bytes are nothing. A file you changed since the last pass is left as it stands. A concept deleted
+in the store keeps its file, and with --prune takes it to .trash/. With no state file the first pass is
+a whole export, compared file by file. In the Obsidian way nothing is written back yet.
 
 --once is one pass and exit 0: the way of a cron. --dry-run walks and reports, and sends nothing. Ctrl-C
 ends the pass in flight. A server not reached is asked again, with a backoff to 60 s. A token the server
