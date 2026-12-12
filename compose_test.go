@@ -413,7 +413,7 @@ func TestComposeRunsThePublishedImage(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(release, &published))
 	require.NotEmpty(t, published.Version)
-	assert.Equal(t, "ghcr.io/svetlovtech/capsa:${CAPSA_IMAGE_TAG:-"+published.Version+"}", doc.Services["capsa"].Image,
+	assert.Equal(t, "ghcr.io/svetlovtech/capsa-server:${CAPSA_IMAGE_TAG:-"+published.Version+"}", doc.Services["capsa"].Image,
 		"the published image, and the release this tree is as the tag's default")
 }
 
