@@ -120,9 +120,74 @@ func copyBase(ctx context.Context, home *sql.Conn, tx *sql.Tx, bundleID string, 
 	return counts, nil
 }
 
+// copyWriter is the home's end of a copy's pipe.
+type copyWriter interface {
+	io.WriteCloser
+	CloseWithError(error) error
+}
+
+// copyPipe makes the pipe that joins the two sides of a table's copy: the read end the destination reads and the
+// write end the home writes, for the copy that runs under src. A test holds the write end inside a copy.
+var copyPipe = func(context.Context) (*io.PipeReader, copyWriter) {
+	pr, pw := io.Pipe()
+	return pr, pw
+}
+
+// copyLook is how long the destination's side waits for the home's next bytes before it looks again whether its own
+// copy has failed.
+const copyLook = time.Second
+
+// readChunk is what one read of a copy's pipe gave: the bytes, cut to what was read, and its error. The buffer is
+// the read's own and goes with it.
+type readChunk struct {
+	buf []byte
+	err error
+}
+
+// lookingReader is the read end of a copy's pipe as the destination reads it. A read that waits copyLook and is given
+// nothing returns with nothing, and the destination's copy looks between two reads whether it has failed: a copy that
+// failed waits for its reader to end, and the reader — given nothing while the home is stalled before its next
+// bytes — would hold the home's transaction, and its locks, for as long as the home stalled. The pipe is read by a
+// goroutine of its own, because a read of it cannot be left in time: the goroutine stands to the copy's end and goes
+// then, the pipe being closed.
+type lookingReader struct {
+	got  chan readChunk
+	over chan struct{}
+}
+
+func newLookingReader(pr *io.PipeReader) *lookingReader {
+	l := &lookingReader{got: make(chan readChunk), over: make(chan struct{})}
+	go func() {
+		for {
+			buf := make([]byte, 64<<10)
+			n, err := pr.Read(buf)
+			select {
+			case l.got <- readChunk{buf: buf[:n], err: err}:
+			case <-l.over:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return l
+}
+
+func (l *lookingReader) Read(p []byte) (int, error) {
+	select {
+	case c := <-l.got:
+		return copy(p, c.buf), c.err
+	case <-time.After(copyLook):
+		return 0, nil
+	}
+}
+
 // copyBaseTable carries one table's rows of the base — in the driver's binary form, so no text, no vector and no
-// number is decoded on the way — and answers how many were written. An error ends the copy, and the error of the side
-// that wrote is answered over the error of the side that only followed it to its end.
+// number is decoded on the way — and answers how many were written. An error ends the copy on both sides: the pipe's
+// end is closed to the side that follows, and the home's copy — the only one that holds the home's transaction — is
+// cut. The error of the side that wrote is answered over the error of the side that only followed it to its end, and
+// the home's side is waited for before either connection is let go.
 func copyBaseTable(ctx context.Context, home, dst *sql.Conn, t baseTable) (int64, error) {
 	columns, err := tableColumns(ctx, home, t.name)
 	if err != nil {
@@ -133,7 +198,11 @@ func copyBaseTable(ctx context.Context, home, dst *sql.Conn, t baseTable) (int64
 	read := `COPY (SELECT ` + list + ` FROM ` + t.name + ` WHERE ` + strings.ReplaceAll(t.where, "$1", base) + `) TO STDOUT (FORMAT BINARY)`
 	write := `COPY ` + t.name + ` (` + list + `) FROM STDIN (FORMAT BINARY)`
 
-	pr, pw := io.Pipe()
+	src, cutSource := context.WithCancel(ctx)
+	defer cutSource()
+	pr, pw := copyPipe(src)
+	reading := newLookingReader(pr)
+	defer close(reading.over)
 	readErr := make(chan error, 1)
 	go func() {
 		err := home.Raw(func(dc any) error {
@@ -141,7 +210,7 @@ func copyBaseTable(ctx context.Context, home, dst *sql.Conn, t baseTable) (int64
 			if !ok {
 				return errors.New("the driver's connection is not pgx's")
 			}
-			if _, err := c.Conn().PgConn().CopyTo(ctx, pw, read); err != nil {
+			if _, err := c.Conn().PgConn().CopyTo(src, pw, read); err != nil {
 				return mapErr(err)
 			}
 			return nil
@@ -154,27 +223,44 @@ func copyBaseTable(ctx context.Context, home, dst *sql.Conn, t baseTable) (int64
 		}
 		readErr <- err
 	}()
+	// The read end ends when the caller's context does, whatever the destination's copy does meanwhile: a write of
+	// the home that waits for a reader returns then, and never at the destination's pleasure.
+	over := make(chan struct{})
+	defer close(over)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = pr.CloseWithError(ctx.Err())
+		case <-over:
+		}
+	}()
 	var rows int64
 	err = dst.Raw(func(dc any) error {
 		c, ok := dc.(*stdlib.Conn)
 		if !ok {
 			return errors.New("the driver's connection is not pgx's")
 		}
-		tag, err := c.Conn().PgConn().CopyFrom(ctx, pr, write)
+		tag, err := c.Conn().PgConn().CopyFrom(ctx, reading, write)
 		if err != nil {
 			return mapErr(err)
 		}
 		rows = tag.RowsAffected()
 		return nil
 	})
-	// A side that failed lets the other end: the pipe is closed to it with the error.
+	failedInto := err != nil
 	if err != nil {
+		// The destination failed: the pipe is closed to the home and its copy is cut, so it ends now and not when
+		// the home comes to its next bytes.
 		_ = pr.CloseWithError(err)
+		cutSource()
 	}
 	if readErr := <-readErr; readErr != nil && err == nil {
 		err = readErr
 	}
 	if err != nil {
+		if failedInto {
+			return 0, fmt.Errorf("copy %s into the base's database: %w", t.name, err)
+		}
 		return 0, fmt.Errorf("copy %s: %w", t.name, err)
 	}
 	return rows, nil

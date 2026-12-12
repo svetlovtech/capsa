@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"testing"
 	"time"
@@ -761,4 +762,125 @@ func TestAWriteInABasesOwnDatabaseHoldsNoConnectionOfTheHome(t *testing.T) {
 	left, err := baseRowCounts(ctx, db, "b1")
 	require.NoError(t, err)
 	assert.Zero(t, left["concepts"], "and not in the home")
+}
+
+// heldWrite is the home's end of a copy's pipe, held as a home is that stalls before its next bytes: the first bytes
+// go as the copy wrote them, and then the end stands until the copy is let or its own context ends. A table's copy
+// is written by one goroutine, so nothing guards its flag.
+type heldWrite struct {
+	pw    *io.PipeWriter
+	let   <-chan struct{}
+	ended <-chan struct{}
+	cut   func() error
+	held  chan<- struct{}
+	wrote bool
+}
+
+// stand waits as a stalled home does: until the copy is let, or its context ends.
+func (h *heldWrite) stand() error {
+	select {
+	case <-h.let:
+		return nil
+	case <-h.ended:
+		return h.cut()
+	}
+}
+
+func (h *heldWrite) Write(p []byte) (int, error) {
+	if !h.wrote {
+		h.wrote = true
+		n, err := h.pw.Write(p)
+		h.held <- struct{}{}
+		return n, err
+	}
+	if err := h.stand(); err != nil {
+		return 0, err
+	}
+	return h.pw.Write(p)
+}
+
+func (h *heldWrite) Close() error {
+	_ = h.stand()
+	return h.pw.Close()
+}
+
+func (h *heldWrite) CloseWithError(err error) error {
+	_ = h.stand()
+	return h.pw.CloseWithError(err)
+}
+
+// homeLocks is how many locks the sessions of this database hold on the tables that carry a base's rows and on the
+// audit's number: what a move holds from its first statement to its end.
+func homeLocks(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var held int
+	require.NoError(t, db.QueryRowContext(context.Background(), `SELECT count(*) FROM pg_locks WHERE granted AND
+		(relation IN (SELECT to_regclass(n) FROM unnest($1::text[]) n) OR
+		 (locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())))`,
+		baseTableNames()).Scan(&held))
+	return held
+}
+
+// A failure of the destination's copy inside a table ends the home's copy: the base's database refuses the base's
+// first row, and the home's side — which stands as a home that stalls before its next bytes does — is let go. The
+// move answers the destination's error inside the context's bound, the home holds no lock of the move, the home is as
+// it was and the database that was made is taken back. Before the fix the destination's copy waited for its reader
+// for as long as the home stood: the move ended at the bound, with the context's error.
+func TestAFailureOfTheDestinationsCopyEndsTheHomesCopyAndFreesTheHome(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	before, err := baseRowCounts(context.Background(), db, "b1")
+	require.NoError(t, err)
+	// The bound is the move's own and wide: the move ends one copy-look after the refusal, whatever a slow machine
+	// makes of a second.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	plain := copyPipe
+	t.Cleanup(func() { copyPipe = plain })
+	let := make(chan struct{})
+	defer close(let)
+	held := make(chan struct{}, 1)
+	copyPipe = func(src context.Context) (*io.PipeReader, copyWriter) {
+		copyPipe = plain // the tables after the first are copied as they always are
+		pr, pw := io.Pipe()
+		return pr, &heldWrite{pw: pw, let: let, ended: src.Done(), cut: src.Err, held: held}
+	}
+	// The destination refuses the base's own row inside the copy: bundles is the first table a copy writes.
+	refusing := func(ctx context.Context, database string) (store.Store, error) {
+		ddb, err := Open(mustInDatabase(t, dsn, database))
+		if err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() { _ = ddb.Close() })
+		_, err = ddb.ExecContext(ctx, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'the destination refuses the row' USING ERRCODE = 'check_violation'; END $$;
+			CREATE TRIGGER refuse BEFORE INSERT ON bundles FOR EACH ROW EXECUTE FUNCTION refuse()`)
+		require.NoError(t, err)
+		return open(ctx, database)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, refusing, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
+		ended <- err
+	}()
+	// The home is inside its copy, its first bytes taken by the destination: the move holds the home meanwhile.
+	select {
+	case <-held:
+	case err := <-ended:
+		t.Fatalf("the move ended before the home's side stood: %v", err)
+	case <-ctx.Done():
+		t.Fatal("the home's side never stood inside its copy")
+	}
+	assert.Positive(t, homeLocks(t, db), "the move holds the home while its copy stands")
+	err = <-ended
+	require.Error(t, err)
+	require.NoError(t, ctx.Err(), "the move ended at the context's bound, not at the destination's failure")
+	assert.ErrorContains(t, err, "copy bundles into the base's database: postgres: the server answered SQLSTATE 23514",
+		"the error names the destination and its refusal")
+	assert.Zero(t, homeLocks(t, db), "the home holds no lock of the move")
+	after, err := baseRowCounts(context.Background(), db, "b1")
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the home is as it was")
+	stands, err := s.HasDatabase(context.Background(), name)
+	require.NoError(t, err)
+	assert.False(t, stands, "the database that was made is taken back")
 }
