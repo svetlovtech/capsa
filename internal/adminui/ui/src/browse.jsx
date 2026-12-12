@@ -454,9 +454,11 @@ function DiffPart({ part, open, onToggle }) {
         <p className="state">No line changed in the {part.name.toLowerCase()}.</p>
       ) : (
         <ol className="diff-lines" role="list" aria-label={`${part.name}, line by line`}>
+          // A fold is keyed by its number: opened, it keeps its node, and the
+          // focus a keyboard left on it.
           {rows.map((row, i) =>
             row.kind === 'fold' ? (
-              <li key={i} className="diff-fold">
+              <li key={`f${row.fold}`} className="diff-fold">
                 <button
                   type="button"
                   className="diff-toggle"
@@ -468,11 +470,11 @@ function DiffPart({ part, open, onToggle }) {
               </li>
             ) : row.kind === 'pair' ? (
               [
-                <DiffLine key={`${i}d`} kind="del" line={row.del} paired />,
-                <DiffLine key={`${i}a`} kind="add" line={row.add} paired />,
+                <DiffLine key={`pd${i}`} kind="del" line={row.del} paired />,
+                <DiffLine key={`pa${i}`} kind="add" line={row.add} paired />,
               ]
             ) : (
-              <DiffLine key={i} kind={row.kind} line={row.line} />
+              <DiffLine key={`${row.kind}${row.line.n}`} kind={row.kind} line={row.line} />
             ),
           )}
         </ol>
