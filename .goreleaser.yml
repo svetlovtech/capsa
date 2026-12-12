@@ -179,7 +179,7 @@ release:
     - **A base can live in a database of its own.** `CAPSA_DATABASE_PER_BASE` (`off` by default; the role needs `CREATEDB`): a base lives in a database of its own, and a search that names no base asks every database the token may read.
     - **The commands.** `capsa mcp` is a bridge — it carries a client's stdio to a server's `/mcp` and opens no database — and `capsa import` and `capsa export` are clients of that server too. `capsa init` asks its way at a terminal; `capsa example` writes a first bundle; `capsa backup` and `capsa restore` are the whole store in one command each.
     - **The images.** `capsa-server` and `capsa-pg` take the names they are known by, and the all-in-one `capsa-standalone` runs the database and the server in one container — each for linux/amd64 and linux/arm64.
-    - **What an operator reads.** `GET /metrics` answers the process's counts as Prometheus reads them, and the console's Activity has a **Journal** of the calls.
+    - **What an operator reads.** `GET /metrics` answers the process's counts for Prometheus; the console has a **Journal** of the calls; `memory_health` answers a review beside the hygiene.
 
     **Read this before you run it.**
 
