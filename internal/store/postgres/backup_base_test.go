@@ -462,7 +462,7 @@ func asRole(t *testing.T, dsn, role string) string {
 
 // handed is a template an administrator made — from template0, with the two extensions — and handed over to the
 // role: the role owns it, and brings it to the head itself, so the tables of a base's copy are its own to drop.
-func handed(t *testing.T, p *testdb.PG, own string, name string) {
+func handed(t *testing.T, p *testdb.PG, own, name string) {
 	t.Helper()
 	db := p.DB(t)
 	_, err := db.ExecContext(t.Context(), `CREATE DATABASE "`+name+`" TEMPLATE template0`)
