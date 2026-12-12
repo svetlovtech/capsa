@@ -40,18 +40,26 @@ func (s *Service) LintHygieneAs(ctx context.Context, slug string) (*LintReport, 
 	return s.lintWithHygiene(ctx, &store.Token{Name: "cli"}, slug)
 }
 
-// lintWithHygiene is the one read behind Hygiene: the bundle linted once,
-// and the summary built over the report and the concepts by the one grouping
-// both make (okf.HygieneOf).
+// lintWithHygiene is the one read behind Hygiene: the bundle linted once, and the summary built over
+// the report and the concepts by the one grouping both make (okf.HygieneOf).
 func (s *Service) lintWithHygiene(ctx context.Context, tok *store.Token, slug string) (*LintReport, *Hygiene, error) {
-	b, scan, err := s.storedBundle(ctx, tok, slug)
+	b, scan, report, err := s.lintStored(ctx, tok, slug)
 	if err != nil {
 		return nil, nil, err
 	}
+	return report, &Hygiene{HygieneSummary: *okf.HygieneOf(b.Slug, &report.LintReport, okf.FactsOf(scan.Concepts))}, nil
+}
+
+// lintStored is the one read and the one lint behind the hygiene and the review: the bundle resolved and
+// visible to the token, its concepts read and linted once. The scan is returned for what the lint saw of
+// the concepts, and the bundle for the store the base's rows are read from.
+func (s *Service) lintStored(ctx context.Context, tok *store.Token, slug string) (b *store.Bundle, scan *okf.Bundle, report *LintReport, err error) {
+	if b, scan, err = s.storedBundle(ctx, tok, slug); err != nil {
+		return nil, nil, nil, err
+	}
 	rep, err := okf.LintBundle(scan, okf.LintOptions{})
 	if err != nil {
-		return nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
+		return nil, nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
 	}
-	report := &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: LintSourceStored, LintReport: *rep}
-	return report, &Hygiene{HygieneSummary: *okf.HygieneOf(b.Slug, rep, okf.FactsOf(scan.Concepts))}, nil
+	return b, scan, &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: LintSourceStored, LintReport: *rep}, nil
 }

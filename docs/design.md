@@ -406,6 +406,20 @@ deprecated or rewritten by a count. Nothing decays: a half-life is the
 corpus's to choose and it buries the rare-but-critical fact; the time of the
 last read stands in the row for the one who wants to weigh it.
 
+**A review is a list, never a verdict (2026-12-12).** The linter already
+knows what a cleanup looks for — a concept past its own date, a broken link, an
+island — and on a large bundle its findings are a page no agent reads to the
+end. So `memory_health` takes `review` and ranks what the one lint of the
+hygiene found: a candidate for each concept that carries a finding of one of
+six rules, the rare and the grave first. It answers a path, the rule and the
+figures — the count of findings and the days since the last write — and
+nothing of the content: the agent reads the concept before it changes
+anything. No score joins the reasons, because the order of six rules is a
+choice a person can read and argue with, and a score is not; and `age_days` is
+a figure to sort by, never a verdict, because a period by type would be one
+the product invents against the specification. Nothing is written and no model
+is called.
+
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP

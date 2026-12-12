@@ -84,15 +84,15 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 18 254 | 18 254 |
-| `all` | `write` | 15 | 29 875 | 29 875 |
-| `all` | `all` | 15 | 29 875 | 29 875 |
+| `all` | `read` | 8 | 19 268 | 19 268 |
+| `all` | `write` | 15 | 30 889 | 30 889 |
+| `all` | `all` | 15 | 30 889 | 30 889 |
 | `memory` | `read` | 5 | 11 956 | 11 956 |
 | `memory` | `write` | 8 | 17 287 | 17 287 |
 | `memory` | `all` | 8 | 17 287 | 17 287 |
-| `memory+lint` | `read` | 7 | 16 665 | 16 665 |
-| `memory+lint` | `write` | 10 | 21 996 | 21 996 |
-| `memory+lint` | `all` | 10 | 21 996 | 21 996 |
+| `memory+lint` | `read` | 7 | 17 679 | 17 679 |
+| `memory+lint` | `write` | 10 | 23 010 | 23 010 |
+| `memory+lint` | `all` | 10 | 23 010 | 23 010 |
 | `memory+tasks` | `read` | 6 | 13 545 | 13 545 |
 | `memory+tasks` | `write` | 13 | 25 166 | 25 166 |
 | `memory+tasks` | `all` | 13 | 25 166 | 25 166 |
@@ -122,7 +122,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 | `memory_search` | Every chunk text is shortened first, to the same number of bytes, each ending with ` …(+N bytes)`. When the hits' metadata does not fit, hits go from the end and `hits_dropped` says how many. |
 | `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
 | `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |
-| `memory_health` | The rows are fitted to the budget and the figures never go: `truncated: true` and `rest_in`. |
+| `memory_health` | The rows are fitted to the budget and the figures never go: `truncated: true` and `rest_in`, measured with the rows that stay. With `review` the page loses candidates after the rows — each shorter page by the size of the answer it encodes, its cursor with it — and the cursor follows the last one kept. Under a budget that holds no candidate beside the figures the call is an error naming the budget, as under one that holds the figures alone not. |
 | `memory_store` | A list's answer over the budget loses `near` first, from the last item that has one (`fallback_reason: "cut by the byte budget"`, `related` empty); under a budget no list of that size fits, the items go from the end and `truncated: true`. Every item is stored: `memory_get` names the version of one the answer does not. |
 
 ## 5. Pagination
@@ -132,6 +132,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 | `memory_list` | Opaque and stable: it names the last path a page returned and carries the listing's filters; a cursor sent with another bundle or filter is refused. Not signed: the token's bundle restriction is applied on every call. | 100 by default, at most 500 |
 | `task_list` | The same | 50 by default, at most 200 |
 | `memory_changes` | Not opaque: `since` and `next_cursor` are the audit log's row id — `0` the beginning, absent a baseline at the head (§6a) | 100 by default, at most 500 |
+| `memory_health` | A review's page: opaque, `memory_list`'s — it carries the bundle and the reason it was answered for, and one sent with another is refused, as one this server did not issue is; each cause ends with what to do next. | 50 by default, at most 100 |
 
 A default `memory_list` page of more than 50 rows (neither `limit` nor
 `fields`) is slim: `path`, `type`, `title`, `status` and `version` a row, and
@@ -233,7 +234,36 @@ and nothing changes.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required, never together; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source, errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft runs one file's rules and cannot be fixed here ([lint.md](lint.md)). |
-| `memory_health` | read | `bundle` | With one, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). Without one, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. Counts and identifiers only. |
+| `memory_health` | read | `bundle`, `review`, `limit` (1–100), `cursor` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review. Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. Counts and identifiers only. |
+
+**A review.** The hygiene counts; a review ranks. With `review` — one reason
+below, or `all` — `memory_health` answers a page of the bundle's candidates:
+concepts that carry a finding of one of these rules, ranked by the first
+reason they carry and then by path — the rare and the grave first, the
+numerous last.
+
+| Place | Reason | The rule | A candidate by it is |
+| --- | --- | --- | --- |
+| 1 | `stale` | `OKF-I005` | a concept past its own `stale_after` |
+| 2 | `shared_title` | `CAPSA-I017` | a concept whose title another has |
+| 3 | `superseded_loop` | `OKF-W024` | a deprecated concept whose chain of supersession closes on itself |
+| 4 | `links_to_deprecated` | `OKF-I015` | a live concept that links to a deprecated one |
+| 5 | `island` | `CAPSA-I015` | a live concept no link touches |
+| 6 | `dangling_link` | `OKF-I007` | a live concept with a link to a target outside the bundle |
+
+`review` naming one reason keeps the candidates that carry it, in the order of
+`all`; `total` is how many the review asked for and `by_reason` a count a
+reason, of the bundle. The order's path is the path as the answer returns
+it — the cursor compares it. A candidate's `version` and `age_days` are read
+with the content that was linted: a concept written between the lint and
+that read is left out of the page, and the next review, after the write,
+answers it. A candidate is identifiers and figures alone — no
+title, no description, no line of a body. `figures.age_days` is the days since
+the concept's last write: a number to sort and compare by, with no period and
+no threshold behind it. A review is a list and never a verdict
+([design.md](design.md) §7). A Task that depends on a deprecated concept
+(`CAPSA-W003`) is none of the reasons, and a deprecated concept is a candidate
+by `superseded_loop` alone.
 
 ### Tasks
 
