@@ -148,3 +148,44 @@ func TestABaseMadeWithTheSettingOffIsTheHomes(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM bundles WHERE database IS NOT NULL`).Scan(&withDatabase))
 	assert.Zero(t, withDatabase)
 }
+
+// A base a first write makes is made in a database of its own before the concept's request, and so is one an import
+// makes: stored, never a draft, with its audit row in the home under the actor of the write. With the setting off both
+// are the drafts they were: nothing stands in the home.
+func TestABaseAFirstWriteMakesIsItsOwn(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+
+	b, err := svc.bundleForWrite(ctx, &store.Token{Name: "agent"}, "fresh-write")
+	require.NoError(t, err)
+	assert.False(t, fresh(b), "stored, not a draft")
+	assert.Equal(t, store.DatabaseName(b.ID, b.Slug), b.Database)
+	audit := mustAudit(t, home, "bundle.create", "fresh-write")
+	assert.Equal(t, "agent", audit.Actor)
+
+	m, written, err := svc.importTarget(ctx, "cli:import", "fresh-import", "Fresh", "An import", "0.3", nil)
+	require.NoError(t, err)
+	assert.False(t, written, "the making has a row of its own: the import's says what the import changed")
+	assert.False(t, fresh(m))
+	assert.Equal(t, "Fresh", m.Title, "the draft's data is the base's")
+	audit = mustAudit(t, home, "bundle.create", "fresh-import")
+	assert.Equal(t, "cli:import", audit.Actor)
+	for _, made := range []*store.Bundle{b, m} {
+		t.Cleanup(func() {
+			_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+made.Database+`" WITH (FORCE)`)
+		})
+	}
+
+	off := New(home, nil, logger, Config{})
+	d, err := off.bundleForWrite(ctx, &store.Token{Name: "agent"}, "draft-off")
+	require.NoError(t, err)
+	assert.True(t, fresh(d), "with the setting off a first write still meets a draft")
+	d, _, err = off.importTarget(ctx, "cli:import", "draft-off", "Fresh", "", "0.3", nil)
+	require.NoError(t, err)
+	assert.True(t, fresh(d))
+	_, err = home.GetBundle(ctx, "draft-off")
+	assert.ErrorIs(t, err, store.ErrNotFound, "nothing is written for a draft")
+}

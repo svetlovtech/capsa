@@ -97,7 +97,13 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
-	return store.DraftBundle(slug, "", "", "0.3", s.bundleSettings()), nil
+	draft := store.DraftBundle(slug, "", "", "0.3", s.bundleSettings())
+	if s.baseStores == nil {
+		return draft, nil
+	}
+	// A base in a database of its own is made before the concept's request — never inside it: its database stands
+	// when the request is sent to it. A write refused after this leaves the base, empty.
+	return s.makeOwnBase(ctx, tok.Name, draft)
 }
 
 // bundlePolicy is what a write asks of a stored bundle before anything else: the token's restriction,
@@ -116,15 +122,15 @@ func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 
 // importTarget is the bundle an import writes into: a stored one — whose metadata the import
 // refreshes when the directory says something else, one request of its own — or a draft that the first
-// concept it stores creates. The answer carries the stored id, and says whether the record was
-// written: the bundle changed then. The refresh goes Unawaited: the sequence's one awaited write is
+// concept it stores creates — in a database of its own, made before the first request, when the setting is on. The
+// answer carries the stored id, and says whether the record was written: the bundle changed then. The refresh goes Unawaited: the sequence's one awaited write is
 // the audit row that ends it (store/doc.go). A record that already says what the import would write
 // is not sent.
 //
 // manifest is what the imported index.md states; nil is a file that stated none readably (CAPSA-W008),
 // and a stored bundle then keeps the manifest it had. The defaults take the bundle's away: the store
 // says what the last import's file said.
-func (s *Service) importTarget(ctx context.Context, slug, title, description, version string, manifest *okf.Manifest) (*store.Bundle, bool, error) {
+func (s *Service) importTarget(ctx context.Context, actor, slug, title, description, version string, manifest *okf.Manifest) (*store.Bundle, bool, error) {
 	if version == "" {
 		version = "0.3"
 	}
@@ -153,7 +159,13 @@ func (s *Service) importTarget(ctx context.Context, slug, title, description, ve
 	if err != nil {
 		return nil, false, err
 	}
-	return store.DraftBundle(slug, title, description, version, settings), false, nil
+	draft := store.DraftBundle(slug, title, description, version, settings)
+	if s.baseStores == nil {
+		return draft, false, nil
+	}
+	// Made with a row of its own (bundle.create): the import's row says what the import changed, not this.
+	made, err := s.makeOwnBase(ctx, actor, draft)
+	return made, false, err
 }
 
 // sameRecord says whether a stored bundle already says what an import would write of it. The settings
@@ -249,7 +261,7 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	// A base in a database of its own is made by its own sequence: the registry's row, the database, the base's row
 	// in it, the audit row.
 	if s.baseStores != nil {
-		return s.makeOwnBase(ctx, actor, slug, title, description)
+		return s.makeOwnBase(ctx, actor, store.DraftBundle(slug, title, description, "0.3", s.bundleSettings()))
 	}
 	b, err := s.repo.CreateBundle(ctx, slug, title, description, "0.3", s.bundleSettings(),
 		&store.AuditRow{Actor: actor, Action: "bundle.create", Extra: map[string]any{"slug": slug}})

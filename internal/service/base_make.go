@@ -19,21 +19,22 @@ var ErrNoCreatedB = errors.New("capsa: the role may not make a database")
 // three statements an administrator runs. 503 on the admin API.
 var ErrNoTemplate = errors.New("capsa: the template database is missing")
 
-// makeOwnBase makes a base in a database of its own: the registry's row in the home, naming the database → the
-// database, a copy of the template → the base's row in it, the same id, slug and data, naming no database → the
-// audit row bundle.create in the home, the awaited write that ends the sequence. A failure after the row was written
-// takes the base back — the database when it was made, then the row — and names beside its cause what it could not
-// take back. The answer is the registry's row.
-func (s *Service) makeOwnBase(ctx context.Context, actor, slug, title, description string) (*store.Bundle, error) {
+// makeOwnBase makes a base in a database of its own from the draft a caller prepared — its id, slug and data: the
+// registry's row in the home, naming the database → the database, a copy of the template → the base's row in it, the
+// same id, slug and data, naming no database → the audit row bundle.create in the home, the awaited write that ends
+// the sequence. A failure after the row was written takes the base back — the database when it was made, then the
+// row — and names beside its cause what it could not take back. The answer is the registry's row: a stored one, never
+// a draft.
+func (s *Service) makeOwnBase(ctx context.Context, actor string, draft *store.Bundle) (*store.Bundle, error) {
 	if err := s.mayMakeBase(ctx); err != nil {
 		return nil, err
 	}
-	b := store.DraftBundle(slug, title, description, "0.3", s.bundleSettings())
-	b.Database = store.DatabaseName(b.ID, slug)
+	b := draft
+	b.Database = store.DatabaseName(b.ID, b.Slug)
 	// The row goes first and alone: its audit row is written when the base stands whole, never before.
 	row, err := s.repo.StoreBundle(ctx, b, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create bundle %s: %w", slug, err)
+		return nil, fmt.Errorf("create bundle %s: %w", b.Slug, err)
 	}
 	made := false
 	unmade := func(err error) error {
@@ -43,18 +44,18 @@ func (s *Service) makeOwnBase(ctx context.Context, actor, slug, title, descripti
 		return errors.Join(err, s.takeBack(ctx, b, made))
 	}
 	if err := s.repo.CreateDatabase(ctx, b.Database, store.TemplateDatabase); err != nil {
-		return nil, unmade(fmt.Errorf("create bundle %s: %w", slug, err))
+		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
 	made = true
 	if err := s.rowInOwnDatabase(ctx, row); err != nil {
-		return nil, unmade(fmt.Errorf("create bundle %s: %w", slug, err))
+		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
-	detail, err := json.Marshal(baseDetail{Slug: slug, Database: b.Database})
+	detail, err := json.Marshal(baseDetail{Slug: b.Slug, Database: b.Database})
 	if err != nil {
-		return nil, unmade(fmt.Errorf("create bundle %s: %w", slug, err))
+		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
-	if err := s.repo.Audit(ctx, "", actor, "bundle.create", row.ID, slug, detail); err != nil {
-		return nil, unmade(fmt.Errorf("create bundle %s: %w", slug, err))
+	if err := s.repo.Audit(ctx, "", actor, "bundle.create", row.ID, b.Slug, detail); err != nil {
+		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
 	return row, nil
 }

@@ -250,7 +250,7 @@ func indexManifest(b *okf.Bundle) *okf.Manifest {
 // runImport is the body of an import: the sequence of its requests. Nothing is
 // read from the directory inside it: the first write stands after every read.
 func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, manifest *okf.Manifest, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
-	bundle, written, err := s.importTarget(ctx, slug, title, b.Description, b.Version, manifest)
+	bundle, written, err := s.importTarget(ctx, actor, slug, title, b.Description, b.Version, manifest)
 	if err != nil {
 		return nil, err
 	}
