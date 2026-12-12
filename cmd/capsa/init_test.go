@@ -122,6 +122,9 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	assert.Equal(t, "local", doc.Embeddings)
 	require.Len(t, docker.ups, 1, "one `up -d`, in the home")
 	assert.Contains(t, docker.ups[0], "-p "+doc.Server.Project+" -f compose.yaml -f docker-compose.host.yml up -d")
+	// Compose is run with a quiet pull: its progress is not printed before the home's own lines.
+	assert.Equal(t, []string{"compose", "-p", doc.Server.Project, "-f", "compose.yaml", "-f", "docker-compose.host.yml", "up", "-d", "--quiet-pull"},
+		composeUpArgs(doc.Server.Project, []string{"compose.yaml", "docker-compose.host.yml"}))
 	assert.Contains(t, out.stderr, "waiting for capsa on 127.0.0.1:8116 (up to 2m0s)")
 	assert.Contains(t, out.stderr, "still waiting for capsa on 127.0.0.1:8116: 10s")
 	assert.Contains(t, out.stderr, "stopped at ready: the env file stands")

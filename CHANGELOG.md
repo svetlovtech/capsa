@@ -9,6 +9,10 @@
 - **cli** — `capsa init` with Compose looks at its two ports before anything is written: a port another server holds on the loopback (a PostgreSQL of the host's own on 5432, most often) is a usage error — one line naming the port and `--database-port` or `--http-port` — and the home is left as it was: no env file, no compose file, no container. A container of the home's own may hold a port, as on a rerun
 - **cli** — where no embeddings endpoint is set, the end of `capsa init` names the way to search by meaning under `next:` — two settings of the env file, and `capsa index` after it — and the document of `capsa example` says the same in one line (`embeddings`)
 
+### Changed
+
+- **cli** — `capsa init` with Compose pulls quietly: the image's progress is not printed before the home's own lines
+
 ## [0.6.0] - 2026-12-12
 
 A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.

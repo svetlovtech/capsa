@@ -398,11 +398,7 @@ func (dockerCLI) Up(ctx context.Context, dir, project string, files []string) er
 	if err != nil {
 		return errors.New("`docker` is not on the PATH")
 	}
-	args := []string{"compose", "-p", project}
-	for _, f := range files {
-		args = append(args, "-f", f)
-	}
-	cmd := exec.CommandContext(ctx, path, append(args, "up", "-d")...) // #nosec G204 -- Compose, arguments built here
+	cmd := exec.CommandContext(ctx, path, composeUpArgs(project, files)...) // #nosec G204 -- Compose, arguments built here
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	cmd.Env = dockerEnv()
@@ -410,6 +406,16 @@ func (dockerCLI) Up(ctx context.Context, dir, project string, files []string) er
 		return fmt.Errorf("docker compose up: %w", err)
 	}
 	return nil
+}
+
+// composeUpArgs is Compose's command for the server of a home, as `up` runs it. The pull is
+// quiet: its progress was forty-four lines on a first start, before the home's own lines.
+func composeUpArgs(project string, files []string) []string {
+	args := []string{"compose", "-p", project}
+	for _, f := range files {
+		args = append(args, "-f", f)
+	}
+	return append(args, "up", "-d", "--quiet-pull")
 }
 
 // Holds asks the daemon whether a container of the home's project publishes the port: one that
