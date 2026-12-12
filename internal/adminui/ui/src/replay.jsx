@@ -11,7 +11,7 @@
 // same frame as text.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
-import { isAdmin, NO_BASE } from './access.js'
+import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { StarReader } from './map.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
@@ -1002,5 +1002,16 @@ export default function ReplayScreen({ route, me }) {
     slug = ''
   }
   const admin = isAdmin(me)
+  // A base the session is not given is never asked: the line says so, with
+  // the way back (docs/roles.md).
+  if (slug && levelOn(me, slug) === null)
+    return (
+      <View title={`Replay · ${slug}`}>
+        <ScreenSwitch screens={ACTIVITY_SCREENS} />
+        <p className="state" role="status">
+          {notGiven(slug)} <Link to="/replay">Every base</Link>.
+        </p>
+      </View>
+    )
   return slug ? <Replay key={slug} slug={slug} admin={admin} /> : <ReplayHead admin={admin} />
 }

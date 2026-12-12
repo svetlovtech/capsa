@@ -492,9 +492,18 @@ func TestAWriteOfABaseIsAWriters(t *testing.T) {
 	} {
 		assert.Contains(t, reader, needle)
 	}
-	// A base the session is not given is 404 at the server: the console reads
-	// the session again on a 404 as on a 403, and the rail follows a grant taken.
+	// A base the session is not given is 404 at the server: no screen naming a
+	// base asks it — each answers the line — and the console reads the session
+	// again on a 404 as on a 403, so the rail follows a grant taken.
 	assert.Contains(t, sources(t, ".js")["ui/src/api.js"], "(res.status === 403 || res.status === 404) && session")
+	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "board.jsx", "hygiene.jsx"} {
+		assert.Contains(t, all["ui/src/"+name], "notGiven(")
+	}
+	// The screens that name a base in their address ask nothing of one the
+	// session is not given; the Board's line stands on its read's answer.
+	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "hygiene.jsx"} {
+		assert.Contains(t, all["ui/src/"+name], "levelOn(me, ")
+	}
 }
 
 // TestNoSourceShadowsAGlobal: a top-level function is its module's own name,

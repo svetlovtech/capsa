@@ -15,7 +15,7 @@
 // string of the API is a text node.
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
-import { isAdmin, NO_BASE } from './access.js'
+import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
@@ -835,5 +835,16 @@ export default function MapScreen({ route, me }) {
   } catch {
     slug = ''
   }
+  // A base the session is not given is never asked: the line says so, with
+  // the way back (docs/roles.md).
+  if (slug && levelOn(me, slug) === null)
+    return (
+      <View title={`Map · ${slug}`}>
+        <ScreenSwitch screens={MEMORY_SCREENS} />
+        <p className="state" role="status">
+          {notGiven(slug)} <Link to="/map">The list of bases</Link>.
+        </p>
+      </View>
+    )
   return slug ? <StarMap key={slug} slug={slug} /> : <MapHead admin={admin} />
 }

@@ -607,6 +607,10 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
   const waiting = laneOf(board, 'waiting')
   const rail = laneOf(board, 'closed')
   const listed = rail.cards.filter((card) => inRail(card, railSpan)).slice(0, RAIL)
+  // The bundles the session may write in: New task is offered for them alone,
+  // and the form chooses among them. The others are named in one line each.
+  const writers = names.filter(may)
+  const readonly = [...new Set(names.filter((slug) => !may(slug)).map((slug) => refused(me, slug, 'write', 'tasks', 'a task on the board', 'moved by a writer or an owner of the base')))]
   const emptyText =
     writers.length === 0 ? (
       <>No task here yet. A writer or an owner of the base makes one; agents make theirs through <span className="mono">task_create</span>.</>
@@ -629,11 +633,6 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
         — makes the first; agents make theirs through <span className="mono">task_create</span>.
       </>
     )
-
-  // The bundles the session may write in: New task is offered for them alone,
-  // and the form chooses among them. The others are named in one line each.
-  const writers = names.filter(may)
-  const readonly = [...new Set(names.filter((slug) => !may(slug)).map((slug) => refused(me, slug, 'write', 'tasks', 'a task on the board', 'moved by a writer or an owner of the base')))]
 
   const cards = (lane, compact = false) =>
     lane.cards.map((card, place) => (

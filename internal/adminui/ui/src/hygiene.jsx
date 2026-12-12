@@ -15,7 +15,7 @@
 // a link target of the concept. Every string of the API is a text node.
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
-import { holds } from './access.js'
+import { holds, levelOn, notGiven } from './access.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Alert, Dialog, Failure, Figure, Loading, View, When } from './ui.jsx'
@@ -652,5 +652,16 @@ export default function Hygiene({ route, me }) {
   const slug = rest ? rest.split('/')[0] : ''
   if (!slug) return <HygieneBundles />
   const name = decodeURIComponent(slug)
+  // A base the session is not given is never asked: the line says so, with
+  // the way back (docs/roles.md).
+  if (levelOn(me, name) === null)
+    return (
+      <View title={`Hygiene · ${name}`}>
+        <ScreenSwitch screens={MEMORY_SCREENS} />
+        <p className="state" role="status">
+          {notGiven(name)} <Link to="/hygiene">All bundles</Link>.
+        </p>
+      </View>
+    )
   return <HygieneBundle key={slug} slug={name} mayWrite={holds(me, name, 'write')} />
 }
