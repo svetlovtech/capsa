@@ -1,10 +1,10 @@
 # capsa: the install page for an agent
 
-capsa is a memory and knowledge base for AI agents, served over the Model Context Protocol. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes. A knowledge base is a bundle: a directory of OKF Markdown files.
+capsa is a memory and knowledge base for AI agents. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes. A knowledge base is a bundle: a directory of OKF Markdown files.
 
 Whoever reaches the database as capsa's role reads all of it, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
 
-One database holds all of it. The tables, search by meaning (pgvector) and search by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one capsa binary. Two processes run: no search engine, no second store, no cache beside them. The data can be taken out at any moment: `capsa export` gives back the same files `capsa import` stored, byte for byte.
+The tables, search by meaning (pgvector) and search by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one capsa binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
 
 ## Install
 
@@ -14,13 +14,15 @@ capsa example --dir ~/kb
 capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr, and stdout stays the document alone.
+`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. At a terminal, `capsa init` with neither flag asks a person the way first, on stderr.
+
+All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:17` — the database and capsa in one container: no binary and no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; this page's commands run in it through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
 
 The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
 
-Your own directory takes `--bundle` too. With a database that exists, `--docker` gives way to `--database URL`.
+An existing database takes `--database URL`.
 
-Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. With Docker, `--local-embeddings` starts a local model. Without an endpoint the word search answers.
+Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. `--local-embeddings` starts a local model, with `--docker` alone. Without an endpoint the word search answers.
 
 ## Check
 
@@ -39,7 +41,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. `codex` over `--transport stdio` has no reference: there the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it, and `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. All in one, `--apply` finds no client there: the answer's `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: there the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it, and `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {
@@ -55,13 +57,12 @@ The answer carries the entry with the token in it, for `opencode`, `claude-code`
 
 ## Keep it safe
 
-The database answers to its own authentication and capsa serves HTTP. Five lines close an install; [docs/hardening.md](docs/hardening.md) says what each protects and how to reach an agent from another machine.
+Four lines close an install; [docs/hardening.md](docs/hardening.md) says what each protects and how to reach an agent from another machine.
 
 - `docker compose ps`, `ss -ltn`: the console's port and the database's published one on `127.0.0.1` alone; a port elsewhere goes back to loopback or behind the guide's proxy.
 - `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply`: the least scopes, `--bundles` for one knowledge base.
 - `capsa user list`: the console's login; without one, `capsa user add`.
 - `capsa doctor`: `storage` without a `warn` — the data is on a volume, backed up as the guide says.
-- `capsa doctor`: `"ready": true`, no `warn` row.
 
 ## The first five minutes
 
@@ -71,7 +72,7 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb`. `pending_chunks` in `capsa stats` reaches 0 once an embeddings endpoint embeds the chunks; `capsa index` embeds them now. Through the client: `memory_search` before a guess and `memory_store` for a decision — a draft when its place is unsure.
+It becomes the bundle `kb` — all in one, a directory mounted into the container. `pending_chunks` in `capsa stats` reaches 0 once an embeddings endpoint embeds the chunks; `capsa index` embeds them now. Through the client: `memory_search` before a guess and `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
