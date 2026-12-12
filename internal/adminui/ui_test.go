@@ -544,14 +544,26 @@ func TestAWriteOfABaseIsAWriters(t *testing.T) {
 	// The screens that name a base in their address ask nothing of one the
 	// session is not given; the Board's line stands on its read's answer.
 	// The Review's route is of the group `lint`: a grant that names no such
-	// group is not asked either (review.jsx: readable in the list, refused in
-	// the bundle's screen).
+	// group is not asked either (review-data.js: readableOf in the list, refused in
+	// the bundle's screen) — and an administrator is read by the role, not by
+	// the grant /me still carries: the list is every base.
 	assert.Contains(t, all["ui/src/review.jsx"], "refused(me, name, 'read', 'lint', 'the review')")
-	assert.Contains(t, all["ui/src/review.jsx"], "hasGroup(me, b.slug, 'lint')")
+	data := sources(t, ".js")["ui/src/review-data.js"]
+	assert.Contains(t, data, "hasGroup(me, b.slug, 'lint')")
 	// The list's read is keyed by a string: an array is new at every render, and
 	// the list was read again without end — a lint of every bundle, each time.
-	assert.Contains(t, all["ui/src/review.jsx"], ".map((b) => b.slug).join('\\n')")
-	assert.NotContains(t, all["ui/src/review.jsx"], "readable.includes(")
+	assert.Contains(t, data, ".map((b) => b.slug).join('\\n')")
+	assert.NotContains(t, data, "readable.includes(")
+	assert.Contains(t, data, "if (isAdmin(me) || mine.length === 0) return null")
+	// The screen draws what the pure module answers and decodes no address of
+	// its own: a slug that does not decode threw in a render and took the
+	// console down.
+	assert.Contains(t, all["ui/src/review.jsx"], "const name = slugOf(rest.split('/')[0])")
+	assert.NotContains(t, all["ui/src/review.jsx"], "decodeURIComponent(")
+	// The controls stay in the tree while a page is read: the figures of the
+	// reasons and the two ways stand on the page answered last.
+	assert.Contains(t, all["ui/src/review.jsx"], "<Reasons by={known.by_reason || {}}")
+	assert.Contains(t, all["ui/src/review.jsx"], "(mine.at > 0 || (data || last)?.next_cursor) && (")
 	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "hygiene.jsx", "review.jsx"} {
 		assert.Contains(t, all["ui/src/"+name], "levelOn(me, ")
 	}

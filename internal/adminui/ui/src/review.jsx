@@ -10,12 +10,13 @@
 // figures. age_days is the days since the last write — shown as a figure and worded as one, never
 // as a verdict: stale does not mean false. Nothing is edited here: the line edits are Hygiene's.
 // Every string of the API is a text node.
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
-import { hasGroup, levelOn, notGiven, refused } from './access.js'
+import { levelOn, notGiven, refused } from './access.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
+import { advanced, asked, pagesOf, readableOf, slugOf, turned, withoutLint } from './review-data.js'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import './review.css'
 
@@ -66,12 +67,12 @@ function written(days) {
 // loadReviews reads the list: the session's bundles, then the first candidate of each one's review —
 // one request a bundle, for its counts (Hygiene's list reads a bundle's summary the same way). A
 // bundle whose review is not found is left out, as the API leaves a bundle out of a read; another
-// failure is the row's own. readable names the bundles whose review the session is answered — a line a
-// slug, null for every one of the list.
+// failure is the row's own. readable names the bundles whose review the session is answered
+// (readableOf, review-data.js): a line a slug, null for every one of the list.
 async function loadReviews(readable) {
   const list = await api.get('/api/admin/bundles')
   const rows = await Promise.all(
-    (Array.isArray(list) ? list : []).filter((b) => readable === null || readable.split('\n').includes(b.slug)).map(async (b) => {
+    asked(list, readable).map(async (b) => {
       try {
         return { slug: b.slug, r: await api.get(reviewUrl(b.slug, ALL, null)) }
       } catch (err) {
@@ -147,15 +148,15 @@ function BundleRow({ row }) {
   )
 }
 
-// ReviewBundles is /review: every bundle the session is answered the review of, a row each. A grant
-// that names no `lint` group is not asked — the route is 403 to it — and is named in a line under
-// the list, with who gives the group.
+// ReviewBundles is /review: every bundle the session is answered the review of, a row each — for an
+// administrator every base, whatever grant /me still carries. A member's grant that names no `lint`
+// group is not asked — the route is 403 to it — and is named in a line under the list, with who
+// gives the group.
 function ReviewBundles({ me }) {
-  const mine = Array.isArray(me?.bases) ? me.bases : []
   // readable is a string and never an array: an array is new at every render, and the list would be
   // read again — a lint of every bundle — without end (seen in a browser as a member).
-  const readable = mine.length === 0 ? null : mine.filter((b) => hasGroup(me, b.slug, 'lint')).map((b) => b.slug).join('\n')
-  const left = mine.filter((b) => !hasGroup(me, b.slug, 'lint'))
+  const readable = readableOf(me)
+  const left = withoutLint(me)
   const q = useRows(readable)
   return (
     <View title="Review">
@@ -234,12 +235,18 @@ function Reasons({ by, picked, onPick }) {
 
 // Candidate is one concept of the review: its path a way to the concept in the catalogue, its type,
 // its status and its version, and a line a reason — the rule, its name and its figures. The days
-// since the last write are said as a figure: no reason is called wrong here.
+// since the last write are said as a figure: no reason is called wrong here. The path is drawn a
+// segment a box (review.css, `.rev-seg`): it breaks between its segments alone, never inside one.
 function Candidate({ slug, c }) {
   return (
     <li className="rev-candidate">
       <Link className="rev-path" to={`/browse/${enc(slug)}/${encPath(c.path)}`}>
-        {c.path}
+        {String(c.path || '').split('/').map((seg, i) => (
+          <Fragment key={i}>
+            {i > 0 && '/'}
+            <span className="rev-seg">{seg}</span>
+          </Fragment>
+        ))}
       </Link>
       <p className="rev-meta">
         {c.type} · {c.status} · v{c.version}
@@ -259,28 +266,34 @@ function Candidate({ slug, c }) {
 
 // Candidates is the page: the line of how many and under what, the list, and the two ways by the
 // cursor. The route answers the cursor of the next page and nothing of the one before: the pages
-// read are kept, so Previous asks a cursor that was answered and never a page cut here.
-function Candidates({ slug, data, reason, onPick, mine, onTurn, onNext }) {
-  const rows = Array.isArray(data.candidates) ? data.candidates : []
+// read are kept, so Previous asks a cursor that was answered and never a page cut here. While a
+// page is read the list says so and the ways stay: a page turned back to is not the end of the
+// one before it — `last` is the page answered last.
+function Candidates({ slug, data, last, reason, onPick, mine, onTurn, onNext }) {
+  const rows = Array.isArray(data?.candidates) ? data.candidates : []
   const name = REASONS.find(([key]) => key === reason)?.[1]
   return (
-    <section className="rev-section" aria-label="The candidates">
-      <div className="rev-toolbar">
-        <p className="state">
-          {count(data.total)} {data.total === 1 ? 'candidate' : 'candidates'}
-          {name && (
-            <>
-              {' '}
-              under {name} ·{' '}
-              <button type="button" className="btn btn-quiet btn-sm" onClick={() => onPick(ALL)}>
-                Every reason
-              </button>
-            </>
-          )}
-          {mine.at > 0 && ` · page ${mine.at + 1}`}
-        </p>
-      </div>
-      {rows.length === 0 ? (
+    <section className="rev-section" aria-label="The candidates" aria-busy={!data}>
+      {data && (
+        <div className="rev-toolbar">
+          <p className="state">
+            {count(data.total)} {data.total === 1 ? 'candidate' : 'candidates'}
+            {name && (
+              <>
+                {' '}
+                under {name} ·{' '}
+                <button type="button" className="btn btn-quiet btn-sm" onClick={() => onPick(ALL)}>
+                  Every reason
+                </button>
+              </>
+            )}
+            {mine.at > 0 && ` · page ${mine.at + 1}`}
+          </p>
+        </div>
+      )}
+      {!data ? (
+        <Loading what="the page" />
+      ) : rows.length === 0 ? (
         <p className="state">Nothing to review{reason === ALL ? '' : ' under this reason'}.</p>
       ) : (
         <ul className="rev-list">
@@ -289,12 +302,12 @@ function Candidates({ slug, data, reason, onPick, mine, onTurn, onNext }) {
           ))}
         </ul>
       )}
-      {(mine.at > 0 || data.next_cursor) && (
+      {(mine.at > 0 || (data || last)?.next_cursor) && (
         <p className="rev-pager">
           <button type="button" className="btn btn-quiet" disabled={mine.at === 0} onClick={() => onTurn(mine.at - 1)}>
             Previous {PAGE}
           </button>
-          <button type="button" className="btn btn-quiet" disabled={!data.next_cursor} onClick={onNext}>
+          <button type="button" className="btn btn-quiet" disabled={!data?.next_cursor} onClick={onNext}>
             Next {PAGE}
           </button>
         </p>
@@ -307,17 +320,24 @@ function Candidates({ slug, data, reason, onPick, mine, onTurn, onNext }) {
 // address names and the cursor of the page. A bundle the token may not read is not found, as every
 // read: the API&apos;s detail says so.
 function ReviewBundle({ slug, reason, onPick }) {
-  // pages: the cursors of the pages read under one reason, and the place of the one shown. A reason
-  // opened is its first page — a cursor belongs to the reason it was answered for.
-  const [pages, setPages] = useState(() => ({ reason, cursors: [null], at: 0 }))
-  const mine = pages.reason === reason ? pages : { cursors: [null], at: 0 }
+  // pages: the cursors of the pages read under one reason, and the place of the one shown. A
+  // reason&apos;s change is a new set of pages, made as the screen renders: the pages of the reason
+  // before are let go, and a reason opened again starts at its first page.
+  const [pages, setPages] = useState(() => pagesOf(null, reason))
+  if (pages.reason !== reason) setPages(pagesOf(pages, reason))
   // answer is the page read, with the reason and the cursor it was asked for: a page turned to
   // never draws the rows of the one before under its own number, for a frame.
   const [answer, setAnswer] = useState({ of: null, data: null })
+  // last is the page answered last: the reasons&apos; figures and the two ways stand on it while the
+  // next page is read, so the controls a keyboard works with never leave the tree.
+  const [last, setLast] = useState(null)
   const [at, setAt] = useState(null)
   const [error, setError] = useState(null)
   const [tick, setTick] = useState(0)
-  const cursor = mine.cursors[mine.at] ?? null
+  // used is the control a way of the page was used from — a reason&apos;s figure, Next, Previous,
+  // Refresh — and whether it is one of the pager&apos;s.
+  const used = useRef(null)
+  const cursor = pages.cursors[pages.at] ?? null
   const of = JSON.stringify([reason, cursor])
   useEffect(() => {
     let live = true
@@ -327,6 +347,7 @@ function ReviewBundle({ slug, reason, onPick }) {
       (d) => {
         if (!live) return
         setAnswer({ of, data: d })
+        setLast(d)
         setAt(Date.now())
       },
       (e) => live && setError(e),
@@ -336,9 +357,48 @@ function ReviewBundle({ slug, reason, onPick }) {
     }
   }, [slug, of, tick])
   const data = answer.of === of ? answer.data : null
+  // The page asked for is drawn: the focus returns to the control that was used when it was lost —
+  // a button disabled meanwhile gives the focus up (Next, while the cursor of the next page is
+  // unknown). A control gone or disabled on arrival — Next on the last page, Previous on the first —
+  // hands the focus to the pager&apos;s other way; any other gives it to the heading.
+  useEffect(() => {
+    if (!data) return
+    const was = used.current
+    used.current = null
+    if (!was) return
+    const now = document.activeElement
+    const lost = now === was.el || now === document.body || !now?.isConnected
+    if (was.el.isConnected && !was.el.disabled) {
+      if (lost && now !== was.el) was.el.focus()
+      return
+    }
+    const other = was.pager && [...document.querySelectorAll('.rev-pager button')].find((b) => !b.disabled)
+    if (other) other.focus()
+    else document.getElementById('view-title')?.focus()
+  }, [data])
+  // remember: the button that holds the focus as a way of the page is used.
+  const remember = () => {
+    const el = document.activeElement
+    used.current = el?.tagName === 'BUTTON' ? { el, pager: Boolean(el.closest('.rev-pager')) } : null
+  }
+  const refresh = () => {
+    remember()
+    setTick((n) => n + 1)
+  }
   // keep: a page turned back to asks a cursor that was answered; next: the one the route just answered.
-  const keep = (to) => setPages({ reason, cursors: mine.cursors, at: to })
-  const next = () => setPages({ reason, cursors: [...mine.cursors.slice(0, mine.at + 1), data?.next_cursor], at: mine.at + 1 })
+  const keep = (to) => {
+    remember()
+    setPages(turned(pages, reason, to))
+  }
+  const next = () => {
+    remember()
+    setPages(advanced(pages, reason, data?.next_cursor))
+  }
+  const pick = (to) => {
+    remember()
+    onPick(to)
+  }
+  const known = data || last
   return (
     <View title={`Review · ${slug}`}>
       <p className="lede">What is stale, doubled or broken in this bundle — the concepts a rule of the lifecycle names, each a way to its place in the catalogue.</p>
@@ -346,23 +406,23 @@ function ReviewBundle({ slug, reason, onPick }) {
       <p className="rev-back">
         <Link to="/review">All bundles</Link>
       </p>
-      {error && <Failure error={error} onRetry={() => setTick((n) => n + 1)} />}
-      {!error && !data && <Loading what={`the review of ${slug}`} />}
-      {data && (
+      {error && <Failure error={error} onRetry={refresh} />}
+      {!error && !known && <Loading what={`the review of ${slug}`} />}
+      {!error && known && (
         <>
-          <section className="rev-head" aria-label="The reasons">
+          <section className="rev-head" aria-label="The reasons" aria-busy={!data}>
             <div className="rev-toolbar">
               <h2>The reasons</h2>
               <p className="state">
                 Read {at ? <When at={at} /> : '—'} ·{' '}
-                <button type="button" className="btn btn-quiet btn-sm" onClick={() => setTick((n) => n + 1)}>
+                <button type="button" className="btn btn-quiet btn-sm" onClick={refresh}>
                   Refresh
                 </button>
               </p>
             </div>
-            <Reasons by={data.by_reason || {}} picked={reason} onPick={onPick} />
+            <Reasons by={known.by_reason || {}} picked={reason} onPick={pick} />
           </section>
-          <Candidates slug={slug} data={data} reason={reason} onPick={onPick} mine={mine} onTurn={keep} onNext={next} />
+          <Candidates slug={slug} data={data} last={last} reason={reason} onPick={pick} mine={pages} onTurn={keep} onNext={next} />
           <p className="help">
             A concept is opened in the catalogue, and it is edited there. The line edits and the safe fixes stay on <Link to={`/hygiene/${enc(slug)}`}>this bundle&apos;s Hygiene</Link>; the days since a last write are a figure, never a verdict.
           </p>
@@ -378,9 +438,9 @@ function ReviewBundle({ slug, reason, onPick }) {
 // `lint` group is not asked either: the route is of that group, and the line says who gives it.
 export default function Review({ route, me }) {
   const rest = route.slice('/review'.length).replace(/^\//, '')
-  const slug = rest ? rest.split('/')[0] : ''
-  if (!slug) return <ReviewBundles me={me} />
-  const name = decodeURIComponent(slug)
+  // A slug that does not decode — /review/%FF — is no bundle: the list is shown (slugOf).
+  const name = slugOf(rest.split('/')[0])
+  if (!name) return <ReviewBundles me={me} />
   const why = levelOn(me, name) === null ? notGiven(name) : refused(me, name, 'read', 'lint', 'the review')
   if (why)
     return (
