@@ -191,6 +191,23 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		assert.NotContains(t, string(raw), "latency")
 		assert.NotContains(t, string(raw), "hits")
 	})
+
+	t.Run("the names of the bases are answered by their ids", func(t *testing.T) {
+		r := newStore(t)
+		mk := func(slug string) *store.Bundle {
+			t.Helper()
+			b, err := r.CreateBundle(t.Context(), slug, slug, "", "0.3", nil, &store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate})
+			require.NoError(t, err)
+			return b
+		}
+		alpha, beta := mk("alpha"), mk("beta")
+		names, err := r.BundleSlugs(t.Context(), []string{alpha.ID, beta.ID, "no-such-base"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{alpha.ID: "alpha", beta.ID: "beta"}, names)
+		none, err := r.BundleSlugs(t.Context(), nil)
+		require.NoError(t, err)
+		assert.Empty(t, none)
+	})
 }
 
 func keysOf(m map[string]any) []string {

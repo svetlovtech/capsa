@@ -227,6 +227,10 @@ func (b *baseStore) QueryMisses(context.Context, time.Time, []string, *store.Que
 	return &store.QueryMisses{Rows: []store.QueryMiss{}}, nil
 }
 
+func (b *baseStore) BundleSlugs(context.Context, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
 // connectionSlots are the connections PostgreSQL has, as a test of the registry counts them: a store made takes one
 // and gives it back at its close, and an open that finds none left fails, as the server's does when every connection
 // is held by the pools that stand open.

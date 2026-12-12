@@ -126,6 +126,7 @@ var matrixOf = map[string]string{
 	"GET /stats":                                theInstallation,
 	"GET /queries":                              theInstallation,
 	"GET /queries/{id}":                         theInstallation,
+	"GET /queries/misses":                       theUnion,
 	"GET /changes":                              theUnion,
 	"GET /audit":                                theInstallation,
 	"GET /journal":                              theUnion,

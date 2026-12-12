@@ -26,6 +26,9 @@ type Store interface {
 	// naming its database, and the base's row in that database — and never updates.
 	StoreBundle(ctx context.Context, b *Bundle, audit *AuditRow) (*Bundle, error)
 	GetBundle(ctx context.Context, slug string) (*Bundle, error)
+	// BundleSlugs answers the slugs of the bundles of the given ids — the names of bases a row carries as ids. An id
+	// no bundle has is left out; none asked is none answered.
+	BundleSlugs(ctx context.Context, ids []string) (map[string]string, error)
 	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
 	// BundleDatabases reads the registry by its databases, a page at a time: one row a database a base of the
 	// caller's lives in, with that base — the first by slug —, by name from the cursor; "" is the home's row, and
