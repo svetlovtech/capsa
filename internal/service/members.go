@@ -1,0 +1,166 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The members of a base under an owner's hand: who is given the base, a grant given or changed one at a time, and
+// a member taken off. The bounds are decided here, each before anything is written; the store writes one grant —
+// SetUserBundleGrant, RemoveUserBundle — and never the user's whole list, which is the administrator's write
+// (SetUserBundles). A grant is read at the next request of a live session: nobody signs in again.
+
+// Standing is who a caller is on a base.
+type Standing int
+
+const (
+	// BelowOwner: a member at read or at write, a bearer of one of the two scopes, or nobody.
+	BelowOwner Standing = iota
+	Owner
+	Administrator
+)
+
+// StandingOf answers who the caller is on the base slug, from what the gate of the request read: an administrator
+// — a bearer of the admin scope, or an administrator's session, whose token carries it —, an owner — a session
+// whose grant on the base is at owner —, or neither. sess is nil for a bearer.
+func StandingOf(tok *store.Token, sess *store.Session, slug string) Standing {
+	if tok != nil && tok.HasScope(store.ScopeAdmin) {
+		return Administrator
+	}
+	if sess != nil {
+		for _, g := range sess.Grants {
+			if g.Slug == slug {
+				if g.Level == LevelOwner {
+					return Owner
+				}
+				return BelowOwner
+			}
+		}
+	}
+	return BelowOwner
+}
+
+// ErrBelowOwner refuses the management of a base to a caller who is neither an owner of it nor an administrator.
+var ErrBelowOwner = errors.New("capsa: the management of a base is an owner's and an administrator's")
+
+// ErrOwnersHand refuses what an owner's hand does not reach: giving the level owner, moving a grant that stands
+// at owner — another's or their own —, and taking an owner off a base. Nothing is written.
+var ErrOwnersHand = errors.New("capsa: an owner's hand does not reach this grant")
+
+// ErrMemberIsAdmin refuses making an administrator's account a member of a base, or taking one off: it has every
+// base, and its grants are the administrator's to set.
+var ErrMemberIsAdmin = errors.New("capsa: an administrator's account is not made a member")
+
+// BundleMembers answers the members of a base — every user given it, with the level and the tool groups of the
+// grant — in login order. A slug that is no bundle is ErrNoBundle.
+func (s *Service) BundleMembers(ctx context.Context, slug string) ([]store.Member, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	members, err := s.repo.BundleGrants(ctx, b.ID)
+	if err != nil {
+		return nil, fmt.Errorf("the members of %s: %w", slug, err)
+	}
+	return members, nil
+}
+
+// SetMemberGrant gives or changes the grant of one user on one base — the level and the tool groups, every group
+// where none is named — in ONE write, and answers the member as stored. The caller is by: below an owner is
+// ErrBelowOwner. An owner's hand gives read or write alone — owner is an administrator's to give — and moves no
+// grant that stands at owner, their own included: ErrOwnersHand. An administrator's account is not made a member:
+// ErrMemberIsAdmin. A login or a level or a tool group outside its grammar is 400 by ErrBadLoginName, ErrBadLevel
+// or ErrBadToolGroup; an unknown login is store.ErrNotFound and an unknown base ErrNoBundle. The same grant again
+// moves nothing and writes no row. The audit row is `member.set`, with the base and the user, the grant as a
+// command prints it.
+func (s *Service) SetMemberGrant(ctx context.Context, actor, slug, login, level string, groups []string, by Standing) (*store.Member, error) {
+	if by == BelowOwner {
+		return nil, ErrBelowOwner
+	}
+	if !ValidLevel(level) {
+		return nil, fmt.Errorf("%w, not %q", ErrBadLevel, level)
+	}
+	own, err := grantGroups(strings.Join(groups, ","), len(groups) > 0)
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if u.Role == store.RoleAdmin {
+		return nil, fmt.Errorf("%w: %s", ErrMemberIsAdmin, u.Login)
+	}
+	if by == Owner {
+		if level == LevelOwner {
+			return nil, fmt.Errorf("%w: the level owner is an administrator's to give", ErrOwnersHand)
+		}
+		if levelOn(u, b.ID) == LevelOwner {
+			return nil, fmt.Errorf("%w: the grant of %s on %s stands at owner", ErrOwnersHand, u.Login, slug)
+		}
+	}
+	g := Grant{Slug: slug, Level: level, Groups: own}
+	err = s.repo.SetUserBundleGrant(ctx, u.ID, store.Grant{ID: b.ID, Level: level, Groups: own}, handOf(by),
+		&store.AuditRow{Actor: actor, Action: "member.set", Extra: map[string]any{"slug": slug, "login": u.Login, "bundles": []string{g.String()}}})
+	if err != nil {
+		return nil, wrapGrant("set the grant of "+u.Login+" on "+slug, err)
+	}
+	return &store.Member{UserID: u.ID, Login: u.Login, Level: level, Groups: own, CreatedAt: u.CreatedAt}, nil
+}
+
+// RemoveMember takes one user off one base, in ONE write; a user who is not given the base is no error and no
+// row. The bounds are SetMemberGrant's: below an owner is ErrBelowOwner, an owner's hand takes off no owner and
+// no administrator's account (ErrOwnersHand, ErrMemberIsAdmin), and a user of role user keeps at least one base —
+// the last one is store.ErrUserNoBundle, as the administrator's route answers. An administrator takes the last
+// owner off. The audit row is `member.remove`, with the base and the user.
+func (s *Service) RemoveMember(ctx context.Context, actor, slug, login string, by Standing) error {
+	if by == BelowOwner {
+		return ErrBelowOwner
+	}
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return err
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if u.Role == store.RoleAdmin {
+		return fmt.Errorf("%w: %s", ErrMemberIsAdmin, u.Login)
+	}
+	err = s.repo.RemoveUserBundle(ctx, u.ID, b.ID, handOf(by),
+		&store.AuditRow{Actor: actor, Action: "member.remove", Extra: map[string]any{"slug": slug, "login": u.Login}})
+	if err != nil {
+		return wrapGrant("remove "+u.Login+" from "+slug, err)
+	}
+	return nil
+}
+
+// handOf is the store's hand of a standing: an administrator's moves a grant at owner, an owner's does not.
+func handOf(by Standing) store.Hand {
+	if by == Administrator {
+		return store.AdministratorsHand
+	}
+	return store.OwnersHand
+}
+
+// wrapGrant names the operation in a store's error and leaves its refusals as the service's: a grant at owner
+// under an owner's hand is ErrOwnersHand — the store asks it where it is written, so a grant made owner between
+// the service's read and the write is not moved.
+func wrapGrant(op string, err error) error {
+	if errors.Is(err, store.ErrOwnerGrant) {
+		return fmt.Errorf("%w: the grant stands at owner", ErrOwnersHand)
+	}
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUserNoBundle) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
