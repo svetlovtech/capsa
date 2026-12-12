@@ -16,7 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const entrypointPath = "docker/standalone-entrypoint.sh"
+const (
+	entrypointPath = "docker/standalone-entrypoint.sh"
+	minimumPath    = "docker/testdata/stop-in-a-word.sh"
+)
 
 // The bounds of the waits are wide on purpose. A wait ends on an event — a
 // line a stand-in wrote — and never on a clock: a slow machine is waited for,
@@ -32,6 +35,25 @@ const (
 	diedOfTERM = 143
 	diedOfKILL = 137
 )
+
+// windowRuns is how many times a case of a window runs. Held, the stop lands
+// in the window every time; what is not one way in a tree where the window is
+// open is the entrypoint's answer — of 40 stops at the top of `defaults`
+// (2026-12-12) 23 ended 137, 16 ended 143 and 1 ended 0 — so one green run
+// proves little, and forty in a row are not chance: one in forty, to the
+// fortieth. A run that is not 0 ends the case at once.
+const windowRuns = 40
+
+// minimumRuns is how many times the minimum of a stop inside a word runs.
+// Its stop is held into the window every time, and in a word of three
+// substitutions the window answered one way: 6 runs of 6 ended 2
+// (2026-12-12), with the line `trap: line 2: unexpected EOF while looking
+// for matching ')'` and no word built. One run would show that again. Two
+// hundred are asked because a run can end 0 for another reason than the
+// shape — a hold the case missed, a stop the harness lost — and such a run
+// is one of many, not the whole count: the shape is believed at two hundred
+// ends of 0, each with its word built.
+const minimumRuns = 200
 
 // bash4 answers the path of a bash of version 4 or newer, or skips the test.
 // The entrypoint is written for that version (the image's is 5.2); a host may
@@ -61,16 +83,17 @@ func bash4(t *testing.T) string {
 // environment reaches the seams, so a container runs what the tree says.
 //
 // The seams are the two paths (CAPSA, POSTGRES_ENTRYPOINT), the stop's bound
-// (SERVER_BOUND, one second where a case runs it out — the tree's fifteen
-// would only be the wait of that case), the signal PostgreSQL is stopped with
+// (SERVER_BOUND, one second where a case would otherwise wait the tree's
+// fifteen out), the signal PostgreSQL is stopped with
 // (INT, which the image's entrypoint — a program of its own — answers; a
 // stand-in of bash never can: the entrypoint starts it with `&` from a
 // non-interactive shell, where INT is ignored on entry and cannot be trapped),
 // — and three seams only: the rest of the script is the tree's, byte for byte.
-// A stop that lands between the test of a stop and the launch (the forward)
-// is not a case: the tree does not answer it the same way twice — the TERM
-// the entrypoint sends the server in the instant of its launch is at times
-// lost, and the server lives to the bound.
+// Two more seams hold the entrypoint where a stop was once not answered well,
+// each asked for by name and made exactly once like the rest: a hold at the
+// top of `defaults` and one between the launch and the line that takes the
+// server's pid. A stop is sent while the hold stands and the hold is released
+// — the two windows are cases, and each runs windowRuns times.
 func TestStandaloneEntrypointStopPaths(t *testing.T) {
 	bash := bash4(t)
 
@@ -86,6 +109,64 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 		require.Contains(t, s.stderr(), "stopped before the server ran")
 		require.NotContains(t, s.lines(), "serve", "the server was launched for a stop that came before it")
 		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
+	})
+
+	// The server is not launched for a stop: a TERM sent to a server in the
+	// instant of its launch is lost by it or kills it before it listens.
+	t.Run("a stop while the defaults are made", func(t *testing.T) {
+		for range windowRuns {
+			s := newEntrypointStand(t, bash, false, "defaults")
+			s.touch("hold-defaults")
+			s.start(t)
+			s.waitLine(t, "hold defaults")
+			s.stop(t)
+			s.release(t, "hold-defaults")
+
+			require.Equal(t, 0, s.wait(t), "a stop is 0; stderr:\n%s", s.stderr())
+			require.Contains(t, s.stderr(), "stopped before the server ran")
+			require.NotContains(t, s.lines(), "serve", "the server was launched for a stop that came before it")
+			require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
+		}
+	})
+
+	// A stop between the launch and the pid: the server's first TERM is lost,
+	// as one is that finds the shell forked for the launch before it execs
+	// the server — the stand-in loses its first TERM and answers the second.
+	// The entrypoint asks again while the server lives, and the server's code
+	// is the container's.
+	t.Run("a stop right after the launch", func(t *testing.T) {
+		for range windowRuns {
+			s := newEntrypointStand(t, bash, true, "launch")
+			s.touch("hold-launch", "serve-traps-term", "serve-drops-first-term")
+			s.start(t)
+			s.waitLine(t, "serve")
+			s.waitLine(t, "hold launch")
+			s.stop(t)
+			s.release(t, "hold-launch")
+
+			require.Equal(t, 0, s.wait(t), "the server's code is the container's; stderr:\n%s", s.stderr())
+			require.Equal(t, 2, strings.Count(s.lines(), "serve term\n"), "the server is asked again once its first TERM is lost")
+			require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
+		}
+	})
+
+	// The same stop inside a piece of the database's address: the trap runs
+	// while a command substitution is open, and the entrypoint goes on to
+	// answer 0. Bash 5.2 ended 2 when the open word held two substitutions more.
+	t.Run("a stop inside the encoding of the address", func(t *testing.T) {
+		for range windowRuns {
+			s := newEntrypointStand(t, bash, false, "encode")
+			s.touch("hold-encode")
+			s.start(t)
+			s.waitLine(t, "hold encode")
+			s.stop(t)
+			s.release(t, "hold-encode")
+
+			require.Equal(t, 0, s.wait(t), "a stop is 0; stderr:\n%s", s.stderr())
+			require.Contains(t, s.stderr(), "stopped before the server ran")
+			require.NotContains(t, s.lines(), "serve", "the server was launched for a stop that came before it")
+			require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
+		}
 	})
 
 	for _, code := range []int{0, 7} {
@@ -120,6 +201,42 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 		require.Contains(t, s.stderr(), "the server did not stop in 1 seconds")
 		require.Contains(t, s.lines(), "pg term")
 	})
+}
+
+// The minimum of a stop that lands while a function makes a word of command
+// substitutions, under the trap of a signal — the shape of the entrypoint's
+// `defaults` and of its handler as the tree carries them: a handler that is
+// one simple command and a word built one piece by one simple command. The
+// file runs as it stands, with one hold: its first piece is held, the stop is
+// sent there and the hold is released, and the minimum ends 0 with its word
+// built. With three substitutions in one word bash 5.2 ended 2.
+func TestStandaloneEntrypointStopInAWord(t *testing.T) {
+	bash := bash4(t)
+	raw, err := os.ReadFile(minimumPath)
+	require.NoError(t, err)
+	const at = "urlencode() {\n"
+	require.Equal(t, 1, strings.Count(string(raw), at),
+		"%s no longer carries the line this test makes its hold on (%q)", minimumPath, at)
+
+	for range minimumRuns {
+		dir := t.TempDir()
+		s := &entrypointStand{
+			bash:   bash,
+			copy:   filepath.Join(dir, "minimum.sh"),
+			bin:    dir,
+			events: filepath.Join(dir, "events.log"),
+		}
+		require.NoError(t, os.WriteFile(s.copy, []byte(strings.Replace(string(raw), at, at+s.hold("piece"), 1)), 0o755))
+		s.touch("hold-piece")
+		s.start(t)
+		s.waitLine(t, "hold piece")
+		s.stop(t)
+		s.release(t, "hold-piece")
+
+		require.Equal(t, 0, s.wait(t), "the minimum ends 0; stderr:\n%s", s.stderr())
+		require.Empty(t, s.stderr(), "the shell's way of ending is said on stderr")
+		require.Equal(t, "postgres://user:password@127.0.0.1:5432/database\nstopping=1\n", s.out.String())
+	}
 }
 
 // The probe of the healthcheck and of `docker exec`: a wildcard bind is probed
@@ -164,7 +281,7 @@ type entrypointStand struct {
 	errOut bytes.Buffer
 }
 
-func newEntrypointStand(t *testing.T, bash string, shortBound bool) *entrypointStand {
+func newEntrypointStand(t *testing.T, bash string, shortBound bool, holds ...string) *entrypointStand {
 	t.Helper()
 	dir := t.TempDir()
 	s := &entrypointStand{
@@ -188,6 +305,11 @@ func newEntrypointStand(t *testing.T, bash string, shortBound bool) *entrypointS
 	for _, seam := range seams {
 		replaced(t, &script, seam[0], seam[1])
 	}
+	for _, name := range holds {
+		at, ok := holdSeams[name]
+		require.True(t, ok, "no hold is named %q", name)
+		replaced(t, &script, at, at+s.hold(name))
+	}
 
 	require.NoError(t, os.Mkdir(s.bin, 0o755))
 	files := map[string]string{
@@ -210,6 +332,38 @@ func replaced(t *testing.T, script *string, old, instead string) {
 	require.Equal(t, 1, strings.Count(*script, old),
 		"%s no longer carries the line this test makes its seam on (%q): the test reads the tree's script, and moves with it", entrypointPath, old)
 	*script = strings.Replace(*script, old, instead, 1)
+}
+
+// The holds a case asks for by name: the line of the tree's script each
+// follows. `defaults` is the top of the function; `encode` the top of the
+// encoding of one piece of the address, which runs in a command substitution;
+// `launch` stands between the line that starts the server and the line that
+// takes its pid.
+var holdSeams = map[string]string{
+	"defaults": "defaults() {\n",
+	"encode":   "urlencode() {\n",
+	"launch":   "\t\"$CAPSA\" serve &\n",
+}
+
+// hold is the line put after a seam: while the knob stands the entrypoint
+// waits there, and it writes one line to the events file when it begins to —
+// a case waits for that line before it sends the stop. The wait is bounded,
+// two minutes, so a case that failed on its way ends by itself.
+func (s *entrypointStand) hold(name string) string {
+	knob := shellQuote(filepath.Join(filepath.Dir(s.bin), "hold-"+name))
+	return "\tif [ -e " + knob + " ]; then echo 'hold " + name + "' >> " + shellQuote(s.events) +
+		"; for ((i = 0; i < 6000; i++)); do [ -e " + knob + " ] || break; sleep 0.02; done; fi\n"
+}
+
+// release ends a hold: the knob goes.
+func (s *entrypointStand) release(t *testing.T, knob string) {
+	t.Helper()
+	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(s.bin), knob)))
+}
+
+// shellQuote is one word for the shell, whatever it holds.
+func shellQuote(word string) string {
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
 func (s *entrypointStand) touch(names ...string) {
@@ -302,8 +456,10 @@ func (s *entrypointStand) stderr() string {
 
 // The server. Without `serve` it is the CLI: `ready` prints the address the
 // entrypoint made, as the healthcheck asks for it. With `serve` it never ends
-// on its own: TERM ends it unless a knob makes it ignore the signal, or
-// answer it and hold until it is released, then end with the code of its own.
+// on its own: TERM ends it unless a knob makes it ignore the signal, lose its
+// first TERM — as the shell forked for the launch does before it execs the
+// server — or answer it and hold until it is released, then end with a code
+// of its own.
 const standInCapsa = standInHead + `
 if [ "${1:-}" != serve ]; then
 	if [ "${1:-}" = ready ]; then printf '%s\n' "${READINESS_ADDR:-}"; fi
@@ -312,6 +468,7 @@ fi
 if knob serve-ignores-term; then trap '' TERM; fi
 on_term() {
 	echo "serve term" >> "$here/events.log"
+	if knob serve-drops-first-term && ! knob serve-asked; then : > "$here/serve-asked"; return 0; fi
 	for ((i = 0; i < 6000; i++)); do
 		knob hold-serve && ! knob release-serve || break
 		sleep 0.02
