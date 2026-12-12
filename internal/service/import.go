@@ -137,6 +137,18 @@ type ImportOptions struct {
 	// with what capsa holds; without it the files are stored, nothing is deleted, and the import answers
 	// ErrPruneNeedsYes.
 	Yes bool
+	// HideDir keeps the directory out of the import's audit rows, which then name no path. An import over HTTP
+	// sets it: its directory is a private temporary one, gone when the request ends, and the change feed and the
+	// audit log read its rows as an import's — a change of the whole bundle.
+	HideDir bool
+}
+
+// rowDir is what the import's audit rows name: the directory, or nothing when HideDir keeps it out.
+func (o ImportOptions) rowDir(dir string) string {
+	if o.HideDir {
+		return ""
+	}
+	return dir
 }
 
 // ErrSecrets is the import's gate: the directory holds what looks like a secret (okf.RuleSecret) and
@@ -244,7 +256,7 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	}
 	concepts, sourceHashes := importConcepts(b, wrapped)
 	r := &importRun{
-		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle, manifest: importManifest(manifest, bundle),
+		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(manifest, bundle),
 		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
 		record: written,
 	}

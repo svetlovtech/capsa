@@ -1,7 +1,8 @@
 # Roles and levels
 
 Who may do what in an installation. A user of the console has a **role** in the installation — `admin` or
-`user` — and a member's grant on a base carries a **level**: `read`, `write` or `owner`. The roles below
+`user` — and a member's grant on a base carries a **level** — `read`, `write` or `owner` — and the **tool
+groups** they may use there (the last section). The roles below
 are three words for what these two properties give; the tables under them say, for each, what is built
 and what is not. Nothing here promises a row that says **not built**.
 
@@ -55,9 +56,9 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 
 | Action on a base | An admin's session | A session at `owner` | A session at `write` | A session at `read` | A token |
 |---|---|---|---|---|---|
-| Concepts, versions and chunks; the lint report; hygiene; tasks; the task's journal; the change feed of the base | yes | yes | yes | yes | `read` |
+| Concepts, versions and chunks; the lint report; hygiene; tasks; the task's journal; the change feed of the base; the base exported as an archive | yes | yes | yes | yes | `read` |
 | Search inside the base | yes (`GET /api/admin/search`) | **not built** (403) | **not built** (403) | **not built** (403) | `GET /api/v1/search`: `read`; `GET /api/admin/search`: `admin` |
-| Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes | yes | yes | yes | no (403, naming `write`) | `write` |
+| Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes; a base imported from an archive | yes | yes | yes | no (403, naming `write`) | `write` |
 | A lease, the map of a base, the board, the move, the form and the edit of a task, the reorder | yes | no (403) | no (403) | no (403) | `admin` |
 | List the members and their levels | the command line (`capsa user list`) | **not built** | — | — | — |
 | Add a member, remove one, change a level | the command line (`capsa user bundles`); a base may stand with no owner: it is the installation's | **not built** | no | no | — |
@@ -81,8 +82,8 @@ cookie is answered on the admin API:
 |---|---|---|
 | The installation | the admin alone | making a base, the tokens, the status, the usage, the update check, the statistics, the query log, the audit log, the journal, the admin API's search, the pulse |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base, a lease, the map, the board, the move, the form and the edit, the reorder |
-| A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal |
-| A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes |
+| A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal, an export of the base |
+| A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes, an import of a base |
 | The union | every member given a base | `GET /bundles`, `GET /changes` |
 
 A route added to the table with no line in the test fails it: the route is ruled here the day it is added.
@@ -99,7 +100,7 @@ capsa user bundles NAME                                                 # lists 
 
 The same list with the same levels again moves nothing and writes no row; a level moved writes one. The
 audit rows `user.add` and `user.bundles` name the user — by id and by login — and the bases, each as
-`slug:level`: identifiers alone, never a text.
+`slug:level`, or `slug:level:groups` where the grant names some: identifiers alone, never a text.
 
 **Not built: the owner's own hand.** These are the rules it will be held to, and none of them is a route today:
 
@@ -110,3 +111,31 @@ audit rows `user.add` and `user.bundles` name the user — by id and by login �
   spans bases is the admin's.
 - An owner does not delete a base: it holds other members' work. Deleting is the admin's.
 - A member leaves a base; an owner leaves it when another owner remains.
+
+## The tools of a grant
+
+A grant carries, beside the level, the **tool groups** the member may use on its base: `memory`, `tasks`,
+`lint`, `core` and `literal` — the installation's five. **A grant that names no group has every group of the
+installation**: a grant made before the groups were recorded keeps what it gave, and the column's absence is
+the default. A grant may name a group `CAPSA_TOOLS` leaves out; at the door it is as a token's, which is shown
+no tool of a group the installation has off.
+
+- **One door decides for a token and for a session.** A route's line in the table of the routes names the
+  group it belongs to — `tasks` for the task routes, `lint` for the lint, its fixes and the hygiene, `memory`
+  for every other — and the caller's groups, a token's own or the grant's, are held to it on `/api/admin` and on
+  `/api/v1`. A route of a group the caller does not hold is 403, naming the group. The scope is asked first.
+- **`memory` is never refused** to a token or a grant that holds the base. An administrator's session has every
+  group on every route.
+- On a route naming a base the session's token carries the grant's groups; on one naming none, what the
+  grants share — and where any grant names none, every group.
+- `GET /api/admin/me` and `GET /api/admin/bundles` answer the groups of each grant, absent where it names
+  every group.
+
+A grant is given as `slug:level:groups`, the groups apart by commas; a list is read as it is printed, so a base
+that follows a grant with its groups is written `slug:level`. A group outside the five is a usage error before
+anything is written:
+
+```bash
+capsa user bundles NAME ops:write:tasks,lint      # tasks and lint on ops; every other route of it is 403
+capsa user bundles NAME ops:write                  # every group of the installation
+```

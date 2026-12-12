@@ -64,6 +64,8 @@ var (
 	ErrBadRole = errors.New("capsa: a role is admin or user")
 	// ErrBadLevel marks a level outside the three, read, write and owner.
 	ErrBadLevel = errors.New("capsa: a level is read, write or owner")
+	// ErrBadToolGroup marks a grant's tool group outside the five of TokenGroups.
+	ErrBadToolGroup = errors.New("capsa: a tool group is memory, tasks, lint, core or literal")
 )
 
 // RoleAdmin and RoleUser name the two roles of a console user: an admin sees the whole installation; a user
@@ -89,25 +91,36 @@ func ValidLevel(level string) bool {
 	return level == LevelRead || level == LevelWrite || level == LevelOwner
 }
 
-// Grant is a member's grant on a base as a command gives it: the base by its slug and the level on it.
+// Grant is a member's grant on a base as a command gives it: the base by its slug, the level on it and the tool
+// groups they may use there — Groups, empty when the grant names none, which is every group of the installation.
 type Grant struct {
-	Slug  string `json:"slug"`
-	Level string `json:"level"`
+	Slug   string   `json:"slug"`
+	Level  string   `json:"level"`
+	Groups []string `json:"groups,omitempty"`
 }
 
-// String is a grant as a command takes it and prints it: `slug:level`.
-func (g Grant) String() string { return g.Slug + ":" + g.Level }
+// String is a grant as a command takes it and prints it: `slug:level` when it names every group, and
+// `slug:level:<groups>` — apart by commas, in the order of the catalog — when it names some.
+func (g Grant) String() string {
+	out := g.Slug + ":" + g.Level
+	if len(g.Groups) > 0 {
+		out += ":" + strings.Join(g.Groups, ",")
+	}
+	return out
+}
 
-// ParseGrants reads the bases a user is given as a command gives them: each a slug, or `slug:level` — a bare
-// slug is at write, the default — trimmed, without a repeat and without the empty ones, in their order. A
-// level outside the three is ErrBadLevel.
+// ParseGrants reads the bases a user is given as a command gives them: each a slug, a bare one at write — the
+// default —, `slug:level` or `slug:level:groups`, the groups apart by commas; trimmed, without a repeat and
+// without the empty ones, in their order. A grant's groups are in the order of the catalog. A level outside the
+// three is ErrBadLevel, and a tool group outside the five is ErrBadToolGroup.
 func ParseGrants(list []string) ([]Grant, error) {
 	out := make([]Grant, 0, len(list))
 	for _, item := range list {
-		slug, level, _ := strings.Cut(strings.TrimSpace(item), ":")
+		slug, rest, _ := strings.Cut(strings.TrimSpace(item), ":")
 		if slug == "" {
 			continue
 		}
+		level, groups, named := strings.Cut(rest, ":")
 		if level == "" {
 			level = LevelWrite
 		}
@@ -115,7 +128,37 @@ func ParseGrants(list []string) ([]Grant, error) {
 			return nil, fmt.Errorf("%w, not %q", ErrBadLevel, level)
 		}
 		if !slices.ContainsFunc(out, func(g Grant) bool { return g.Slug == slug }) {
-			out = append(out, Grant{Slug: slug, Level: level})
+			own, err := grantGroups(groups, named)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, Grant{Slug: slug, Level: level, Groups: own})
+		}
+	}
+	return out, nil
+}
+
+// grantGroups reads the groups of a grant as a command gives them: apart by commas, trimmed, the empty names
+// dropped, without a repeat and in the order of the catalog; nil — every group — where none is named. A name
+// outside the five is ErrBadToolGroup.
+func grantGroups(groups string, named bool) ([]string, error) {
+	if !named || strings.TrimSpace(groups) == "" {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	for name := range strings.SplitSeq(groups, ",") {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		if !slices.Contains(TokenGroups, name) {
+			return nil, fmt.Errorf("%w, not %q", ErrBadToolGroup, name)
+		}
+		seen[name] = true
+	}
+	var out []string
+	for _, name := range TokenGroups { // the catalog's order, whatever order the command gave them in
+		if seen[name] {
+			out = append(out, name)
 		}
 	}
 	return out, nil
@@ -405,8 +448,10 @@ func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token,
 // route naming a base (slug, from its path) gets the member's level on that base: the scopes of the level over
 // that base alone, and ErrNoBundle when the member is not given it — as an unknown base is, so the token
 // learns no slug it was not given. A route naming none gets the union: read always, write when some grant is
-// at write or owner, over the granted bases. An admin's session is the admin scope over every base, whatever
-// the route names. Read at every request, so a level changed is seen at the next one.
+// at write or owner, over the granted bases. The token carries the
+// caller's tool groups — the grant's on a route naming a base, what the grants share on one naming none, every
+// group for an admin — and HoldsGroup is the door that holds them to a route's. An admin's session is the admin scope over every base, whatever
+// the route names. Read at every request, so a level or the groups changed are seen at the next one.
 func (s *Service) SessionOn(ctx context.Context, token, slug string) (*store.Token, *store.Session, error) {
 	const op = "session"
 	token = strings.TrimSpace(token)
@@ -430,8 +475,8 @@ func (s *Service) SessionOn(ctx context.Context, token, slug string) (*store.Tok
 	return tok, sess, nil
 }
 
-// tokenOn narrows a session's token to the base a route names: the member's level on it, over that base
-// alone. An admin's token stands as it is: every base is theirs.
+// tokenOn narrows a session's token to the base a route names: the member's level and the grant's tool groups
+// on it, over that base alone. An admin's token stands as it is: every base is theirs, and every group.
 func tokenOn(tok *store.Token, sess *store.Session, slug string) (*store.Token, error) {
 	if tok.HasScope(store.ScopeAdmin) {
 		return tok, nil
@@ -441,6 +486,7 @@ func tokenOn(tok *store.Token, sess *store.Session, slug string) (*store.Token, 
 			continue
 		}
 		tok.Scopes, tok.AllBundles, tok.BundleIDs = scopesOfLevel(g.Level), false, []string{g.ID}
+		tok.ToolGroups = groupsOf(g)
 		return tok, nil
 	}
 	return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
@@ -457,10 +503,36 @@ func scopesOfLevel(level string) []string {
 	}
 }
 
+// groupsOf is a grant's groups as the token carries them: nil — every group — where the grant names none.
+func groupsOf(g store.Grant) []string {
+	if len(g.Groups) == 0 {
+		return nil
+	}
+	return g.Groups
+}
+
+// groupsShared is what the grants of a session share, for a route that names no base: a group every grant
+// names. A grant that names none limits nothing — the answer is nil, every group; grants that share no group
+// answer an empty list, which is none but memory, never nil.
+func groupsShared(grants []store.Grant) []string {
+	var out []string
+	for i, g := range grants {
+		if len(g.Groups) == 0 {
+			return nil
+		}
+		if i == 0 {
+			out = slices.Clone(g.Groups)
+			continue
+		}
+		out = slices.DeleteFunc(out, func(name string) bool { return !slices.Contains(g.Groups, name) })
+	}
+	return out
+}
+
 // sessionToken is what a session's cookie becomes — the session is a token, read with the user's grants at
-// every request. An admin's: the admin scope alone and no bundle restriction. A user's: the read and write
-// scopes over the user's bundles alone, and no admin — every check that holds for a bundle-restricted token
-// holds for it. Its id is the session's, so a task a session claims is held by that session. It is named
+// every request. An admin's: the admin scope alone and no bundle restriction, and every group. A user's: the
+// read and write scopes over the user's bundles alone, and no admin — every check that holds for a
+// bundle-restricted token holds for it — with the tool groups the grants share. Its id is the session's, so a task a session claims is held by that session. It is named
 // `user:<login>` when the session carries its user's login and `user:<uuid>` when it does not: the
 // absence of the property is the default.
 func sessionToken(sess *store.Session) *store.Token {
@@ -481,9 +553,41 @@ func sessionToken(sess *store.Session) *store.Token {
 				scopes = []string{store.ScopeRead, store.ScopeWrite}
 			}
 		}
-		tok.Scopes, tok.AllBundles, tok.BundleIDs = scopes, false, ids
+		tok.Scopes, tok.AllBundles, tok.BundleIDs, tok.ToolGroups = scopes, false, ids, groupsShared(sess.Grants)
 	}
 	return tok
+}
+
+// HoldsGroup is the door of the tool groups on the HTTP API — the one for a bearer token and for a session:
+// whether the caller may use a route of the group. memory is never refused: a caller that holds a base reads
+// it. Another group is held when the installation's groups and the caller's own — a token's ToolGroups, the
+// groups of a session's grant — both name it: a grant may name a group CAPSA_TOOLS leaves out, and at the door
+// it is as a token's, which is shown no tool of a group the installation has off. A caller's own list that is
+// empty is every group of the installation. A route of no group — the console's own — refuses nobody.
+func (s *Service) HoldsGroup(tok *store.Token, group string) bool {
+	if group == "" || group == groupMemory {
+		return true
+	}
+	if !holdsGroup(s.ToolGroups(), group) {
+		return false
+	}
+	if tok == nil || tok.ToolGroups == nil {
+		return true
+	}
+	return holdsGroup(tok.ToolGroups, group)
+}
+
+// holdsGroup says whether a list of groups names group: a list that holds memory holds core, and memory is in
+// every list but the one narrowed to core.
+func holdsGroup(list []string, group string) bool {
+	memory := slices.Contains(list, groupMemory) || !slices.Contains(list, groupCore)
+	switch group {
+	case groupMemory:
+		return memory
+	case groupCore:
+		return memory || slices.Contains(list, groupCore)
+	}
+	return slices.Contains(list, group)
 }
 
 // UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
@@ -522,9 +626,10 @@ func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*
 
 // AddUserAs makes a user with a role and the bases it is given — each a slug, or `slug:level`; a bare slug is
 // at write. The login is stored in lowercase; one that is taken is store.ErrLoginTaken. A role outside the two
-// is ErrBadRole, a level outside the three is ErrBadLevel, a slug that is no bundle is ErrNoBundle, and a user
-// of role user with no bundle is store.ErrUserNoBundle — each before anything is written. The audit row is
-// `user.add`, with the role and the bases, each with its level.
+// is ErrBadRole, a level outside the three is ErrBadLevel, a tool group outside the five is ErrBadToolGroup, a
+// slug that is no bundle is ErrNoBundle, and a user of role user with no bundle is store.ErrUserNoBundle — each
+// before anything is written. The audit row is `user.add`, with the role and the bases, each with its level and
+// the groups it names.
 func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role string, slugs []string) (*store.User, error) {
 	if !ValidLogin(login) {
 		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
@@ -574,10 +679,11 @@ func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) er
 		Extra: map[string]any{"login": u.Login, "role": role}}))
 }
 
-// SetUserBundles replaces the bases a user is given — each a slug, or `slug:level`; a bare slug is at write;
-// the audit row `user.bundles` rides the request, with the login and the bases, each with its level. The same
-// list with the same levels again moves nothing and writes no row. A slug that is no bundle is ErrNoBundle and
-// a level outside the three is ErrBadLevel, before anything is written. A user of role user keeps at least
+// SetUserBundles replaces the bases a user is given — each a slug, `slug:level` or `slug:level:groups`; a bare
+// slug is at write; the audit row `user.bundles` rides the request, with the login and the bases, each with its
+// level and the groups it names. The same list with the same levels and the same groups again moves nothing and
+// writes no row. A slug that is no bundle is ErrNoBundle, a level outside the three is ErrBadLevel and a tool
+// group outside the five is ErrBadToolGroup, before anything is written. A user of role user keeps at least
 // one: an empty list is store.ErrUserNoBundle. An admin's list may be emptied. A grant is read at the next
 // request of a live session: nobody signs in again.
 func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs []string) error {
@@ -597,8 +703,8 @@ func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs
 		Extra: map[string]any{"login": u.Login, "bundles": grantNames(grants)}}))
 }
 
-// UserGrants answers the bases a user is given with the level on each, in slug order: what `capsa user
-// bundles LOGIN` lists.
+// UserGrants answers the bases a user is given with the level and the tool groups on each, in slug order: what
+// `capsa user bundles LOGIN` lists.
 func (s *Service) UserGrants(ctx context.Context, login string) ([]Grant, error) {
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
@@ -606,12 +712,12 @@ func (s *Service) UserGrants(ctx context.Context, login string) ([]Grant, error)
 	}
 	out := make([]Grant, 0, len(u.Bundles))
 	for _, g := range u.Bundles {
-		out = append(out, Grant{Slug: g.Slug, Level: g.Level})
+		out = append(out, Grant{Slug: g.Slug, Level: g.Level, Groups: g.Groups})
 	}
 	return out, nil
 }
 
-// grantsBySlug resolves the bases of a grant to the bundles' ids, each with its level. A slug that is no
+// grantsBySlug resolves the bases of a grant to the bundles' ids, each with its level and its tool groups. A slug that is no
 // bundle is ErrNoBundle, and a user of role user given none is store.ErrUserNoBundle — both before anything
 // is written. The list is read once, whole: a slug is found by it as a token's is.
 func (s *Service) grantsBySlug(ctx context.Context, role string, grants []Grant) ([]store.Grant, error) {
@@ -630,7 +736,7 @@ func (s *Service) grantsBySlug(ctx context.Context, role string, grants []Grant)
 		found := false
 		for i := range bundles {
 			if bundles[i].Slug == g.Slug {
-				ids = append(ids, store.Grant{ID: bundles[i].ID, Level: g.Level})
+				ids = append(ids, store.Grant{ID: bundles[i].ID, Level: g.Level, Groups: g.Groups})
 				found = true
 				break
 			}

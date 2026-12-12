@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
@@ -59,6 +60,9 @@ type opDoc struct {
 	status  int
 	// refuses is what the operation answers 400 for beside the common causes, or empty.
 	refuses string
+	// archive says the operation carries a bundle as an archive in gzip in place of JSON: a POST takes it
+	// as its body and answers its counts as JSON, a GET takes no body and answers with it.
+	archive bool
 }
 
 // queryDoc is one query parameter a handler reads.
@@ -168,8 +172,16 @@ func pathParamType(name string) string {
 }
 
 // operationBody is the operation's requestBody — the handler's type as a
-// JSON Schema under application/json — and nil for a line with no body.
+// JSON Schema under application/json, the archive an import takes under
+// application/gzip — and nil for a line with no body: an export answers
+// the archive and takes none.
 func operationBody(rt route) (*yaml.Node, error) {
+	if rt.doc.archive {
+		if rt.method != http.MethodPost {
+			return nil, nil
+		}
+		return requiredBinary(importBodyDoc), nil
+	}
 	if rt.doc.body == nil {
 		return nil, nil
 	}
@@ -185,8 +197,11 @@ func operationBody(rt route) (*yaml.Node, error) {
 
 // operationResponses is the operation's answers: the line's status (200
 // when it names none) with the answer's type as a JSON Schema, and the
-// default — the body of every error.
+// default — the body of every error. An export alone answers the archive.
 func operationResponses(rt route) (*yaml.Node, error) {
+	if rt.doc.archive && rt.method == http.MethodGet {
+		return binaryAnswer(rt), nil
+	}
 	if rt.doc.answer == nil {
 		return nil, errors.New("the document needs the answer's type")
 	}
@@ -207,6 +222,34 @@ func operationResponses(rt route) (*yaml.Node, error) {
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses, nil
+}
+
+// requiredBinary is the requestBody of an import: an archive, required, under application/gzip.
+func requiredBinary(doc string) *yaml.Node {
+	schema := ymap(nodePair{keySchema, binarySchema(doc)})
+	gzipContent := ymap(nodePair{mimeGzip, schema})
+	return ymap(nodePair{"required", ybool(true)}, nodePair{keyContent, gzipContent})
+}
+
+// binaryAnswer is the answer of an export: the archive under application/gzip, and the default — the body
+// of every error.
+func binaryAnswer(rt route) *yaml.Node {
+	schema := ymap(nodePair{keySchema, binarySchema(exportBodyDoc)})
+	gzipContent := ymap(nodePair{mimeGzip, schema})
+	responses := ymap(nodePair{"200", ymap(
+		nodePair{keyDescription, ystr(rt.doc.summary)},
+		nodePair{keyContent, gzipContent},
+	)})
+	put(responses, "default", ymap(
+		nodePair{keyDescription, ystr(errorDescription(rt.doc))},
+		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
+	))
+	return responses
+}
+
+// binarySchema is an archive in the document: a string of bytes, with what the operation says of it.
+func binarySchema(doc string) *yaml.Node {
+	return ymap(nodePair{keyType, ystr(typeString)}, nodePair{"format", ystr("binary")}, nodePair{"description", ystr(doc)})
 }
 
 // errorDescription is the document's line for an operation's errors: its own 400s stand among the common causes.
