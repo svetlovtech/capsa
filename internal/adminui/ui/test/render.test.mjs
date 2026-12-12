@@ -40,6 +40,10 @@ import './globals.mjs'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
+import { MissList } from '../../src/misses.jsx'
+export function misses(answer, onAsk) {
+  return renderToString(createElement(MissList, { data: answer, onAsk }))
+}
 export function render(me, route) {
   window.location.pathname = '/admin' + route
   return renderToString(createElement(Shell, { me, onSignOut() {}, route })).length
@@ -70,4 +74,36 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     }
   }
   assert.equal(renders, SESSIONS.length * ROUTES.length)
+
+  // What the agents asked and did not find: the three states of the list, as
+  // Today's card and Search's block draw them. The words below are invented.
+  const bundle = await import(pathToFileURL(path.join(out, file)).href)
+  // The server renderer marks the joins of a sentence; they are not its words.
+  const misses = (answer, onAsk) => bundle.misses(answer, onAsk).replaceAll('<!-- -->', '')
+  const window = { days: 7, from: '2026-01-01T00:00:00Z', searches: 12, empty: 2, weak: 1 }
+  const none = misses({ ...window, searches: 0, empty: 0, weak: 0, rows: [] })
+  assert.match(none, /No search of the agents in the last 7 days yet/)
+  assert.doesNotMatch(none, /found something|Every one|asked/)
+  const clean = misses({ ...window, empty: 0, weak: 0, rows: [] })
+  assert.match(clean, /Every search of the last 7 days found something[^<]*12[^<]*of them/)
+  assert.doesNotMatch(clean, /miss-words|asked/)
+  const rows = misses({
+    ...window,
+    rows: [
+      { query: 'when do the proofs have to be checked', bundle: 'guide', tool: 'memory_search', mode: 'hybrid', times: 4, results: 0, top_score: null, first_at: '2026-01-06T10:00:00Z', last_at: '2026-01-07T09:00:00Z' },
+      { query: 'how to roll back a release', bundle: '', tool: 'memory_search', mode: 'fts', times: 1, results: 3, top_score: 1.5, low_confidence: true, first_at: '2026-01-06T10:00:00Z', last_at: '2026-01-07T09:00:00Z' },
+    ],
+  })
+  assert.match(rows, /<p class="miss-counts"><span class="num">12<\/span> searches · <span class="num">2<\/span> found nothing · <span class="num">1<\/span> weakly<\/p>/)
+  assert.match(rows, /<span class="miss-words"><a href="\/admin\/search">when do the proofs have to be checked<\/a><\/span>/)
+  assert.match(rows, /<a href="\/admin\/browse\/guide" class="miss-bundle"><svg[\s\S]*?<\/svg>guide<\/a>/)
+  assert.match(rows, /<span>asked <span class="num">4<\/span> times<\/span><span class="miss-outcome">found nothing<\/span>/)
+  assert.match(rows, /<span class="miss-bundle">every base<\/span>/)
+  assert.match(rows, /<span>asked <span class="num">1<\/span> time<\/span><span class="miss-outcome">found weakly · 3 hits<\/span>/)
+  // A row keeps no token's id, no hit and no latency: none is in the list.
+  assert.doesNotMatch(rows, /token|latency|hits":"|top_score/)
+  // With a row to run the words on the same screen, they are a button.
+  const inline = misses({ ...window, rows: [{ query: 'roll back', bundle: 'guide', tool: 'memory_search', mode: 'fts', times: 2, results: 0, last_at: '2026-01-07T09:00:00Z' }] }, () => {})
+  assert.match(inline, /<button type="button" class="miss-words">roll back<\/button>/)
+  assert.doesNotMatch(inline, /href="\/admin\/search"/)
 })

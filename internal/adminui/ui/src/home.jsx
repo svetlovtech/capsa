@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { isAdmin, memberStatus } from './access.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
+import Misses from './misses.jsx'
 import { targetOf } from './logs.jsx'
 import { PAGE, countsLine, leftOut, rowsOf, totalsOf, workOf } from './open-work.js'
 import { Failure, View, When } from './ui.jsx'
@@ -11,9 +12,10 @@ import './home.css'
 // Today — the first screen. The owner's case is a person who works through
 // agents and comes back weeks later: the page answers, before any section is
 // chosen, is it healthy, what the agents changed, which task is open and who
-// holds it — each row a way into the screen that holds the whole of it. The
-// five sections after Today — this page is the sixth — follow, with the task
-// each answers.
+// holds it — each row a way into the screen that holds the whole of it. Then
+// what the agents asked and did not find: the memory's gaps, a way to write
+// them. The five sections after Today — this page is the sixth — follow, with
+// the task each answers.
 //
 // Nothing here is computed from a sample and nothing is stored: the figures
 // are /status's for an administrator and their bases' counts for a user — the
@@ -481,6 +483,17 @@ export default function Home({ sections, me }) {
         <OpenWork admin={admin} />
       </div>
       <div className="today">
+        <Misses
+          heading="What the agents asked and did not find"
+          id="today-misses"
+          limit={5}
+          paged={false}
+          foot={
+            <Link to="/search" className="text-action">
+              Every one{icon('arrow')}
+            </Link>
+          }
+        />
         <Sections sections={sections.filter((section) => section.path !== '/')} />
       </div>
     </View>

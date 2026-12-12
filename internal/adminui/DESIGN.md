@@ -46,8 +46,8 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 
 | section | routes, and the heading a screen keeps | the task | what it reads |
 |---|---|---|---|
-| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board |
-| Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
+| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses` |
+| Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries/misses` |
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
@@ -131,6 +131,19 @@ claimed here: a claim is the Board's. The card reads `/bundles`, then each
 bundle's board once, as `/board` does; a bundle whose read failed is
 named in one line and the others stand.
 
+**What the agents asked and did not find** is the memory's gaps made for a
+person — the loop an agent cannot close alone: the searches of the last seven
+days whose newest ask found nothing (`results` at zero) or found weakly — the
+search's own `low_confidence` on the row, never a threshold of the page's — the
+empty first, at most five, from `GET /api/admin/queries/misses`. A row: the
+words, the base as a way to its catalogue, «asked N times», what was found and
+how long ago. The words are the way to read what the search answered: Search
+opens with them in its field and runs them there — the words travel in the
+page's memory, never in the address. «Every one» goes to the whole list, whose
+one home is Search. The card stands after the open work, beside the sections; a
+session is answered the bases it is given, and a failure of the read is the
+card's own line.
+
 ```
 Today
 KNOWLEDGE INDEX   80%  [stack]   │ Totals: Bundles 3 · Concepts 412
@@ -146,6 +159,12 @@ Write a legend         held by p…          tasks/legend · guide since 22 min
 Check the proofs             ready        tasks/proofs · guide
 Draft the index       blocked by 2        tasks/index · paper
 guide · and 4 more
+What the agents asked and did not find                       Every one
+12 searches · 2 found nothing · 1 weakly
+when do the proofs have to be checked
+guide · asked 4 times · found nothing · 3 min ago
+roll back a release
+every base · asked 2 times · found weakly · 3 hits · 1 hour ago
 The sections: Search · Memory · Tasks · Activity · System
 ```
 
@@ -174,6 +193,13 @@ chunk (`#chunk-<ord>`). «What the agent gets», closed under a table, is the an
 as `memory_search` shapes it. The query is content: it lives in the page's memory
 alone, never in the address, a link or a history row; the request is
 `GET /api/admin/search?q=`, whose query string carries the text.
+Under the hits stands the one home of **what they asked and did not find**
+(`ui/src/misses.jsx`): the list of Today's card whole, twenty rows and more by
+the cursor, in a window of seven days or thirty — two quiet choices. A row's
+words run on the screen at once, in the leg the search was logged with and in
+its base; its base is a way to the catalogue. The block is asked when the
+screen opens, beside the screen's own reads; a failure of the block is its own
+line and the screen stands.
 
 ```
 Search
@@ -188,6 +214,10 @@ Word   fts · 6 ms · 4 hits
                   Open in the reader · More like this chunk
      #2   0.404   Cover design …
 ▸ What the agent gets · 1,618 bytes
+WHAT THEY ASKED AND DID NOT FIND       [7 days] 30 days
+12 searches · 2 found nothing · 1 weakly
+when do the proofs have to be checked
+guide · asked 4 times · found nothing · 3 min ago    More
 ```
 
 **Memory — the catalogue** (`/browse`). The bundles with their counts, then a
@@ -520,8 +550,8 @@ Every screen has each of the five.
 
 | the screen | empty | long |
 |---|---|---|
-| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board | eight changes, eight tasks |
-| Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle» | a hit's text is the chunk as the agent gets it |
+| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them» | eight changes, eight tasks; the card of what was not found: five rows and «Every one» |
+| Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
 | Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
@@ -625,7 +655,8 @@ loading and the failure states, the two panes), `switcher.jsx` (a section's scre
 and the switcher), `palette.jsx` with `locator.js`, `app.jsx` (the session and the
 shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
 `search.jsx`, `browse.jsx` with `reader.jsx` (the catalogue, the reader and the
-editor), `map.jsx`, `hygiene.jsx`, `board.jsx`, `logs.jsx`,
+editor), `map.jsx`, `hygiene.jsx`, `board.jsx`, `logs.jsx`, `misses.jsx` (what the agents
+asked and did not find: a card on Today, the whole list on Search),
 `pulse.jsx`, `state.jsx`, `tokens.jsx`. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces; a screen whose own pieces outgrow
 it has a stylesheet beside it.
@@ -793,7 +824,8 @@ the canvas.
   item has `min-width: 0`, so a wide table never widens the page; the wrap is the
   containing block of a hidden header.
 - Every view has loading, empty and error states with a way forward; a failed
-  request shows the API's `detail` with its status and a retry.
+  request shows the API's `detail` with its status and a retry. A card that is
+  one of several on a screen fails alone: its own line, and the others stand.
 - One question per decision. An action that already confirmed in the console's
   dialog must not hit the leave guard again.
 - A dialog stays while its request is in flight. Every dialog that runs a request
