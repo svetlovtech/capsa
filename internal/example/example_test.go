@@ -85,24 +85,24 @@ func TestWriteLintsClean(t *testing.T) {
 func TestWriteRefusesWhatStands(t *testing.T) {
 	tests := []struct {
 		name string
-		hold func(t *testing.T, path string)
+		hold func(path string) error
 		want error
 	}{
-		{"a file", func(t *testing.T, path string) {
-			require.NoError(t, os.WriteFile(filepath.Join(path, "notes.md"), []byte("mine"), fileMode))
+		{"a file", func(path string) error {
+			return os.WriteFile(filepath.Join(path, "notes.md"), []byte("mine"), fileMode)
 		}, ErrNotEmpty},
-		{"a hidden file", func(t *testing.T, path string) {
-			require.NoError(t, os.WriteFile(filepath.Join(path, ".DS_Store"), nil, fileMode))
+		{"a hidden file", func(path string) error {
+			return os.WriteFile(filepath.Join(path, ".DS_Store"), nil, fileMode)
 		}, ErrNotEmpty},
-		{"an empty directory", func(t *testing.T, path string) {
-			require.NoError(t, os.Mkdir(filepath.Join(path, "sub"), dirMode))
+		{"an empty directory", func(path string) error {
+			return os.Mkdir(filepath.Join(path, "sub"), dirMode)
 		}, ErrNotEmpty},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "kb")
 			require.NoError(t, os.Mkdir(dir, dirMode))
-			tt.hold(t, dir)
+			require.NoError(t, tt.hold(dir))
 			before := entriesOf(t, dir)
 
 			n, err := Write(dir)

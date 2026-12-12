@@ -80,37 +80,28 @@ func TestExampleWritesTheSmokeBundle(t *testing.T) {
 }
 
 // A directory that holds anything is refused — exit 1, the message names
-// --dir — and what stood stands as it was.
-func TestExampleRefusesADirectoryThatHoldsAnything(t *testing.T) {
+// --dir — and what stood stands as it was; so is a path that is a file.
+func TestExampleRefusesWhatStands(t *testing.T) {
 	tests := []struct {
 		name string
-		hold func(t *testing.T, dir string)
+		hold func(path string) error
 	}{
-		{"a file", func(t *testing.T, dir string) {
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.md"), []byte("mine"), 0o644))
+		{"a file", func(path string) error {
+			return os.WriteFile(filepath.Join(path, "notes.md"), []byte("mine"), 0o644)
 		}},
-		{"a hidden file", func(t *testing.T, dir string) {
-			require.NoError(t, os.WriteFile(filepath.Join(dir, ".DS_Store"), nil, 0o644))
+		{"a hidden file", func(path string) error {
+			return os.WriteFile(filepath.Join(path, ".DS_Store"), nil, 0o644)
 		}},
-		{"an empty directory", func(t *testing.T, dir string) {
-			require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o755))
+		{"an empty directory", func(path string) error {
+			return os.Mkdir(filepath.Join(path, "sub"), 0o755)
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "kb")
 			require.NoError(t, os.Mkdir(dir, 0o755))
-			tt.hold(t, dir)
-			names := func() []string {
-				entries, err := os.ReadDir(dir)
-				require.NoError(t, err)
-				var out []string
-				for _, e := range entries {
-					out = append(out, e.Name())
-				}
-				return out
-			}
-			before := names()
+			require.NoError(t, tt.hold(dir))
+			before := heldNames(t, dir)
 
 			code, out := exampleRun(t, dir)
 
@@ -118,7 +109,7 @@ func TestExampleRefusesADirectoryThatHoldsAnything(t *testing.T) {
 			assert.Empty(t, out.stdout, "no document answers a refused write")
 			assert.Contains(t, out.stderr, "error: --dir "+dir+" holds")
 			assert.Contains(t, out.stderr, "never over a file")
-			assert.Equal(t, before, names(), "nothing was written")
+			assert.Equal(t, before, heldNames(t, dir), "nothing was written")
 		})
 	}
 	t.Run("a file", func(t *testing.T) {
@@ -132,8 +123,20 @@ func TestExampleRefusesADirectoryThatHoldsAnything(t *testing.T) {
 		assert.Contains(t, out.stderr, "error: --dir "+path+" is a file")
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Equal(t, "mine", string(raw))
+		assert.Equal(t, "mine", string(raw), "the file stands as it was")
 	})
+}
+
+// heldNames is what a directory holds, by name.
+func heldNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }
 
 // Without --dir the command is a usage error: exit 2, before anything is read.
@@ -155,44 +158,46 @@ func TestExampleNeedsDir(t *testing.T) {
 // with where it runs; no door takes the setup, quietly: a configuration that
 // is not there yet is what a first run meets.
 func TestExampleNamesTheNextCommand(t *testing.T) {
-	const aDatabase = "postgres://nobody@127.0.0.1:1/capsa"
-	const setup = "capsa init --docker --bundle %s --slug kb"
-	const anImport = "capsa import --dir %s --slug kb"
+	const (
+		aDatabase = "postgres://nobody@127.0.0.1:1/capsa"
+		aServer   = "https://capsa.example.com"
+		setup     = "capsa init --docker --bundle %s --slug kb"
+		anImport  = "capsa import --dir %s --slug kb"
+	)
 	tests := []struct {
-		name   string
-		set    func(t *testing.T)
-		next   string
-		note   string
-		stderr string
+		name string
+		// env is set before the command runs.
+		env [][2]string
+		// homeFile says the default home's env file names the database, as `capsa init` leaves it.
+		homeFile bool
+		next     string
+		note     string
 	}{
-		{"a database named by the environment", func(t *testing.T) {
-			t.Setenv(envDatabaseURL, aDatabase)
-		}, anImport, "", ""},
-		{"a server alone", func(t *testing.T) {
-			t.Setenv(serverEnv, "https://capsa.example.com")
-		}, anImport, "run it where the database is", ""},
-		{"a database named by the default home's env file", func(t *testing.T) {
-			home, err := capsa.DefaultHome()
-			require.NoError(t, err)
-			require.NoError(t, os.MkdirAll(home, 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(home, ".env"), []byte("CAPSA_DATABASE_URL="+aDatabase+"\n"), 0o600))
-		}, anImport, "", ""},
-		{"a database beside a server", func(t *testing.T) {
-			t.Setenv(envDatabaseURL, aDatabase)
-			t.Setenv(serverEnv, "https://capsa.example.com")
-		}, anImport, "", ""},
-		{"no door, as a machine that has no capsa yet", func(t *testing.T) {}, setup, "", ""},
+		{"a database named by the environment", [][2]string{{envDatabaseURL, aDatabase}}, false, anImport, ""},
+		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport, "run it where the database is"},
+		{"a database named by the default home's env file", nil, true, anImport, ""},
+		{"a database beside a server", [][2]string{{envDatabaseURL, aDatabase}, {serverEnv, aServer}}, false, anImport, ""},
+		{"no door, as on a machine that has no capsa yet", nil, false, setup, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "a directory with spaces")
 			clearSettings(t)
 			exampleHome(t)
-			tt.set(t)
+			for _, kv := range tt.env {
+				t.Setenv(kv[0], kv[1])
+			}
+			if tt.homeFile {
+				home, err := capsa.DefaultHome()
+				require.NoError(t, err)
+				require.NoError(t, os.MkdirAll(home, 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(home, ".env"), []byte("CAPSA_DATABASE_URL="+aDatabase+"\n"), 0o600))
+			}
 
 			code, out := runArgs(t, "example", "--dir", dir)
 
 			require.Equal(t, exitOK, code, out.stderr)
+			assert.Empty(t, out.stderr)
 			var doc exampleDoc
 			require.NoError(t, json.Unmarshal([]byte(out.stdout), &doc))
 			assert.Equal(t, dir, doc.Dir)
@@ -202,11 +207,6 @@ func TestExampleNamesTheNextCommand(t *testing.T) {
 				assert.Empty(t, doc.Note)
 			} else {
 				assert.Contains(t, doc.Note, tt.note)
-			}
-			if tt.stderr == "" {
-				assert.Empty(t, out.stderr)
-			} else {
-				assert.Contains(t, out.stderr, tt.stderr)
 			}
 			assert.DirExists(t, dir, "the bundle is written whatever the settings say")
 		})
