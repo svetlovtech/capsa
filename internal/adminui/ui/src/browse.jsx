@@ -14,6 +14,7 @@ import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
+import { CONTEXT, diffLines, rowsOf } from './diff.js'
 import * as walker from './walker.js'
 import './browse.css'
 import './walker.css'
@@ -369,15 +370,147 @@ function Chunks({ slug, path }) {
   )
 }
 
-// Versions lists a concept's versions, newest first, without their content;
-// one chosen is read beside the current one, and «restore» asks once and
-// writes it as a new version through the editor's path.
+// Versions lists a concept's versions, newest first, without their content.
+// A version chosen in the list is «from» and the current is «to» — the first
+// choice — and two selects choose both again. The two are compared in one of
+// two ways: side by side, two whole texts; or as a diff, every line added and
+// every line removed (Changes). «Restore» asks once and writes «from» as a new
+// version through the editor's path.
 // may is whether the session stores in the bundle: a reader lists and compares
 // the versions and is not offered the restore.
+const SIDE = 'side'
+const CHANGES = 'changes'
+
+// Column is one version as the comparison shows it whole.
+function Column({ title, note, content }) {
+  return (
+    <div className="compare-col">
+      <h3>{title}</h3>
+      <p className="help">{note}</p>
+      <pre className="raw mono">{content}</pre>
+    </div>
+  )
+}
+
+// Changes is the diff of two versions — the frontmatter and the body apart,
+// the frontmatter's first (splitFile, as the reader splits a file). The facts
+// stand above: the two versions, the lines added and removed, and which is
+// the newer. A line added or removed carries its sign in the margin and is
+// named to a screen reader by the same word: the wash alone says nothing. The
+// lines that stand in both are kept three at each end of a run, and the rest
+// is folded behind a button that opens and closes it.
+function Changes({ fromVersion, toVersion, fromText, toText }) {
+  const [open, setOpen] = useState(() => new Set())
+  const a = splitFile(fromText)
+  const b = splitFile(toText)
+  const parts = [
+    ['Frontmatter', a.frontmatter, b.frontmatter],
+    ['Body', a.body, b.body],
+  ]
+    .map(([name, from, to]) => ({ name, ...diffLines(from, to) }))
+    .filter((part) => part.same + part.added + part.removed > 0)
+  const added = parts.reduce((n, part) => n + part.added, 0)
+  const removed = parts.reduce((n, part) => n + part.removed, 0)
+  const newer = fromVersion < toVersion ? toVersion : fromVersion
+  const toggle = (key) =>
+    setOpen((was) => {
+      const next = new Set(was)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  return (
+    <div className="diff">
+      <p className="diff-facts num">
+        v{fromVersion} → v{toVersion} · +{added} −{removed}
+      </p>
+      <p className="help">v{newer} is the newer version.</p>
+      {added + removed === 0 ? (
+        <p className="state">
+          No line changed between v{fromVersion} and v{toVersion}.
+        </p>
+      ) : (
+        parts.map((part) => <DiffPart key={part.name} part={part} open={open} onToggle={toggle} />)
+      )}
+    </div>
+  )
+}
+
+// DiffPart is one part of the diff — its lines, or the line that says none
+// changed in it. A fold is named by the part and its number in it.
+function DiffPart({ part, open, onToggle }) {
+  const key = (fold) => `${part.name}/${fold}`
+  const rows = rowsOf(part.hunks, (fold) => open.has(key(fold)), CONTEXT)
+  return (
+    <section className="diff-part" aria-label={part.name}>
+      <h3>
+        {part.name}
+        <span className="num">
+          {' '}
+          +{part.added} −{part.removed}
+        </span>
+      </h3>
+      {rows.length === 0 ? (
+        <p className="state">No line changed in the {part.name.toLowerCase()}.</p>
+      ) : (
+        <ol className="diff-lines" role="list" aria-label={`${part.name}, line by line`}>
+          {rows.map((row, i) =>
+            row.kind === 'fold' ? (
+              <li key={i} className="diff-fold">
+                <button
+                  type="button"
+                  className="diff-toggle"
+                  aria-expanded={open.has(key(row.fold))}
+                  onClick={() => onToggle(key(row.fold))}
+                >
+                  … {row.count} lines the same …
+                </button>
+              </li>
+            ) : row.kind === 'pair' ? (
+              [
+                <DiffLine key={`${i}d`} kind="del" line={row.del} paired />,
+                <DiffLine key={`${i}a`} kind="add" line={row.add} paired />,
+              ]
+            ) : (
+              <DiffLine key={i} kind={row.kind} line={row.line} />
+            ),
+          )}
+        </ol>
+      )}
+    </section>
+  )
+}
+
+// DiffLine is one line of a diff: its number in its version, its sign — the
+// sign is drawn, and the word is the line's name to a screen reader — and its
+// text as it stands, its spaces kept. paired: one of a line changed, drawn
+// beside the other where the width allows.
+function DiffLine({ kind, line, paired }) {
+  const word = kind === 'add' ? 'Added' : kind === 'del' ? 'Removed' : null
+  return (
+    <li
+      className={`diff-line diff-${kind}${paired ? ` is-pair-${kind}` : ''}`}
+      {...(word ? { 'aria-label': `${word} line ${line.n}: ${line.text}` } : {})}
+    >
+      <span className="diff-num num" aria-hidden="true">
+        {line.n}
+      </span>
+      <span className="diff-sign" aria-hidden="true">
+        {word ? (kind === 'add' ? '+' : '−') : ''}
+      </span>
+      <span className="diff-text">{line.text}</span>
+    </li>
+  )
+}
+
 function Versions({ slug, view, onSaved, may }) {
   const list = useFetch(`${apiBase(slug)}/versions/${encPath(view.path)}`)
+  // picked is «from»; other is «to» — null, the current version.
   const [picked, setPicked] = useState(null)
+  const [other, setOther] = useState(null)
+  const [way, setWay] = useState(SIDE)
   const one = useFetch(picked ? `${apiBase(slug)}/version/${picked}/${encPath(view.path)}` : null)
+  const two = useFetch(other ? `${apiBase(slug)}/version/${other}/${encPath(view.path)}` : null)
   const [confirming, setConfirming] = useState(null)
   const st = useSave(onSaved, (path) => setPicked(null))
   // The restore's dialog stays, locked, while the write is in flight: its
@@ -390,6 +523,32 @@ function Versions({ slug, view, onSaved, may }) {
   if (list.error) return <Failure error={list.error} onRetry={list.reload} />
   if (!list.data) return <Loading what="the versions" />
   const rows = list.data.versions || []
+  const only = rows.length === 1
+  const to = other ?? view.version
+  // The text of «to»: the current's is in view, another version's is read.
+  const toText = other === null ? view.content : two.data?.content
+  const written = (n) => rows.find((v) => v.version === n)
+  const note = (n, data) => (
+    <>
+      {data.actor || '—'} · <When at={data.created_at} /> · {bytes(written(n)?.size)}
+    </>
+  )
+  const pick = (who) => (
+    <select
+      id={`ver-${who}`}
+      value={who === 'from' ? picked : to}
+      onChange={(e) =>
+        who === 'from' ? setPicked(Number(e.target.value)) : setOther(e.target.value === String(view.version) ? null : Number(e.target.value))
+      }
+    >
+      {rows.map((v) => (
+        <option key={v.version} value={v.version}>
+          v{v.version}
+          {v.version === view.version ? ' · current' : ''}
+        </option>
+      ))}
+    </select>
+  )
   return (
     <section className="parts" aria-labelledby="versions-title">
       <h2 id="versions-title">Versions</h2>
@@ -403,7 +562,11 @@ function Versions({ slug, view, onSaved, may }) {
                 type="button"
                 className={`version-pick${picked === v.version ? ' is-picked' : ''}`}
                 aria-pressed={picked === v.version}
-                onClick={() => setPicked(v.version)}
+                disabled={only}
+                onClick={() => {
+                  setPicked(v.version)
+                  setOther(null)
+                }}
               >
                 <span className="num">v{v.version}</span>
                 {v.version === view.version && <span className="chip">current</span>}
@@ -417,59 +580,111 @@ function Versions({ slug, view, onSaved, may }) {
           ))}
         </ol>
       )}
-      {picked !== null && (one.error ? <Failure error={one.error} onRetry={one.reload} /> : !one.data ? <Loading what={`version ${picked}`} /> : (
+      {only && (
+        <p className="state">
+          v{rows[0].version} is the only version: nothing to compare.
+        </p>
+      )}
+      {picked !== null && (
         <>
-          <div className="compare">
-            <div className="compare-col">
-              <h3>Version {one.data.version}</h3>
-              <p className="help">
-                {one.data.actor || '—'} · <When at={one.data.created_at} /> · {bytes(rows.find((v) => v.version === one.data.version)?.size)}
-              </p>
-              <pre className="raw mono">{one.data.content}</pre>
+          <div className="compare-bar">
+            <div className="field">
+              <label htmlFor="ver-from">From</label>
+              {pick('from')}
             </div>
-            <div className="compare-col">
-              <h3>Current · version {view.version}</h3>
-              <p className="help">As the reader shows it now.</p>
-              <pre className="raw mono">{view.content}</pre>
+            <span className="compare-arrow" aria-hidden="true">
+              →
+            </span>
+            <div className="field">
+              <label htmlFor="ver-to">To</label>
+              {pick('to')}
+            </div>
+            <div className="seg" role="group" aria-label="How to compare">
+              <button type="button" className="seg-btn" aria-pressed={way === SIDE} onClick={() => setWay(SIDE)}>
+                Side by side
+              </button>
+              <button type="button" className="seg-btn" aria-pressed={way === CHANGES} onClick={() => setWay(CHANGES)}>
+                Changes
+              </button>
             </div>
           </div>
-          {may && one.data.version !== view.version && (
+          {one.error ? (
+            <Failure error={one.error} onRetry={one.reload} />
+          ) : !one.data ? (
+            <Loading what={`version ${picked}`} />
+          ) : (
             <>
-              <button type="button" className="btn btn-quiet" onClick={() => setConfirming(one.data.version)}>
-                Restore this version
-              </button>
-              {confirming !== null && (
-                <Dialog
-                  title={`Restore version ${confirming}?`}
-                  onClose={() => setConfirming(null)}
-                  locked={st.busy}
-                  actions={
-                    <>
-                      <button type="button" className="btn btn-quiet" onClick={() => setConfirming(null)} autoFocus disabled={st.busy}>
-                        Keep the current version
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        onClick={async () => {
-                          if (st.busy) return
-                          await st.save(slug, view.path, one.data.content, view.version, 'Restored')
-                          setConfirming(null)
-                        }}
-                      >
-                        Restore
-                      </button>
-                    </>
-                  }
-                >
-                  <p>The text of version {confirming} is stored as version {view.version + 1}. The current version stays in the history.</p>
-                </Dialog>
+              {way === SIDE ? (
+                <div className="compare">
+                  <Column title={`Version ${one.data.version}`} note={note(one.data.version, one.data)} content={one.data.content} />
+                  {/* A read of «to» that fails or waits is said in its column:
+                      the column of «from» stands. */}
+                  {toText === undefined ? (
+                    two.error ? (
+                      <Failure error={two.error} onRetry={two.reload} />
+                    ) : (
+                      <Loading what={`version ${other}`} />
+                    )
+                  ) : (
+                    <Column
+                      title={other === null ? `Current · version ${view.version}` : `Version ${two.data.version}`}
+                      note={other === null ? 'As the reader shows it now.' : note(two.data.version, two.data)}
+                      content={toText}
+                    />
+                  )}
+                </div>
+              ) : toText === undefined ? (
+                two.error ? (
+                  <Failure error={two.error} onRetry={two.reload} />
+                ) : (
+                  <Loading what={`version ${other}`} />
+                )
+              ) : one.data.version === to ? (
+                <p className="state">
+                  Version {to} is picked twice: choose another version to compare.
+                </p>
+              ) : (
+                <Changes fromVersion={one.data.version} toVersion={to} fromText={one.data.content} toText={toText} />
               )}
-              <SaveProblem st={st} />
+              {may && one.data.version !== view.version && (
+                <>
+                  <button type="button" className="btn btn-quiet" onClick={() => setConfirming(one.data.version)}>
+                    Restore this version
+                  </button>
+                  {confirming !== null && (
+                    <Dialog
+                      title={`Restore version ${confirming}?`}
+                      onClose={() => setConfirming(null)}
+                      locked={st.busy}
+                      actions={
+                        <>
+                          <button type="button" className="btn btn-quiet" onClick={() => setConfirming(null)} autoFocus disabled={st.busy}>
+                            Keep the current version
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            onClick={async () => {
+                              if (st.busy) return
+                              await st.save(slug, view.path, one.data.content, view.version, 'Restored')
+                              setConfirming(null)
+                            }}
+                          >
+                            Restore
+                          </button>
+                        </>
+                      }
+                    >
+                      <p>The text of version {confirming} is stored as version {view.version + 1}. The current version stays in the history.</p>
+                    </Dialog>
+                  )}
+                  <SaveProblem st={st} />
+                </>
+              )}
             </>
           )}
         </>
-      ))}
+      )}
     </section>
   )
 }

@@ -228,19 +228,32 @@ export function diffLines(from, to) {
   return hunksOf(script, a, b)
 }
 
+// CONTEXT is how many of the lines that stand in both are drawn at each end
+// of a run the screen folds: a change is read where it sits.
+export const CONTEXT = 3
+
 // rowsOf lays the hunks out as the screen draws them. A run of the lines that
 // stand in both is one fold, opened by isOpen (its number in the diff is its
 // name); a change is read as rows — a line removed and the line added in its
 // place side by side, the rest alone — and what is only removed or only added
 // is a row a line. A row comes in one of the kinds `fold`, `same`, `pair`,
-// `del` and `add`.
-export function rowsOf(hunks, isOpen = () => false) {
+// `del` and `add`. A closed run longer than twice context keeps its first and
+// its last context lines and folds what is between (a fold says its count and
+// the number of its first line); without a context the whole run is the fold.
+export function rowsOf(hunks, isOpen = () => false, context = 0) {
   const rows = []
   let fold = 0
+  const kept = (line) => rows.push({ kind: 'same', line })
   for (const h of hunks) {
     if (h.kind === 'same') {
-      if (isOpen(fold)) for (const line of h.lines) rows.push({ kind: 'same', line })
-      else rows.push({ kind: 'fold', fold, count: h.lines.length })
+      const { lines } = h
+      if (isOpen(fold)) for (const line of lines) kept(line)
+      else if (lines.length <= 2 * context) for (const line of lines) kept(line)
+      else {
+        for (const line of lines.slice(0, context)) kept(line)
+        rows.push({ kind: 'fold', fold, count: lines.length - 2 * context, n: lines[context].n })
+        for (const line of lines.slice(lines.length - context)) kept(line)
+      }
       fold++
     } else if (h.kind === 'change') {
       const both = Math.min(h.del.length, h.add.length)

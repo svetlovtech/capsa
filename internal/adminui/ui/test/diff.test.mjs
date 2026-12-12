@@ -4,7 +4,7 @@
 // runs the test and printed beside its name.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { diffLines, linesOf, rowsOf } from '../src/diff.js'
+import { CONTEXT, diffLines, linesOf, rowsOf } from '../src/diff.js'
 
 // through plays the hunks on the text they were made from: every line that
 // stands and every line added in its place, and none removed.
@@ -174,6 +174,27 @@ test('two texts too far apart for the search still give a valid script', () => {
   const far = diffLines(a.join('\n'), other.join('\n'))
   assert.deepEqual(shape(far.hunks), [['change', n, n]])
   assert.equal(through(a.join('\n'), far.hunks), other.join('\n'))
+})
+
+test('a long run of the lines that stand in both is folded in its middle, three kept at each end', () => {
+  const a = Array.from({ length: 21 }, (_, i) => `line ${i}`)
+  const to = a.map((line, i) => (i === 0 || i === 20 ? `${line} changed` : line))
+  const d = diffLines(a.join('\n'), to.join('\n'))
+  const rows = rowsOf(d.hunks, () => false, CONTEXT)
+  assert.deepEqual(
+    rows.map((r) => r.kind).join(' '),
+    'pair same same same fold same same same pair',
+  )
+  assert.deepEqual([rows[4].count, rows[4].n, rows[1].line.n, rows[7].line.n], [13, 5, 2, 20])
+  // Opened, the whole run is drawn in its place; without a context the run
+  // is one fold.
+  assert.equal(rowsOf(d.hunks, () => true, CONTEXT).length, 21)
+  assert.deepEqual(
+    rowsOf(d.hunks, () => false)
+      .map((r) => r.kind)
+      .join(' '),
+    'pair fold pair',
+  )
 })
 
 test('a document of 5,000 lines is diffed in under 50 ms', (t) => {
