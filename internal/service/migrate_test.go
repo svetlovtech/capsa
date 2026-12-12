@@ -811,7 +811,8 @@ func TestAMovedBaseWhoseRereadFailedStopsTheRun(t *testing.T) {
 
 // An export by --since of a base that moved after its cursor is refused, in one line that names the remedy: what
 // changed before the move left the feed the export reads, and an export that went on would pass it without writing
-// the file. Nothing is written into the directory, and a cursor at the move's number goes on.
+// the file. Nothing is written into the directory, and a cursor at the move's number goes on. The export that
+// streams — the HTTP API's — is refused by the same line before its archive begins.
 func TestAnExportSinceIsRefusedWhenTheBaseMovedAfterTheCursor(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
@@ -840,13 +841,34 @@ func TestAnExportSinceIsRefusedWhenTheBaseMovedAfterTheCursor(t *testing.T) {
 	require.ErrorIs(t, err, ErrExportSinceMoved)
 	assert.Equal(t, 1, strings.Count(err.Error(), "\n")+1, "the refusal is one line")
 	assert.Contains(t, err.Error(), "export the whole base once")
+	assert.Contains(t, err.Error(), "into an empty directory", "the remedy names the directory its rule asks for")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "a refusal writes nothing")
 
+	// The archive's path — the HTTP API's export — is refused by the same line, and no archive is begun.
+	stream := &begunSink{}
+	err = svc.ExportBundleTo(t.Context(), "older", &head, stream)
+	require.ErrorIs(t, err, ErrExportSinceMoved, "the export that streams is refused as the directory's is")
+	assert.Equal(t, 1, strings.Count(err.Error(), "\n")+1, "one line")
+	assert.Contains(t, err.Error(), "into an empty directory")
+	assert.False(t, stream.begun, "no archive is begun")
+
 	_, err = svc.ExportBundleSince(t.Context(), "older", t.TempDir(), move, false)
 	require.NoError(t, err, "a cursor at the move's number goes on")
 }
+
+// begunSink is an export's sink that says whether an archive was begun.
+type begunSink struct {
+	begun bool
+}
+
+func (b *begunSink) Begin(ExportHead) error {
+	b.begun = true
+	return nil
+}
+
+func (b *begunSink) Put(string, []byte) error { return nil }
 
 // A registry past the listing's bound — ten thousand and one bases beside the one to move — has a base to move,
 // and the move does not go through the listing, which refuses there. The base named by its slug moves, and with

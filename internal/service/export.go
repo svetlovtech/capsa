@@ -131,11 +131,17 @@ type ExportHead struct {
 // ExportBundleTo walks the bundle as an export does and hands every file to sink as it is walked — the
 // whole bundle and index.md, or with since what ExportBundleSince would write — under its name and with the
 // bytes the export writes it with. Nothing is written to disk: each concept is read once and handed on,
-// as an export into a directory reads them one at a time.
+// as an export into a directory reads them one at a time. With since, a base that moved after the cursor is refused
+// with ErrExportSinceMoved before the sink is begun, by the line the directory's export answers.
 func (s *Service) ExportBundleTo(ctx context.Context, slug string, since *int64, sink ExportSink) error {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return err
+	}
+	if since != nil {
+		if err := s.belowMove(ctx, b, *since); err != nil {
+			return err
+		}
 	}
 	// The base's store, held while the files stream: a slow reader is no reason for the idle pass to close it.
 	repo, done, err := s.holdStore(ctx, b)
@@ -382,6 +388,26 @@ func (s *Service) moveNumber(ctx context.Context, b *store.Bundle) (move int64, 
 	return 0, false, nil
 }
 
+// belowMove refuses an export by a cursor that stands below the number of the base's move out of the home, on every
+// path an export takes — the directory's and the archive the HTTP API streams. What changed before the move is not in
+// the feed the export reads, and an export that went on would pass it without writing the file. The remedy is a whole
+// export of the base, once, into an empty directory: written over the earlier one — which needs overwrite — it takes
+// nothing away, and the file of a concept deleted since the cursor would stay.
+func (s *Service) belowMove(ctx context.Context, b *store.Bundle, since int64) error {
+	if b.Database == "" {
+		return nil
+	}
+	move, moved, err := s.moveNumber(ctx, b)
+	if err != nil {
+		return err
+	}
+	if moved && since < move {
+		return fmt.Errorf("%w: the base %s moved at %d and the cursor is %d — what changed before the move is not in this feed; export the whole base once, without --since, into an empty directory, and export by --since from there",
+			ErrExportSinceMoved, b.Slug, move, since)
+	}
+	return nil
+}
+
 // ExportBundleSince brings dir — an earlier export of the bundle — in step with the change feed since the
 // cursor: every concept the feed changed is written as it is stored now, and a file already there with the
 // same bytes is not rewritten. A concept the feed deleted has its file removed, and the directories that
@@ -391,7 +417,7 @@ func (s *Service) moveNumber(ctx context.Context, b *store.Bundle) (move int64, 
 //
 // A base that moved into a database of its own after the cursor is refused with ErrExportSinceMoved: what
 // changed before the move is not in the feed, and an export that went on would pass it without writing the
-// file. The remedy is a whole export of the base, once.
+// file. The remedy is a whole export of the base, once, into an empty directory (belowMove).
 //
 // The folder ends as a whole export into an empty one would write it, for what the feed shows: a path the
 // feed does not name is not looked at. The directory rule is the export's (ExportBundle): not empty needs
@@ -401,15 +427,8 @@ func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since
 	if err != nil {
 		return nil, err
 	}
-	if b.Database != "" {
-		move, moved, err := s.moveNumber(ctx, b)
-		if err != nil {
-			return nil, err
-		}
-		if moved && since < move {
-			return nil, fmt.Errorf("%w: the base %s moved at %d and the cursor is %d — what changed before the move is not in this feed; export the whole base once, without --since, and export by --since from there",
-				ErrExportSinceMoved, b.Slug, move, since)
-		}
+	if err := s.belowMove(ctx, b, since); err != nil {
+		return nil, err
 	}
 	if err := exportDirState(dir, overwrite); err != nil {
 		return nil, err // worded for the caller, who names the command

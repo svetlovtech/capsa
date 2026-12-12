@@ -349,9 +349,11 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
 		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug):
 		status = http.StatusBadRequest
+	// ErrExportSinceMoved is an export with since whose cursor stands below the base's move: the detail names
+	// the remedy, and nothing of the archive was begun.
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
-		errors.Is(err, store.ErrLeaseHeld),
+		errors.Is(err, store.ErrLeaseHeld), errors.Is(err, service.ErrExportSinceMoved),
 		errors.Is(err, service.ErrVersionConflict),
 		errors.Is(err, store.ErrLoginTaken), errors.Is(err, store.ErrLastAdmin), errors.Is(err, store.ErrUserNoBundle):
 		status = http.StatusConflict

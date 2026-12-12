@@ -461,8 +461,10 @@ none.
   read the task: its guard asks the registry by the base's id, never through
   the concept, of which the home keeps nothing then. An
   export with `--since` from a cursor below the move's number is refused,
-  naming the remedy: a whole export of the base, once — what changed before
-  the move is not in the feed an export reads.
+  naming the remedy: a whole export of the base, once, into an empty
+  directory — what changed before the move is not in the feed an export
+  reads, and a whole export over an earlier one takes nothing away. The
+  archive the HTTP API streams is refused by the same line, with 409.
 - **The guard of a write.** In the home every write of a base's rows holds the
   base's row in the registry in share mode for its transaction, so a move waits
   for every write in flight — its rows are in the copy — and a write that
