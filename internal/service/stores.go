@@ -22,8 +22,11 @@ type OpenDatabase func(ctx context.Context, database string) (store.Store, error
 
 const (
 	// maxOpenBaseStores is how many bases in a database of their own hold a store at once: the least recently used is
-	// closed when one more is needed, and opened again at its next request.
+	// closed before one more is opened, and opened again at its next request.
 	maxOpenBaseStores = 16
+	// maxHeldStores is how many stores one request holds at once over several databases — a search or a pulse that
+	// names no base: the databases are asked in batches of eight, a batch's holds let go before the next is taken.
+	maxHeldStores = 8
 	// baseStoreIdle is how long a store of a base goes unasked before the worker's pass closes it.
 	baseStoreIdle = 10 * time.Minute
 )
@@ -52,12 +55,27 @@ func newBaseStores() *baseStores {
 // get answers the store of the base's database: the open one — when its database still stands —, or one opened now.
 // A store that cannot be opened is ErrBaseDatabase naming the base, and nothing is kept of the attempt.
 func (p *baseStores) get(ctx context.Context, b *store.Bundle, open OpenDatabase) (store.Store, error) {
+	o, err := p.take(ctx, b, open, false)
+	if err != nil {
+		return nil, err
+	}
+	return o.st, nil
+}
+
+// take answers the open store of the base's database — opened now when none is — and holds it when asked. The store a
+// request gets and the hold on it are set in the one locked region that finds the store in the registry or puts it
+// there. Another request may close a store while this one asks the home of it or opens it — both without the lock —
+// but not between the store this one answers and its hold: one closed meanwhile is opened again, and that one is held.
+// At the registry's bound a store no request holds is closed before one is opened (makeRoom), never after it alone:
+// the open needs what the closing frees.
+func (p *baseStores) take(ctx context.Context, b *store.Bundle, open OpenDatabase, held bool) (*openStore, error) {
 	p.mu.Lock()
 	o, is := p.open[b.Database]
 	p.mu.Unlock()
-	if is && !p.dropped(ctx, o, b.Database) && p.reused(o, b.Database) {
-		return o.st, nil
+	if is && !p.dropped(ctx, o, b.Database) && p.reused(o, b.Database, held) {
+		return o, nil
 	}
+	p.makeRoom()
 	st, err := open(ctx, b.Database)
 	if err != nil {
 		return nil, baseDatabaseError(b, err)
@@ -67,29 +85,56 @@ func (p *baseStores) get(ctx context.Context, b *store.Bundle, open OpenDatabase
 	// Another request opened the same database while this one did: that store is the one kept.
 	if o, ok := p.open[b.Database]; ok {
 		_ = st.Close()
-		o.used = time.Now()
-		p.toBack(b.Database)
-		return o.st, nil
+		p.markUsed(o, b.Database, held)
+		return o, nil
 	}
+	// Another request may have filled the registry while this one opened.
 	if len(p.order) >= maxOpenBaseStores {
 		p.closeFront()
 	}
-	p.open[b.Database] = &openStore{st: st, used: time.Now()}
+	o = &openStore{st: st, used: time.Now()}
+	if held {
+		o.held = 1
+	}
+	p.open[b.Database] = o
 	p.order = append(p.order, b.Database)
-	return st, nil
+	return o, nil
 }
 
-// reused marks the store of a database the most recently used while it is still the one open. The home was asked
-// of it without the lock, and another request may have closed it meanwhile: then this one opens again.
-func (p *baseStores) reused(o *openStore, name string) bool {
+// makeRoom closes the least recently used store no request holds when the registry is at its bound — before the next
+// store is opened, so the open sees the connections the closing freed. Opened first, a store can fail with none
+// freed: every connection of PostgreSQL is held by the pools that stand open, and the base's database is left out of
+// a read over every base. A store a request holds is never the one let go; when every one open is held nothing is
+// closed, and the caller's store opens beyond the bound, as it does after its open.
+func (p *baseStores) makeRoom() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.order) >= maxOpenBaseStores {
+		p.closeFront()
+	}
+}
+
+// reused marks the store of a database the most recently used while it is still the one open, and holds it when
+// asked. The home was asked of it without the lock, and another request may have closed it meanwhile: then this one
+// opens again.
+func (p *baseStores) reused(o *openStore, name string, held bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.open[name] != o {
 		return false
 	}
+	p.markUsed(o, name, held)
+	return true
+}
+
+// markUsed marks the store of a database the most recently used and holds it when asked: the caller holds the lock,
+// and the store is the one open under its name.
+func (p *baseStores) markUsed(o *openStore, name string, held bool) {
 	o.used = time.Now()
 	p.toBack(name)
-	return true
+	if held {
+		o.held++
+	}
 }
 
 // dropped asks of the home whether the database of an open store is still there, and takes the store out of the
@@ -144,31 +189,25 @@ func (p *baseStores) closeNamed(name string) {
 	}
 }
 
-// hold is get for a request that runs long — an import, an export that streams: the store stays open until the
-// release it answers is called, whatever the idle pass and the seventeenth store would do. A store closed between
-// the two — its base was deleted meanwhile — is not held: the release does nothing, and the request's next call
-// fails as it would have.
+// hold is get for a request that runs long — an import, an export that streams, a read over every base: the store
+// stays open until the release it answers is called, whatever the idle pass and the seventeenth store would do. The
+// hold is taken where the store is answered (take), so no request closes the store before it is taken. One closed
+// afterwards — its base's database was dropped — fails the request as it would have.
 func (p *baseStores) hold(ctx context.Context, b *store.Bundle, open OpenDatabase) (store.Store, func(), error) {
-	st, err := p.get(ctx, b, open)
+	o, err := p.take(ctx, b, open, true)
 	if err != nil {
 		return nil, nil, err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	o, ok := p.open[b.Database]
-	if !ok {
-		return st, func() {}, nil
-	}
-	o.held++
-	return st, func() { p.unhold(b.Database) }, nil
+	return o.st, func() { p.unhold(b.Database, o) }, nil
 }
 
-// unhold takes back a hold: the store's last use is now, and the idle pass counts from it.
-func (p *baseStores) unhold(name string) {
+// unhold takes back the hold taken on a store: its last use is now, and the idle pass counts from it. The hold
+// belongs to that store alone — the registry having closed it, and another request having opened the database
+// again, the release leaves that store's holds as they are.
+func (p *baseStores) unhold(name string, o *openStore) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	o, ok := p.open[name]
-	if !ok || o.held == 0 {
+	if p.open[name] != o || o.held == 0 {
 		return
 	}
 	o.held--

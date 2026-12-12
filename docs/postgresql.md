@@ -369,11 +369,14 @@ none.
   home's and opens the database of a base as a second store at the base's first
   request — the home's connection string with the database's name in the path —
   where it runs what a start runs: reach, the ledger, the vector index. At most
-  16 are open: the least recently used is closed when a seventeenth is needed,
+  16 are open: the least recently used that no request holds is closed before a
+  seventeenth is opened — the open takes the connections the closing freed —,
   and the worker's pass closes one no request asked for in ten minutes. A store
   a long request holds — an import, an export that streams, the sidecar — is
-  left alone. No bound is set on a store's connections: `database/sql`'s
-  default, as the home's.
+  left alone. A search or a pulse that names no base holds at most eight
+  stores at once: the databases are asked in batches of eight, a batch's holds
+  let go before the next is taken. No bound is set on a store's connections:
+  `database/sql`'s default, as the home's.
 - **The routing.** Every method of the service that names a base runs on its
   store: a read, a write, a search of the base, its tasks, its lint, its graph,
   its import and its export. The home's row is the record of a base: an import
@@ -401,10 +404,47 @@ none.
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.
 
-**Not yet.** A read that names no base and the worker's passes stay on the
-home's: a search over every base, the change feed, the statistics, the
-indexing, the relink and the near passes do not see a base outside the home.
-`capsa doctor` and `capsa ready` ask the home alone.
+**A read that names no base.** With the setting on, the service reads the
+registry by its databases — in the home, a page at a time behind a cursor
+(`BundleDatabases`): a row a database, with the first of the caller's bases in
+it, and no count of any base computed. The listing (`ListBundles`) is not the
+discovery's: it counts every base and refuses past ten thousand, and a registry
+of any size is read by its databases. The service asks the store of every
+database a base the caller may read lives in — the home's for a base of the
+home's —, one database after another: never together, since each is a load on
+one server. The token's restriction is the filter's in every database asked: a
+base outside it is in no answer, wherever it lives. A search asks each database for the candidate width,
+never the limit, with the one filter; the lists merge by the score of the mode
+that answered — in `hybrid` each database answers its fused list — and the
+union is cut once into one page. The vectors compare, since one model, one
+recipe and one width are the installation's. **BM25's figure is each database's
+own**: its statistics are its index's, so the words' scores are honest only
+where two databases are alike. The nearest words (`SearchSimilar`) answer
+in a database whose legs found no row and merge by their similarity; the
+union keeps their mark while no database found a row, and a row found
+anywhere sends them back to nothing. The figures of a base — its concepts, its
+chunks, what a row carries — are read in its own database, and the pulse sums
+the ticks of one day over them and over the home's, whose feed holds what the
+home wrote of a base. The merge is the service's, in the process: a
+`store.Store` stays one database's and every query is the store's. Each
+database counts its ids from its own sequence, so nothing resolves a concept by
+its id alone: a key of a search is its base's and its concept's. The query log
+is the home's: a search is one row there, whatever databases it asked.
+
+A database that still cannot be opened is left out of such a read — the search,
+the figures, the pulse — and the server's log names the base. No answer says so.
+
+**Not yet.** The change feed stays the home's, a base named or not: its cursor
+is a counter's and a counter is one database's, and a merge by time could skip
+a late row. The home's audit log holds what the home wrote of a base in a
+database of its own: its `bundle.create`, which the feed never shows — the
+feed's kinds do not move — and its `bundle.delete`, a row of the home's feed,
+answered to a call that names no base, for one naming the deleted base finds
+none. The base's concepts' changes are rows of its own database's feed: no
+read of the feed reaches them, the base named or not. The counts
+of what waits and the worker's passes stay on the home's: the indexing, the
+relink and the near passes do not see a base outside the home. `capsa doctor`
+and `capsa ready` ask the home alone.
 
 ### The one write
 

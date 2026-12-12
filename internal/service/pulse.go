@@ -106,11 +106,88 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 	if n < 1 || n > MaxPulseDays {
 		return nil, fmt.Errorf("changes by day: a window of %d days", n)
 	}
-	ticks, cut, err := s.repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+	ticks, cut, err := s.changeTicks(ctx, tok, bundleIDs, since)
 	if err != nil {
 		return nil, fmt.Errorf("changes by day: %w", err)
 	}
 	return countChanges(ticks, since, n, cut), nil
+}
+
+// changeTicks is the feed's ticks of a window, in the token's bundles. With the setting off the home's store alone is
+// asked, as it always was. With it on, the registry is read by its databases, a page at a time, and the home is asked beside every
+// database a base the caller may read lives in — the home's rows are the installation's own, a base made and a base deleted, wherever
+// its bases live —, one after another — the token's restriction is each statement's filter —, in batches of eight
+// stores held at once, a batch let go before the next is held (holdRows); and the lists merge by time, newest
+// first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows, as one
+// database's walk is: a window that holds more is counted on its newest rows — and the merged set keeps the newest
+// MaxPulseRows alone as each database's walk returns, never every walk's rows together (mergeTicks). A database that
+// cannot be opened is left out and named in the log; a walk that fails ends the read with its error, as the home's does.
+func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs []string, since time.Time) ([]store.ChangeTick, bool, error) {
+	homeAloneWalk := func() ([]store.ChangeTick, bool, error) {
+		ticks, cut, err := s.repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+		if err != nil {
+			return nil, false, fmt.Errorf("the feed's walk: %w", err)
+		}
+		return ticks, cut, nil
+	}
+	if s.baseStores == nil {
+		return homeAloneWalk()
+	}
+	dbs, err := s.storesOfEveryBase(ctx, tok)
+	if err != nil {
+		return nil, false, err
+	}
+	var ticks []store.ChangeTick
+	var cut bool
+	asked := 0
+	walk := func(repo store.Store) error {
+		part, partCut, err := repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+		if err != nil {
+			return fmt.Errorf("the feed's walk: %w", err)
+		}
+		if asked == 0 {
+			ticks, cut = part, partCut
+		} else {
+			ticks, cut = mergeTicks(ticks, part, cut, partCut)
+		}
+		asked++
+		return nil
+	}
+	if !dbs.home {
+		if err := walk(s.repo); err != nil {
+			return nil, false, err
+		}
+	}
+	for start := 0; start < len(dbs.rows); start += maxHeldStores {
+		batch, err := s.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], "pulse")
+		if err != nil {
+			return nil, false, err
+		}
+		for _, repo := range batch.repos {
+			if err := walk(repo); err != nil {
+				batch.release()
+				return nil, false, err
+			}
+		}
+		batch.release()
+	}
+	if asked > 1 {
+		slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+	}
+	return ticks, cut, nil
+}
+
+// mergeTicks folds one database's walk into the window's ticks: cut is true when the walk or this merge discarded rows.
+// The merged set keeps the newest MaxPulseRows alone — sorted where it must cut, so no more than two walks' width is
+// ever held, whatever the number of databases.
+func mergeTicks(ticks, part []store.ChangeTick, cut, partCut bool) ([]store.ChangeTick, bool) {
+	ticks = append(ticks, part...)
+	cut = cut || partCut
+	if len(ticks) <= MaxPulseRows {
+		return ticks, cut
+	}
+	slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+	return ticks[:MaxPulseRows], true
 }
 
 // countChanges is the feed's ticks counted: the days of the window laid out first, oldest first,

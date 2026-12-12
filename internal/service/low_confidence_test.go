@@ -29,10 +29,10 @@ func TestLowConfidenceIsReadFromCosinesAlone(t *testing.T) {
 			hits: []store.Hit{chunk(1, 0.2), chunk(2, 0.2)}}, false},
 		{"the hybrid reads the vector leg's cosines, not the fused shares", searchState{mode: ModeHybrid,
 			hits:     []store.Hit{chunk(1, 0.03), chunk(2, 0.02)},
-			vecScore: map[[2]int64]float32{{1, 0}: 0.2, {2, 0}: 0.2}}, true},
+			vecScore: map[hitKey]float32{{concept: 1}: 0.2, {concept: 2}: 0.2}}, true},
 		{"the hybrid: a hit the words placed alone adds no cosine", searchState{mode: ModeHybrid,
 			hits:     []store.Hit{chunk(1, 0.03), chunk(2, 0.02)},
-			vecScore: map[[2]int64]float32{{2, 0}: 0.8}}, false},
+			vecScore: map[hitKey]float32{{concept: 2}: 0.8}}, false},
 		{"a word answer is never low", searchState{mode: modeFTS,
 			hits: []store.Hit{chunk(1, 30), chunk(2, 30)}}, false},
 	} {
