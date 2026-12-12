@@ -2,7 +2,7 @@
 #
 # Everything runs with GOWORK=off: the module builds on its own, as in CI.
 # Tests need a store server: DATABASE_URL names a server that already runs,
-# PG_BIN a binary of one's own, PG_IMAGE an image (the pinned capsa-db image
+# PG_BIN a binary of one's own, PG_IMAGE an image (the capsa-pg image
 # when none is named). Without one of them the tests that need a server skip
 # themselves.
 #   make test DATABASE_URL=postgres://capsa:test@127.0.0.1:5432/capsa_test

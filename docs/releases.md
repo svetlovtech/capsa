@@ -9,7 +9,7 @@ A release starts with a tag `vX.Y.Z` on `main`; `.github/workflows/release.yml` 
 | Job | Produces | Where |
 | --- | --- | --- |
 | GoReleaser | six archives (`capsa_X.Y.Z_{linux,darwin,windows}_{amd64,arm64}`; `.zip` on Windows), each holding `capsa`, `LICENSE`, `README.md`, `THIRD-PARTY.md` and the reproduced `NOTICE` files; `checksums.txt`; an SBOM an archive; six Linux packages (`capsa_X.Y.Z_linux_{amd64,arm64}.{deb,rpm,apk}`: the binary in `/usr/bin`, the docs under `/usr/share/doc/capsa`); the release notes | the GitHub Release; the Scoop manifest (`capsa.json`) and the Homebrew cask (`Casks/capsa.rb`) are committed back to `main` with `[skip ci]` |
-| Image | `ghcr.io/svetlovtech/capsa:X.Y.Z`, `:X.Y`, `:X`, `:latest`, `:sha-<commit>` — linux/amd64 and linux/arm64, with provenance, an SBOM, `THIRD-PARTY.md` under `/usr/share/doc/capsa` and the label `io.modelcontextprotocol.server.name=io.github.svetlovtech/capsa` | GHCR; a push to `main` publishes the same image as `:edge` |
+| Image | `ghcr.io/svetlovtech/capsa-server:X.Y.Z`, `:X.Y`, `:X`, `:latest`, `:sha-<commit>` — linux/amd64 and linux/arm64, with provenance, an SBOM, `THIRD-PARTY.md` under `/usr/share/doc/capsa` and the label `io.modelcontextprotocol.server.name=io.github.svetlovtech/capsa` | GHCR; a push to `main` publishes the same image as `:edge` |
 | MCP Registry | `server.json` at the repository root, stamped with the version and the image tag | registry.modelcontextprotocol.io, namespace `io.github.svetlovtech`, the workflow's OIDC token (no stored secret) |
 
 `THIRD-PARTY.md` is generated for the tree it is built from
@@ -24,12 +24,30 @@ Scoop manifest, the cask, `:latest` and the registry entry are skipped.
 ## The database's image
 
 `.github/workflows/db-image.yml` is a workflow of its own, not a job of the
-release: it builds `ghcr.io/svetlovtech/capsa-db` — PostgreSQL 17 with
-pgvector and pg_textsearch, [docs/postgresql.md](postgresql.md) §1 — and
+release: it builds `ghcr.io/svetlovtech/capsa-pg` — PostgreSQL 17 with
+pgvector and pg_textsearch for linux/amd64 and linux/arm64,
+[docs/postgresql.md](postgresql.md) §1 — and
 pushes two tags, `sha-<commit>` and `17`, when `Dockerfile.db`, its ignore
-file or the NOTICE changes on `main`, and by hand. On a pull request it
-builds and pushes nothing. The compose file pins the digest; a release does
-not move it.
+file, the NOTICE or the workflow changes on `main`, and by hand. On a pull
+request it builds and pushes nothing. The compose file pins the digest; a
+release does not move it.
+
+## The two names, and the two they had first
+
+The server's image is `ghcr.io/svetlovtech/capsa-server` and the database's
+is `ghcr.io/svetlovtech/capsa-pg`. Each had a name before —
+`ghcr.io/svetlovtech/capsa` and `ghcr.io/svetlovtech/capsa-db` — and that name
+stays its **alias**: the release workflow puts every tag of the server's image
+on both names, and the database's workflow joins the same two digests under
+the same two tags for both. An alias is the same image under another name,
+never a build of its own, and the workflows alone publish it — on a pull
+request nothing is pushed.
+
+The aliases stay until a release says they are gone. The documents, the tests
+and CI name the new names alone, with one exception: `docker-compose.yml` and
+`scripts/smoke.sh` pin the database's digest under the name it had first,
+until the first list published under `capsa-pg` is read; both move in one
+commit.
 
 ## The two ways to install
 
@@ -55,7 +73,7 @@ database's image is theirs to have:
 | Alpine | `sudo apk add --allow-untrusted ./capsa_X.Y.Z_linux_amd64.apk` | the package is not signed with an Alpine key |
 | Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | Scoop reads `capsa.json` from this repository; amd64 and arm64; the `.zip` from the release works without Scoop |
 | macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | a cask installed from a URL is not upgraded by `brew upgrade`: re-run the command; the binary is not signed with an Apple Developer ID, and the cask clears the quarantine flag |
-| Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa:X.Y.Z` | `docker compose up` of the compose file alone is the first setup, with `CAPSA_DATABASE_PASSWORD` in the environment or the `.env` beside it: the file refuses to start without it |
+| Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa-server:X.Y.Z` | `docker compose up` of the compose file alone is the first setup, with `CAPSA_DATABASE_PASSWORD` in the environment or the `.env` beside it: the file refuses to start without it |
 | From source | `go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z` | Go 1.27 |
 
 ## Not built, and what it takes
@@ -107,4 +125,14 @@ is on `main`: the registry job alone runs, from `main`, and refuses unless
 
 ~~~bash
 gh workflow run release.yml --ref main -f tag=v0.2.0
+~~~
+
+Before anything is stamped, the registry job reads the image of that version
+under the name, as a client logged in to nothing. When the registry has none
+— a release whose image was pushed under the alias alone — the job stops with
+the copy to make, a command a tag; a package that is not public stops it the
+same way. The copy leaves the alias in place:
+
+~~~bash
+docker buildx imagetools create -t ghcr.io/svetlovtech/capsa-server:<tag> ghcr.io/svetlovtech/capsa:<tag>
 ~~~

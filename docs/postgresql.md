@@ -9,10 +9,10 @@ and is looked up again before it moves.
 
 ## 1. The image
 
-`Dockerfile.db` builds `ghcr.io/svetlovtech/capsa-db`: the official image of
-PostgreSQL 17 with pgvector and pg_textsearch, both packages of PostgreSQL's
-own repository (PGDG), which the base already carries. Nothing of capsa is in
-it and it holds no key.
+`Dockerfile.db` builds `ghcr.io/svetlovtech/capsa-pg` — `ghcr.io/svetlovtech/capsa-db`
+is its alias: the official image of PostgreSQL 17 with pgvector and
+pg_textsearch, both packages of PostgreSQL's own repository (PGDG), which the
+base already carries. Nothing of capsa is in it and it holds no key.
 
 | What | Version | Package, looked up on 2026-12-10 |
 | --- | --- | --- |
@@ -66,8 +66,8 @@ it and it holds no key.
 To build it from the tree and run it:
 
 ```bash
-docker build -f Dockerfile.db -t capsa-db:local .
-docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
+docker build -f Dockerfile.db -t capsa-pg:local .
+docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-pg:local \
   postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
   -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0 \
   -c auto_explain.log_min_duration=-1
@@ -168,7 +168,7 @@ and stopped by `testdb.Main`, so a package keeps one `TestMain`. Never
 | --- | --- | --- |
 | `DATABASE_URL` | One adopted, in the URL form `postgres://host:port/database`. Every test makes a database on it and drops it, under `internal/testlock`. | A superuser's role; pgvector and pg_textsearch installed; pg_textsearch in `shared_preload_libraries`. |
 | `PG_BIN` | A server of one's own as a child process: `initdb`, then `postgres`. | `initdb` beside the binary, and the two extensions and the modules `pg_stat_statements` and `auto_explain` installed where the server finds them. |
-| `PG_IMAGE` | One container per test binary, of the image it names; unset, `ghcr.io/svetlovtech/capsa-db:17`. | Docker. |
+| `PG_IMAGE` | One container per test binary, of the image it names; unset, `ghcr.io/svetlovtech/capsa-pg:17`. | Docker. |
 
 The variables are read in that order: the first that is set decides. A server
 the package starts asks no password, listens on loopback and carries the three libraries and the guard on its
