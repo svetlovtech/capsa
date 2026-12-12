@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -362,6 +363,53 @@ func TestInitRefusesAPortAnotherServerHolds(t *testing.T) {
 			assert.NoDirExists(t, home, "nothing of the home is left")
 			assert.Empty(t, docker.ups, "nothing was started")
 			assert.Equal(t, []string{initProject(home) + " " + port}, docker.held, "the daemon is asked of the home's project and the port")
+		})
+	}
+}
+
+// The daemon is asked by the label Compose gives a project's containers and by the published port. A
+// filter written without its `label=` is refused («invalid filter»), and on a host where another
+// server holds the port that error — not the line naming the flag — ended the run. The server's own
+// container publishes nothing on Linux (the host's network): it is found by its network mode, or a
+// rerun of a home that works ends on the port's usage error. The docker on the PATH is a script of
+// the test's: it writes down each call and answers what the case's next file says.
+func TestInitAsksTheDaemonByTheProjectLabel(t *testing.T) {
+	const project, port = "home-c-1a2b3c", "8116"
+	label := "label=" + initComposeProjectLabel + "=" + project
+	published := []string{"ps", "-q", "--filter", label, "--filter", "publish=" + port}
+	anyOfProject := []string{"ps", "-q", "--filter", label}
+	network := []string{"inspect", "--format", "{{.HostConfig.NetworkMode}}", "capsa-1"}
+	for _, tc := range []struct {
+		name    string
+		answers []string // what the daemon answers, call by call
+		calls   []string // every argument of every call, in the order the script wrote them
+		ours    bool
+	}{
+		{"no container of the project", []string{"", ""}, append(slices.Clone(published), anyOfProject...), false},
+		{"one publishes the port", []string{"capsa-1\n"}, published, true},
+		{"one is on the host's network: the server, which binds the port as the host does", []string{"", "capsa-1\n", "host\n"},
+			append(append(slices.Clone(published), anyOfProject...), network...), true},
+		{"the project's containers are on a network of their own", []string{"", "capsa-1\n db-1\n", "home-c-1a2b3c_db\nbridge\n"},
+			append(append(slices.Clone(published), anyOfProject...), "inspect", "--format", "{{.HostConfig.NetworkMode}}", "capsa-1", "db-1"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i, answer := range tc.answers {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, strconv.Itoa(i+1)), []byte(answer), 0o644))
+			}
+			calls, count := filepath.Join(dir, "calls"), filepath.Join(dir, "count")
+			script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + shQuote(calls) + "\nn=$(cat " + shQuote(count) +
+				" 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > " + shQuote(count) + "\ncat " + shQuote(dir) + "/$n 2>/dev/null\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755))
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			ours, err := dockerCLI{}.Holds(t.Context(), project, port)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.ours, ours)
+			raw, err := os.ReadFile(calls)
+			require.NoError(t, err)
+			assert.Equal(t, tc.calls, strings.Fields(string(raw)), "the label names its key, as every filter does")
 		})
 	}
 }

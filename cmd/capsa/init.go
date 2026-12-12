@@ -376,7 +376,8 @@ func initMaskURL(raw string) string {
 type initRunner interface {
 	Available(ctx context.Context) error
 	Up(ctx context.Context, dir, project string, files []string) error
-	// Holds says whether a container of the project publishes the port: the home's own server.
+	// Holds says whether a container of the project holds the port on the loopback — it publishes
+	// it, or it runs on the host's network: the home's own server, which a rerun keeps.
 	Holds(ctx context.Context, project, port string) (bool, error)
 }
 
@@ -423,21 +424,49 @@ func composeUpArgs(project string, files []string) []string {
 	return append(args, "up", "-d", "--quiet-pull")
 }
 
-// Holds asks the daemon whether a container of the home's project publishes the port: one that
-// runs is this home's server, which a rerun keeps.
+// Holds says whether a container of the home's project holds the port on the loopback: one that
+// publishes it, or one on the host's network — the server's on Linux, which binds the port as a
+// process of the host does and publishes nothing. Such a container is this home's server, which a
+// rerun keeps. The project is asked by its label, as every filter names its key: a bare one is
+// refused by the daemon («invalid filter»).
 func (dockerCLI) Holds(ctx context.Context, project, port string) (bool, error) {
 	path, err := exec.LookPath(initDockerBinary)
 	if err != nil {
 		return false, errors.New("`docker` is not on the PATH")
 	}
-	args := []string{"ps", "-q", "--filter", initComposeProjectLabel + "=" + project, "--filter", "publish=" + port}
-	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- `docker ps`, arguments built here
+	label := "label=" + initComposeProjectLabel + "=" + project
+	ids, err := dockerAsk(ctx, path, "ps", "-q", "--filter", label, "--filter", "publish="+port)
+	if err != nil {
+		return false, err
+	}
+	if len(bytes.Fields(ids)) > 0 {
+		return true, nil
+	}
+	// No container publishes it: one of the project's on the host's network may be the listener.
+	ids, err = dockerAsk(ctx, path, "ps", "-q", "--filter", label)
+	if err != nil {
+		return false, err
+	}
+	if len(bytes.Fields(ids)) == 0 {
+		return false, nil
+	}
+	modes, err := dockerAsk(ctx, path, append([]string{"inspect", "--format", "{{.HostConfig.NetworkMode}}"}, strings.Fields(string(ids))...)...)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(strings.Fields(string(modes)), "host"), nil
+}
+
+// dockerAsk runs one command of the daemon's and answers what it printed. A refusal is wrapped with
+// the command's name and the exit status alone: the daemon's text is not capsa's to quote.
+func dockerAsk(ctx context.Context, path string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- a command of the daemon's, arguments built here
 	cmd.Env = dockerEnv()
 	out, err := cmd.Output()
 	if err != nil {
-		return false, fmt.Errorf("docker ps: %w", err)
+		return nil, fmt.Errorf("docker %s: %w", args[0], err)
 	}
-	return len(bytes.TrimSpace(out)) > 0, nil
+	return out, nil
 }
 
 // dockerEnv is the environment Docker runs under: nothing of capsa's, which
