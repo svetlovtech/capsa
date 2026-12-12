@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -26,40 +25,25 @@ type Hygiene struct {
 }
 
 // Hygiene summarizes the hygiene of a stored bundle: one lint of it, as
-// LintBundle makes it, and the frontmatter of its concepts. A bundle the
-// token may not read answers ErrNoBundle, like an unknown one.
+// LintBundle makes it — made once between two of the bundle's writes, and
+// answered from the lint made after its last write until the next one — and
+// the frontmatter of its concepts. A bundle the token may not read answers
+// ErrNoBundle, like an unknown one.
 func (s *Service) Hygiene(ctx context.Context, tok *store.Token, slug string) (*Hygiene, error) {
-	_, h, err := s.lintWithHygiene(ctx, tok, slug)
-	return h, err
+	snap, err := s.lintSnapshotOf(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	return snap.lintHygiene(), nil
 }
 
 // LintHygieneAs is LintBundleAs and the hygiene of the bundle in one read
 // of its concepts, on the CLI's behalf: no calling token, so every bundle is
 // visible.
 func (s *Service) LintHygieneAs(ctx context.Context, slug string) (*LintReport, *Hygiene, error) {
-	return s.lintWithHygiene(ctx, &store.Token{Name: "cli"}, slug)
-}
-
-// lintWithHygiene is the one read behind Hygiene: the bundle linted once, and the summary built over
-// the report and the concepts by the one grouping both make (okf.HygieneOf).
-func (s *Service) lintWithHygiene(ctx context.Context, tok *store.Token, slug string) (*LintReport, *Hygiene, error) {
-	b, scan, report, err := s.lintStored(ctx, tok, slug)
+	snap, err := s.lintSnapshotOf(ctx, &store.Token{Name: "cli"}, slug)
 	if err != nil {
 		return nil, nil, err
 	}
-	return report, &Hygiene{HygieneSummary: *okf.HygieneOf(b.Slug, &report.LintReport, okf.FactsOf(scan.Concepts))}, nil
-}
-
-// lintStored is the one read and the one lint behind the hygiene and the review: the bundle resolved and
-// visible to the token, its concepts read and linted once. The scan is returned for what the lint saw of
-// the concepts, and the bundle for the store the base's rows are read from.
-func (s *Service) lintStored(ctx context.Context, tok *store.Token, slug string) (b *store.Bundle, scan *okf.Bundle, report *LintReport, err error) {
-	if b, scan, err = s.storedBundle(ctx, tok, slug); err != nil {
-		return nil, nil, nil, err
-	}
-	rep, err := okf.LintBundle(scan, okf.LintOptions{})
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
-	}
-	return b, scan, &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: LintSourceStored, LintReport: *rep}, nil
+	return snap.lintReport(), snap.lintHygiene(), nil
 }

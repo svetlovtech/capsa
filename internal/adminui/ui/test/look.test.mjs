@@ -206,3 +206,9 @@ test('the base at a glance is the right pane on arrival: the record, the counts,
   assert.match(rule(css, '.glance-folder'), /min-height: 28px/)
   assert.match(rule(css, '.glance h3'), /text-transform: uppercase/)
 })
+
+test('a candidate’s path in the review breaks between its segments alone: a segment is one line and scrolls inside its box', () => {
+  const css = source('review.css')
+  assert.match(rule(css, '.rev-seg'), /white-space: nowrap/)
+  assert.match(rule(css, '.rev-seg'), /overflow-x: auto/)
+})
