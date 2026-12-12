@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -21,13 +22,15 @@ const (
 	tokenColumns = `id, name, hash, data, created_at, last_used_at, revoked_at` //nolint:gosec // G101: a list of column names, not a credential
 )
 
-// tokenData is what a token's data holds: no bundle_ids is every bundle, no tool_groups the installation's groups.
+// tokenData is what a token's data holds: no bundle_ids is every bundle, no tool_groups the installation's groups,
+// no expires_at a token that lives until it is revoked.
 type tokenData struct {
-	Prefix     string   `json:"prefix"`
-	Scopes     []string `json:"scopes"`
-	BundleIDs  []string `json:"bundle_ids,omitempty"`
-	ToolGroups []string `json:"tool_groups,omitempty"`
-	Called     string   `json:"called,omitempty"`
+	Prefix     string     `json:"prefix"`
+	Scopes     []string   `json:"scopes"`
+	BundleIDs  []string   `json:"bundle_ids,omitempty"`
+	ToolGroups []string   `json:"tool_groups,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	Called     string     `json:"called,omitempty"`
 }
 
 // The two statements that free a token's name: `called` keeps what it was named and `name` takes the form no create
@@ -80,6 +83,10 @@ func scanToken(scan func(dest ...any) error) (*store.Token, error) {
 		at := utc(*t.RevokedAt)
 		t.RevokedAt = &at
 	}
+	if d.ExpiresAt != nil {
+		at := utc(*d.ExpiresAt)
+		t.ExpiresAt = &at
+	}
 	return &t, nil
 }
 
@@ -122,6 +129,13 @@ func (s *Store) CreateToken(ctx context.Context, name, hash, prefix string, scop
 // name that is taken is refused by its unique index and answered ErrTokenNameTaken; a hash that is taken is
 // refused by its index, and that error names it. A refused create writes neither the token nor its row.
 func (s *Store) CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *store.AuditRow) (*store.Token, error) {
+	return s.CreateTokenWithExpiry(ctx, name, hash, prefix, scopes, bundleIDs, toolGroups, nil, audit)
+}
+
+// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt is written in the token's data
+// as RFC 3339 in UTC, at the milliseconds a read keeps (utc), so the row and every read answer the same moment;
+// nil is no expiry, and nothing is written for it.
+func (s *Store) CreateTokenWithExpiry(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, expiresAt *time.Time, audit *store.AuditRow) (*store.Token, error) {
 	if len(bundleIDs) == 0 {
 		bundleIDs = nil // an empty restriction is no restriction
 	}
@@ -131,7 +145,11 @@ func (s *Store) CreateTokenWithGroups(ctx context.Context, name, hash, prefix st
 	if scopes == nil {
 		scopes = []string{}
 	}
-	raw, err := json.Marshal(tokenData{Prefix: prefix, Scopes: scopes, BundleIDs: bundleIDs, ToolGroups: toolGroups})
+	if expiresAt != nil {
+		at := utc(*expiresAt)
+		expiresAt = &at
+	}
+	raw, err := json.Marshal(tokenData{Prefix: prefix, Scopes: scopes, BundleIDs: bundleIDs, ToolGroups: toolGroups, ExpiresAt: expiresAt})
 	if err != nil {
 		return nil, fmt.Errorf("create token: a token's data: %w", err)
 	}
