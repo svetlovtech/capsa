@@ -920,6 +920,76 @@ func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
 	}
 }
 
+// moveAfterExpire is the home's store of the janitor's pass, with the seam armed on its step: the leases are
+// expired in the home as they stand, and the move is committed before the janitor gets the tasks it read.
+type moveAfterExpire struct {
+	store.Store
+	armed atomic.Bool
+	moved func() error
+}
+
+func (m *moveAfterExpire) ExpireTaskLeases(ctx context.Context, limit int) ([]store.StaleTask, error) {
+	stale, err := m.Store.ExpireTaskLeases(ctx, limit)
+	if err == nil && m.armed.CompareAndSwap(true, false) {
+		err = m.moved()
+	}
+	return stale, err
+}
+
+// The janitor's pass in the window of a move: a lease ran out, the janitor cleared it in the home, and the base
+// moved before it wrote the task back. The task is gone from the home and nothing is written: the base's database
+// holds it in progress and free — claimable —, and the next pass, which walks that database, writes it back to open.
+// No lease stays live and no status stays unwritten past the janitor's own next pass.
+func TestTheJanitorsPassAfterABaseMovedWritesTheTaskBackOnItsNextPass(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	const slug = "window-janitor"
+	b, err := older.CreateBundle(t.Context(), "agent", slug, "", "")
+	require.NoError(t, err)
+	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	seam := &moveAfterExpire{Store: home}
+	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	worker := token(t, svc, store.ScopeWrite)
+	ctx := t.Context()
+	_, err = svc.TaskCreate(ctx, worker, slug, TaskInput{Path: "tasks/one", Title: "one", Body: "do one"})
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(ctx, worker, slug, "tasks/one", "")
+	require.NoError(t, err)
+	// The lease ran out: its end is an hour back on the server's own clock.
+	_, err = db.ExecContext(ctx, `UPDATE concepts SET lease_until = now() - interval '1 hour' WHERE key = $1`, slug+"/tasks/one")
+	require.NoError(t, err)
+
+	// The seam: the move is committed between the janitor's clear and its write.
+	seam.armed.Store(true)
+	seam.moved = func() error {
+		_, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{slug}, true)
+		return err
+	}
+	released, err := svc.ReleaseExpiredTasks(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, released, "the task was gone from the home before the janitor wrote it back")
+
+	// In the base's database the task is in progress and free.
+	_, repo := storeOfMoved(t, svc, slug)
+	c, err := repo.GetConcept(ctx, b.ID, "tasks/one")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskInProgress, c.Status)
+	leases, err := repo.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Empty(t, leases, "the janitor's clear of the home is in the copy")
+
+	// The next pass walks the base's database and writes the task back.
+	released, err = svc.ReleaseExpiredTasks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, released)
+	c, err = repo.GetConcept(ctx, b.ID, "tasks/one")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskOpen, c.Status)
+}
+
 // movedDuringPass is a store of the registry's two bases for the relink pass, with no server under it: a method it
 // does not name was never asked. The first was moved into a database of its own before the pass reached it, so the
 // home's store answers ErrMoved for it; it names the bundles the pass asked, in its order.
