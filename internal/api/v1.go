@@ -75,6 +75,12 @@ type route struct {
 	// included: its scope for a session's cookie is none, and the handler asks the service who may do
 	// what. A bearer is held to the admin scope, as on every route of the admin API.
 	anySession bool
+	// adminBearer marks a line of the console alone where a bearer is held to the admin scope, not to the line's
+	// own: the management of a base and the journal — an owner's session reaches them, a token by admin alone.
+	adminBearer bool
+	// owners marks a line of an owner of the base it names: inside the gate the door owning asks who the caller is
+	// on the base (Handler.owning) — an owner or an administrator passes, a member below owner is 403.
+	owners bool
 	// notJournaled: the route's own call is no row of the journal — the journal's read.
 	notJournaled bool
 	// bundleQuery: the route reads a bundle's slug from its query, and the journal keeps that slug alone.
@@ -102,9 +108,10 @@ func (rt *route) sessionScope() string {
 
 // bearerScope is the scope a bearer is held to on the admin API: the line's own on a line of the console,
 // where /api/v1 does not have it for a token of read or write — an admin scope alone stands for neither, as
-// there —; the admin scope on every other line.
+// there —; the admin scope on every other line, and on a console's line where an administrator's token alone
+// goes (adminBearer).
 func (rt *route) bearerScope() string {
-	if rt.console {
+	if rt.console && !rt.adminBearer {
 		return rt.scope
 	}
 	return store.ScopeAdmin
@@ -121,6 +128,21 @@ func adminOnly(method, pattern string, h http.HandlerFunc) route {
 // as on every line: a base it was not given answers as an unknown one.
 func consoleOnly(method, pattern, scope string, h http.HandlerFunc) route {
 	return route{method: method, pattern: pattern, scope: scope, h: h, admin: true, console: true, group: mcp.GroupMemory}
+}
+
+// byOwner is a line of an owner of the base it names: a console's line (consoleOnly) a session reaches at the
+// scope it names, and the bearer's is the admin scope; inside the gate the door owning asks who the caller is on
+// the base.
+func (rt route) byOwner() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
+	rt.owners, rt.adminBearer = true, true
+	return rt
+}
+
+// byAdminBearer is a line of the console alone that a token reaches by the admin scope alone, as before it was
+// the installation's: the journal, which a session reads within what it may.
+func (rt route) byAdminBearer() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
+	rt.adminBearer = true
+	return rt
 }
 
 // unjournaled is the line whose own call the journal does not keep.
@@ -161,7 +183,13 @@ func (h *Handler) routes() []route {
 	return []route{
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
-		adminOnly("DELETE", "/bundles/{slug}", h.deleteBundle),
+		// The base under an owner's hand: its deletion, its record, its members and its tokens (owner.go).
+		consoleOnly("DELETE", "/bundles/{slug}", store.ScopeRead, h.deleteBundle).byOwner(),
+		consoleOnly("PATCH", "/bundles/{slug}", store.ScopeRead, h.patchBundle).byOwner(),
+		consoleOnly("GET", "/bundles/{slug}/members", store.ScopeRead, h.bundleMembers).byOwner(),
+		consoleOnly("PUT", "/bundles/{slug}/members/{login}", store.ScopeRead, h.putMember).byOwner(),
+		consoleOnly("DELETE", "/bundles/{slug}/members/{login}", store.ScopeRead, h.removeMember).byOwner(),
+		consoleOnly("GET", "/bundles/{slug}/tokens", store.ScopeRead, h.bundleTokens).byOwner(),
 		both("POST", "/bundles/{slug}/import", store.ScopeWrite, h.importBundle, &opDoc{summary: "A bundle imported: a tar archive in gzip in the body, unpacked and imported as a directory on the server would be", kind: "bundles", archive: true,
 			answer: reflect.TypeFor[*service.ImportStats](),
 			query: []queryDoc{{"prune", typeBoolean, "remove the concepts the archive no longer holds: true or 1"}, {"wrap", typeBoolean, "turn the plain markdown files (no type) into concepts: true or 1"},
@@ -250,7 +278,7 @@ func (h *Handler) routes() []route {
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}).namesBundle(),
 		adminOnly("GET", "/audit", h.audit),
-		adminOnly("GET", "/journal", h.journal).unjournaled(),
+		consoleOnly("GET", "/journal", store.ScopeRead, h.journal).byAdminBearer().unjournaled(),
 		// The two writes MCP has and the admin API has not: /api/v1 alone, their bodies the memory tools'
 		// inputs without the bundle.
 		v1Only("PATCH", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.editConcept, &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts,
@@ -310,7 +338,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
 	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
-			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the journal, the pulse, the link graph, the board, the reorder, creating and deleting a bundle"}}
+			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the journal, the pulse, the link graph, the board, the reorder, creating a bundle, the management of a base by its owner"}}
 	for _, rt := range h.routes() {
 		if !rt.v1 && !rt.planned {
 			continue

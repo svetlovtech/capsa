@@ -33,6 +33,11 @@ func TestSuiteUsers(t *testing.T) {
 	storetest.Users(t, newEmptyStore)
 }
 
+// TestSuiteMemberGrants is the suite of one grant of one user, as storetest writes it.
+func TestSuiteMemberGrants(t *testing.T) {
+	storetest.MemberGrants(t, newEmptyStore)
+}
+
 // TestSuiteUserRoles is the suite of a user's role and grants, as storetest writes it.
 func TestSuiteUserRoles(t *testing.T) {
 	storetest.UserRoles(t, newEmptyStore)

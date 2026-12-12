@@ -286,8 +286,15 @@ the name. Every sentence of this section is held by a test, in
   `capsa user role`, `capsa user bundles`). A user works in the bases they are
   given, each at their level: a bundle they are not given is 404, as an unknown
   one; every route of the whole installation — tokens, users, status, logs, the
-  making and the deleting of a bundle — is 403. The matrix — who may do what,
-  and what is not built — is [docs/roles.md](docs/roles.md).
+  making of a bundle — is 403. An owner of a base manages it on the console's
+  own lines: gives a member `read` or `write` and takes one off, one grant in
+  one write, changes the title and the description, deletes the base under its
+  slug typed again and lists the tokens restricted to it — never above that:
+  `owner` is an administrator's to give, no owner's grant is moved by an
+  owner's hand, and nobody revokes a token but its account and an
+  administrator. A member below `owner` is 403 on these lines, and a bearer
+  reaches them by `admin` alone. The matrix — who may do what, and what is not
+  built — is [docs/roles.md](docs/roles.md).
   The grants are read at each request, so one given, taken or moved is seen at
   the next request. A grant names too the tool groups the member may use on its
   base; one door holds a caller's groups — a token's own or a grant's — to every
