@@ -257,7 +257,7 @@ jobs:
           cache: true
 
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go tool govulncheck ./...
 
   # -------------------------------------------------------------------------
   # The GoReleaser config, so a broken one fails on the PR and not on the tag.
