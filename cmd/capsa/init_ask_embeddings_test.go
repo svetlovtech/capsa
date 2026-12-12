@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -198,20 +199,31 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 	t.Cleanup(func() { initAsk = prev })
 	hosterScript := "\n1\n1\nhttps://api.example.com/v1\n" + askKey + "\n\n\n\n"
 	for name, tc := range map[string]struct {
-		line   string // the case's line of the env file written before the run, beside CAPSA_LOG_LEVEL
-		envKey string // the case's setting of the environment, and its value
-		envVal string
-		dim    int
-		input  bool
+		line    string // the case's line of the env file written before the run, beside CAPSA_LOG_LEVEL
+		envKey  string // the case's setting of the environment, and its value
+		envVal  string
+		dim     int
+		input   bool
+		saved   string // what the env file holds for the width; a line that is not there is none
+		note    string // the line the document adds, and none
+		refused string // what the service answers of the file, and nothing: a value that is not a boolean is saved as it stood
 	}{
 		"shipped width":                     {dim: capsa.VectorDim, input: true},
-		"the file's width":                  {line: "CAPSA_EMBEDDINGS_DIM=768\n", dim: 768, input: true},
-		"the environment's":                 {envKey: initKeyEmbedDim, envVal: "768", dim: 768, input: true},
-		"the environment over":              {line: "CAPSA_EMBEDDINGS_DIM=768\n", envKey: initKeyEmbedDim, envVal: "512", dim: 512, input: true},
-		"out of range":                      {line: "CAPSA_EMBEDDINGS_DIM=3000\n", dim: capsa.VectorDim, input: true},
+		"the file's width":                  {line: "CAPSA_EMBEDDINGS_DIM=768\n", dim: 768, input: true, saved: "768"},
+		"the environment's":                 {envKey: initKeyEmbedDim, envVal: "768", dim: 768, input: true, saved: "768"},
+		"the environment over":              {line: "CAPSA_EMBEDDINGS_DIM=768\n", envKey: initKeyEmbedDim, envVal: "512", dim: 512, input: true, saved: "512"},
+		"a blank width of the environment":  {line: "CAPSA_EMBEDDINGS_DIM=768\n", envKey: initKeyEmbedDim, envVal: "  ", dim: 768, input: true, saved: "768"},
+		"a blank width of the file":         {line: "CAPSA_EMBEDDINGS_DIM='  '\n", dim: capsa.VectorDim, input: true, saved: "1024"},
+		"a width with blanks around it":     {line: "CAPSA_EMBEDDINGS_DIM=' 768 '\n", dim: 768, input: true, saved: "768"},
+		"the least width taken":             {line: "CAPSA_EMBEDDINGS_DIM=64\n", dim: 64, input: true, saved: "64"},
+		"the greatest width taken":          {line: "CAPSA_EMBEDDINGS_DIM=2000\n", dim: 2000, input: true, saved: "2000"},
+		"out of range":                      {line: "CAPSA_EMBEDDINGS_DIM=3000\n", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("3000")},
+		"out of range, of the environment":  {line: "CAPSA_EMBEDDINGS_DIM=768\n", envKey: initKeyEmbedDim, envVal: "3000", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("3000")},
+		"under the least":                   {line: "CAPSA_EMBEDDINGS_DIM=63\n", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("63")},
+		"a value that is not a number":      {line: "CAPSA_EMBEDDINGS_DIM=many\n", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("a value that is not a number")},
 		"input type off of the file":        {line: "CAPSA_EMBEDDINGS_INPUT_TYPE=false\n", dim: capsa.VectorDim, input: false},
 		"input type off of the environment": {envKey: initKeyEmbedInput, envVal: "false", dim: capsa.VectorDim, input: false},
-		"a value that is not a boolean":     {line: "CAPSA_EMBEDDINGS_INPUT_TYPE=x\n", dim: capsa.VectorDim, input: true},
+		"a value that is not a boolean":     {line: "CAPSA_EMBEDDINGS_INPUT_TYPE=x\n", dim: capsa.VectorDim, input: true, refused: "CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.envKey != "" {
@@ -225,22 +237,31 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 			require.NotNil(t, tries.embed)
 			assert.Equal(t, tc.dim, tries.embed.Dim, "the probe asks the width the saved configuration will use")
 			assert.Equal(t, tc.input, tries.embed.InputType, "the probe sends the input type the service will send")
+			cfg := savedLoad(t, in, initKeyEmbedDim, tc.saved, tc.note, tc.refused)
+			if tc.refused == "" {
+				assert.Equal(t, uint(tc.dim), cfg.VectorWidth(), "the service reads from the file the width the probe asked with")
+			}
 		})
 	}
 
 	// The reranker's probe takes the shape the saved configuration names: an explicit CAPSA_RERANK_API
 	// wins over the host's guess, which stands when none is named. The env file stands in every case,
-	// so the script answers the confirm first.
+	// so the script answers the confirm first. A shape with blanks around it is the service's, trimmed,
+	// and a blank one is none: the file's stands.
 	rerankerScript := "\n1\n4\n2\nhttps://api.example.com/v1\n" + askKey + "\nr-model\n\n"
 	for name, tc := range map[string]struct {
 		line   string // the case's line of the env file written before the run
 		envKey string // the case's setting of the environment, and its value
 		envVal string
 		want   rerank.API
+		saved  string // what the env file holds for the shape; a line that is not there is none
 	}{
-		"the host's guess":        {},
-		"the environment's shape": {envKey: initKeyRerankAPI, envVal: "cohere", want: rerank.APICohere},
-		"the file's shape":        {line: "CAPSA_RERANK_API=voyage\n", want: rerank.APIVoyage},
+		"the host's guess":                        {},
+		"the environment's shape":                 {envKey: initKeyRerankAPI, envVal: "cohere", want: rerank.APICohere, saved: "cohere"},
+		"the environment's shape, with blanks":    {envKey: initKeyRerankAPI, envVal: " cohere ", want: rerank.APICohere, saved: "cohere"},
+		"a blank shape of the environment":        {line: "CAPSA_RERANK_API=voyage\n", envKey: initKeyRerankAPI, envVal: "  ", want: rerank.APIVoyage, saved: "voyage"},
+		"the file's shape":                        {line: "CAPSA_RERANK_API=voyage\n", want: rerank.APIVoyage, saved: "voyage"},
+		"the file's shape, with blanks around it": {line: "CAPSA_RERANK_API=' voyage '\n", want: rerank.APIVoyage, saved: "voyage"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.envKey != "" {
@@ -253,8 +274,38 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 			require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
 			require.NotNil(t, tries.rerank)
 			assert.Equal(t, tc.want, tries.rerank.API, "the probe sends the shape the saved configuration names, the host's guess when none")
+			cfg := savedLoad(t, in, initKeyRerankAPI, tc.saved, "", "")
+			assert.Equal(t, tc.saved, cfg.RerankAPI, "the service reads from the file the shape the probe asked with")
 		})
 	}
+}
+
+// dimNote is the line the document adds when a width the service refuses was replaced.
+func dimNote(refused string) string {
+	return initKeyEmbedDim + ": " + refused + " is not a width the service takes (" + strconv.Itoa(initDimMin) + " to " +
+		strconv.Itoa(initDimMax) + "); the env file holds " + strconv.Itoa(capsa.VectorDim)
+}
+
+// savedLoad pins the three readings of a saved setting: the env file holds what the probe asked with
+// (saved, for key), the document says note and nothing else, and the service loads the file.
+func savedLoad(t *testing.T, in *initOptions, key, saved, note, refused string) capsa.Config {
+	t.Helper()
+	lines := initEnv(in, initModeDatabase, "postgres://capsa@127.0.0.1:5432/capsa", os.Environ(), in.oldFile())
+	assert.Equal(t, saved, envMap(lines)[key], "the env file saves the value the probe asked with")
+	assert.Equal(t, note, strings.Join(in.notes, "\n"), "the document says what was replaced, and nothing else")
+	text, err := renderInitEnv(lines, false)
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "saved.env")
+	require.NoError(t, os.WriteFile(file, []byte(text), 0o600))
+	// The load sets the file's settings in the process: they are unset first, and so they stand at the end.
+	clearSettings(t)
+	cfg, _, err := capsa.LoadConfigFrom(file)
+	if refused != "" {
+		require.ErrorContains(t, err, refused)
+		return capsa.Config{}
+	}
+	require.NoError(t, err)
+	return cfg
 }
 
 // At the command, against two servers of the test's own — an embeddings one and a reranker's: the keys
@@ -356,8 +407,18 @@ func TestInitEnvTakesTheAnswers(t *testing.T) {
 	none.decide(nil, slices.Concat(initEmbedKeys, initEmbedFallbackKeys))
 	none.decide(nil, initRerankKeys)
 	got := envMap(initEnv(&none, initModeDatabase, "postgres://x", environ, old))
-	assert.Equal(t, map[string]string{initFromEnv + "DIM": "768", initKeyDatabaseURL: "postgres://x", initKeyHTTPAddr: "127.0.0.1:8116"}, got,
-		"none for now: no endpoint, no fallback and no reranker, from nowhere")
+	assert.Equal(t, map[string]string{initFromEnv + "DIM": "768", initKeyDatabaseURL: "postgres://x", initKeyHTTPAddr: "127.0.0.1:8116",
+		initKeyEmbedURL: "", initKeyEmbedModel: "", initKeyEmbedKey: "", initFromEnv + "FALLBACK_URL": "", initFromEnv + "FALLBACK_API_" + "KEY": "",
+		initKeyRerankURL: "", initKeyRerankModel: ""}, got,
+		"none for now: no value of a provider from anywhere; a key the questions cleared that the file or the environment names is written empty")
+	assert.Empty(t, none.notes, "a home made with --home names no exported setting: its file wins over the environment")
+	defaultHome := none
+	defaultHome.defaultHome = true
+	initEnv(&defaultHome, initModeDatabase, "postgres://x", environ, old)
+	assert.Equal(t, []string{
+		"CAPSA_EMBEDDINGS_API_" + "KEY is exported in this shell and wins over the default home's env file: every later capsa command reads it — unset it in the shell",
+		initKeyEmbedModel + " is exported in this shell and wins over the default home's env file: every later capsa command reads it — unset it in the shell"},
+		defaultHome.notes, "the default home's document names an exported setting a later command would read over its file")
 
 	untouched := envMap(initEnv(&base, initModeDatabase, "postgres://x", environ, old))
 	assert.Equal(t, "env/model", untouched[initKeyEmbedModel], "without the setup: the environment's value wins")

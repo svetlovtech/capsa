@@ -66,14 +66,55 @@ func (in *initOptions) decide(lines []envLine, keys []string) {
 	slices.SortFunc(in.answers, func(a, b envLine) int { return strings.Compare(a.key, b.key) })
 }
 
-// saved answers what the saved configuration holds for a key: the environment's when it is set, else
-// the env file of the home. The keys the questions do not decide — the width, the input type, the
-// reranker's shape — stand as the configuration the service will read them from.
+// saved answers what the saved configuration holds for a key: savedSetting over the environment
+// and the env file of the home. The keys the questions do not decide — the width, the input type,
+// the reranker's shape — stand as the configuration the service will read them from.
 func (in *initOptions) saved(key string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+	return savedSetting(os.Environ(), in.oldFile(), key)
+}
+
+// savedSetting is the one reading of a saved setting, for the probe and for the env file: the
+// environment's value when it is not blank, else the env file's — trimmed, as the service reads
+// it. A blank value is no value, and the next source stands.
+func savedSetting(environ []string, old []envLine, key string) string {
+	if v := strings.TrimSpace(envSetting(environ, key)); v != "" {
 		return v
 	}
-	return oldValue(in.oldFile(), key)
+	return strings.TrimSpace(oldValue(old, key))
+}
+
+// envSetting is a key's value in an environment as a list of KEY=value: the first one's, as written,
+// and none when the list names it not.
+func envSetting(environ []string, key string) string {
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
+// The width the service takes of CAPSA_EMBEDDINGS_DIM, as Validate refuses one outside it.
+const (
+	initDimMin = 64
+	initDimMax = 2000
+)
+
+// savedDim is the width the env file saves and the probe asks with: the saved setting's when the
+// service takes it, else the product's — a width the service refuses is never saved. The second
+// answer is the width refused, as saved, and none when the one saved stands.
+func savedDim(environ []string, old []envLine) (dim int, refused string) {
+	raw := savedSetting(environ, old, initKeyEmbedDim)
+	if n, err := strconv.Atoi(raw); err == nil && n >= initDimMin && n <= initDimMax {
+		return n, ""
+	}
+	if raw == "" {
+		return capsa.VectorDim, ""
+	}
+	if n, err := strconv.Atoi(raw); err == nil {
+		return capsa.VectorDim, strconv.Itoa(n)
+	}
+	return capsa.VectorDim, "a value that is not a number"
 }
 
 // oldFile reads the env file the home holds; a file that is not there or does not parse answers none
@@ -205,12 +246,9 @@ func (in *initOptions) askEmbeddingsEndpoint(ctx context.Context, ask initAsker,
 	if err != nil {
 		return false, err
 	}
-	// The probe asks what the saved configuration will: the width the file or the environment keeps
-	// when one stands, the product's when none does or the one named is out of range.
-	dim := capsa.VectorDim
-	if n, perr := strconv.Atoi(strings.TrimSpace(in.saved(initKeyEmbedDim))); perr == nil && n >= 64 && n <= 2000 {
-		dim = n
-	}
+	// The probe asks what the saved configuration will: the width the env file saves — the one that
+	// stands when the service takes it, the product's when none does or the one named is refused.
+	dim, _ := savedDim(os.Environ(), in.oldFile())
 	// input_type as the service will send it: on unless the saved configuration names it off; a value
 	// that is not a boolean is the default, and the configuration refuses it later.
 	inputType := true
