@@ -254,6 +254,9 @@ func TestQueryMissesLeavesToANewWalkARowThatLandsAheadOfTheCursor(t *testing.T) 
 	_, h, admin := adminOver(t, st)
 	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
 	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, new(true)))
+	// Two milliseconds at least between the two asks, so that their times never tie: the late row is the newest by
+	// its instant, and the pause only ever grows.
+	time.Sleep(2 * time.Millisecond)
 	held := heldRow(t, db, "two")
 
 	first := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1", admin, ""))
