@@ -230,8 +230,8 @@ func TestReviewPages(t *testing.T) {
 }
 
 // The refusals of the review route: no credential is 401; a token without read is 403; a base a caller
-// is not given answers as an unknown one; a reason that is none of the review's and a limit outside
-// 1 to 100 are 400.
+// is not given answers as an unknown one; a reason that is none of the review's, a limit outside
+// 1 to 100 and a limit that is not a number are 400.
 func TestReviewRefuses(t *testing.T) {
 	f := newReviewFix(t)
 	const path = V1Prefix + "/bundles/revu/review"
@@ -260,12 +260,14 @@ func TestReviewRefuses(t *testing.T) {
 		{"a reason in another case", "?reason=ALL", "unknown review"},
 		{"a limit under one", "?limit=-1", "limit must be from 1 to 100"},
 		{"a limit over a hundred", "?limit=101", "limit must be from 1 to 100"},
+		{"a limit too large for a number", "?limit=999999999999999999999999999999", "limit must be from 1 to 100"},
+		{"a limit that is not a number", "?limit=many", "limit must be from 1 to 100"},
 	} {
 		r := call(t, f.h, methodGET, path+tc.query, f.reader, "")
 		assert.Equal(t, http.StatusBadRequest, r.status, "%s: %s", tc.name, r.raw)
 		assert.Contains(t, r.raw, tc.wants, tc.name)
 	}
-	// Zero is the default page, as absent is; a number that is not one is the default's too.
+	// Zero is the default page, as absent is; a value that is not a number is never read as the default.
 	assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, path+"?limit=0", f.reader, "").status, "zero is the default")
 	assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, path+"?reason=all", f.reader, "").status, "all is a reason")
 }

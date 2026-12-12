@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -45,7 +46,17 @@ func (h *Handler) bundleReview(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = service.ReviewAll
 	}
-	limit := httpx.QueryInt(r, paramLimit, 0)
+	// A limit that is supplied and is not a number — a word, a value too large for an int — is refused like
+	// one outside 1 to 100: never read as the default, which would answer a page to what the caller did not ask.
+	limit := reviewPageSize
+	if v := r.URL.Query().Get(paramLimit); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, fmt.Sprintf("limit must be from 1 to %d", reviewPageMax))
+			return
+		}
+		limit = n
+	}
 	if limit == 0 {
 		limit = reviewPageSize
 	}
