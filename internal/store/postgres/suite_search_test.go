@@ -17,6 +17,7 @@ import (
 func TestSuiteSearch(t *testing.T) {
 	storetest.Search(t, newEmptyStore)
 	storetest.NormalisedWords(t, newEmptyStore)
+	storetest.Similar(t, newEmptyStore)
 	storetest.CreatedRange(t, newDatedStore)
 	storetest.UpdatedRange(t, newUpdatedStore)
 	storetest.WhereSuite(t, newEmptyStore)

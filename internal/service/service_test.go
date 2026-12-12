@@ -982,6 +982,62 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	}
 
 	fake.Err = nil
+
+	// The nearest words answer when the words find none — a query with its words one letter off — and the
+	// answer says so. Their rows hold the restriction as the searches' do: asked by name, and as the hybrid's
+	// answer when the provider fails. A word as written is still matched whole: the answer then is a search's,
+	// and says nothing of a fallback.
+	// The fallback reads the normalised words: the server turns them on by its configuration.
+	svc.repo.SetNormalisedWords(true)
+	for slug, text := range map[string]string{fixtureAlpha: "nightly backup of the vault", fixtureBeta: "nightly backup of the vault"} {
+		_, _, err := svc.PutConcept(t.Context(), writer, slug, "backup", "---\ntype: Playbook\n---\n"+text+"\n")
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		name string
+		mode string
+		down bool
+	}{
+		{modeFTS, ModeWord, false},
+		{"the hybrid, its provider down", "", true},
+	} {
+		fake.Err = nil
+		if tc.down {
+			fake.Err = errors.New("provider down")
+		}
+		res, err := svc.Search(t.Context(), reader, &Query{Text: "nightli backp", Mode: tc.mode})
+		require.NoError(t, err, tc.name)
+		require.Equal(t, FallbackSimilar, res.Similar, "%s: the answer names the fallback", tc.name)
+		require.NotEmpty(t, res.Hits, tc.name)
+		assert.NotContains(t, only(res), fixtureBeta, "%s: no bundle named, still only the token's bundle", tc.name)
+		_, err = svc.Search(t.Context(), reader, &Query{Text: "nightli backp", Bundle: fixtureBeta, Mode: tc.mode})
+		require.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle reads as not found, like an unknown one", tc.name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: "nightli backp", Bundle: fixtureAlpha, Mode: tc.mode})
+		require.NoError(t, err, tc.name)
+		require.Len(t, res.Hits, 1, "%s: the token's bundle alone answers", tc.name)
+		// A range nothing was written in answers nothing, and says no fallback: nothing was found.
+		res, err = svc.Search(t.Context(), reader, &Query{Text: "nightli backp", CreatedAfter: time.Now().Add(time.Hour), Mode: tc.mode})
+		require.NoError(t, err, tc.name)
+		assert.Empty(t, res.Hits, "%s: a range nothing was written in answers nothing", tc.name)
+		assert.Empty(t, res.Similar, "%s: and names no fallback", tc.name)
+		res, err = svc.Search(t.Context(), reader, &Query{Text: "ansible", Mode: tc.mode})
+		require.NoError(t, err, tc.name)
+		require.NotEmpty(t, res.Hits, "%s: a word as written is found by the words", tc.name)
+		assert.Empty(t, res.Similar, "%s: a search's answer names no fallback", tc.name)
+	}
+	// The mark follows the hits: an answer of the nearest words that the stale filter empties is an empty answer,
+	// and names no fallback. The stale concept holds a word no other concept holds, so it is the fallback's one hit.
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureAlpha, "stale", "---\ntype: Playbook\nstale_after: 2020-01-01\n---\nthe zorblax protocol of the vault\n")
+	require.NoError(t, err)
+	res, err := svc.Search(t.Context(), reader, &Query{Text: "zorblak", Mode: ModeWord})
+	require.NoError(t, err)
+	require.Equal(t, FallbackSimilar, res.Similar, "before the filter the nearest words answer")
+	require.Len(t, res.Hits, 1)
+	res, err = svc.Search(t.Context(), reader, &Query{Text: "zorblak", Mode: ModeWord, Stale: store.StaleExclude})
+	require.NoError(t, err)
+	assert.Empty(t, res.Hits, "the stale concept is the fallback's one hit, and the filter takes it")
+	assert.Empty(t, res.Similar, "an empty answer names no fallback")
+	fake.Err = nil
 }
 
 // Export writes through an os.Root: a symbolic link left in the destination

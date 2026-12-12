@@ -1160,6 +1160,8 @@ paths:
                     type: boolean
                   fallback_reason:
                     type: string
+                  fallback:
+                    type: string
                   reranker:
                     type: string
                   filtered:

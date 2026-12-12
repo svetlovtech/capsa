@@ -144,6 +144,9 @@ type Result struct {
 	LowConfidence bool   `json:"low_confidence"`
 	// Fallback says why the word search answered or the reranker was skipped.
 	Fallback string `json:"fallback_reason,omitempty"`
+	// Similar names the fallback that answered, and does so only then: FallbackSimilar when the word search
+	// found no row and the chunks nearest to the query stand in their place.
+	Similar  string `json:"fallback,omitempty"`
 	Reranker string `json:"reranker,omitempty"`
 	// LatencyMs is how long the search took, the reranker included. The admin route's alone (`json:"-"`).
 	LatencyMs int `json:"-"`
@@ -192,6 +195,8 @@ type searchState struct {
 	// vecScore is the vector leg's cosine by the chunk, the hybrid's alone: low_confidence
 	// reads it, and the view names the leg that placed a hit by it.
 	vecScore map[hitKey]float32
+	// similar says the nearest words answered: no leg found a row.
+	similar bool
 	// vectors and words are the legs' answers as they came from a store, before any fusion: read when one leg
 	// failed in one database and not in another (mergeStates).
 	vectors, words []store.Hit
@@ -201,6 +206,9 @@ type searchState struct {
 	repo   store.Store
 	stores map[string]store.Store
 }
+
+// FallbackSimilar is what Result.Similar says when the nearest words answered.
+const FallbackSimilar = "similar"
 
 // Search ranks the chunks of the allowed bundles against the query. Every
 // call is logged but a search the server made on its own (Query.Unlogged).
@@ -463,7 +471,35 @@ func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, fi
 	filter.EmbeddingModel = ""
 	hits, err := repo.SearchFTS(ctx, text, filter, s.candidateWidth(modeFTS, q, limit))
 	st.hits, st.words = hits, hits
-	return st, wrap("word search", err)
+	if err != nil {
+		return st, wrap("word search", err)
+	}
+	s.withSimilar(ctx, repo, text, filter, &st)
+	return st, nil
+}
+
+// withSimilar is the state given, and when its legs answered no row, the nearest words' answer in their place:
+// the mode and the reason stand, and the answer says the fallback answered. The nearest words are asked of the
+// store the legs read — a base's own when the base lives in a database of its own.
+func (s *Service) withSimilar(ctx context.Context, repo store.Store, text string, filter *store.Filter, st *searchState) {
+	if len(st.hits) > 0 {
+		return
+	}
+	st.hits = s.similarLeg(ctx, repo, text, filter)
+	st.similar = len(st.hits) > 0
+}
+
+// similarLeg is the fallback of an empty answer: the chunks nearest to the query by trigram similarity, over
+// the normalised words and the same filter, in the store the search read. It is asked when a search answered no
+// row and failed not — a search that found something is ranked by its words, and nothing forgives a letter then.
+// Its own failure leaves the empty answer and is never the search's error.
+func (s *Service) similarLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter) []store.Hit {
+	hits, err := repo.SearchSimilar(ctx, text, filter)
+	if err != nil {
+		s.logger.Warn("capsa: the fallback of the nearest words failed, answering nothing", "error", err)
+		return nil
+	}
+	return hits
 }
 
 // vectorLeg runs the vector leg by name: chunks this identity made, and those of no recorded
@@ -546,11 +582,19 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 			reason, class = "embedding provider failed: "+shortErr(vecErr), fallbackProviderFailed
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
 		}
-		return searchState{mode: modeFTS, hits: wh, words: wh, fallback: reason, fallbackClass: class}, nil
+		st := searchState{mode: modeFTS, hits: wh, words: wh, fallback: reason, fallbackClass: class}
+		s.withSimilar(ctx, repo, text, filter, &st)
+		return st, nil
 	case woErr != nil:
 		// The words failed alone: the vectors' order answers as the vector mode's does, and
 		// the reason says which leg did not.
 		return searchState{mode: ModeVector, hits: vh, vectors: vh, fallback: "word search failed: " + shortErr(woErr), fallbackClass: fallbackWordFailed}, nil //nolint:nilerr // one leg failing leaves the other to answer
+	}
+	if len(vh) == 0 && len(wh) == 0 {
+		// Both legs answered no row: the nearest words answer once, for the two.
+		st := searchState{mode: ModeHybrid, vectors: vh, words: wh}
+		s.withSimilar(ctx, repo, text, filter, &st)
+		return st, nil
 	}
 	fused, scores := FuseRRF(vh, wh, keyOf)
 	for i := range fused {
@@ -568,7 +612,8 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 // the switch of the mode that answered agree it does (rerankWanted). When the reranker fails, the
 // order stands and the answer says so.
 func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, q *Query, limit int) {
-	if !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
+	// The reranker judges the vectors' candidates: an answer of the nearest words is its own order.
+	if st.similar || !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
 		return
 	}
 	st.before = make(map[hitKey]float32, len(st.hits))
@@ -655,6 +700,9 @@ func (s *Service) hitsView(st searchState, start time.Time) *Result {
 		})
 	}
 	res.LowConfidence = lowConfidenceOf(&st)
+	if st.similar {
+		res.Similar = FallbackSimilar
+	}
 	res.LatencyMs = int(time.Since(start).Milliseconds())
 	return res
 }
@@ -735,6 +783,10 @@ func (st *searchState) keepStale(keep store.StaleFilter, now time.Time) {
 		}
 	}
 	st.filtered, st.hits = len(st.hits)-len(kept), kept
+	if len(st.hits) == 0 {
+		// The mark follows the hits: an answer of the nearest words that the filter empties is an empty answer.
+		st.similar = false
+	}
 }
 
 // lowConfidence flags a vector answer that may have nothing behind it: no hit, a weak best score,
