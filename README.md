@@ -317,11 +317,11 @@ Each of these is a setting of the database's or of its host's; [docker-compose.y
 - **Durable storage** — the database's own. `capsa doctor` warns when its storage has fsync off: acknowledged writes may be lost at a crash or a power cut.
 - **An encrypted volume** for the database's data — LUKS, or a provider's disk encryption — and **encrypted backups**. The first protects the drives when they are stolen; it does nothing while the file system is mounted.
 
-The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the database keeps its content behind its port, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory for the database's volume, a backup by `pg_dump` and a restore into a fresh installation.
+The guide for an agent that installs is [docs/hardening.md](docs/hardening.md): what the compose file protects as it comes, the two limits — the database keeps its content behind its port, and capsa serves HTTP with no TLS of its own — and three ways to reach `/mcp` from another machine, with the recipes: an encrypted directory for the database's volume, and a backup and its restore — `capsa backup` and `capsa restore`, and `pg_dump` as the engine's own way.
 
 ### A copy of the data
 
-A dump of the database (`pg_dump`) is the whole knowledge base. It holds the concepts with their chunks and vectors, the tokens, the users and the sessions, and the two logs — as sensitive as the database itself; keep the dump under a key, like the database's own disk. `capsa export` carries the concepts alone; a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the database's named volume. Keep the configuration beside the archive (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
+A backup is one command, `capsa backup`: one file with every database the configuration names, each read in one snapshot while capsa serves. It holds everything the databases hold — the concepts with their chunks and vectors, the tokens and the users with their hashes, and the two logs — and is written with mode `0600`: whoever reads the file reads the whole store, so keep it as the database's own disk is kept. `capsa restore` loads it into empty databases and counts every table against the backup's manifest before it commits. `capsa export` carries the concepts alone; a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the database's named volume. Keep the configuration beside the backup (`capsa config export`). After a restore, a vector made under another model, recipe or width stays pending until `capsa index` makes it again. The backup and the restore, command by command, are in [docs/hardening.md](docs/hardening.md).
 
 ### The model
 
@@ -429,6 +429,8 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
 | `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine. The file holds the keys themselves, so without `--redact` `--out` is required. |
 | `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: the database reached and ready — reached, the two extensions, the preload library, no pending migration — and the embedding model this machine would use. Exits 1 when the database could not be reached. Every database of `CAPSA_DATABASES` is asked after the home and named with what it answered; the exit is 1 when any of them is not ready. |
+| `capsa backup` | `--out`/`-o`, `--yes`/`-y` | Writes one file with every database the configuration names — the database `CAPSA_DATABASE_URL` names and each of `CAPSA_DATABASES` — each read in one snapshot, and prints the manifest: the capsa that made it, the count of every table of every database and the digest of the data. The file is `capsa-<UTC stamp>.bak` in the working directory, mode `0600`; a file that stands is refused (exit 1) unless `--yes`. A backup writes nothing to the store. |
+| `capsa restore` | `FILE` | Loads a backup into the databases the configuration names, one for each database of the archive. Each must be empty, with the two extensions installed: one that holds a table is refused (exit 1) with nothing written. The rows of every table are counted against the backup's manifest before anything is committed; a file a byte of which changed, or one cut short, is refused. Prints the manifest. |
 | `capsa eval` | `run`, `score`, `compare` | Measures retrieval through the product and sets one run against another with a gate ([measure](#measure)). |
 | `capsa version` | none | Prints the version. |
 
@@ -444,7 +446,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 
 ## Admin page and admin API
 
-The admin page, `/admin/`, is a React application the binary serves. Its rail has six sections: Today, Search, Memory, Tasks, Activity, System. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
+The admin page, `/admin/`, is a React application the binary serves. Its rail has seven sections: Today, Search, Memory, Tasks, Activity, System, API. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
 Under Activity, the replay plays a bundle's writes and searches over time. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle the binary embeds, so `go build` and CI need no Node. The page loads nothing from another origin and runs no inline script.
 
 The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope or, on the admin API alone, the session cookie of a login ([below](#the-console-behind-a-login)). A write is audited as `admin:<token name>`; made from the console, under a session's cookie, the name is `user:<login>`. `GET /api/admin/usage?days=N` answers what the providers were asked over the last N days (30 by default, 366 at most): a row a day, role, kind, model and host with its calls, errors, texts and tokens, the sums per role and kind, and the dollars at the operator's prices where they are set ([quality and cost](#quality-and-cost)). [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
@@ -464,6 +466,8 @@ A user has a role, `admin` or `user`, and a grant on a bundle carries a level �
 ## An HTTP API for automations
 
 A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each. `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer.
+
+The server answers the API's own OpenAPI document: `GET /api/openapi.yaml` and `GET /api/openapi.json` answer it to any active token and to a signed-in session of the console. The console's page **API** (`/admin/api`) renders that document as the server serves it — a block a group of routes, its parameters and the schema of its body and its answers — and sends a call with the session; a write or a delete asks first.
 
 ## Development
 
