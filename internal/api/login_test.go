@@ -330,9 +330,10 @@ func TestTheConsoleWithNoUser(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, rec.Code, "the failures count while nobody exists")
 	assert.Empty(t, rec.Header().Values("Set-Cookie"))
 
-	// No route makes a user, and nothing of the admin API is open.
-	assert.Equal(t, http.StatusNotFound, write(h, from(t, http.MethodPost, "/api/admin/users", `{"login":"alice","password":"a password long enough"}`)).Code)
-	assert.Equal(t, http.StatusNotFound, write(h, from(t, http.MethodPut, "/api/admin/users/alice", `{"password":"a password long enough"}`)).Code)
+	// The routes of the users make none without a credential, and nothing of the admin API is open: the first
+	// user comes from `capsa user add`, or from a bearer an operator made from the command line.
+	assert.Equal(t, http.StatusUnauthorized, write(h, from(t, http.MethodPost, "/api/admin/users", `{"login":"alice","password":"a password long enough"}`)).Code)
+	assert.Equal(t, http.StatusUnauthorized, write(h, from(t, http.MethodPut, "/api/admin/users/alice/password", `{"password":"a password long enough"}`)).Code)
 	for _, path := range []string{"/api/admin/me", "/api/admin/bundles", "/api/admin/status", "/api/admin/tokens"} {
 		assert.Equal(t, http.StatusUnauthorized, get(t, h, from(t, http.MethodGet, path, "")).status, path)
 	}

@@ -16,15 +16,16 @@ import (
 )
 
 // openAs signs in with the password given, unlike signIn: the status of the login's route and the cookie's token.
-func openAs(t *testing.T, h http.Handler, login, password, peer string) (int, string) {
+func openAs(t *testing.T, h http.Handler, login, password, peer string) (status int, cookie string) {
 	t.Helper()
 	req := from(t, http.MethodPost, "/api/admin/login", `{"login":"`+login+`","password":"`+password+`"}`)
 	req.RemoteAddr = peer
 	rec := write(h, req)
-	if rec.Code != http.StatusNoContent {
-		return rec.Code, ""
+	status = rec.Code
+	if status == http.StatusNoContent {
+		cookie = sessionCookie(t, rec).Value
 	}
-	return rec.Code, sessionCookie(t, rec).Value
+	return status, cookie
 }
 
 // threeOf is an answer's login, role and bases: what makes a user, without the stamp of their making.
@@ -63,8 +64,9 @@ func TestTheRoutesOfTheUsers(t *testing.T) {
 	rows := func() []map[string]any {
 		r := as(http.MethodGet, users, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
-		out := []map[string]any{}
-		for _, one := range r.obj()["users"].([]any) {
+		list := r.obj()["users"].([]any)
+		out := make([]map[string]any, 0, len(list))
+		for _, one := range list {
 			out = append(out, one.(map[string]any))
 		}
 		return out

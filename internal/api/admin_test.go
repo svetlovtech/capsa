@@ -561,13 +561,15 @@ func TestAdminSearchPreview(t *testing.T) {
 	require.NoError(t, err)
 	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
+	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
 
 	for _, c := range []struct {
 		name, path, token string
 		status            int
 	}{
 		{"no token", "/api/admin/search?q=canary", "", http.StatusUnauthorized},
-		{"read token", "/api/admin/search?q=canary", reader, http.StatusForbidden},
+		{"a write token", "/api/admin/search?q=canary", writer, http.StatusForbidden},
 		{"empty query", "/api/admin/search?q=&bundle=ops", admin, http.StatusBadRequest},
 		{detailUnknownBundle, "/api/admin/search?q=canary&bundle=ghost", admin, http.StatusNotFound},
 	} {
@@ -577,7 +579,12 @@ func TestAdminSearchPreview(t *testing.T) {
 		})
 	}
 
-	r := call(t, h, methodGET, "/api/admin/search?q=canary&bundle=ops", admin, "")
+	// A read token reaches the console's search, as it reaches /api/v1's: the playground is behind read.
+	r := call(t, h, methodGET, "/api/admin/search?q=canary", reader, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.ElementsMatch(t, []string{opsDeployPath, "beta/howto/deploy"}, hitPaths(r.obj()["hits"]), "every bundle: the token is unrestricted")
+
+	r = call(t, h, methodGET, "/api/admin/search?q=canary&bundle=ops", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	res := r.obj()
 	assert.Equal(t, "fts", res["mode"], "no provider: the full-text index answers")
@@ -597,7 +604,7 @@ func TestAdminSearchPreview(t *testing.T) {
 	r = call(t, h, methodGET, "/api/admin/queries?limit=10", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	logged, _ := r.obj()["queries"].([]any)
-	assert.Len(t, logged, 3)
+	assert.Len(t, logged, 4, "the administrator's three and the read token's: a search by any caller is logged")
 	for _, q := range logged {
 		assert.Equal(t, "memory_search", q.(map[string]any)["tool"])
 	}

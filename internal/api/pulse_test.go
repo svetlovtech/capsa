@@ -107,6 +107,10 @@ func TestAdminPulse(t *testing.T) {
 
 	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/pulse", reader, "").status, "the admin scope")
+	// The pulse is the console's, behind read: a read token is answered; a write token is refused naming the scope.
+	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/pulse", reader, "").status)
+	writeOnly, _, err := svc.CreateToken(t.Context(), nameTest, "write-only", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/pulse", writeOnly, "").status, "write is not read")
 	assert.Equal(t, http.StatusUnauthorized, call(t, h, methodGET, "/api/admin/pulse", "", "").status)
 }
