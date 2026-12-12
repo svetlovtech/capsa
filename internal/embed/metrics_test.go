@@ -1,6 +1,7 @@
 package embed
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ func movedBy(t *testing.T, name string, run func()) float64 {
 
 // An ask for vectors is counted by its outcome, and the query cache by its hits and its lookups: a vector the
 // cache answered is no request, two looks at one query are two lookups and one hit, a batch that runs out of time
-// is split and asked as two, a client error is a failure.
+// is split and answered in the end, a client error is a failure.
 func TestAsksForVectorsAreCountedByTheirOutcome(t *testing.T) {
 	ok := `{"data":[{"index":0,"embedding":[1,0,0]}]}`
 	const (
@@ -58,10 +59,10 @@ func TestAsksForVectorsAreCountedByTheirOutcome(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.InDelta(t, 1, movedBy(t, lookups, func() { one("one query") }), 0, "a miss is a lookup")
-	assert.Zero(t, movedBy(t, hits, func() { one("one query") })-1, "the second look is a hit")
-	assert.InDelta(t, 1, movedBy(t, stored, func() { one("one query") }), 0)
+	assert.InDelta(t, 1, movedBy(t, hits, func() { one("one query") }), 0, "the second look is a hit")
+	assert.Zero(t, movedBy(t, stored, func() { one("one query") }), "the cache made no request")
 	assert.InDelta(t, 1, movedBy(t, cached, func() { one("one query") }), 0, "answered by the cache alone")
-	assert.Zero(t, movedBy(t, stored, func() { one("one query") }), "no request was made")
+	assert.InDelta(t, 1, movedBy(t, stored, func() { one("another query") }), 0, "a query the cache never saw is asked")
 
 	refused, _ := metered(t, &calls{}, "", http.StatusBadRequest, `{"error":{"message":"no"}}`, &OpenAIConfig{})
 	_, err := refused.Embed(context.Background(), []string{"a document"}, Document)
@@ -78,5 +79,5 @@ func TestAsksForVectorsAreCountedByTheirOutcome(t *testing.T) {
 	require.NoError(t, err)
 	after := seriesOf(t)
 	assert.InDelta(t, 1, after[split]-before[split], 0, "the batch is split once")
-	assert.InDelta(t, 2, after[stored]-before[stored], 0, "and each half is answered")
+	assert.InDelta(t, 1, after[stored]-before[stored], 0, "the ask is answered in the end")
 }
