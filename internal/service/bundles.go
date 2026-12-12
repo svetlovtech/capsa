@@ -34,11 +34,14 @@ type BundleInfo struct {
 
 // ListBundles returns every bundle with its counts. One request: the store's listing answers
 // them for every bundle together — never a count a bundle, which was 1 + 2N requests for N bundles.
+// A base in a database of its own has its numbers read there, one request a database more
+// (countsOfOwnBases): the home's row of it counts nothing.
 func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
 	}
+	s.countsOfOwnBases(ctx, rows)
 	out := make([]BundleInfo, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
@@ -47,6 +50,44 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 			Settings: r.Settings, CreatedAt: r.CreatedAt})
 	}
 	return out, nil
+}
+
+// countsOfOwnBases reads the counts of the bases that live in a database of their own in that database: one
+// request a database, in the registry's order. With the setting off none does, and nothing is asked. A database
+// that cannot be opened leaves its bases' counts as the home's row of them — zeros — and the log names the base;
+// a listing that fails there leaves them so too, and the log says why.
+func (s *Service) countsOfOwnBases(ctx context.Context, rows []store.BundleWithCount) {
+	if s.baseStores == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for i := range rows {
+		b := &rows[i].Bundle
+		if b.Database == "" || seen[b.Database] {
+			continue
+		}
+		seen[b.Database] = true
+		repo, err := s.storeOf(ctx, b)
+		if err != nil {
+			s.logger.Warn("capsa: the counts of a base are not read", "base", b.Slug, "error", err)
+			continue
+		}
+		own, err := repo.ListBundles(ctx, s.chunkIdentity())
+		if err != nil {
+			s.logger.Warn("capsa: the counts of a base are not read", "base", b.Slug, "error", fmt.Errorf("list bundles: %w", err))
+			continue
+		}
+		for j := range rows {
+			if rows[j].Database != b.Database {
+				continue
+			}
+			for k := range own {
+				if own[k].ID == rows[j].ID {
+					rows[j].Concepts, rows[j].Pending, rows[j].Chunks, rows[j].Indexed = own[k].Concepts, own[k].Pending, own[k].Chunks, own[k].Indexed
+				}
+			}
+		}
+	}
 }
 
 // bundleSettings records how a bundle is indexed; the experiment checks it

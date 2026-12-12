@@ -600,3 +600,66 @@ func TestWithTheSettingOffASearchThatNamesNoBaseReadsTheHomeAlone(t *testing.T) 
 	assert.Zero(t, spy.lists, "the registry is not read: the home's store alone is asked")
 	assert.Equal(t, "fts", res.Mode)
 }
+
+// With the setting on, the figures of a base in a database of its own are read in that database: the listing and the
+// stats count its concepts and its chunks there — the home's row of it counts nothing —, a database that cannot be
+// opened leaves the home's zeros, and the log names the base. With the setting off the listing is the home's one
+// request, as it always was.
+func TestWithTheSettingOnTheFiguresOfABaseAreReadInItsDatabase(t *testing.T) {
+	s := ownBaseOf(t)
+	var logs bytes.Buffer
+	on := doorConfig(s.p.URL)
+	on.DatabasePerBase = true
+	spy := &registrySpy{Store: s.home}
+	svc, err := on.NewService(spy, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	plain, err := doorConfig(s.p.URL).NewService(s.home, nil, slog.Default())
+	require.NoError(t, err)
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	const content = "---\ntype: Note\n---\nThe canary is kept.\n"
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", content)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, tok, "own", "a/first", content)
+	require.NoError(t, err)
+	figures := func(svc *service.Service) map[string]service.BundleInfo {
+		rows, err := svc.ListBundles(ctx)
+		require.NoError(t, err)
+		out := map[string]service.BundleInfo{}
+		for _, r := range rows {
+			out[r.Slug] = r
+		}
+		return out
+	}
+	before := spy.lists
+	figured := figures(svc)
+	own, inhome := figured["own"], figured["inhome"]
+	assert.Equal(t, before+1, spy.lists, "the home's listing once; the base's database is asked by its own store")
+	assert.Equal(t, int64(1), own.Concepts, "the base's concepts are counted in its database")
+	assert.Positive(t, own.Chunks)
+	assert.Equal(t, inhome.Concepts, own.Concepts, "the same text: the same figures as the home's base")
+	assert.Equal(t, inhome.Chunks, own.Chunks)
+	stats, err := svc.Stats(ctx)
+	require.NoError(t, err)
+	require.Len(t, stats.Bundles, 2)
+	assert.Equal(t, int64(1), stats.Bundles[0].Concepts)
+	assert.Equal(t, int64(1), stats.Bundles[1].Concepts)
+
+	b, err := s.home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+	require.NoError(t, s.home.DropDatabase(ctx, b.Database))
+	own = figures(svc)["own"]
+	assert.Zero(t, own.Concepts, "a database that cannot be opened leaves the home's zeros")
+	assert.Contains(t, logs.String(), "base=own", "the log names the base")
+	assert.Equal(t, "own", own.Slug, "the base's row stands in the registry")
+
+	// With the setting off the listing is the home's one request, whatever a row of the registry names.
+	offSpy := &registrySpy{Store: s.home}
+	off, err := doorConfig(s.p.URL).NewService(offSpy, nil, slog.Default())
+	require.NoError(t, err)
+	rows, err := off.ListBundles(ctx)
+	require.NoError(t, err)
+	assert.Len(t, rows, 2)
+	assert.Equal(t, 1, offSpy.lists, "one request: the home's listing")
+}
