@@ -328,6 +328,18 @@ func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
 	return tokens, wrap("list tokens", err)
 }
 
+// ListTokensAs is the listing as the session the request came with: an administrator's session — and no
+// session at all, the command line's and a bearer's — sees every token; any other account its own alone. A
+// token an owner made for a member is the member's: not the owner's to see, as it is not the owner's to
+// revoke.
+func (s *Service) ListTokensAs(ctx context.Context, sess *store.Session) ([]store.Token, error) {
+	tokens, err := s.ListTokens(ctx)
+	if err != nil || sess == nil || sess.Role == store.RoleAdmin {
+		return tokens, err
+	}
+	return slices.DeleteFunc(tokens, func(t store.Token) bool { return t.UserID != sess.UserID }), nil
+}
+
 // RevokeToken revokes a token as an administrator — the command line's, a bearer of the admin scope —
 // to whom every token's revoke is open. The name it held is free from here on.
 func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {

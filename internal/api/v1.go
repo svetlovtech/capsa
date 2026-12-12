@@ -68,6 +68,28 @@ type route struct {
 	// group is the tool group the line is the HTTP face of, and the door of the tool groups holds a caller's
 	// groups to it (holding): memory unless the line says otherwise.
 	group string
+	// anySession marks a line of the admin API alone that a session of every account reaches, a reader's
+	// included: its scope for a session's cookie is none, and the handler asks the service who may do
+	// what. A bearer is held to the admin scope, as on every route of the admin API.
+	anySession bool
+}
+
+// forAnySession is a line of the admin API alone that a session of every account reaches (anySession).
+func forAnySession(method, pattern string, h http.HandlerFunc) route {
+	return route{method: method, pattern: pattern, h: h, admin: true, anySession: true, group: mcp.GroupMemory}
+}
+
+// sessionScope is the scope a session's cookie is held to on the admin API: none on a line every session
+// reaches, the route's own where /api/v1 has it too, the admin scope on any other route of the admin API
+// alone. An admin's session answers the admin scope on every route whatever this says (bearer.scopeOfSession).
+func (rt *route) sessionScope() string {
+	switch {
+	case rt.anySession:
+		return ""
+	case rt.v1:
+		return rt.scope
+	}
+	return store.ScopeAdmin
 }
 
 // adminOnly is a line of the admin API alone, of the memory group unless of says otherwise.
@@ -173,9 +195,9 @@ func (h *Handler) routes() []route {
 			query: []queryDoc{{keyPath, typeString, "the task's path"}, {"before", typeInteger, "the id of the note the page follows; 0 the head"}, {paramLimit, typeInteger, defaultPageDoc}}}).of(mcp.GroupTasks),
 		both("POST", "/bundles/{slug}/tasks/notes", store.ScopeWrite, h.addTaskNote, &opDoc{summary: "A note appended to a task's journal", kind: kindTasks, status: http.StatusCreated,
 			body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskNoteView]()}).of(mcp.GroupTasks),
-		adminOnly("GET", "/tokens", h.listTokens),
-		adminOnly("POST", "/tokens", h.createToken),
-		adminOnly("DELETE", "/tokens/{id}", h.revokeToken),
+		forAnySession("GET", "/tokens", h.listTokens),
+		forAnySession("POST", "/tokens", h.createToken),
+		forAnySession("DELETE", "/tokens/{id}", h.revokeToken),
 		adminOnly("GET", "/stats", h.stats),
 		adminOnly("GET", "/queries", h.queries),
 		adminOnly("GET", "/queries/{id}", h.query),

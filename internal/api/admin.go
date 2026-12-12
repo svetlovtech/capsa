@@ -100,16 +100,13 @@ func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin,
 
 // gates is a line of the table behind the gate of each door it is mounted on. A line both APIs have takes its
 // own scope for a session's cookie — a member's session is the member's level on the base the route names, or
-// the union of their grants where it names none; a route of the whole installation, and a bearer on any route,
-// take the admin scope. Inside each stands the door of the tool groups, the line's own.
+// the union of their grants where it names none; a line every session reaches takes none; a route of the whole
+// installation, and a bearer on any route, take the admin scope (route.sessionScope). Inside each stands the
+// door of the tool groups, the line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 	held := h.holding(rt.group, rt.h)
 	if rt.admin {
-		sessionScope := store.ScopeAdmin
-		if rt.v1 {
-			sessionScope = rt.scope
-		}
-		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, held)
+		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, rt.sessionScope(), held)
 	}
 	if rt.v1 {
 		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(held))

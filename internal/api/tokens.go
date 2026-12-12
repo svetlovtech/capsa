@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -49,19 +50,30 @@ func tokenViews(tokens []store.Token) []tokenView {
 	return out
 }
 
-// The token routes of the admin API: whole-installation data, refused to
-// a bundle-restricted token.
+// The token routes of the admin API: a session of every account reaches them, and the service rules who
+// makes, sees and revokes what — a token made for an account is never above it (service.MintToken). A
+// bearer needs the admin scope and the whole installation: the installation's tokens are an administrator's
+// alone.
+
+// sessionOrInstallation lets a token route through: a session's cookie is admitted whatever bases it was
+// given, and the handler asks the service; a bearer needs the whole installation, as before.
+func sessionOrInstallation(w http.ResponseWriter, r *http.Request) bool {
+	if bearer.SessionOf(r.Context()) != nil {
+		return true
+	}
+	return wholeInstallation(w, r)
+}
 
 func (h *Handler) listTokens(w http.ResponseWriter, r *http.Request) {
-	if !wholeInstallation(w, r) {
+	if !sessionOrInstallation(w, r) {
 		return
 	}
-	tokens, err := h.svc.ListTokens(r.Context())
+	tokens, err := h.svc.ListTokensAs(r.Context(), bearer.SessionOf(r.Context()))
 	respond(w, map[string]any{"tokens": tokenViews(tokens)}, err)
 }
 
 func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
-	if !wholeInstallation(w, r) {
+	if !sessionOrInstallation(w, r) {
 		return
 	}
 	var req struct {
@@ -71,6 +83,9 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		Tools   []string `json:"tools"` // the token's own tool groups; absent is the installation's
 		// ExpiresAt is when the token runs out, RFC 3339; absent is no expiry. It is never edited: revoke and mint again.
 		ExpiresAt string `json:"expires_at"`
+		// For is the login of the account the token is made for. Absent: the session's own account, and the
+		// installation's for an administrator's session.
+		For string `json:"for"`
 	}
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
@@ -81,7 +96,9 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	plaintext, tok, err := h.svc.CreateTokenWithExpiry(r.Context(), adminActor(r), req.Name, req.Scopes, req.Bundles, req.Tools, expiresAt)
+	plaintext, tok, err := h.svc.MintToken(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), &service.MintRequest{
+		For: req.For, Name: req.Name, Scopes: req.Scopes, Bundles: req.Bundles, Tools: req.Tools, ExpiresAt: expiresAt,
+	})
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -89,6 +106,9 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
 		"token": plaintext, "note": "shown once; store it now",
 		keyName: tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs, "id": tok.ID,
+	}
+	if tok.UserID != "" {
+		out["user_id"], out["user_login"] = tok.UserID, tok.UserLogin // absent: the installation's token
 	}
 	if tok.ToolGroups != nil {
 		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
@@ -100,10 +120,11 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
-	if !wholeInstallation(w, r) {
+	if !sessionOrInstallation(w, r) {
 		return
 	}
-	respond(w, map[string]string{"revoked": r.PathValue("id")}, h.svc.RevokeToken(r.Context(), adminActor(r), r.PathValue("id")))
+	respond(w, map[string]string{"revoked": r.PathValue("id")},
+		h.svc.RevokeTokenAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), r.PathValue("id")))
 }
 
 // parseExpiry reads a token's expires_at: absent or blank is no expiry, and any other form than RFC 3339 is
