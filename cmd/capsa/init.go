@@ -971,7 +971,6 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	doc.Server.Mode, doc.Server.URL, doc.Server.ConsoleURL = mode, initMaskURL(databaseURL), consoleAddress(httpAddr)
 	if mode == initModeDocker {
 		doc.Server.Project = initProject(home)
-		doc.Server.compose = composeNames(composeFiles(in.dataDir != ""))
 	}
 	// The configuration is the file's, as every command's is.
 	if err := os.Setenv("ENV_FILE", envPath); err != nil {
@@ -988,7 +987,12 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		if err != nil {
 			return stop("compose files", err)
 		}
-		if err := initDocker.Up(cmd.Context(), home, doc.Server.Project, composeNames(files)); err != nil {
+		// From here the compose files stand: the end names them, and the command that takes back what Docker made.
+		doc.Server.compose = composeNames(files)
+		if err := initDocker.Up(cmd.Context(), home, doc.Server.Project, doc.Server.compose); err != nil {
+			// The look before the write, once more: a port another server took since is named with its flag,
+			// which Docker's own text does not.
+			doc.cause = portTakenSince(cmd.Context(), initDocker, home, in.httpPort, in.databasePort)
 			return stop("compose", err)
 		}
 		if err := awaitReady(cmd.Context(), cmd.ErrOrStderr(), initProbe, httpAddr, initNow, initAfter); err != nil {
@@ -1303,7 +1307,13 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	for _, note := range doc.Notes {
 		_, _ = fmt.Fprintln(w, note)
 	}
-	_, _ = fmt.Fprintf(w, "console: %s — sign in as %s", doc.Server.ConsoleURL, doc.Login)
+	_, _ = fmt.Fprintf(w, "console: %s", doc.Server.ConsoleURL)
+	switch {
+	case doc.Login != "":
+		_, _ = fmt.Fprintf(w, " — sign in as %s", doc.Login)
+	case doc.Stopped != "":
+		_, _ = fmt.Fprint(w, " — no login was made: the run stopped before it")
+	}
 	switch {
 	case doc.Server.Mode == initModeDocker && len(doc.Server.compose) > 0:
 		_, _ = fmt.Fprintf(w, " — Compose runs capsa (the project %s): in %s, %s stop", doc.Server.Project, doc.Home, composeCommand(&doc.Server))
@@ -1342,7 +1352,7 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	}
 	_, _ = fmt.Fprintf(w, "tokens: %s\n", shown)
 	if doc.Stopped != "" {
-		_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands — %scapsa doctor says what is missing\n", doc.Stopped, prefix)
+		initStoppedEnd(w, doc, prefix)
 		return
 	}
 	if madeBundle(doc) {
@@ -1356,6 +1366,40 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintf(w, "      then %scapsa index — it embeds every pending chunk\n", prefix)
 	}
 	initPersonEnd(w, doc)
+}
+
+// initStoppedEnd says, under the document of a stopped run, what stands and why it stopped: the cause when
+// capsa knows it — a port taken, the server that did not answer — and else where the error line is; then the
+// command that takes back what Docker made. `capsa doctor` is named beside a cause, never alone.
+func initStoppedEnd(w io.Writer, doc *initDoc, prefix string) {
+	_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands", doc.Stopped)
+	if len(doc.Server.compose) > 0 {
+		_, _ = fmt.Fprintf(w, ", and the compose files in %s with what Docker made", doc.Home)
+	}
+	switch {
+	case doc.cause != "":
+		_, _ = fmt.Fprintf(w, " — %s; then capsa init again", doc.cause)
+	case doc.Stopped == "ready":
+		_, _ = fmt.Fprintf(w, " — capsa did not answer in time; %s logs says what its containers print", composeCommand(&doc.Server))
+	default:
+		_, _ = fmt.Fprint(w, " — capsa's error line says why")
+	}
+	if len(doc.Server.compose) > 0 {
+		_, _ = fmt.Fprintf(w, "\n  to take back what stands: %s down -v (the database's volume goes with it), then the home's files",
+			composeCommand(&doc.Server))
+	}
+	_, _ = fmt.Fprintf(w, "; %scapsa doctor says what is missing\n", prefix)
+}
+
+// portTakenSince is the look before the write, once more after `up -d` stopped: the usage error of a port
+// that is another server's since — the port and the flag that names another — and empty where both are free
+// or the home's own.
+func portTakenSince(ctx context.Context, r initRunner, home, httpPort, databasePort string) string {
+	err := checkPortsFree(ctx, r, home, initModeDocker, httpPort, databasePort)
+	if used, refused := errors.AsType[*usageError](err); refused {
+		return used.Error()
+	}
+	return ""
 }
 
 // initAgentSentence is what a person says to the agent once its client has capsa's entry.
@@ -1466,6 +1510,9 @@ type initDoc struct {
 	Applied *applied         `json:"applied,omitempty"`
 	Imports []initImportView `json:"imports"`
 	Stopped string           `json:"stopped,omitempty"`
+	// cause is why a run stopped at Compose when capsa knows it: a port taken since the look before the write. The
+	// document does not carry it; the end on stderr says it.
+	cause string
 	// Notes say what the env file's lines made of the saved settings: identifiers and numbers alone.
 	Notes []string `json:"notes,omitempty"`
 	// handed are the clients whose entry was written by their own command and reads CAPSA_TOKEN from the

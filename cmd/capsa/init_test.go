@@ -25,6 +25,42 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
+// A port that is free at the look before the write and taken by the time `up -d` binds it — a server that
+// starts meanwhile — stops the run with the home half made. The end names the port with its flag and what
+// stands, with the command that takes it back; the document's login is empty, as no login was made.
+func TestInitStoppedAtComposeNamesThePortTakenSince(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	dbPort, httpPort := freePort(t), freePort(t)
+	var held net.Listener
+	t.Cleanup(func() {
+		if held != nil {
+			_ = held.Close()
+		}
+	})
+	docker := &fakeDocker{foreign: true, upErr: errors.New("exit status 1: Bind for 127.0.0.1 failed: port is already allocated"),
+		onUp: func() {
+			var err error
+			held, err = net.Listen("tcp", net.JoinHostPort(loopbackHost, dbPort))
+			require.NoError(t, err)
+		}}
+	useDocker(t, docker)
+	useDockerPath(t, true)
+
+	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--http-port", httpPort, "--database-port", dbPort)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Equal(t, "compose", doc.Stopped)
+	assert.Empty(t, doc.Login, "no login was made")
+	assert.Empty(t, doc.Tokens)
+	assert.Contains(t, out.stderr, "console: http://127.0.0.1:"+httpPort+"/admin/ — no login was made: the run stopped before it — Compose runs capsa")
+	assert.Contains(t, out.stderr, "stopped at compose: the env file stands, and the compose files in "+home+" with what Docker made — port "+
+		dbPort+" is taken on 127.0.0.1 — the port the database is published on: name a free one with --database-port; then capsa init again\n"+
+		"  to take back what stands: docker compose -p ")
+	assert.Contains(t, out.stderr, "down -v (the database's volume goes with it), then the home's files; ")
+	assert.Contains(t, out.stderr, " capsa doctor says what is missing\n")
+	assert.FileExists(t, filepath.Join(home, initEnvName), "the env file stands: the end names it")
+}
+
 // fakeDocker is the Docker of a test; nothing runs.
 type fakeDocker struct {
 	available error
@@ -35,12 +71,17 @@ type fakeDocker struct {
 	foreign bool
 	// held are the asks: each the home's project and a port.
 	held []string
+	// onUp runs inside `up -d`, before its answer: a test holds a port there, as a server that starts meanwhile.
+	onUp func()
 }
 
 func (f *fakeDocker) Available(context.Context) error { return f.available }
 
 func (f *fakeDocker) Up(_ context.Context, dir, project string, files []string) error {
 	f.ups = append(f.ups, "docker compose -p "+project+" -f "+strings.Join(files, " -f ")+" up -d (in "+dir+")")
+	if f.onUp != nil {
+		f.onUp()
+	}
 	return f.upErr
 }
 
@@ -128,6 +169,17 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	assert.Contains(t, out.stderr, "waiting for capsa on 127.0.0.1:8116 (up to 2m0s)")
 	assert.Contains(t, out.stderr, "still waiting for capsa on 127.0.0.1:8116: 10s")
 	assert.Contains(t, out.stderr, "stopped at ready: the env file stands")
+	// A stopped run made no login: the console's line says so, and the line under names why it stopped and
+	// the command that takes back what stands.
+	assert.Contains(t, out.stderr, "console: http://127.0.0.1:8116/admin/ — no login was made: the run stopped before it")
+	assert.NotContains(t, out.stderr, "sign in as  —")
+	assert.Contains(t, out.stderr, "stopped at ready: the env file stands, and the compose files in "+home+
+		" with what Docker made — capsa did not answer in time; docker compose -p ")
+	assert.Contains(t, out.stderr, "-f compose.yaml -f docker-compose.host.yml logs says what its containers print\n"+
+		"  to take back what stands: docker compose -p ")
+	assert.Contains(t, out.stderr, "-f compose.yaml -f docker-compose.host.yml down -v (the database's volume goes with it), "+
+		"then the home's files; ENV_FILE=")
+	assert.Contains(t, out.stderr, " capsa doctor says what is missing\n")
 
 	// The env file carries the embeddings settings, a key among them, and the database of the compose way.
 	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
