@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +24,8 @@ import (
 )
 
 // watchDoor is a server's import door as a test stands it: it reads every archive whole, keeps what each
-// carried and the query it came with, and answers as the test says. What it keeps is read after close.
+// carried — the names in order, and for a path its bytes — and the query it came with, and answers as the
+// test says. What it keeps is read after close.
 type watchDoor struct {
 	mu       sync.Mutex
 	status   int // 0: 200 and a complete document
@@ -31,15 +33,17 @@ type watchDoor struct {
 	answer   func(created int) string
 	hits     int
 	archives [][]string
+	held     []map[string]string
 	queries  []string
 }
 
 // serve is the door.
 func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
-	names, err := archiveNames(r.Body)
+	names, files, err := archiveFiles(r.Body)
 	d.mu.Lock()
 	d.hits++
 	d.archives = append(d.archives, names)
+	d.held = append(d.held, files)
 	d.queries = append(d.queries, r.URL.Query().Encode())
 	status, detail, answer := d.status, d.detail, d.answer
 	d.mu.Unlock()
@@ -167,26 +171,38 @@ func stateOf(t *testing.T, path string) (watchState, bool) {
 	return st, true
 }
 
-// archiveNames reads an import's archive to its end and names its entries in order.
-func archiveNames(body io.Reader) ([]string, error) {
+// lastHeld is what the door took at its last request: for a path, its bytes. Nothing yet: nil.
+func (d *watchDoor) lastHeld() map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.held) == 0 {
+		return nil
+	}
+	return d.held[len(d.held)-1]
+}
+
+// archiveFiles reads an import's archive to its end and names its entries in order, with their bytes.
+func archiveFiles(body io.Reader) (names []string, files map[string]string, err error) {
 	zr, err := gzip.NewReader(body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tr := tar.NewReader(zr)
-	var names []string
+	files = map[string]string{}
 	for {
 		h, err := tr.Next()
-		if err == io.EOF {
-			return names, nil
+		if errors.Is(err, io.EOF) {
+			return names, files, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if _, err := io.Copy(io.Discard, tr); err != nil {
-			return nil, err
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, nil, err
 		}
 		names = append(names, h.Name)
+		files[h.Name] = string(data)
 	}
 }
 

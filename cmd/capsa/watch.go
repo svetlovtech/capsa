@@ -37,8 +37,9 @@ const (
 	// watchConflict is the suffix of a file that holds the store's version of a note changed on both sides.
 	// It is never sent: the watch of the store → the folder writes it, and it goes when the person deletes it.
 	watchConflict = ".conflict.md"
-	// watchInterval is the longest a pass waits: a walk at least every interval, so an event the kernel
-	// dropped costs one interval and nothing more.
+	// watchInterval is the longest a pass waits: the folder is walked at least every interval, so an event
+	// the kernel dropped costs one interval and nothing more. Between the passes an event wakes one as
+	// soon as the folder is quiet.
 	watchInterval = 2 * time.Second
 	// watchBackoff is the first wait before a pass the door did not complete is taken again; it doubles to
 	// watchBackoffMax, so a server that is down costs a request a minute.
@@ -421,13 +422,20 @@ func (w *watch) report(out io.Writer, n *watchCounts) {
 // over says whether the context ended: Ctrl-C, or a stop.
 func over(ctx context.Context) bool { return ctx.Err() != nil }
 
-// run is the watch: a first pass, then a pass whenever the folder wakes it and at least every interval,
-// until the context ends. A pass the door did not complete is taken again after a wait that doubles to a
-// minute; a token the server refuses ends the watch.
+// run is the watch: a first pass, then a pass whenever the folder wakes it — an event, then the quiet
+// window — and at least every interval, until the context ends. A pass the door did not complete is taken
+// again after a wait that doubles to a minute, whatever the folder does meanwhile; a token the server
+// refuses ends the watch.
 func (w *watch) run(ctx context.Context, out io.Writer) error {
+	k, err := newWake(w.dir)
+	if err != nil {
+		return err
+	}
+	defer k.close()
 	backoff := watchBackoff
-	first := true
+	first, unwatched := true, ""
 	for {
+		w.watchDirs(k, out, &unwatched)
 		n, err := w.pass(ctx, false)
 		if first {
 			// The folder's count and the server it goes to, said once from the first walk.
@@ -441,6 +449,7 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 			}
 			return nil
 		}
+		retry := false
 		wait := w.interval
 		switch {
 		case errors.Is(err, errNothingToSend):
@@ -454,8 +463,15 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 			}
 			w.report(out, &n)
 			_, _ = fmt.Fprintf(out, "watch %s: %v; the pass is taken again in %s\n", w.slug, err, backoff)
-			wait = backoff
+			wait, retry = backoff, true
 			backoff = min(2*backoff, watchBackoffMax)
+		}
+		if !retry {
+			// An event, then the quiet window; or the interval.
+			if !k.due(ctx, w.interval) {
+				return nil
+			}
+			continue
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -464,6 +480,15 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 			return nil
 		case <-timer.C:
 		}
+	}
+}
+
+// watchDirs watches the directories made since the last pass. One the watcher cannot take is said once:
+// its files are still walked at the interval, as a dropped event's are.
+func (w *watch) watchDirs(k *wake, out io.Writer, unwatched *string) {
+	if err := k.watchAll(w.dir); err != nil && err.Error() != *unwatched {
+		*unwatched = err.Error()
+		_, _ = fmt.Fprintf(out, "watch %s: %v; the files under it are walked at the interval\n", w.slug, err)
 	}
 }
 
