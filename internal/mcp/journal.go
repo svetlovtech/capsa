@@ -3,9 +3,10 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"slices"
 	"time"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"

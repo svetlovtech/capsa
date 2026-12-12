@@ -2,12 +2,13 @@ package api
 
 import (
 	"context"
-	"github.com/svetlovtech/capsa/internal/httpx"
-	"github.com/svetlovtech/capsa/internal/service"
-	"github.com/svetlovtech/capsa/internal/store"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The journal on the API: one recorder around every route of /api/v1 and /api/admin, inside the bearer gate —
