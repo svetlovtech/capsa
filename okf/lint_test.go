@@ -2,6 +2,7 @@ package okf
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -425,6 +426,38 @@ func TestLintRules(t *testing.T) {
 					assert.Equal(t, want, f.Fix, "fix of %s", key(&f))
 				}
 			}
+		})
+	}
+}
+
+// A chain into one current concept is walked once through: a walk ends on a concept already known to close
+// nothing. The count is of the successors followed, one a deprecated concept, and never a timing.
+func TestSupersessionWalkIsLinear(t *testing.T) {
+	const chain = 2000
+	for _, tc := range []struct {
+		name    string
+		reverse bool
+	}{
+		{name: "the concept nearest the current one is walked first"},
+		{name: "the farthest one is walked first", reverse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLinter(LintOptions{Now: lintNow}, "0.3")
+			l.concepts["z"] = &conceptSummary{id: "z", current: true}
+			for i := range chain {
+				id, toward := fmt.Sprintf("a%05d", i), i-1
+				if tc.reverse {
+					toward = i + 1
+				}
+				next := "z"
+				if 0 <= toward && toward < chain {
+					next = fmt.Sprintf("a%05d", toward)
+				}
+				l.concepts[id] = &conceptSummary{id: id, deprecated: true, successor: next}
+			}
+			l.supersessionLoops()
+			assert.Empty(t, l.findings, "a chain that ends in a current concept is no finding")
+			assert.Equal(t, chain, l.steps, "the successors followed, one a deprecated concept")
 		})
 	}
 }

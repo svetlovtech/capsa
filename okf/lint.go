@@ -360,6 +360,9 @@ type linter struct {
 	missing map[string]int
 	// mapped is the manifest's mapping of a frontmatter field to the kind of the edge it makes; nil lints no mapped field.
 	mapped map[string]string
+	// steps counts the successors the supersession walk follows. A test asserts the count over a bundle that is
+	// walked once through; nothing else reads it.
+	steps int
 }
 
 func newLinter(opts LintOptions, version string) *linter {
@@ -876,7 +879,8 @@ func (l *linter) taskRules(c *conceptSummary) {
 // supersessionLoops reports a supersession that reaches no current concept (OKF-W024): superseded_by names the
 // concept itself, or a chain of superseded_by that closes on itself. A chain that ends in a current concept is
 // right — a concept moved twice. The finding stands on each deprecated concept whose chain closes, and names the
-// chain from there. A chain that does not close is walked once: fine holds the concepts of it.
+// chain from there. A chain that does not close is walked once: fine holds the concepts of it, and a later walk
+// stops on the first of them it meets.
 func (l *linter) supersessionLoops() {
 	fine := map[string]bool{}
 	for _, id := range l.conceptIDs() {
@@ -884,7 +888,7 @@ func (l *linter) supersessionLoops() {
 		if fine[id] || !c.deprecated || c.successor == "" {
 			continue
 		}
-		chain, closed := l.supersessionChain(c)
+		chain, closed := l.supersessionChain(c, fine)
 		if closed {
 			l.emitf("OKF-W024", c.id+".md", c.successorLine, "superseded_by names a chain that closes on itself, %s: a consumer that follows it finds no replacement (§5.4)", chainPath(chain))
 			continue
@@ -895,14 +899,16 @@ func (l *linter) supersessionLoops() {
 	}
 }
 
-// supersessionChain follows superseded_by from c for as long as each concept is deprecated and names a concept.
+// supersessionChain follows superseded_by from c for as long as each concept is deprecated, names a concept and
+// is not in fine: what follows a concept known to close nothing closes nothing either, so the walk ends there.
 // It answers the concepts met — the last one met twice when the chain closed — and whether it closed. A chain
 // that ends in a current concept, or in a deprecated concept that names no successor, does not close.
-func (l *linter) supersessionChain(c *conceptSummary) ([]*conceptSummary, bool) {
+func (l *linter) supersessionChain(c *conceptSummary, fine map[string]bool) ([]*conceptSummary, bool) {
 	chain, on := []*conceptSummary{c}, map[string]bool{c.id: true}
 	for cur := c; ; {
+		l.steps++
 		next := l.concepts[cur.successor]
-		if !next.deprecated || next.successor == "" {
+		if fine[next.id] || !next.deprecated || next.successor == "" {
 			return chain, false
 		}
 		chain = append(chain, next)
