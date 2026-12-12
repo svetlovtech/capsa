@@ -219,7 +219,7 @@ func TestWriteKeepsADestinationNamedWithASeparator(t *testing.T) {
 func TestWriteTakesBackTheDirectoryItMade(t *testing.T) {
 	previous := writeOne
 	t.Cleanup(func() { writeOne = previous })
-	writeOne = func(dir, name string) error {
+	writeOne = func(dir, _ string) error {
 		// As the real write begins: the file's directory is made, then the write fails.
 		if err := os.MkdirAll(filepath.Join(dir, "concepts"), dirMode); err != nil {
 			return err
