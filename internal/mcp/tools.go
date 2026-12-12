@@ -466,6 +466,9 @@ type putOutput struct {
 	// Stored is the answer of a list: each concept as the single write answers one. Absent on the single
 	// shape, whose answer is as it was.
 	Stored []putStored `json:"stored,omitempty"`
+	// Truncated says the byte budget left the last items of a list's answer out: every item is stored,
+	// and memory_get names the version of one the answer does not.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // editInput mirrors the service's Edit field by field, in snake_case.
@@ -1028,7 +1031,27 @@ func (s *Server) putMany(ctx context.Context, tok *store.Token, in *putInput) (*
 	for _, v := range views {
 		out.Stored = append(out.Stored, s.storedOf(ctx, tok, v, v.Created))
 	}
+	s.fitList(&out)
 	return nil, out, nil
+}
+
+// nearCutReason is what near says when the byte budget took its hits: the concepts are stored.
+const nearCutReason = "cut by the byte budget"
+
+// fitList brings a list's answer within the byte budget: near goes first, from the last item that has
+// one — a mirror of a create, never the write's own answer — and under a budget no list of that size
+// fits, the items from the end, which truncated says.
+func (s *Server) fitList(out *putOutput) {
+	for i := len(out.Stored) - 1; i >= 0 && !s.fits(out); i-- {
+		if n := out.Stored[i].Near; n != nil && len(n.Related) > 0 {
+			*out.Stored[i].Near = nearView{Mode: n.Mode, Fallback: nearCutReason, Related: []nearHit{}}
+		}
+	}
+	if !s.fits(out) {
+		whole := out.Stored
+		out.Stored = fitRows(s, whole, func(kept []putStored) any { c := *out; c.Stored = kept; return &c })
+		out.Truncated = len(out.Stored) < len(whole)
+	}
 }
 
 // itemRefusal words the refusal of one item of a list: its place in the list (the first is 1) and its
@@ -1038,7 +1061,11 @@ func (s *Server) itemRefusal(of int, err error) error {
 	if !errors.As(err, &item) || item.Index < 0 || item.Index >= of {
 		return err
 	}
-	return fmt.Errorf("item %d of %d (%s): %w", item.Index+1, of, item.Path, s.conflict(item.Path, item.Err))
+	reason := s.conflict(item.Path, item.Err)
+	if strings.HasPrefix(reason.Error(), item.Path+" ") {
+		return fmt.Errorf("item %d of %d: %w", item.Index+1, of, reason) // the reason names the path itself
+	}
+	return fmt.Errorf("item %d of %d (%s): %w", item.Index+1, of, item.Path, reason)
 }
 
 // storedOf is one stored concept as memory_store answers it: the view, the lint counts, and near on a

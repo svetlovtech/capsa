@@ -70,8 +70,9 @@ const listSchema = `{
 const contentProperty = `{"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}`
 
 // putSchema is memory_store's input, in one of two shapes: a concept — `path`, `content` and an optional
-// `expected_version` — or `items`, 1 to 16 concepts each with the same three. The oneOf says a call gives one
-// shape or the other; the handler refuses what it could not.
+// `expected_version` — or `items`, 1 to 16 concepts each with the same three. The conditional schema says a
+// call gives one shape or the other, and a concept missing its content is refused naming it; the handler
+// refuses what the schema could not.
 const putSchema = `{
   "type": "object",
   "properties": {
@@ -90,10 +91,9 @@ const putSchema = `{
   },
   "required": ["bundle"],
   "additionalProperties": false,
-  "oneOf": [
-    {"required": ["path", "content"], "not": {"required": ["items"]}},
-    {"required": ["items"], "not": {"anyOf": [{"required": ["path"]}, {"required": ["content"]}, {"required": ["expected_version"]}]}}
-  ]
+  "allOf": [{"if": {"required": ["items"]}, "then": {
+    "properties": {"path": false, "content": false, "expected_version": false}
+  }, "else": {"required": ["path", "content"], "properties": {"items": false}}}]
 }`
 
 const deprecateSchema = `{
