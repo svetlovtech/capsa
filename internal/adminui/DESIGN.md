@@ -4,8 +4,8 @@ A reference for a change to the console. `ui/src/styles.css` is this file's
 projection; where they differ, this file wins. The landing page has its own
 [site/DESIGN.md](../../site/DESIGN.md).
 
-The console is a React application with thirteen screens behind a login: seven
-sections in the rail, a section of two screens (System), three (Memory) or four
+The console is a React application with fifteen screens behind a login: seven
+sections in the rail, a section of three screens (System and Memory) or four
 (Activity) carrying a switcher between them.
 
 ## The direction
@@ -48,7 +48,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 |---|---|---|---|
 | Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users | is it healthy; a token; a bundle; who signs in as what | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users` |
@@ -81,7 +81,7 @@ when a newer release is out, that line says so and is the way to State, and
 nothing else of the release is on every page. Under 760px the foot draws no
 line: the news stands in the top bar's row, and the rail stays one row. The
 switcher stands under a screen's lede and marks the route's
-own: **Catalogue · Map · Hygiene**, **The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. The
+own: **Catalogue · Map · Hygiene · Bases**, **The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. The
 route is the URL; a render moves the focus to the view's heading; an unknown route
 offers the way home. Under 960px the two panes stack. Under 760px the rail is one
 control in the bar's one row, «Menu · <the current section>», opening the sections
@@ -200,7 +200,7 @@ task's chip is its lifecycle in words — `open`, `in progress`, `done`, `failed
 and a task opened from the board finds its row selected.
 ```
 Memory
-Catalogue · Map · Hygiene
+Catalogue · Map · Hygiene · Bases
 All bundles                         │ print-run
 Prefix [howto/        ]             │ First print run
 Type   [Every type   ▾]             │ A sample project decision …
@@ -247,6 +247,23 @@ read once and paged on the page, fifty rows a page, errors first. The safe fixes
 are one button behind the dialog, `POST /api/admin/bundles/{slug}/lint/fix` with
 `apply`; no other fix is made here, and the screen describes no rule (`capsa
 lint --rules` does).
+
+**Memory — Bases** (`/base`, `/base/<slug>`). An owner's hand on a base, and an
+administrator's. `/base` is one row a base the session owns — the slug, the title,
+the description, the count; a user who owns none is told who gives `owner`, and an
+administrator with no base is led to Tokens. `/base/<slug>` is the base read whole
+once: its record (the title and the description; the slug never changes), the
+members with their levels and tool groups, the tokens restricted to it, and its
+life. The forms do what the bounds do (`ui/src/base-data.js`, pure): an owner
+gives `read` and `write` and the line says that `owner` is an administrator's to
+give; no grant at `owner` has a Level or a Take off under an owner, their own
+included; a token is offered for a member at `read` or at `write` alone, restricted
+to the base, and its plaintext is shown once in a dialog; nobody revokes a token
+here. The deletion asks for the slug to be typed again — an owner's hand must, an
+administrator's may leave it empty. A member below `owner` on a base is told in a
+line whose hand it is, a base not given is never asked, and a 409 of a member who
+would be left with no base is the server's detail as a sentence. The switcher's
+fourth name is in the rail for every member: a reader's page is the line.
 
 **Tasks** (`/board`, `/board/<slug>`). The Board answers what is moving, what is next
 and what needs a person. The server names the lane of every card and the page draws it:
@@ -502,7 +519,7 @@ Every screen has each of the five.
 |---|---|---|
 | Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board | eight changes, eight tasks |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle» | a hit's text is the chunk as the agent gets it |
-| Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.» | the reader's measure is 72ch; the versions newest first |
+| Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
 | System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them |
