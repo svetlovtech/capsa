@@ -36,7 +36,17 @@ capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is 
 
 ## Get capsa
 
-You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistant that has terminal access to your computer. To set it up yourself, start with Git and Docker Compose. These commands start capsa and its database, then add the [weekend field guide](site/example/), a small example bundle. The compose file reads the database's password, `CAPSA_DATABASE_PASSWORD`, from the shell's environment or the clone's `.env` and refuses to start without it; `capsa init --docker` makes one and writes it there.
+You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistant that has terminal access to your computer. To set it up yourself, you need Docker Compose and a binary of a release ([Get it](#get-it)). These three commands install it, write a small example bundle — three fictional concepts — and start capsa and its database with that bundle imported:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh
+capsa example --dir ~/kb
+capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
+```
+
+`capsa init` makes the console's login and two tokens (`admin` and `agent`, shown once), imports the directory and hands the agent's token to the client — `opencode` above; [the other clients](#connect-an-mcp-client) take the same flags. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning. Ask your assistant something the example holds. To save a new decision, ask it to store it. Notes live as Markdown files in your own database.
+
+From the sources the way is a clone: the same two services, and the [weekend field guide](site/example/), a larger example bundle. The compose file reads the database's password, `CAPSA_DATABASE_PASSWORD`, from the shell's environment or the clone's `.env` and refuses to start without it.
 
 ```bash
 git clone https://github.com/svetlovtech/capsa.git
@@ -44,21 +54,10 @@ cd capsa
 docker compose up -d --wait        # the published image; nothing is built
 docker compose cp site/example/. capsa:/tmp/guide
 docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
-```
-
-Connect your assistant so it can read and update the guide. For Claude Code, run the command below. Then run the `claude mcp add` command printed in `client_config.command`. [Other supported clients](#connect-an-mcp-client) can use the same library.
-
-```bash
 docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code
 ```
 
-Ask your assistant something the guide holds. To save a new decision, ask it to update the guide. Notes live as Markdown files in your own database. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning.
-
-| To explore | Start here |
-| --- | --- |
-| What an agent can find | [How search works](#how-a-search-answers), [the benchmark](docs/benchmark.md) |
-| What an agent can change | [MCP tool reference](docs/mcp.md), [tasks](docs/tasks.md) |
-| What you run | [Install options](#get-it), [configuration](#configuration), [the security model](SECURITY.md) |
+Then run the `claude mcp add` command printed in `client_config.command` and ask your assistant something the guide holds.
 
 ## Get it
 
@@ -422,6 +421,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa user bundles` | `LOGIN`, `[a:level,b]` (each a slug or `slug:level`; the list replaces the user's) | Sets the bases a user is given, each at its level; without a list, lists them, each as `slug:level`. A level outside the three is a usage error; an unknown slug is refused (exit 1) before anything is written; a `user` keeps at least one — an empty list clears an `admin`'s. The same list at the same levels writes nothing. A live session of theirs sees the change at its next request. |
 | `capsa user disable` | `LOGIN` | Closes the door to the user; the answer counts the sessions deleted in the same call. |
 | `capsa user enable` | `LOGIN` | Opens it again. |
+| `capsa example` | `--dir`/`-d` (required) | Writes a small OKF bundle to try capsa with: `index.md` and three fictional concepts, the files the smoke test imports. The directory is made when it is not there; one that holds anything is refused (exit 1) with nothing written, and there is no `--yes`: no file is written over. No database and no server is needed. The document names the next command: `capsa import --dir DIR --slug kb` where the settings name a database, `capsa init --docker --bundle DIR --slug kb` where they name none. |
 | `capsa import` | `--dir`/`-d` and `--slug`/`-s` (required), `--index`/`-i` (default true: embed the chunks left pending, then make the near edges), `--prune`/`-p` (remove the concepts the directory no longer holds when an import gave them), `--wrap`/`-w` (plain markdown becomes concepts with synthesized frontmatter), `--exclude`/`-e PATTERN` (repeatable), `--yes`/`-y`, `--allow-secrets` | Stores a bundle directory, keeping the manifest of its `index.md` (`x-capsa-links`, `x-capsa-write`) in the bundle's settings. A file is stored over what capsa holds only when the last import wrote what capsa holds: a concept changed in capsa stands when its file did not change (`kept`), and when both changed the file is a conflict, left alone and named on stderr, which `--yes` takes. The linter's `errors`, `warnings` and `top_rules` are in the document and never block the import. `--prune` removes what the directory no longer holds when an import gave it; what was written in capsa since stays, counted `kept_native` and named on stderr. Without `--yes` it deletes at most a tenth of what an import gave. Above it the files are stored, nothing is deleted, the document says `prune: {would_delete, of, deleted: 0, needs_yes: true}` and the command exits 1 naming the paths; `--yes` deletes them. `--exclude` beside `--prune` needs `--yes`. A line that looks like a secret refuses the import (exit 1, the value never printed) unless `--allow-secrets`. A `.capsa/vectors.jsonl.gz` in the directory stores its vectors before the indexing step when the configured model, recipe and width made them; `vectors` in the document counts them or says why none was taken. An import that created or updated a concept ends with `ANALYZE` of the tables the searches' plans read, whatever a later step of the command does, and the document says `analyzed`; a role that may not run it is one line on stderr and `analyzed: false`, which changes nothing in the exit status: the exit is the import's own (a prune refused above the line is exit 1 with `analyzed: false` in the document). Over the HTTP API the same import is `POST /api/v1/bundles/{slug}/import`, the archive in the body. |
 | `capsa export` | `--slug`/`-s` and `--dir`/`-d` (required), `--yes`/`-y`, `--since`/`-c CURSOR`, `--vectors`/`-v` | Writes a bundle back as the files it imported, plus `index.md` with the bundle's manifest in its frontmatter, and prints the change feed's `cursor`. A non-empty directory is refused (exit 1) unless `--yes`. With `--since CURSOR`, an earlier export's `cursor`, only what changed since is written, with `changed`, `written` and `removed` in the document. With `--vectors`, also `.capsa/vectors.jsonl.gz` beside the files: the vectors the configured embeddings model made, which the document counts under `vectors` (exit 2 without one). Over the HTTP API the same files are `GET /api/v1/bundles/{slug}/export`, as a tar archive in gzip. |
 | `capsa lint` | `--dir`/`-d` or `--slug`/`-s` (one of them), `--format`/`-f` (`text`, the default; `json`; `sarif`), `--rules`/`-r`, `--strict`, `--fix`, `--yes`/`-y`, `--exclude`/`-e PATTERN` (with `--dir`; repeatable) | Checks a directory (no server needed) or a stored bundle against OKF v0.3, the Task model and capsa's hygiene: 54 rules, an error being non-conformance only (`--rules` prints them). `--fix` without `--yes` is a dry run that exits 1 when something would change; the report ends with the bundle's hygiene. [docs/lint.md](docs/lint.md). |

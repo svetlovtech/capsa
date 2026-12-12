@@ -10,12 +10,13 @@ One database holds all of it. The tables, search by meaning (pgvector) and searc
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh
-capsa init --docker --bundle <an OKF directory> --slug kb --client opencode --apply
+capsa example --dir ~/kb
+capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the agent's token to the client. Its document names `env_file`, which every later command reads. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr — the database, the embeddings, an optional reranker — and stdout stays the document alone.
+`capsa example` writes a small bundle — three fictional concepts — and `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the agent's token to the client. Its document names `env_file`, which every later command reads. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr — the database, the embeddings, an optional reranker — and stdout stays the document alone.
 
-Without a directory to import, drop `--bundle` and `--slug`. With a database that exists, `--docker` gives way to `--database URL`. Without Docker and without a database, step 2 of [the setup skill](skills/capsa-setup/SKILL.md) starts one.
+Your own directory takes `--bundle` too. With a database that exists, `--docker` gives way to `--database URL`. Without Docker and without a database, step 2 of [the setup skill](skills/capsa-setup/SKILL.md) starts one.
 
 Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. With Docker, `--local-embeddings` starts a local model. Without an endpoint the word search answers.
 
