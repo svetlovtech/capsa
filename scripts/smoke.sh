@@ -12,7 +12,9 @@
 #      agrees
 #   3. `serve` starts and `capsa ready` answers (words only: no embeddings)
 #   4. tokens are minted (admin, agent)
-#   5. testdata/smoke is imported as the bundle "smoke"; its chunks stay pending
+#   5. a dry run names the concepts an import would create and writes nothing;
+#      testdata/smoke is then imported as the bundle "smoke", as the dry run
+#      said, and its chunks stay pending
 #   6. memory_search finds a fixture concept through /mcp, and a request
 #      without a token is refused with 401
 #   7. `export` writes the concept files back byte for byte, and refuses a
@@ -258,12 +260,25 @@ log "tokens: admin (admin), agent (read,write)"
 # 5. Import
 # ---------------------------------------------------------------------------
 step 5 "import $FIXTURE as the bundle smoke"
+# The dry run first: it names the concepts the import would create and writes
+# nothing, and exits 1 because something would change.
+if out="$("$CAPSA_BIN" import --dir "$FIXTURE" --slug smoke --dry-run)"; then
+  die "the dry run exited 0 although the import would change something"
+fi
+jq -e --argjson n 3 '.dry_run == true and .created == $n and (.paths.created.paths | length) == $n' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "the dry run did not name the 3 concepts the import would create"; }
+log "dry run: $(jq -c '{dry_run, created}' <<<"$out")"
+planned="$(jq '.created' <<<"$out")"
+
 # --index=false: with no embeddings endpoint the chunks stay pending; asking
 # for the embedding step here would only fail.
 out="$("$CAPSA_BIN" import --dir "$FIXTURE" --slug smoke --index=false)" || die "import failed"
-jq -e --argjson n 3 '.concepts == $n and .pending_chunks > 0 and .complete == true' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "import did not store 3 concepts with pending chunks"; }
+jq -e --argjson n 3 --argjson p "$planned" '.concepts == $n and .created == $p and .pending_chunks > 0 and .complete == true' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "import did not store the 3 concepts the dry run named, with pending chunks"; }
 log "imported: $(jq -c '{concepts, created, edges, pending_chunks}' <<<"$out")"
+# The same directory again: the dry run finds nothing to change and exits 0.
+"$CAPSA_BIN" import --dir "$FIXTURE" --slug smoke --dry-run >/dev/null \
+  || die "the dry run of a stored bundle did not exit 0 as nothing would change"
 
 # ---------------------------------------------------------------------------
 # 6. Search over MCP
