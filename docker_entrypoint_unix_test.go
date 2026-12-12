@@ -152,10 +152,10 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 	})
 
 	// A stop recorded between the loop's test of it and its wait: the signal
-	// was handled already, so it ends no wait. The loop stood while the two
-	// lived — to the bound of this test on the script before the sleeper.
-	// The stop is answered as any other: the server is asked once, and its
-	// code is the container's.
+	// was handled already, so it ends no wait. On the script before the
+	// sleeper the loop stood while the two lived — the server was not asked
+	// in ten seconds. The stop is answered as any other: the server is asked
+	// once, and its code is the container's.
 	t.Run("a stop just before the wait", func(t *testing.T) {
 		s := newEntrypointStand(t, bash, false, "wait")
 		s.touch("hold-wait", "serve-traps-term")
