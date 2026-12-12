@@ -20,7 +20,9 @@ const (
 )
 
 // The verifier is SCRAM-SHA-256's always: the server keeps it as it is under either password_encryption
-// (the server's tests log in as the role the form made), and no md5 verifier is made.
+// (the server's tests log in as the role the form made). Its scheme is its first field, and that field is the
+// whole of «no md5 verifier is made»: the rest of the verifier is not searched for a word, for a random base64
+// one can hold it (2026-12-12: a leg of CI went red on a verifier that held «md5»).
 func TestInitStoredPasswordIsTheFormTheServerKeeps(t *testing.T) {
 	stored, err := initStoredPassword(initTestWord)
 	require.NoError(t, err)
@@ -30,7 +32,6 @@ func TestInitStoredPasswordIsTheFormTheServerKeeps(t *testing.T) {
 	require.Equal(t, "4096", strings.Split(parts[1], ":")[0])
 	require.Len(t, strings.Split(parts[2], ":"), 2)
 	require.NotContains(t, stored, initTestWord)
-	require.NotContains(t, stored, "md5")
 }
 
 func TestInitServerFactsAbsentNamesWhatNoSQLCanInstall(t *testing.T) {
