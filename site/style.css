@@ -599,6 +599,58 @@ footer > a {
     gap: 1.1rem;
   }
 }
+/* Two blocks under the MCP catalog: the ways to a server and the people around
+   it. Three entries each — a heading over a text — in the column beside the
+   intro; the second phrase of their titles is the page's serif italic. */
+.spread h2 em {
+  font-family: var(--serif);
+  font-weight: 430;
+  font-style: italic;
+  color: #edc4b6;
+  letter-spacing: -0.045em;
+}
+.entries,
+.three {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  align-content: start;
+}
+.three {
+  margin: 0;
+}
+.entry > dt,
+.entry > h3 {
+  font-size: 1.2rem;
+  font-weight: 650;
+  line-height: 1.24;
+}
+.entry > dd,
+.entry > p,
+.note {
+  color: var(--sub);
+}
+.entry > dd,
+.entry > p {
+  margin-top: 0.5rem;
+}
+.entry > pre {
+  background: var(--soft);
+  margin-top: 0.6rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.entry > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  margin-top: 0.6rem;
+  font-weight: 600;
+}
+.note {
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+}
 @media (forced-colors: active) {
   .button {
     border: 1px solid ButtonText;
