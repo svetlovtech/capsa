@@ -12,8 +12,9 @@ import (
 )
 
 // The near edges: for each concept, the three concepts of its bundle nearest to it by the meaning of their chunks.
-// No provider and no model makes them. The mean of a concept's chunk vectors keys one search per concept, and the
-// search, the ranking and the write are one statement. A page of made concepts is followed by one read of their
+// No provider and no model makes them. The mean of a concept's chunk vectors keys one search per concept: read by
+// one statement, and given to the next as its parameter — the search, the ranking and the write are that one
+// statement. A page of made concepts is followed by one read of their
 // targets: a source whose target was rewritten meanwhile waits again, and the next pass makes its edges from what
 // stands. Nothing here writes an audit row: an edge is not knowledge.
 
@@ -39,8 +40,8 @@ type nearTarget struct {
 }
 
 // NearPass makes the near edges of the concepts that wait for them: at most limit concepts after the key after. A
-// concept whose every chunk carries a vector of model gets its edges, one statement each — the mean, the ranking,
-// the three — and a concept whose chunks are not ready stays waiting for a later pass. The source is marked made
+// concept whose every chunk carries a vector of model gets its edges, two statements each — the key read, then the
+// ranking and the three written — and a concept whose chunks are not ready stays waiting for a later pass. The source is marked made
 // only under the version the page read and while it still waits, and its edges are written only under that mark. A
 // target that is not a current concept, or is a Task, gets no edge.
 //
@@ -114,67 +115,109 @@ func nearPageOf(rows *sql.Rows) ([]nearWaiting, error) {
 	return page, mapErr(rows.Err())
 }
 
-// nearMake is one waiting concept's edges, made by one statement. ok is false when nothing was made: the concept's
+// nearMake is one waiting concept's edges, made in two statements. ok is false when nothing was made: the concept's
 // chunks are not all the model's, so it stays waiting, or it was rewritten since the page read it. The targets
-// come back with the versions the statement saw, for the read that follows the page.
+// come back with the versions the second statement saw, for the read that follows the page.
+//
+// The first statement reads the key — the mean of the concept's chunk vectors — and the second searches with it,
+// ranks and writes. The key is a parameter of the second and never a value joined into it: the index is asked for
+// an order to a constant alone, and a key read in the same statement sorts the bundle's chunks whole, whatever
+// their number. The two see the concept at one version: the second writes only under the version the page read
+// and while the concept still waits, so a key read before a rewrite writes nothing.
 func (s *Store) nearMake(ctx context.Context, c nearWaiting, model string) (targets []nearTarget, ok bool, err error) {
-	rows, err := s.db.QueryContext(ctx, s.nearPassSQL(), c.id, c.version, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType)
+	key, own, ok, err := s.nearKey(ctx, c, model)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, mapErr(err)
 	}
+	defer func() { _ = tx.Rollback() }()
+	// The three settings of the vector search's transaction. The scan asks the index for more than its first
+	// candidates — a concept's own chunks come first and can be many — until the limit is answered, in the exact
+	// order of the distance, and it ends where the vector search's ends.
+	if err := setVectorSettings(ctx, tx); err != nil {
+		return nil, false, err
+	}
+	statement := s.nearStatement(c, model, key, own)
+	rows, err := tx.QueryContext(ctx, statement.sql, statement.args...)
+	if err != nil {
+		return nil, false, mapErr(err)
+	}
+	targets, read, err := nearTargetsOf(rows, c.id)
+	if err != nil {
+		return nil, false, err
+	}
+	// A made concept answers one row at least, with no target when it got no edge; one left waiting or rewritten
+	// answers none, and nothing was written.
+	if read == 0 {
+		return nil, false, mapErr(tx.Rollback())
+	}
+	return targets, true, mapErr(tx.Commit())
+}
+
+// nearKey reads a waiting concept's key in a statement of its own: the mean of its chunk vectors as the server
+// prints it, and how many chunks the concept has — the bound of its own chunks in the search. ready is false
+// when a chunk carries no vector of the model, and ok is false when the concept no longer stands at the version the
+// page read or no longer waits: either way it is left to a later pass. A concept with no chunk is ready and has
+// no key: it is made with no edge.
+func (s *Store) nearKey(ctx context.Context, c nearWaiting, model string) (key sql.Null[string], own int, ok bool, err error) {
+	var ready bool
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(bool_and(k.embedding IS NOT NULL AND k.embedding_model = $3), true),
+		avg(k.embedding)::text, count(k.ord)
+		FROM concepts c LEFT JOIN chunks k ON k.concept_id = c.id
+		WHERE c.id = $1 AND c.version = $2 AND c.near_queued IS NOT NULL GROUP BY c.id`, c.id, c.version, model).
+		Scan(&ready, &key, &own)
+	if errors.Is(err, sql.ErrNoRows) {
+		return key, 0, false, nil
+	}
+	if err != nil {
+		return key, 0, false, mapErr(err)
+	}
+	if !ready {
+		return key, 0, false, nil
+	}
+	return key, own, true, nil
+}
+
+// nearTargetsOf decodes what the pass's statement answers: an edge's target with the version its concept had, and
+// how many rows were read.
+func nearTargetsOf(rows *sql.Rows, src int64) (targets []nearTarget, read int, err error) {
 	defer func() { _ = rows.Close() }()
-	read := 0
 	for rows.Next() {
 		read++
 		var dst, version sql.Null[int64]
 		if err := rows.Scan(&dst, &version); err != nil {
-			return nil, false, mapErr(err)
+			return nil, read, mapErr(err)
 		}
 		if dst.Valid {
-			targets = append(targets, nearTarget{src: c.id, dst: dst.V, version: version.V})
+			targets = append(targets, nearTarget{src: src, dst: dst.V, version: version.V})
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, false, mapErr(err)
-	}
-	// A made concept answers one row at least, with no target when it got no edge; one left waiting answers none.
-	return targets, read > 0, nil
+	return targets, read, mapErr(rows.Err())
 }
 
-// nearPassSQL is one concept's statement. src is the concept under its guard: the version the page read, and still
-// waiting. ready says whether every chunk carries the model's vector — a concept with no chunk is ready. The mean
-// of the vectors keys the search (keyed); a mean that is nothing, or of vectors that cancel, is no key, and the
-// concept is made with no edge. The search answers the chunks of the bundle's current concepts nearest to the
-// key, at most the concept's own chunk count plus nearAsk; each concept once by its nearest chunk (best), and the
-// best nearKeep beside itself (top), the higher score first and among equals the lower id.
-//
-// done marks the concept made — the identity set, the waiting gone — under the same guard, judged again at the
-// write. The edges are written only under that mark, in one snapshot: the ones top does not keep go, the rest
-// stand with their scores. A target that is not current, or is a Task, is not in the search, so it gets no edge.
-// The statement answers a row per edge made with the version its target had in the search; a made concept with no
-// edge answers one row with no target, and a concept left waiting or rewritten answers none.
-//
-// The search measures at the configured width (nearDistance), as the vector search does, and leaves out every vector
-// of another width before the cast: so it can walk the index of the vector search where that stands.
-func (s *Store) nearPassSQL() string {
-	dist, wide, keyed := `k.embedding <=> m.v`, ``, ``
+// nearStatement is the pass's second statement for one concept: its text and its parameters. key is the vector the
+// first statement read, as the server printed it — nil when the concept has none — and own its chunk count.
+func (s *Store) nearStatement(c nearWaiting, model string, key sql.Null[string], own int) *stmt {
+	q := &stmt{args: []any{c.id, c.version, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType}}
+	k := q.param(keyOrNull(key))
+	dist, wide, keyed, vector := `k.embedding <=> `+k+`::vector`, ``, ``, k+`::vector`
 	if s.dim > 0 {
-		dist = fmt.Sprintf(`k.embedding::vector(%d) <=> m.v::vector(%d)`, s.dim, s.dim)
+		dist = fmt.Sprintf(`k.embedding::vector(%d) <=> %s::vector`, s.dim, k)
 		wide = fmt.Sprintf(` AND vector_dims(k.embedding) = %d`, s.dim)
-		keyed = fmt.Sprintf(` AND vector_dims(m.v) = %d`, s.dim)
+		keyed = fmt.Sprintf(` AND vector_dims(%s::vector) = %d`, k, s.dim)
 	}
-	return `WITH src AS (
+	q.sql = `WITH src AS (
 	SELECT c.id, c.bundle_id FROM concepts c WHERE c.id = $1 AND c.version = $2 AND c.near_queued IS NOT NULL
 ),
 ready AS (
 	SELECT COALESCE(bool_and(k.embedding IS NOT NULL AND k.embedding_model = $3), true) AS ok
 	FROM chunks k JOIN src ON k.concept_id = src.id
 ),
-mean AS (
-	SELECT avg(k.embedding) AS v FROM chunks k JOIN src ON k.concept_id = src.id CROSS JOIN ready WHERE ready.ok
-),
 keyed AS (
-	SELECT m.v, m.v IS NOT NULL` + keyed + ` AND (SELECT sum(x * x) > 0 FROM unnest(m.v::real[]) AS x) AS yes FROM mean m
+	SELECT ` + vector + ` IS NOT NULL` + keyed + ` AND (SELECT sum(x * x) > 0 FROM unnest(` + k + `::vector::real[]) AS x) AS yes
 ),
 hits AS (
 	SELECT t.id, 1 - (` + dist + `) AS score
@@ -183,7 +226,7 @@ hits AS (
 	JOIN chunks k ON k.concept_id = t.id
 	WHERE m.yes AND t.status = ANY($4::text[]) AND t.type <> $5 AND k.embedding IS NOT NULL AND k.embedding_model = $3` + wide + `
 	ORDER BY ` + dist + `
-	LIMIT (SELECT count(*) FROM chunks k JOIN src ON k.concept_id = src.id) + ` + strconv.Itoa(nearAsk) + `
+	LIMIT ` + strconv.Itoa(own+nearAsk) + `
 ),
 best AS (
 	SELECT DISTINCT ON (id) id, score FROM hits ORDER BY id, score DESC
@@ -208,6 +251,15 @@ ins AS (
 SELECT ins.dst_id, t.version FROM done d
 LEFT JOIN ins ON true
 LEFT JOIN concepts t ON t.id = ins.dst_id`
+	return q
+}
+
+// keyOrNull is the key as a parameter: a vector printed by the server, or SQL NULL when the concept has none.
+func keyOrNull(key sql.Null[string]) any {
+	if !key.Valid {
+		return nil
+	}
+	return key.V
 }
 
 // nearSettle is the read after a page's statements. A target rewritten between a source's search and the commit
