@@ -379,9 +379,11 @@ ASKED='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.mode
 : > "$SMOKE_TMP/bridge.out"
 coproc BRIDGE { timeout 60 env CAPSA_DATABASE_URL='' CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN="$AGENT_TOKEN" \
     "$CAPSA_BIN" mcp 2> "$SMOKE_TMP/bridge.err"; }
-printf '%s\n' "$ASKED" >&"${BRIDGE[1]}"
+# The stream's write end, by its descriptor: a name without brackets, for shellcheck's parser too.
+BRIDGE_WRITE="${BRIDGE[1]}"
+printf '%s\n' "$ASKED" >&"$BRIDGE_WRITE"
 if read -r -t 60 ANSWER <&"${BRIDGE[0]}"; then printf '%s\n' "$ANSWER" > "$SMOKE_TMP/bridge.out"; fi
-exec {BRIDGE[1]}>&-
+exec {BRIDGE_WRITE}>&-
 wait "$BRIDGE_PID" || { cat "$SMOKE_TMP/bridge.err" >&2; die "the bridge did not end with success at the end of stdin"; }
 jq -e '.jsonrpc == "2.0" and .id == 1 and (.result.tools | map(.name) | index("memory_search") != null)' \
   < "$SMOKE_TMP/bridge.out" >/dev/null \
