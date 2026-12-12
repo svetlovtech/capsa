@@ -519,10 +519,10 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   (`analyzed: false`). A symbolic link in the directory refuses the
   import before anything is sent; the import needs `write`, the export
   `read`.
-- `capsa mcp` needs `CAPSA_TOKEN` (exit 2 without it, 1 for an inactive one).
-  It carries the service's configuration (`Config.NewService` builds it). The
-  token is in the process's environment, which every child process reads: a stdio
-  server gets the least token that suffices.
+- `capsa mcp` needs `CAPSA_TOKEN` (exit 2 without it, 1 for an inactive one) and reads it
+  where it reads `CAPSA_SERVER_URL`: the process's environment, or an env file. The bridge
+  opens no database and builds no service. The token is in the environment of the bridge, which
+  every child process of the client reads: a stdio server gets the least token that suffices.
 - The vector indexes are pgvector's; no recall of the vector search measured
   through the product stands in [the benchmark](docs/benchmark.md) yet, and no
   figure for pgvector's indexes does.
