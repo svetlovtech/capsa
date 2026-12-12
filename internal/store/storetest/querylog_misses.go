@@ -160,10 +160,16 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		// between two pages is on neither page nor in their counts.
 		r := newStore(t)
 		ask(t, r, "one", "a", 0, new(false))
+		// The log keeps an ask at its millisecond, rounded: an ask within half a millisecond of the window's
+		// end may stand on the end's other side. So two milliseconds at least part the first ask from the end,
+		// and the first page's read from the asks after it — a pause only ever grows the distance.
+		time.Sleep(2 * time.Millisecond)
 		until := time.Now().Truncate(time.Millisecond).Add(time.Millisecond)
 		from := until.Add(-24 * time.Hour)
 		first, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
 		require.NoError(t, err)
+		require.Len(t, first.Rows, 1, "an ask before the read is inside the window")
+		time.Sleep(2 * time.Millisecond)
 		ask(t, r, "one", "a", 0, new(false))
 		ask(t, r, "two", "a", 0, new(false))
 		again, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
