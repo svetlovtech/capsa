@@ -302,26 +302,27 @@ func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, fi
 	if err != nil {
 		return st, wrap("word search", err)
 	}
-	s.withSimilar(ctx, text, filter, &st)
+	s.withSimilar(ctx, repo, text, filter, &st)
 	return st, nil
 }
 
 // withSimilar is the state given, and when its legs answered no row, the nearest words' answer in their place:
-// the mode and the reason stand, and the answer says the fallback answered.
-func (s *Service) withSimilar(ctx context.Context, text string, filter *store.Filter, st *searchState) {
+// the mode and the reason stand, and the answer says the fallback answered. The nearest words are asked of the
+// store the legs read — a base's own when the base lives in a database of its own.
+func (s *Service) withSimilar(ctx context.Context, repo store.Store, text string, filter *store.Filter, st *searchState) {
 	if len(st.hits) > 0 {
 		return
 	}
-	st.hits = s.similarLeg(ctx, text, filter)
+	st.hits = s.similarLeg(ctx, repo, text, filter)
 	st.similar = len(st.hits) > 0
 }
 
 // similarLeg is the fallback of an empty answer: the chunks nearest to the query by trigram similarity, over
-// the normalised words and the same filter. It is asked when a search answered no row and failed not — a
-// search that found something is ranked by its words, and nothing forgives a letter then. Its own failure
-// leaves the empty answer and is never the search's error.
-func (s *Service) similarLeg(ctx context.Context, text string, filter *store.Filter) []store.Hit {
-	hits, err := s.repo.SearchSimilar(ctx, text, filter)
+// the normalised words and the same filter, in the store the search read. It is asked when a search answered no
+// row and failed not — a search that found something is ranked by its words, and nothing forgives a letter then.
+// Its own failure leaves the empty answer and is never the search's error.
+func (s *Service) similarLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter) []store.Hit {
+	hits, err := repo.SearchSimilar(ctx, text, filter)
 	if err != nil {
 		s.logger.Warn("capsa: the fallback of the nearest words failed, answering nothing", "error", err)
 		return nil
@@ -410,7 +411,7 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
 		}
 		st := searchState{mode: modeFTS, hits: wh, fallback: reason, fallbackClass: class}
-		s.withSimilar(ctx, text, filter, &st)
+		s.withSimilar(ctx, repo, text, filter, &st)
 		return st, nil
 	case woErr != nil:
 		// The words failed alone: the vectors' order answers as the vector mode's does, and
@@ -420,7 +421,7 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 	if len(vh) == 0 && len(wh) == 0 {
 		// Both legs answered no row: the nearest words answer once, for the two.
 		st := searchState{mode: ModeHybrid}
-		s.withSimilar(ctx, text, filter, &st)
+		s.withSimilar(ctx, repo, text, filter, &st)
 		return st, nil
 	}
 	fused, scores := FuseRRF(vh, wh, func(h *store.Hit) [2]int64 { return [2]int64{h.ConceptID, int64(h.Ord)} })
@@ -609,6 +610,10 @@ func (st *searchState) keepStale(keep store.StaleFilter, now time.Time) {
 		}
 	}
 	st.filtered, st.hits = len(st.hits)-len(kept), kept
+	if len(st.hits) == 0 {
+		// The mark follows the hits: an answer of the nearest words that the filter empties is an empty answer.
+		st.similar = false
+	}
 }
 
 // lowConfidence flags a vector answer that may have nothing behind it: no hit, a weak best score,

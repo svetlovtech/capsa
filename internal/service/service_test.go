@@ -1023,6 +1023,18 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		require.NotEmpty(t, res.Hits, "%s: a word as written is found by the words", tc.name)
 		assert.Empty(t, res.Similar, "%s: a search's answer names no fallback", tc.name)
 	}
+	// The mark follows the hits: an answer of the nearest words that the stale filter empties is an empty answer,
+	// and names no fallback. The stale concept holds a word no other concept holds, so it is the fallback's one hit.
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureAlpha, "stale", "---\ntype: Playbook\nstale_after: 2020-01-01\n---\nthe zorblax protocol of the vault\n")
+	require.NoError(t, err)
+	res, err := svc.Search(t.Context(), reader, &Query{Text: "zorblak", Mode: ModeWord})
+	require.NoError(t, err)
+	require.Equal(t, FallbackSimilar, res.Similar, "before the filter the nearest words answer")
+	require.Len(t, res.Hits, 1)
+	res, err = svc.Search(t.Context(), reader, &Query{Text: "zorblak", Mode: ModeWord, Stale: store.StaleExclude})
+	require.NoError(t, err)
+	assert.Empty(t, res.Hits, "the stale concept is the fallback's one hit, and the filter takes it")
+	assert.Empty(t, res.Similar, "an empty answer names no fallback")
 	fake.Err = nil
 }
 
