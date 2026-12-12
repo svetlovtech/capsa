@@ -259,14 +259,32 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	return b, nil
 }
 
-// DeleteBundle removes a bundle with everything in it.
+// DeleteBundle removes a bundle with everything in it. A base in a database of its own loses its store first; the
+// home's row and the grants go as every base's do — one request, with its audit row — and the database is dropped
+// after: a row never names a database that is gone, and one the server refused to drop stands without a row, said
+// by the error, until an administrator drops it.
 func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
-	if _, err := s.bundle(ctx, slug); err != nil {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
 		return err
 	}
-	err := s.repo.DeleteBundle(ctx, slug, &store.AuditRow{Actor: actor, Action: "bundle.delete", Extra: map[string]any{"slug": slug}})
-	if err != nil {
+	own := s.baseStores != nil && b.Database != ""
+	if own {
+		s.baseStores.closeNamed(b.Database)
+	}
+	detail := map[string]any{"slug": slug}
+	if own {
+		detail["database"] = b.Database
+	}
+	if err := s.repo.DeleteBundle(ctx, slug, &store.AuditRow{Actor: actor, Action: "bundle.delete", Extra: detail}); err != nil {
 		return fmt.Errorf("delete bundle: %w", err)
+	}
+	if own {
+		// A request that opened the store again between the two is ended by WITH (FORCE): its store is taken out too.
+		defer s.baseStores.closeNamed(b.Database)
+		if err := s.repo.DropDatabase(ctx, b.Database); err != nil {
+			return fmt.Errorf("the base %s is deleted, and its database %s stands: %w", slug, b.Database, err)
+		}
 	}
 	return nil
 }

@@ -101,6 +101,15 @@ func (p *baseStores) closeFront() {
 	p.order = p.order[1:]
 }
 
+// closeNamed closes the store of a database if one is open: a base's own, before and after its database is dropped.
+func (p *baseStores) closeNamed(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.open[name]; ok {
+		_ = p.close(name)
+	}
+}
+
 // closeIdle closes every store not asked for since the given instant. It answers how many it closed.
 func (p *baseStores) closeIdle(since time.Time) int {
 	p.mu.Lock()
