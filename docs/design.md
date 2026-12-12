@@ -420,6 +420,26 @@ a figure to sort by, never a verdict, because a period by type would be one
 the product invents against the specification. Nothing is written and no model
 is called.
 
+**A bundle's lint is made once between two of its writes (2026-12-12).** The
+hygiene and the review are one lint of the whole bundle, and the console's
+page asked for that lint at every load. So a bundle's lint is kept in the
+memory of the service under an exact key: the bundle and the greatest number
+of its rows of the change feed. Every write of a bundle carries its row, so the
+number moves with a write of that bundle and with nothing else — a write of
+another bundle is no miss, and every read between two writes is answered from
+the lint made after the first. The number is read before the bundle's files,
+in the database of the bundle's base when it has one, and a listing read after
+it holds nothing older than it. At most 64 bundles keep their lint, the least
+recently used leaves, and one lint runs at a time a bundle: its callers wait on
+it. What is never done: no time is a key and no entry grows old by a clock —
+a time would answer what stood before a write — and nothing is served beyond a
+write. Two things follow, and are meant to. The lint is as of the day it was
+made: a concept that turns stale with the calendar, in a bundle nobody writes,
+is found at the bundle's next write. And a candidate's version is the version
+the listing answered beside the content that was linted, never a read after
+the lint. The answers are as they were — the shape, the order and the figures
+— and only the time changed.
+
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP

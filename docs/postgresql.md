@@ -315,7 +315,7 @@ service's decision.
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
 | `links` | `src_id`, `kind`, `dst_id` | the primary key, `links_to_concept` |
-| `audit_log` | `seq`, `at`, `action`, `bundle_id`, `path`, `changed` | the primary key, `audit_of_bundle`, `audit_by_action`, `audit_that_changed`, `audit_of_path` |
+| `audit_log` | `seq`, `at`, `action`, `bundle_id`, `path`, `changed` | the primary key, `audit_of_bundle`, `audit_of_bundle_by_seq`, `audit_by_action`, `audit_that_changed`, `audit_of_path` |
 | `near_edges` | `src_id` with `dst_id`, `embedding_model` | the primary key, `near_edges_to_concept` |
 | `task_notes` | `concept_id` with `id` | the primary key, `task_notes_of_task` |
 | `query_log` | `id`, `at`, `tool`, `mode` | the primary key, `query_log_by_tool`, `query_log_by_mode` |
@@ -1045,10 +1045,15 @@ keeps its id on the row and names itself in the detail.
 The head of the log is its newest `seq`. A row takes its number under a lock
 held to its commit, so no number is still in flight below the head.
 
+A bundle's head is the newest `seq` of its own rows: every write of a bundle
+carries its row, so it moves with a write of that bundle and with nothing
+else. It is the key a bundle's lint is answered under (docs/design.md §7).
+
 | Method | The statement | The index it reads |
 | --- | --- | --- |
 | `Audit`, `WriteAudit` | one transaction: the audit row | `audit_log_pkey` |
 | `AuditAfter` | `WHERE seq > $1 ORDER BY seq LIMIT $2` | `audit_log_pkey` |
+| `BundleAuditHead` | `SELECT COALESCE(max(seq), 0) FROM audit_log WHERE bundle_id = $1` | `audit_of_bundle_by_seq`, one entry backwards |
 | `Changes`, `ChangesOf` | one statement: the page `WHERE seq > $1 … ORDER BY seq LIMIT $n`, and the head beside it | the page `audit_that_changed`, a concept's rows `audit_of_path`; the head `audit_log_pkey`, backwards |
 | `RecentChanges` | the same page, `ORDER BY seq DESC` | `audit_that_changed`, backwards; `audit_of_bundle` under a restriction, then a sort |
 

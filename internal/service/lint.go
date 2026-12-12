@@ -33,9 +33,18 @@ type FixedConcept struct {
 	Version int      `json:"version"`
 }
 
-// LintBundle lints a stored bundle: every concept, with the neighbors it has in the store. A bundle
-// the token may not read answers ErrNoBundle, exactly like an unknown one.
+// LintBundle lints a stored bundle: every concept, with the neighbors it has in the store. Without options it is
+// the bundle's lint made once between two of its writes (lintSnapshotOf); options of the caller's — an instant of
+// their own — are linted for them alone. A bundle the token may not read answers ErrNoBundle, exactly like an
+// unknown one.
 func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string, opts okf.LintOptions) (*LintReport, error) {
+	if opts == (okf.LintOptions{}) {
+		snap, err := s.lintSnapshotOf(ctx, tok, slug)
+		if err != nil {
+			return nil, err
+		}
+		return snap.lintReport(), nil
+	}
 	b, scan, err := s.storedBundle(ctx, tok, slug)
 	if err != nil {
 		return nil, err
@@ -93,6 +102,8 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		if err != nil {
 			return nil, fixed[:wrote], err
 		}
+		// The bundle changed, and its lint stands no more: the lint below is made again, under the new number.
+		s.lints.drop(b.ID)
 	}
 	report, err := s.LintBundle(ctx, tok, slug, okf.LintOptions{})
 	if err != nil {

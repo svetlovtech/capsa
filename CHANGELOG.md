@@ -4,6 +4,10 @@
 
 - **adminui** — the compare of a concept's versions answers what moved: a version chosen in the list is «from» and the current is «to», two picks choose both again, and beside «Side by side» the way «Changes» is a line diff — the frontmatter and the body apart, every line added and every line removed signed in the margin and named to a screen reader, the lines that stand in both folded — with the facts above («v2 → v3 · +4 −1», and which is the newer). Computed in the page, by no model and no dependency; no route of the server changes, and a reader of a base is offered no restore.
 
+### Changed
+
+- **service** — a bundle's lint is made once between two of its writes, and the hygiene, the review and a lint of the stored bundle are answered from it until the next one: the key is the bundle and the greatest number of its rows of the change feed, read in one statement from an index (`audit_of_bundle_by_seq`); at most 64 bundles keep their lint, the least recently used leaves, and the callers of one lint wait on it. The answers are as they were — only the time changes. A review's candidates carry the version the listing answered beside the content that was linted; no concept is read again after the lint.
+
 ## [0.6.0] - 2026-12-12
 
 A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.

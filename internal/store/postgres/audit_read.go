@@ -55,3 +55,14 @@ func (s *Store) AuditHead(ctx context.Context) (int64, error) {
 	}
 	return head, nil
 }
+
+// BundleAuditHead is the greatest number of the audit log's rows of one bundle: zero before its first row. One
+// statement, under an index of the bundle and the number together (audit_of_bundle_by_seq): one entry is read,
+// whatever the bundle has written.
+func (s *Store) BundleAuditHead(ctx context.Context, bundleID string) (int64, error) {
+	var head int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(max(seq), 0) FROM audit_log WHERE bundle_id = $1`, bundleID).Scan(&head); err != nil {
+		return 0, fmt.Errorf("bundle audit head: %w", mapErr(err))
+	}
+	return head, nil
+}

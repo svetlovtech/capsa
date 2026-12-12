@@ -749,6 +749,7 @@ func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 			r.st.Complete = false
 			return r.st, fmt.Errorf("import bundle: %w", err)
 		}
+		r.s.lints.drop(r.bundle.ID) // the bundle changed: its lint is made at the next read
 	}
 	args := []any{"bundle", r.slug, "concepts", r.st.Concepts, "created", r.st.Created, "updated", r.st.Updated, "pending", r.st.Pending,
 		"claimed_left", r.st.ClaimedLeft, "excluded", r.st.Excluded, "lint_errors", r.st.Lint.Errors, "lint_warnings", r.st.Lint.Warnings}
