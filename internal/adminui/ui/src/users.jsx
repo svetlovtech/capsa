@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
-import { LEVELS } from './access.js'
+import { GROUPS, LEVELS } from './access.js'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'
-import { cleanLogin, goneGrants, grantsBody, grantsProblem, newUserProblem, passwordProblem, roleProblem, ROLES, sessionsEnded, sentence } from './users-data.js'
+import { cleanLogin, everyGroups, goneGrants, grantString, grantsBody, grantsProblem, namedGroups, newUserProblem, passwordProblem, roleProblem, ROLES, sessionsEnded, sentence } from './users-data.js'
 
 // Users — the installation's users, for an administrator alone (docs/roles.md,
 // «The installation»): who is signed in as what, the bases each is given and
@@ -27,30 +27,73 @@ const enterSubmits = (event) => {
   event.currentTarget.requestSubmit()
 }
 
-// Grants is the bases a user is given: a row a base of the installation, a
-// checkbox and the level. A base ticked is given at `write`, as the command
-// line reads a bare slug.
+// Grants is the bases a user is given: a row a base of the installation — a
+// checkbox, the level and the tool groups. A base ticked is given at `write`,
+// as the command line reads a bare slug, and names every group; «every group»
+// untied names some, `memory` among them always: it is never refused to a
+// grant that holds the base (users-data.js).
 function Grants({ slugs, value, onChange, id }) {
-  const given = new Map(value.map((grant) => [grant.slug, grant.level]))
-  const set = (slug, level) =>
-    onChange([...value.filter((grant) => grant.slug !== slug), ...(level ? [{ slug, level }] : [])].sort((a, b) => a.slug.localeCompare(b.slug)))
+  const given = new Map(value.map((grant) => [grant.slug, grant]))
+  // set changes a grant by its patch — the level or the groups — or takes it
+  // off with null; a grant changed keeps what it had.
+  const set = (slug, patch) => {
+    const now = given.get(slug)
+    const next = patch === null ? null : { slug, level: 'write', ...now, ...patch }
+    onChange([...value.filter((grant) => grant.slug !== slug), ...(next ? [next] : [])].sort((a, b) => a.slug.localeCompare(b.slug)))
+  }
   return (
     <fieldset className="fields">
       <legend>The bases they are given</legend>
       {slugs.map((slug) => {
-        const level = given.get(slug)
+        const grant = given.get(slug)
+        // named is what a narrowed grant names, all five as it is untied.
+        const named = grant ? (namedGroups(grant.groups) ?? GROUPS.slice()) : []
         return (
-          <div key={slug} className="field">
-            <input id={`${id}-given-${slug}`} type="checkbox" checked={level !== undefined} onChange={(e) => set(slug, e.target.checked ? 'write' : null)} />
-            <label htmlFor={`${id}-given-${slug}`}>{slug}</label>
-            <select value={level ?? ''} disabled={level === undefined} aria-label={`The level on ${slug}`} onChange={(e) => set(slug, e.target.value)}>
-              {!level && <option value="">—</option>}
-              {LEVELS.map((one) => (
-                <option key={one} value={one}>
-                  {one}
-                </option>
-              ))}
-            </select>
+          <div key={slug} className="fields-row">
+            <label className="check">
+              <input id={`${id}-given-${slug}`} type="checkbox" checked={grant !== undefined} onChange={(e) => set(slug, e.target.checked ? { level: 'write' } : null)} />
+              <span className="mono">{slug}</span>
+            </label>
+            <label className="check">
+              at
+              <select
+                value={grant?.level ?? ''}
+                disabled={grant === undefined}
+                aria-label={`The level on ${slug}`}
+                onChange={(e) => set(slug, { level: e.target.value })}
+              >
+                <option value="">—</option>
+                {LEVELS.map((one) => (
+                  <option key={one} value={one}>
+                    {one}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {grant && (
+              <span className="check" role="group" aria-label={`The tool groups on ${slug}`}>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={everyGroups(grant.groups)}
+                    onChange={(e) => set(slug, { groups: e.target.checked ? null : named })}
+                  />
+                  every group
+                </label>
+                {!everyGroups(grant.groups) &&
+                  GROUPS.map((group) => (
+                    <label className="check" key={group}>
+                      <input
+                        type="checkbox"
+                        checked={named.includes(group)}
+                        disabled={group === 'memory'}
+                        onChange={(e) => set(slug, { groups: e.target.checked ? [...named, group] : named.filter((one) => one !== group) })}
+                      />
+                      {group}
+                    </label>
+                  ))}
+              </span>
+            )}
           </div>
         )
       })}
@@ -304,7 +347,7 @@ function BundlesDialog({ user, slugs, onDone, onClose }) {
       }
     >
       <form id="users-bundles" onSubmit={submit} onKeyDown={enterSubmits}>
-        <p className="help">The list replaces the bases they are given. A user keeps at least one.</p>
+        <p className="help">The list replaces the bases they are given. A user keeps at least one. A grant that names every group gives the installation&apos;s five; untie it to name some.</p>
         {error && (
           <Alert tone="danger">
             <p>{sentence(error.detail)}</p>
@@ -433,7 +476,7 @@ export default function UsersScreen() {
                         <span className="chips">
                           {(user.bases || []).map((grant) => (
                             <span key={grant.slug} className="chip">
-                              {grant.slug}:{grant.level}
+                              {grantString(grant)}
                             </span>
                           ))}
                         </span>

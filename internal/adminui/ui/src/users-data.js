@@ -3,7 +3,7 @@
 // the command line's calls over HTTP (docs/roles.md, «The installation»), so
 // the form says a problem before the request is sent, and a refusal the server
 // still answers is shown as it comes.
-import { LEVELS } from './access.js'
+import { GROUPS, LEVELS } from './access.js'
 
 // ROLES is the installation's two; the first is what a new user is made.
 export const ROLES = ['admin', 'user']
@@ -44,17 +44,50 @@ export function grantsProblem(role, grants, slugs) {
   for (const grant of list) {
     if (!slugs.includes(grant.slug)) return `No base is named ${grant.slug}: it is not among the installation's.`
     if (!LEVELS.includes(grant.level)) return `The level on ${grant.slug} is read, write or owner.`
+    const groups = groupsProblem(grant)
+    if (groups) return groups
   }
   return null
+}
+
+// The tool groups of a grant (docs/roles.md, «The tools of a grant»). everyGroups:
+// whether a grant's groups stand for every group of the installation — none
+// named, or every one; `memory` is never refused to a grant that holds the
+// base, so a list of the other four is every group too.
+export const everyGroups = (groups) =>
+  !Array.isArray(groups) || groups.length === 0 || GROUPS.every((group) => group === 'memory' || groups.includes(group))
+
+// namedGroups is what a grant names beyond every group, in the order of the
+// catalog and with `memory` always; null where it names every group.
+export function namedGroups(groups) {
+  if (everyGroups(groups)) return null
+  return GROUPS.filter((group) => group === 'memory' || groups.includes(group))
+}
+
+// groupsProblem: a named list is the installation's groups.
+export function groupsProblem(grant) {
+  if (grant.groups === undefined || grant.groups === null) return null
+  if (!Array.isArray(grant.groups)) return `The tool groups on ${grant.slug} are a list of the installation's.`
+  const unknown = grant.groups.filter((group) => !GROUPS.includes(group))
+  return unknown.length > 0 ? `No tool group is named ${unknown[0]}: the installation's are ${GROUPS.join(', ')}.` : null
+}
+
+// grantString is a grant as the routes take it, and as the command line and the
+// audit row print it: `slug:level` where it names every group, and
+// `slug:level:groups` — apart by commas, in the order of the catalog — where it
+// names some.
+export function grantString(grant) {
+  const named = namedGroups(grant.groups)
+  return named === null ? `${grant.slug}:${grant.level}` : `${grant.slug}:${grant.level}:${named.join(',')}`
 }
 
 // goneGrants is the grants a user holds on bases the installation lists no
 // more: a list saved again takes them off, and the line under the form says so.
 export const goneGrants = (grants, slugs) => (grants || []).filter((grant) => !slugs.includes(grant.slug))
 
-// grantsBody is the list the routes take: `slug:level` for each grant, none
-// for an administrator.
-export const grantsBody = (role, grants) => (role === 'admin' ? [] : (grants || []).map((grant) => `${grant.slug}:${grant.level}`))
+// grantsBody is the list the routes take: each grant as grantString writes it,
+// none for an administrator.
+export const grantsBody = (role, grants) => (role === 'admin' ? [] : (grants || []).map(grantString))
 
 // newUserProblem is the first thing the New user form cannot send, or null.
 export function newUserProblem(form, slugs) {

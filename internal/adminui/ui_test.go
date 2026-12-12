@@ -456,6 +456,10 @@ func TestTheUsersScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(text, `autoComplete="new-password"`))
 	assert.NotContains(t, text, "/password?")
 	assert.NotContains(t, text, "?password")
+	// A grant is shown and sent with the tool groups it names — the command
+	// line's string — and `memory`, never refused at the door, is not untied.
+	assert.Contains(t, text, "{grantString(grant)}")
+	assert.Equal(t, 1, strings.Count(text, "disabled={group === 'memory'}"))
 }
 
 // TestAWriteOfABaseIsAWriters: the Board and the reader write into a base by a

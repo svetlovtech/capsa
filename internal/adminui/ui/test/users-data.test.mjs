@@ -4,11 +4,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   cleanLogin,
+  everyGroups,
   goneGrants,
+  grantString,
   grantsBody,
   grantsProblem,
+  groupsProblem,
   isLastAdmin,
   loginProblem,
+  namedGroups,
   newUserProblem,
   passwordProblem,
   roleProblem,
@@ -86,4 +90,35 @@ test('the count of sessions and the server’s sentence', () => {
   assert.equal(sentence('capsa: the login is taken'), 'The login is taken.')
   assert.equal(sentence('Named by a setting.'), 'Named by a setting.')
   assert.equal(sentence(''), 'capsa did not say why.')
+})
+
+test('a grant that names no group has every group, and one that names all five too', () => {
+  // None, an empty list, the five and the four beside memory: every group —
+  // memory is never refused to a grant that holds the base.
+  for (const groups of [undefined, null, [], ['memory', 'tasks', 'lint', 'core', 'literal'], ['tasks', 'lint', 'core', 'literal']]) {
+    assert.equal(everyGroups(groups), true)
+    assert.equal(namedGroups(groups), null)
+  }
+  assert.equal(everyGroups(['tasks', 'lint']), false)
+  // Named: the order is the catalog's, and memory is always among them.
+  assert.deepEqual(namedGroups(['lint', 'tasks']), ['memory', 'tasks', 'lint'])
+  assert.deepEqual(namedGroups(['core']), ['memory', 'core'])
+})
+
+test('a grant is written as the routes take it: slug:level, or slug:level:groups where some are named', () => {
+  assert.equal(grantString({ slug: 'ops', level: 'write' }), 'ops:write')
+  assert.equal(grantString({ slug: 'ops', level: 'write', groups: [] }), 'ops:write')
+  assert.equal(grantString({ slug: 'ops', level: 'write', groups: ['lint', 'tasks'] }), 'ops:write:memory,tasks,lint')
+  assert.equal(grantString({ slug: 'notes', level: 'read', groups: ['core'] }), 'notes:read:memory,core')
+  assert.deepEqual(grantsBody('user', [{ slug: 'ops', level: 'owner' }, { slug: 'notes', level: 'read', groups: ['tasks'] }]), ['ops:owner', 'notes:read:memory,tasks'])
+})
+
+test('a named group outside the five is said before the request; the five are not', () => {
+  assert.equal(groupsProblem({ slug: 'ops', level: 'write' }), null)
+  assert.equal(groupsProblem({ slug: 'ops', level: 'write', groups: ['tasks'] }), null)
+  assert.equal(groupsProblem({ slug: 'ops', level: 'write', groups: ['skills'] }), 'No tool group is named skills: the installation\'s are memory, tasks, lint, core, literal.')
+  assert.equal(groupsProblem({ slug: 'ops', level: 'write', groups: 'tasks' }), `The tool groups on ops are a list of the installation's.`)
+  // The grants of a form carry the same bound.
+  assert.equal(grantsProblem('user', [{ slug: 'ops', level: 'write', groups: ['lint'] }], slugs), null)
+  assert.equal(grantsProblem('user', [{ slug: 'ops', level: 'write', groups: ['nope'] }], slugs), 'No tool group is named nope: the installation\'s are memory, tasks, lint, core, literal.')
 })

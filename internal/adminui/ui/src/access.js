@@ -111,6 +111,11 @@ export function refused(me, slug, level, group, what, by = '') {
 // route naming a base — never a failure page.
 export const notGiven = (slug) => `${slug} is not given to you, or is no more. An owner of the base or an administrator gives it.`
 
+// GROUPS is the installation's tool groups, in the order of the catalog
+// (docs/roles.md, «The tools of a grant»). A grant that names no group has
+// every one of them.
+export const GROUPS = ['memory', 'tasks', 'lint', 'core', 'literal']
+
 // The tool groups of a grant. hasGroup says whether the session's grant on a
 // base gives one, as the door holds it: a grant that names no group gives
 // every group of the installation, `memory` is never refused to a grant that
