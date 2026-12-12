@@ -132,7 +132,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	}
 	bases := make([]service.Grant, 0, len(u.Bundles))
 	for _, g := range u.Bundles {
-		bases = append(bases, service.Grant{Slug: g.Slug, Level: g.Level})
+		bases = append(bases, service.Grant{Slug: g.Slug, Level: g.Level, Groups: g.Groups})
 	}
 	httpx.WriteJSON(w, http.StatusOK, meView{Login: u.Login, Role: u.Role, Bases: bases})
 }
