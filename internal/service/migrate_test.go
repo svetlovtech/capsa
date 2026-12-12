@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
@@ -462,4 +463,39 @@ func TestATasksClaimAndRenewalThatWaitForABaseMoveLandInTheBasesDatabase(t *test
 			assert.Equal(t, tc.rank, *rows[0].Rank, "the rank the move waited for")
 		})
 	}
+}
+
+// movedDuringPass is a store of the registry's two bases for the relink pass, with no server under it: a method it
+// does not name was never asked. The first was moved into a database of its own before the pass reached it, so the
+// home's store answers ErrMoved for it; it names the bundles the pass asked, in its order.
+type movedDuringPass struct {
+	store.Store
+	linked []string
+}
+
+func (m *movedDuringPass) ListBundles(context.Context, string) ([]store.BundleWithCount, error) {
+	return []store.BundleWithCount{
+		{ID: "moved", Slug: "moved", CreatedAt: time.Now()},
+		{ID: "kept", Slug: "kept", CreatedAt: time.Now()},
+	}, nil
+}
+
+func (m *movedDuringPass) RelinkBundle(_ context.Context, slug, _ string, _ func(store.RelinkSource) ([]store.LinkInput, error), _ ...store.SendOption) (int, error) {
+	m.linked = append(m.linked, slug)
+	if slug == "moved" {
+		return 0, fmt.Errorf("relink bundle: %w", store.ErrMoved)
+	}
+	return 2, nil
+}
+
+// The relink pass goes past a base that was moved while it ran: the home's store answers ErrMoved for it, the pass
+// skips it — the next start links it again in its database — and ends without an error, counting what it linked.
+func TestTheRelinkPassGoesPastABaseMovedMeanwhile(t *testing.T) {
+	pass := &movedDuringPass{}
+	svc := New(pass, nil, slog.Default(), Config{})
+	bundles, edges, err := svc.RelinkAll(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"moved", "kept"}, pass.linked)
+	assert.Equal(t, 1, bundles, "the base that moved is not counted as linked")
+	assert.Equal(t, 2, edges)
 }
