@@ -130,7 +130,7 @@ func TestReleaseCarriesAHandoffAndTheNextClaimReadsIt(t *testing.T) {
 	_, err = svc.ClaimTask(t.Context(), a, f.slug, taskPathB, "")
 	require.NoError(t, err)
 	f.expire(t, taskPathB)
-	bb, c, lease, err := svc.held(t.Context(), a, f.slug, taskPathB)
+	bb, _, c, lease, err := svc.held(t.Context(), a, f.slug, taskPathB)
 	require.NoError(t, err, "the row is still A's, run out")
 	again, err := svc.ClaimTask(t.Context(), b, f.slug, taskPathB, "")
 	require.NoError(t, err)

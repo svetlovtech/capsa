@@ -37,6 +37,9 @@ type ConceptView struct {
 	// id is the concept's id in the store, for the service's own reads of a
 	// concept it just answered. Never answered.
 	id int64
+	// base is the store of the concept's base, for the service's own reads of a concept it just answered
+	// (Opened, NearEdges). Nil on a view made by hand, which reads the home's.
+	base store.Store
 	// Changed says whether the write that returns this view stored a new
 	// version. False for a write that changed nothing, which is a success, and
 	// an agent must see it as one. A read leaves it empty.
@@ -48,14 +51,18 @@ type ConceptView struct {
 }
 
 func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (*ConceptView, error) {
-	nb, err := s.repo.ListNeighbors(ctx, c.ID)
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	nb, err := repo.ListNeighbors(ctx, c.ID)
 	if err != nil {
 		return nil, fmt.Errorf("neighbors of %s: %w", c.Path, err)
 	}
 	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
 	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: c.Description,
 		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
-		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb, id: c.ID}, nil
+		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb, id: c.ID, base: repo}, nil
 }
 
 // GetConcept returns a concept.
@@ -67,7 +74,11 @@ func (s *Service) GetConcept(ctx context.Context, tok *store.Token, slug, concep
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	c, err := repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
 	if err != nil {
 		return nil, fmt.Errorf("get concept: %w", err)
 	}
@@ -92,8 +103,9 @@ func (s *Service) OpenConcept(ctx context.Context, tok *store.Token, slug, conce
 // request never reaches it. A failure of the count or of the read of the counts leaves the concept
 // answered, without its reads.
 func (s *Service) Opened(ctx context.Context, v *ConceptView) {
-	s.countReads(ctx, []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
-	reads, err := s.repo.ConceptReads(ctx, []int64{v.id})
+	repo := s.storeOfView(v)
+	s.countReads(ctx, repo, []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
+	reads, err := repo.ConceptReads(ctx, []int64{v.id})
 	if err != nil {
 		s.logger.Warn("capsa: concept reads not answered", "error", err)
 		return
@@ -111,7 +123,11 @@ func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, pref
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	concepts, err := s.repo.ListConcepts(ctx, b.Slug, NormalizePath(prefix), includeNotCurrent)
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	concepts, err := repo.ListConcepts(ctx, b.Slug, NormalizePath(prefix), includeNotCurrent)
 	return concepts, wrap("list concepts", err)
 }
 
@@ -141,13 +157,17 @@ func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, 
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
 	switch limit {
 	case 0:
 		limit = DefaultListLimit
 	default:
 		limit = min(max(limit, 1), MaxListLimit)
 	}
-	rows, err := s.repo.ListConceptsPage(ctx, b.Slug, NormalizePath(prefix), cursor, where, limit+1, includeNotCurrent)
+	rows, err := repo.ListConceptsPage(ctx, b.Slug, NormalizePath(prefix), cursor, where, limit+1, includeNotCurrent)
 	if err != nil {
 		return nil, wrap("list concepts", err)
 	}

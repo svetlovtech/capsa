@@ -92,6 +92,10 @@ func serve(parent context.Context, c *cli) error {
 	}
 	<-shutdownDone
 	<-workerDone
+	// Before the home's own close below: a base's store is closed while the home still stands.
+	if err := srv.CloseBaseStores(); err != nil {
+		c.logger.WarnContext(ctx, "capsa: a base's database is closed with an error", "error", err)
+	}
 	c.logger.InfoContext(ctx, "capsa: stopped")
 	return nil
 }

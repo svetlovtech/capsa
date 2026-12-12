@@ -53,6 +53,9 @@ type listItem struct {
 }
 
 // putList is PutConcepts with the bundle as stored beside the views.
+//
+// The store is the base's (storeOf), as a single write's is: a base in a database of its own is read,
+// decided and written there.
 func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, list []ConceptWrite) ([]*ConceptView, *store.Bundle, error) {
 	if err := mayWrite(tok); err != nil {
 		return nil, nil, err
@@ -66,6 +69,10 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 	if err := writable(b); err != nil {
 		return nil, nil, err
 	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, nil, err
+	}
 	items, err := parseList(list)
 	if err != nil || len(items) == 0 {
 		return nil, b, err
@@ -75,11 +82,11 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 	var at int
 	for range writeAttempts {
 		var ws []store.ConceptWrite
-		ws, decided, err = s.decideList(ctx, tok, b, items)
+		ws, decided, err = s.decideList(ctx, tok, repo, b, items)
 		if err != nil {
 			return nil, nil, err
 		}
-		results, at, err = s.repo.UpsertConceptsIn(ctx, ws, b, tok.Name)
+		results, at, err = repo.UpsertConceptsIn(ctx, ws, b, tok.Name)
 		if err == nil {
 			b = s.storedBundleOf(ctx, slug, b)
 			views, err := s.writtenList(ctx, b, decided, results)
@@ -91,7 +98,7 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 		}
 		// An item that checked nothing met another: read again, decide again.
 	}
-	return nil, nil, s.listAnswer(ctx, tok, decided, at, err)
+	return nil, nil, s.listAnswer(ctx, repo, tok, decided, at, err)
 }
 
 // parseList prepares each item as putConceptResult prepares one — the version, the path, the file — and
@@ -124,10 +131,10 @@ func parseList(list []ConceptWrite) ([]*listItem, error) {
 
 // decideList is decideConcept for each item of a list, against what is stored under its path: the row to write,
 // what the write met, and the repository's view of the write.
-func (s *Service) decideList(ctx context.Context, tok *store.Token, b *store.Bundle, items []*listItem) ([]store.ConceptWrite, []*listItem, error) {
+func (s *Service) decideList(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, items []*listItem) ([]store.ConceptWrite, []*listItem, error) {
 	ws := make([]store.ConceptWrite, len(items))
 	for i, it := range items {
-		next, row, stored, err := s.decideConcept(ctx, tok, b, it.p, it.c, it.o, nil, false)
+		next, row, stored, err := s.decideConcept(ctx, tok, repo, b, it.p, it.c, nil, false)
 		if err != nil {
 			return nil, items, &ItemError{Index: i, Path: it.p, Err: err}
 		}
@@ -139,11 +146,11 @@ func (s *Service) decideList(ctx context.Context, tok *store.Token, b *store.Bun
 
 // listAnswer is the error of a list that did not land: the item the store named, and its reason worded as
 // the single write words the same refusal. An error no item owns is the list's own.
-func (s *Service) listAnswer(ctx context.Context, tok *store.Token, items []*listItem, at int, err error) error {
+func (s *Service) listAnswer(ctx context.Context, repo store.Store, tok *store.Token, items []*listItem, at int, err error) error {
 	if at < 0 || at >= len(items) {
 		return fmt.Errorf("put concepts: %w", err)
 	}
-	return &ItemError{Index: at, Path: items[at].p, Err: s.writeAnswer(ctx, tok, items[at].stored, err)}
+	return &ItemError{Index: at, Path: items[at].p, Err: s.writeAnswer(ctx, repo, tok, items[at].stored, err)}
 }
 
 // writtenList is what comes after a list's request, for each item as after a single write's: the link step of

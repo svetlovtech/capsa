@@ -63,6 +63,8 @@ const writeAttempts = 4
 // pre-read (writeAttempts) unless the caller's write is a checked one.
 //
 // The bundle is a stored one or a draft the request creates: a refused write leaves no empty bundle behind.
+// The store is the base's (storeOf, on the row the write's bundle resolved to): a base in a database of its
+// own is written there, and the registry that names the database stays the home's.
 func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
 	var res store.UpsertConceptResult
 	b, known, knownNow, err := s.writeBundle(ctx, tok, slug, o)
@@ -76,21 +78,25 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 			return nil, nil, res, err
 		}
 	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, nil, res, err
+	}
 	var row, stored *store.Concept
 	for range writeAttempts {
-		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o, known, knownNow)
+		c, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, c, known, knownNow)
 		known, knownNow = nil, false
 		if err != nil {
 			return nil, nil, res, err
 		}
-		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, bundleManifest(b)))
+		res, err = repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, bundleManifest(b)))
 		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
 			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
 		}
 		// An unchecked write that met another: read again, decide again.
 	}
 	if err != nil {
-		return nil, nil, res, s.writeAnswer(ctx, tok, stored, err)
+		return nil, nil, res, s.writeAnswer(ctx, repo, tok, stored, err)
 	}
 	return s.storedBundleOf(ctx, slug, b), row, res, nil
 }
@@ -109,10 +115,10 @@ func (s *Service) writeBundle(ctx context.Context, tok *store.Token, slug string
 
 // writeAnswer is the error of a write that did not land: a lease another
 // token holds names the holder; a version conflict is the write's own answer.
-func (s *Service) writeAnswer(ctx context.Context, tok *store.Token, stored *store.Concept, err error) error {
+func (s *Service) writeAnswer(ctx context.Context, repo store.Store, tok *store.Token, stored *store.Concept, err error) error {
 	switch {
 	case errors.Is(err, store.ErrLeaseHeld):
-		return s.leaseHeldOn(ctx, stored, tok)
+		return s.leaseHeldOn(ctx, repo, stored, tok)
 	case errors.Is(err, store.ErrVersionConflict):
 		// The write's own answer, worded already: a prefix would bury the conflict.
 		return err
@@ -136,8 +142,8 @@ func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bund
 // decideConcept reads what a write meets — the concept it overwrites, nil for a new path — and judges
 // it: the type rule, the trust rule. It answers the concept to store, the row to
 // write and what the write met. What the caller read a moment ago (known, when knownNow) is the read.
-func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
-	stored, err = s.metConcept(ctx, b, p, known, knownNow)
+func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, p string, c *okf.Concept, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
+	stored, err = s.metConcept(ctx, repo, b, p, known, knownNow)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -153,14 +159,14 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.
 
 // metConcept is what a write meets — the concept it overwrites, nil for a new path — read now, or
 // the caller's read when known.
-func (s *Service) metConcept(ctx context.Context, b *store.Bundle, p string, known *store.Concept, knownNow bool) (stored *store.Concept, err error) {
+func (s *Service) metConcept(ctx context.Context, repo store.Store, b *store.Bundle, p string, known *store.Concept, knownNow bool) (stored *store.Concept, err error) {
 	switch {
 	case knownNow:
 		return known, nil
 	case fresh(b):
-		stored, err = s.repo.GetConcept(ctx, b.ID, p)
+		stored, err = repo.GetConcept(ctx, b.ID, p)
 	default:
-		stored, err = s.repo.GetConceptOf(ctx, b, p)
+		stored, err = repo.GetConceptOf(ctx, b, p)
 	}
 	switch {
 	case err == nil:
@@ -228,16 +234,20 @@ func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store
 // that linked to it while it was missing (a failure there is a warning), and the concept is indexed
 // when it changed.
 func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, false, err
+	}
 	if res.Created {
 		m := bundleManifest(b)
-		if _, err := s.repo.RelinkBundle(ctx, b.Slug, row.Path, func(src store.RelinkSource) ([]store.LinkInput, error) {
+		if _, err := repo.RelinkBundle(ctx, b.Slug, row.Path, func(src store.RelinkSource) ([]store.LinkInput, error) {
 			return linksOfStored(src, m)
 		}); err != nil {
 			s.logger.Warn("capsa: concept stored, the links into it wait for the next write of theirs or the relink pass", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
 		}
 	}
 	if res.Changed {
-		if err := s.indexConcept(ctx, res.ID); err != nil {
+		if err := s.indexConcept(ctx, repo, res.ID); err != nil {
 			s.logger.Warn("capsa: concept stored, embedding deferred", "path", oneLine(row.Path), "error", oneLine(err.Error()))
 		}
 	}
@@ -259,8 +269,8 @@ func oneLine(s string) string {
 
 // leaseHeldOn words a put refused because another token holds the lease of the task it writes: the
 // holder and until when. When the lease moved on between the refusal and this read, the bare answer is the true one.
-func (s *Service) leaseHeldOn(ctx context.Context, c *store.Concept, tok *store.Token) error {
-	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+func (s *Service) leaseHeldOn(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token) error {
+	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil || !has || lease.TokenID == tok.ID {
 		return store.ErrLeaseHeld
 	}
