@@ -18,6 +18,7 @@ Tick a box when the write answered and its `version` or `changed` was read.
   - A section that exists: `memory_edit` with `bundle`, `path`, `section`, `content` (the section's new text) and `expected_version` (the version just read).
   - A section that is new: `memory_edit` with `bundle`, `path`, `append: true`, `section` (a heading the concept does not have) and `content`.
   - A concept that is new: `memory_store` with `bundle`, `path`, `content` (frontmatter with a `type:`) and `expected_version: 0`.
+    Several that are new go in one call: the same with `items` (at most 16 of `path`, `content`, `expected_version`) — one refused item stores none.
 - [ ] What has no place yet: `memory_store` with `bundle`, a `path` of its own (the day and the subject), `content` whose frontmatter carries a `type:` the bundle already uses (`Note` when it has none) and `status: draft`, and `expected_version: 0`.
   - A draft is found from its write — by its words at once, by its vector after the worker's pass — and [capsa-curate](../capsa-curate/SKILL.md) tidies it later. Nothing is left for another pass; tell the user the path.
 - [ ] A task this session worked on: `task_note` with `bundle`, `path` and `text` (at most 2 000 characters) — what is done, what is next, what blocks.

@@ -254,7 +254,7 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 	row.ID, row.Version = res.ID, res.Version
 	v, err := s.view(ctx, b, row)
 	if v != nil {
-		v.Changed = res.Changed
+		v.Changed, v.Created = res.Changed, res.Created
 	}
 	return v, res.Created, err
 }
