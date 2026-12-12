@@ -31,7 +31,6 @@
 * { box-sizing: border-box }
 body, h1, h2, h3, p, dl, dd, fieldset, blockquote { margin: 0 }
 body > main { overflow-x: clip }
-body:has(dialog[open]) { overflow: hidden }
 [hidden] { display: none !important }
 ::selection { color: var(--bg); background: var(--sand) }
 .sr, .metrika-pixel, .skip:not(:focus) { position: absolute; height: 1px; width: 1px; clip-path: inset(50%); overflow: hidden }
@@ -137,15 +136,7 @@ dd + dt { border-top: 1px solid var(--line); padding-top: 26px; margin-top: 26px
 .tour:has(#view-today:checked) .shot:not(.today),
 .tour:has(#view-search:checked) .shot:not(.search),
 .tour:has(#view-tasks:checked) .shot:not(.tasks) { display: none }
-.playground { background: linear-gradient(90deg,#10121a 8%,#10121ae8 35%,transparent 76%), url(galaxy-disk.webp) right 35% / 69% auto no-repeat, #10121a; padding-inline: 6%; border-radius: 22px }
-.playground p, .install p { margin-block: 22px; max-width: 36ch }
-.playground .actions { gap: 22px }
-#galaxy-dialog { padding: 0; width: min(1450px,96vw); max-width: 96vw; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; color: var(--ink) }
-#galaxy-dialog[open] { display: flex; flex-direction: column; height: 92dvh; max-height: 92dvh }
-#galaxy-dialog::backdrop { background: #03040bd9 }
-#galaxy-dialog header { padding: 8px 16px; display: flex; justify-content: space-between; align-items: center }
-#galaxy-dialog iframe { flex: 1; width: 100%; border: 0 }
-.close-galaxy { min-height: 44px; color: var(--sand) }
+.install p { margin-block: 22px; max-width: 36ch }
 #assisted:checked ~ .setup-body:first-of-type, #manual:checked ~ .setup-body:last-child { display: block }
 .setup-body { padding-top: 22px; overflow-wrap: anywhere }
 .setup-body p { max-width: none; margin: 0 0 20px }
@@ -162,7 +153,6 @@ details[open] summary::after { background-size: 100% 2px,0 }
 details p { margin-top: 14px }
 footer { border-top: 1px solid var(--line); gap: 32px; padding-block: 44px; color: var(--soft); flex-wrap: wrap }
 footer .brand { margin-right: auto; color: var(--ink) }
-
 @media (max-width: 1080px) {
   .wrap { width: 91% }
   .pin { font-size: .8rem }
@@ -198,7 +188,6 @@ footer .brand { margin-right: auto; color: var(--ink) }
   .transfer { background-size: 1px 100% }
   .transfer::before { display: none }
   .transfer img { width: 33px; height: 33px }
-  .playground { background: linear-gradient(0deg,#10121a 42%,transparent 87%),url(galaxy-disk.webp) center top / 100% auto no-repeat,#10121a; padding-top: 53vw !important }
   .chat h3 { margin-bottom: 16px }
   footer { gap: 14px 28px }
   footer .brand { width: 100% }
