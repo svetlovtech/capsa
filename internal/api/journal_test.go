@@ -85,6 +85,10 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	assert.Empty(t, page.Journal)
 	assert.Equal(t, head, page.Next, "the page is the head alone")
 
+	// A page past its last row is an empty array, as the baseline is — never null.
+	past := call(t, h, http.MethodGet, "/api/admin/journal?since="+strconv.FormatInt(head, 10), admin, "")
+	assert.Contains(t, past.raw, `"journal":[]`, past.raw)
+
 	// The filters, and a kind that is neither a tool's nor a route's.
 	narrow := call(t, h, http.MethodGet, "/api/admin/journal?since=0&kind=api&bundle=ops", admin, "")
 	require.NoError(t, json.Unmarshal([]byte(narrow.raw), &page))

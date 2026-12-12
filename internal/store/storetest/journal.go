@@ -76,6 +76,7 @@ func Journal(t *testing.T, newStore Factory) {
 		none, _, _, err := r.JournalPage(ctx, 0, 10, "", "", "another")
 		require.NoError(t, err)
 		assert.Empty(t, none)
+		assert.NotNil(t, none, "an empty page is an empty list, never a nil one")
 	})
 
 	t.Run("the retention deletes the rows before a time, the oldest first", func(t *testing.T) {

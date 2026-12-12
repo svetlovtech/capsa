@@ -64,14 +64,15 @@ func (s *Store) JournalPage(ctx context.Context, since int64, limit int, kind, t
 	return out[:min(len(out), limit)], head, len(out) > limit, nil
 }
 
-// journalRows reads the statement's page and the head. An empty page is an empty list.
+// journalRows reads the statement's page and the head. An empty page is an empty list — never a nil one,
+// which the routes would answer as null where the baseline answers [].
 func (s *Store) journalRows(ctx context.Context, statement string, args ...any) (rows []store.JournalEntry, head int64, err error) {
 	r, err := s.db.QueryContext(ctx, statement, args...) // the statement is made of this file's constants; every value is a parameter
 	if err != nil {
 		return nil, 0, fmt.Errorf("journal: %w", mapErr(err))
 	}
 	defer func() { _ = r.Close() }()
-	var out []store.JournalEntry
+	out := []store.JournalEntry{}
 	for r.Next() {
 		var (
 			e   store.JournalEntry
