@@ -45,9 +45,37 @@
   const find = selector => document.querySelector('#explore ' + selector)
   const panel = document.getElementById('explore')
   const canvas = find('#sky')
-  const context = canvas.getContext('2d')
   const dropdown = find('select')
+  const scene = sky.create(canvas, 'galaxy-disk.webp')
+  const pause = find('#sky-pause')
+  const expand = find('#sky-expand')
+  const screen = find('.observatory')
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  let playing = !reduced.matches
+  function motion(on) {
+    playing = on
+    scene.motion(on)
+    pause.classList.toggle('paused', !on)
+    pause.title = on ? 'Pause motion' : 'Play motion'
+    pause.setAttribute('aria-label', pause.title)
+  }
+  motion(playing)
+  pause.addEventListener('click', () => motion(!playing))
+  reduced.addEventListener('change', () => motion(!reduced.matches))
+  find('#sky-reset').addEventListener('click', () => scene.reset())
+  expand.hidden = !document.fullscreenEnabled
+  expand.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement === screen) await document.exitFullscreen()
+      else await screen.requestFullscreen()
+    } catch {
+      expand.hidden = true
+    }
+  })
+  document.addEventListener('fullscreenchange', () => {
+    expand.title = document.fullscreenElement === screen ? 'Exit full screen' : 'Full screen'
+    expand.setAttribute('aria-label', expand.title)
+  })
   const button = (text, handle) => {
     const item = document.createElement('button')
     item.type = 'button'
@@ -56,14 +84,14 @@
     return item
   }
   let engine = 'vector', question = 0, active = 0, terms, results
-  let view, labels = [], animation
+  let view
   const hits = []
   const radius = i => Math.min(5, 2.6 + Math.sqrt(notes[i][4].length) * 0.9)
-  function paint(pulse) {
-    labels = sky.draw(context, {
+  function paint() {
+    scene.update({
       width: canvas.clientWidth, height: canvas.clientHeight, layout, view, edges,
       active, emphasis: results.map(([i]) => i), match, title, radius,
-      color: i => colours[notes[i][2]], pulse,
+      color: i => colours[notes[i][2]],
     })
   }
   function resize() {
@@ -71,9 +99,8 @@
     const dpr = Math.min(2, window.devicePixelRatio || 1)
     canvas.width = Math.round(w * dpr)
     canvas.height = Math.round(h * dpr)
-    view = sky.fit(w, h - 80)
+    view = sky.fit(w, h - 65)
     view.ty += 30
-    context.setTransform(dpr, 0, 0, dpr, 0, 0)
     paint()
   }
 
@@ -101,16 +128,7 @@
     neighbours.replaceChildren(...[...related].map(j => button(title(j), () => select(j))))
     if (hadFocus) source.focus({ preventScroll: true })
     for (const [j, item] of hits) item.setAttribute('aria-pressed', i === j)
-    cancelAnimationFrame(animation)
-    if (!view) return
-    const start = performance.now()
-    function frame(now) {
-      const pulse = (now - start) / 900
-      paint(pulse)
-      if (pulse < 1) animation = requestAnimationFrame(frame)
-    }
-    if (reduced.matches) paint()
-    else frame(start)
+    if (view) paint()
   }
 
   function search() {
@@ -153,19 +171,42 @@
     dropdown.add(new Option(title(i), String(i)))
   }
   dropdown.addEventListener('change', () => select(Number(dropdown.value)))
-  canvas.addEventListener('click', event => {
+  let drag = null
+  canvas.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
+    canvas.setPointerCapture(event.pointerId)
+    scene.grab(true)
+  })
+  canvas.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId) return
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return
+    drag.moved = true
+    scene.turn(dx, dy)
+    drag.x = event.clientX
+    drag.y = event.clientY
+  })
+  canvas.addEventListener('pointerup', event => {
+    if (!drag || drag.id !== event.pointerId) return
     const { left, top } = canvas.getBoundingClientRect()
-    const x = event.clientX - left, y = event.clientY - top
-    let target = -1, closest = 15
-    for (let i = 0; i < notes.length; i++) {
-      const d = Math.hypot(x - view.tx - view.k * layout.x[i], y - view.ty - view.k * layout.y[i])
-      if (d < closest) { closest = d; target = i }
-    }
-    if (target < 0 || closest > 8) {
-      const label = sky.labelAt(labels, x, y)
-      if (label >= 0) target = label
-    }
+    const target = drag.moved ? -1 : scene.at(event.clientX-left, event.clientY-top, event.pointerType === 'touch' ? 8 : 0)
     if (target >= 0) select(target)
+  })
+  canvas.addEventListener('lostpointercapture', event => {
+    if (drag?.id === event.pointerId) {
+      drag = null
+      scene.grab(false)
+    }
+  })
+  canvas.addEventListener('keydown', event => {
+    if (event.key === 'Home') scene.reset()
+    else if (event.key === 'ArrowLeft') scene.turn(-25, 0)
+    else if (event.key === 'ArrowRight') scene.turn(25, 0)
+    else if (event.key === 'ArrowUp') scene.turn(0, 25)
+    else if (event.key === 'ArrowDown') scene.turn(0, -25)
+    else return
+    event.preventDefault()
   })
   panel.hidden = false
   search()

@@ -105,6 +105,7 @@ func TestHandlerServesConsole(t *testing.T) {
 		{http.MethodGet, "/nope.txt", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodGet, "/" + script, http.StatusOK, "application/javascript", immutable},
 		{http.MethodGet, "/" + style, http.StatusOK, "text/css", immutable},
+		{http.MethodGet, "/" + assetName(t, ".webp"), http.StatusOK, "image/webp", immutable},
 		{http.MethodGet, "/favicon.svg", http.StatusOK, "image/svg+xml", "max-age=3600"},
 		// An asset that is not there is 404: a missing hashed asset answered
 		// with HTML would be parsed as a script or a style.

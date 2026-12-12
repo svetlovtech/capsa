@@ -668,7 +668,11 @@ mark whose meaning is not written here is not drawn.
 walks linked notes from the busiest hub. The arms keep adjacent notes together
 where possible. The stable layout makes it possible to compare direct links
 with Near while keeping the same note selected. A label and its star open the
-same reader. Fit restores the full view. Use Map for the force-directed layout.
+same reader. Drag to rotate the camera, Shift-drag to pan and scroll to zoom.
+The arrow keys pan and Shift with an arrow rotates. Fit or Home restores the
+full view. Rotation stops on hover or selection. Motion can be paused and
+starts paused with reduced motion. Full screen keeps the reader beside the
+galaxy on wide displays. Use Map for the force-directed layout.
 The dust behind the graph marks no notes. All interactive stars correspond
 to concepts in the response. No demo records enter the application.
 
