@@ -272,10 +272,12 @@ the name. Every sentence of this section is held by a test, in
 - **The journal holds identifiers alone.** One row a call of an MCP tool and of
   a route of `/api/v1` or `/api/admin`: the token's id and name, the tool's
   name or the method and the route's pattern, the slug the call names, the
-  outcome and the wall time — never an argument, a query, a body, a concept's
-  path or a token's value. It is read at `GET /api/admin/journal` by an
-  administrator alone, and kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default;
-  `0` keeps every row).
+  outcome and the wall time. The slug is what the call sent as `bundle` — an
+  argument or a `{slug}` of the path: the one argument a row keeps, a refused
+  call's too, and only when it is spelled as a slug. Never a query, a body,
+  another argument, a concept's path or a token's value. It is read at
+  `GET /api/admin/journal` by an administrator alone, and kept
+  `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
 - **The audit log records a sign-in by identifiers.** `session.login` names the
   user as `user:<login>` when it opens, and a write made from the console is
   audited as `admin:user:<login>`: the session carries the login of its user.

@@ -25,9 +25,11 @@ const (
 const JournalPrunePage = 1000
 
 // JournalEntry is one call. TokenID is the token's row id and Actor its name as the audit log carries
-// them; Name is a tool's name, or on the API the method and the route's pattern with a space between;
-// Bundle is the slug the call names, empty when it names none. No field holds content: never an argument,
-// a query, a body, a concept's path or a token's value.
+// them; Name is a tool's name, or on the API the method and the route's pattern with a space between.
+// Bundle is the slug the call names — what it sent as `bundle`, an argument or a `{slug}` of the path:
+// the one argument a row keeps, a refused call's too, and only when it is spelled as a slug — and empty
+// when it names none. No other field holds content: never a query, a body, another argument, a concept's
+// path or a token's value.
 type JournalEntry struct {
 	Seq     int64     `json:"seq"`
 	At      time.Time `json:"at"`
