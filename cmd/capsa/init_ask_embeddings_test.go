@@ -72,6 +72,7 @@ func envMap(lines []envLine) map[string]string {
 // unless chosen. A flag or a base URL of the environment answers its question.
 func TestInitSetupAsksTheProviders(t *testing.T) {
 	clearSettings(t)
+	t.Setenv("PATH", clientsPath(t))
 	t.Setenv(initKeyDatabaseURL, "postgres://capsa@127.0.0.1:5432/capsa")
 	cfg, err := capsa.LoadConfig("")
 	require.NoError(t, err)
@@ -87,7 +88,8 @@ func TestInitSetupAsksTheProviders(t *testing.T) {
 	askWith := func(script string) *initOptions {
 		out.Reset()
 		in := &initOptions{httpPort: port, databasePort: initDatabasePort}
-		ask := scripted(script, &out)
+		// The last empty line is the clients': none chosen.
+		ask := scripted(script+"\n", &out)
 		initAsk = func(<-chan os.Signal) initAsker { return ask }
 		require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
 		return in
@@ -167,14 +169,14 @@ func TestInitSetupAsksTheProviders(t *testing.T) {
 	// A flag or the environment answers the question: nothing is asked.
 	in = &initOptions{httpPort: port, databasePort: initDatabasePort, localEmbeddings: true}
 	out.Reset()
-	initAsk = func(<-chan os.Signal) initAsker { return scripted("1\n\n", &out) }
+	initAsk = func(<-chan os.Signal) initAsker { return scripted("1\n\n\n", &out) }
 	require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
 	assert.True(t, in.localEmbeddings)
 	assert.NotContains(t, out.String(), "How does this home embed")
 	t.Setenv(initKeyEmbedURL, "https://env.example/v1")
 	t.Setenv(initKeyRerankURL, "https://env.example/v1")
 	out.Reset()
-	initAsk = func(<-chan os.Signal) initAsker { return scripted("1\n", &out) }
+	initAsk = func(<-chan os.Signal) initAsker { return scripted("1\n\n", &out) }
 	in = &initOptions{httpPort: port, databasePort: initDatabasePort}
 	require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
 	assert.NotContains(t, out.String(), "How does this home embed")
@@ -185,6 +187,7 @@ func TestInitSetupAsksTheProviders(t *testing.T) {
 // environment keeps when one stands, the product's defaults when none does or the one named is not one.
 func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 	clearSettings(t)
+	t.Setenv("PATH", clientsPath(t))
 	home := filepath.Join(t.TempDir(), "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
 	useDockerPath(t, true)
@@ -193,7 +196,7 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 	var out bytes.Buffer
 	prev := initAsk
 	t.Cleanup(func() { initAsk = prev })
-	hosterScript := "\n1\n1\nhttps://api.example.com/v1\n" + askKey + "\n\n\n"
+	hosterScript := "\n1\n1\nhttps://api.example.com/v1\n" + askKey + "\n\n\n\n"
 	for name, tc := range map[string]struct {
 		line   string // the case's line of the env file written before the run, beside CAPSA_LOG_LEVEL
 		envKey string // the case's setting of the environment, and its value
@@ -228,7 +231,7 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 	// The reranker's probe takes the shape the saved configuration names: an explicit CAPSA_RERANK_API
 	// wins over the host's guess, which stands when none is named. The env file stands in every case,
 	// so the script answers the confirm first.
-	rerankerScript := "\n1\n4\n2\nhttps://api.example.com/v1\n" + askKey + "\nr-model\n"
+	rerankerScript := "\n1\n4\n2\nhttps://api.example.com/v1\n" + askKey + "\nr-model\n\n"
 	for name, tc := range map[string]struct {
 		line   string // the case's line of the env file written before the run
 		envKey string // the case's setting of the environment, and its value
@@ -284,7 +287,7 @@ func TestInitSetupAtTheCommandKeepsTheKeys(t *testing.T) {
 	t.Cleanup(reranker.Close)
 
 	home := filepath.Join(t.TempDir(), "home")
-	useAsk(t, strings.Join([]string{"1", "1", embeddings.URL + "/v1", embedKey, "", "2", reranker.URL + "/v1", rerankKey, "rerank-model", ""}, "\n"))
+	useAsk(t, strings.Join([]string{"1", "1", embeddings.URL + "/v1", embedKey, "", "2", reranker.URL + "/v1", rerankKey, "rerank-model", "", ""}, "\n"))
 	code, out, doc := initRun(t, "init", "--home", home, "--http-port", freePort(t))
 	assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
 	assert.Equal(t, initModeDocker, doc.Server.Mode)
