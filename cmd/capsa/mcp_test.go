@@ -171,9 +171,10 @@ func TestMCPCmdBridgeToTheDoor(t *testing.T) {
 	t.Setenv(tokenEnv, plain)
 	inR, inW, err := os.Pipe()
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = inR.Close(); _ = inW.Close() })
 	outR, outW, err := os.Pipe()
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = inR.Close(); _ = inW.Close(); _ = outR.Close(); _ = outW.Close() })
+	t.Cleanup(func() { _ = outR.Close(); _ = outW.Close() })
 	prevIn, prevOut := os.Stdin, os.Stdout
 	os.Stdin, os.Stdout = inR, outW
 	prev := os.Args
@@ -183,21 +184,41 @@ func TestMCPCmdBridgeToTheDoor(t *testing.T) {
 	go func() { done <- run() }()
 
 	// endBridge closes the writer's end and waits for the bridge to end. The cleanup runs it before the
-	// streams go back, on the way out of a failure too: no bridge is left reading a pipe that is gone.
+	// streams go back, on the way out of a failure too — and they go back over a bridge that has ended:
+	// the process's streams are the bridge's until it is joined. One that does not end at the end of
+	// stdin has the other two ends of its pipes closed under it; one that does not end then has failed
+	// the test, and the streams are left to it.
 	var once sync.Once
 	var exit int
-	endBridge := func() int {
+	var joined bool
+	waitBridge := func() bool {
+		select {
+		case exit = <-done:
+			return true
+		case <-time.After(30 * time.Second):
+			return false
+		}
+	}
+	endBridge := func() {
 		once.Do(func() {
 			_ = inW.Close()
-			select {
-			case exit = <-done:
-			case <-time.After(30 * time.Second):
-				t.Error("the bridge did not end at the end of stdin")
+			if joined = waitBridge(); joined {
+				return
+			}
+			_ = inR.Close()
+			_ = outW.Close()
+			joined = waitBridge()
+			if !joined {
+				t.Error("the bridge did not end at the end of stdin, nor with its pipes closed under it")
 			}
 		})
-		return exit
 	}
-	t.Cleanup(func() { _ = endBridge(); os.Stdin, os.Stdout = prevIn, prevOut })
+	t.Cleanup(func() {
+		endBridge()
+		if joined {
+			os.Stdin, os.Stdout = prevIn, prevOut
+		}
+	})
 
 	line := make(chan string, 1)
 	go func() {
@@ -219,5 +240,6 @@ func TestMCPCmdBridgeToTheDoor(t *testing.T) {
 		t.Fatal("the bridge did not answer tools/list")
 	}
 	// The writer's end closed: the bridge reads EOF and ends with success.
-	assert.Equal(t, exitOK, endBridge(), "the end of stdin ends the bridge with success")
+	endBridge()
+	assert.Equal(t, exitOK, exit, "the end of stdin ends the bridge with success")
 }
