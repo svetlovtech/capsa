@@ -187,7 +187,10 @@
   vertical-align: top;
 }
 
-.catalogue-table td {
+/* The cell's padding is the small one: with the two lines below a row is
+   43.7px. The rule names the table twice — the shared cell's padding is of
+   the same weight. */
+.catalogue-table.table td {
   padding-top: var(--space-1);
   padding-bottom: var(--space-1);
 }
@@ -198,7 +201,7 @@
   font-size: var(--text-base);
 }
 
-/* Two lines: the title and the chip, then the path under both. A row is 41px. */
+/* Two lines: the title and the chip, then the path under both. */
 .cat-cell {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

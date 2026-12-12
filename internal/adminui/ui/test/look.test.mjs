@@ -143,7 +143,9 @@ test('the catalogue reads at its width: the filters are a row above the two pane
   assert.match(rule(css, '.catalogue-table .cat-cell > a'), /font-family: var\(--font-body\)[\s\S]*font-size: 1rem/, 'a title is in the sans at the root size')
   assert.match(rule(css, '.catalogue-table .cat-path'), /font-size: var\(--text-base\)[\s\S]*white-space: nowrap/, 'a path is in the mono, on one line')
   assert.match(rule(css, '.catalogue-table .cat-cell > .chip'), /justify-self: end/, 'the chip at the row\u2019s right')
-  assert.match(rule(css, '.cat-cell'), /line-height: 1\.3/, 'the two lines make a row of 41px')
+  assert.match(rule(css, '.cat-cell'), /line-height: 1\.3/, 'the two lines of a row')
+  // A row is 43.7px: the cell's padding is the small one, and the rule stands over the shared cell's.
+  assert.match(rule(css, '.catalogue-table.table td'), /padding-top: var\(--space-1\)/)
   // Version goes first, then Type: the last two cells, in the head and in a row alike.
   assert.match(css, /@container \(width < [\d.]+rem\) \{\s*\.catalogue-table tr > :last-child \{\s*display: none/)
   assert.match(css, /@container \(width < [\d.]+rem\) \{\s*\.catalogue-table tr > :nth-last-child\(2\) \{\s*display: none/)
