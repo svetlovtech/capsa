@@ -118,8 +118,10 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 // the caller may read lives in — the home's rows are the installation's own, a base made and a base deleted, wherever
 // its bases live —, one after another — the token's restriction is each statement's filter —, and the lists merge by
 // time, newest first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows,
-// as one database's walk is: a window that holds more is counted on its newest rows. A database that cannot be opened
-// is left out and named in the log (storesOfEveryBase); a walk that fails ends the read with its error, as the home's does.
+// as one database's walk is: a window that holds more is counted on its newest rows — and the merged set keeps the
+// newest MaxPulseRows alone as each database's walk returns, never every walk's rows together (mergeTicks). A database
+// that cannot be opened is left out and named in the log (storesOfEveryBase); a walk that fails ends the read with its
+// error, as the home's does.
 func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs []string, since time.Time) ([]store.ChangeTick, bool, error) {
 	repos := []store.Store{s.repo}
 	if s.baseStores != nil {
@@ -145,14 +147,23 @@ func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs [
 		if err != nil {
 			return nil, false, fmt.Errorf("the feed's walk: %w", err)
 		}
-		ticks = append(ticks, part...)
-		cut = cut || partCut
+		ticks, cut = mergeTicks(ticks, part, cut, partCut)
 	}
 	slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
-	if len(ticks) > MaxPulseRows {
-		return ticks[:MaxPulseRows], true, nil
-	}
 	return ticks, cut, nil
+}
+
+// mergeTicks folds one database's walk into the window's ticks: cut is true when the walk or this merge discarded rows.
+// The merged set keeps the newest MaxPulseRows alone — sorted where it must cut, so no more than two walks' width is
+// ever held, whatever the number of databases.
+func mergeTicks(ticks, part []store.ChangeTick, cut, partCut bool) ([]store.ChangeTick, bool) {
+	ticks = append(ticks, part...)
+	cut = cut || partCut
+	if len(ticks) <= MaxPulseRows {
+		return ticks, cut
+	}
+	slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+	return ticks[:MaxPulseRows], true
 }
 
 // countChanges is the feed's ticks counted: the days of the window laid out first, oldest first,
