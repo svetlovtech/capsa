@@ -736,7 +736,8 @@ deleted.
 A bearer token is one row of `tokens`. `name` and `hash` are columns under
 their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
 its instants. The rest is `data`, one jsonb: the prefix, the scopes, the
-bundle restriction, the tool groups and `called`. No `bundle_ids` is every
+bundle restriction, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
+when the token has one) and `called`. No `bundle_ids` is every
 bundle and no `tool_groups` the installation's groups. `created_at` is kept
 to the microsecond, so two tokens made one after the other are listed in
 that order; every other instant of the schema is kept to the millisecond.
@@ -865,7 +866,7 @@ foreign key to its user and the indexes below serve every statement.
 | --- | --- |
 | `users_by_login` (unique, `login`) | The read by a login, and the decision between creators of one login. |
 | `sessions_by_hash` (unique, `hash`) | The read of a session: one statement. |
-| `sessions_of_user` (`user_id`) | `DeleteUserSessions`: every session of a user goes together. |
+| `sessions_of_user` (`user_id`) | `DeleteUserSessions` and `SetUserPassword`: every session of a user goes together. |
 | `sessions_that_ran_out` (`expires_at`) | The janitor's page: `expires_at <= now()`, the earliest first, stopped by the limit. |
 | `user_bundles_pkey` (`user_id`, `bundle_id`) | The grants of one user: a session's read and a user's read take them by the user's id. |
 
@@ -885,6 +886,11 @@ error and no audit row carries either. An audit row names the user by its id.
   row, and `disabled_at` keeps its first time.
 - `DeleteSession` judges nothing. `DeleteUserSessions` writes one row, when
   something went.
+- `SetUserPassword` writes the hash and, unless it is told to keep them, deletes
+  the user's sessions in the same transaction, under one row whose detail
+  carries how many ended and `keep_sessions`: a row that cannot be written
+  takes the hash and the sessions back. An unknown user is `ErrNotFound` and
+  gets no row.
 - `ListUsers` has no bound: every user, in login order.
 - `users.role` is `admin` or `user` under a check, and its default is `admin`:
   a user made before the column stood is an admin. `user_bundles` stands under

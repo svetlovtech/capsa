@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -50,7 +52,7 @@ const loopbackHost = "127.0.0.1"
 
 // newTokenCmd is `capsa token create|list|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
-	var tokenName, tokenScopes, tokenBundles, tokenTools string
+	var tokenName, tokenScopes, tokenBundles, tokenTools, tokenExpires string
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Create, list and revoke bearer tokens",
@@ -69,7 +71,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			"adds the entry: the answer says what ran and how it ended.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools, apply)
+			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools, tokenExpires, apply)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var entry *clientEntry
@@ -85,7 +87,14 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			plaintext, tok, err := svc.CreateTokenWithGroups(cmd.Context(), "cli", tokenName, split(tokenScopes), split(tokenBundles), split(tokenTools))
+			var expiresAt *time.Time
+			if life, err := tokenLife(tokenExpires); err != nil {
+				return err
+			} else if life > 0 {
+				at := time.Now().Add(life).UTC()
+				expiresAt = &at
+			}
+			plaintext, tok, err := svc.CreateTokenWithExpiry(cmd.Context(), "cli", tokenName, split(tokenScopes), split(tokenBundles), split(tokenTools), expiresAt)
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
 			}
@@ -111,6 +120,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
 	create.Flags().StringVarP(&tokenTools, "tools", "g", "", "comma-separated tool groups of the token's own: "+strings.Join(service.TokenGroups, ", ")+
 		" (core is the tools every agent needs; empty = the server's CAPSA_TOOLS)")
+	create.Flags().StringVarP(&tokenExpires, "expires", "e", "", "how long the token lives: a number and one of the clock's units — 30d, 12h, 90m (empty: until it is revoked)")
 	create.Flags().StringVarP(&clientName, "client", "c", "", "also print the client's configuration for this token: "+strings.Join(clientNames(), ", "))
 	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (the capsa mcp process); with --client")
 	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http")
@@ -166,6 +176,7 @@ type tokenLine struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 }
 
 // allBundles is what an unrestricted token's `bundles` says in the listing.
@@ -177,7 +188,7 @@ func tokenLines(tokens []store.Token) []tokenLine {
 		t := &tokens[i]
 		line := tokenLine{
 			Name: t.DisplayName(), ID: t.ID, Scopes: t.Scopes, Bundles: t.BundleIDs, ToolGroups: t.ToolGroups,
-			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt,
+			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt, ExpiresAt: t.ExpiresAt,
 		}
 		if t.AllBundles {
 			line.Bundles = allBundles
@@ -188,7 +199,7 @@ func tokenLines(tokens []store.Token) []tokenLine {
 }
 
 // tokenCreatePreRun answers a mistake in the flags before any configuration is read.
-func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools string, apply bool) error {
+func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools, tokenExpires string, apply bool) error {
 	if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
 		return err
 	}
@@ -197,6 +208,9 @@ func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *strin
 	}
 	if err := checkToolGroups(tokenTools); err != nil {
 		return err
+	}
+	if _, err := tokenLife(tokenExpires); err != nil {
+		return usagef("%v", err)
 	}
 	if *transport == transportStdio {
 		if _, err := stdioEnvFile(); err != nil {
@@ -212,6 +226,9 @@ func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, a
 		"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
 	if tok.ToolGroups != nil {
 		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
+	}
+	if tok.ExpiresAt != nil {
+		out["expires_at"] = tok.ExpiresAt // absent: the token lives until it is revoked
 	}
 	if entry != nil {
 		out["client_config"] = entry.forToken(plaintext)
@@ -336,7 +353,9 @@ var clients = []client{
 	},
 }
 
-var envOrder = []string{"ENV_FILE", tokenEnv}
+// envOrder is the order every client reads a stdio entry's environment in: the env file of the direct
+// database door, the server's address of the bridge, the token.
+var envOrder = []string{"ENV_FILE", serverEnv, tokenEnv}
 
 // clientConfig is the `client_config` of `token create --client`, shown once like the token.
 type clientConfig struct {
@@ -359,7 +378,10 @@ type clientEntry struct {
 	// envFile is the env file a stdio entry points the server at; empty when only the default home's
 	// stands, which the server reads by itself: the entry then carries no ENV_FILE.
 	envFile string
-	exe     string // stdio: the capsa binary, by path
+	// server is the base address of the capsa server a stdio entry is the bridge to (CAPSA_SERVER_URL): the
+	// entry of the setup, which opens no database. Empty: the entry is the direct database door's.
+	server string
+	exe    string // stdio: the capsa binary, by path
 }
 
 // stdioNote says what a stdio entry depends on.
@@ -371,10 +393,19 @@ const stdioNote = "the entry hands the server its configuration by reference (EN
 const stdioHomeNote = "the entry carries no ENV_FILE: the server reads the default home's env file by itself, and the CAPSA_TOKEN of the entry wins over it — " +
 	"a .env in the client's own working directory is read before the home's: name the file in ENV_FILE where one stands"
 
+// bridgeNote is said of a stdio entry that is the bridge's.
+const bridgeNote = "the entry runs `capsa mcp` as the bridge to the server at CAPSA_SERVER_URL, as the token in CAPSA_TOKEN: " +
+	"the client's binary opens no database and reads no env file, and capsa must stand on the machine where the client runs; " +
+	"the token is in the client's own entry, and over plain http it travels in the clear"
+
 // envFor is the environment a stdio entry hands the server: the token, and the env file when one is named.
+// The bridge's entry carries the server's address and the token, and no ENV_FILE.
 func (e *clientEntry) envFor(token string) map[string]string {
 	if e.transport != transportStdio {
 		return nil
+	}
+	if e.server != "" {
+		return map[string]string{serverEnv: e.server, tokenEnv: token}
 	}
 	if e.envFile == "" {
 		return map[string]string{tokenEnv: token}
@@ -384,10 +415,23 @@ func (e *clientEntry) envFor(token string) map[string]string {
 
 // stdioNote says what a stdio entry depends on.
 func (e *clientEntry) stdioNote() string {
-	if e.envFile == "" {
+	switch {
+	case e.server != "":
+		return bridgeNote
+	case e.envFile == "":
 		return stdioHomeNote
 	}
 	return stdioNote
+}
+
+// bridgedTo is the stdio entry as the bridge's: `capsa mcp`, by path, carried to the server at the base
+// address, as the token of the entry. No env file is named: the client's binary opens no database.
+func (e *clientEntry) bridgedTo(server string) (*clientEntry, error) {
+	if !httpURL(server) {
+		return nil, errors.New("the server's address is not one with the scheme http or https and a host")
+	}
+	e.exe, e.server = capsaPath(), server
+	return e, nil
 }
 
 // forToken is the client configuration with the token drawn into it.
@@ -413,6 +457,13 @@ func (e *clientEntry) forToken(token string) clientConfig {
 		out.Note = "`codex mcp add` reads the bearer from the CAPSA_TOKEN of Codex's environment; the toml carries it instead"
 	}
 	return out
+}
+
+// bridgeAddress is the base address of the server addr names, as CAPSA_HTTP_ADDR does: the address of /mcp
+// without its path, which a stdio entry of the setup hands `capsa mcp` as CAPSA_SERVER_URL.
+func bridgeAddress(addr string) string {
+	u, _ := mcpAddress("", addr)
+	return strings.TrimSuffix(u, "/"+mcpCommand)
 }
 
 // planClientEntry settles what the entry needs from this machine: the URL
@@ -526,6 +577,30 @@ func appliedNames() []string {
 		}
 	}
 	return names
+}
+
+// errExpiryForm is --expires in a form the flag does not take.
+var errExpiryForm = errors.New("--expires is a number and one of the clock's units — 30d, 12h, 90m — and more than zero")
+
+// expiryUnits are the units --expires reads, each as long as it lasts: a day, an hour, a minute, a second.
+var expiryUnits = map[byte]time.Duration{'d': 24 * time.Hour, 'h': time.Hour, 'm': time.Minute, 's': time.Second}
+
+// tokenLife reads --expires: a number and one of the clock's units. Empty is no expiry. A wrong form, zero or
+// less is the usage error, so nothing is minted under it.
+func tokenLife(flag string) (time.Duration, error) {
+	flag = strings.TrimSpace(flag)
+	if flag == "" {
+		return 0, nil
+	}
+	unit, ok := expiryUnits[flag[len(flag)-1]]
+	if !ok {
+		return 0, errExpiryForm
+	}
+	n, err := strconv.ParseFloat(strings.TrimSuffix(flag, flag[len(flag)-1:]), 64)
+	if err != nil || n <= 0 || math.IsNaN(n) || math.IsInf(n, 0) || n*float64(unit) > float64(math.MaxInt64) {
+		return 0, errExpiryForm
+	}
+	return time.Duration(n * float64(unit)), nil
 }
 
 // checkToolGroups refuses an unknown tool group as a usage error, before a token is minted.

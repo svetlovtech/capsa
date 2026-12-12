@@ -63,6 +63,11 @@ type Config struct {
 	// million (CAPSA_EMBEDDINGS_USD_PER_MTOK, CAPSA_RERANK_USD_PER_MTOK): nil names none, and the tokens stand alone.
 	EmbeddingsUSDPerMTok *float64
 	RerankUSDPerMTok     *float64
+	// EnvAdmin is the login of the administrator the environment names, while CAPSA_ADMIN_PASSWORD is
+	// set: every hand's change to that account is refused with ErrEnvAdmin. Empty — the password
+	// unset — no account is named, and none is protected. The protection is read from this field at
+	// the call; no mark of it is stored anywhere.
+	EnvAdmin string
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the chunk's breadcrumb and
@@ -92,6 +97,8 @@ type Service struct {
 	cfg    Config
 	// throttle counts the failed logins (users.go).
 	throttle *loginThrottle
+	// now is the clock a token's life is read against: time.Now, and a test's own.
+	now func() time.Time
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
@@ -109,6 +116,10 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	if cfg.RerankCandidates <= 0 {
 		cfg.RerankCandidates = defaultRerankCandidates
 	}
+	// The protected login is compared as it is stored: in lowercase, without the space around it.
+	if cfg.EnvAdmin != "" {
+		cfg.EnvAdmin = normalizeLogin(cfg.EnvAdmin)
+	}
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -118,7 +129,7 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle()}
+	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle(), now: time.Now}
 }
 
 // failoverOf is the failover under a provider, if there is one: the provider itself, or the one its query cache wraps.
