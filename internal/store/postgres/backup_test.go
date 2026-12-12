@@ -437,8 +437,15 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 		want = append(want, m.Version)
 	}
 	assert.Equal(t, want, versions)
-	made := tableNames(createTable, all[len(all)-1].sql)
-	require.NotEmpty(t, made, "the last file makes a table, and the open made it")
+	// The tables the open made: those of the last file IT APPLIED that makes one — never «the last file»: a later
+	// migration may add a column alone.
+	var made []string
+	for i := len(all) - 1; i >= 0 && len(made) == 0; i-- {
+		if all[i].Version > lastKept.Version {
+			made = tableNames(createTable, all[i].sql)
+		}
+	}
+	require.NotEmpty(t, made, "a file the open applied makes a table, and the open made it")
 	assert.True(t, hasTable(t, target, made[0]))
 	var concepts int64
 	i := slices.IndexFunc(d.Tables, func(tb TableCount) bool { return tb.Name == "concepts" })
