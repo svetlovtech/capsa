@@ -80,10 +80,9 @@
 
 .coverage {
   margin: var(--space-4) 0 0;
-  font-size: clamp(2.65rem, 4.7vw, 4.4rem);
-  font-weight: 550;
-  letter-spacing: -0.04em;
-  line-height: 1;
+  font-family: var(--font-mono);
+  font-size: var(--type-figure);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -181,8 +180,9 @@
 
 .today-totals dd {
   margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--type-figure);
+  font-weight: 400;
 }
 
 .bundle {
