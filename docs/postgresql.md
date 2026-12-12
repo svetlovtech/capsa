@@ -59,6 +59,17 @@ base already carries. Nothing of capsa is in it and it holds no key.
   runs it; on a data directory made before the line, an administrator runs it
   by hand. The binary reads neither of the two and needs neither: `capsa
   doctor` does not ask for them.
+- `pg_trgm` 1.6 is PostgreSQL's own, in the base's package, and is a **trusted**
+  extension: its control file in the image says `trusted = true`, and it was
+  measured there on 2026-12-12 — a role with no superuser's right and no
+  `CREATEDB` created it in a database it owns. The migration `0017` runs
+  `CREATE EXTENSION IF NOT EXISTS pg_trgm` in capsa's database at the upgrade. A
+  role that may not create in that database — not its owner, on an instance an
+  administrator keeps — gets it from the administrator before the upgrade:
+  `CREATE EXTENSION pg_trgm;` in capsa's database, once. Without it the server
+  refuses the migration — `permission denied to create extension "pg_trgm"`,
+  measured the same day — and nothing after it is applied
+  ([troubleshooting.md](troubleshooting.md)).
 - The NOTICE of the three (their copyright lines and the PostgreSQL Licence)
   is copied into the image at `/usr/share/doc/capsa-db/NOTICE` from
   [licenses/CAPSA-DB-NOTICE.txt](licenses/CAPSA-DB-NOTICE.txt).
@@ -410,6 +421,7 @@ Each is one statement, and no model is in the path of either search.
 | `chunks_by_words` | `chunks.text`, BM25 under `text_config = 'simple'` | By the migration `0002`, with the schema. |
 | `chunks_by_vector` | `embedding::vector(n)` by cosine distance (HNSW), where a vector stands and is `n` wide | When a store opens, at the width of the model in use. A second start changes nothing; a start at another width replaces it; a store with no width builds none. |
 | `chunks_by_norm_words` | `chunks.text_norm`, BM25 under `simple` | When the word search's normalisation is turned on for a store, and by nothing else. |
+| `chunks_by_trgm` | `chunks.text_norm`, trigrams under `gin_trgm_ops` (pg_trgm) | By the migration `0017`, at the upgrade; read by the nearest words' answer alone. |
 
 The vector column has no width, so its index is over the expression that casts
 to the provider's width, under a predicate that keeps out every vector of
@@ -637,11 +649,24 @@ many wait — a pass begins with it — and `capsa stats` answers it as
 the search reads a chunk's text. A chunk a later write takes over keeps the
 column as it had it, empty or not.
 
+### The nearest words
+
+When the word search answers no row — in the hybrid, when neither leg does —
+`SearchSimilar` answers the chunks nearest to the query:
+`word_similarity($1, k.text_norm)` above 0.6 through `<%`, the twenty most
+similar first, on the filter the two searches share. The threshold holds for its
+statement alone: a read-only transaction, `SET LOCAL`. `<%` is a bitmap index
+scan on `chunks_by_trgm`, and the similarity is computed on the candidates alone;
+an order by a `similarity()` computed on every row is a sequential scan, and is
+asked nowhere. The normalisation off, the column stands empty and nothing is
+answered. The figures and their day are in [the benchmark](benchmark.md).
+
 ### The grep
 
-The grep builds no index, and `EnsureSubstring` answers nil. A trigram index
-would be a third extension for an administrator to install. The grep is one
-statement, `strpos(lower(k.text), lower($1)) > 0`, on the same filter as the
+The grep builds no index of its own, and `EnsureSubstring` answers nil. The
+trigram index is the nearest words' (above), over the normalised words alone;
+the grep reads a chunk's text as written. The grep is one statement,
+`strpos(lower(k.text), lower($1)) > 0`, on the same filter as the
 two searches, in the order of the concepts' keys and the chunks' places. It
 ranks nothing and every hit's score is zero. Its cost is a scan of the chunks
 of the concepts the filter keeps, and no search of the product calls it:
@@ -1082,21 +1107,29 @@ stored vectors do. The one write keeps a created concept waiting for the pass,
 and makes both ends of an edge wait again on a changed write (§4).
 
 `NearPass` reads a page of the concepts that wait, by their keys after a cursor,
-and runs **one statement per concept**. `0006_near_model.sql` gives `concepts`
-its `near_model`: the identity that made its edges, empty until the pass ran
-for it. The statement, in the order of its parts:
+and runs **two statements per concept**: the first reads the key, the second
+searches by it and writes. `0006_near_model.sql` gives `concepts` its
+`near_model`: the identity that made its edges, empty until the pass ran for
+it. The second statement, in the order of its parts:
 
 1. **The guard.** The concept is found by its id, at the version the page read,
-   and still waiting.
+   and still waiting. Each of the two statements stands on it, so a key read
+   before a rewrite writes nothing.
 2. **Ready.** Every chunk carries a vector of the identity asked for. A concept
    with no chunk is ready; one with a chunk that is not the identity's stays
    waiting for a later pass.
-3. **The key.** The mean of the vectors, by the database's own `avg`. A mean
-   that is nothing, or of vectors that cancel, is no key: the concept is made
-   with no edge.
+3. **The key.** The mean of the vectors, by the database's own `avg`, read by
+   the first statement and given to the second as its parameter, cast as the
+   vector search casts its query. An index is ordered by a constant alone: a
+   key joined into the statement sorts the bundle's chunks whole, whatever the
+   size of the bundle. A mean that is nothing, or of vectors that cancel, is no
+   key: the concept is made with no edge.
 4. **The search.** The chunks of the bundle's concepts that are current and not
    Tasks, nearest to the key by the cosine distance: at most the concept's own
-   chunk count plus 13, since its own chunks come first.
+   chunk count plus 13, a constant, since its own chunks come first. The
+   statement runs in a transaction with the three settings of the vector
+   search's (§5), so the index goes on past its first candidates until the
+   limit is answered, in the exact order of the distance.
 5. **The three.** Each concept once, by its nearest chunk; itself left out; the
    higher cosine first and among equals the lower id. A target that is not
    current, or is a Task, is not in the search, so it gets no edge.
@@ -1105,8 +1138,8 @@ for it. The statement, in the order of its parts:
    with their scores. A concept the guard refuses answers no row, and nothing of
    it is written.
 
-The statement answers each edge made with the version its target had in the
-search. After each sixteen made concepts, and at the end of a page, their
+The second statement answers each edge made with the version its target had in
+the search. After each sixteen made concepts, and at the end of a page, their
 targets are read once: a source whose target has moved, or is gone, waits again,
 and the next pass makes its edges from what stands. Nothing here writes an
 audit row: an edge is not knowledge.
@@ -1114,14 +1147,14 @@ audit row: an edge is not knowledge.
 | Statement | What it filters, orders or guards by | Index |
 | --- | --- | --- |
 | The page of the waiting | `near_queued` is set, `key` after a cursor | `concepts_waiting_for_near` |
-| One concept's statement | `id` with `version` and `near_queued`; the chunks of the identity in a bundle | the primary keys, `chunks_by_vector_model`, `concepts_of_bundle` |
+| One concept's key | `id` with `version` and `near_queued`; the concept's chunks | the primary keys |
+| One concept's statement | `id` with `version` and `near_queued`; the chunks of the identity in a bundle, nearest to the key | `chunks_by_vector` in the order of the distance; beside it the primary keys, `chunks_by_vector_model`, `concepts_of_bundle` |
 | The read after a page | `id` | the primary key |
 | `NearOf` | the concept by `id`; its edges by `src_id` and `embedding_model` | the primary key of `near_edges` |
 | `CountNearWaiting` | `near_queued` is set | `concepts_waiting_for_near` |
 
-Here a mean is a vector like any
-other and `pgvector` compares it: one statement is the search, the ranking and
-the write.
+A mean is a vector like any other and `pgvector` compares it: the second
+statement is the search, the ranking and the write.
 
 - `NearOf` is one statement: the concept, the edges the identity made and their
   targets that are still current, the nearest first and at most the limit.

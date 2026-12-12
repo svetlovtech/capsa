@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/url"
@@ -191,6 +192,8 @@ type initOptions struct {
 	// defaultHome says --home named none: the home is the one whose env file every command reads when
 	// ENV_FILE names no file and no .env stands in the working directory (capsa.DefaultHome).
 	defaultHome bool
+	// notes say what the env file's lines made of the saved settings — identifiers and numbers alone.
+	notes []string
 }
 
 // removedFlag is the flag of a store capsa no longer reads, spelled in pieces so no line of this
@@ -443,7 +446,8 @@ func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []
 	for _, kv := range environ {
 		k, v, ok := strings.Cut(kv, "=")
 		if ok {
-			inEnv[k], empty[k] = true, v == ""
+			// A provider's blank value is no value: the file's stands, as an empty one does.
+			inEnv[k], empty[k] = true, v == "" || (initProviderKey(k) && strings.TrimSpace(v) == "")
 		}
 	}
 	kept := map[string]envLine{}
@@ -457,18 +461,73 @@ func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []
 		if !ok || !initPassed(k, mode) || in.decided[k] {
 			continue
 		}
-		if l, kept := kept[k]; kept && v == "" {
+		if initProviderKey(k) {
+			v = savedSetting(environ, old, k)
+		} else if l, kept := kept[k]; kept && v == "" {
 			v = l.value
 		}
 		passed = append(passed, envLine{k, v})
 	}
 	for k, l := range kept {
 		if !inEnv[k] {
+			if initProviderKey(k) {
+				l.value = savedSetting(environ, old, k)
+			}
 			passed = append(passed, l)
+		}
+	}
+	// A key the questions cleared that the environment or the old file names is written empty: an
+	// empty value is no fallback, and the file's wins over the environment's under a named ENV_FILE.
+	answered := map[string]bool{}
+	for _, l := range in.answers {
+		answered[l.key] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(in.decided)) {
+		if !answered[k] && savedSetting(environ, old, k) != "" {
+			passed = append(passed, envLine{k, ""})
+		}
+	}
+	in.notes = nil
+	dim, refusedDim := savedDim(environ, old)
+	if i := slices.IndexFunc(passed, func(l envLine) bool { return l.key == initKeyEmbedDim }); i >= 0 {
+		passed[i].value = strconv.Itoa(dim)
+		if refusedDim != "" {
+			in.notes = append(in.notes, fmt.Sprintf("%s: %s is not a width the service takes (%d to %d); the env file holds %d",
+				initKeyEmbedDim, refusedDim, initDimMin, initDimMax, dim))
+		}
+	}
+	if in.defaultHome {
+		// The environment wins over the default home's file, a value it holds blank too, and the wizard cannot
+		// change a shell: the document names each setting of a provider the shell holds over a line of the file
+		// that reads otherwise, and none where the two read the same.
+		written := slices.Concat(passed, in.answers)
+		firstEndpoint := slices.ContainsFunc(written, func(l envLine) bool {
+			return l.key == initKeyEmbedURL && l.value != ""
+		})
+		exported := map[string]bool{}
+		for _, l := range written {
+			v, inShell := envNamed(environ, l.key)
+			same := strings.TrimSpace(v) != "" && strings.TrimSpace(v) == strings.TrimSpace(l.value)
+			if inShell && initProviderKey(l.key) && !same {
+				exported[l.key] = true
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(exported)) {
+			note := k + " is exported in this shell and wins over the default home's env file: every later capsa " +
+				"command reads it — unset it in the shell"
+			if !firstEndpoint && (k == initFromEnv+"FALLBACK_URL" || k == initFromEnv+"FALLBACK_API_"+"KEY") {
+				note += ", or name the first endpoint (" + initKeyEmbedURL + ") in the env file"
+			}
+			in.notes = append(in.notes, note)
 		}
 	}
 	slices.SortFunc(passed, func(a, b envLine) int { return strings.Compare(a.key, b.key) })
 	return slices.Concat(lines, passed, in.answers)
+}
+
+// initProviderKey says a key is one of a provider's settings: read as the service reads it, trimmed.
+func initProviderKey(key string) bool {
+	return strings.HasPrefix(key, initFromEnv) || strings.HasPrefix(key, initRerankFromEnv)
 }
 
 func initPassed(key, mode string) bool {
@@ -790,7 +849,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	databaseURL, database, prepareErr := in.resolveDatabase(cmd, mode, parsed)
 	if prepareErr != nil {
 		stopped := initEnv(in, mode, "", os.Environ(), parsed)
-		doc := &initDoc{Home: home, EnvFile: envPath, defaultHome: in.defaultHome, Embeddings: in.embeddings(stopped),
+		doc := &initDoc{Home: home, EnvFile: envPath, defaultHome: in.defaultHome, Notes: in.notes, Embeddings: in.embeddings(stopped),
 			EmbeddingsProvider: providerView(stopped, initKeyEmbedURL, initKeyEmbedKey),
 			Reranker:           providerView(stopped, initKeyRerankURL, initKeyRerankKey),
 			Server:             initServerView{Mode: mode}, Database: database,
@@ -819,7 +878,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if in.dataDir != "" {
 		encrypted = diskEncryption(initMountTable, initBlockDir, in.dataDir)
 	}
-	doc := &initDoc{Home: home, EnvFile: envPath, defaultHome: in.defaultHome, Backup: backup, Embeddings: in.embeddings(lines),
+	doc := &initDoc{Home: home, EnvFile: envPath, defaultHome: in.defaultHome, Backup: backup, Notes: in.notes, Embeddings: in.embeddings(lines),
 		EmbeddingsProvider: providerView(lines, initKeyEmbedURL, initKeyEmbedKey),
 		Reranker:           providerView(lines, initKeyRerankURL, initKeyRerankKey),
 		Server:             initServerView{DataDir: in.dataDir, Encrypted: encrypted},
@@ -1151,6 +1210,9 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	} else {
 		_, _ = fmt.Fprintf(w, "home: %s — every later capsa command on this host: ENV_FILE=%s\n", doc.Home, shQuote(doc.EnvFile))
 	}
+	for _, note := range doc.Notes {
+		_, _ = fmt.Fprintln(w, note)
+	}
 	_, _ = fmt.Fprintf(w, "console: %s — sign in as %s", doc.Server.ConsoleURL, doc.Login)
 	switch {
 	case doc.Server.Mode == initModeDocker && len(doc.Server.compose) > 0:
@@ -1309,6 +1371,8 @@ type initDoc struct {
 	Applied *applied         `json:"applied,omitempty"`
 	Imports []initImportView `json:"imports"`
 	Stopped string           `json:"stopped,omitempty"`
+	// Notes say what the env file's lines made of the saved settings: identifiers and numbers alone.
+	Notes []string `json:"notes,omitempty"`
 	// handed are the clients whose entry was written by their own command and reads CAPSA_TOKEN from the
 	// client's environment; served, those whose entry was written, token and all; unwritten, those whose
 	// entry is printed in the document, to be added by hand. plugin says Claude Code's plugin was
