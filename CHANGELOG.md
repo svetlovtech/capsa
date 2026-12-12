@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
+A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.
+
 ### Added
 
 - **api** — `GET /api/v1/queries/misses` and `GET /api/admin/queries/misses`: what the agents asked and did not find — the searches whose newest ask in the window (1 to 31 days, 7 by default) found nothing or weakly, the empty first, with the counts of the window. The caller's reach is the statement's filter and weak is the search's own signal: `low_confidence` is kept on a logged search from now on. `capsa hook session-start` prints the counts of seven days and the first words in one line — `unanswered` in `json` — so an agent sees which knowledge is missing and stores it.
@@ -469,7 +473,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.6.0
 [0.5.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.2
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
