@@ -213,3 +213,27 @@ func TestWriteKeepsADestinationNamedWithASeparator(t *testing.T) {
 	require.NoError(t, err, "the destination that stood still stands")
 	assert.Empty(t, entries, "and is empty again")
 }
+
+// A directory the write made for a file it then failed to write is this call's too: a
+// destination that stood is empty again when the very first write fails.
+func TestWriteTakesBackTheDirectoryItMade(t *testing.T) {
+	previous := writeOne
+	t.Cleanup(func() { writeOne = previous })
+	writeOne = func(dir, name string) error {
+		// As the real write begins: the file's directory is made, then the write fails.
+		if err := os.MkdirAll(filepath.Join(dir, "concepts"), dirMode); err != nil {
+			return err
+		}
+		return errors.New("the disk is full")
+	}
+	dir := filepath.Join(t.TempDir(), "kb")
+	require.NoError(t, os.Mkdir(dir, dirMode))
+
+	n, err := Write(dir)
+
+	assert.Zero(t, n)
+	require.ErrorContains(t, err, "the disk is full")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the directory that stood is empty again: the one the write made is gone")
+}
