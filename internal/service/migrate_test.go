@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -641,7 +642,7 @@ func (r *rereadFails) MigrateBase(context.Context, *store.Bundle, string, store.
 }
 
 func (r *rereadFails) GetBundle(context.Context, string) (*store.Bundle, error) {
-	return nil, fmt.Errorf("the registry did not answer")
+	return nil, errors.New("the registry did not answer")
 }
 
 // A run whose move answered ErrMoved — another run moved the base — names the base as one that has a database only
@@ -654,7 +655,7 @@ func TestAMovedBaseWhoseRereadFailedStopsTheRun(t *testing.T) {
 	older := New(home, nil, logger, Config{})
 	_, err := older.CreateBundle(t.Context(), "agent", slug, "Older", "d")
 	require.NoError(t, err)
-	none := func(context.Context, string) (store.Store, error) { return nil, fmt.Errorf("no database is opened") }
+	none := func(context.Context, string) (store.Store, error) { return nil, errors.New("no database is opened") }
 	svc := New(&rereadFails{home}, nil, logger, Config{DatabasePerBase: true, OpenDatabase: none})
 
 	out, err := svc.MigrateBases(t.Context(), "cli:migrate-bases", nil, true)
