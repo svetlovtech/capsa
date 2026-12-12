@@ -1,0 +1,286 @@
+# The all-in-one image, ghcr.io/svetlovtech/capsa-standalone
+# (docker/standalone/Dockerfile): the database's image by its digest —
+# PostgreSQL 17 with pgvector and pg_textsearch — and the server's binary, for
+# a laptop, a demonstration and a branch's tests (docs/postgresql.md, §1). It
+# is built when the image's own files change — its Dockerfile, the ignore
+# file, the entrypoint, this file — and when the server changes, since the
+# binary is the image's: a Go file, the modules, the files the binary embeds,
+# the Dockerfile its build stage is copied from. On main a leg pushes its
+# platform's image by digest, under no tag, and the tags job joins the two
+# under sha-<commit> and 17. On a pull request and by hand (workflow_dispatch)
+# the image is loaded into the runner's docker and never pushed.
+#
+# A version tag is not made here: it is a release's, the day the release
+# workflow builds this image (docs/releases.md).
+#
+# The image is for linux/amd64 and linux/arm64, each built on the processor it
+# runs on — two jobs of one matrix, no emulation: the Go build cross-compiles
+# under BUILDPLATFORM, and the stages on the target run native. No tag of
+# either platform stands before both stand: the tags job's one command moves
+# both together.
+#
+# Every action is pinned to its commit with its release beside it, and every
+# checkout keeps no credential on the runner (AGENTS.md, §0).
+name: All-in-one image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docker/standalone/Dockerfile"
+      - "docker/standalone/Dockerfile.dockerignore"
+      - "docker/standalone-entrypoint.sh"
+      - ".github/workflows/standalone-image.yml"
+      - "Dockerfile"
+      - "go.mod"
+      - "go.sum"
+      - "**/*.go"
+      - "internal/**"
+      - "docker-compose*.yml"
+  pull_request:
+    paths:
+      - "docker/standalone/Dockerfile"
+      - "docker/standalone/Dockerfile.dockerignore"
+      - "docker/standalone-entrypoint.sh"
+      - ".github/workflows/standalone-image.yml"
+      - "Dockerfile"
+      - "go.mod"
+      - "go.sum"
+      - "**/*.go"
+      - "internal/**"
+      - "docker-compose*.yml"
+  workflow_dispatch:
+
+# Nothing is granted by default: every job declares what it needs.
+permissions: {}
+
+# A push in flight is never cancelled by a newer one: a tag moves only from a whole build.
+concurrency:
+  group: standalone-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/svetlovtech/capsa-standalone
+
+jobs:
+  # The pins are the other workflows', read in the tree on 2026-12-12;
+  # Dependabot moves them. A leg's runner is GitHub's own for its processor.
+  image:
+    name: Image (linux/${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      packages: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    # One name a leg: an empty value of one leg does not override another's.
+    outputs:
+      amd64: ${{ steps.digest.outputs.amd64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The image carries the notices of every module the binary bundles
+      # (scripts/thirdparty.sh --notices): the script fails here on a licence
+      # it does not know, before anything is pushed. No cache is read.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Third-party notices
+        run: scripts/thirdparty.sh --notices > THIRD-PARTY.md
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # On main: this platform's image, pushed by digest and under no tag —
+      # one build on its own runner, the way a multi-platform image is built
+      # on native runners (db-image.yml). The cache is written from main
+      # alone: a build that ships reads nothing a pull request may have
+      # written (zizmor's cache poisoning). The version label is the commit's:
+      # a release's tag is a release's to give.
+      - name: Build and push by digest
+        id: push
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/standalone/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            VERSION=${{ github.sha }}
+          cache-from: type=gha,scope=capsa-standalone-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=capsa-standalone-${{ matrix.arch }}
+
+      # Elsewhere — a pull request, a dispatch on a branch: loaded into the
+      # runner's docker and never pushed. A pull request reads the cache and
+      # writes none.
+      - name: Build and load (never pushed)
+        id: load
+        if: github.ref != 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/standalone/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: capsa-standalone:leg
+          build-args: |
+            VERSION=${{ github.sha }}
+          cache-from: type=gha,scope=capsa-standalone-${{ matrix.arch }}
+
+      # What the registry named the pushed image; a loaded image has no digest
+      # in a registry, and its ID stands in.
+      - name: The image's digest
+        id: digest
+        env:
+          ARCH: ${{ matrix.arch }}
+          VALUE: ${{ steps.push.outputs.digest || steps.load.outputs.imageid }}
+        run: echo "$ARCH=$VALUE" >> "$GITHUB_OUTPUT"
+
+      # The proof, on the leg's own runner: the image starts with a password
+      # and a port published on the runner's loopback alone, /readyz answers
+      # 200, both extensions stand in the database, the server speaks — /mcp
+      # answers tools/list to a token made in the container, where the
+      # entrypoint builds the database's address — and `docker stop` ends with
+      # PostgreSQL's clean shutdown in the container's log, the exit code 0.
+      # The stop window is the documented command's, `--stop-timeout 60` on the
+      # run: `docker stop` is given no `--time` of its own.
+      # The password is made for the run and printed nowhere. On main it is
+      # what was pushed, pulled back by its digest; elsewhere the loaded image.
+      - name: The proof
+        env:
+          REF: ${{ github.ref == 'refs/heads/main' && format('{0}@{1}', env.IMAGE, steps.push.outputs.digest) || 'capsa-standalone:leg' }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            docker pull --quiet "$REF" > /dev/null
+          fi
+          password="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          docker run -d --name capsa-standalone-proof --stop-timeout 60 -p 127.0.0.1::8116 -e POSTGRES_PASSWORD="$password" "$REF" > /dev/null
+          trap 'docker stop capsa-standalone-proof > /dev/null 2>&1 || true; docker rm --force capsa-standalone-proof > /dev/null 2>&1 || true' EXIT
+          port="$(docker port capsa-standalone-proof 8116/tcp | head -n 1)"
+          base="http://${port}"
+
+          ready=""
+          for _ in $(seq 60); do
+            if curl --silent --fail --max-time 5 "$base/readyz" > /dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ -z "$ready" ]; then
+            echo "::error::/readyz did not answer 200 in 60 seconds"
+            docker logs capsa-standalone-proof 2>&1 | tail -n 20
+            exit 1
+          fi
+          echo "/readyz: 200 on $base"
+
+          # In the container, as the superuser: the two extensions. The two
+          # defaults are the entrypoint's, made there and not in `docker exec`.
+          sql() { docker exec -i capsa-standalone-proof sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-capsa}" -v ON_ERROR_STOP=1 -At'; }
+          got="$(sql <<'SQL'
+          select string_agg(extname, ' ' order by extname) from pg_extension where extname in ('vector', 'pg_textsearch');
+          SQL
+          )"
+          test "$got" = "pg_textsearch vector" || { echo "::error::the database's extensions are: $got"; exit 1; }
+          echo "the extensions: $got"
+
+          # A token of this server's database, made through the entrypoint.
+          token="$(docker exec capsa-standalone-proof /usr/local/bin/standalone-entrypoint.sh token create --name proof --scopes read | jq -r .token)"
+          test -n "$token" && [ "$token" != null ] || { echo "::error::no token came back from the container"; exit 1; }
+          body='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"proof","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
+          status="$(curl --silent --show-error --max-time 20 -o "$RUNNER_TEMP/mcp.body" -w '%{http_code}' -X POST "$base/mcp" \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -H "Mcp-Method: tools/list" -H "Mcp-Name: tools/list" -H "MCP-Protocol-Version: 2026-07-28" \
+            -H "Accept: application/json, text/event-stream" --data "$body")"
+          test "$status" = 200 || { echo "::error::/mcp answered $status to tools/list"; exit 1; }
+          # The body is JSON, or a server-sent event whose data line is the answer.
+          answer="$(if head -c1 "$RUNNER_TEMP/mcp.body" | grep -q '{'; then cat "$RUNNER_TEMP/mcp.body"; else grep '^data:' "$RUNNER_TEMP/mcp.body" | sed 's/^data: *//' | jq -c 'select(.id == 1)'; fi)"
+          tools="$(jq -r '.result.tools | map(.name) | join(" ")' <<<"$answer")"
+          case " $tools " in
+            *" memory_search "*) echo "/mcp: 200, the tools of read: $tools" ;;
+            *) echo "::error::tools/list did not name memory_search: $tools"; exit 1 ;;
+          esac
+
+          # A stop is a clean shutdown: the exit code is the server's (0), and
+          # PostgreSQL's last line says it shut down — not a kill.
+          docker stop capsa-standalone-proof > /dev/null
+          code="$(docker inspect -f '{{.State.ExitCode}}' capsa-standalone-proof)"
+          last="$(docker logs capsa-standalone-proof 2>&1 | tail -n 1)"
+          echo "stopped: exit $code; the last line of the log: $last"
+          test "$code" = 0 || { echo "::error::docker stop ended with exit $code, want 0"; exit 1; }
+          case "$last" in
+            *"database system is shut down"*) ;;
+            *) echo "::error::the container's last line is not PostgreSQL's clean shutdown"; exit 1 ;;
+          esac
+
+  # The two tags move together, from one command, when both legs stand: the
+  # commit's, and 17, the PostgreSQL major of the base. Elsewhere there is
+  # nothing to join — the two images were never pushed — so the job checks
+  # that both legs answered, and pushes nothing.
+  tags:
+    name: Tags (sha-<commit>, 17)
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - name: Both legs answered
+        env:
+          AMD64: ${{ needs.image.outputs.amd64 }}
+          ARM64: ${{ needs.image.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          test -n "$AMD64" || { echo "::error::the linux/amd64 leg answered no image"; exit 1; }
+          test -n "$ARM64" || { echo "::error::the linux/arm64 leg answered no image"; exit 1; }
+          test "$AMD64" != "$ARM64" || { echo "::error::both legs answered the same image"; exit 1; }
+          echo "linux/amd64: $AMD64"
+          echo "linux/arm64: $ARM64"
+
+      - name: Set up Docker Buildx
+        if: github.ref == 'refs/heads/main'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # One command makes the list of the two images and puts both tags on it.
+      - name: Join the two under the two tags
+        if: github.ref == 'refs/heads/main'
+        env:
+          AMD64: ${{ needs.image.outputs.amd64 }}
+          ARM64: ${{ needs.image.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:17" \
+            "$IMAGE@$AMD64" "$IMAGE@$ARM64"
+          docker buildx imagetools inspect "$IMAGE:17"
