@@ -84,18 +84,18 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 18 193 | 18 193 |
-| `all` | `write` | 15 | 29 814 | 29 814 |
-| `all` | `all` | 15 | 29 814 | 29 814 |
-| `memory` | `read` | 5 | 11 976 | 11 976 |
-| `memory` | `write` | 8 | 17 307 | 17 307 |
-| `memory` | `all` | 8 | 17 307 | 17 307 |
-| `memory+lint` | `read` | 7 | 16 604 | 16 604 |
-| `memory+lint` | `write` | 10 | 21 935 | 21 935 |
-| `memory+lint` | `all` | 10 | 21 935 | 21 935 |
-| `memory+tasks` | `read` | 6 | 13 565 | 13 565 |
-| `memory+tasks` | `write` | 13 | 25 186 | 25 186 |
-| `memory+tasks` | `all` | 13 | 25 186 | 25 186 |
+| `all` | `read` | 8 | 18 173 | 18 173 |
+| `all` | `write` | 15 | 29 794 | 29 794 |
+| `all` | `all` | 15 | 29 794 | 29 794 |
+| `memory` | `read` | 5 | 11 956 | 11 956 |
+| `memory` | `write` | 8 | 17 287 | 17 287 |
+| `memory` | `all` | 8 | 17 287 | 17 287 |
+| `memory+lint` | `read` | 7 | 16 584 | 16 584 |
+| `memory+lint` | `write` | 10 | 21 915 | 21 915 |
+| `memory+lint` | `all` | 10 | 21 915 | 21 915 |
+| `memory+tasks` | `read` | 6 | 13 545 | 13 545 |
+| `memory+tasks` | `write` | 13 | 25 166 | 25 166 |
+| `memory+tasks` | `all` | 13 | 25 166 | 25 166 |
 | `core` | `read` | 3 | 7 471 | 7 471 |
 | `core` | `write` | 5 | 11 954 | 11 954 |
 | `core` | `all` | 5 | 11 954 | 11 954 |
@@ -281,7 +281,7 @@ most 256`.
 
 | Way | What it is |
 | --- | --- |
-| The feed | `memory_changes` since a cursor (§6): identifiers and versions, so a client fetches the changed concepts by path and compares the version. `0` is the beginning; an absent `since` is a baseline at the head. The home database's: with bases in databases of their own, the changes of a base in its own database are in no page, the base named or not (§6). |
+| The feed | `memory_changes` since a cursor (§6): identifiers and versions, so a client fetches the changed concepts by path and compares the version. `0` is the beginning; an absent `since` is a baseline at the head. The home database's: with bases in databases of their own, the changes of a base in its own database are in no page, the base named or not (§6). A base deleted is unknown to a call naming it; its `bundle.delete` row stands in the home's feed and answers a call naming no `bundle`, the base's database its own or not. |
 | The Events extension | `events/poll` reads the same feed by page; `events/stream` has each change sent as a frame while the stream is open: below. |
 | An automation | In OpenCode, a Code Mode script on an interval, with no model: it keeps `state` between runs and `send.prompt` steers the session only when something changed. In its code a tool's answer is an object already parsed and its `isError` is thrown. |
 | Resources | Not built (§9): a resource would give less than `memory_get`. |

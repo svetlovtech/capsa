@@ -37,8 +37,8 @@ const fieldVersion = "version"
 // own feed, which the tool never reads, so a page naming it is empty while its concepts change.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
-	Description: "To refetch what moved, list what changed since a cursor or since_time: concepts put, edited, deprecated, removed; tasks, imports; oldest first: cursor, time, kind, actor, bundle, path, version. " +
-		"Identifiers only, never content; nothing is pushed. path: one concept's rows. Home database's feed alone; a base's own database is not read.",
+	Description: "To refetch what moved, list what changed since a cursor or since_time: concepts, tasks, imports. Identifiers only, never content. " +
+		"path: one concept's rows. Home database's feed alone, never a base's own database; a deleted base's `bundle.delete` row answers a call naming no bundle, and naming the base finds none.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }
