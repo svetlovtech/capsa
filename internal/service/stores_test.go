@@ -217,6 +217,61 @@ func (f *everyBaseFixture) held(database string) bool {
 	return p.open[database] != nil && p.open[database].held > 0
 }
 
+// flakyProvider is an embeddings provider that counts its calls and fails its first: what a search over several
+// databases must read as one outcome, never as one database's vectors and another's words.
+type flakyProvider struct {
+	*embed.Fake
+	calls atomic.Int64
+}
+
+func (p *flakyProvider) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
+	if p.calls.Add(1) == 1 {
+		return nil, errors.New("the provider is down")
+	}
+	return p.Fake.Embed(ctx, texts, kind)
+}
+
+// A search asks the provider for the query's vector once, whatever the number of databases — two here, each asked
+// by both legs: every store is asked by the one vector, and the provider's one failure is every store's, the word
+// search answering in each with the reason named, as one database's does. Asked for the vectors by name, a search
+// that gave one database the words and another the vectors was an error.
+func TestASearchMakesTheQueryVectorOnceForEveryDatabase(t *testing.T) {
+	rows := []store.Bundle{{ID: "id-a", Slug: "base-a", Database: "b_a_da1b528"}, {ID: "id-b", Slug: "base-b", Database: "b_b_da1b528"}}
+	tok := &store.Token{ID: "tok", Name: "root", Scopes: []string{store.ScopeRead}}
+	for _, tc := range []struct {
+		name       string
+		mode       string
+		failsFirst bool
+		wantMode   string
+		wantFall   string
+	}{
+		{name: "hybrid, the provider answers", mode: ModeHybrid, wantMode: ModeHybrid},
+		{name: "vectors, the provider answers", mode: ModeVector, wantMode: ModeVector},
+		{name: "hybrid, the provider fails once", mode: ModeHybrid, failsFirst: true, wantMode: modeFTS, wantFall: "embedding provider failed"},
+		{name: "vectors, the provider fails once", mode: ModeVector, failsFirst: true, wantMode: modeFTS, wantFall: "embedding provider failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := everyBaseOf(t, rows...)
+			p := &flakyProvider{Fake: embed.NewFake(store.VectorDim)}
+			if !tc.failsFirst {
+				_, _ = p.Embed(t.Context(), nil, embed.Query) // the failed call is spent before the search
+			}
+			f.svc.embed = p
+			before := p.calls.Load()
+
+			res, err := f.svc.Search(t.Context(), tok, &Query{Text: "one", Mode: tc.mode, Limit: 10})
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, p.calls.Load()-before, "one call of the provider for the search")
+			assert.Equal(t, tc.wantMode, res.Mode)
+			assert.Len(t, res.Hits, 2, "a hit of each database")
+			assert.Contains(t, res.Fallback, tc.wantFall)
+			for name, b := range f.made {
+				assert.Zero(t, b.asksAfter.Load(), "%s: no ask reached a closed store", name)
+			}
+		})
+	}
+}
+
 // A search that names a base in a database of its own holds its store while it asks it and while the counts of its
 // show grow: another request's stores are opened under the search, and a hold is what keeps the registry from closing
 // this one for them.
