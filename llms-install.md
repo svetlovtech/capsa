@@ -80,7 +80,7 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 - `memory_get` (`read`): returns a concept whole.
 - `memory_list` (`read`): lists a bundle's concepts.
 - `memory_changes` (`read`): the feed of every write.
-- `memory_health` (`read`): the hygiene of a bundle.
+- `memory_health` (`read`): a bundle's hygiene, or its review.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
 - `task_list` (`read`): lists a bundle's tasks.
 - `memory_grep` (`read`): a literal search, off by default.
