@@ -654,21 +654,25 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 	return users, nil
 }
 
-// SetUserPassword replaces a user's password; the audit row `user.passwd` rides the request. The user's
-// sessions live on: `capsa user disable` is what ends them.
-func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string) error {
+// SetUserPassword replaces a user's password and ends every session of the user — in the same transaction
+// as the hash, so a password changed for fear of a leak closes what the old one opened — unless
+// keepSessions is set: a rotation by a script keeps them. The audit row `user.passwd` rides the request and
+// carries how many sessions ended and `keep_sessions`: never a password, never a hash. It answers how many
+// sessions ended.
+func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string, keepSessions bool) (int, error) {
 	if !ValidPassword(password) {
-		return ErrBadPassword
+		return 0, ErrBadPassword
 	}
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	h, err := hashPassword(password)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return wrap("set user password", s.repo.SetUserPassword(ctx, u.ID, h, &store.AuditRow{Actor: actor, Action: "user.passwd"}))
+	n, err := s.repo.SetUserPassword(ctx, u.ID, h, keepSessions, &store.AuditRow{Actor: actor, Action: "user.passwd"})
+	return n, wrap("set user password", err)
 }
 
 // SetUserDisabled disables a user or enables it again; a disabled user's sessions are deleted in the

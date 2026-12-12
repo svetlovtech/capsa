@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -51,7 +52,10 @@ func TestUserCommands(t *testing.T) {
 	code, out := runArgs(t, cmdUser, cmdUserAdd)
 	assert.Equal(t, exitUsage, code, out.stderr)
 	assert.Contains(t, out.stderr, "user add needs --login")
-	for _, args := range [][]string{{cmdUser, "passwd"}, {cmdUser, "disable", "a", "b"}, {cmdUser, "enable"}, {cmdUser, "list", argExtra}} {
+	for _, args := range [][]string{
+		{cmdUser, "passwd"}, {cmdUser, "passwd", "a", "b"}, {cmdUser, "passwd", "--no-such-flag", "a"},
+		{cmdUser, "disable", "a", "b"}, {cmdUser, "enable"}, {cmdUser, "list", argExtra},
+	} {
 		code, _ = runArgs(t, args...)
 		assert.Equal(t, exitUsage, code, "%v", args)
 	}
@@ -111,21 +115,56 @@ func TestUserCommands(t *testing.T) {
 	assert.NotContains(t, out.stdout, other)
 	assert.Empty(t, out.stderr, "with a user, the list says nothing more")
 
-	// passwd: an unknown login is an error; a new password signs in.
+	// passwd: an unknown login, an empty input and a password outside the bounds are failures, and a new
+	// password signs in.
 	svc := serviceOn(t, url)
 	code, out = runArgsStdin(t, other, cmdUser, "passwd", flagPasswordStdin, "nobody")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "not found")
-	code, out = runArgsStdin(t, "short\n", cmdUser, "passwd", flagPasswordStdin, "alice")
-	assert.Equal(t, exitFail, code)
-	assert.Contains(t, out.stderr, "8 to 1024 bytes")
+	for _, in := range []string{"short\n", ""} {
+		code, out = runArgsStdin(t, in, cmdUser, "passwd", flagPasswordStdin, "alice")
+		assert.Equal(t, exitFail, code, "the input is %q", in)
+		assert.Contains(t, out.stderr, "8 to 1024 bytes")
+	}
 	code, out = runArgsStdin(t, other+"\n", cmdUser, "passwd", flagPasswordStdin, "Alice")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "alice", got["login"])
+	assert.EqualValues(t, 0, got["sessions_ended"], "no session was open")
 	assert.NotContains(t, out.stdout+out.stderr, other)
 	_, _, err := svc.Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err, "the new password signs in")
+
+	// A password changed ends the user's sessions, and the answer counts them; --keep-sessions keeps
+	// them. A failed change ends none.
+	signIn := func() string {
+		token, _, err := svc.Login(t.Context(), "alice", other, "127.0.0.1")
+		require.NoError(t, err)
+		return token
+	}
+	ended := func(token string) bool {
+		_, err := svc.SessionToken(t.Context(), token)
+		return errors.Is(err, store.ErrNotFound)
+	}
+	one := signIn()
+	code, out = runArgsStdin(t, "", cmdUser, "passwd", flagPasswordStdin, "alice")
+	require.Equal(t, exitFail, code, out.stderr)
+	assert.False(t, ended(one), "a failed change ends no session")
+	two := signIn()
+	code, out = runArgsStdin(t, other+"\n", cmdUser, "passwd", flagPasswordStdin, "alice")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.Equal(t, "alice", got["login"])
+	assert.EqualValues(t, 3, got["sessions_ended"], "the sign-in above, and the two since")
+	assert.True(t, ended(one), "the sessions the user had are ended")
+	assert.True(t, ended(two))
+	kept := signIn()
+	code, out = runArgsStdin(t, other+"\n", cmdUser, "passwd", flagPasswordStdin, flagKeepSessions, "alice")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.EqualValues(t, 0, got["sessions_ended"])
+	assert.False(t, ended(kept), "--keep-sessions keeps the session")
+	assert.NotContains(t, out.stdout+out.stderr, other)
 
 	// disable: the sessions go in the same call, and the list carries the date.
 	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")

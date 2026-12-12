@@ -267,7 +267,7 @@ func TestNeitherHashReachesAnErrorOrAnAuditRow(t *testing.T) {
 		func() error { _, err := r.GetUserByLogin(ctx, "nobody"); return err }(),
 		func() error { _, err := r.GetSession(ctx, sessionHashOf(12)); return err }(),
 		func() error { return r.DeleteSession(ctx, sessionHashOf(12), nil) }(),
-		func() error { return r.SetUserPassword(ctx, "nobody", hashHeld, nil) }(),
+		func() error { _, err := r.SetUserPassword(ctx, "nobody", hashHeld, false, nil); return err }(),
 		func() error { return r.SetUserDisabled(ctx, "nobody", true, nil) }(),
 		func() error { _, err := r.CreateSession(ctx, "nobody", sessionHashOf(13), time.Hour, nil); return err }(),
 	} {
@@ -278,7 +278,9 @@ func TestNeitherHashReachesAnErrorOrAnAuditRow(t *testing.T) {
 	assert.NotContains(t, text, session)
 	assert.NotContains(t, text, hashHeld)
 
-	require.NoError(t, r.SetUserPassword(ctx, ada.ID, hashHeld, &store.AuditRow{Actor: "cli", Action: "user.password"}))
+	// The sessions are kept: the one made above is logged out below.
+	_, err = r.SetUserPassword(ctx, ada.ID, hashHeld, true, &store.AuditRow{Actor: "cli", Action: "user.password"})
+	require.NoError(t, err)
 	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, nil))
 	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, false, nil))
 	require.NoError(t, r.DeleteSession(ctx, session, &store.AuditRow{Actor: "user:ada", Action: "session.logout"}))
