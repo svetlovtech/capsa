@@ -8,7 +8,7 @@
 //     superuser, the server must have pgvector and pg_textsearch installed, and pg_textsearch must be preloaded
 //     (shared_preload_libraries).
 //   - A server of one's own runs as a child process: PG_BIN names its postgres binary, with initdb beside it.
-//   - One container per test binary, of PG_IMAGE or the default ghcr.io/svetlovtech/capsa-db:17. It needs Docker.
+//   - One container per test binary, of PG_IMAGE or the default ghcr.io/svetlovtech/capsa-pg:17. It needs Docker.
 //   - None of these is possible: the test is skipped, and the message names the three ways. A skip is not a pass.
 //
 // A started server takes its port from the loopback, asks no password and loads three libraries:

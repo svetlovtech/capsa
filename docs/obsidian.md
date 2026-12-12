@@ -1,0 +1,50 @@
+# Obsidian: a vault imports, a bundle is a folder of a vault
+
+Obsidian opens a folder of Markdown with YAML frontmatter as a vault and follows a Markdown link.
+Capsa meets it at both doors with no format of its own and no plugin: a vault imports once as a
+bundle, and a bundle exports as a folder the same vault opens. This page is the one place both
+directions are written.
+
+## A vault imports
+
+`capsa import --dir ~/notes/vault --slug notes --from obsidian` reads the vault once, converts it in
+memory and stores an OKF bundle — the same kind of bundle any directory imports. What the vault has:
+
+| The vault has | Capsa stores |
+|---|---|
+| A `[[wikilink]]` to a note | A link to that note's path. The name is resolved over the whole vault; an ambiguous name goes to the shortest path and is counted; a name no note has stays as written and makes no edge |
+| An embed, `![[note]]` | The same link |
+| A `#tag` in the body | An entry of the frontmatter's `tags` |
+| A note without a `type` | `type: Document` |
+| A file without frontmatter | Wrapped, as `--wrap` wraps a plain file |
+| `.obsidian/`, attachments, a canvas | Nothing: capsa takes Markdown alone; a link to an attachment keeps its path, and the file is not stored |
+| A frontmatter key OKF refuses | Dropped, and counted |
+
+The import's document counts each kind under `obsidian`, identifiers alone. The same vault imported
+again changes nothing, and so does what an export wrote. A note renamed in Obsidian imports as a
+delete and a create. Without the flag the same directory is stored as it is read, and the document
+names the flag.
+
+## A bundle is a folder of a vault
+
+`capsa export --slug notes --dir ~/notes/vault/capsa` writes the bundle into a sub-folder of the
+vault. Every file is a note: a concept at its path, and `index.md` beside them — the bundle's
+manifest in its frontmatter, one link per concept. The links are Markdown links, and Obsidian
+follows them. An export refuses a directory that is not empty, until `--yes`: the vault's own notes
+are never overwritten by a command, and that `--yes` is a person's decision. With
+`--since CURSOR` — the `cursor` an earlier export printed — only what changed since is written.
+
+## After edits, there is no sync
+
+Import again after edits: files that did not change are skipped, an edit made in Obsidian is stored
+at the next import, and an edit made by an agent is seen in Obsidian at the next export — never,
+when the folder is not exported again. There is no sync, in either direction, and none is planned
+([docs/design.md](design.md#7-decisions)).
+
+## What stays in the vault alone
+
+Attachments, canvas files and Dataview queries stay what they are: capsa stores Markdown alone and
+interprets none of the rest.
+
+The vault folder is the person's own; the copy in the database is protected as
+[docs/hardening.md](hardening.md) says.

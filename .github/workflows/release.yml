@@ -1,9 +1,10 @@
 # Release: on a v* tag, the binaries and archives through GoReleaser — with
 # the Linux packages (.deb/.rpm/.apk) and the Scoop manifest and Homebrew
 # cask it commits back into this repository — and the multi-platform image on
-# GHCR (ghcr.io/svetlovtech/capsa); then server.json is published to the MCP
-# Registry. On a push to main the same image job publishes the :edge tag; on a
-# pull request it only builds (push: false) to prove the Dockerfile. Before
+# GHCR (ghcr.io/svetlovtech/capsa-server; ghcr.io/svetlovtech/capsa is its
+# alias: the same build under the same tags); then server.json is published to
+# the MCP Registry. On a push to main the same image job publishes the :edge
+# tag; on a pull request it only builds (push: false) to prove the Dockerfile. Before
 # it, on every event but a dispatch, the image's gates: hadolint over the Dockerfile and
 # Trivy over the image built for one platform and never pushed — a job with
 # no right to push. A dispatch (one input, the tag) runs the
@@ -108,10 +109,13 @@ jobs:
   #   main        -> edge
   #   every event -> sha-<commit>
   #   pull_request: built (both platforms), never pushed.
+  #   The one build is pushed under two names: capsa-server, and capsa — its
+  #   alias, until a release says it is gone. Every tag is put on both, so a
+  #   pull of either name gets the same image.
   #   workflow_dispatch: not run — the tag's image exists; a dispatch is the registry job's.
   # -------------------------------------------------------------------------
   image:
-    name: Image (ghcr.io/svetlovtech/capsa)
+    name: Image (ghcr.io/svetlovtech/capsa-server)
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -157,7 +161,10 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/svetlovtech/capsa
+          # The name, then its alias: every tag below is made for both.
+          images: |
+            ghcr.io/svetlovtech/capsa-server
+            ghcr.io/svetlovtech/capsa
           flavor: |
             latest=auto
           tags: |
@@ -324,6 +331,32 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}
 
+      # The release's image must be under the name before the entry names it,
+      # and readable by a client logged in to nothing: this job logs in to no
+      # registry, so the read is an anonymous one. On a tag the image job has
+      # just pushed both names. On a dispatch the image job is skipped, and a
+      # release whose image stands under the alias alone stops here — nothing
+      # is stamped, and the line names the copy to make first. The version is
+      # the stamp's: the input's on a dispatch, the tag's otherwise. The
+      # runner's own buildx reads the registry (the GitHub-hosted runner
+      # image's reference, read on 2026-12-11: Docker Buildx 0.39.1), so no
+      # action is added and no pin moves.
+      - name: The release's image is under the name (an anonymous read)
+        env:
+          # Through the environment, never inline: an input is not code.
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${DISPATCH_TAG:-}"
+          version="${version#v}"
+          test -n "$version" || version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/svetlovtech/capsa-server:$version"
+          if ! docker buildx imagetools inspect "$image" > /dev/null 2>&1; then
+            echo "::error::$image is not in the registry for an anonymous read: copy the release's tags under the name first — docker buildx imagetools create -t ghcr.io/svetlovtech/capsa-server:<tag> ghcr.io/svetlovtech/capsa:<tag> — and keep the package public (docs/releases.md, The registry entry)"
+            exit 1
+          fi
+          echo "$image is in the registry, for a client logged in to nothing"
+
       - name: Stamp the release version into server.json
         env:
           # Through the environment, never inline: an input is not code.
@@ -348,7 +381,7 @@ jobs:
           jq --arg v "$version" \
             '.version = $v
              | del(.packages[0].version)
-             | .packages[0].identifier = "ghcr.io/svetlovtech/capsa:" + $v' \
+             | .packages[0].identifier = "ghcr.io/svetlovtech/capsa-server:" + $v' \
             server.json > server.tmp.json
           mv server.tmp.json server.json
           cat server.json
