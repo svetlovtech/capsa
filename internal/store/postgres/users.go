@@ -33,16 +33,15 @@ const userColumns = `id, login, password_hash, created_at, disabled_at, role, (S
 // sessionColumns is what a stored session answers, in scanSession's order. A session's data holds the login of
 // its user as it stood when the session was made, so the one read of a session names its token. The two last
 // are the user's grants as they stand where the session is read — the role and the bundles it is given with
-// the level on each, in slug order as the user's row answers them, and an empty list is none — so a grant
-// given, taken or moved to another level is seen at
+// the level on each, and an empty list is none — so a grant given, taken or moved to another level is seen at
 // the next request, with no new login. A grant carries the base's slug: a route names its base by it, and the
 // session's token is built from the one read. grantsOfInserted is for the RETURNING of the session's own
 // insert, grantsOfJoined for the read beside its user.
 const (
 	grantsOfInserted = `(SELECT usr.role FROM users usr WHERE usr.id = sessions.user_id),
-		(SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.slug), '[]'::json)
+		(SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.id), '[]'::json)
 			FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = sessions.user_id)`
-	grantsOfJoined = `u.role, (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.slug), '[]'::json)
+	grantsOfJoined = `u.role, (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.id), '[]'::json)
 		FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = u.id)`
 
 	sessionColumns = `id, user_id, data->>'user_login', hash, created_at, expires_at, last_seen_at, ` + grantsOfInserted
