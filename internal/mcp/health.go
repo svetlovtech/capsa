@@ -212,21 +212,27 @@ func reviewPageOf(rev *service.Review, rows []service.ReviewCandidate, more bool
 // fitReview fits a review's answer to the byte budget once the summary's rows
 // went as fitSummary cuts them: the page then loses candidates from its end,
 // and the cursor follows the last one kept — the rest is the next page, not
-// the console. When not one candidate fits beside the figures, the answer is
-// an error naming the budget: the page is never answered empty.
+// the console. The prefixes of the page are measured from the longest, each
+// as the answer it would be with its own cursor, and the first that fits is
+// kept: the cursor carries the last path kept, so a longer prefix can be the
+// shorter answer. The page's cap (100) bounds how many are measured. The
+// answer is never left over the budget, with a candidate or without one: the
+// figures alone under a budget that holds them not are an error naming the
+// budget — a page that fits, empty or not, is a success.
 func (o *healthOutput) fitReview(s *Server, rev *service.Review, in *healthInput, w reviewWindow) *gomcp.CallToolResult {
 	if s.fits(o) {
 		return nil
 	}
-	kept := fitRows(s, w.rows, func(rows []service.ReviewCandidate) any {
-		o.Review = reviewPageOf(rev, rows, true, in)
-		return o
-	})
-	if len(kept) == 0 && len(w.rows) > 0 {
-		return fail("memory_health", fmt.Errorf("the byte budget (%d bytes) cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES", s.opts.MaxResultBytes))
+	for n := len(w.rows); n > 0; n-- {
+		o.Review = reviewPageOf(rev, w.rows[:n], w.more || n < len(w.rows), in)
+		if s.fits(o) {
+			return nil
+		}
 	}
-	o.Review = reviewPageOf(rev, kept, w.more || len(kept) < len(w.rows), in)
-	return nil
+	if len(w.rows) == 0 {
+		return fail("memory_health", fmt.Errorf("the byte budget (%d bytes) cannot hold the review's figures beside the summary; raise CAPSA_MCP_MAX_RESULT_BYTES", s.opts.MaxResultBytes))
+	}
+	return fail("memory_health", fmt.Errorf("the byte budget (%d bytes) cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES", s.opts.MaxResultBytes))
 }
 
 // healthLines is a line for every bundle the token may read — a restricted

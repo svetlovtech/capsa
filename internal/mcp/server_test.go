@@ -1340,6 +1340,35 @@ func TestHealthReview(t *testing.T) {
 	assert.Contains(t, tiny.fails(toolMemoryHealth, `{"bundle":"ops","review":"all"}`), "cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES")
 }
 
+// A page's cursor compares the paths the review returns, and the candidates are ranked by them: two
+// unlinked notes, `notes/a` and `notes/a-b`, are two pages of one candidate — the linter's own order
+// is by the stored file — and neither is skipped nor answered twice.
+func TestHealthReviewWalksThePathsItReturns(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	_, err := f.svc.CreateBundle(t.Context(), tokenAdmin, "pair", "A pair", "Two unlinked notes")
+	require.NoError(t, err)
+	f.put(t, "pair", "notes/a", "---\ntype: Note\ntitle: A\n---\n# A\n")
+	f.put(t, "pair", "notes/a-b", "---\ntype: Note\ntitle: A B\n---\n# A B\n")
+
+	var pages []string
+	args := `{"bundle":"pair","review":"island","limit":1}`
+	for range 5 {
+		out := e.must(toolMemoryHealth, args)
+		paths := reviewPaths(t, out)
+		if len(pages) > 0 {
+			require.Len(t, paths, 1, "a page of one candidate")
+		}
+		pages = append(pages, paths...)
+		next, ok := out["review"].(map[string]any)["next_cursor"].(string)
+		if !ok {
+			break
+		}
+		args = `{"bundle":"pair","review":"island","limit":1,"cursor":"` + next + `"}`
+	}
+	assert.Equal(t, []string{"notes/a", "notes/a-b"}, pages, "two pages, a candidate each: both are answered and neither twice")
+}
+
 func TestTaskTools(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
