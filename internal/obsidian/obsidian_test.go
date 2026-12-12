@@ -76,6 +76,11 @@ func TestLine(t *testing.T) {
 		{"a tag inside a word is none", "a#b", "a#b", Stats{}, nil},
 		{"a tag beside a link", "[[Note#Heading]] #tag", "[Note#Heading](/Note.md#Heading)", Stats{LinksResolved: 1, TagsMoved: 1}, []string{"tag"}},
 		{"text that is not a tag's", "price#$5", "price#$5", Stats{}, nil},
+		{"a `#` in the label of a link is no tag", "[Note #abc](/Note.md#abc) #tag", "[Note #abc](/Note.md#abc)", Stats{TagsMoved: 1}, []string{"tag"}},
+		{"a `#` at the start of a label is no tag", "[#abc](/Note.md)", "[#abc](/Note.md)", Stats{}, nil},
+		{"the label of a second link is no tag's either", "[a #b](/Note.md) and [c #d](/Note.md)", "[a #b](/Note.md) and [c #d](/Note.md)", Stats{}, nil},
+		{"a wikilink inside a label is still a link", "[see [[Note]]](/Note.md)", "[see [Note](/Note.md)](/Note.md)", Stats{LinksResolved: 1}, nil},
+		{"a tag follows a label", "[Note #abc](/Note.md#abc) x #tag", "[Note #abc](/Note.md#abc) x", Stats{TagsMoved: 1}, []string{"tag"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,6 +155,30 @@ func TestConvert(t *testing.T) {
 	require.Len(t, b.Edges(), 2, "the unresolved link and the attachment are no edge")
 }
 
+// An alias may hold a space and a `#word`. What the adapter writes for it must not read as a tag by the
+// next conversion, or an export imported again would change the note.
+func TestConvertAliasWithAHashIsAFixedPoint(t *testing.T) {
+	v := Vault{Notes: []File{
+		{Path: "Note.md", Content: []byte("---\ntype: Document\n---\nA note.\n")},
+		{Path: "Use.md", Content: []byte("---\ntype: Document\n---\nSee [[Note#abc|Note #abc]] and [[Note|#abc]].\n")},
+	}}
+	first, st := Convert(v)
+	require.Equal(t, Stats{Converted: 2, LinksResolved: 2}, st)
+	require.Equal(t, "---\ntype: Document\ngenerated:\n  by: process:obsidian-import\n---\nSee [Note #abc](/Note.md#abc) and [#abc](/Note.md).\n", first.Concepts[1].Content)
+
+	again := Vault{}
+	for _, c := range first.Concepts {
+		again.Notes = append(again.Notes, File{Path: c.ID + ".md", Content: []byte(c.Content)})
+	}
+	second, st := Convert(again)
+	require.Equal(t, Stats{Converted: 2}, st, "no tag moved and nothing was resolved anew")
+	require.Len(t, second.Concepts, 2)
+	for i, c := range first.Concepts {
+		require.Equal(t, c.Content, second.Concepts[i].Content, c.ID)
+		require.Equal(t, c.Tags, second.Concepts[i].Tags, c.ID)
+	}
+}
+
 func TestWrapHasNoClock(t *testing.T) {
 	f := File{Path: "Plain.md", Content: []byte("# Plain\n\nA #tag and [[Plain]].\n")}
 	first, _ := Convert(Vault{Notes: []File{f}})
@@ -187,6 +216,8 @@ func FuzzLine(f *testing.F) {
 	f.Add("`[[[")
 	f.Add("\\[[Note\\|a]]")
 	f.Add("#/a/#1984/ü")
+	f.Add("[[Note#abc|Note #abc]]")
+	f.Add("[a #b](/Note.md) [c #d](x.png) #e")
 	f.Fuzz(func(t *testing.T, line string) {
 		var st Stats
 		r := &rewriter{ix: NewIndex(vaultFiles), st: &st, tags: map[string]bool{}}

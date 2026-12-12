@@ -53,6 +53,8 @@ func (r *rewriter) body(text string) string {
 // line rewrites one line outside code: a wikilink becomes a link, an embed a link, a tag is taken out.
 func (r *rewriter) line(s string) string {
 	var b strings.Builder
+	// labelEnd is where the label of a Markdown link ends — none is open while it is zero.
+	labelEnd := 0
 	i := 0
 	for i < len(s) {
 		c := s[i]
@@ -90,7 +92,15 @@ func (r *rewriter) line(s string) string {
 				b.WriteString(out)
 			}
 			i += width
-		case c == '#' && tagStart(s, i):
+		case c == '[':
+			// The label of a Markdown link is no tag's: what a conversion wrote for an alias —
+			// "[Note #abc](/Note.md#abc)" — must read the same by the next conversion.
+			if i >= labelEnd {
+				labelEnd = i + linkLabel(s, i)
+			}
+			b.WriteByte(c)
+			i++
+		case c == '#' && tagStart(s, i) && i >= labelEnd:
 			tag, n := tagAt(s[i+1:])
 			if n == 0 {
 				b.WriteByte(c)
@@ -151,6 +161,16 @@ func (r *rewriter) link(inner string) string {
 		label = target
 	}
 	return "[" + label + "](" + href + ")"
+}
+
+// linkLabel is how many bytes the label of a Markdown link takes from its "[", through its "]"; zero when
+// i is none — the "]" must have "(" after it.
+func linkLabel(s string, i int) int {
+	j := strings.IndexByte(s[i+1:], ']')
+	if j < 0 || !strings.HasPrefix(s[i+1+j:], "](") {
+		return 0
+	}
+	return j + 2
 }
 
 // splitAlias divides the inside of a wikilink at its `|`, the form a table writes as `\|` too.
