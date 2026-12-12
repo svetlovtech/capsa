@@ -150,6 +150,22 @@ func (s *Store) RelinkTo(ctx context.Context, src store.RelinkSource, links []st
 		paths = []string{}
 	}
 	err = s.transact(ctx, func(tx *sql.Tx) error {
+		// The guard of every write of a base's rows: the base's registry row is held FOR SHARE to the commit, so a
+		// move waits for a relink in flight and a relink that waits for a move answers ErrMoved — its pass there links
+		// the concept again. A source that stands in no base is gone: stale, as one rewritten.
+		var held int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM concepts WHERE key = $1`, src.Key).Scan(&held); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errRelinkStale
+			}
+			return mapErr(err)
+		}
+		if err := holdConceptBase(ctx, tx, held); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return errRelinkStale
+			}
+			return err
+		}
 		// The row is locked by the statement that judges the version, and holds the lock to the commit: a write
 		// that rewrote the source makes this one answer no row, and one that comes behind waits. A concept with
 		// no link carries no link_paths, as the write stores it.

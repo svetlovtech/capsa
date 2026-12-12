@@ -60,8 +60,20 @@ func (s *Store) GrowReads(ctx context.Context, deltas []store.ReadDelta, _ ...st
 		ids, vectors, words = append(ids, id), append(vectors, d.ShownVector), append(words, d.ShownWord)
 		weights, opened = append(weights, d.ShownW), append(opened, d.Opened)
 	}
-	if _, err := s.db.ExecContext(ctx, growReadsSQL, ids, vectors, words, weights, opened); err != nil {
-		return fmt.Errorf("concept reads: %w", mapErr(err))
+	// A count is a write of a base's rows, and takes the guard of one: the registry's rows of the concepts' bases
+	// are held FOR SHARE to the commit, so a move waits for a count in flight — its rows are in the copy — and a
+	// count that waits for a move answers ErrMoved and grows nothing in the home. The service counts it as lost.
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := holdConceptsBase(ctx, tx, ids); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, growReadsSQL, ids, vectors, words, weights, opened); err != nil {
+			return mapErr(err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("concept reads: %w", err)
 	}
 	return nil
 }

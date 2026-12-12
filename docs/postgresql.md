@@ -414,6 +414,52 @@ none.
   `CREATEDB`; a template that is missing is stood first as a start stands it.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
+- **The move of a base out of the home.** `capsa migrate-bases` moves the
+  bases an older installation keeps in the home into a database each — once,
+  when `CAPSA_DATABASE_PER_BASE` is turned on. With it off the command refuses:
+  no base has a database, and a registry row naming one would make a base
+  invisible. Without `--yes` it is a dry run: the plan — a base, its rows by
+  table, the database it would take — and nothing written. A base's move is one
+  request. In the home's transaction the base's row in the registry is taken
+  `FOR UPDATE` first and the ten tables that hold the base's rows in `SHARE`
+  mode after it, so every write in flight has ended before a row is read and
+  none begins: the rows are one snapshot. Every row of the base moves — its own
+  row, the concepts with their chunks, vectors and words, the versions, the
+  tags, the links, the near edges, the notes, the leases and the ranks, the
+  reads and the audit rows — under the ids they had, written into the new
+  database in one transaction of its own. There the identity sequences
+  (`concepts`, `tags`, `task_notes`) start one past the greatest id moved. The
+  audit log has no sequence: its next number is read under a lock, so the
+  move's row, `bundle.migrate`, stands in both logs under one number — the
+  home's next. The base's counter starts above the home's head at the move, no
+  number is used twice in either log, and a cursor held before the move resumes
+  right after it. Verified there — the counts by table equal, one concept read
+  — the home forgets the rows, the registry names the database and the audit
+  row is written, in one commit. The home keeps its own rows and every other
+  base's; the base's own row stays in it as the registry's. A failure before
+  that commit leaves the home as it was and drops the database that was made;
+  one that could not be dropped is dropped by the next move, for no registry
+  row names it. A write of the base that waited for a move — a concept's
+  write, a list, a task's note, its claim, the renewal or the release of its
+  lease, its rank, a count of a concept's reads, a relink — answers
+  `ErrMoved`, and nothing lands in the home: the write is made again in the
+  database the registry names, and a count or a relink is skipped.
+- **The guard of a write.** In the home every write of a base's rows holds the
+  base's row in the registry in share mode for its transaction, so a move waits
+  for every write in flight — its rows are in the copy — and a write that
+  waits for a move reads the row as the move left it. In a base's own database
+  the same statement finds the base's own row and holds that: no connection of
+  the home's pool is taken, for a base that names a database is never moved
+  again.
+- **The window of a move.** A pass of the worker over every base at once — a
+  chunk's vector, the near edges, the normalised words, the ranks, the leases
+  that ran out — that is in flight while a base moves loses what it wrote
+  into the home for that base, and its next pass closes the loss in the base's
+  database: a chunk left pending is embedded there and a lease that ran out is
+  released there. A count of a concept's reads in the window is lost, as a
+  failed flush of the counts is. `capsa migrate-bases` is run while no import
+  is in flight; the import is guarded concept by concept, so nothing is lost
+  either way.
 - **A database dropped by hand.** Every path of the base answers 503 naming the
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.

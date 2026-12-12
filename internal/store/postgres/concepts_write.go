@@ -205,6 +205,12 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				return res, read, fmt.Errorf("upsert concept: %w", mapErr(err))
 			}
 		}
+		if stands {
+			// The base stands: the write holds its registry's row to its end, and answers ErrMoved when a move took the base.
+			if err := holdBase(ctx, tx, b.ID); err != nil {
+				return res, read, fmt.Errorf("upsert concept: %w", err)
+			}
+		}
 		if stored != nil {
 			read = stored.Version
 		}

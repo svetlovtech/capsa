@@ -132,6 +132,10 @@ func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text 
 	}
 	var note store.TaskNote
 	err = s.transact(ctx, func(tx *sql.Tx) error {
+		// The write's side of a base's move: the registry's row is held to the end, and a base that was moved refuses the note.
+		if err := holdBase(ctx, tx, bundleID); err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
 		var at time.Time
 		err := tx.QueryRowContext(ctx, addNote, conceptID, bundleID, path, tokenID, text).Scan(&note.ID, &at)
 		switch {

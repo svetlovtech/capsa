@@ -1,0 +1,646 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"maps"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A base's rows — in every table that holds them, with the ids and the numbers they had — are carried into another
+// database as they stood, and nothing of another base's goes with them. The home is only read: its transaction is
+// rolled back at the end and it still holds every row.
+func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
+	s, db, dsn := openedURL(t)
+	ctx := t.Context()
+	pg := emptyWithExtensions(t)
+	templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+	const name = "b_copybase"
+	require.NoError(t, s.CreateDatabase(ctx, name, store.TemplateDatabase))
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.TemplateDatabase+`" WITH (FORCE)`)
+	})
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	other, err := New(ctx, ddb)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = other.Close() })
+
+	// Two bases in the home: the first moves, with a task's note, a link, a near edge and a read; the second stays.
+	for _, q := range []string{
+		`INSERT INTO bundles (id, slug, data, created_at, updated_at) VALUES ('b1', 'one', '{}'::jsonb, now(), now())`,
+		`INSERT INTO bundles (id, slug, data, created_at, updated_at) VALUES ('b2', 'two', '{}'::jsonb, now(), now())`,
+		`INSERT INTO concepts (id, bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+			OVERRIDING SYSTEM VALUE VALUES
+			(7, 'b1', 'x', 'one/x', 'Concept', 'stable', 3, 'h', '{}'::jsonb, now(), now()),
+			(8, 'b1', 'y', 'one/y', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now()),
+			(9, 'b2', 'z', 'two/z', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now())`,
+		`INSERT INTO chunks (concept_id, ord, text, embedding, embedding_model, pending, data)
+			VALUES (7, 0, 'words of a chunk', '[1,2,3]', 'fake', false, '{}'::jsonb)`,
+		`INSERT INTO versions (concept_id, version, actor, imported, data, created_at)
+			VALUES (7, 3, 'cli:test', false, '{}'::jsonb, now()), (8, 1, 'cli:test', false, '{}'::jsonb, now())`,
+		`INSERT INTO tags (id, name) OVERRIDING SYSTEM VALUE VALUES (11, 't'), (12, 'u')`,
+		`INSERT INTO concept_tags (concept_id, tag_id, position) VALUES (7, 11, 0), (9, 12, 0)`,
+		`INSERT INTO links (src_id, kind, dst_id) VALUES (7, 'link', 8)`,
+		`INSERT INTO near_edges (src_id, dst_id, score, embedding_model) VALUES (7, 8, 0.5, 'fake')`,
+		`INSERT INTO task_notes (id, concept_id, at, data) OVERRIDING SYSTEM VALUE VALUES (21, 7, now(), '{}'::jsonb)`,
+		`INSERT INTO concept_reads (concept_id, shown_vector) VALUES (7, 5)`,
+		`INSERT INTO audit_log (seq, action, bundle_id, path, data)
+			VALUES (900, 'concept.put', 'b1', 'one/x', '{}'::jsonb), (901, 'concept.put', 'b2', 'two/z', '{}'::jsonb)`,
+	} {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }() // the copy only reads the home
+	dconn, err := ddb.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { _ = dconn.Close() }()
+	dtx, err := dconn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	got, err := copyBase(ctx, conn, tx, "b1", dconn)
+	require.NoError(t, err)
+	require.NoError(t, setBaseSequences(ctx, dtx))
+	require.NoError(t, dtx.Commit())
+
+	before, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	after, err := baseRowCounts(ctx, ddb, "b1")
+	require.NoError(t, err)
+	assert.Len(t, before, len(baseTables), "every table that holds a base's rows is counted")
+	assert.Equal(t, map[string]int64{"bundles": 1, "concepts": 2, "chunks": 1, "versions": 2, "tags": 1, "concept_tags": 1,
+		"links": 1, "near_edges": 1, "task_notes": 1, "concept_reads": 1, "audit_log": 1}, before)
+	assert.Equal(t, before, got, "the copy answers what it wrote")
+	assert.Equal(t, before, after, "the other database holds what the home holds")
+
+	var (
+		id, note, tag, seq int64
+		embedding          string
+	)
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT id FROM concepts WHERE key = 'one/x'`).Scan(&id))
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT id FROM task_notes`).Scan(&note))
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT id FROM tags`).Scan(&tag))
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT seq FROM audit_log`).Scan(&seq))
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT embedding::text FROM chunks`).Scan(&embedding))
+	assert.EqualValues(t, 7, id, "a concept keeps its id")
+	assert.EqualValues(t, 21, note, "a note keeps its id")
+	assert.EqualValues(t, 11, tag, "a tag keeps its id")
+	assert.EqualValues(t, 900, seq, "an audit row keeps its number")
+	assert.Equal(t, "[1,2,3]", embedding, "a vector is carried as it was")
+
+	// The other base's rows are not there, and the home still holds them all.
+	there := map[string]int64{"concepts": 2, "tags": 1, "audit_log": 1}
+	still := map[string]int64{"concepts": 3, "tags": 2, "audit_log": 2}
+	for table := range there {
+		var n int64
+		require.NoError(t, ddb.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n))
+		assert.Equal(t, there[table], n, table+" in the other database")
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n))
+		assert.Equal(t, still[table], n, table+" in the home")
+	}
+
+	// The sequences stand one past the greatest id moved: the next row of each takes a number no moved row has.
+	var next int64
+	require.NoError(t, ddb.QueryRowContext(ctx, `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+		VALUES ('b1', 'n', 'one/n', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now()) RETURNING id`).Scan(&next))
+	assert.EqualValues(t, 9, next, "a concept")
+	require.NoError(t, ddb.QueryRowContext(ctx, `INSERT INTO tags (name) VALUES ('v') RETURNING id`).Scan(&next))
+	assert.EqualValues(t, 12, next, "a tag")
+	require.NoError(t, ddb.QueryRowContext(ctx, `INSERT INTO task_notes (concept_id, at, data) VALUES (7, now(), '{}'::jsonb) RETURNING id`).Scan(&next))
+	assert.EqualValues(t, 22, next, "a note")
+}
+
+// movedRow is a row of the audit log as both logs are compared: the number and what the row carries.
+type movedRow struct {
+	seq          int64
+	at           bool
+	bundle       sql.Null[string]
+	action, path string
+	changed      bool
+	data         string
+}
+
+// auditRowsOf is the audit log's rows that name a bundle, and the rows of no base for "", oldest first.
+func auditRowsOf(t *testing.T, q querier, bundleID string) []movedRow {
+	t.Helper()
+	rows, err := q.QueryContext(context.Background(), `SELECT seq, at IS NOT NULL, action, bundle_id, path, changed, data::text
+		FROM audit_log WHERE bundle_id IS NOT DISTINCT FROM NULLIF($1, '') ORDER BY seq`, bundleID)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var out []movedRow
+	for rows.Next() {
+		var r movedRow
+		require.NoError(t, rows.Scan(&r.seq, &r.at, &r.action, &r.bundle, &r.path, &r.changed, &r.data))
+		out = append(out, r)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+// migrateFixture is a home with two bases and the template at the head: b1 — two concepts, a chunk, a link, an
+// audit row 900 — and b2 — a concept and an audit row 901; 950, the row of no base, is the home's head. It answers
+// the name b1 takes and an opener of a database of the same server as a store.
+func migrateFixture(t *testing.T) (s *Store, db *sql.DB, dsn, name string, open store.OpenDatabase) {
+	t.Helper()
+	s, db, dsn = openedURL(t)
+	ctx := t.Context()
+	pg := emptyWithExtensions(t)
+	templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+	name = store.DatabaseName("b1", "one")
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.TemplateDatabase+`" WITH (FORCE)`)
+	})
+	for _, q := range []string{
+		`INSERT INTO bundles (id, slug, data, created_at, updated_at) VALUES ('b1', 'one', '{}'::jsonb, now(), now())`,
+		`INSERT INTO bundles (id, slug, data, created_at, updated_at) VALUES ('b2', 'two', '{}'::jsonb, now(), now())`,
+		`INSERT INTO concepts (id, bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+		OVERRIDING SYSTEM VALUE VALUES
+		(7, 'b1', 'x', 'one/x', 'Concept', 'stable', 3, 'h', '{}'::jsonb, now(), now()),
+		(8, 'b1', 'y', 'one/y', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now()),
+		(9, 'b2', 'z', 'two/z', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now())`,
+		`INSERT INTO chunks (concept_id, ord, text, embedding, embedding_model, pending, data)
+		VALUES (7, 0, 'words of a chunk', '[1,2,3]', 'fake', false, '{}'::jsonb)`,
+		`INSERT INTO links (src_id, kind, dst_id) VALUES (7, 'link', 8)`,
+		`INSERT INTO audit_log (seq, action, bundle_id, path, data)
+		VALUES (900, 'concept.put', 'b1', 'one/x', '{}'::jsonb), (901, 'concept.put', 'b2', 'two/z', '{}'::jsonb),
+		(950, 'bundle.create', NULL, 'two', '{}'::jsonb)`,
+	} {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+	open = func(ctx context.Context, database string) (store.Store, error) {
+		ddb, err := Open(mustInDatabase(t, dsn, database))
+		if err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() { _ = ddb.Close() })
+		return New(ctx, ddb)
+	}
+	return s, db, dsn, name, open
+}
+
+// A base moves out of the home into a database of its own: its rows stand there with the ids and the numbers they
+// had, the home forgets them and its registry names the database, the move's row stands in both logs under one
+// number above the home's head, and the other base is not touched. A second move is refused and changes nothing.
+func TestMigrateBaseMovesABaseIntoItsOwnDatabase(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+	before, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+
+	moved, err := s.MigrateBase(ctx, b, dsn, open, audit)
+	require.NoError(t, err)
+	assert.Equal(t, &store.BaseMigration{Bundle: "one", Database: name, Rows: before, Head: 951}, moved)
+
+	// The home: the registry names the database; of the base's rows stand its own — the registry's — and the move's.
+	var named string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1'`).Scan(&named))
+	assert.Equal(t, name, named)
+	after, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	left := map[string]int64{}
+	for k := range before {
+		left[k] = 0
+	}
+	left["bundles"], left["audit_log"] = 1, 1
+	assert.Equal(t, left, after, "the home keeps the registry's row and the move's row alone")
+	other, err := baseRowCounts(ctx, db, "b2")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, other["concepts"], "the other base's concept stands")
+	assert.EqualValues(t, 1, other["audit_log"], "the other base's audit row stands")
+
+	// The base's database holds what the home held — the vector as it was — and the move's row, the one the home's took.
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	there, err := baseRowCounts(ctx, ddb, "b1")
+	require.NoError(t, err)
+	withRow := maps.Clone(before)
+	withRow["audit_log"]++
+	assert.Equal(t, withRow, there)
+	var embedding string
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT embedding::text FROM chunks`).Scan(&embedding))
+	assert.Equal(t, "[1,2,3]", embedding)
+	home_ := auditRowsOf(t, db, "b1")
+	assert.Len(t, home_, 1, "the home keeps of the base's log the move's row alone")
+	assert.Equal(t, home_, auditRowsOf(t, ddb, "b1")[1:], "the move's row is the same in both logs, under one number")
+	assert.Equal(t, int64(951), home_[0].seq)
+	assert.Equal(t, int64(951), home_[0].seq, "the move's row is the home's head, one past the row of no base")
+	assert.Equal(t, []movedRow{{seq: 950, at: true, action: "bundle.create", path: "two", changed: true, data: "{}"}},
+		auditRowsOf(t, db, ""), "the row of no base stays in the home")
+	assert.Equal(t, movedRow{seq: 900, at: true, bundle: sql.Null[string]{V: "b1", Valid: true}, action: "concept.put", path: "one/x",
+		changed: true, data: "{}"}, auditRowsOf(t, ddb, "b1")[0], "the base's own row keeps its number")
+
+	// The move is a change of the feed: a cursor held before it — at the home's head — answers the move's row in the
+	// home's feed and in the base's database's, at the number the home's row took, with no path; and in the base's
+	// database a row written after the move stands above it, so the same cursor goes on from the move and never
+	// answers what the base wrote before it.
+	base, err := open(ctx, name)
+	require.NoError(t, err)
+	for _, st := range []store.Store{s, base} {
+		page, head, err := st.Changes(ctx, 950, 10, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(951), head)
+		if assert.Len(t, page, 1) {
+			assert.Equal(t, store.Change{Cursor: 951, At: page[0].At, Kind: "bundle.migrate", Actor: "cli:migrate", Bundle: "one"}, page[0])
+		}
+	}
+	page, _, err := base.Changes(ctx, 951, 10, nil)
+	require.NoError(t, err)
+	assert.Empty(t, page, "nothing of the base stands above the move yet")
+	require.NoError(t, base.Audit(ctx, "", "cli:x", "concept.put", "b1", "one/y", json.RawMessage(`{}`)))
+	page, head, err := base.Changes(ctx, 951, 10, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(952), head)
+	if assert.Len(t, page, 1) {
+		assert.Equal(t, int64(952), page[0].Cursor)
+	}
+
+	// A base that names a database is left: the second move is refused and the database stands.
+	_, err = s.MigrateBase(ctx, b, dsn, open, audit)
+	require.ErrorIs(t, err, store.ErrMoved)
+	stands, err := s.HasDatabase(ctx, name)
+	require.NoError(t, err)
+	assert.True(t, stands)
+}
+
+// A move that fails after its database was made takes the database back and leaves the home as it was; a database
+// that stands registered for no base is dropped before the move and the answer says so; one a base is registered
+// in is never dropped.
+// A base whose rows hold the home's head — an installation of one base, or the base written last — moves under one
+// number still: the home writes its row before it forgets the old ones, so it takes the number the base's database
+// wrote, and a cursor at the home's head before the move answers the row in both feeds.
+func TestAMoveWhoseRowsHoldTheHomesHeadWritesOneNumberInBothLogs(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	for _, q := range []string{
+		`DELETE FROM audit_log WHERE seq = 950`,
+		`UPDATE audit_log SET seq = 902 WHERE seq = 900`,
+	} {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+
+	moved, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, audit)
+	require.NoError(t, err)
+	assert.Equal(t, int64(903), moved.Head, "one past the base's greatest row, which is the home's head")
+
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	there := auditRowsOf(t, ddb, "b1")
+	require.Len(t, there, 2)
+	assert.Equal(t, int64(902), there[0].seq, "the base's row keeps its number in its database")
+	home_ := auditRowsOf(t, db, "b1")
+	require.Len(t, home_, 1, "the home keeps of the base's log the move's row alone")
+	assert.Equal(t, int64(903), home_[0].seq)
+	assert.Equal(t, home_, there[1:], "the move's row is the same in both logs, under one number")
+
+	base, err := open(ctx, name)
+	require.NoError(t, err)
+	for _, st := range []store.Store{s, base} {
+		page, head, err := st.Changes(ctx, 902, 10, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(903), head)
+		if assert.Len(t, page, 1) {
+			assert.Equal(t, "bundle.migrate", page[0].Kind)
+			assert.Equal(t, int64(903), page[0].Cursor)
+		}
+	}
+}
+
+func TestMigrateBaseTakesBackWhatItMade(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+	before, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+
+	failing := func(context.Context, string) (store.Store, error) { return nil, errors.New("the opener refused") }
+	_, err = s.MigrateBase(ctx, b, dsn, failing, audit)
+	require.Error(t, err)
+	stands, err := s.HasDatabase(ctx, name)
+	require.NoError(t, err)
+	assert.False(t, stands, "the database it made is taken back")
+	after, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the home is as it was")
+
+	// A stray database: made by hand, registered for no base.
+	require.NoError(t, s.CreateDatabase(ctx, name, store.TemplateDatabase))
+	moved, err := s.MigrateBase(ctx, b, dsn, open, audit)
+	require.NoError(t, err)
+	assert.True(t, moved.Stray, "the stray database is dropped first and named")
+	assert.Equal(t, before, moved.Rows)
+	dropped, err := s.dropUnregistered(ctx, name)
+	require.NoError(t, err)
+	assert.False(t, dropped, "a database a base is registered in is never dropped")
+	stands, err = s.HasDatabase(ctx, name)
+	require.NoError(t, err)
+	assert.True(t, stands)
+}
+
+// waitForAWaiter blocks until a session of this database waits on a lock: the write the test sent against a row it
+// holds has reached that row. It fails the test when none waits in time.
+func waitForAWaiter(t *testing.T, db *sql.DB) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var waiting int
+		err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE NOT l.granted AND a.datname = current_database()`).Scan(&waiting)
+		require.NoError(t, err)
+		if waiting > 0 {
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "no session waited on the row")
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A write of a base's rows holds the registry's row while it runs: sent while a move holds that row — taken here by
+// a transaction of the test's own — it waits, told by the server's locks and never by a sleep, and writes nothing
+// meanwhile; and when the move has committed and the registry names a database, the write reads the row again and
+// answers ErrMoved: nothing of it lands in the home. A write that comes after answers the same before anything is
+// written, a single one and a list alike.
+func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
+	s, db, _, name, _ := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	fresh := &store.Concept{BundleID: "b1", Path: "new", Type: "Concept", Title: "new", Status: "stable", ContentHash: "new"}
+	other := &store.Concept{BundleID: "b1", Path: "other", Type: "Concept", Title: "other", Status: "stable", ContentHash: "other"}
+
+	// The move's first lock: the registry's row FOR UPDATE, left open as a move holds it while it copies.
+	held, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Rollback() })
+	var named *string
+	require.NoError(t, held.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1' FOR UPDATE`).Scan(&named))
+
+	done := make(chan error, 2)
+	go func() {
+		_, err := s.UpsertConceptIn(ctx, fresh, b, "agent", store.WriteOptions{})
+		done <- err
+	}()
+	go func() {
+		_, _, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: other, Options: store.WriteOptions{}}}, b, "agent")
+		done <- err
+	}()
+	waitForAWaiter(t, db)
+	var there int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE bundle_id = 'b1' AND path IN ('new', 'other')`).Scan(&there))
+	assert.Zero(t, there, "nothing is written while the writes wait")
+	select {
+	case err := <-done:
+		t.Fatalf("a write ended while the row was held: %v", err)
+	default:
+	}
+	// The move commits: the registry names the database, and the home forgot the base's rows.
+	_, err = held.ExecContext(ctx, `UPDATE bundles SET database = $1 WHERE id = 'b1'`, name)
+	require.NoError(t, err)
+	require.NoError(t, held.Commit())
+	for range 2 {
+		require.ErrorIs(t, <-done, store.ErrMoved)
+	}
+
+	// A write that comes after the move answers the same before anything is read, and nothing lands in the home.
+	_, err = s.UpsertConceptIn(ctx, fresh, b, "agent", store.WriteOptions{})
+	assert.ErrorIs(t, err, store.ErrMoved)
+	_, at, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: other, Options: store.WriteOptions{}}}, b, "agent")
+	assert.Equal(t, 0, at)
+	assert.ErrorIs(t, err, store.ErrMoved)
+	left, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, left["concepts"], "the home holds the base's concepts as they stood")
+
+	// A task's note is a write of the base's rows too: refused the same, before the lane is asked.
+	_, err = s.AddTaskNote(ctx, 7, "tok", "a note", store.AuditRow{Actor: "agent", Action: "task.note"}, b, "x")
+	assert.ErrorIs(t, err, store.ErrMoved)
+
+	// A base whose row is gone is refused as unknown, before anything is written.
+	_, err = s.UpsertConceptIn(ctx, fresh, &store.Bundle{ID: "nobody", Slug: "nobody", CreatedAt: time.Now()}, "agent", store.WriteOptions{})
+	assert.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// A write that began before a move holds its share of the registry's row: the move waits at the row and holds no
+// table meanwhile — so the write ends and is not stood in a cycle — and the write's rows are in the copy, not lost
+// between the read and the home's delete. The waiting is told by the server's locks, never by a sleep.
+func TestAMoveWaitsForAWriteThatBeganBeforeItAndCarriesIt(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+
+	// A write in flight: the guard's share of the row and the concept it wrote, its transaction open.
+	write, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = write.Rollback() })
+	var named *string
+	require.NoError(t, write.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1' FOR SHARE`).Scan(&named))
+	_, err = write.ExecContext(ctx, `INSERT INTO concepts (id, bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+		OVERRIDING SYSTEM VALUE VALUES (70, 'b1', 'early', 'one/early', 'Concept', 'stable', 1, 'e', '{}'::jsonb, now(), now())`)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, audit)
+		done <- err
+	}()
+	waitForAWaiter(t, db)
+	// The move waits at the registry's row, and nothing else is in its hands: no table is held under SHARE, which
+	// the write's insert would wait for while the move waited for the write's share.
+	var waiter int
+	// A row's waiter holds the tuple's lock while it waits for the holder's transaction.
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT l.pid FROM pg_locks l
+		WHERE l.locktype = 'tuple' AND l.relation = 'bundles'::regclass`).Scan(&waiter))
+	var held int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks l JOIN unnest($1::text[]) n ON l.relation = to_regclass(n)
+		WHERE l.pid = $2 AND l.locktype = 'relation'`, baseTableNames()[1:], waiter).Scan(&held))
+	assert.Zero(t, held, "the move holds no table while it waits at the row")
+	select {
+	case err := <-done:
+		t.Fatalf("the move ended while the write was open: %v", err)
+	default:
+	}
+	require.NoError(t, write.Commit())
+	require.NoError(t, <-done)
+
+	// The write's concept stands in the base's database and in no other place.
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	there, err := baseRowCounts(ctx, ddb, "b1")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, there["concepts"], "the two of the fixture and the one written in flight")
+	var early int
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE key = 'one/early'`).Scan(&early))
+	assert.Equal(t, 1, early)
+	left, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.Zero(t, left["concepts"], "the home forgot the base's concepts, the written one with them")
+}
+
+// A count and a relink are writes of a base's rows and take the guard of one: sent while a move holds the registry's
+// row — taken here by a transaction of the test's own — they wait, told by the server's locks and never by a sleep,
+// and write nothing meanwhile; when the registry names a database they answer ErrMoved, and ones that come after
+// answer the same before anything is read or written.
+func TestACountAndARelinkThatWaitedForABaseMoveAnswerMoved(t *testing.T) {
+	s, db, _, name, _ := migrateFixture(t)
+	ctx := t.Context()
+	held, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Rollback() })
+	var named *string
+	require.NoError(t, held.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1' FOR UPDATE`).Scan(&named))
+
+	delta := []store.ReadDelta{{ConceptID: 7, Opened: 1}}
+	src := store.RelinkSource{Key: "one/x", Version: 3}
+	done := make(chan error, 2)
+	go func() { done <- s.GrowReads(ctx, delta) }()
+	go func() {
+		_, _, err := s.RelinkTo(ctx, src, nil)
+		done <- err
+	}()
+	waitForAWaiter(t, db)
+	var counts, links int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM concept_reads), (SELECT count(*) FROM links)`).Scan(&counts, &links))
+	assert.Zero(t, counts, "no count is written while it waits")
+	assert.Equal(t, 1, links, "the links stand as they were")
+	select {
+	case err := <-done:
+		t.Fatalf("one ended while the row was held: %v", err)
+	default:
+	}
+	_, err = held.ExecContext(ctx, `UPDATE bundles SET database = $1 WHERE id = 'b1'`, name)
+	require.NoError(t, err)
+	require.NoError(t, held.Commit())
+	for range 2 {
+		require.ErrorIs(t, <-done, store.ErrMoved)
+	}
+
+	assert.ErrorIs(t, s.GrowReads(ctx, delta), store.ErrMoved, "a count that comes after answers before anything is read")
+	_, relinked, err := s.RelinkTo(ctx, src, nil)
+	assert.ErrorIs(t, err, store.ErrMoved)
+	assert.False(t, relinked)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM concept_reads), (SELECT count(*) FROM links)`).Scan(&counts, &links))
+	assert.Zero(t, counts, "nothing of the base lands in the home")
+	assert.Equal(t, 1, links)
+}
+
+// A count in flight holds its share of the registry's row — here one that wrote nothing yet, waiting for a table a
+// transaction of the test's own holds — and the move waits at the row for that count alone; the count ends, and its
+// row is in the copy. After the move the home grows no count of the base and relinks none of its sources.
+func TestAMoveWaitsForACountThatBeganBeforeItAndCarriesIt(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	table, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = table.Rollback() })
+	_, err = table.ExecContext(ctx, `LOCK TABLE concept_reads IN SHARE MODE`)
+	require.NoError(t, err)
+
+	counted := make(chan error, 1)
+	go func() { counted <- s.GrowReads(ctx, []store.ReadDelta{{ConceptID: 7, Opened: 3}}) }()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
+		done <- err
+	}()
+	// The move waits at the registry's row — it holds the tuple's lock while it waits — and the one it waits for is
+	// the count: in its guard's share already and still before its insert.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var moves int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity m
+			WHERE m.datname = current_database()
+				AND EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = m.pid AND l.locktype = 'tuple' AND l.relation = 'bundles'::regclass)
+				AND EXISTS (SELECT 1 FROM unnest(pg_blocking_pids(m.pid)) bp(pid) JOIN pg_locks c ON c.pid = bp.pid
+					WHERE NOT c.granted AND c.relation = 'concept_reads'::regclass)`).Scan(&moves))
+		if moves == 1 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the move ended while the count was in flight: %v", err)
+		default:
+		}
+		require.True(t, time.Now().Before(deadline), "the move never waited at the row for the count")
+		time.Sleep(20 * time.Millisecond)
+	}
+	require.NoError(t, table.Rollback())
+	require.NoError(t, <-counted, "the count landed in the home")
+	require.NoError(t, <-done)
+
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	var opened int
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT opened FROM concept_reads WHERE concept_id = 7`).Scan(&opened))
+	assert.Equal(t, 3, opened, "the count is in the copy")
+
+	// In the home the base's concepts are gone: a count of one grows nothing, a relink of one is stale.
+	var left int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concept_reads`).Scan(&left))
+	assert.Zero(t, left)
+	require.NoError(t, s.GrowReads(ctx, []store.ReadDelta{{ConceptID: 7, Opened: 1}}))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concept_reads`).Scan(&left))
+	assert.Zero(t, left, "no count of the base lands in the home")
+	_, relinked, err := s.RelinkTo(ctx, store.RelinkSource{Key: "one/x", Version: 3}, nil)
+	assert.NoError(t, err)
+	assert.False(t, relinked, "a source that stands in no base is stale, as one rewritten")
+}
+
+// In a base's own database the guard is the base's own row: a write there — held inside its guard by a transaction of
+// the test's own, which has that row — holds no connection of the home's pool, measured by the pool while the write
+// waits. A base that names a database is never moved again, so the row it holds is its own.
+func TestAWriteInABasesOwnDatabaseHoldsNoConnectionOfTheHome(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
+	require.NoError(t, err)
+	dst, err := open(ctx, name)
+	require.NoError(t, err)
+	own, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = own.Close() })
+
+	held, err := own.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Rollback() })
+	var named *string
+	require.NoError(t, held.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1' FOR UPDATE`).Scan(&named))
+	fresh := &store.Concept{BundleID: "b1", Path: "new", Type: "Concept", Title: "new", Status: "stable", ContentHash: "new"}
+	done := make(chan error, 1)
+	go func() {
+		_, err := dst.UpsertConceptIn(ctx, fresh, &store.Bundle{ID: "b1", Slug: "one"}, "agent", store.WriteOptions{})
+		done <- err
+	}()
+	waitForAWaiter(t, own)
+	assert.Zero(t, db.Stats().InUse, "the home's pool holds no connection for the write's guard")
+	require.NoError(t, held.Rollback())
+	require.NoError(t, <-done)
+	there, err := baseRowCounts(ctx, own, "b1")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, there["concepts"], "the write landed in the base's database")
+	left, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.Zero(t, left["concepts"], "and not in the home")
+}

@@ -43,6 +43,16 @@ type Store interface {
 	HasDatabase(ctx context.Context, name string) (bool, error)
 	CreateDatabase(ctx context.Context, name, template string) error
 	DropDatabase(ctx context.Context, name string) error
+	// CountBaseRows answers how many rows of a base stand in each table that holds a base's rows, where the
+	// statement runs: in the home before a move, in the base's database after it. Identifiers and counts alone.
+	CountBaseRows(ctx context.Context, bundleID string) (map[string]int64, error)
+	// MigrateBase moves the base — in the home, the database of this store — into a database of its own, made
+	// from the template, and answers what moved: the counts by table and the number of the move's audit row,
+	// which stands in both logs. homeURL is the home's connection string, read by the template's standing alone;
+	// open opens the new database as the base's requests will. A base that names a database already is
+	// ErrMoved; a role that may not make one is ErrNoCreatedB; a template that does not stand and cannot be
+	// stood is ErrNoTemplate.
+	MigrateBase(ctx context.Context, b *Bundle, homeURL string, open OpenDatabase, audit AuditRow) (*BaseMigration, error)
 	CountPendingChunks(ctx context.Context, bundleID, model string) (int, error)
 	CountChunks(ctx context.Context) (int64, error)
 	CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error)

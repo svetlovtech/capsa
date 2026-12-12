@@ -80,6 +80,7 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 	var decided []*listItem
 	var results []store.UpsertConceptResult
 	var at int
+	moved := false
 	for range writeAttempts {
 		var ws []store.ConceptWrite
 		ws, decided, err = s.decideList(ctx, tok, repo, b, items)
@@ -91,6 +92,15 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 			b = s.storedBundleOf(ctx, slug, b)
 			views, err := s.writtenList(ctx, b, decided, results)
 			return views, b, err
+		}
+		if errors.Is(err, store.ErrMoved) && !moved {
+			// The base was moved while the list waited at its row: nothing landed here. The list is read,
+			// decided and written again in the database the registry names now, once.
+			moved = true
+			if b, repo, err = s.movedTo(ctx, b); err != nil {
+				return nil, nil, err
+			}
+			continue
 		}
 		// The write's answer: a checked conflict, a lease, a failure — or the write itself. Nothing landed.
 		if !errors.Is(err, store.ErrVersionConflict) || items[at].o.versionChecked {

@@ -17,7 +17,7 @@ import (
 
 // bundleActions are the actions of a whole bundle, whose row names a directory or nothing: the feed shows them
 // with no path.
-var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.delete"}
+var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.delete", "bundle.migrate"}
 
 // feedColumns is what a row of the feed answers, each under its name. The detail never leaves the database
 // whole: of it two keys are read where the row stands — the slug of a bundle that was gone when its row was

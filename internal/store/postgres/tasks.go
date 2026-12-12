@@ -109,8 +109,10 @@ func claimArgs(first any, tokenID string, who store.Claimant, lease time.Duratio
 }
 
 // claim runs a claim's statement and reads the journal's head behind the task it took, in one transaction. No row
-// came back: unknown, not a task or taken, and nothing was written.
-func (s *Store) claim(ctx context.Context, op, statement string, args []any) (store.ClaimedTaskRow, bool, error) {
+// came back: unknown, not a task or taken, and nothing was written. hold takes the registry's row of the base
+// first (holdBase, holdConceptBase): the share stands to the end, and a claim that waited for a move of the base
+// answers ErrMoved. A base that no row answers is one that is gone: nothing is ready, as an unknown one.
+func (s *Store) claim(ctx context.Context, op, statement string, args []any, hold func(context.Context, *sql.Tx) error) (store.ClaimedTaskRow, bool, error) {
 	var (
 		got     store.ClaimedTaskRow
 		l       leaseRow
@@ -118,6 +120,9 @@ func (s *Store) claim(ctx context.Context, op, statement string, args []any) (st
 		claimed bool
 	)
 	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := hold(ctx, tx); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("%s: %w", op, err)
+		}
 		err := tx.QueryRowContext(ctx, statement, args...).Scan(&got.ConceptID, &got.Path, &version,
 			&l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
 		switch {
@@ -150,7 +155,8 @@ func (s *Store) ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID str
 	if err := validClaimant(who); err != nil {
 		return store.ClaimedTaskRow{}, false, fmt.Errorf("claim task: %w", err)
 	}
-	return s.claim(ctx, "claim task", claimOne, claimArgs(conceptID, tokenID, who, lease))
+	return s.claim(ctx, "claim task", claimOne, claimArgs(conceptID, tokenID, who, lease),
+		func(ctx context.Context, tx *sql.Tx) error { return holdConceptBase(ctx, tx, conceptID) })
 }
 
 // ClaimTask is ClaimTaskRowBy with the holder alone.
@@ -159,33 +165,57 @@ func (s *Store) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder 
 	return got.TaskLease, ok, err
 }
 
-// RenewTaskLease extends a live lease held by the token to now + lease. Nothing renewed answers false.
+// RenewTaskLease extends a live lease held by the token to now + lease. Nothing renewed answers false. The base's
+// registry row is held FOR SHARE to the end (holdConceptBase): a renewal that waited for a move of the base
+// answers ErrMoved, and one whose task is gone renews nothing.
 func (s *Store) RenewTaskLease(ctx context.Context, conceptID int64, tokenID string, lease time.Duration) (store.TaskLease, bool, error) {
 	var (
-		id int64
-		l  leaseRow
+		id      int64
+		l       leaseRow
+		renewed bool
 	)
-	err := s.db.QueryRowContext(ctx, renewOne, conceptID, tokenID, lease.Milliseconds()).Scan(&id,
-		&l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return store.TaskLease{}, false, nil
-	case err != nil:
-		return store.TaskLease{}, false, fmt.Errorf("renew task lease: %w", mapErr(err))
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := holdConceptBase(ctx, tx, conceptID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("renew task lease: %w", err)
+		}
+		err := tx.QueryRowContext(ctx, renewOne, conceptID, tokenID, lease.Milliseconds()).Scan(&id,
+			&l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil
+		case err != nil:
+			return fmt.Errorf("renew task lease: %w", mapErr(err))
+		}
+		renewed = true
+		return nil
+	})
+	if err != nil || !renewed {
+		return store.TaskLease{}, false, err
 	}
 	return l.lease(id, true), true, nil
 }
 
 // ReleaseTaskLease removes the lease of the task when it is the token's, a ran-out one too. No lease of that token
-// answers false.
+// answers false. The base's registry row is held FOR SHARE to the end, as a renewal's.
 func (s *Store) ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, releaseOne, conceptID, tokenID)
+	released := false
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := holdConceptBase(ctx, tx, conceptID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("release task lease: %w", err)
+		}
+		res, err := tx.ExecContext(ctx, releaseOne, conceptID, tokenID)
+		if err != nil {
+			return fmt.Errorf("release task lease: %w", mapErr(err))
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("release task lease: %w", mapErr(err))
+		}
+		released = n > 0
+		return nil
+	})
 	if err != nil {
-		return false, fmt.Errorf("release task lease: %w", mapErr(err))
+		return false, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("release task lease: %w", mapErr(err))
-	}
-	return n > 0, nil
+	return released, nil
 }

@@ -70,6 +70,9 @@ type Config struct {
 	// OpenDatabase opens a database of the registry as a store. It is set beside DatabasePerBase; without either a
 	// base is the home's.
 	OpenDatabase OpenDatabase
+	// HomeURL is the home's connection string. MigrateBases hands it to the store's move of a base, which reads it
+	// when a missing template is stood and keeps it nowhere else; empty, a template that does not stand is not stood.
+	HomeURL string
 	// EnvAdmin is the login of the administrator the environment names, while CAPSA_ADMIN_PASSWORD is
 	// set: every hand's change to that account is refused with ErrEnvAdmin. Empty — the password
 	// unset — no account is named, and none is protected. The protection is read from this field at

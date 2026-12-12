@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **cli** — a base of an older installation is moved out of the home into a database of its own with every row it has — its concepts, chunks, versions, links, notes, leases, reads and audit rows, under the ids and the numbers they had — in one change of the feed, `bundle.migrate`, which stands in both logs under one number above the home's head: a cursor held before the move resumes right after it. While a base is being moved no write of it reaches its rows: a concept's write, a task's note, a claim, a lease's renewal and release, a reorder's rank and a prune hold the base's row in the registry for their transaction, and one that waited for a move — a concept's write, a list, a task's claim or a lease's renewal — is made again in the database the registry names; nothing lands in the home. `capsa migrate-bases` runs the move: without `--yes` it is a dry run answering what would move, and with it the bases move one at a time, in the registry's order — the OKF export is the same bytes before and after. The command refuses while `CAPSA_DATABASE_PER_BASE` is `off`.
+
 ## [0.6.0] - 2026-12-12
 
 A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.
