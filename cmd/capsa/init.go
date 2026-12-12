@@ -631,6 +631,21 @@ func writeCompose(home string, files []struct{ name, text string }, yes bool) (k
 	return kept, nil
 }
 
+// initSystemctl is asked whether a systemd user instance answers here; only Linux has one.
+const initSystemctl = "systemctl"
+
+// initSystemd says whether a systemd user instance answers on this system: the user unit is written there and
+// nowhere else. A test replaces it.
+var initSystemd = func(ctx context.Context) bool {
+	path, err := exec.LookPath(initSystemctl)
+	if err != nil {
+		return false
+	}
+	// The manager's own version: any exit but zero is no answer.
+	cmd := exec.CommandContext(ctx, path, "--user", "show", "--property=Version", "--value") // #nosec G204 -- `systemctl --user show`, arguments built here
+	return cmd.Run() == nil
+}
+
 // writeUnit writes the systemd user unit of a home whose server is not
 // Compose's; enabled by nobody: the summary names the commands.
 func writeUnit(path, envFile string, yes bool) (bool, error) {
@@ -809,6 +824,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	doc.Server.Mode, doc.Server.URL, doc.Server.ConsoleURL = mode, initMaskURL(databaseURL), consoleAddress(httpAddr)
 	if mode == initModeDocker {
 		doc.Server.Project = initProject(home)
+		doc.Server.compose = composeNames(composeFiles(in.dataDir != ""))
 	}
 	// The configuration is the file's, as every command's is.
 	if err := os.Setenv("ENV_FILE", envPath); err != nil {
@@ -832,15 +848,17 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 			return stop("ready", err)
 		}
 	default:
-		// The database is reached and its schema the run's to use: the unit
-		// for a `capsa serve` on this host, as no Compose runs here.
-		doc.Server.Unit = filepath.Join(doc.Home, initUnitName)
-		kept, err := writeUnit(doc.Server.Unit, envPath, in.yes)
-		if kept {
-			doc.Server.Kept = []string{initUnitName}
-		}
-		if err != nil {
-			return stop("unit", err)
+		// The database is reached and its schema the run's to use: the unit for a `capsa serve` on this host
+		// where a systemd user instance answers, and nowhere else — the end says how the server is started.
+		if initSystemd(cmd.Context()) {
+			doc.Server.Unit = filepath.Join(doc.Home, initUnitName)
+			kept, err := writeUnit(doc.Server.Unit, envPath, in.yes)
+			if kept {
+				doc.Server.Kept = []string{initUnitName}
+			}
+			if err != nil {
+				return stop("unit", err)
+			}
 		}
 	}
 	svc, err := c.service()
@@ -1089,8 +1107,15 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintf(w, "home: %s — every later capsa command on this host: ENV_FILE=%s\n", doc.Home, shQuote(doc.EnvFile))
 	}
 	_, _ = fmt.Fprintf(w, "console: %s — sign in as %s", doc.Server.ConsoleURL, doc.Login)
-	if doc.Server.Mode == initModeDatabase {
+	switch {
+	case doc.Server.Mode == initModeDocker && len(doc.Server.compose) > 0:
+		_, _ = fmt.Fprintf(w, " — Compose runs capsa (the project %s): in %s, %s stop", doc.Server.Project, doc.Home, composeCommand(doc.Server))
+	case doc.Server.Unit != "":
 		_, _ = fmt.Fprintf(w, " (once the server runs: systemctl --user link %s && systemctl --user enable --now capsa)", shQuote(doc.Server.Unit))
+	case doc.Server.Mode == initModeDatabase:
+		// No systemd here: one line says how the server is started without one.
+		_, _ = fmt.Fprintf(w, " (no systemd here: once it runs — start the server with %scapsa serve in a terminal or by the "+
+			"system's own means, or let the client start capsa mcp itself)", prefix)
 	}
 	_, _ = fmt.Fprintln(w)
 	if doc.Server.DataDir != "" {
@@ -1201,6 +1226,13 @@ type initServerView struct {
 	// Encrypted says whether its disk is: yes, no or unknown.
 	DataDir   string `json:"data_dir,omitempty"`
 	Encrypted string `json:"encrypted,omitempty"`
+	// compose is Compose's command for the server of a home, as capsa init ran it; the document does not carry it.
+	compose []string
+}
+
+// composeCommand is Compose's command for the server of a home, as its files were given to `up`.
+func composeCommand(server initServerView) string {
+	return "docker compose -p " + shQuote(server.Project) + " -f " + strings.Join(server.compose, " -f ")
 }
 
 // initTokenView is a token of the document: its secret when capsa made it, or kept.

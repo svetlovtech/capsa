@@ -62,6 +62,14 @@ func fastClock() (now func() time.Time, after func(time.Duration) <-chan time.Ti
 	return now, after
 }
 
+// useSystemd says for the test whether a systemd user instance answers here.
+func useSystemd(t *testing.T, answers bool) {
+	t.Helper()
+	prev := initSystemd
+	initSystemd = func(context.Context) bool { return answers }
+	t.Cleanup(func() { initSystemd = prev })
+}
+
 // useProbe gives the command's wait for the server a probe of the test's own and the fast clock.
 func useProbe(t *testing.T, probe func(string) error) {
 	t.Helper()
@@ -527,7 +535,7 @@ func TestRenderInitEnvHeader(t *testing.T) {
 }
 
 // A home made with no --home is the default one, which no command needs ENV_FILE for: the last message
-// says so, the env file's header too, and a stdio entry carries no ENV_FILE. The home is the test's own.
+// says so, and the env file's header too. The home is the test's own.
 func TestInitOnTheDefaultHomeNeedsNoEnvFile(t *testing.T) {
 	clearSettings(t)
 	home := t.TempDir()
@@ -710,6 +718,7 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	require.NoError(t, err)
 	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
 	require.NoError(t, err)
+	useSystemd(t, true)
 	home := filepath.Join(t.TempDir(), "home")
 	args := []string{"--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
 
