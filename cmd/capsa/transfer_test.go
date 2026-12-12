@@ -374,7 +374,10 @@ func TestTransferImportDocuments(t *testing.T) {
 }
 
 // The door: a token is required, both doors are refused, and a server not reached names CAPSA_SERVER_URL
-// and never the token.
+// and never the token. The door is read as `capsa mcp` reads it, so the third block is the environment
+// naming both a server and a database — refused as it is for the bridge. A server a file names beside a
+// database is refused the same way, and a file's database beside the environment's server is no door:
+// the table below holds the rule whole. It used to refuse that last one for these two commands alone.
 func TestTransferDoor(t *testing.T) {
 	s := newTRServer(t, nil)
 	for _, command := range [][]string{{"import", "--dir", trDir(t, trFiles), "--slug", "own"}, {"export", "--dir", "d", "--slug", "own"}} {
@@ -399,6 +402,123 @@ func TestTransferDoor(t *testing.T) {
 			assert.Equal(t, exitUsage, code, out.stderr)
 			assert.Contains(t, out.stderr, "both set")
 			assert.Empty(t, out.stdout)
+		})
+	}
+}
+
+// The rule of the two commands' configuration, beside the bridge's (TestMCPCmdTheRuleOfItsConfiguration):
+// the door is decided by the first source that names a server — the process's environment, else the env
+// file the load reads — and the token follows the server. The first two rows are the turn: a database an
+// env file names beside the environment's server was one door too many for these two commands alone, and
+// is no door since the three read the door by one function. With no server anywhere the two stay the
+// database's commands.
+func TestTransferTheRuleOfItsConfiguration(t *testing.T) {
+	const (
+		dsn     = "postgres://nobody@127.0.0.1:1/capsa" // reached only where no door refuses it first
+		inAFile = "mem_not_a_token"                     // a token a file names; the stand-in reads it and keeps it
+	)
+	own := "CAPSA_TOKEN=" + inAFile + "\n"
+	s := newTRServer(t, nil)
+	s.setExport(t, trExportEntries(t, service.ExportHead{Cursor: 1, Removed: []string{}}, trFiles,
+		"guides/deploy/harbor.md", "notes/Планы на лето.md", "tasks/ship.md")...)
+	for _, command := range [][]string{{"import", "--dir", trDir(t, trFiles), "--slug", "own"}, {"export", "--dir", "out", "--slug", "own"}} {
+		t.Run(command[0], func(t *testing.T) {
+			for _, tt := range []struct {
+				name string
+				// env is the process's environment before any file; home and named are the two env files.
+				env           map[string]string
+				home, named   string
+				wantExit      int
+				want, notWant string
+				requests      int
+				bearer        string
+			}{
+				{
+					name:     "the environment's server beside a file ENV_FILE names naming the database: the server's client, with the environment's token",
+					env:      map[string]string{serverEnv: s.URL, tokenEnv: trToken},
+					named:    "CAPSA_DATABASE_URL=" + dsn + "\n" + own,
+					wantExit: exitOK, notWant: "both set", requests: 1, bearer: trToken,
+				},
+				{
+					name:     "the environment's server beside the home's file naming the database: the server's client, with the environment's token",
+					env:      map[string]string{serverEnv: s.URL, tokenEnv: trToken},
+					home:     "CAPSA_DATABASE_URL=" + dsn + "\n",
+					wantExit: exitOK, notWant: "both set", requests: 1, bearer: trToken,
+				},
+				{
+					name:     "the server and the token in a file ENV_FILE names alone: the server's client with the file's two",
+					named:    "CAPSA_SERVER_URL=" + s.URL + "\n" + own,
+					wantExit: exitOK, requests: 1, bearer: inAFile,
+				},
+				{
+					name:     "the server and the token in the home's file alone: the server's client with the home's two",
+					home:     "CAPSA_SERVER_URL=" + s.URL + "\n" + own,
+					wantExit: exitOK, requests: 1, bearer: inAFile,
+				},
+				{
+					name:     "a file alone names the server, and the same file the database: refused",
+					named:    "CAPSA_SERVER_URL=" + s.URL + "\n" + own + "CAPSA_DATABASE_URL=" + dsn + "\n",
+					wantExit: exitUsage, want: "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set",
+				},
+				{
+					name:     "a file alone names the server, and the environment the database: refused",
+					env:      map[string]string{envDatabaseURL: dsn},
+					named:    "CAPSA_SERVER_URL=" + s.URL + "\n" + own,
+					wantExit: exitUsage, want: "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set",
+				},
+				{
+					name:     "the home's file names the server and the database: refused",
+					home:     "CAPSA_SERVER_URL=" + s.URL + "\n" + own + "CAPSA_DATABASE_URL=" + dsn + "\n",
+					wantExit: exitUsage, want: "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set",
+				},
+				{
+					name:     "no server anywhere and nothing named: the database's command, as before — the configuration's own refusal",
+					wantExit: exitFail, want: "CAPSA_DATABASE_URL is required", notWant: "CAPSA_SERVER_URL is required",
+				},
+				{
+					name:     "no server anywhere and a database named: the database's command, as before",
+					env:      map[string]string{envDatabaseURL: dsn},
+					wantExit: exitFail, want: "open the database", notWant: "CAPSA_SERVER_URL",
+				},
+				{
+					name:     "the environment's server and its token, a file naming another server and another token: the environment's are the command's",
+					env:      map[string]string{serverEnv: s.URL, tokenEnv: trToken},
+					named:    "CAPSA_SERVER_URL=http://" + closedPort(t) + "\n" + own,
+					wantExit: exitOK, requests: 1, bearer: trToken,
+				},
+				{
+					name:     "the environment's server and no token, a file naming the token alone: the token follows the server",
+					env:      map[string]string{serverEnv: s.URL},
+					named:    own,
+					wantExit: exitUsage, want: "CAPSA_TOKEN is required",
+				},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					clearSettings(t)
+					if tt.named == "" {
+						t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+					} else {
+						path := filepath.Join(t.TempDir(), "client.env")
+						require.NoError(t, os.WriteFile(path, []byte(tt.named), 0o600))
+						t.Setenv("ENV_FILE", path)
+					}
+					homeWithEnvFile(t, tt.home)
+					for k, v := range tt.env {
+						t.Setenv(k, v)
+					}
+					before := s.seen().requests
+					code, out := runArgs(t, command...)
+					assert.Equal(t, tt.wantExit, code, out.stderr)
+					assert.Contains(t, out.stderr, tt.want)
+					if tt.notWant != "" {
+						assert.NotContains(t, out.stderr, tt.notWant)
+					}
+					assert.Equal(t, tt.requests, s.seen().requests-before, "the requests made")
+					if tt.requests > 0 {
+						assert.Equal(t, "Bearer "+tt.bearer, s.seen().bearer, "the token the command went as")
+					}
+				})
+			}
 		})
 	}
 }

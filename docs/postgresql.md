@@ -12,7 +12,11 @@ and is looked up again before it moves.
 `Dockerfile.db` builds `ghcr.io/svetlovtech/capsa-pg` — `ghcr.io/svetlovtech/capsa-db`
 is its alias: the official image of PostgreSQL 17 with pgvector and
 pg_textsearch, both packages of PostgreSQL's own repository (PGDG), which the
-base already carries. Nothing of capsa is in it and it holds no key.
+base already carries. Nothing of capsa is in it and it holds no key. PostgreSQL,
+pgvector and pg_textsearch are all three under the PostgreSQL Licence, which asks
+that the notice travel with a copy ([licenses/README.md](licenses/README.md)); why
+the word search is this BM25 and not ParadeDB's `pg_search` is in
+[design.md](design.md), §7.
 
 | What | Version | Package, looked up on 2026-12-10 |
 | --- | --- | --- |
