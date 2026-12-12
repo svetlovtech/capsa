@@ -72,10 +72,11 @@ func (s *Service) walkDatabases(ctx context.Context, pass string, run func(ctx c
 }
 
 // DatabaseFailure is a database of the registry a start could not bring to the head: its name and the error of its
-// open. Identifiers alone — the opener's error names no address.
+// open. Identifiers alone — the opener's error names no address. The server names it in its log and no transport
+// hands it on: both fields are out of every JSON shape.
 type DatabaseFailure struct {
-	Database string
-	Err      error
+	Database string `json:"-"`
+	Err      error  `json:"-"`
 }
 
 // StartDatabases is the start's walk: every base's database of the registry is brought to the head before the server

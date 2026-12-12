@@ -134,24 +134,30 @@ func TestWithTheSettingOffNoPassAsksASecondDatabase(t *testing.T) {
 	_, err = svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "kb", service.ImportOptions{})
 	require.NoError(t, err)
 
-	for name, pass := range map[string]func() error{
-		"PendingChunks":           func() error { _, err := svc.PendingChunks(ctx); return err },
-		"StaleEmbeddings":         func() error { _, err := svc.StaleEmbeddings(ctx); return err },
-		"IndexingTotals":          func() error { _, _, err := svc.IndexingTotals(ctx); return err },
-		"IndexingRows":            func() error { _, err := svc.IndexingRows(ctx); return err },
-		"NearWaiting":             func() error { _, err := svc.NearWaiting(ctx); return err },
-		"Stats":                   func() error { _, err := svc.Stats(ctx); return err },
-		"NormalisedWordsPass":     func() error { _, err := svc.NormalisedWordsPass(ctx, 256); return err },
-		"IndexPass":               func() error { _, err := svc.IndexPass(ctx, 256); return err },
-		"NearPassAll":             func() error { _, err := svc.NearPassAll(ctx, 4); return err },
-		"NearPassEvery":           func() error { _, err := svc.NearPassEvery(ctx, service.NearCursors{}, 4); return err },
-		"RelinkAll":               func() error { _, _, err := svc.RelinkAll(ctx); return err },
-		"FillTaskRanks":           func() error { _, err := svc.FillTaskRanks(ctx); return err },
-		"ReleaseExpiredTasks":     func() error { _, err := svc.ReleaseExpiredTasks(ctx); return err },
-		"StartDatabases":          func() error { _, _, err := svc.StartDatabases(ctx); return err },
-		"RefreshSearchStatistics": func() error { return svc.RefreshSearchStatistics(ctx) },
-	} {
-		require.NoError(t, pass(), name)
+	// The counts, then the passes in a worker's order, by hand and never by a map's: the vectors are made before the
+	// near edges — a concept whose chunks carry no vector of the configured identity waits for the near pass still.
+	passes := []struct {
+		name string
+		run  func() error
+	}{
+		{"PendingChunks", func() error { _, err := svc.PendingChunks(ctx); return err }},
+		{"StaleEmbeddings", func() error { _, err := svc.StaleEmbeddings(ctx); return err }},
+		{"IndexingTotals", func() error { _, _, err := svc.IndexingTotals(ctx); return err }},
+		{"IndexingRows", func() error { _, err := svc.IndexingRows(ctx); return err }},
+		{"NearWaiting", func() error { _, err := svc.NearWaiting(ctx); return err }},
+		{"Stats", func() error { _, err := svc.Stats(ctx); return err }},
+		{"NormalisedWordsPass", func() error { _, err := svc.NormalisedWordsPass(ctx, 256); return err }},
+		{"IndexPass", func() error { _, err := svc.IndexPass(ctx, 256); return err }},
+		{"NearPassAll", func() error { _, err := svc.NearPassAll(ctx, 4); return err }},
+		{"NearPassEvery", func() error { _, err := svc.NearPassEvery(ctx, service.NearCursors{}, 4); return err }},
+		{"RelinkAll", func() error { _, _, err := svc.RelinkAll(ctx); return err }},
+		{"FillTaskRanks", func() error { _, err := svc.FillTaskRanks(ctx); return err }},
+		{"ReleaseExpiredTasks", func() error { _, err := svc.ReleaseExpiredTasks(ctx); return err }},
+		{"StartDatabases", func() error { _, _, err := svc.StartDatabases(ctx); return err }},
+		{"RefreshSearchStatistics", func() error { return svc.RefreshSearchStatistics(ctx) }},
+	}
+	for _, pass := range passes {
+		require.NoError(t, pass.run(), pass.name)
 	}
 	assert.Zero(t, counted.reads.Load(), "the registry is never read by its databases")
 	pending, err := svc.PendingChunks(ctx)
