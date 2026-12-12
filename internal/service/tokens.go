@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -91,6 +92,13 @@ var ErrInvalidToolGroup = errors.New("invalid tool group")
 // --tools`): the catalog the token is shown is the installation's groups met with these; nil or empty is
 // the installation's. The names are trimmed, sorted, deduplicated and each must be one of TokenGroups.
 func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
+	return s.CreateTokenWithExpiry(ctx, actor, name, scopes, bundles, tools, nil)
+}
+
+// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt is when the token runs out,
+// refused from then on as a revoked one is. Nil is no expiry. A moment that has passed is ErrInvalidExpiry, and
+// nothing is minted. An expiry is never edited: revoke the token and mint another.
+func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string, scopes, bundles, tools []string, expiresAt *time.Time) (string, *store.Token, error) {
 	name, err := validTokenName(name)
 	if err != nil {
 		return "", nil, err
@@ -102,6 +110,13 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	tools, err = normalizeToolGroups(tools)
 	if err != nil {
 		return "", nil, err
+	}
+	if expiresAt != nil {
+		if expiresAt.Before(s.now()) {
+			return "", nil, fmt.Errorf("%w: a token's expires_at must be a moment still to come", ErrInvalidTime)
+		}
+		at := expiresAt.UTC()
+		expiresAt = &at
 	}
 	ids, err := s.tokenBundles(ctx, bundles)
 	if err != nil {
@@ -118,7 +133,10 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	if len(tools) > 0 {
 		extra["tools"] = tools // the audit detail carries identifiers, never a secret
 	}
-	tok, err := s.storeMint(ctx, actor, name, hashToken(plaintext), plaintext[:mintPrefixLen], scopes, ids, tools, extra)
+	if expiresAt != nil {
+		extra["expires_at"] = expiresAt.Format(time.RFC3339) // a moment, never a value of the token
+	}
+	tok, err := s.storeMint(ctx, actor, name, hashToken(plaintext), plaintext[:mintPrefixLen], scopes, ids, tools, expiresAt, extra)
 	if err != nil {
 		return "", nil, mintRefused(name, err)
 	}
@@ -142,9 +160,9 @@ func validTokenName(name string) (string, error) {
 // is a token revoked before the revoke freed names — its node still has the plain name — the holder is
 // renamed and the create is sent once more. A live holder keeps the name: ErrTokenNameTaken stands. A
 // create refused twice is an error, never a loop.
-func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, extra map[string]any) (*store.Token, error) {
+func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, expiresAt *time.Time, extra map[string]any) (*store.Token, error) {
 	mint := func() (*store.Token, error) {
-		return s.repo.CreateTokenWithGroups(ctx, name, hash, prefix, scopes, bundleIDs, tools,
+		return s.repo.CreateTokenWithExpiry(ctx, name, hash, prefix, scopes, bundleIDs, tools, expiresAt,
 			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
 	}
 	tok, refused := mint()
@@ -257,8 +275,9 @@ func normalizeToolGroups(tools []string) ([]string, error) {
 	return out, nil
 }
 
-// Authenticate resolves a bearer token; an unknown token is store.ErrNotFound
-// and a revoked one ErrForbidden.
+// Authenticate resolves a bearer token; an unknown token is store.ErrNotFound,
+// a revoked one ErrForbidden and a token whose life has passed the same, on
+// this process's clock.
 func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.Token, error) {
 	plaintext = strings.TrimSpace(plaintext)
 	if plaintext == "" {
@@ -270,6 +289,9 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.To
 	}
 	if !tok.Active() {
 		return nil, fmt.Errorf("%w: token %s is revoked", ErrForbidden, tok.DisplayName())
+	}
+	if tok.Expired(s.now()) {
+		return nil, fmt.Errorf("%w: token %s has run out", ErrForbidden, tok.DisplayName())
 	}
 	return tok, nil
 }

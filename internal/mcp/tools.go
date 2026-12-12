@@ -501,6 +501,8 @@ type whoamiOutput struct {
 	Scopes     []string `json:"scopes"`
 	Bundles    []string `json:"bundles"`
 	AllBundles bool     `json:"all_bundles"`
+	// ExpiresAt is when this token runs out; absent when it lives until it is revoked.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Version is the server's: a client tells an upgrade from it.
 	Version string `json:"version"`
 	// CatalogHash covers what decides the catalog this token is shown, for telling a changed catalog
@@ -1175,7 +1177,7 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	if tok == nil {
 		return fail("memory_whoami", errNoToken), out, nil
 	}
-	out.Name, out.Scopes, out.AllBundles = tok.Name, tok.Scopes, tok.BundleIDs == nil
+	out.Name, out.Scopes, out.AllBundles, out.ExpiresAt = tok.Name, tok.Scopes, tok.BundleIDs == nil, tok.ExpiresAt
 	out.Bundles, out.Version = []string{}, s.opts.Version
 	out.CatalogHash = s.catalogHash(tok)
 	// A restricted token is shown slugs, which are what the tools take; the
