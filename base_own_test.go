@@ -1,6 +1,7 @@
 package capsa
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -431,4 +432,362 @@ func TestWithTheSettingOnAPlanMakesNoBaseAndReadsABaseFromItsDatabase(t *testing
 	assert.Equal(t, before, rowsOf(ctx, t, p.DB(t), audits), "no audit row in the home")
 	assert.Equal(t, ownBefore, rowsOf(ctx, t, own, audits), "and none in the base's database")
 	assert.Equal(t, 1, rowsOf(ctx, t, p.DB(t), bases), "the base's database alone stands")
+}
+
+// registrySpy is the home's store with a count of the reads of the registry: the listing (ListBundles) and the read
+// by its databases (BundleDatabases), which a read that names no base discovers by.
+type registrySpy struct {
+	store.Store
+	lists int
+}
+
+// ListBundles is the registry's read, counted.
+func (r *registrySpy) ListBundles(ctx context.Context, model string) ([]store.BundleWithCount, error) {
+	r.lists++
+	return r.Store.ListBundles(ctx, model)
+}
+
+// BundleDatabases is the registry's read by its databases, counted as a read of the registry.
+func (r *registrySpy) BundleDatabases(ctx context.Context, bundleIDs []string, after string, limit int) ([]store.BundleDatabase, string, error) {
+	r.lists++
+	return r.Store.BundleDatabases(ctx, bundleIDs, after, limit)
+}
+
+// With the setting on, a search that names no base asks the home and the database of every base the caller may
+// read. Two bases, each its database's first concept — id 1 in both —, answer one query: both are in the answer, a
+// hit says its base, a read of each names it, each concept's show grows in the store it was read from, and the
+// query log takes one row in the home whose keys name each base. The registry is read once a search.
+func TestWithTheSettingOnASearchThatNamesNoBaseAsksEveryBaseTheTokenMayRead(t *testing.T) {
+	s := ownBaseOf(t)
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
+	// A base in a database of its own — a first write makes it — and one in the home, made with the setting off.
+	plain, err := doorConfig(p.URL).NewService(home, nil, slog.Default())
+	require.NoError(t, err)
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", "---\ntype: Note\n---\nThe canary is kept here.\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, tok, "own", "a/first", "---\ntype: Note\n---\nThe canary is kept there.\n")
+	require.NoError(t, err)
+	b, err := home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+	require.NotEmpty(t, b.Database)
+	dsn, err := postgres.InDatabase(p.URL, b.Database)
+	require.NoError(t, err)
+	own, err := postgres.Open(dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = own.Close() })
+	var ownID, homeID int64
+	require.NoError(t, own.QueryRowContext(ctx, `SELECT id FROM concepts`).Scan(&ownID))
+	require.NoError(t, p.DB(t).QueryRowContext(ctx, `SELECT id FROM concepts`).Scan(&homeID))
+	require.Equal(t, homeID, ownID, "each is the first concept of its database")
+
+	spy := &registrySpy{Store: home}
+	on := doorConfig(p.URL)
+	on.DatabasePerBase = true
+	svc, err = on.NewService(spy, nil, slog.Default())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+
+	res, err := svc.Search(ctx, tok, &service.Query{Text: "canary", Mode: service.ModeWord})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 2, "a query both answer: both are in the answer")
+	named := make([]string, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		named = append(named, h.Bundle)
+		v, err := svc.GetConcept(ctx, tok, h.Bundle, h.Path)
+		require.NoError(t, err, "a hit's base and path name its concept")
+		assert.Equal(t, "a/first", v.Path)
+	}
+	assert.ElementsMatch(t, []string{"own", "inhome"}, named, "a hit says its base by its slug")
+	assert.Equal(t, 1, spy.lists, "the registry is read once a search")
+
+	// The counts are written unawaited: each store is asked until its row stands.
+	ownStore, err := postgres.New(ctx, own)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ownStore.Close() })
+	shownIn := func(repo store.Store, id int64) int64 {
+		rows, err := repo.ConceptReads(ctx, []int64{id})
+		require.NoError(t, err)
+		return rows[id].ShownWord
+	}
+	require.Eventually(t, func() bool { return shownIn(ownStore, ownID) == 1 }, 10*time.Second, 20*time.Millisecond,
+		"the base's concept is counted in its own database")
+	require.Eventually(t, func() bool { return shownIn(home, homeID) == 1 }, 10*time.Second, 20*time.Millisecond,
+		"the home's concept is counted in the home")
+
+	queries, err := svc.RecentQueries(ctx, 5)
+	require.NoError(t, err)
+	require.NotEmpty(t, queries)
+	assert.Empty(t, queries[0].Bundle, "a search that named no base names none in its row")
+	keys := make([]string, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		keys = append(keys, h.Bundle+"/"+h.Path)
+	}
+	assert.Equal(t, keys, queries[0].Hits, "the row's hit keys name each base")
+	one, err := svc.QueryByID(ctx, queries[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, keys, one.Hits)
+	assert.Empty(t, one.Bundle)
+}
+
+// With the setting on, the token's restriction is the filter's in every database asked: a base outside it is in no
+// answer, whatever database it lives in — neither a base of its own left out, nor one of the home's —, and a search
+// over every base reads nothing of a database no base of the token's lives in.
+func TestWithTheSettingOnTheRestrictionHoldsInEveryDatabaseAsked(t *testing.T) {
+	s := ownBaseOf(t)
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	writer := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	plain, err := doorConfig(p.URL).NewService(home, nil, slog.Default())
+	require.NoError(t, err)
+	_, _, err = plain.PutConcept(ctx, writer, "inhome", "a/first", "---\ntype: Note\n---\nThe canary is kept here.\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, writer, "own", "a/first", "---\ntype: Note\n---\nThe canary is kept there.\n")
+	require.NoError(t, err)
+	ids := map[string]string{}
+	for slug := range map[string]bool{"own": true, "inhome": true} {
+		b, err := home.GetBundle(ctx, slug)
+		require.NoError(t, err)
+		ids[slug] = b.ID
+	}
+	bundles := func(res *service.Result) []string {
+		out := make([]string, 0, len(res.Hits))
+		for _, h := range res.Hits {
+			out = append(out, h.Bundle)
+		}
+		return out
+	}
+	for _, c := range []struct{ name, allowed, seen string }{
+		{"a base of the home's alone: the base in its own database is not in the answer", "inhome", "inhome"},
+		{"a base in its own database alone: the home's base is not in the answer", "own", "own"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tok := &store.Token{ID: "tok-restricted", Name: "narrow", Scopes: []string{store.ScopeRead}, BundleIDs: []string{ids[c.allowed]}}
+			for _, mode := range []string{"", service.ModeWord} {
+				res, err := svc.Search(ctx, tok, &service.Query{Text: "canary", Mode: mode})
+				require.NoError(t, err, mode)
+				require.Len(t, res.Hits, 1, mode)
+				assert.Equal(t, []string{c.seen}, bundles(res), mode)
+			}
+			other := "own"
+			if c.allowed == "own" {
+				other = "inhome"
+			}
+			_, err = svc.Search(ctx, tok, &service.Query{Text: "canary", Bundle: other})
+			assert.ErrorIs(t, err, service.ErrNoBundle, "a foreign base reads as not found, wherever it lives")
+		})
+	}
+}
+
+// With the setting on, a search that names no base and meets a base whose database was dropped by hand asks the
+// others: the answer stands without that base, and the log names the base.
+func TestWithTheSettingOnASearchOverEveryBaseStandsWithoutADroppedDatabase(t *testing.T) {
+	s := ownBaseOf(t)
+	var logs bytes.Buffer
+	on := doorConfig(s.p.URL)
+	on.DatabasePerBase = true
+	svc, err := on.NewService(s.home, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, _, err = svc.PutConcept(ctx, tok, "dropped", "a/first", "---\ntype: Note\n---\nThe canary is kept there.\n")
+	require.NoError(t, err)
+	plain, err := doorConfig(s.p.URL).NewService(s.home, nil, slog.Default())
+	require.NoError(t, err)
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", "---\ntype: Note\n---\nThe canary is kept here.\n")
+	require.NoError(t, err)
+	b, err := s.home.GetBundle(ctx, "dropped")
+	require.NoError(t, err)
+	require.NoError(t, s.home.DropDatabase(ctx, b.Database))
+
+	res, err := svc.Search(ctx, tok, &service.Query{Text: "canary", Mode: service.ModeWord})
+	require.NoError(t, err, "the read asks the others")
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "inhome", res.Hits[0].Bundle)
+	assert.Contains(t, logs.String(), "cannot be opened")
+	assert.Contains(t, logs.String(), "base=dropped", "the log names the base")
+	assert.NotContains(t, logs.String(), "canary", "and never the query")
+}
+
+// With the setting on, a search that names no base asks the nearest words of every database whose legs found no
+// row, and the union keeps their mark while no database found a row: a word one letter off is answered from the
+// home and from a base's own database at once, and the answer says the fallback. A row the words found in one
+// database sends the nearest words of another back to nothing, as in one database, where they are not asked then.
+func TestWithTheSettingOnTheNearestWordsAnswerOverEveryBaseTheTokenMayRead(t *testing.T) {
+	s := ownBaseOf(t, func(c *Config) { c.FTSNorm = true })
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	// Two concepts of the home, their words normalised, and one of a base in a database of its own.
+	off := doorConfig(p.URL)
+	off.FTSNorm = true
+	plain, err := off.NewService(home, nil, slog.Default())
+	require.NoError(t, err)
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", "---\ntype: Note\n---\nThe canary vault is kept here.\n")
+	require.NoError(t, err)
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/second", "---\ntype: Note\n---\nThe word backp is the canary here.\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, tok, "own", "a/first", "---\ntype: Note\n---\nnightly backup of the vault\n")
+	require.NoError(t, err)
+	spy := &registrySpy{Store: home}
+	on := doorConfig(p.URL)
+	on.DatabasePerBase, on.FTSNorm = true, true
+	svc, err = on.NewService(spy, nil, slog.Default())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+
+	res, err := svc.Search(ctx, tok, &service.Query{Text: "vauult", Mode: service.ModeWord})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 2, "no database found the word: the nearest words answer in each")
+	named := make([]string, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		named = append(named, h.Bundle)
+	}
+	assert.ElementsMatch(t, []string{"own", "inhome"}, named, "and each hit says its base")
+	assert.Equal(t, service.FallbackSimilar, res.Similar, "the union keeps the mark")
+
+	res, err = svc.Search(ctx, tok, &service.Query{Text: "backp", Mode: service.ModeWord})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1, "a row the words found stands alone: the nearest words of another database are not added")
+	assert.Equal(t, "inhome", res.Hits[0].Bundle)
+	assert.Equal(t, "a/second", res.Hits[0].Path)
+	assert.Empty(t, res.Similar, "and the answer names no fallback")
+	assert.Equal(t, 2, spy.lists, "the registry is read once a search")
+}
+
+// With the setting off, through the same wiring, no path changes: a search that names no base reads the home's
+// store alone — the registry is not read for it — and answers as it always did.
+func TestWithTheSettingOffASearchThatNamesNoBaseReadsTheHomeAlone(t *testing.T) {
+	p := doorDatabase(t)
+	home, _, _, err := doorConfig(p.URL).NewStore(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = home.Close() })
+	spy := &registrySpy{Store: home}
+	svc, err := doorConfig(p.URL).NewService(spy, nil, slog.Default())
+	require.NoError(t, err)
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	for slug, text := range map[string]string{"one": "The canary is kept here.", "two": "The canary is kept there."} {
+		_, _, err = svc.PutConcept(ctx, tok, slug, "a/first", "---\ntype: Note\n---\n"+text+"\n")
+		require.NoError(t, err)
+	}
+	res, err := svc.Search(ctx, tok, &service.Query{Text: "canary", Mode: service.ModeWord})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 2, "every base of the home answers")
+	assert.Zero(t, spy.lists, "the registry is not read: the home's store alone is asked")
+	assert.Equal(t, "fts", res.Mode)
+}
+
+// With the setting on, the figures of a base in a database of its own are read in that database: the listing and the
+// stats count its concepts and its chunks there — the home's row of it counts nothing —, a database that cannot be
+// opened leaves the home's zeros, and the log names the base. With the setting off the listing is the home's one
+// request, as it always was.
+func TestWithTheSettingOnTheFiguresOfABaseAreReadInItsDatabase(t *testing.T) {
+	s := ownBaseOf(t)
+	var logs bytes.Buffer
+	on := doorConfig(s.p.URL)
+	on.DatabasePerBase = true
+	spy := &registrySpy{Store: s.home}
+	svc, err := on.NewService(spy, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	plain, err := doorConfig(s.p.URL).NewService(s.home, nil, slog.Default())
+	require.NoError(t, err)
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	const content = "---\ntype: Note\n---\nThe canary is kept.\n"
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", content)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, tok, "own", "a/first", content)
+	require.NoError(t, err)
+	figures := func(svc *service.Service) map[string]service.BundleInfo {
+		rows, err := svc.ListBundles(ctx)
+		require.NoError(t, err)
+		out := map[string]service.BundleInfo{}
+		for _, r := range rows {
+			out[r.Slug] = r
+		}
+		return out
+	}
+	before := spy.lists
+	figured := figures(svc)
+	own, inhome := figured["own"], figured["inhome"]
+	assert.Equal(t, before+1, spy.lists, "the home's listing once; the base's database is asked by its own store")
+	assert.Equal(t, int64(1), own.Concepts, "the base's concepts are counted in its database")
+	assert.Positive(t, own.Chunks)
+	assert.Equal(t, inhome.Concepts, own.Concepts, "the same text: the same figures as the home's base")
+	assert.Equal(t, inhome.Chunks, own.Chunks)
+	stats, err := svc.Stats(ctx)
+	require.NoError(t, err)
+	require.Len(t, stats.Bundles, 2)
+	assert.Equal(t, int64(1), stats.Bundles[0].Concepts)
+	assert.Equal(t, int64(1), stats.Bundles[1].Concepts)
+
+	b, err := s.home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+	require.NoError(t, s.home.DropDatabase(ctx, b.Database))
+	own = figures(svc)["own"]
+	assert.Zero(t, own.Concepts, "a database that cannot be opened leaves the home's zeros")
+	assert.Contains(t, logs.String(), "base=own", "the log names the base")
+	assert.Equal(t, "own", own.Slug, "the base's row stands in the registry")
+
+	// With the setting off the listing is the home's one request, whatever a row of the registry names.
+	offSpy := &registrySpy{Store: s.home}
+	off, err := doorConfig(s.p.URL).NewService(offSpy, nil, slog.Default())
+	require.NoError(t, err)
+	rows, err := off.ListBundles(ctx)
+	require.NoError(t, err)
+	assert.Len(t, rows, 2)
+	assert.Equal(t, 1, offSpy.lists, "one request: the home's listing")
+}
+
+// With the setting on, the pulse of the change feed asks every database a base of the caller's lives in: a write in
+// the home and one in a base's own database the same day — the day's total is their sum —, the registry is read once,
+// a token's restriction holds in every database asked, and a database that cannot be opened leaves the others' ticks
+// and is named in the log. With the setting off the home's store alone is asked: the registry is not read.
+func TestWithTheSettingOnThePulseCountsEveryBaseTheTokenMayRead(t *testing.T) {
+	s := ownBaseOf(t)
+	var logs bytes.Buffer
+	on := doorConfig(s.p.URL)
+	on.DatabasePerBase = true
+	spy := &registrySpy{Store: s.home}
+	svc, err := on.NewService(spy, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	plain, err := doorConfig(s.p.URL).NewService(s.home, nil, slog.Default())
+	require.NoError(t, err)
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	const content = "---\ntype: Note\n---\nThe canary is kept.\n"
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", content)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, tok, "own", "a/first", content)
+	require.NoError(t, err)
+	own, err := s.home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+
+	today := func(svc *service.Service, tok *store.Token) int {
+		t.Helper()
+		days, err := svc.ChangesByDay(ctx, tok, 1, time.Now())
+		require.NoError(t, err)
+		require.Len(t, days.Days, 1)
+		return days.Days[0].Total
+	}
+	assert.Equal(t, 2, today(svc, tok), "a write in each database: the day's total is their sum")
+	assert.Equal(t, 1, spy.lists, "the registry is read once a read")
+	narrow := &store.Token{ID: "tok-narrow", Name: "narrow", Scopes: []string{store.ScopeRead}, BundleIDs: []string{own.ID}}
+	assert.Equal(t, 1, today(svc, narrow), "the restriction holds in every database asked")
+
+	require.NoError(t, s.home.DropDatabase(ctx, own.Database))
+	assert.Equal(t, 1, today(svc, tok), "a database that cannot be opened: the others answer")
+	assert.Contains(t, logs.String(), "cannot be opened")
+	assert.Contains(t, logs.String(), "base=own", "the log names the base")
+
+	off, err := doorConfig(s.p.URL).NewService(spy, nil, slog.Default())
+	require.NoError(t, err)
+	before := spy.lists
+	assert.Equal(t, 1, today(off, tok), "the home's feed alone")
+	assert.Equal(t, before, spy.lists, "the registry is not read with the setting off")
 }

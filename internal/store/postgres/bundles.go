@@ -193,6 +193,80 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	return list, nil
 }
 
+// UpdateBundle changes the title and the description of a stored bundle — one statement, the rest of its data as
+// it stands — and records its row in the same transaction: a row that cannot be written takes the change back with
+// it. The slug is the row's key and never changes. An unknown slug is ErrNotFound, and nothing is written. Without
+// an audit row the record alone is written.
+func (s *Store) UpdateBundle(ctx context.Context, slug, title, description string, audit *store.AuditRow) (*store.Bundle, error) {
+	var stored *store.Bundle
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		b, err := scanBundle(tx.QueryRowContext(ctx, `UPDATE bundles
+			SET data = data || jsonb_build_object('title', $2::text, 'description', $3::text), updated_at = now()
+			WHERE slug = $1 RETURNING `+bundleColumns, slug, title, description).Scan)
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("update bundle: %w", mapErr(err))
+		}
+		if audit != nil {
+			if err := auditRow(ctx, tx, *audit, b, slug, audit.Extra); err != nil {
+				return fmt.Errorf("update bundle: %w", err)
+			}
+		}
+		stored = b
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if audit != nil {
+		s.wakeFeed()
+	}
+	return stored, nil
+}
+
+// BundleDatabases reads the registry by its databases: the first base by slug of each, among the bundles named —
+// nil or none named is every base's —, by name from the cursor, a page at a time: the home's row is the first and
+// comes with the empty cursor, which is the beginning. One row more than the page is asked for: the name answered
+// is that row's, and the page that follows begins there; empty, no row does. No count is computed, and maxListing
+// is not this read's bound — a registry of any size is read, a page at a time.
+func (s *Store) BundleDatabases(ctx context.Context, bundleIDs []string, after string, limit int) ([]store.BundleDatabase, string, error) {
+	const op = "bundle databases"
+	if limit <= 0 {
+		return []store.BundleDatabase{}, "", nil
+	}
+	// A nil list reaches the server as NULL, and cardinality(NULL) is NULL: the empty list is every base's, as none named is.
+	if bundleIDs == nil {
+		bundleIDs = []string{}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ON (COALESCE(database, '')) `+bundleColumns+` FROM bundles
+		WHERE (cardinality($1::text[]) = 0 OR id = ANY($1::text[])) AND ($2 = '' OR COALESCE(database, '') >= $2)
+		ORDER BY COALESCE(database, ''), slug
+		LIMIT $3`, bundleIDs, after, limit+1)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]store.BundleDatabase, 0, limit)
+	for rows.Next() {
+		b, err := scanBundle(rows.Scan)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s: %w", op, err)
+		}
+		out = append(out, store.BundleDatabase{Database: b.Database, Bundle: *b})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if len(out) <= limit {
+		return out, "", nil
+	}
+	// One row more than the page stood: it is where the page that follows begins.
+	next := out[limit].Database
+	return out[:limit], next, nil
+}
+
 // DeleteBundle removes a bundle with everything that hangs under it — its concepts with their chunks, versions,
 // links and notes — and records its row in the same transaction: a row that cannot be written takes the deletion
 // back with it. An unknown slug is ErrNotFound; the audit rows and the tags outlive the bundle.

@@ -76,11 +76,11 @@ func (h *Handler) createBundle(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": out.ID, "slug": out.Slug, keyTitle: out.Title, keyDescription: out.Description})
 }
 
+// deleteBundle deletes a base with everything in it. An owner's hand deletes under confirm, the base's slug
+// typed again (service.ErrConfirmSlug answers 400, naming what the route wants); an administrator deletes as
+// before, confirm or not. Who the caller is on the base, and that the base stands, the door owning has asked.
 func (h *Handler) deleteBundle(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	if err := h.allowed(r, slug); err != nil {
-		respond(w, nil, err)
-		return
-	}
-	respond(w, map[string]string{"deleted": slug}, h.svc.DeleteBundle(r.Context(), adminActor(r), slug))
+	confirm := r.URL.Query().Get("confirm")
+	respond(w, map[string]string{"deleted": slug}, h.svc.DeleteBundleAs(r.Context(), adminActor(r), slug, confirm, standingOf(r)))
 }

@@ -3,6 +3,7 @@ package storetest
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -105,6 +106,45 @@ func Core(t *testing.T, newStore Factory) {
 		// Without an audit row there is no row: the import's way of a bare bundle.
 		_, err = r.CreateBundle(ctx, "bare", "", "", "0.3", nil, nil)
 		require.NoError(t, err)
+	})
+
+	// A record changed by hand moves the title and the description alone — the id, the version and the settings
+	// stand —, and its row is written with it: a row that cannot be written takes the change back. An unknown slug
+	// is not found, and nothing is written.
+	t.Run("a record is changed, and its row is written with it", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		made, err := r.CreateBundle(ctx, "kb", "Knowledge", "what we know", "0.3", json.RawMessage(`{"a":1}`), nil)
+		require.NoError(t, err)
+		rows := func() int {
+			all, err := r.RecentAudit(ctx, 100)
+			require.NoError(t, err)
+			return len(all)
+		}
+		before := rows()
+
+		got, err := r.UpdateBundle(ctx, "kb", "Knowledge, wider", "what we know, and how", &store.AuditRow{Actor: "user:owner", Action: "bundle.update", Extra: map[string]any{"slug": "kb"}})
+		require.NoError(t, err)
+		assert.Equal(t, "Knowledge, wider", got.Title)
+		assert.Equal(t, "what we know, and how", got.Description)
+		assert.Equal(t, "0.3", got.OKFVersion, "the version stands")
+		assert.JSONEq(t, `{"a":1}`, string(got.Settings), "the settings stand")
+		assert.Equal(t, before+1, rows(), "the change writes its row")
+		stored, err := r.GetBundle(ctx, "kb")
+		require.NoError(t, err)
+		assert.Equal(t, made.ID, stored.ID, "the id stands")
+		assert.Equal(t, got.Title, stored.Title)
+		assert.Equal(t, got.Description, stored.Description)
+		assert.True(t, got.UpdatedAt.Equal(stored.UpdatedAt))
+
+		_, err = r.UpdateBundle(ctx, "kb", "Never", "", &store.AuditRow{Actor: "user:owner", Action: "bundle.update", Extra: map[string]any{"bad": make(chan int)}})
+		require.Error(t, err)
+		stored, err = r.GetBundle(ctx, "kb")
+		require.NoError(t, err)
+		assert.Equal(t, "Knowledge, wider", stored.Title, "a refused row takes the change back with it")
+
+		_, err = r.UpdateBundle(ctx, "nope", "x", "", nil)
+		assert.ErrorIs(t, err, store.ErrNotFound)
 	})
 
 	// A bundle made as the rows that stood make one lives in the home database: its row names no database of its

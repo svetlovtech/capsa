@@ -375,11 +375,14 @@ none.
   home's and opens the database of a base as a second store at the base's first
   request — the home's connection string with the database's name in the path —
   where it runs what a start runs: reach, the ledger, the vector index. At most
-  16 are open: the least recently used is closed when a seventeenth is needed,
+  16 are open: the least recently used that no request holds is closed before a
+  seventeenth is opened — the open takes the connections the closing freed —,
   and the worker's pass closes one no request asked for in ten minutes. A store
   a long request holds — an import, an export that streams, the sidecar — is
-  left alone. No bound is set on a store's connections: `database/sql`'s
-  default, as the home's.
+  left alone. A search or a pulse that names no base holds at most eight
+  stores at once: the databases are asked in batches of eight, a batch's holds
+  let go before the next is taken. No bound is set on a store's connections:
+  `database/sql`'s default, as the home's.
 - **The routing.** Every method of the service that names a base runs on its
   store: a read, a write, a search of the base, its tasks, its lint, its graph,
   its import and its export. The home's row is the record of a base: an import
@@ -393,14 +396,61 @@ none.
   then `DROP DATABASE … WITH (FORCE)`. The row goes first, so a row never names
   a database that is gone. A database the server refused to drop stands without
   its row, and the error says so.
+- **The backup and the restore.** `capsa backup` holds the home, every database
+  the configuration names and every base's database the registry names: the
+  registry is read in the home's own snapshot, so the archive holds the bases
+  that snapshot names and no second reading, whatever `CAPSA_DATABASE_PER_BASE`
+  says at the backup. A restore brings each back where the archive had it — on
+  the home's server, under its name, the home loaded first. One the server
+  lacks is made before anything is loaded, from the template, by a role with
+  `CREATEDB`; a template that is missing is stood first as a start stands it.
+  An archive that holds a base's database is refused where the setting is `off`
+  ([hardening.md](hardening.md)).
 - **A database dropped by hand.** Every path of the base answers 503 naming the
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.
 
-**Not yet.** A read that names no base and the worker's passes stay on the
-home's: a search over every base, the change feed, the statistics, the
-indexing, the relink and the near passes do not see a base outside the home.
-`capsa doctor` and `capsa ready` ask the home alone.
+**A read that names no base.** With the setting on, the service reads the
+registry by its databases — in the home, a page at a time behind a cursor
+(`BundleDatabases`): a row a database, with the first of the caller's bases in
+it, and no count of any base computed. The listing (`ListBundles`) is not the
+discovery's: it counts every base and refuses past ten thousand, and a registry
+of any size is read by its databases. The service asks the store of every
+database a base the caller may read lives in — the home's for a base of the
+home's —, one database after another: never together, since each is a load on
+one server. The token's restriction is the filter's in every database asked: a
+base outside it is in no answer, wherever it lives. A search asks each database for the candidate width,
+never the limit, with the one filter; the lists merge by the score of the mode
+that answered — in `hybrid` each database answers its fused list — and the
+union is cut once into one page. The vectors compare, since one model, one
+recipe and one width are the installation's. **BM25's figure is each database's
+own**: its statistics are its index's, so the words' scores are honest only
+where two databases are alike. The nearest words (`SearchSimilar`) answer
+in a database whose legs found no row and merge by their similarity; the
+union keeps their mark while no database found a row, and a row found
+anywhere sends them back to nothing. The figures of a base — its concepts, its
+chunks, what a row carries — are read in its own database, and the pulse sums
+the ticks of one day over them and over the home's, whose feed holds what the
+home wrote of a base. The merge is the service's, in the process: a
+`store.Store` stays one database's and every query is the store's. Each
+database counts its ids from its own sequence, so nothing resolves a concept by
+its id alone: a key of a search is its base's and its concept's. The query log
+is the home's: a search is one row there, whatever databases it asked.
+
+A database that still cannot be opened is left out of such a read — the search,
+the figures, the pulse — and the server's log names the base. No answer says so.
+
+**Not yet.** The change feed stays the home's, a base named or not: its cursor
+is a counter's and a counter is one database's, and a merge by time could skip
+a late row. The home's audit log holds what the home wrote of a base in a
+database of its own: its `bundle.create`, which the feed never shows — the
+feed's kinds do not move — and its `bundle.delete`, a row of the home's feed,
+answered to a call that names no base, for one naming the deleted base finds
+none. The base's concepts' changes are rows of its own database's feed: no
+read of the feed reaches them, the base named or not. The counts
+of what waits and the worker's passes stay on the home's: the indexing, the
+relink and the near passes do not see a base outside the home. `capsa doctor`
+and `capsa ready` ask the home alone.
 
 ### The one write
 
@@ -1053,6 +1103,7 @@ a client's text, and the path's `{slug}` is read the same way.
 | --- | --- | --- |
 | `Journal` | `INSERT INTO journal …` | none |
 | `JournalPage` | `WHERE seq > $1`, the kind, the token and the bundle when named, `ORDER BY seq LIMIT $n`, and the head's `seq`, in one statement | `journal_pkey`; `journal_of_token`, `journal_of_bundle` under a filter |
+| `JournalPageIn` | `JournalPage`'s statement under a `JournalFilter`: the three filters, and a session's — a row is kept by the account's own calls (`token_id` in its sessions and in its tokens) or by the base it names among the bases it owns | the same indexes |
 | `PruneJournal` | `DELETE … WHERE seq IN (SELECT seq … WHERE at < $1 ORDER BY at LIMIT $2)` | `journal_by_at` |
 
 The row is written after the call's work is done, outside the call's own
@@ -1123,6 +1174,12 @@ error and no audit row carries either. An audit row names the user by its id.
   at the same levels again write none and a level moved writes one. A user of
   role `user` keeps at least one: an empty list is `ErrUserNoBundle`; an
   admin's may be emptied.
+- `SetUserBundleGrant` and `RemoveUserBundle` write ONE grant of one user — by
+  an owner's hand or by an administrator's (`Hand`): the first gives a level or
+  moves one, the second takes the base off the user. A grant at `owner` is
+  moved or taken by an administrator's hand alone (`ErrOwnerGrant`); the last
+  base of a user of role `user` stays (`ErrUserNoBundle`); the same grant again
+  writes no row. `BundleGrants` reads the grants of one base in login order.
 
 ## 9. The tasks and their leases
 

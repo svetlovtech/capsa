@@ -22,11 +22,13 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// The client of the HTTP API. With CAPSA_SERVER_URL named and no database, `capsa import` and `capsa export`
-// walk through the two operations of /api/v1 that carry a bundle: the same flags, the same document, the
-// same exit codes and the same refusals as against a database. The archive is the route's — a tar archive in
-// gzip of regular files under names relative to the root — read from the directory as the scan reads it, and
-// written into the directory through an os.Root.
+// The client of the HTTP API. With a server named — by the first source that names one, the process's
+// environment before any file, else an env file (throughDoor) — and no database beside it that counts as a
+// second door, `capsa import` and `capsa export` walk through the two operations of /api/v1 that carry a
+// bundle: the same flags, the same document, the same exit codes and the same refusals as against a
+// database. With no server named anywhere they open the database, as they always did. The archive is the
+// route's — a tar archive in gzip of regular files under names relative to the root — read from the
+// directory as the scan reads it, and written into the directory through an os.Root.
 
 const (
 	databaseEnv = "CAPSA_DATABASE_URL"
@@ -61,25 +63,26 @@ const (
 )
 
 // remote is the client of a capsa server's HTTP API: the base address CAPSA_SERVER_URL names and the token
-// CAPSA_TOKEN names. The token is sent as the bearer and reaches no error: a server not reached names the
-// setting alone.
+// that follows the server. The token is sent as the bearer and reaches no error: a server not reached names
+// the setting alone.
 type remote struct {
 	base  string
 	token string
 }
 
-// clientOf is the door of the server for a command that walks through it: one door at a time — a database
-// and a server both named is refused, as `capsa mcp` refuses it — and a token, as `capsa mcp` requires one.
-func (c *cli) clientOf() (*remote, error) {
+// clientOf is the door of the server for a command that walks through it, as `capsa mcp` makes it: the door
+// throughDoor read before any file, OneDoor the last check, and the token that follows the server — the
+// environment's when the environment named it, else the file's.
+func (c *cli) clientOf(plan door) (*remote, error) {
 	if err := c.cfg.OneDoor(); err != nil {
 		return nil, usagef("%s", err)
 	}
-	plain := strings.TrimSpace(os.Getenv(tokenEnv))
-	if plain == "" {
+	if plan.token == "" {
 		return nil, usagef("%s is required against a server: mint a token where the database is "+
-			"(`capsa token create --name agent --scopes read,write`) and set it in this process's environment", tokenEnv)
+			"(`capsa token create --name agent --scopes read,write`) and set it beside the server, where the command reads "+
+			"both: the process's environment, or an env file", tokenEnv)
 	}
-	return &remote{base: strings.TrimRight(c.cfg.ServerURL, "/"), token: plain}, nil
+	return &remote{base: strings.TrimRight(c.cfg.ServerURL, "/"), token: plan.token}, nil
 }
 
 // send makes one request with the bearer. A server not reached is an error naming CAPSA_SERVER_URL and the
@@ -137,9 +140,10 @@ func readRefusal(res *http.Response) error {
 // importRemote is `capsa import` against a server: the directory as the scan reads it — every regular file
 // under the root whose path has no segment beginning with a dot — streamed as the route's archive with the
 // flags in the query, from no temporary file. The route's document is on stdout as the local command prints
-// its own; the pending chunks are the server's worker's, and nothing is embedded here.
-func importRemote(cmd *cobra.Command, c *cli, dir, slug string, opts service.ImportOptions) error {
-	cl, err := c.clientOf()
+// its own; the pending chunks are the server's worker's, and nothing is embedded here. The door is the
+// plan throughDoor read before any file.
+func importRemote(cmd *cobra.Command, c *cli, plan door, dir, slug string, opts service.ImportOptions) error {
+	cl, err := c.clientOf(plan)
 	if err != nil {
 		return err
 	}
@@ -342,13 +346,14 @@ func putFile(tw *tar.Writer, rt *os.Root, rel string, d fs.DirEntry) error {
 
 // exportRemote is `capsa export` against a server: the directory rule is asked before the request, the
 // archive is unpacked through an os.Root and written as an export into a directory writes it, and the
-// document is the local command's — the numbers the client's own, what it wrote and removed.
-func exportRemote(cmd *cobra.Command, c *cli, slug, dir string, from int64, withSince, yes, vectors bool) error {
+// document is the local command's — the numbers the client's own, what it wrote and removed. The door is
+// the plan throughDoor read before any file.
+func exportRemote(cmd *cobra.Command, c *cli, plan door, slug, dir string, from int64, withSince, yes, vectors bool) error {
 	if vectors {
 		return usagef("--vectors needs the database: the route carries files alone — run the export where the database is "+
 			"(unset %s, name %s)", serverEnv, databaseEnv)
 	}
-	cl, err := c.clientOf()
+	cl, err := c.clientOf(plan)
 	if err != nil {
 		return err
 	}

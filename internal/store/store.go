@@ -27,7 +27,16 @@ type Store interface {
 	StoreBundle(ctx context.Context, b *Bundle, audit *AuditRow) (*Bundle, error)
 	GetBundle(ctx context.Context, slug string) (*Bundle, error)
 	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
+	// BundleDatabases reads the registry by its databases, a page at a time: one row a database a base of the
+	// caller's lives in, with that base — the first by slug —, by name from the cursor; "" is the home's row, and
+	// an empty cursor is the beginning. The name answered is where the page that follows begins: empty, no row
+	// does. bundleIDs is the caller's restriction, and none named is every base's. No count is computed and no
+	// listing's bound is met: a registry of any size is read, a page at a time.
+	BundleDatabases(ctx context.Context, bundleIDs []string, after string, limit int) ([]BundleDatabase, string, error)
 	DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error
+	// UpdateBundle changes the title and the description of a stored bundle, the rest of its record as it stands,
+	// and its audit row in the same transaction. The slug never changes; an unknown slug is ErrNotFound.
+	UpdateBundle(ctx context.Context, slug, title, description string, audit *AuditRow) (*Bundle, error)
 	// A database of the instance, from the home's own pool: whether the role may make one (and its name, for
 	// the grant), whether one stands, and a database made from a template or dropped.
 	CreateDatabaseRight(ctx context.Context) (role string, may bool, err error)
@@ -83,6 +92,9 @@ type Store interface {
 	// PruneJournal deletes the oldest rows before a time.
 	Journal(ctx context.Context, e JournalEntry, opts ...SendOption) error
 	JournalPage(ctx context.Context, since int64, limit int, kind, tokenID, bundle string) (rows []JournalEntry, head int64, hasMore bool, err error)
+	// JournalPageIn is JournalPage narrowed besides by a JournalFilter — the calls of one account and of the bases
+	// named, a session's own rows and the rows of the bases it owns — in the one statement.
+	JournalPageIn(ctx context.Context, since int64, limit int, f *JournalFilter) (rows []JournalEntry, head int64, hasMore bool, err error)
 	PruneJournal(ctx context.Context, before time.Time, limit int) (int, error)
 	RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error)
 	CountLinks(ctx context.Context, bundleID string) (int, error)
@@ -150,6 +162,19 @@ type Store interface {
 	CreateUserAs(ctx context.Context, login, passwordHash, role string, grants []Grant, audit *AuditRow) (*User, error)
 	SetUserRole(ctx context.Context, id, role string, audit *AuditRow) error
 	SetUserBundles(ctx context.Context, id string, grants []Grant, audit *AuditRow) error
+	// SetUserBundleGrant writes ONE grant of one user — a give or a change on one base — never the user's whole
+	// list: the grant that stands moves to the level and the groups, and one that does not stand comes in. The same
+	// level and the same groups again move nothing and write no row. An owner's hand is refused a grant at owner
+	// (ErrOwnerGrant); an administrator's hand moves it. An unknown user, or a base that is not stored, is
+	// ErrNotFound. The write and its audit row are one transaction.
+	SetUserBundleGrant(ctx context.Context, id string, g Grant, hand Hand, audit *AuditRow) error
+	// RemoveUserBundle takes one base off one user, and nothing when the user is not given the base. A grant at
+	// owner goes by an administrator's hand alone (ErrOwnerGrant), and a user of role user keeps at least one base
+	// (ErrUserNoBundle). An unknown user is ErrNotFound. The write and its audit row are one transaction.
+	RemoveUserBundle(ctx context.Context, id, bundleID string, hand Hand, audit *AuditRow) error
+	// BundleGrants answers the grants on one base — every user given it, with the level and the tool groups — in
+	// login order. A base nobody is given answers an empty list, never a nil one.
+	BundleGrants(ctx context.Context, bundleID string) ([]Member, error)
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)

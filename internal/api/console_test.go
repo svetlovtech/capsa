@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,6 +30,18 @@ var consoleAsks = []consoleAsk{
 	{http.MethodPost, "/bundles/{slug}/tasks/edit", "", `{"path":"tasks/one","title":"Renamed"}`},
 	{http.MethodPost, "/bundles/{slug}/tasks/move", "", `{"path":"tasks/one","to":"in_progress"}`},
 	{http.MethodPost, "/bundles/{slug}/tasks/reorder", "", `{"path":"tasks/one","rank":1}`},
+}
+
+// ownersAsks is every line of the console alone that is not behind a level (consoleAsk): an owner's six lines
+// and the journal, which a session reads within what it may. Their answers are TestAnOwnersLines's.
+var ownersAsks = []consoleAsk{
+	{http.MethodDelete, "/bundles/{slug}", "confirm={slug}", ""},
+	{http.MethodPatch, "/bundles/{slug}", "", `{"title":"The base"}`},
+	{http.MethodGet, "/bundles/{slug}/members", "", ""},
+	{http.MethodPut, "/bundles/{slug}/members/{login}", "", `{"level":"read"}`},
+	{http.MethodDelete, "/bundles/{slug}/members/{login}", "", ""},
+	{http.MethodGet, "/bundles/{slug}/tokens", "", ""},
+	{http.MethodGet, "/journal", "", ""},
 }
 
 // consolePath is a line's path under the admin API for a base, as the caller's request has it: a task stands
@@ -68,7 +81,7 @@ func TestTheConsolesRoutesAnswerTheLevels(t *testing.T) {
 		}
 	}
 	asked := map[string]bool{}
-	for _, a := range consoleAsks {
+	for _, a := range append(slices.Clip(consoleAsks), ownersAsks...) {
 		asked[a.method+" "+a.pattern] = true
 	}
 	for _, line := range lines {

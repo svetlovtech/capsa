@@ -34,11 +34,14 @@ type BundleInfo struct {
 
 // ListBundles returns every bundle with its counts. One request: the store's listing answers
 // them for every bundle together — never a count a bundle, which was 1 + 2N requests for N bundles.
+// A base in a database of its own has its numbers read there, one request a database more
+// (countsOfOwnBases): the home's row of it counts nothing.
 func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
 	}
+	s.countsOfOwnBases(ctx, rows)
 	out := make([]BundleInfo, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
@@ -47,6 +50,44 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 			Settings: r.Settings, CreatedAt: r.CreatedAt})
 	}
 	return out, nil
+}
+
+// countsOfOwnBases reads the counts of the bases that live in a database of their own in that database: one
+// request a database, in the registry's order. With the setting off none does, and nothing is asked. A database
+// that cannot be opened leaves its bases' counts as the home's row of them — zeros — and the log names the base;
+// a listing that fails there leaves them so too, and the log says why.
+func (s *Service) countsOfOwnBases(ctx context.Context, rows []store.BundleWithCount) {
+	if s.baseStores == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for i := range rows {
+		b := &rows[i].Bundle
+		if b.Database == "" || seen[b.Database] {
+			continue
+		}
+		seen[b.Database] = true
+		repo, err := s.storeOf(ctx, b)
+		if err != nil {
+			s.logger.Warn("capsa: the counts of a base are not read", "base", b.Slug, "error", err)
+			continue
+		}
+		own, err := repo.ListBundles(ctx, s.chunkIdentity())
+		if err != nil {
+			s.logger.Warn("capsa: the counts of a base are not read", "base", b.Slug, "error", fmt.Errorf("list bundles: %w", err))
+			continue
+		}
+		for j := range rows {
+			if rows[j].Database != b.Database {
+				continue
+			}
+			for k := range own {
+				if own[k].ID == rows[j].ID {
+					rows[j].Concepts, rows[j].Pending, rows[j].Chunks, rows[j].Indexed = own[k].Concepts, own[k].Pending, own[k].Chunks, own[k].Indexed
+				}
+			}
+		}
+	}
 }
 
 // bundleSettings records how a bundle is indexed; the experiment checks it
@@ -310,6 +351,65 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 		return nil, fmt.Errorf("create bundle %s: %w", slug, err)
 	}
 	return b, nil
+}
+
+// UpdateBundle changes the title and the description of a base as they are given — nil leaves one as it stands —,
+// by the hand named: below an owner is ErrBelowOwner. They are written and validated as CreateBundle writes and
+// validates them — an empty title is the slug — and the slug never changes: it is the record's key. The version and
+// the settings stand. The same record again moves nothing and writes no row. The audit row is `bundle.update`, with the slug; a base in a
+// database of its own is told what the home says of it, as an import tells it (ownRecord), and a row of its own
+// that cannot be written is said by the error, the home's record standing changed: the next import finishes it.
+func (s *Service) UpdateBundle(ctx context.Context, actor, slug string, title, description *string, by Standing) (*store.Bundle, error) {
+	if by == BelowOwner {
+		return nil, ErrBelowOwner
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	name, text := b.Title, b.Description
+	if title != nil {
+		name = *title
+	}
+	if description != nil {
+		text = *description
+	}
+	if name == "" {
+		name = slug
+	}
+	if b.Title == name && b.Description == text {
+		return b, nil
+	}
+	stored, err := s.repo.UpdateBundle(ctx, slug, name, text,
+		&store.AuditRow{Actor: actor, Action: "bundle.update", Extra: map[string]any{"slug": slug}})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+		}
+		return nil, fmt.Errorf("update bundle %s: %w", slug, err)
+	}
+	if _, err := s.ownRecord(ctx, stored, stored.Title, stored.Description, stored.OKFVersion, stored.Settings); err != nil {
+		return nil, fmt.Errorf("the record of %s is changed in the home, and the row of its own database stands as it was: %w", slug, err)
+	}
+	return stored, nil
+}
+
+// ErrConfirmSlug refuses the deletion of a base by an owner's hand without the base's slug typed as the route
+// wants it. Nothing is written.
+var ErrConfirmSlug = errors.New("capsa: an owner deletes a base under confirm set to the base's own slug")
+
+// DeleteBundleAs removes a bundle as DeleteBundle does, by the hand named: below an owner is ErrBelowOwner. An
+// owner's hand deletes under confirm — the base's slug, exactly as the route names it —; without it, or with
+// another value, ErrConfirmSlug answers and nothing is written. An administrator's deletes as today, confirm
+// or not.
+func (s *Service) DeleteBundleAs(ctx context.Context, actor, slug, confirm string, by Standing) error {
+	if by == BelowOwner {
+		return ErrBelowOwner
+	}
+	if by == Owner && confirm != slug {
+		return ErrConfirmSlug
+	}
+	return s.DeleteBundle(ctx, actor, slug)
 }
 
 // DeleteBundle removes a bundle with everything in it. A base in a database of its own loses its store first; the

@@ -14,14 +14,16 @@ import (
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
 
-// newBackupCmd is `capsa backup`: one file with every database the configuration names.
+// newBackupCmd is `capsa backup`: one file with every database the configuration names and every base's database
+// the registry names.
 func newBackupCmd(c *cli) *cobra.Command {
 	var out string
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "backup",
-		Short: "Write a backup of every database the configuration names to one file",
-		Long: `Write a backup of every database the configuration names to one file.
+		Short: "Write a backup of the installation and every base to one file",
+		Long: `Write a backup to one file: the home database, every database the configuration names and every base's
+database the registry names.
 
 The file holds everything the databases hold — the concepts and their chunks with the vectors, the hashes of the
 tokens and of the users, the audit log and the query log — and is written with mode 0600: whoever reads the file
@@ -90,12 +92,16 @@ func writeBackup(cmd *cobra.Command, path string, about postgres.About, sources 
 	return m, nil
 }
 
-// newRestoreCmd is `capsa restore`: a backup into the empty databases the configuration names.
+// newRestoreCmd is `capsa restore`: a backup into the empty databases the configuration names, and into every
+// base's database the archive holds — made where the server lacks it.
 func newRestoreCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "restore FILE",
 		Short: "Load a backup into the empty databases the configuration names",
 		Long: `Load a backup into the empty databases the configuration names, one for each database of the archive.
+
+A base's database the archive holds is brought back on the home's server under its name; one the server lacks
+is made from the template before anything is loaded, by a role that may.
 
 The schema is made as the backup's ledger had it, the data is loaded in one transaction per database, and the
 rows of every table are counted against the backup's manifest before anything is committed. A database that holds
@@ -115,7 +121,8 @@ func (c *cli) restore(cmd *cobra.Command, path string) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	defer func() { _ = file.Close() }()
-	m, err := postgres.Restore(cmd.Context(), file, c.sources())
+	opt := postgres.RestoreOptions{PerBase: c.cfg.DatabasePerBase, Width: c.cfg.VectorWidth()}
+	m, err := postgres.Restore(cmd.Context(), file, c.sources(), opt)
 	if err != nil {
 		return fmt.Errorf("the restore: %w", err)
 	}
