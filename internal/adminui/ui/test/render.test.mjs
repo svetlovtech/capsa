@@ -100,7 +100,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(rows, /<a href="\/admin\/browse\/guide" class="miss-bundle"><svg[\s\S]*?<\/svg>guide<\/a>/)
   assert.match(rows, /<span>asked <span class="num">4<\/span> times<\/span><span class="miss-outcome">found nothing<\/span>/)
   assert.match(rows, /<span class="miss-bundle">every base<\/span>/)
-  assert.match(rows, /<span>asked <span class="num">1<\/span> time<\/span><span class="miss-outcome">found weakly · 3 hits<\/span>/)
+  assert.match(rows, /<span>asked <span class="num">1<\/span> time<\/span><span class="miss-outcome">a weak answer · 3 hits<\/span>/)
   // Nothing of the page's own — a comment, a note of the code — is a row's text.
   assert.doesNotMatch(rows, /\/\//)
   // A row keeps no token's id, no hit and no latency: none is in the list.

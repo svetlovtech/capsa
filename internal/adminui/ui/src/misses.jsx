@@ -54,7 +54,7 @@ export function takeAsk() {
 // outcome is what the newest ask answered, in the row's own terms.
 function outcome(row) {
   if (row.results === 0) return 'found nothing'
-  return `found weakly · ${row.results} hit${row.results === 1 ? '' : 's'}`
+  return `a weak answer · ${row.results} hit${row.results === 1 ? '' : 's'}`
 }
 
 // MissRow is one search: the words — a way to read what the search answered —
