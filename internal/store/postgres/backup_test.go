@@ -379,8 +379,8 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	fsys := mustSchema(t)
 	all, err := Load(fsys)
 	require.NoError(t, err)
-	// The older ledger stops before the last file that makes a table: the open applies that file and every one
-	// after it. A cut by a number of files would ask of two that add a column alone a table neither makes.
+	// The older capsa stops before the last file that makes a table: the open then applies one that makes a table,
+	// however many files after it add a column alone.
 	cut := len(all) - 1
 	for cut > 0 && len(tableNames(createTable, all[cut].sql)) == 0 {
 		cut--
@@ -399,7 +399,8 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	lastKept := kept[len(kept)-1]
 
 	// A database as that capsa left it: its ledger alone — none of today's files — with a bundle and a concept. The
-	// store stands on it without New, which would bring the ledger to today's.
+	// store stands on it without New, which would bring the ledger to today's. The concept and its chunk are written
+	// as the older schema takes them: a write of today names what a later file adds to a chunk.
 	old := testdb.NewPG(t)
 	oldDB := old.DB(t)
 	withExtensions(t, oldDB)
@@ -407,7 +408,12 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	oldStore := &Store{db: oldDB, normRefresh: normRefreshEvery}
 	b, err := oldStore.UpsertBundle(t.Context(), "notes", "Notes", "", "1", nil)
 	require.NoError(t, err)
-	withChunk(t, oldStore, b, "notes/one.md", "## Один\n\nСервер.", "hash-one")
+	var concept int64
+	require.NoError(t, oldDB.QueryRowContext(t.Context(), `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+		VALUES ($1, 'notes/one.md', 'notes/notes/one.md', 'Note', 'stable', 1, 'hash-one', '{}', now(), now()) RETURNING id`, b.ID).Scan(&concept))
+	_, err = oldDB.ExecContext(t.Context(), `INSERT INTO chunks (concept_id, ord, text, pending, queued, data) VALUES ($1, 0, $2, true, '', '{}')`,
+		concept, "## Один\n\nСервер.")
+	require.NoError(t, err)
 
 	path, m := backupOf(t, Source{Name: HomeName, URL: old.URL})
 	d := m.Databases[0]
