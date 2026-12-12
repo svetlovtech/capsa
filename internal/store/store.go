@@ -16,6 +16,10 @@ type Store interface {
 	RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 	AuditAfter(ctx context.Context, since int64, limit int) ([]AuditEntry, error)
 	AuditHead(ctx context.Context) (int64, error)
+	// BundleAuditHead is the greatest number of the audit log's rows of one bundle — zero when it has none. Every
+	// write of a bundle carries its row, so the number moves with a write of that bundle and with nothing else: it is
+	// the key a read of the bundle's lint is answered under. One statement, read from an index at any size.
+	BundleAuditHead(ctx context.Context, bundleID string) (int64, error)
 	FirstChangeSince(ctx context.Context, at time.Time) (seq int64, ok bool, err error)
 	Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error)
 	ChangesOf(ctx context.Context, since int64, limit int, bundleIDs []string, path string) ([]Change, int64, error)
