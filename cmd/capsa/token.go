@@ -353,7 +353,9 @@ var clients = []client{
 	},
 }
 
-var envOrder = []string{"ENV_FILE", tokenEnv}
+// envOrder is the order every client reads a stdio entry's environment in: the env file of the direct
+// database door, the server's address of the bridge, the token.
+var envOrder = []string{"ENV_FILE", serverEnv, tokenEnv}
 
 // clientConfig is the `client_config` of `token create --client`, shown once like the token.
 type clientConfig struct {
@@ -376,7 +378,10 @@ type clientEntry struct {
 	// envFile is the env file a stdio entry points the server at; empty when only the default home's
 	// stands, which the server reads by itself: the entry then carries no ENV_FILE.
 	envFile string
-	exe     string // stdio: the capsa binary, by path
+	// server is the base address of the capsa server a stdio entry is the bridge to (CAPSA_SERVER_URL): the
+	// entry of the setup, which opens no database. Empty: the entry is the direct database door's.
+	server string
+	exe    string // stdio: the capsa binary, by path
 }
 
 // stdioNote says what a stdio entry depends on.
@@ -388,10 +393,19 @@ const stdioNote = "the entry hands the server its configuration by reference (EN
 const stdioHomeNote = "the entry carries no ENV_FILE: the server reads the default home's env file by itself, and the CAPSA_TOKEN of the entry wins over it — " +
 	"a .env in the client's own working directory is read before the home's: name the file in ENV_FILE where one stands"
 
+// bridgeNote is said of a stdio entry that is the bridge's.
+const bridgeNote = "the entry runs `capsa mcp` as the bridge to the server at CAPSA_SERVER_URL, as the token in CAPSA_TOKEN: " +
+	"the client's binary opens no database and reads no env file, and capsa must stand on the machine where the client runs; " +
+	"the token is in the client's own entry, and over plain http it travels in the clear"
+
 // envFor is the environment a stdio entry hands the server: the token, and the env file when one is named.
+// The bridge's entry carries the server's address and the token, and no ENV_FILE.
 func (e *clientEntry) envFor(token string) map[string]string {
 	if e.transport != transportStdio {
 		return nil
+	}
+	if e.server != "" {
+		return map[string]string{serverEnv: e.server, tokenEnv: token}
 	}
 	if e.envFile == "" {
 		return map[string]string{tokenEnv: token}
@@ -401,10 +415,23 @@ func (e *clientEntry) envFor(token string) map[string]string {
 
 // stdioNote says what a stdio entry depends on.
 func (e *clientEntry) stdioNote() string {
-	if e.envFile == "" {
+	switch {
+	case e.server != "":
+		return bridgeNote
+	case e.envFile == "":
 		return stdioHomeNote
 	}
 	return stdioNote
+}
+
+// bridgedTo is the stdio entry as the bridge's: `capsa mcp`, by path, carried to the server at the base
+// address, as the token of the entry. No env file is named: the client's binary opens no database.
+func (e *clientEntry) bridgedTo(server string) (*clientEntry, error) {
+	if !httpURL(server) {
+		return nil, errors.New("the server's address is not one with the scheme http or https and a host")
+	}
+	e.exe, e.server = capsaPath(), server
+	return e, nil
 }
 
 // forToken is the client configuration with the token drawn into it.
@@ -430,6 +457,13 @@ func (e *clientEntry) forToken(token string) clientConfig {
 		out.Note = "`codex mcp add` reads the bearer from the CAPSA_TOKEN of Codex's environment; the toml carries it instead"
 	}
 	return out
+}
+
+// bridgeAddress is the base address of the server addr names, as CAPSA_HTTP_ADDR does: the address of /mcp
+// without its path, which a stdio entry of the setup hands `capsa mcp` as CAPSA_SERVER_URL.
+func bridgeAddress(addr string) string {
+	u, _ := mcpAddress("", addr)
+	return strings.TrimSuffix(u, "/"+mcpCommand)
 }
 
 // planClientEntry settles what the entry needs from this machine: the URL

@@ -89,7 +89,8 @@ func (in *initOptions) asking() bool {
 }
 
 // setup asks the way of this home and sets what the flags would have set: --yes over a home that
-// holds an env file, the port, --docker or --database, and the embeddings and the reranker. It runs before
+// holds an env file, the port, --docker or --database, the embeddings and the reranker, and the clients found
+// on this machine. It runs before
 // anything is read of the home and written: a quit leaves nothing behind, and an address or a key built
 // here is in memory alone.
 func (in *initOptions) setup(ctx context.Context, r initRunner, envPath string, changed func(string) bool) error {
@@ -114,7 +115,10 @@ func (in *initOptions) setup(ctx context.Context, r initRunner, envPath string, 
 	if err := in.askDatabase(ask, offered); err != nil {
 		return err
 	}
-	return in.askProviders(ctx, ask)
+	if err := in.askProviders(ctx, ask); err != nil {
+		return err
+	}
+	return in.askClients(ask)
 }
 
 // askAgain asks over a home that holds an env file: a yes is --yes's rule, a no ends the setup.
