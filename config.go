@@ -58,19 +58,25 @@ const (
 // CAPSA_EMBEDDINGS_DIM takes: a provider's range and the vector index's
 // 2,000. Validate refuses a width outside them, and `capsa init` saves none
 // other: the two read this pair alone.
-func EmbeddingsDimBounds() (min, max int) {
+func EmbeddingsDimBounds() (least, most int) {
 	return minEmbeddingsDim, maxEmbeddingsDim
 }
 
 // ParseEmbeddingsInputType reads CAPSA_EMBEDDINGS_INPUT_TYPE as the service
 // does: empty is unset and the default stands; a value is parsed as written,
 // no space taken off. `capsa init` reads a saved value through it alone, so
-// the wizard and the service refuse the same spellings.
+// the wizard and the service refuse the same spellings. A value that is not a
+// boolean is an error naming the setting and the value, around what
+// strconv.ParseBool says.
 func ParseEmbeddingsInputType(v string) (bool, error) {
 	if v == "" {
 		return defaultEmbeddingsInputType, nil
 	}
-	return strconv.ParseBool(v)
+	on, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE %q: %w", v, err)
+	}
+	return on, nil
 }
 
 // VectorDim is the shipped width of an embedding vector: the default model's
