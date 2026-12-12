@@ -122,3 +122,81 @@ func TestTheMembersOfABaseUnderAnOwnersHand(t *testing.T) {
 		}
 	}
 }
+
+// The record and the deletion of a base by an owner's hand, through the service: the title and the description
+// are written as given and the slug never moves; the same record again writes no row; an owner deletes under the
+// base's slug typed again, exactly, and an administrator as today; and the audit rows name the actor.
+func TestTheRecordAndTheDeletionOfABaseByAnOwner(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	const ownerActor, adminActor = "user:owner", "admin:ada"
+	for _, slug := range []string{"docs", "ops", "spare"} {
+		_, err := svc.CreateBundle(ctx, "cli:user", slug, "Docs", "what we write")
+		require.NoError(t, err)
+	}
+	rowsOf := func(action string) (n int, actors []string) {
+		for _, row := range recentRows(t, repo, 100) {
+			if row.Action == action {
+				n++
+				actors = append(actors, row.Actor)
+			}
+		}
+		return n, actors
+	}
+
+	// Below an owner nothing is written.
+	_, err := svc.UpdateBundle(ctx, ownerActor, "docs", "New", "", BelowOwner)
+	require.ErrorIs(t, err, ErrBelowOwner)
+	require.ErrorIs(t, svc.DeleteBundleAs(ctx, ownerActor, "docs", "docs", BelowOwner), ErrBelowOwner)
+
+	// The record: as given, the slug standing.
+	b, err := svc.UpdateBundle(ctx, ownerActor, "docs", "The docs", "How we write", Owner)
+	require.NoError(t, err)
+	assert.Equal(t, "docs", b.Slug)
+	assert.Equal(t, "The docs", b.Title)
+	assert.Equal(t, "How we write", b.Description)
+	stored, err := svc.bundle(ctx, "docs")
+	require.NoError(t, err)
+	assert.Equal(t, "The docs", stored.Title)
+	assert.Equal(t, "How we write", stored.Description)
+
+	// An empty title is the slug, as on a creation; an empty description empties it.
+	b, err = svc.UpdateBundle(ctx, ownerActor, "ops", "", "", Owner)
+	require.NoError(t, err)
+	assert.Equal(t, "ops", b.Title)
+	assert.Empty(t, b.Description)
+
+	// The same record again moves nothing: no row.
+	before, _ := rowsOf("bundle.update")
+	_, err = svc.UpdateBundle(ctx, ownerActor, "ops", "", "", Owner)
+	require.NoError(t, err)
+	after, _ := rowsOf("bundle.update")
+	assert.Equal(t, before, after, "the same record again writes no row")
+
+	// An unknown base.
+	_, err = svc.UpdateBundle(ctx, ownerActor, "nope", "New", "", Owner)
+	assert.ErrorIs(t, err, ErrNoBundle)
+	assert.ErrorIs(t, svc.DeleteBundleAs(ctx, ownerActor, "nope", "nope", Owner), ErrNoBundle)
+
+	// The deletion: an owner's hand wants the slug typed again, exactly; a refused one leaves the base.
+	require.ErrorIs(t, svc.DeleteBundleAs(ctx, ownerActor, "docs", "", Owner), ErrConfirmSlug)
+	require.ErrorIs(t, svc.DeleteBundleAs(ctx, ownerActor, "docs", "Docs", Owner), ErrConfirmSlug, "exactly: another case is another value")
+	_, err = svc.bundle(ctx, "docs")
+	require.NoError(t, err, "the base stands")
+	require.NoError(t, svc.DeleteBundleAs(ctx, ownerActor, "docs", "docs", Owner))
+	_, err = svc.bundle(ctx, "docs")
+	assert.ErrorIs(t, err, ErrNoBundle)
+
+	// An administrator deletes as today, confirm or not.
+	require.NoError(t, svc.DeleteBundleAs(ctx, adminActor, "ops", "", Administrator))
+	require.NoError(t, svc.DeleteBundleAs(ctx, adminActor, "spare", "spare", Administrator))
+
+	// The audit rows name the actor: a row is the caller's own, and a refused call wrote none.
+	updated, updatedBy := rowsOf("bundle.update")
+	deleted, deletedBy := rowsOf("bundle.delete")
+	assert.Equal(t, 2, updated)
+	assert.Equal(t, 3, deleted)
+	for _, actor := range append(updatedBy, deletedBy...) {
+		assert.Contains(t, []string{ownerActor, adminActor}, actor)
+	}
+}

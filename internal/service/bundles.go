@@ -312,6 +312,58 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	return b, nil
 }
 
+// UpdateBundle changes the title and the description of a base as they are given, by the hand named: below an
+// owner is ErrBelowOwner. They are written and validated as CreateBundle writes and validates them — an empty
+// title is the slug — and the slug never changes: it is the record's key. The version and the settings stand. The
+// same record again moves nothing and writes no row. The audit row is `bundle.update`, with the slug; a base in a
+// database of its own is told what the home says of it, as an import tells it (ownRecord), and a row of its own
+// that cannot be written is said by the error, the home's record standing changed: the next import finishes it.
+func (s *Service) UpdateBundle(ctx context.Context, actor, slug, title, description string, by Standing) (*store.Bundle, error) {
+	if by == BelowOwner {
+		return nil, ErrBelowOwner
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if title == "" {
+		title = slug
+	}
+	if b.Title == title && b.Description == description {
+		return b, nil
+	}
+	stored, err := s.repo.UpdateBundle(ctx, slug, title, description,
+		&store.AuditRow{Actor: actor, Action: "bundle.update", Extra: map[string]any{"slug": slug}})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+		}
+		return nil, fmt.Errorf("update bundle %s: %w", slug, err)
+	}
+	if _, err := s.ownRecord(ctx, stored, stored.Title, stored.Description, stored.OKFVersion, stored.Settings); err != nil {
+		return nil, fmt.Errorf("the record of %s is changed in the home, and the row of its own database stands as it was: %w", slug, err)
+	}
+	return stored, nil
+}
+
+// ErrConfirmSlug refuses the deletion of a base by an owner's hand without the base's slug typed as the route
+// wants it. Nothing is written.
+var ErrConfirmSlug = errors.New("capsa: an owner deletes a base under confirm set to the base's own slug")
+
+// DeleteBundleAs removes a bundle as DeleteBundle does, by the hand named: below an owner is ErrBelowOwner. An
+// owner's hand deletes under confirm — the base's slug, exactly as the route names it —; without it, or with
+// another value, ErrConfirmSlug answers and nothing is written. An administrator's deletes as today, confirm
+// or not.
+func (s *Service) DeleteBundleAs(ctx context.Context, actor, slug, confirm string, by Standing) error {
+	if by == BelowOwner {
+		return ErrBelowOwner
+	}
+	if by == Owner && confirm != slug {
+		return ErrConfirmSlug
+	}
+	return s.DeleteBundle(ctx, actor, slug)
+}
+
 // DeleteBundle removes a bundle with everything in it. A base in a database of its own loses its store first; the
 // home's row and the grants go as every base's do — one request, with its audit row — and the database is dropped
 // after: a row never names a database that is gone, and one the server refused to drop stands without a row, said

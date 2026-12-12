@@ -28,6 +28,9 @@ type Store interface {
 	GetBundle(ctx context.Context, slug string) (*Bundle, error)
 	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
 	DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error
+	// UpdateBundle changes the title and the description of a stored bundle, the rest of its record as it stands,
+	// and its audit row in the same transaction. The slug never changes; an unknown slug is ErrNotFound.
+	UpdateBundle(ctx context.Context, slug, title, description string, audit *AuditRow) (*Bundle, error)
 	// A database of the instance, from the home's own pool: whether the role may make one (and its name, for
 	// the grant), whether one stands, and a database made from a template or dropped.
 	CreateDatabaseRight(ctx context.Context) (role string, may bool, err error)
