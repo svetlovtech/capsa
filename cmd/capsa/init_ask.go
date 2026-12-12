@@ -115,7 +115,7 @@ func (in *initOptions) setup(ctx context.Context, r initRunner, envPath string, 
 	if err := in.askDatabase(ask, offered); err != nil {
 		return err
 	}
-	if err := in.askProviders(ctx, ask); err != nil {
+	if err := in.askProviders(ctx, ask, envPath); err != nil {
 		return err
 	}
 	return in.askClients(ask)
