@@ -155,6 +155,31 @@ type Result struct {
 	QueryRunes int `json:"query_runes,omitempty"`
 }
 
+// hitKey is a chunk of a search's state: its base, its concept and its place in the concept. A concept's id is
+// its database's alone — each counts from its own sequence, so the first concept of every base is id 1 — and the
+// base is a part of the key: two concepts of two bases never read as one.
+type hitKey struct {
+	bundle  string
+	concept int64
+	ord     int
+}
+
+// keyOf is the hit's key in a search's state.
+func keyOf(h *store.Hit) hitKey {
+	return hitKey{bundle: h.BundleID, concept: h.ConceptID, ord: h.Ord}
+}
+
+// conceptKey is a concept of a search's state by its base and its id.
+type conceptKey struct {
+	bundle  string
+	concept int64
+}
+
+// conceptOf is the hit's concept in a search's state.
+func conceptOf(h *store.Hit) conceptKey {
+	return conceptKey{bundle: h.BundleID, concept: h.ConceptID}
+}
+
 type searchState struct {
 	hits     []store.Hit
 	mode     string
@@ -162,11 +187,11 @@ type searchState struct {
 	// fallbackClass is the fallback's class — a value of a fixed set, for the count — while fallback is the
 	// answer's text.
 	fallbackClass string
-	before        map[[2]int64]float32
+	before        map[hitKey]float32
 	filtered      int
 	// vecScore is the vector leg's cosine by the chunk, the hybrid's alone: low_confidence
 	// reads it, and the view names the leg that placed a hit by it.
-	vecScore map[[2]int64]float32
+	vecScore map[hitKey]float32
 }
 
 // Search ranks the chunks of the allowed bundles against the query. Every
@@ -380,13 +405,13 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 		// the reason says which leg did not.
 		return searchState{mode: ModeVector, hits: vh, fallback: "word search failed: " + shortErr(woErr), fallbackClass: fallbackWordFailed}, nil //nolint:nilerr // one leg failing leaves the other to answer
 	}
-	fused, scores := FuseRRF(vh, wh, func(h *store.Hit) [2]int64 { return [2]int64{h.ConceptID, int64(h.Ord)} })
+	fused, scores := FuseRRF(vh, wh, keyOf)
 	for i := range fused {
 		fused[i].Score = float32(scores[i])
 	}
-	vecScore := make(map[[2]int64]float32, len(vh))
+	vecScore := make(map[hitKey]float32, len(vh))
 	for i := range vh {
-		vecScore[[2]int64{vh[i].ConceptID, int64(vh[i].Ord)}] = vh[i].Score
+		vecScore[keyOf(&vh[i])] = vh[i].Score
 	}
 	return searchState{mode: ModeHybrid, hits: fused, vecScore: vecScore}, nil
 }
@@ -399,9 +424,9 @@ func (s *Service) rerankStage(ctx context.Context, text string, st *searchState,
 	if !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
 		return
 	}
-	st.before = make(map[[2]int64]float32, len(st.hits))
+	st.before = make(map[hitKey]float32, len(st.hits))
 	for i := range st.hits {
-		st.before[[2]int64{st.hits[i].ConceptID, int64(st.hits[i].Ord)}] = st.hits[i].Score
+		st.before[keyOf(&st.hits[i])] = st.hits[i].Score
 	}
 	reranked, err := s.rerank(ctx, text, st.hits, limit)
 	if err != nil {
@@ -453,7 +478,7 @@ func (s *Service) hitsView(st searchState, start time.Time) *Result {
 		case ModeVector:
 			return ModeVector
 		case ModeHybrid:
-			if _, byVector := st.vecScore[[2]int64{h.ConceptID, int64(h.Ord)}]; byVector {
+			if _, byVector := st.vecScore[keyOf(h)]; byVector {
 				return ModeVector
 			}
 		}
@@ -465,7 +490,7 @@ func (s *Service) hitsView(st searchState, start time.Time) *Result {
 	for i := range st.hits {
 		h := &st.hits[i]
 		var search *float32
-		if sc, ok := st.before[[2]int64{h.ConceptID, int64(h.Ord)}]; ok {
+		if sc, ok := st.before[keyOf(h)]; ok {
 			search = &sc
 		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
@@ -500,18 +525,19 @@ func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleI
 }
 
 // hitKeys are the concepts a search answered — the keys (`slug/path`) of its first
-// store.QueryLogHits hits, a concept once, in the answer's order: identifiers alone.
+// store.QueryLogHits hits, a concept once, in the answer's order: identifiers alone. A concept is its base's
+// and its id's: the first concept of two bases are two.
 func hitKeys(hits []store.Hit) []string {
 	if len(hits) > store.QueryLogHits {
 		hits = hits[:store.QueryLogHits]
 	}
-	seen := make(map[int64]struct{}, len(hits))
+	seen := make(map[conceptKey]struct{}, len(hits))
 	out := make([]string, 0, len(hits))
 	for i := range hits {
-		if _, twice := seen[hits[i].ConceptID]; twice {
+		if _, twice := seen[conceptOf(&hits[i])]; twice {
 			continue
 		}
-		seen[hits[i].ConceptID] = struct{}{}
+		seen[conceptOf(&hits[i])] = struct{}{}
 		out = append(out, hits[i].BundleSlug+"/"+hits[i].Path)
 	}
 	return out
@@ -595,7 +621,7 @@ func lowConfidenceOf(st *searchState) bool {
 		}
 	case ModeHybrid:
 		for i := range st.hits {
-			if sc, byVector := st.vecScore[[2]int64{st.hits[i].ConceptID, int64(st.hits[i].Ord)}]; byVector {
+			if sc, byVector := st.vecScore[keyOf(&st.hits[i])]; byVector {
 				cosines = append(cosines, sc)
 			}
 		}
@@ -677,12 +703,12 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, li
 // concepts: the reranker is shown documents, not chunks (2026-12-04).
 func onePerConcept(hits []store.Hit, n int) []store.Hit {
 	out := make([]store.Hit, 0, min(n, len(hits)))
-	seen := make(map[int64]struct{}, min(n, len(hits)))
+	seen := make(map[conceptKey]struct{}, min(n, len(hits)))
 	for i := range hits {
-		if _, ok := seen[hits[i].ConceptID]; ok {
+		if _, ok := seen[conceptOf(&hits[i])]; ok {
 			continue
 		}
-		seen[hits[i].ConceptID] = struct{}{}
+		seen[conceptOf(&hits[i])] = struct{}{}
 		out = append(out, hits[i])
 		if len(out) == n {
 			break
@@ -696,17 +722,18 @@ func onePerConcept(hits []store.Hit, n int) []store.Hit {
 // never skipped.
 func diversify(hits []store.Hit, limit int) []store.Hit {
 	out := make([]store.Hit, 0, min(limit, len(hits)))
-	perConcept := map[int64]int{}
+	perConcept := map[conceptKey]int{}
 	for i := range hits {
 		if len(out) >= limit {
 			break
 		}
 		h := &hits[i]
 		if len(out) < diversityWindow {
-			if perConcept[h.ConceptID] >= maxPerConcept {
+			c := conceptOf(h)
+			if perConcept[c] >= maxPerConcept {
 				continue
 			}
-			perConcept[h.ConceptID]++
+			perConcept[c]++
 		}
 		out = append(out, *h)
 	}

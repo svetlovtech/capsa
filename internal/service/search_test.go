@@ -191,6 +191,42 @@ func TestDiversify(t *testing.T) {
 	}
 }
 
+// Each database counts its ids from its own sequence, so the first concept of every base is id 1. A key of a
+// search's state carries the base: two such concepts are two among the reranker's candidates, under the diversity
+// rule, in the query log's hit keys and in the counts of a show, and a vector leg's cosine is read by it.
+func TestAKeyOfASearchStateCarriesTheBase(t *testing.T) {
+	// Two chunks of the first concept of each of two bases: the same ids, in another database.
+	hits := []store.Hit{
+		{BundleID: "a", BundleSlug: "kb", ConceptID: 1, Ord: 0, Path: "one", Score: 0.9},
+		{BundleID: "b", BundleSlug: "own", ConceptID: 1, Ord: 0, Path: "uno", Score: 0.8},
+		{BundleID: "a", BundleSlug: "kb", ConceptID: 1, Ord: 1, Path: "one", Score: 0.7},
+		{BundleID: "b", BundleSlug: "own", ConceptID: 1, Ord: 1, Path: "uno", Score: 0.6},
+	}
+	named := func(hs []store.Hit) []string {
+		out := make([]string, 0, len(hs))
+		for _, h := range hs {
+			out = append(out, fmt.Sprintf("%s/%s#%d", h.BundleSlug, h.Path, h.Ord))
+		}
+		return out
+	}
+	assert.Equal(t, []string{"kb/one#0", "own/uno#0"}, named(onePerConcept(hits, 4)), "two concepts are two candidates")
+	assert.Equal(t, []string{"kb/one#0", "own/uno#0"}, named(diversify(hits, 4)), "a chunk of each stays")
+	assert.Equal(t, []string{"kb/one", "own/uno"}, hitKeys(hits), "the log's keys name each base")
+
+	svc := New(nil, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	st := searchState{mode: ModeHybrid, hits: hits, vecScore: map[hitKey]float32{{bundle: "a", concept: 1, ord: 0}: 0.9}}
+	res := svc.hitsView(st, time.Now())
+	placed := make([]string, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		placed = append(placed, h.Source)
+	}
+	assert.Equal(t, []string{ModeVector, ModeWord, ModeWord, ModeWord}, placed, "the cosine is read by the base and the concept")
+	assert.Equal(t, []store.ReadDelta{
+		{ConceptID: 1, ShownVector: 1, ShownW: 1000},
+		{ConceptID: 1, ShownWord: 1, ShownW: 631},
+	}, shownDeltas(&st, res), "each base's first concept is counted once")
+}
+
 // No figure of the benchmark moves with the rule. A hit that is the first of its concept
 // is never skipped — under both rules — so the distinct paths of a list stand in the
 // search's own order under both, at the benchmark's limit (50) and at a smaller one.

@@ -157,17 +157,18 @@ func shownWeight(rank int) int64 {
 
 // shownDeltas is what one answer grows its concepts by: a concept once, however many of its chunks are
 // in the answer, at its first place, by the leg that placed that hit. st is the answer's hits and res the
-// answer as the service makes it, one hit for one.
+// answer as the service makes it, one hit for one. A concept is its base's and its id's: the first concept of
+// two bases are two deltas.
 func shownDeltas(st *searchState, res *Result) []store.ReadDelta {
 	out := make([]store.ReadDelta, 0, len(res.Hits))
-	seen := make(map[int64]struct{}, len(res.Hits))
+	seen := make(map[conceptKey]struct{}, len(res.Hits))
 	for i := range res.Hits {
-		id := st.hits[i].ConceptID
-		if _, twice := seen[id]; twice {
+		c := conceptOf(&st.hits[i])
+		if _, twice := seen[c]; twice {
 			continue
 		}
-		seen[id] = struct{}{}
-		d := store.ReadDelta{ConceptID: id, ShownW: shownWeight(i + 1)}
+		seen[c] = struct{}{}
+		d := store.ReadDelta{ConceptID: c.concept, ShownW: shownWeight(i + 1)}
 		if res.Hits[i].Source == ModeVector {
 			d.ShownVector = 1
 		} else {
