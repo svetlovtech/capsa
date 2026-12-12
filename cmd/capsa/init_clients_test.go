@@ -186,7 +186,7 @@ func TestInitSetupHandsCapsaToTheClients(t *testing.T) {
 	require.Len(t, doc.Clients, 1)
 	assert.Equal(t, "opencode", doc.Clients[0].Client)
 	assert.Equal(t, transportStdio, doc.Clients[0].Transport)
-	assert.Contains(t, args, "mcp\nadd\ncapsa\n--env\nCAPSA_SERVER_URL=http://127.0.0.1:"+httpPort+"\n--env\nCAPSA_TOKEN={env:CAPSA_TOKEN}\n--\n")
+	assert.Contains(t, args, "mcp\nadd\ncapsa\n--env\nCAPSA_SERVER_URL=http://127.0.0.1:"+httpPort+"\n--env\nCAPSA_TOKEN={env:CAPSA_TOKEN}\n--env\nCAPSA_DATABASE_URL=\n--\n")
 	assert.Contains(t, doc.Clients[0].Command, "--env CAPSA_SERVER_URL=http://127.0.0.1:"+httpPort+" ")
 	assert.NotContains(t, args, doc.Tokens[1].Token, "the reference stands in the place of the token")
 	require.NotNil(t, doc.Applied)
