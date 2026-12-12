@@ -251,17 +251,24 @@ The model, the lease and the journal are in [tasks.md](tasks.md).
 
 Every service error is an `isError` answer, `Error: <tool>: <cause>`, whose
 cause ends with what to do next and carries a slug and a path, never content.
+When the bundle holds a path near the one asked, a not-found answer names it
+after the path and before the hint: `; nearest: <p1> (0.93), <p2> (0.71) — …`
+— at most three with their similarity by pg_trgm, above a floor of 0.5, the
+list within 512 bytes and never a path cut inside. No path near enough: the
+text is as without them. A bundle the token may not read is never asked for
+one, so no path of another bundle is named.
 
 | The call | The text |
 | --- | --- |
-| `memory_get`, `memory_edit`, `memory_deprecate` on a path the bundle does not hold | `Error: memory_get: not found: <bundle>/<path>; memory_search or memory_list shows the paths of <bundle>` |
+| `memory_get`, `memory_edit`, `memory_deprecate`, `okf_lint` with a path and the task tools by path (`task_update`, `task_claim`, `task_note`) on a path the bundle does not hold | `Error: memory_get: not found: <bundle>/<path>; memory_search or memory_list shows the paths of <bundle>`; a path of the bundle near it: `Error: memory_get: not found: <bundle>/<path>; nearest: <path> (0.93) — memory_search or memory_list shows the paths of <bundle>` (the task tools: `task_list shows the tasks of <bundle>`) |
 | `memory_get` on a heading the file does not have | `Error: memory_get: no heading "Ghost" in <path>; its headings: <each heading, as many as the byte budget holds, the rest counted>` |
 | `memory_get` on a heading that names two sections | `Error: memory_get: capsa: invalid section: "Notes" names 2 sections; name it as "Parent > Child"` |
 | `memory_get` on a version the concept never had | `Error: memory_get: <bundle>/<path> has no version 9; its latest is 3` |
 | `memory_changes` with a path and no bundle | `Error: memory_changes: capsa: a path narrows the feed to one bundle; name the bundle` |
 | `task_update` on a task this token does not hold | `Error: task_update: <bundle>/<path> is not claimed by this token; task_claim it first` |
-| `task_update` on a task that is not there | `Error: task_update: not found: <bundle>/<path>; task_list shows the tasks of <bundle>` |
+| `task_update` on a task that is not there | `Error: task_update: not found: <bundle>/<path>; task_list shows the tasks of <bundle>`; a path of the bundle near it: `Error: task_update: not found: <bundle>/<path>; nearest: <path> (0.93) — task_list shows the tasks of <bundle>` |
 | any tool, an unknown bundle or one the token may not read | `Error: <tool>: capsa: bundle not found: <bundle>; memory_whoami lists the bundles this token may read` |
+| `memory_store` with `expected_version` of a path the bundle does not hold | `Error: memory_store: <path> does not exist; expected version 3 — put without expected_version, or 0, to create it`; a path of the bundle near it: `Error: memory_store: not found: <bundle>/<path>; nearest: <path> (0.93) — put without expected_version, or 0, to create it` |
 | a version conflict | `Error: memory_store: <path> is at version 4, not 3; memory_get it, then write with expected_version 4` |
 | `memory_store` with `items`, an item refused | `Error: memory_store: item 2 of 3 (<path>): <the reason the single write gives>`; a reason that begins with the path is not named twice: `Error: memory_store: item 2 of 3: <path> is at version 4, not 3; memory_get it, then write with expected_version 4`. Nothing of the list is stored. |
 | a token without the scope | `Error: this token (<name>) has no "<scope>" scope` |
