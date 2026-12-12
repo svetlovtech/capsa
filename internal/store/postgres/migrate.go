@@ -85,6 +85,16 @@ func baseRowCounts(ctx context.Context, q querier, bundleID string) (map[string]
 	return out, nil
 }
 
+// CountBaseRows is what a dry run answers of a base before its move: the same counts a move reads inside its
+// transaction, read here with no lock — a write in flight may change them before the move.
+func (s *Store) CountBaseRows(ctx context.Context, bundleID string) (map[string]int64, error) {
+	rows, err := baseRowCounts(ctx, s.db, bundleID)
+	if err != nil {
+		return nil, fmt.Errorf("the rows of the base: %w", err)
+	}
+	return rows, nil
+}
+
 // baseSetting is where the home's transaction names the base a copy reads: a COPY takes no parameter on its way out,
 // and the id is never written into the statement's text. Local to the transaction, gone when it ends.
 const baseSetting = "capsa.migrate_base"
