@@ -265,8 +265,11 @@ func unansweredText(u *service.UnansweredBrief) string {
 	return w.String()
 }
 
-// cutWord is a word of the line, at most unansweredWord characters and an ellipsis where it was cut.
+// cutWord is a word of the line, at most unansweredWord characters and an ellipsis where it was cut. A run of
+// white space is one space before the cut — a line break among the rest: a search written on many lines is one
+// line here, and what is stored is untouched.
 func cutWord(word string) string {
+	word = strings.Join(strings.Fields(word), " ")
 	runes := []rune(word)
 	if len(runes) <= unansweredWord {
 		return word

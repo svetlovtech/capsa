@@ -130,6 +130,22 @@ func TestUnansweredTextIsOneLine(t *testing.T) {
 	assert.Equal(t, "short", cutWord("short"))
 }
 
+// TestUnansweredTextFoldsTheLinesOfASearch: a search written on many lines is one line of the brief — a run of
+// white space, a line break among the rest, is one space before the cut.
+func TestUnansweredTextFoldsTheLinesOfASearch(t *testing.T) {
+	breaks := strings.Repeat("\n", 60)
+	got := unansweredText(&service.UnansweredBrief{Days: 7, Searches: 1, Empty: 1, Weak: 0, Rows: []service.QueryMissView{
+		{Query: "a" + breaks + "b", Times: 1},
+	}})
+	assert.Equal(t, "unanswered, last 7 days: 1 of 1 searches (1 found nothing, 0 weakly); a b ×1", got)
+	assert.NotContains(t, got, "\n")
+	assert.Equal(t, "a b c", cutWord("a\r\n  b\t c"), "a carriage return, spaces and a tab are runs of white space alike")
+	// The cut is after the fold: the line has the word's characters, the space among them.
+	cut := cutWord("a" + breaks + strings.Repeat("я", unansweredWord))
+	assert.Equal(t, "a "+strings.Repeat("я", unansweredWord-2)+"…", cut)
+	assert.Equal(t, "", cutWord(" \n\t "))
+}
+
 // TestResumeTextWithTheUnansweredFitsItsLines: the line of the unanswered searches is one of the forty, before
 // what was not read and the skill's.
 func TestResumeTextWithTheUnansweredFitsItsLines(t *testing.T) {
