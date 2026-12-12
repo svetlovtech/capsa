@@ -102,18 +102,14 @@ func envNamed(environ []string, key string) (string, bool) {
 	return "", false
 }
 
-// The width the service takes of CAPSA_EMBEDDINGS_DIM, as Validate refuses one outside it.
-const (
-	initDimMin = 64
-	initDimMax = 2000
-)
-
 // savedDim is the width the env file saves and the probe asks with: the saved setting's when the
 // service takes it, else the product's — a width the service refuses is never saved. The second
-// answer is the width refused, as saved, and none when the one saved stands.
+// answer is the width refused, as saved, and none when the one saved stands. The bounds are the
+// service's own (capsa.EmbeddingsDimBounds): the wizard refuses what Validate refuses.
 func savedDim(environ []string, old []envLine) (dim int, refused string) {
+	least, most := capsa.EmbeddingsDimBounds()
 	raw := savedSetting(environ, old, initKeyEmbedDim)
-	if n, err := strconv.Atoi(raw); err == nil && n >= initDimMin && n <= initDimMax {
+	if n, err := strconv.Atoi(raw); err == nil && n >= least && n <= most {
 		return n, ""
 	}
 	if raw == "" {

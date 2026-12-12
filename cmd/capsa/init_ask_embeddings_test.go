@@ -282,8 +282,28 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 
 // dimNote is the line the document adds when a width the service refuses was replaced.
 func dimNote(refused string) string {
-	return initKeyEmbedDim + ": " + refused + " is not a width the service takes (" + strconv.Itoa(initDimMin) + " to " +
-		strconv.Itoa(initDimMax) + "); the env file holds " + strconv.Itoa(capsa.VectorDim)
+	least, most := capsa.EmbeddingsDimBounds()
+	return initKeyEmbedDim + ": " + refused + " is not a width the service takes (" + strconv.Itoa(least) + " to " +
+		strconv.Itoa(most) + "); the env file holds " + strconv.Itoa(capsa.VectorDim)
+}
+
+// The wizard and Validate read one pair of bounds: at both ends the width saved is the one the
+// service takes, and one past either end is the product's — refused as Validate refuses it.
+func TestInitWidthBoundsAreTheServiceOnes(t *testing.T) {
+	least, most := capsa.EmbeddingsDimBounds()
+	for _, n := range []int{least - 1, least, most, most + 1} {
+		cfg := &capsa.Config{DatabaseURL: "postgres://capsa@127.0.0.1:5432/capsa", EmbeddingsDim: n}
+		serviceErr := cfg.Validate()
+		dim, refused := savedDim(nil, []envLine{{initKeyEmbedDim, strconv.Itoa(n)}})
+		if serviceErr != nil {
+			require.ErrorContains(t, serviceErr, "CAPSA_EMBEDDINGS_DIM must be from", "a width of %d", n)
+			assert.Equal(t, capsa.VectorDim, dim, "a width of %d: the product's is saved", n)
+			assert.Equal(t, strconv.Itoa(n), refused)
+			continue
+		}
+		assert.Equal(t, n, dim, "a width of %d stands as saved", n)
+		assert.Empty(t, refused)
+	}
 }
 
 // exportedNote is the line the default home's document adds for a setting the shell holds over the file's line.

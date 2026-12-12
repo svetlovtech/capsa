@@ -54,6 +54,14 @@ const (
 	maxEmbeddingsDim = 2000
 )
 
+// EmbeddingsDimBounds answers the least and the greatest width
+// CAPSA_EMBEDDINGS_DIM takes: a provider's range and the vector index's
+// 2,000. Validate refuses a width outside them, and `capsa init` saves none
+// other: the two read this pair alone.
+func EmbeddingsDimBounds() (min, max int) {
+	return minEmbeddingsDim, maxEmbeddingsDim
+}
+
 // VectorDim is the shipped width of an embedding vector: the default model's
 // own, asked for when CAPSA_EMBEDDINGS_DIM is unset. A change of width makes
 // every vector again by `capsa index`.

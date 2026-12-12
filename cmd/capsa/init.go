@@ -492,8 +492,9 @@ func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []
 	if i := slices.IndexFunc(passed, func(l envLine) bool { return l.key == initKeyEmbedDim }); i >= 0 {
 		passed[i].value = strconv.Itoa(dim)
 		if refusedDim != "" {
+			least, most := capsa.EmbeddingsDimBounds()
 			in.notes = append(in.notes, fmt.Sprintf("%s: %s is not a width the service takes (%d to %d); the env file holds %d",
-				initKeyEmbedDim, refusedDim, initDimMin, initDimMax, dim))
+				initKeyEmbedDim, refusedDim, least, most, dim))
 		}
 	}
 	if in.defaultHome {
