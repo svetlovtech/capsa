@@ -318,7 +318,9 @@ func respond(w http.ResponseWriter, v any, err error) {
 // ErrInvalidJournalKind a page of the journal asked for a kind that is neither a
 // tool's nor a route's; ErrSecrets — an import over HTTP whose archive holds a line that looks like a
 // secret, refused before anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with
-// its stats.
+// its stats. ErrEnvAdmin — a hand's change to the administrator the environment names — is 403. The users'
+// refusals: a login, a password, a role, a level or a tool group outside its grammar is 400; a login taken,
+// the last admin and a user left with no base are 409; an unknown login is 404, as store.ErrNotFound.
 // ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
@@ -329,7 +331,7 @@ func errorStatus(err error) int {
 	switch {
 	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, service.ErrForbidden):
+	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEnvAdmin):
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrSecrets),
 		errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
@@ -339,12 +341,15 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
 		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
-		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind):
+		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind),
+		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
+		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
 		errors.Is(err, store.ErrLeaseHeld),
-		errors.Is(err, service.ErrVersionConflict):
+		errors.Is(err, service.ErrVersionConflict),
+		errors.Is(err, store.ErrLoginTaken), errors.Is(err, store.ErrLastAdmin), errors.Is(err, store.ErrUserNoBundle):
 		status = http.StatusConflict
 	case errors.Is(err, service.ErrBaseDatabase),
 		errors.Is(err, service.ErrNoCreatedB), errors.Is(err, service.ErrNoTemplate):

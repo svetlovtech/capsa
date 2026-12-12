@@ -41,7 +41,8 @@ var matrixCallers = []string{"admin", "owner", "writer", "reader", "outside", "n
 const (
 	// allowed in a line: the stub's answer.
 	allowed = "200"
-	// theInstallation: a route of the installation — an admin's alone, a session's and a token's.
+	// theInstallation: a route of the installation — an admin's alone, a session's and a token's. The users'
+	// six routes are of it: a member's session is refused by all six.
 	theInstallation = "200 403 403 403 403 401"
 	// theInstallationOnABase: a route of a base that is an admin's today. A member's session is refused
 	// whatever their level: the management of a base is not built. A base not given is as an unknown one.
@@ -109,6 +110,12 @@ var matrixOf = map[string]string{
 	"GET /tokens":                               theTokens,
 	"POST /tokens":                              theTokens,
 	"DELETE /tokens/{id}":                       theTokens,
+	"GET /users":                                theInstallation,
+	"POST /users":                               theInstallation,
+	"PUT /users/{login}/password":               theInstallation,
+	"PUT /users/{login}/role":                   theInstallation,
+	"PUT /users/{login}/bundles":                theInstallation,
+	"PUT /users/{login}/disabled":               theInstallation,
 	"GET /stats":                                theInstallation,
 	"GET /queries":                              theInstallation,
 	"GET /queries/{id}":                         theInstallation,
@@ -169,7 +176,7 @@ func newMatrixCallers(t *testing.T, svc *service.Service, h http.Handler) []matr
 
 // matrixPath fills a pattern as a caller's request has it: their base, a concept's path, a version and an id.
 func matrixPath(pattern, slug string) string {
-	for _, fill := range [][2]string{{"{slug}", slug}, {"{path...}", "howto/x"}, {"{n}", "1"}, {"{id}", "1"}} {
+	for _, fill := range [][2]string{{"{slug}", slug}, {"{path...}", "howto/x"}, {"{n}", "1"}, {"{id}", "1"}, {"{login}", "amy"}} {
 		pattern = strings.ReplaceAll(pattern, fill[0], fill[1])
 	}
 	return pattern

@@ -237,6 +237,13 @@ func (h *Handler) routes() []route {
 		forAnySession("GET", "/tokens", h.listTokens),
 		forAnySession("POST", "/tokens", h.createToken),
 		forAnySession("DELETE", "/tokens/{id}", h.revokeToken),
+		// The users: the installation's — the command line's six calls in their HTTP form, a screen's (users.go).
+		adminOnly("GET", "/users", h.listUsers),
+		adminOnly("POST", "/users", h.createUser),
+		adminOnly("PUT", "/users/{login}/password", h.userPassword),
+		adminOnly("PUT", "/users/{login}/role", h.userRole),
+		adminOnly("PUT", "/users/{login}/bundles", h.userBundles),
+		adminOnly("PUT", "/users/{login}/disabled", h.userDisabled),
 		adminOnly("GET", "/stats", h.stats),
 		adminOnly("GET", "/queries", h.queries),
 		adminOnly("GET", "/queries/{id}", h.query),
