@@ -192,6 +192,14 @@ type searchState struct {
 	// vecScore is the vector leg's cosine by the chunk, the hybrid's alone: low_confidence
 	// reads it, and the view names the leg that placed a hit by it.
 	vecScore map[hitKey]float32
+	// vectors and words are the legs' answers as they came from a store, before any fusion: read when one leg
+	// failed in one database and not in another (mergeStates).
+	vectors, words []store.Hit
+	// repo is the store one database answered from. stores stands beside it when several did — by the base of each
+	// hit, which is the same in the registry and in the base's database —: a hit's reads grow in the store it was read
+	// from. Nothing resolves a store from a concept's id.
+	repo   store.Store
+	stores map[string]store.Store
 }
 
 // Search ranks the chunks of the allowed bundles against the query. Every
@@ -203,11 +211,11 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		return nil, err
 	}
 	limit := s.answerLimit(q.Limit)
-	filter, repo, err := s.searchFilter(ctx, tok, q)
+	filter, repos, err := s.searchDatabases(ctx, tok, q)
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.searchLeg(ctx, repo, text, &filter, q, limit)
+	st, err := s.searchEvery(ctx, repos, text, &filter, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +226,9 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res.QueryRunes = cutFrom
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
-		s.countReads(ctx, repo, shownDeltas(&st, res))
+		for _, b := range shownBatches(&st, res) {
+			s.countReads(ctx, b.repo, b.deltas)
+		}
 		s.countSearch(q.Door, st.mode, st.fallbackClass)
 	}
 	return res, nil
@@ -259,10 +269,11 @@ func cutToRunes(s string, n int) string {
 	return s
 }
 
-// searchFilter is the one filter both legs of a search read through. A token restricted to some
-// bundles searches only those, whether or not the request names a bundle: the restriction belongs to the
-// filter, never to a branch that resolves a bundle name.
-func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, store.Store, error) {
+// searchDatabases is the one filter both legs of a search read through, and the stores the search asks, one after
+// another. A token restricted to some bundles searches only those, whether or not the request names a bundle: the
+// restriction belongs to the filter — BundleIDs is the token's in every database asked —, never to a branch that
+// resolves a bundle name.
+func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Query) (store.Filter, []store.Store, error) {
 	filter := store.Filter{
 		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
 		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
@@ -272,8 +283,12 @@ func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) 
 		return filter, nil, ErrInvalidStale
 	}
 	if q.Bundle == "" {
-		// A search over several bases reads the home's: the bases outside it are not in its answer.
-		return filter, s.repo, nil
+		// With the setting off every base is the home's: the search reads the home's, as it always did.
+		if s.baseStores == nil {
+			return filter, []store.Store{s.repo}, nil
+		}
+		repos, err := s.storesOfEveryBase(ctx, tok)
+		return filter, repos, err
 	}
 	b, err := s.bundle(ctx, q.Bundle)
 	if err != nil {
@@ -287,7 +302,138 @@ func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) 
 		return filter, nil, err
 	}
 	filter.BundleID = b.ID
-	return filter, repo, nil
+	return filter, []store.Store{repo}, nil
+}
+
+// storesOfEveryBase is the stores of a search that names no base, with the setting on. The registry is read once, in
+// the home, and every base the caller may read asks for the store of its database — the home's for a base that lives
+// there —, each database once, in the registry's order. A base the caller may not read asks for none, whatever
+// database it lives in. A database that cannot be opened is left out: the search answers without that base, and the
+// log names it. No base of the caller's is in the registry: the home's store alone, asked as it always was.
+func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token) ([]store.Store, error) {
+	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
+	if err != nil {
+		return nil, fmt.Errorf("list bundles: %w", err)
+	}
+	var repos []store.Store
+	asked := map[string]bool{}
+	for i := range rows {
+		b := &rows[i].Bundle
+		if !tok.AllowsBundle(b.ID) {
+			continue
+		}
+		repo, err := s.storeOf(ctx, b)
+		if errors.Is(err, ErrBaseDatabase) {
+			s.logger.Warn("capsa: the database of a base cannot be opened, a search over every base goes on without it", "base", b.Slug)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if asked[b.Database] {
+			continue
+		}
+		asked[b.Database] = true
+		repos = append(repos, repo)
+	}
+	if len(repos) == 0 {
+		repos = append(repos, s.repo)
+	}
+	return repos, nil
+}
+
+// searchEvery is the search over the databases asked, one after another — never together: each is a load on one
+// server. One database answers as it always did. Several: each is asked for the candidate width, never the limit,
+// with the one filter, and their answers merge into one state (mergeStates) before anything is cut. A database whose
+// search fails ends the search with its error, as one database's does.
+func (s *Service) searchEvery(ctx context.Context, repos []store.Store, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+	st, err := s.searchLeg(ctx, repos[0], text, filter, q, limit)
+	if err != nil {
+		return searchState{}, err
+	}
+	st.repo = repos[0]
+	if len(repos) == 1 {
+		return st, nil
+	}
+	states := []searchState{st}
+	for _, repo := range repos[1:] {
+		other, err := s.searchLeg(ctx, repo, text, filter, q, limit)
+		if err != nil {
+			return searchState{}, err
+		}
+		states = append(states, other)
+	}
+	return mergeStates(states, repos)
+}
+
+// mergeStates is the answer of several databases as one state. The lists merge by the score of the mode that
+// answered — the cosines, the words' figures or the fused shares —, best first, a tie keeping the earlier database's
+// hit; they are cut once, after this. BM25's figure is each database's own: the order of the words is honest only
+// where their statistics are alike. When one leg failed in a database and not in another the answers are of two
+// modes, whose scores compare no better than the legs' do: the union answers by the leg that answered in every
+// database, as one database answers by the leg that answered in it. A database that lost its vectors and another its
+// words is an error, as both legs failing in one database is.
+func mergeStates(states []searchState, repos []store.Store) (searchState, error) {
+	for i := 1; i < len(states); i++ {
+		if states[i].mode != states[0].mode {
+			return byTheLegThatAnsweredEverywhere(states, repos)
+		}
+	}
+	return union(states[0].mode, states, repos, func(st *searchState) []store.Hit { return st.hits }), nil
+}
+
+// byTheLegThatAnsweredEverywhere is mergeStates for answers of two modes: the words' when every database answered
+// them — a fused answer carries its word leg — and else the vectors'; the reason of the leg that failed is the
+// union's.
+func byTheLegThatAnsweredEverywhere(states []searchState, repos []store.Store) (searchState, error) {
+	words, vectors := true, true
+	var lostVector, lostWord string
+	for i := range states {
+		switch states[i].mode {
+		case modeFTS:
+			vectors = false
+			if lostVector == "" {
+				lostVector = states[i].fallback
+			}
+		case ModeVector:
+			words = false
+			if lostWord == "" {
+				lostWord = states[i].fallback
+			}
+		}
+	}
+	switch {
+	case words:
+		return union(modeFTS, states, repos, func(st *searchState) []store.Hit { return st.words }), nil
+	case vectors:
+		return union(ModeVector, states, repos, func(st *searchState) []store.Hit { return st.vectors }), nil
+	}
+	return searchState{}, fmt.Errorf("search over several databases: %s; %s", lostVector, lostWord)
+}
+
+// union is the lists of the states — the one leg picks from each — in one state of the mode given: the hits merge
+// by score, the vector leg's cosines are one map, the fallback is the first named, and every hit keeps the store it
+// was read from, by its base.
+func union(mode string, states []searchState, repos []store.Store, leg func(*searchState) []store.Hit) searchState {
+	out := searchState{mode: mode, stores: make(map[string]store.Store)}
+	for i := range states {
+		st := &states[i]
+		out.hits = append(out.hits, leg(st)...)
+		if out.fallback == "" {
+			out.fallback, out.fallbackClass = st.fallback, st.fallbackClass
+		}
+		for k, v := range st.vecScore {
+			if out.vecScore == nil {
+				out.vecScore = make(map[hitKey]float32, len(st.vecScore)*len(states))
+			}
+			out.vecScore[k] = v
+		}
+		for j := range st.hits {
+			out.stores[st.hits[j].BundleID] = repos[i]
+		}
+	}
+	slices.SortStableFunc(out.hits, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+	return out
 }
 
 // searchLeg is the leg that answers a search and how the answer will name it: the hybrid —
@@ -315,7 +461,7 @@ func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, fi
 	st.mode, st.fallback, st.fallbackClass = modeFTS, reason, class
 	filter.EmbeddingModel = ""
 	hits, err := repo.SearchFTS(ctx, text, filter, s.candidateWidth(modeFTS, q, limit))
-	st.hits = hits
+	st.hits, st.words = hits, hits
 	return st, wrap("word search", err)
 }
 
@@ -329,7 +475,7 @@ func (s *Service) vectorLeg(ctx context.Context, repo store.Store, text string, 
 	}
 	hits, err := s.vectorHits(ctx, repo, text, filter, q, limit)
 	if err == nil {
-		return searchState{mode: ModeVector, hits: hits}, nil
+		return searchState{mode: ModeVector, hits: hits, vectors: hits}, nil
 	}
 	if _, ok := errors.AsType[providerError](err); !ok {
 		// The store's vector search failed: its error is answered, as it always did. Only the
@@ -399,11 +545,11 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 			reason, class = "embedding provider failed: "+shortErr(vecErr), fallbackProviderFailed
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
 		}
-		return searchState{mode: modeFTS, hits: wh, fallback: reason, fallbackClass: class}, nil
+		return searchState{mode: modeFTS, hits: wh, words: wh, fallback: reason, fallbackClass: class}, nil
 	case woErr != nil:
 		// The words failed alone: the vectors' order answers as the vector mode's does, and
 		// the reason says which leg did not.
-		return searchState{mode: ModeVector, hits: vh, fallback: "word search failed: " + shortErr(woErr), fallbackClass: fallbackWordFailed}, nil //nolint:nilerr // one leg failing leaves the other to answer
+		return searchState{mode: ModeVector, hits: vh, vectors: vh, fallback: "word search failed: " + shortErr(woErr), fallbackClass: fallbackWordFailed}, nil //nolint:nilerr // one leg failing leaves the other to answer
 	}
 	fused, scores := FuseRRF(vh, wh, keyOf)
 	for i := range fused {
@@ -413,7 +559,7 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 	for i := range vh {
 		vecScore[keyOf(&vh[i])] = vh[i].Score
 	}
-	return searchState{mode: ModeHybrid, hits: fused, vecScore: vecScore}, nil
+	return searchState{mode: ModeHybrid, hits: fused, vecScore: vecScore, vectors: vh, words: wh}, nil
 }
 
 // rerankStage lets the reranker order the best candidates before anything is cut to the limit; its

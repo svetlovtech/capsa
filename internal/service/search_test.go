@@ -224,7 +224,80 @@ func TestAKeyOfASearchStateCarriesTheBase(t *testing.T) {
 	assert.Equal(t, []store.ReadDelta{
 		{ConceptID: 1, ShownVector: 1, ShownW: 1000},
 		{ConceptID: 1, ShownWord: 1, ShownW: 631},
-	}, shownDeltas(&st, res), "each base's first concept is counted once")
+	}, shownBatches(&st, res)[0].deltas, "each base's first concept is counted once")
+}
+
+// The answers of several databases merge by the score of the mode that answered — the cosines, the words' figures or
+// the fused shares —, a tie keeping the earlier database's hit, and each hit keeps the store of its base. When one
+// leg failed in a database and not in another the union answers by the leg that answered in every database, with
+// the failed leg's reason; a database that lost its vectors and another its words is an error.
+func TestTheAnswersOfSeveralDatabasesMergeByTheScoreOfTheirMode(t *testing.T) {
+	type noStore struct{ store.Store }
+	home, own := &noStore{}, &noStore{}
+	named := func(hits []store.Hit) []string {
+		out := make([]string, 0, len(hits))
+		for _, h := range hits {
+			out = append(out, fmt.Sprintf("%s%d#%d:%.2f", h.BundleID, h.ConceptID, h.Ord, h.Score))
+		}
+		return out
+	}
+	hit := func(bundle string, concept int64, score float32) store.Hit {
+		return store.Hit{BundleID: bundle, ConceptID: concept, Score: score}
+	}
+	for _, tc := range []struct {
+		name  string
+		mode  string
+		first searchState
+		next  searchState
+		want  []string
+	}{
+		{"the vectors by their cosine", ModeVector,
+			searchState{mode: ModeVector, hits: []store.Hit{hit("h", 1, 0.8), hit("h", 2, 0.6)}},
+			searchState{mode: ModeVector, hits: []store.Hit{hit("o", 1, 0.9), hit("o", 2, 0.6)}},
+			[]string{"o1#0:0.90", "h1#0:0.80", "h2#0:0.60", "o2#0:0.60"}},
+		{"the words by their figure, each database's own", modeFTS,
+			searchState{mode: modeFTS, hits: []store.Hit{hit("h", 1, 7), hit("h", 2, 2)}},
+			searchState{mode: modeFTS, hits: []store.Hit{hit("o", 1, 5), hit("o", 2, 3)}},
+			[]string{"h1#0:7.00", "o1#0:5.00", "o2#0:3.00", "h2#0:2.00"}},
+		{"the fused lists by the fused share", ModeHybrid,
+			searchState{mode: ModeHybrid, hits: []store.Hit{hit("h", 1, 0.032), hit("h", 2, 0.016)}},
+			searchState{mode: ModeHybrid, hits: []store.Hit{hit("o", 1, 0.032), hit("o", 2, 0.016)}},
+			[]string{"h1#0:0.03", "o1#0:0.03", "h2#0:0.02", "o2#0:0.02"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.first.vectors = []store.Hit{hit("h", 1, 0.9)}
+			tc.next.vecScore = map[hitKey]float32{{bundle: "o", concept: 1}: 0.7}
+			st, err := mergeStates([]searchState{tc.first, tc.next}, []store.Store{home, own})
+			require.NoError(t, err)
+			assert.Equal(t, tc.mode, st.mode)
+			assert.Equal(t, tc.want, named(st.hits))
+			assert.Equal(t, home, st.stores["h"], "a hit keeps the store of its base")
+			assert.Equal(t, own, st.stores["o"])
+			assert.Equal(t, map[hitKey]float32{{bundle: "o", concept: 1}: 0.7}, st.vecScore, "the cosines of every database are one map")
+		})
+	}
+
+	fused := searchState{mode: ModeHybrid, hits: []store.Hit{hit("f", 1, 0.03)}, words: []store.Hit{hit("f", 1, 5)}, vectors: []store.Hit{hit("f", 1, 0.9)}}
+	byWords := searchState{mode: modeFTS, fallback: "vector search failed: x", fallbackClass: fallbackVectorFailed,
+		hits: []store.Hit{hit("w", 1, 3)}, words: []store.Hit{hit("w", 1, 3)}}
+	st, err := mergeStates([]searchState{fused, byWords}, []store.Store{home, own})
+	require.NoError(t, err)
+	assert.Equal(t, modeFTS, st.mode, "the vectors failed in one database: the union answers by the words")
+	assert.Equal(t, []string{"f1#0:5.00", "w1#0:3.00"}, named(st.hits))
+	assert.Equal(t, "vector search failed: x", st.fallback)
+	assert.Equal(t, fallbackVectorFailed, st.fallbackClass)
+
+	byVectors := searchState{mode: ModeVector, fallback: "word search failed: y", fallbackClass: fallbackWordFailed,
+		hits: []store.Hit{hit("v", 1, 0.5)}, vectors: []store.Hit{hit("v", 1, 0.5)}}
+	st, err = mergeStates([]searchState{fused, byVectors}, []store.Store{home, own})
+	require.NoError(t, err)
+	assert.Equal(t, ModeVector, st.mode, "the words failed in one database: the union answers by the vectors")
+	assert.Equal(t, []string{"f1#0:0.90", "v1#0:0.50"}, named(st.hits))
+	assert.Equal(t, "word search failed: y", st.fallback)
+
+	_, err = mergeStates([]searchState{byWords, byVectors}, []store.Store{home, own})
+	require.Error(t, err, "the vectors lost in one database and the words in another")
+	assert.EqualError(t, err, "search over several databases: vector search failed: x; word search failed: y")
 }
 
 // No figure of the benchmark moves with the rule. A hit that is the first of its concept

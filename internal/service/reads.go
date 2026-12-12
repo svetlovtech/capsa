@@ -155,15 +155,23 @@ func shownWeight(rank int) int64 {
 	return int64(math.Round(readWeight / math.Log2(float64(rank+1))))
 }
 
-// shownDeltas is what one answer grows its concepts by: a concept once, however many of its chunks are
-// in the answer, at its first place, by the leg that placed that hit. st is the answer's hits and res the
-// answer as the service makes it, one hit for one. A concept is its base's and its id's: the first concept of
-// two bases are two deltas.
-func shownDeltas(st *searchState, res *Result) []store.ReadDelta {
-	out := make([]store.ReadDelta, 0, len(res.Hits))
+// readBatch is what one answer grows the concepts of one database by: their deltas and the store they grow in.
+type readBatch struct {
+	repo   store.Store
+	deltas []store.ReadDelta
+}
+
+// shownBatches is what one answer grows its concepts by: a concept once, however many of its chunks are in the
+// answer, at its first place, by the leg that placed that hit — st is the answer's hits and res the answer as the
+// service makes it, one hit for one —, the deltas of one database together, in the answer's order. A concept is its
+// base's and its id's: the first concept of two bases are two.
+func shownBatches(st *searchState, res *Result) []readBatch {
+	var out []readBatch
+	at := map[store.Store]int{}
 	seen := make(map[conceptKey]struct{}, len(res.Hits))
 	for i := range res.Hits {
-		c := conceptOf(&st.hits[i])
+		h := &st.hits[i]
+		c := conceptOf(h)
 		if _, twice := seen[c]; twice {
 			continue
 		}
@@ -174,7 +182,17 @@ func shownDeltas(st *searchState, res *Result) []store.ReadDelta {
 		} else {
 			d.ShownWord = 1
 		}
-		out = append(out, d)
+		repo := st.repo
+		if r, is := st.stores[h.BundleID]; is {
+			repo = r
+		}
+		n, is := at[repo]
+		if !is {
+			n = len(out)
+			at[repo] = n
+			out = append(out, readBatch{repo: repo})
+		}
+		out[n].deltas = append(out[n].deltas, d)
 	}
 	return out
 }
