@@ -128,9 +128,11 @@ func mintForAnother(minter *store.Session, acc *store.User, ids, tools []string)
 	}
 	for _, id := range ids {
 		i := slices.IndexFunc(minter.Grants, func(g store.Grant) bool { return g.ID == id })
-		// A base the minter is not given, or is given below owner, is as an unknown one to them.
-		if i < 0 || minter.Grants[i].Level != store.LevelOwner {
-			return fmt.Errorf("%w: a base the token names", ErrNoBundle)
+		if i < 0 {
+			return fmt.Errorf("%w: a base the token names", ErrNoBundle) // not given: as an unknown one is
+		}
+		if minter.Grants[i].Level != store.LevelOwner {
+			return fmt.Errorf("%w: only an owner of a base makes a token for a member of it", ErrForbidden)
 		}
 		own := minter.Grants[i]
 		if levelOn(acc, id) == store.LevelOwner {
@@ -155,22 +157,29 @@ func levelOn(acc *store.User, id string) string {
 	return ""
 }
 
-// rightsHeld asks that the grants in view give each scope and each tool group the token names: read is
-// everywhere, write where a base in view is at write or at owner, and admin nowhere — a token made for an
-// account is never an administrator's. A tool group is held where a grant names it or names none.
+// rightsHeld asks that the grants in view give each scope and each tool group the token names — as the cut
+// of a request (token_account.go) reads them afterwards, so that no token is made with a right it would lose
+// at its first use: read is everywhere; write where every base in view is at write or at owner, for a
+// token's scopes reach each base it names; admin nowhere — a token made for an account is never an
+// administrator's. A tool group is given where the grants in view all name it or name none.
 func rightsHeld(login string, view []store.Grant, scopes, tools []string) error {
 	for _, sc := range scopes {
-		if sc == store.ScopeAdmin {
+		switch sc {
+		case store.ScopeAdmin:
 			return fmt.Errorf("%w: a token made for an account is never admin", ErrForbidden)
-		}
-		if sc == store.ScopeWrite && !slices.ContainsFunc(view, func(g store.Grant) bool { return g.Level != store.LevelRead }) {
-			return fmt.Errorf("%w: %s holds no base at write", ErrForbidden, login)
+		case store.ScopeWrite:
+			if len(view) == 0 {
+				return fmt.Errorf("%w: %s holds no base at write", ErrForbidden, login)
+			}
+			if slices.ContainsFunc(view, func(g store.Grant) bool { return g.Level == store.LevelRead }) {
+				return fmt.Errorf("%w: %s holds a base the token names at read alone, and a token's scopes reach every base it names", ErrForbidden, login)
+			}
 		}
 	}
+	shared := groupsShared(view)
 	for _, name := range tools {
-		held := slices.ContainsFunc(view, func(g store.Grant) bool { return len(g.Groups) == 0 || holdsGroup(g.Groups, name) })
-		if !held {
-			return fmt.Errorf("%w: %s holds no base with the tool group %q", ErrForbidden, login, name)
+		if shared != nil && !holdsGroup(shared, name) {
+			return fmt.Errorf("%w: a base %s holds gives no tool group %q, and a token's groups reach every base it names", ErrForbidden, login, name)
 		}
 	}
 	return nil

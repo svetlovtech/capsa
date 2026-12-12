@@ -48,12 +48,14 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 		refused error
 		account string // the login the token names; "" is the installation's
 	}{
-		{"a member for themselves, within their rights", sess(ada), MintRequest{Name: "mine", Scopes: readWrite, Tools: []string{"tasks"}}, nil, "ada"},
+		{"a member for themselves, within their rights — over the base that gives each right", sess(ada), MintRequest{Name: "mine", Scopes: readWrite, Bundles: []string{"ops"}, Tools: []string{"tasks"}}, nil, "ada"},
 		{"the scopes asked for are stored as sorted", nil, MintRequest{Name: "cli", Scopes: []string{"write", "read"}, Bundles: []string{"ops"}}, nil, ""},
 		{"never admin, for oneself", sess(ada), MintRequest{Name: "x", Scopes: []string{store.ScopeAdmin}}, ErrForbidden, ""},
 		{"write where the account holds none", sess(bob), MintRequest{Name: "x", Scopes: []string{store.ScopeWrite}}, ErrForbidden, ""},
+		{"write over every base, one of them held at read alone: the cut would take it", sess(ada), MintRequest{Name: "x", Scopes: readWrite}, ErrForbidden, ""},
 		{"a tool group the account holds on no base", sess(bob), MintRequest{Name: "x", Tools: []string{"lint"}}, ErrForbidden, ""},
 		{"a tool group the account holds on another base alone", sess(bob), MintRequest{Name: "x", Bundles: []string{"ops"}, Tools: []string{"lint"}}, ErrForbidden, ""},
+		{"a tool group one base in view gives and another does not", sess(ada), MintRequest{Name: "x", Tools: []string{"tasks"}}, ErrForbidden, ""},
 		{"a base the account is not given", sess(bob), MintRequest{Name: "x", Bundles: []string{"docs"}}, ErrForbidden, ""},
 		{"a base that is no bundle", sess(bob), MintRequest{Name: "x", Bundles: []string{"ghost"}}, ErrNoBundle, ""},
 		{"an owner for a member of their base at write", sess(oli), MintRequest{For: "ada", Name: "for-ada", Bundles: []string{"ops"}, Scopes: readWrite, Tools: []string{"tasks"}}, nil, "ada"},
@@ -61,6 +63,7 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 		{"an owner never makes an admin", sess(oli), MintRequest{For: "bob", Name: "x", Bundles: []string{"ops"}, Scopes: []string{store.ScopeAdmin}}, ErrForbidden, ""},
 		{"an owner names no base for a member", sess(oli), MintRequest{For: "bob", Name: "x"}, ErrForbidden, ""},
 		{"an owner for a member on a base they are not given", sess(oli), MintRequest{For: "ada", Name: "x", Bundles: []string{"docs"}, Scopes: read}, ErrNoBundle, ""},
+		{"a base the minter holds below owner is refused, and is no unknown base to them", sess(ada), MintRequest{For: "bob", Name: "x", Bundles: []string{"ops"}, Scopes: read}, ErrForbidden, ""},
 		{"an owner for another owner: an equal", sess(oli), MintRequest{For: kim.Login, Name: "x", Bundles: []string{"ops"}, Scopes: read}, ErrForbidden, ""},
 		{"an owner gives no tool group the member holds and the owner does not", sess(oli), MintRequest{For: "ada", Name: "x", Bundles: []string{"ops"}, Scopes: read, Tools: []string{"lint"}}, ErrForbidden, ""},
 		{"an administrator gives no scope the account does not hold", sess(root), MintRequest{For: "bob", Name: "x", Scopes: readWrite}, ErrForbidden, ""},
