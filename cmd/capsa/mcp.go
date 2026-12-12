@@ -36,13 +36,15 @@ func newMCPCmd(c *cli) *cobra.Command {
 		RunE: func(_ *cobra.Command, _ []string) error {
 			return runMCP(c)
 		},
-		// The server is asked for before anything is read: with nothing named at
-		// all, or a database named alone, the answer is the same.
+		// The env files are read first: a server named in one is named, as for every command. With none
+		// named the answer is the bridge's own — nothing named at all and a database named alike —
+		// before stdin is read.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			err := c.load(cmd.Name())
 			if strings.TrimSpace(os.Getenv(serverEnv)) == "" {
-				return usagef("%s is required: capsa mcp is the bridge of a server — its stdio carried to that server's /mcp, as the token in %s; mint one with `capsa token create --name agent --scopes read,write` and set both in this process's environment", serverEnv, tokenEnv)
+				return usagef("%s is required: capsa mcp is the bridge of a server — its stdio carried to that server's /mcp, as the token in %s; mint one with `capsa token create --name agent --scopes read,write` and set both where the bridge reads them: the process's environment, or an env file", serverEnv, tokenEnv)
 			}
-			return c.load(cmd.Name())
+			return err
 		},
 	}
 }
@@ -53,7 +55,7 @@ func runMCP(c *cli) error {
 	}
 	plain := strings.TrimSpace(os.Getenv(tokenEnv))
 	if plain == "" {
-		return usagef("%s is required: mint a token with `capsa token create --name agent --scopes read,write` and set it in this process's environment", tokenEnv)
+		return usagef("%s is required: mint a token with `capsa token create --name agent --scopes read,write` and set it where the bridge reads it: the process's environment, or an env file", tokenEnv)
 	}
 	return runBridge(c, plain)
 }

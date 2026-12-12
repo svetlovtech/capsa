@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +58,20 @@ func TestMCPCmdNeedsAToken(t *testing.T) {
 	assert.Equal(t, exitUsage, code, out.stderr)
 	assert.Contains(t, out.stderr, "CAPSA_TOKEN is required")
 	assert.Contains(t, out.stderr, "capsa token create")
+	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
+}
+
+// A server named in an env file alone is named: the files are read before the bridge is asked for one.
+// The bridge then starts, and a server not reached is the failure of the start — not a usage error.
+func TestMCPCmdServerFromEnvFile(t *testing.T) {
+	clearSettings(t)
+	path := filepath.Join(t.TempDir(), "bridge.env")
+	t.Setenv("ENV_FILE", path)
+	require.NoError(t, os.WriteFile(path, []byte("CAPSA_SERVER_URL=http://"+closedPort(t)+"\nCAPSA_TOKEN=mem_not_a_token\n"), 0o600))
+	code, out := runArgs(t, cmdMCP)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "CAPSA_SERVER_URL")
+	assert.NotContains(t, out.stderr, "mem_not_a_token")
 	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
 }
 

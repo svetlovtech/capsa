@@ -347,9 +347,10 @@ tidies a draft.
 (newline-delimited JSON-RPC), carried to the `/mcp` of the server
 `CAPSA_SERVER_URL` names, every call as the token in `CAPSA_TOKEN`. It is for
 a client that runs a command; a client that reaches a URL needs nothing of
-capsa on its machine. Without `CAPSA_SERVER_URL` it is a usage error (exit 2)
-— a database named alone or nothing at all alike; with `CAPSA_DATABASE_URL`
-named too it refuses (exit 2), one door at a time. A token that is not active
+capsa on its machine. Without `CAPSA_SERVER_URL` — set in the process's
+environment or in an env file, which is read first — it is a usage error
+(exit 2): a database named alone or nothing at all alike; with
+`CAPSA_DATABASE_URL` named too it refuses (exit 2), one door at a time. A token that is not active
 is a failure (exit 1) that does not echo it. The commands that open the
 database (`capsa serve`, `doctor`, `token`, `import`, …) run where the
 database is.
