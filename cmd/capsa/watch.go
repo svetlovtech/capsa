@@ -1,0 +1,568 @@
+package main
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/service"
+)
+
+// `capsa watch`: a folder's Markdown goes into the store as the folder changes. The command is a client of a
+// server — CAPSA_SERVER_URL, a token in CAPSA_TOKEN that may write — as `capsa import` is a client: the
+// folder is where it stands, a vault on a laptop, and the server elsewhere; `capsa serve` grows no thread,
+// no folder and no token of its own.
+
+const (
+	// watchDirName is the directory of capsa's home the state of a watched folder stands in.
+	watchDirName = "watch"
+	// watchConflict is the suffix of a file that holds the store's version of a note changed on both sides.
+	// It is never sent: the watch of the store → the folder writes it, and it goes when the person deletes it.
+	watchConflict = ".conflict.md"
+	// watchInterval is the longest a pass waits: a walk at least every interval, so an event the kernel
+	// dropped costs one interval and nothing more.
+	watchInterval = 2 * time.Second
+	// watchBackoff is the first wait before a pass the door did not complete is taken again; it doubles to
+	// watchBackoffMax, so a server that is down costs a request a minute.
+	watchBackoff    = time.Second
+	watchBackoffMax = 60 * time.Second
+	// watchStateVersion is the shape of the state file; a file of another shape is as good as none.
+	watchStateVersion = 1
+)
+
+var (
+	// errWatchIncomplete is an import that stopped after it changed something: the same pass finishes the work.
+	errWatchIncomplete = errors.New("the import did not finish: the pass is taken again")
+	// errNothingToSend is a walk that found the folder as the last pass sent it: no line, no request.
+	errNothingToSend = errors.New("nothing to send")
+)
+
+// stoppedError is the token's own refusal: the watch ends on it and the state stands as it was.
+type stoppedError struct {
+	status int
+	detail string
+}
+
+func (e *stoppedError) Error() string {
+	why := "it is inactive or ran out"
+	if e.status == http.StatusForbidden {
+		why = "it has not the scope"
+	}
+	line := fmt.Sprintf("the server answers %d for the token in %s: %s; mint one where the server runs "+
+		"(capsa token create --name watch --scopes write), set it where the command reads it, and run the watch "+
+		"again — the state is kept", e.status, tokenEnv, why)
+	if e.detail != "" {
+		return line + " (" + e.detail + ")"
+	}
+	return line
+}
+
+// watchState is the file of a watched folder, <home>/watch/<slug>.json: for a path, the SHA-256 of what the
+// last pass sent. It stands in capsa's home and never in the folder — a person's folder is not capsa's to
+// write in. A lost file is a first pass again: the door itself stores nothing twice.
+type watchState struct {
+	Version int `json:"version"`
+	// Cursor is the place of the change feed a watch of the store → the folder holds. This command does
+	// not move it.
+	Cursor int64             `json:"cursor"`
+	Files  map[string]string `json:"files"`
+}
+
+// loadWatchState reads the state file; none, or one that is not the state's, is an empty state.
+func loadWatchState(path string) (watchState, error) {
+	st := watchState{Version: watchStateVersion, Files: map[string]string{}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, fmt.Errorf("reading the state file: %w", err)
+	}
+	var read watchState
+	whole := json.Unmarshal(data, &read) == nil && read.Version == watchStateVersion && read.Files != nil
+	if !whole {
+		return st, nil
+	}
+	return read, nil
+}
+
+// save writes the state file in place of the old one: a rename, so a run cut while it writes leaves the
+// last whole state. Only the user reads it: the paths of a person's files are no one else's.
+func (s watchState) save(path string) error {
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("the state was not encoded: %w", err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("the directory of the state: %w", err)
+	}
+	f, err := os.CreateTemp(dir, ".watch-*.tmp")
+	if err != nil {
+		return fmt.Errorf("a temporary file beside the state: %w", err)
+	}
+	tmp := f.Name()
+	if _, err = f.Write(append(data, '\n')); err == nil {
+		err = f.Close()
+	} else {
+		_ = f.Close()
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("writing the state file: %w", err)
+	}
+	return nil
+}
+
+// snapshot is a folder as a walk saw it: every Markdown file under it with the SHA-256 of its bytes, and the
+// paths of those that could not be read.
+type snapshot struct {
+	sums   map[string]string
+	unread []string
+}
+
+// watchTakes says whether a file of the folder is the watch's: a regular Markdown file, and not a
+// conflict's. A dot-path never reaches it — the walk leaves it out — and a link is no file of the
+// folder's to send.
+func watchTakes(rel string, d fs.DirEntry) bool {
+	return d.Type().IsRegular() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") && !strings.HasSuffix(rel, watchConflict)
+}
+
+// walkFolder reads the folder as the import's scan reads it and hashes every Markdown file. A file that
+// cannot be read is counted by its path and sent never: one vanishing under an atomic save is read by the
+// next walk.
+func walkFolder(dir string) (snapshot, error) {
+	s := snapshot{sums: map[string]string{}}
+	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
+		if !watchTakes(rel, d) {
+			return nil
+		}
+		sum, ok := sumOf(rt, rel)
+		if !ok {
+			s.unread = append(s.unread, rel)
+			return nil
+		}
+		s.sums[rel] = sum
+		return nil
+	})
+	return s, err
+}
+
+// sumOf is the SHA-256 of a file's bytes, read through the root — a link swapped in under the walk cannot
+// lead outside the folder — and whether it could be read.
+func sumOf(rt *os.Root, rel string) (string, bool) {
+	f, err := rt.Open(rel)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return "", false
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
+}
+
+// watchCounts is a pass's line: the files the walk saw — those it carries for a change (sent) and the rest
+// (unchanged) — those among them the store did not take as the folder has them (failed), those the folder
+// no longer holds (gone) and those that could not be read (unread). Nothing of a file's content is here.
+type watchCounts struct {
+	sent, unchanged, failed, gone int
+	took                          time.Duration
+	unread                        []string
+	// note is the door's own account of what it left, by counts, when it left something.
+	note string
+}
+
+// seen is how many Markdown files the walk found, read or not.
+func (n *watchCounts) seen() int { return n.sent + n.unchanged + len(n.unread) }
+
+// line is the pass's report, one line of counts and the time it took.
+func (n *watchCounts) line(slug string) string {
+	line := fmt.Sprintf("watch %s: %d sent, %d unchanged, %d failed", slug, n.sent, n.unchanged, n.failed)
+	if n.gone > 0 {
+		line += fmt.Sprintf(", %d gone", n.gone)
+	}
+	if len(n.unread) > 0 {
+		line += fmt.Sprintf(", %d not read", len(n.unread))
+	}
+	return line + fmt.Sprintf(", %d ms", n.took.Milliseconds())
+}
+
+// compare sets the state's files against the folder: a path whose hash stands is unchanged, any other is
+// sent; a path of the state the folder no longer holds is gone.
+func compare(sent map[string]string, now snapshot) watchCounts {
+	var n watchCounts
+	for p, sum := range now.sums {
+		if sent[p] == sum {
+			n.unchanged++
+		} else {
+			n.sent++
+		}
+	}
+	for p := range sent {
+		if _, ok := now.sums[p]; !ok {
+			n.gone++
+		}
+	}
+	return n
+}
+
+// watch is one watched folder against one server.
+type watch struct {
+	dir, slug string
+	cl        *remote
+	prune     bool
+	interval  time.Duration
+	// path is the state file's; state is what it held at the start and what the last pass wrote.
+	path  string
+	state watchState
+}
+
+func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration) (*watch, error) {
+	home, err := capsa.DefaultHome()
+	if err != nil {
+		return nil, fmt.Errorf("watch: %w", err)
+	}
+	path := filepath.Join(home, watchDirName, slug+".json")
+	state, err := loadWatchState(path)
+	if err != nil {
+		return nil, fmt.Errorf("watch: the state of %s: %w", slug, err)
+	}
+	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, path: path, state: state}, nil
+}
+
+// pass walks the folder, sends it as one archive when it differs from the state, and answers its counts.
+// The archive is the folder's Markdown whole, as `capsa import --dir` sends a directory: the door stores
+// what differs and leaves the rest, so the pass's own comparison says only whether to send. The state
+// becomes the walk's snapshot after a pass the door completed — and only then: what was not stored must be
+// sent again. A file gone from the folder is dropped from the state and deprecates nothing, unless
+// --prune asked the door to take it.
+func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
+	started := time.Now()
+	now, err := walkFolder(w.dir)
+	if err != nil {
+		return watchCounts{}, fmt.Errorf("watch %s: %w", w.slug, err)
+	}
+	n := compare(w.state.Files, now)
+	n.took, n.unread = time.Since(started), now.unread
+	if dry {
+		return n, nil
+	}
+	if n.sent == 0 && (n.gone == 0 || !w.prune) {
+		// Nothing to send. A file gone is dropped from the state: with --prune the door is asked to take
+		// it from the store by the next pass that sends.
+		w.state.Files = now.sums
+		if n.gone == 0 && len(n.unread) == 0 {
+			return n, errNothingToSend
+		}
+		return n, w.save()
+	}
+	st, err := w.post(ctx)
+	if err != nil {
+		return n, answered(err)
+	}
+	if !st.Complete {
+		return n, fmt.Errorf("watch %s: %w", w.slug, errWatchIncomplete)
+	}
+	n.failed, n.note = st.Kept+st.Conflicts+st.ClaimedLeft, doorNote(&st)
+	if st.Prune != nil && st.Prune.NeedsYes {
+		n.note = strings.TrimSpace(n.note + " " + fmt.Sprintf("the prune took nothing: %d would go, more than a tenth of "+
+			"what an import gave", st.Prune.WouldDelete))
+	}
+	w.state.Files = now.sums
+	return n, w.save()
+}
+
+// answered is what becomes of a door that answered with an error. The token's own refusal ends the watch
+// and the state stands as it was — what was not stored must be sent again. Anything else — a server not
+// reached, in fault, or a refusal of the files — leaves the state as it stands too: the same pass is taken
+// again, and a refusal the person must cure is said until they do.
+func answered(err error) error {
+	if a, ok := errors.AsType[refusal](err); ok && (a.status == http.StatusUnauthorized || a.status == http.StatusForbidden) {
+		return &stoppedError{status: a.status, detail: a.detail}
+	}
+	return err
+}
+
+// doorNote is the door's account, by counts, of the files it did not store as the folder has them. The
+// route's document carries counts and never a path, so a count is all a client can name.
+func doorNote(st *service.ImportStats) string {
+	if st.Kept+st.Conflicts+st.ClaimedLeft == 0 {
+		return ""
+	}
+	return fmt.Sprintf("the store did not take them as the folder has them: %d kept (changed in capsa since the last import), "+
+		"%d in conflict, %d held by a live lease", st.Kept, st.Conflicts, st.ClaimedLeft)
+}
+
+// save writes the state after a pass that succeeded; a state not written is a pass that did not.
+func (w *watch) save() error {
+	if err := w.state.save(w.path); err != nil {
+		return fmt.Errorf("watch %s: %w", w.slug, err)
+	}
+	return nil
+}
+
+// post sends the folder as one archive to the import's door and reads its document. The body is the walk
+// itself, as `capsa import --dir` sends a directory: nothing is held but a buffer, and no temporary file.
+func (w *watch) post(ctx context.Context) (service.ImportStats, error) {
+	var st service.ImportStats
+	pr, pw := io.Pipe()
+	packed := make(chan error, 1)
+	go func() { packed <- packMarkdown(pw, w.dir) }()
+	q := url.Values{}
+	if w.prune {
+		q.Set(keyPrune, "true")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.cl.bundleURL(w.slug, "import", q), pr)
+	if err != nil {
+		_ = pr.Close()
+		// The walk ends with the closed pipe; an error of its own is the answer.
+		if walkErr := <-packed; walkErr != nil && !errors.Is(walkErr, io.ErrClosedPipe) {
+			return st, walkErr
+		}
+		return st, fmt.Errorf("the request could not be made: %w", err)
+	}
+	req.Header.Set("Content-Type", apiMIME)
+	res, err := w.cl.send(req)
+	_ = pr.Close() // the walk ends when the request does
+	walkErr := <-packed
+	if err != nil {
+		if walkErr != nil && !errors.Is(walkErr, io.ErrClosedPipe) {
+			return st, walkErr
+		}
+		return st, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return st, readRefusal(res)
+	}
+	if walkErr != nil {
+		return st, walkErr
+	}
+	if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
+		return st, fmt.Errorf("the server's answer is not the import's document: %w", err)
+	}
+	return st, nil
+}
+
+// packMarkdown writes the folder's Markdown as the route's archive to w — one regular file an entry under
+// its name relative to the root, `/` between its parts, in the walk's order — and closes w with the walk's
+// error when there is one.
+func packMarkdown(w *io.PipeWriter, dir string) error {
+	zw := gzip.NewWriter(w)
+	tw := tar.NewWriter(zw)
+	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
+		if !watchTakes(rel, d) {
+			return nil
+		}
+		return putFile(tw, rt, rel, d)
+	})
+	if err == nil {
+		err = tw.Close()
+	}
+	if err == nil {
+		err = zw.Close()
+	}
+	_ = w.CloseWithError(err)
+	if err != nil {
+		return fmt.Errorf("the directory was not packed: %w", err)
+	}
+	return nil
+}
+
+// once is one pass: `--once`, the way of a cron, and `--dry-run`, which walks and reports and sends
+// nothing. The line is printed whatever the pass found; the paths of what could not be read follow it.
+func (w *watch) once(ctx context.Context, out io.Writer, dry bool) error {
+	n, err := w.pass(ctx, dry)
+	w.report(out, &n)
+	if errors.Is(err, errNothingToSend) {
+		return nil // the line said it: the folder is as the last pass sent it
+	}
+	return err
+}
+
+// report prints a pass's lines: its line of counts, the door's account of what it left, and the paths of
+// the files that could not be read. Counts and paths: never a content, on either stream.
+func (w *watch) report(out io.Writer, n *watchCounts) {
+	_, _ = fmt.Fprintln(out, n.line(w.slug))
+	if n.note != "" {
+		_, _ = fmt.Fprintf(out, "watch %s: %s\n", w.slug, n.note)
+	}
+	for _, p := range n.unread {
+		_, _ = fmt.Fprintf(out, "watch %s: %s was not read\n", w.slug, p)
+	}
+}
+
+// over says whether the context ended: Ctrl-C, or a stop.
+func over(ctx context.Context) bool { return ctx.Err() != nil }
+
+// run is the watch: a first pass, then a pass whenever the folder wakes it and at least every interval,
+// until the context ends. A pass the door did not complete is taken again after a wait that doubles to a
+// minute; a token the server refuses ends the watch.
+func (w *watch) run(ctx context.Context, out io.Writer) error {
+	backoff := watchBackoff
+	first := true
+	for {
+		n, err := w.pass(ctx, false)
+		if first {
+			// The folder's count and the server it goes to, said once from the first walk.
+			_, _ = fmt.Fprintln(out, w.startLine(&n))
+			first = false
+		}
+		if over(ctx) {
+			// Ctrl-C: a pass in flight ended at the door's own transaction; one that succeeded is reported.
+			if err == nil || errors.Is(err, errNothingToSend) {
+				w.report(out, &n)
+			}
+			return nil
+		}
+		wait := w.interval
+		switch {
+		case errors.Is(err, errNothingToSend):
+		case err == nil:
+			w.report(out, &n)
+			backoff = watchBackoff
+		default:
+			stopped, is := errors.AsType[*stoppedError](err)
+			if is {
+				return stopped
+			}
+			w.report(out, &n)
+			_, _ = fmt.Fprintf(out, "watch %s: %v; the pass is taken again in %s\n", w.slug, err, backoff)
+			wait = backoff
+			backoff = min(2*backoff, watchBackoffMax)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+	}
+}
+
+// startLine names the folder, how many Markdown files the first walk saw, and the server they go to. The
+// address is shown without what a URL may carry before its host.
+func (w *watch) startLine(n *watchCounts) string {
+	base := w.cl.base
+	if u, err := url.Parse(base); err == nil {
+		u.User = nil
+		base = u.String()
+	}
+	return fmt.Sprintf("watch %s: %d Markdown files under %s, base %s", w.slug, n.seen(), w.dir, base)
+}
+
+// newWatchCmd is `capsa watch`: a folder's Markdown goes into the store as the folder changes.
+func newWatchCmd(c *cli) *cobra.Command {
+	var dir, slug string
+	var prune, once, dryRun bool
+	var interval time.Duration
+	var plan door
+	cmd := &cobra.Command{
+		Use:   "watch",
+		Short: "Send a folder's Markdown to a server's store as the folder changes",
+		Long: `Send a folder's Markdown to a server's store as the folder changes.
+
+capsa watch is a client of a server (CAPSA_SERVER_URL, a token in CAPSA_TOKEN that may write), as capsa
+import is: the folder is where it stands — a vault on a laptop, the server elsewhere — and capsa serve
+grows no thread, no folder and no token of its own.
+
+At the start the folder is walked whole, and what differs from the last pass goes in as one archive through
+the import's door: the folder's Markdown as capsa import takes it. Then a change in the folder wakes a
+pass, and at least every --interval a pass walks what is there: a file's SHA-256 says whether it changed.
+An event is a wake-up alone — a doubled or a dropped one costs nothing.
+
+Not concepts: .obsidian/, .trash/, a dot-file, a symbolic link, anything but Markdown, and
+name.conflict.md. A file removed from the folder deprecates nothing by itself: it is counted (gone) and
+taken from the store only with --prune, as the import's own flag is opt-in.
+
+The state — the hash of what was sent for a path — stands in capsa's home, in watch/<slug>.json, never
+in the folder. A lost state file is a first pass again.
+
+--once is one pass and exit 0: the way of a cron. --dry-run walks and reports, and sends nothing. Ctrl-C
+ends the pass in flight. A server not reached is asked again, with a backoff to 60 s. A token the server
+refuses (401, 403) stops the watch, exit 1, and keeps the state.`,
+		Args: cobra.NoArgs,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			// The flags are answered before any configuration is read.
+			if slug != "" && !service.ValidSlug(slug) {
+				return usagef("--slug is not a bundle's: %q", slug)
+			}
+			if interval <= 0 {
+				return usagef("--interval is a duration above zero, not %q", interval)
+			}
+			// The door is read before the root's hook reads a file, as `capsa mcp` reads it.
+			var err error
+			plan, err = c.throughDoor(func() error { return cmd.Parent().PersistentPreRunE(cmd, nil) })
+			if err != nil {
+				return err
+			}
+			// The watch is a client alone: with no server named anywhere it has no door.
+			if !plan.environment && c.cfg.ServerURL == "" {
+				return usagef("%s is required: capsa watch is a client of a server — it sends the folder to that server's import "+
+					"door; name the server where the command reads it (the process's environment, or an env file)", serverEnv)
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if dir == "" || slug == "" {
+				return usagef("watch needs --dir and --slug")
+			}
+			cl, err := c.clientOf(plan)
+			if err != nil {
+				return err
+			}
+			w, err := newWatch(dir, slug, cl, prune, interval)
+			if err != nil {
+				return err
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			if once || dryRun {
+				return w.once(ctx, cmd.ErrOrStderr(), dryRun)
+			}
+			err = w.run(ctx, cmd.ErrOrStderr())
+			if over(ctx) {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "watch %s: stopped\n", slug)
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("watch %s: %w", slug, err)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&dir, "dir", "d", "", "the folder to watch")
+	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
+	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "take from the store the concepts of the files the folder no longer holds (what was written in capsa stays)")
+	cmd.Flags().BoolVar(&once, "once", false, "one pass and exit: the way of a cron")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "walk and report what would be sent; send nothing")
+	cmd.Flags().DurationVar(&interval, "interval", watchInterval, "a pass walks the folder at least this often, an event dropped or not (a duration, 2s by default)")
+	return cmd
+}
