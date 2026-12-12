@@ -274,7 +274,9 @@ func onMoved[T any](ctx context.Context, s *Service, b *store.Bundle, run func(c
 // names none, or that could not be read, leaves the decision's own refusal. A base that is gone, or another one
 // under the same slug, is the error: the write answers as an unknown bundle.
 func (s *Service) askMoved(ctx context.Context, b *store.Bundle, moved bool) (*store.Bundle, store.Store, error) {
-	if moved || b.Database != "" {
+	if moved || b.Database != "" || fresh(b) {
+		// A draft stood never in the registry: no move took it, and its slug is no base's yet — to ask would
+		// answer an unknown bundle for a write that is refused for its own reason.
 		return nil, nil, nil
 	}
 	current, repo, err := s.movedTo(ctx, b)
