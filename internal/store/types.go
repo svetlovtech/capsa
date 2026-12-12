@@ -518,6 +518,26 @@ type Token struct {
 	// again. It is absent on a live token and on a token revoked before it
 	// was kept: that one is named as it was called.
 	Called string `json:"called,omitempty"`
+	// UserID is the account a token is made for. Empty — the absence of the property, as on every token
+	// made before it was recorded — is the installation's token: bound to no account and cut by none.
+	UserID string `json:"user_id,omitempty"`
+	// UserLogin is the login of the token's account, as a read of the store answers it: by the hash and in
+	// the listing. Empty on the installation's token.
+	UserLogin string `json:"user_login,omitempty"`
+	// Account is what the token's account holds where the token was read: the one read of a request selects
+	// it with the row, and the service cuts the token's rights by it. Nil on the installation's token and on
+	// every read but that one. Never serialized: a transport answers what it is admitted to, never this.
+	Account *TokenAccount `json:"-"`
+}
+
+// TokenAccount is the account a token is made for, as the one read of a request finds it: the role, whether it
+// is disabled, and the grants as they stand there — each with the base's id and slug, the level and the tool
+// groups. The service cuts a token's rights by it at the request; no transport answers it. Grants is nil —
+// never an empty list — where the account holds no base: an empty list is every bundle, and is never one.
+type TokenAccount struct {
+	Role     string
+	Disabled bool
+	Grants   []Grant
 }
 
 // DisplayName is the name to show: what a revoked token was called, and the

@@ -48,6 +48,10 @@ const (
 	aBaseAtWrite = "200 200 200 403 404 401"
 	// theUnion: a route naming no base — the bases the member is given, at the union of their levels.
 	theUnion = "200 200 200 200 200 401"
+	// theTokens: a token route — reached by the session of every account, a reader's too, for who makes,
+	// sees and revokes what is the service's to rule (TestTheTokensRowsOfTheMatrix); a session whose
+	// grants are gone is closed out.
+	theTokens = "200 200 200 200 200 401"
 )
 
 // matrixOf is the matrix as the test reads it: a route as the table has it — the method and the pattern — and
@@ -92,9 +96,9 @@ var matrixOf = map[string]string{
 	"POST /bundles/{slug}/tasks/reorder":        theInstallationOnABase,
 	"GET /bundles/{slug}/tasks/notes":           aBaseAtRead,
 	"POST /bundles/{slug}/tasks/notes":          aBaseAtWrite,
-	"GET /tokens":                               theInstallation,
-	"POST /tokens":                              theInstallation,
-	"DELETE /tokens/{id}":                       theInstallation,
+	"GET /tokens":                               theTokens,
+	"POST /tokens":                              theTokens,
+	"DELETE /tokens/{id}":                       theTokens,
 	"GET /stats":                                theInstallation,
 	"GET /queries":                              theInstallation,
 	"GET /queries/{id}":                         theInstallation,
@@ -188,7 +192,8 @@ func TestTheMatrixOfRights(t *testing.T) {
 	mountTable(mux, routes, h.gates, nil)
 
 	asked := map[string]bool{}
-	for _, rt := range routes {
+	for i := range routes {
+		rt := &routes[i]
 		key := rt.method + " " + rt.pattern
 		if rt.planned {
 			continue // on no server: nobody asks it
@@ -199,12 +204,8 @@ func TestTheMatrixOfRights(t *testing.T) {
 		want := strings.Fields(line)
 		require.Len(t, want, len(matrixCallers), "%s: a line answers each of %v", key, matrixCallers)
 
-		// The scope a session's cookie is held to on the admin API: the route's own where /api/v1 has it
-		// too, the admin scope on a route of the admin API alone.
-		sessionScope := store.ScopeAdmin
-		if rt.v1 {
-			sessionScope = rt.scope
-		}
+		// The scope a session's cookie is held to on the admin API, as the gate reads it (route.sessionScope).
+		sessionScope := rt.sessionScope()
 		for i, c := range callers {
 			path := matrixPath(rt.pattern, c.slug)
 			if rt.admin {

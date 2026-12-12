@@ -105,7 +105,7 @@ var (
 	}
 	whoamiTool = &gomcp.Tool{
 		Name:        "memory_whoami",
-		Description: "To learn the bundles this token reaches: its name, scopes, the server's version and catalog_hash. Reads no concept.",
+		Description: "To learn the bundles this token reaches and the rights it holds now: its name, scopes, tool groups, its account's login, the server's version and catalog_hash. Reads no concept.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
@@ -245,7 +245,10 @@ type searchOutput struct {
 	Hits          []hitView `json:"hits"`
 	LowConfidence bool      `json:"low_confidence"`
 	Fallback      string    `json:"fallback_reason,omitempty"`
-	Reranker      string    `json:"reranker,omitempty"`
+	// Similar names the fallback that answered, "similar": the word search found no row and the
+	// chunks nearest to the query answer in their place. Absent when a search answered.
+	Similar  string `json:"fallback,omitempty"`
+	Reranker string `json:"reranker,omitempty"`
 	// Truncated says the answer was cut to fit the byte budget.
 	Truncated bool `json:"truncated,omitempty"`
 	// HitsDropped is how many of the lowest-ranked hits were left out; a
@@ -524,6 +527,11 @@ type whoamiOutput struct {
 	Scopes     []string `json:"scopes"`
 	Bundles    []string `json:"bundles"`
 	AllBundles bool     `json:"all_bundles"`
+	// ToolGroups is what the catalog this token is shown holds, as read at this request: the
+	// installation's groups met with the token's own, which follow the token's account.
+	ToolGroups []string `json:"tool_groups"`
+	// UserLogin is the login of the account the token is made for; absent on the installation's token.
+	UserLogin string `json:"user_login,omitempty"`
 	// ExpiresAt is when this token runs out; absent when it lives until it is revoked.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Version is the server's: a client tells an upgrade from it.
@@ -579,7 +587,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
-	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
+	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
 	keep := projection(in.Fields)
 	for i := range r.Hits {
 		out.Hits = append(out.Hits, hitView{Hit: r.Hits[i], keep: keep})
@@ -1287,6 +1295,9 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	}
 	out.Name, out.Scopes, out.AllBundles, out.ExpiresAt = tok.Name, tok.Scopes, tok.BundleIDs == nil, tok.ExpiresAt
 	out.Bundles, out.Version = []string{}, s.opts.Version
+	// The rights as read at this request: the token comes cut to its account's, and the groups are
+	// those of the catalog it is shown.
+	out.ToolGroups, out.UserLogin = []string(s.groups.met(toolGroupsOf(tok))), tok.UserLogin
 	out.CatalogHash = s.catalogHash(tok)
 	// A restricted token is shown slugs, which are what the tools take; the
 	// stored restriction is a list of ids.
