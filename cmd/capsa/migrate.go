@@ -10,6 +10,10 @@ import (
 // migrateActor is the audit actor of capsa migrate-bases.
 const migrateActor = "cli:migrate-bases"
 
+// moveReminder is the one line a dry run and an applied run print before their document: the order of the move.
+// A server still running with the setting off reads the home, where a moved base's rows no longer stand.
+const moveReminder = "the server must run with CAPSA_DATABASE_PER_BASE=on before a base moves: restart capsa serve with the setting on first"
+
 // newMigrateBasesCmd is capsa migrate-bases: the home's bases move into a database each. An installation that turns
 // CAPSA_DATABASE_PER_BASE on runs it once — a base made from then on takes a database of its own by its first write.
 // Without --yes it is a dry run (AGENTS.md rule 4): what would move is answered and nothing is written.
@@ -28,6 +32,10 @@ are read in the home under a lock no write passes, written into the new database
 and only then forgotten by the home. A move's audit row stands in both logs under one number, so a change feed's
 cursor held before the move resumes right after it. A base that already has a database is named and left.
 
+Turn CAPSA_DATABASE_PER_BASE on for every capsa serve and restart them before a base moves: a server still
+running with the setting off reads the home, where the moved base's rows no longer stand. A dry run and an
+applied run print one line that says so, before their document.
+
 Without --yes nothing is written: the command answers what would move — a base, its rows by table, the database
 it would take — and exits 0. The command refuses while CAPSA_DATABASE_PER_BASE is off.`,
 		Args: cobra.NoArgs,
@@ -40,8 +48,10 @@ it would take — and exits 0. The command refuses while CAPSA_DATABASE_PER_BASE
 				return err
 			}
 			out, err := svc.MigrateBases(cmd.Context(), migrateActor, split(slugs), yes)
-			// A run that stopped answers its document first: it says how far the run went.
+			// A run that stopped answers its document first: it says how far the run went. The line of the order goes
+			// with a document alone — a refusal names the setting itself.
 			if out != nil {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), moveReminder)
 				printJSON(out)
 			}
 			if err != nil {

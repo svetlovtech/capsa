@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -52,16 +53,18 @@ func TestMigrateBasesCommand(t *testing.T) {
 	require.NoError(t, err)
 	before := export("before")
 
-	// The setting off: refused, naming the setting, exit 1.
+	// The setting off: refused, naming the setting, exit 1 — with no line of the order, for no document answers.
 	code, out := runArgs(t, "migrate-bases", "--yes")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "CAPSA_DATABASE_PER_BASE")
 	assert.Empty(t, out.stdout, "no document answers a refusal")
+	assert.NotContains(t, out.stderr, moveReminder)
 	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
 
-	// The dry run is the default: the plan, exit 0, and nothing written.
+	// The dry run is the default: the plan, exit 0, and nothing written — with one line of the order before it.
 	code, out = runArgs(t, "migrate-bases")
 	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, 1, strings.Count(out.stderr+out.stdout, moveReminder), "one line says the order of the move")
 	doc := oneJSONDocument(t, out)
 	assert.Equal(t, false, doc["apply"])
 	assert.EqualValues(t, 0, doc["moved"])
@@ -100,9 +103,10 @@ func TestMigrateBasesCommand(t *testing.T) {
 	_, err = db.ExecContext(t.Context(), `DROP DATABASE "`+taken+`" WITH (FORCE)`)
 	require.NoError(t, err)
 
-	// --yes moves the base, and the export is the same bytes.
+	// --yes moves the base, and the export is the same bytes — with the one line of the order again.
 	code, out = runArgs(t, "migrate-bases", "--yes")
 	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, 1, strings.Count(out.stderr+out.stdout, moveReminder), "one line says the order of the move")
 	doc = oneJSONDocument(t, out)
 	assert.Equal(t, true, doc["apply"])
 	assert.EqualValues(t, 1, doc["moved"])
@@ -114,9 +118,9 @@ func TestMigrateBasesCommand(t *testing.T) {
 	b, err = home.GetBundle(t.Context(), "older")
 	require.NoError(t, err)
 	assert.Equal(t, bases[0]["database"], b.Database, "the registry names the database")
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(t.Context(), `DROP DATABASE IF EXISTS "`+b.Database+`" WITH (FORCE)`)
-	})
+	// The base's database is dropped when the test ends, by a context of its own: the test's is cancelled before
+	// its cleanups run, and a DROP it sent would never reach the server.
+	dropDatabases(t, db, b.Database)
 	assert.Equal(t, before, export("after"), "the export is the same bytes after the move")
 	contents, err := home.ListConceptContents(t.Context(), "older")
 	require.NoError(t, err)

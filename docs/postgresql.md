@@ -419,8 +419,12 @@ none.
   when `CAPSA_DATABASE_PER_BASE` is turned on. With it off the command refuses:
   no base has a database, and a registry row naming one would make a base
   invisible. Without `--yes` it is a dry run: the plan — a base, its rows by
-  table, the database it would take — and nothing written. One run of the
-  command stands in an installation at a time, a dry run's alike: it holds the
+  table, the database it would take — and nothing written. The setting is on
+  for every `capsa serve` first, each restarted with it, and only then `--yes`
+  runs: a server still running with the setting off reads the home, where a
+  moved base's rows no longer stand. A dry run and an applied run print one
+  line that says so. One run of the command stands in an installation at a
+  time, a dry run's alike: it holds the
   home's advisory lock from before it reads the registry to its end, so a
   second run waits and then reads the registry as the first left it — a base
   the first moved it names as one that has a database, and it drops no
