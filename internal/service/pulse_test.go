@@ -301,7 +301,7 @@ func TestMergeTicksKeepsTheCapAsEachWalkFoldsIn(t *testing.T) {
 // into one window of the cap, cut, newest first.
 func TestThePulseCountsTheNewestRowsOfEveryDatabaseWithinTheCap(t *testing.T) {
 	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	var rows []store.Bundle
+	rows := make([]store.Bundle, 0, 3)
 	for k := range 3 {
 		rows = append(rows, store.Bundle{ID: fmt.Sprintf("id-%d", k), Slug: fmt.Sprintf("base-%d", k), Database: fmt.Sprintf("b_%d_da1b528", k)})
 	}
