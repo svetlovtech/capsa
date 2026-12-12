@@ -33,6 +33,12 @@ type Store interface {
 	// does. bundleIDs is the caller's restriction, and none named is every base's. No count is computed and no
 	// listing's bound is met: a registry of any size is read, a page at a time.
 	BundleDatabases(ctx context.Context, bundleIDs []string, after string, limit int) ([]BundleDatabase, string, error)
+	// BundlesAfter reads the registry's rows by slug, a page at a time: the rows after the cursor — a slug; "" is
+	// the beginning — at most limit. The slug answered is the page's last row, and the page that follows begins
+	// after it; empty, no row does.
+	// No count is computed and no listing's bound is met: a registry of any size is read, a page at a time. The
+	// rows are as each page reads them: what must not change under the read is held by the caller.
+	BundlesAfter(ctx context.Context, after string, limit int) ([]Bundle, string, error)
 	DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error
 	// UpdateBundle changes the title and the description of a stored bundle, the rest of its record as it stands,
 	// and its audit row in the same transaction. The slug never changes; an unknown slug is ErrNotFound.

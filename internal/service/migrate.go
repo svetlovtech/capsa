@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -70,7 +72,8 @@ type BasesMigration struct {
 // One run of the move stands in an installation at a time: it takes the home's advisory lock before it first reads
 // the registry — a dry run's too — and holds it to its end, over the cleanup of a failure as well. A second run
 // waits, and when it runs it reads the registry as the first left it: a base the first moved it names as one that
-// has a database, and no database under another run's hands is dropped.
+// has a database, and no database under another run's hands is dropped. The bases are read from the registry by
+// their slug, or — none named — a page at a time: never through the listing, which refuses past ten thousand.
 func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string, apply bool) (*BasesMigration, error) {
 	if !s.cfg.DatabasePerBase {
 		return nil, fmt.Errorf("%w: turn CAPSA_DATABASE_PER_BASE on first — with it off no base has a database, and a registry row naming one would make a base invisible", ErrPerBaseOff)
@@ -83,11 +86,7 @@ func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string
 		return nil, fmt.Errorf("move the bases: %w", err)
 	}
 	defer release()
-	rows, err := s.repo.ListBundles(ctx, "")
-	if err != nil {
-		return nil, fmt.Errorf("list bundles: %w", err)
-	}
-	home, err := basesNamed(rows, slugs)
+	home, err := s.basesOfHome(ctx, slugs)
 	if err != nil {
 		return nil, err
 	}
@@ -183,32 +182,51 @@ func (s *Service) templateStood(ctx context.Context, err error) error {
 		ErrNoTemplate, store.TemplateStatements, store.TemplateOwnership), err)
 }
 
-// basesNamed picks from the registry's listing, in its order, the bases slugs names — every one when slugs is
-// empty. A slug repeated is asked for once. A slug no base answers is ErrNoBundle, the first of them as given.
-func basesNamed(rows []store.BundleWithCount, slugs []string) ([]store.Bundle, error) {
-	if len(slugs) == 0 {
-		out := make([]store.Bundle, 0, len(rows))
-		for i := range rows {
-			out = append(out, rows[i].Bundle)
-		}
-		return out, nil
-	}
-	wanted := make(map[string]bool, len(slugs))
-	for _, slug := range slugs {
-		wanted[slug] = true
+// registryPage is how many rows of the registry a run of the move reads at a time when no base is named: a
+// registry of any size is read, a page at a time, and the listing's bound is never met.
+const registryPage = 500
+
+// basesOfHome is what a run of the move asks for, in the registry's order — by slug. slugs names bases, and each is
+// read from the registry by its slug; empty, every row of the registry is read, a page at a time. Never through the
+// listing: it counts every base of the home and refuses past ten thousand, and a registry that large has bases to
+// move, a named one included. The caller holds the lock of the moves, so no move changes a row under the read.
+func (s *Service) basesOfHome(ctx context.Context, slugs []string) ([]store.Bundle, error) {
+	if len(slugs) > 0 {
+		return basesNamed(ctx, slugs, s.bundle)
 	}
 	var out []store.Bundle
-	for i := range rows {
-		if wanted[rows[i].Slug] {
-			out = append(out, rows[i].Bundle)
-			delete(wanted, rows[i].Slug)
+	after := ""
+	for {
+		page, next, err := s.repo.BundlesAfter(ctx, after, registryPage)
+		if err != nil {
+			return nil, fmt.Errorf("read the registry: %w", err)
 		}
+		out = append(out, page...)
+		if next == "" {
+			return out, nil
+		}
+		after = next
 	}
+}
+
+// basesNamed resolves the bases slugs names — one read of the registry each, bySlug — and answers them in the
+// registry's order, by slug. A slug repeated is asked for once. A slug no base answers is ErrNoBundle, the first of
+// them as given.
+func basesNamed(ctx context.Context, slugs []string, bySlug func(context.Context, string) (*store.Bundle, error)) ([]store.Bundle, error) {
+	seen := make(map[string]bool, len(slugs))
+	var out []store.Bundle
 	for _, slug := range slugs {
-		if wanted[slug] {
-			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+		if seen[slug] {
+			continue
 		}
+		seen[slug] = true
+		b, err := bySlug(ctx, slug)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *b)
 	}
+	slices.SortFunc(out, func(a, b store.Bundle) int { return strings.Compare(a.Slug, b.Slug) })
 	return out, nil
 }
 

@@ -24,41 +24,107 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The plan picks from the registry's listing, in its order: every base when nothing is named; the named ones in the
-// registry's order, a repeat once; an unknown slug is refused, the first as given.
-func TestBasesNamedPicksInTheRegistryOrder(t *testing.T) {
-	rows := []store.BundleWithCount{
-		{ID: "b1", Slug: "alpha"},
-		{ID: "b2", Slug: "beta"},
-		{ID: "b3", Slug: "gamma"},
+// A base named is resolved from the registry by its slug — one read each — and the named answer in the registry's
+// order, by slug; a repeat once; an unknown slug is refused, the first as given.
+func TestBasesNamedResolvesEachByItsSlug(t *testing.T) {
+	bySlug := map[string]store.Bundle{"alpha": {ID: "b1", Slug: "alpha"}, "beta": {ID: "b2", Slug: "beta"}, "gamma": {ID: "b3", Slug: "gamma"}}
+	var reads []string
+	resolve := func(_ context.Context, slug string) (*store.Bundle, error) {
+		reads = append(reads, slug)
+		b, ok := bySlug[slug]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+		}
+		return &b, nil
 	}
-	cases := []struct {
-		name    string
-		slugs   []string
-		want    []string
-		unknown string
-	}{
-		{name: "every base, in the registry's order", want: []string{"alpha", "beta", "gamma"}},
-		{name: "the named, in the registry's order", slugs: []string{"gamma", "alpha"}, want: []string{"alpha", "gamma"}},
-		{name: "a repeat is asked for once", slugs: []string{"beta", "beta"}, want: []string{"beta"}},
-		{name: "an unknown slug, the first as given", slugs: []string{"nowhere", "alpha", "nothing"}, unknown: "nowhere"},
+	slugs := func(bases []store.Bundle) []string {
+		out := make([]string, 0, len(bases))
+		for _, b := range bases {
+			out = append(out, b.Slug)
+		}
+		return out
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := basesNamed(rows, tc.slugs)
-			if tc.unknown != "" {
-				require.ErrorIs(t, err, ErrNoBundle)
-				assert.Contains(t, err.Error(), tc.unknown)
-				return
-			}
-			require.NoError(t, err)
-			slugs := make([]string, 0, len(got))
-			for _, b := range got {
-				slugs = append(slugs, b.Slug)
-			}
-			assert.Equal(t, tc.want, slugs)
-		})
+
+	got, err := basesNamed(t.Context(), []string{"gamma", "alpha"}, resolve)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha", "gamma"}, slugs(got), "the named, in the registry's order")
+	got, err = basesNamed(t.Context(), []string{"beta", "beta"}, resolve)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"beta"}, slugs(got), "a repeat is asked for once")
+	assert.Equal(t, []string{"gamma", "alpha", "beta"}, reads, "a base is read from the registry once, by its slug")
+
+	_, err = basesNamed(t.Context(), []string{"nowhere", "alpha", "nothing"}, resolve)
+	require.ErrorIs(t, err, ErrNoBundle)
+	assert.Contains(t, err.Error(), "nowhere", "the first unknown, as given")
+}
+
+// registryPastTheListing is a store whose listing refuses, as the listing of a registry of more than ten thousand
+// bases does, with no server under it: a run that goes through the listing fails, and a method it does not name was
+// never asked. The registry is read by slug and by pages, as the store reads it; every read is named in its order.
+type registryPastTheListing struct {
+	store.Store
+	bases []store.Bundle
+	reads []string
+}
+
+func (r *registryPastTheListing) ListBundles(context.Context, string) ([]store.BundleWithCount, error) {
+	r.reads = append(r.reads, "listing")
+	return nil, fmt.Errorf("list bundles: %w", store.ErrListingBounded)
+}
+
+func (r *registryPastTheListing) GetBundle(_ context.Context, slug string) (*store.Bundle, error) {
+	r.reads = append(r.reads, "slug "+slug)
+	for i := range r.bases {
+		if r.bases[i].Slug == slug {
+			return &r.bases[i], nil
+		}
 	}
+	return nil, store.ErrNotFound
+}
+
+func (r *registryPastTheListing) BundlesAfter(_ context.Context, after string, limit int) ([]store.Bundle, string, error) {
+	r.reads = append(r.reads, "page "+after)
+	var page []store.Bundle
+	for i := range r.bases {
+		if r.bases[i].Slug > after {
+			page = append(page, r.bases[i])
+		}
+	}
+	if len(page) > limit {
+		return page[:limit], page[limit-1].Slug, nil
+	}
+	return page, "", nil
+}
+
+// A run of the move never goes through the listing, which counts every base of the home and refuses past ten
+// thousand: a registry that large has bases to move, a named one included. A base named is read from the registry
+// by its slug; none named, the registry is read a page at a time, every row once and in its order.
+func TestTheMovesBasesAreReadWithoutTheListing(t *testing.T) {
+	bases := make([]store.Bundle, 0, 1201)
+	for i := range 1201 {
+		bases = append(bases, store.Bundle{ID: "id-" + strconv.Itoa(i), Slug: fmt.Sprintf("b%04d", i)})
+	}
+	registry := &registryPastTheListing{bases: bases}
+	svc := &Service{repo: registry}
+	ctx := t.Context()
+
+	named, err := svc.basesOfHome(ctx, []string{"b0002", "b0000", "b0000"})
+	require.NoError(t, err)
+	require.Len(t, named, 2)
+	assert.Equal(t, []string{"b0000", "b0002"}, []string{named[0].Slug, named[1].Slug}, "the named, in the registry's order")
+	assert.Equal(t, []string{"slug b0002", "slug b0000"}, registry.reads, "each named base is read by its slug; the listing is never asked")
+
+	registry.reads = nil
+	every, err := svc.basesOfHome(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, every, 1201, "every row once")
+	assert.Equal(t, []string{"b0000", "b1200"}, []string{every[0].Slug, every[1200].Slug})
+	assert.Equal(t, []string{"page ", "page b0499", "page b0999"}, registry.reads, "three pages, each begun after the last row of the one before")
+
+	registry.reads = nil
+	_, err = svc.basesOfHome(ctx, []string{"nowhere"})
+	assert.ErrorIs(t, err, ErrNoBundle, "an unknown slug answers as an unknown bundle, with no listing asked")
+	assert.Equal(t, []string{"slug nowhere"}, registry.reads)
 }
 
 // With the setting off the move is refused before anything is read — the service has no store, so a read would not
@@ -705,4 +771,44 @@ func TestAnExportSinceIsRefusedWhenTheBaseMovedAfterTheCursor(t *testing.T) {
 
 	_, err = svc.ExportBundleSince(t.Context(), "older", t.TempDir(), move, false)
 	require.NoError(t, err, "a cursor at the move's number goes on")
+}
+
+// A registry past the listing's bound — ten thousand and one bases beside the one to move — has a base to move,
+// and the move does not go through the listing, which refuses there. The base named by its slug moves, and with
+// nothing named every row is read, a page at a time. Before the fix the run ended at the listing's refusal.
+func TestMigrateBasesMovesABasePastTheListingBound(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	const named = "older-named"
+	_, err := older.CreateBundle(ctx, "agent", named, "Older named", "d")
+	require.NoError(t, err)
+	_, _, err = older.PutConcept(ctx, writer, named, "notes/one", noteOf(named, "notes/one"))
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
+		SELECT 'seeded-' || g, 'seeded-' || g, '{}'::jsonb, to_timestamp(0), to_timestamp(0) FROM generate_series(1, 10001) AS g`)
+	require.NoError(t, err)
+	_, err = home.ListBundles(ctx, "")
+	require.ErrorIs(t, err, store.ErrListingBounded, "the registry is past the listing's bound")
+
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() {
+		_ = svc.CloseBaseStores()
+		b, err := home.GetBundle(context.Background(), named)
+		if err == nil && b.Database != "" {
+			_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+b.Database+`" WITH (FORCE)`)
+		}
+	})
+	moved, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{named}, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, moved.Moved, "the base named moves although the listing refuses")
+	require.Len(t, moved.Bases, 1)
+	assert.Equal(t, MoveDone, moved.Bases[0].State)
+
+	every, err := svc.basesOfHome(ctx, nil)
+	require.NoError(t, err)
+	assert.Len(t, every, 10002, "with nothing named every row of the registry is read, a page at a time")
 }
