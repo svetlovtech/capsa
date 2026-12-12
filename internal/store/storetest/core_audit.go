@@ -62,6 +62,35 @@ func CoreAudit(t *testing.T, newStore Factory) {
 		assert.Len(t, rows, 1)
 	})
 
+	// The greatest number of one bundle's rows moves with a write of that bundle alone: a write of another bundle,
+	// and a row of none (a token's), leave it where it was. It is the key a bundle's lint is answered under.
+	t.Run("a bundle's head moves with its own rows alone", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb, err := r.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", nil)
+		require.NoError(t, err)
+		other, err := r.UpsertBundle(ctx, "other", "Other", "", "0.3", nil)
+		require.NoError(t, err)
+		head, err := r.BundleAuditHead(ctx, kb.ID)
+		require.NoError(t, err)
+		assert.Zero(t, head, "before the bundle's first row")
+		for _, path := range []string{textOne, textTwo} {
+			_, err = r.UpsertConceptIn(ctx, coreConcept(kb.ID, path, path), kb, actorEditor, store.WriteOptions{
+				Audit: &store.AuditRow{TokenID: "mem_suite", Actor: actorEditor, Action: "concept.put"}})
+			require.NoError(t, err)
+		}
+		head, err = r.BundleAuditHead(ctx, kb.ID)
+		require.NoError(t, err)
+		assert.Equal(t, int64(2), head, "the greatest number of its two rows")
+		require.NoError(t, r.Audit(ctx, "", actorImport, "bundle.import", "", pathAMD, nil))
+		_, err = r.UpsertConceptIn(ctx, coreConcept(other.ID, textOne, textOne), other, actorEditor, store.WriteOptions{
+			Audit: &store.AuditRow{TokenID: "mem_suite", Actor: actorEditor, Action: "concept.put"}})
+		require.NoError(t, err)
+		again, err := r.BundleAuditHead(ctx, kb.ID)
+		require.NoError(t, err)
+		assert.Equal(t, head, again, "a row of another bundle, and one of none, move it not")
+	})
+
 	// The newest rows are read backwards from the head, each with its actor, its action and its detail; the head
 	// is the newest number. A limit of zero is no rows.
 	t.Run("the newest rows are read backwards from the head", func(t *testing.T) {
