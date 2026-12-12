@@ -134,7 +134,7 @@ func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor st
 // named, they stand as named, each one held by the owner on every base named; named none, what the owner's
 // grants on the bases named share — so the token is never given a group the owner lacks — or no list, where
 // those grants limit nothing.
-func mintForAnother(minter *store.Session, acc *store.User, ids, tools []string) ([]string, bool, error) {
+func mintForAnother(minter *store.Session, acc *store.User, ids, tools []string) (list []string, resolved bool, err error) {
 	if minter == nil || minter.Role == store.RoleAdmin {
 		if acc.Role == store.RoleAdmin {
 			return nil, false, fmt.Errorf("%w: an administrator makes no token for another administrator", ErrForbidden)
