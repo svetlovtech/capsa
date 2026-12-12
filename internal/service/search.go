@@ -423,11 +423,12 @@ func byTheLegThatAnsweredEverywhere(states []searchState, repos []store.Store) (
 // union is the lists of the states — the one leg picks from each — in one state of the mode given: the hits merge
 // by score, the vector leg's cosines are one map, the fallback is the first named, and every hit keeps the store it
 // was read from, by its base. A database whose legs found no row may have answered by its nearest words: they stand
-// in the union while no database found a row, and the union keeps their mark; a row found anywhere sends them back
-// to nothing, as in one database, where they are not asked then.
+// in the union while no database found a row — by any leg, whatever leg the union answers by —, and the union keeps
+// their mark; a row found anywhere sends them back to nothing, as in one database, where they are not asked then.
 func union(mode string, states []searchState, repos []store.Store, leg func(*searchState) []store.Hit) searchState {
 	out := searchState{mode: mode, stores: make(map[string]store.Store)}
 	var found, nearest []store.Hit
+	regular := false
 	for i := range states {
 		st := &states[i]
 		if out.fallback == "" {
@@ -446,10 +447,11 @@ func union(mode string, states []searchState, repos []store.Store, leg func(*sea
 			nearest = append(nearest, st.hits...)
 		} else {
 			found = append(found, leg(st)...)
+			regular = regular || len(st.hits) > 0
 		}
 	}
 	out.hits = found
-	if len(found) == 0 {
+	if len(found) == 0 && !regular {
 		out.hits, out.similar = nearest, len(nearest) > 0
 	}
 	slices.SortStableFunc(out.hits, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })

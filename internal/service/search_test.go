@@ -336,11 +336,19 @@ func TestTheNearestWordsStandInTheUnionWhileNoDatabaseFoundARow(t *testing.T) {
 	assert.Equal(t, []string{"w1#0:7.00"}, named(st.hits), "a row the words found in a database stands alone")
 	assert.False(t, st.similar, "and the answer names no fallback")
 
-	// Two modes: the vectors failed in one database and its nearest words answered; the other fused by its vectors.
+	// Two modes: the vectors failed in one database and its nearest words answered; the other found a row by its
+	// vectors and none by its words. The union answers by the leg that answered everywhere — the words —, and a row
+	// found anywhere sends the nearest words back to nothing: the page is empty and names no fallback.
 	byVectors := searchState{mode: ModeHybrid, hits: []store.Hit{hit("f", 1, 0.03)}, vectors: []store.Hit{hit("f", 1, 0.9)}}
 	st, err = mergeStates([]searchState{nearHome, byVectors}, []store.Store{home, own})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"h1#0:0.67"}, named(st.hits), "the words found nothing anywhere: the nearest words answer")
+	assert.Empty(t, st.hits, "a row the vectors found in a database stands alone: nothing of the words answers")
+	assert.False(t, st.similar, "and the answer names no fallback")
+
+	// The other database found no row either: the nearest words answer, and the union of two modes keeps the mark.
+	st, err = mergeStates([]searchState{nearHome, {mode: ModeHybrid}}, []store.Store{home, own})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"h1#0:0.67"}, named(st.hits), "no database found a row: the nearest words answer")
 	assert.True(t, st.similar, "and the union of two modes keeps the mark")
 }
 
