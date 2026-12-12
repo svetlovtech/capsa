@@ -132,9 +132,9 @@ func UserRoles(t *testing.T, newStore Factory) {
 		live := mustSession(t, r, ada, 44, sessionTTL)
 		sess, err := r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)
-		// A session's grants are read in the order of the ids, which the database makes at random: a list of
-		// them is asked without an order.
-		assert.ElementsMatch(t, ada.Bundles, sess.Grants, "the session answers the grants as the user's row does")
+		// The session reads the grants under the primary key of the bases, the user's row in slug order: the
+		// grants, their levels and their groups are the same, and the order is each read's own.
+		assert.ElementsMatch(t, ada.Bundles, sess.Grants, "the session answers the grants of the user's row")
 
 		rows := func() int {
 			all, err := r.RecentAudit(ctx, 100)

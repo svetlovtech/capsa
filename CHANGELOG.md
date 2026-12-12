@@ -24,6 +24,10 @@
 - **config** — the default home's env file (`~/.config/capsa/.env`) is read when `ENV_FILE` names no file and no `.env` stands in the working directory, and there the environment wins over it: a `CAPSA_` setting exported for one command does what it says. No new shell needs `export ENV_FILE=…` after `capsa init` made the default home; a home made with `--home` elsewhere still gets `ENV_FILE=<home>/.env`. `capsa config show` names the file that was read and its rule, and a stdio client entry carries no `ENV_FILE` when the default home's file is the one in use
 - **tokens** — a token minted now begins with `sk-capsa-`: the prefix and 32 random base64url characters, 41 in all, shown once and stored as before by the hash of its whole value. The row keeps the first 16 characters as its `prefix`, and the mint's audit row carries that prefix. A token minted before — the `mem_` shape — authenticates as it did: no door looks at a prefix before the lookup.
 
+### Fixed
+
+- **store** — a test of the store compared the grants of a session with the user's row in one order, and the two reads order them differently: each in the order of its own plan. The test compares the grants as a set; a run in two was red on a runner.
+
 ## [0.5.2] - 2026-12-11
 
 A patch release on 0.5.1: a server that already preloads another library starts again after `capsa init --database`, four more defects are fixed, the database's server preloads two of PostgreSQL's own libraries that show where the time goes, and the documents say what capsa is and how the data is protected.
