@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
 import { Failure, Loading, View, When, dayKey } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
@@ -104,19 +105,24 @@ function countQueries(rows, days) {
 }
 
 // loadPulse reads the two listings and counts them; the server counts when a
-// listing is cut or may not be read.
-export async function loadPulse(days) {
+// listing is cut or may not be read. The listings are the installation's: with
+// `listings` false — a user's session, which is not answered them — neither is
+// asked and capsa counts alone: /pulse answers a session over the bases it is
+// given.
+export async function loadPulse(days, { listings = true } = {}) {
   let audit = []
   let queries = []
   let listingError = null
-  try {
-    const [a, q] = await Promise.all([api.get(`/api/admin/audit?limit=${LIMIT}`), api.get(`/api/admin/queries?limit=${LIMIT}`)])
-    audit = a.audit || []
-    queries = q.queries || []
-  } catch (e) {
-    listingError = e
+  if (listings) {
+    try {
+      const [a, q] = await Promise.all([api.get(`/api/admin/audit?limit=${LIMIT}`), api.get(`/api/admin/queries?limit=${LIMIT}`)])
+      audit = a.audit || []
+      queries = q.queries || []
+    } catch (e) {
+      listingError = e
+    }
   }
-  const byServer = Boolean(listingError) || audit.length >= LIMIT || queries.length >= LIMIT
+  const byServer = !listings || Boolean(listingError) || audit.length >= LIMIT || queries.length >= LIMIT
   const pulse = byServer
     ? await api.get(`/api/admin/pulse?days=${days}`)
     : { changes: countChanges(audit, windowDays(days)), queries: countQueries(queries, windowDays(days)) }
@@ -299,7 +305,9 @@ function Lines({ hours }) {
 
 export const emptyCells = (cells) => cells.reduce((sum, c) => sum + c.empty, 0)
 
-export default function PulseScreen() {
+export default function PulseScreen({ me }) {
+  // The two listings are the installation's: a user's session is not asked them, and capsa counts over the bases it is given.
+  const admin = isAdmin(me)
   const [days, setDays] = useState(30)
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
@@ -316,14 +324,14 @@ export default function PulseScreen() {
     let live = true
     setData(null)
     setError(null)
-    loadPulse(days).then(
+    loadPulse(days, { listings: admin }).then(
       (d) => live && setData(d),
       (e) => live && setError(e),
     )
     return () => {
       live = false
     }
-  }, [days, refresh])
+  }, [days, refresh, admin])
 
   const setDay = (next) => {
     const url = new URL(window.location.href)
@@ -384,7 +392,11 @@ export default function PulseScreen() {
 
       {byServer && (
         <p className="state">
-          Counted by capsa{listingError ? ` — the rows need an unrestricted admin token (capsa answered ${listingError.status}).` : ' — a listing is cut at its page.'}
+          Counted by capsa{!admin
+            ? ' — over the bases you are given.'
+            : listingError
+              ? ` — the rows are an administrator’s to read (capsa answered ${listingError.status}).`
+              : ' — a listing is cut at its page.'}
           {changes?.cut ? ` The window holds more changes than capsa read: the newest ${changes.rows} are counted, from ${changes.oldest}.` : ''}
           {hours?.cut ? ` The window holds more searches than capsa read: the newest ${hours.rows} are counted, from ${hours.oldest}.` : ''}
         </p>
@@ -553,118 +565,124 @@ export default function PulseScreen() {
         </section>
       )}
 
-      <section className="pulse-block" aria-labelledby="pulse-rows-h">
-        <h2 id="pulse-rows-h">The rows</h2>
-        <p>
-          {day ? (
-            <>
-              Filtered to <span className="mono">{day}</span>.{' '}
-              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setDay(null)}>
-                Clear the day
-              </button>
-            </>
-          ) : (
-            'The newest of each listing; a click on a day above filters them.'
-          )}
-        </p>
-        {listingError && (
-          <p className="state">
-            capsa answered {listingError.status} for the listings: {listingError.detail}
+      // The rows are the two listings — the installation's, an administrator's to read. A user sees
+      // the figures and the timeline over the bases they are given, and the feed on the Logs screen.
+      {admin ? (
+        <section className="pulse-block" aria-labelledby="pulse-rows-h">
+          <h2 id="pulse-rows-h">The rows</h2>
+          <p>
+            {day ? (
+              <>
+                Filtered to <span className="mono">{day}</span>.{' '}
+                <button type="button" className="btn btn-quiet btn-sm" onClick={() => setDay(null)}>
+                  Clear the day
+                </button>
+              </>
+            ) : (
+              'The newest of each listing; a click on a day above filters them.'
+            )}
           </p>
-        )}
-        <div className="pulse-lists">
-          <div className="table-wrap">
-            <table className="table">
-              <caption>The change feed — identifiers only</caption>
-              <thead>
-                <tr>
-                  <th scope="col">At</th>
-                  <th scope="col">Kind</th>
-                  <th scope="col">Actor</th>
-                  <th scope="col">Path</th>
-                </tr>
-              </thead>
-              <tbody>
-                {auditRows.length === 0 && (
+          {listingError && (
+            <p className="state">
+              capsa answered {listingError.status} for the listings: {listingError.detail}
+            </p>
+          )}
+          <div className="pulse-lists">
+            <div className="table-wrap">
+              <table className="table">
+                <caption>The change feed — identifiers only</caption>
+                <thead>
                   <tr>
-                    <td colSpan={4} className="pulse-empty">
-                      No change {day ? 'on this day' : 'in the listing'}.
-                    </td>
+                    <th scope="col">At</th>
+                    <th scope="col">Kind</th>
+                    <th scope="col">Actor</th>
+                    <th scope="col">Path</th>
                   </tr>
-                )}
-                {auditRows.map((row) => (
-                  <tr key={row.id}>
-                    <th scope="row">
-                      <When at={row.created_at} />
-                    </th>
-                    <td>
-                      <span className="mono">{row.action}</span>
-                    </td>
-                    <td>
-                      <span className="mono">{row.actor || '—'}</span>
-                    </td>
-                    <td>
-                      <span className="mono">{row.path || '—'}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {auditShown.length > auditRows.length && (
-              <p className="state">
-                {auditRows.length} of {auditShown.length} changes shown; {auditShown.length - auditRows.length} more are not listed.
-              </p>
-            )}
-          </div>
-          <div className="table-wrap">
-            <table className="table">
-              <caption>The query log — a search’s tool, mode, latency and count; never its text</caption>
-              <thead>
-                <tr>
-                  <th scope="col">At</th>
-                  <th scope="col">Tool</th>
-                  <th scope="col">Mode</th>
-                  <th scope="col" className="num">
-                    ms
-                  </th>
-                  <th scope="col" className="num">
-                    Results
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {queryRows.length === 0 && (
+                </thead>
+                <tbody>
+                  {auditRows.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="pulse-empty">
+                        No change {day ? 'on this day' : 'in the listing'}.
+                      </td>
+                    </tr>
+                  )}
+                  {auditRows.map((row) => (
+                    <tr key={row.id}>
+                      <th scope="row">
+                        <When at={row.created_at} />
+                      </th>
+                      <td>
+                        <span className="mono">{row.action}</span>
+                      </td>
+                      <td>
+                        <span className="mono">{row.actor || '—'}</span>
+                      </td>
+                      <td>
+                        <span className="mono">{row.path || '—'}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {auditShown.length > auditRows.length && (
+                <p className="state">
+                  {auditRows.length} of {auditShown.length} changes shown; {auditShown.length - auditRows.length} more are not listed.
+                </p>
+              )}
+            </div>
+            <div className="table-wrap">
+              <table className="table">
+                <caption>The query log — a search’s tool, mode, latency and count; never its text</caption>
+                <thead>
                   <tr>
-                    <td colSpan={5} className="pulse-empty">
-                      No search {day ? 'on this day' : 'in the listing'}.
-                    </td>
-                  </tr>
-                )}
-                {queryRows.map((row) => (
-                  <tr key={row.id} className={row.results ? '' : 'pulse-row-empty'}>
-                    <th scope="row">
-                      <When at={row.created_at} />
+                    <th scope="col">At</th>
+                    <th scope="col">Tool</th>
+                    <th scope="col">Mode</th>
+                    <th scope="col" className="num">
+                      ms
                     </th>
-                    <td>
-                      <span className="mono">{row.tool}</span>
-                    </td>
-                    <td>
-                      <span className="mono">{row.mode}</span>
-                    </td>
-                    <td className="num">{row.latency_ms}</td>
-                    <td className="num">{row.results === 0 ? '0 — empty' : row.results}</td>
+                    <th scope="col" className="num">
+                      Results
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            {queryShown.length > queryRows.length && (
-              <p className="state">
-                {queryRows.length} of {queryShown.length} searches shown; {queryShown.length - queryRows.length} more are not listed.
-              </p>
-            )}
+                </thead>
+                <tbody>
+                  {queryRows.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="pulse-empty">
+                        No search {day ? 'on this day' : 'in the listing'}.
+                      </td>
+                    </tr>
+                  )}
+                  {queryRows.map((row) => (
+                    <tr key={row.id} className={row.results ? '' : 'pulse-row-empty'}>
+                      <th scope="row">
+                        <When at={row.created_at} />
+                      </th>
+                      <td>
+                        <span className="mono">{row.tool}</span>
+                      </td>
+                      <td>
+                        <span className="mono">{row.mode}</span>
+                      </td>
+                      <td className="num">{row.latency_ms}</td>
+                      <td className="num">{row.results === 0 ? '0 — empty' : row.results}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {queryShown.length > queryRows.length && (
+                <p className="state">
+                  {queryRows.length} of {queryShown.length} searches shown; {queryShown.length - queryRows.length} more are not listed.
+                </p>
+              )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      ) : (
+        <p className="state">The rows are the installation's listings, an administrator's to read. The figures and the timeline above are counted over the bases you are given; the feed of your bases is on the Logs screen.</p>
+      )}
     </View>
   )
 }

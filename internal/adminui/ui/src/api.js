@@ -4,10 +4,19 @@
 // token, no session id and no query ever reaches a storage or a URL.
 
 let sessionEnded = () => {}
+let sessionRefused = () => {}
 
 // onUnauthorized names what a 401 does while a session is open.
 export function onUnauthorized(fn) {
   sessionEnded = fn
+}
+
+// onForbidden names what a 403 and a 404 do while a session is open: the
+// session is read again, so a grant or a role that moved is drawn at once — a
+// base the session is not given is answered 404, as an unknown one. The page
+// that was refused still shows the refusal in its own line.
+export function onForbidden(fn) {
+  sessionRefused = fn
 }
 
 export class ApiError extends Error {
@@ -50,12 +59,21 @@ async function request(method, url, body, { session = true } = {}) {
   }
   if (res.ok) return data
   if (res.status === 401 && session) sessionEnded()
+  if ((res.status === 403 || res.status === 404) && session) sessionRefused(res)
   throw new ApiError(res.status, detailOf(data, res.status), res.headers.get('Retry-After'))
+}
+
+// sessionChanged asks for the session's read again after a write that can move
+// it — a base the session owned is deleted: the rail is drawn again, and a
+// member whose last base went is signed out by the 401 of that read.
+export function sessionChanged() {
+  sessionRefused(null)
 }
 
 export const api = {
   get: (url) => request('GET', url),
   put: (url, body) => request('PUT', url, body),
+  patch: (url, body) => request('PATCH', url, body),
   post: (url, body, options) => request('POST', url, body, options),
   del: (url) => request('DELETE', url),
 }

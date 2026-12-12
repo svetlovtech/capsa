@@ -9,6 +9,7 @@
 // version the screen opened, a 409 answered with its two ways out.
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, ApiError } from './api.js'
+import { isAdmin, levelOn, mayUse, NO_BASE, notGiven, refused } from './access.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
@@ -371,7 +372,9 @@ function Chunks({ slug, path }) {
 // Versions lists a concept's versions, newest first, without their content;
 // one chosen is read beside the current one, and «restore» asks once and
 // writes it as a new version through the editor's path.
-function Versions({ slug, view, onSaved }) {
+// may is whether the session stores in the bundle: a reader lists and compares
+// the versions and is not offered the restore.
+function Versions({ slug, view, onSaved, may }) {
   const list = useFetch(`${apiBase(slug)}/versions/${encPath(view.path)}`)
   const [picked, setPicked] = useState(null)
   const one = useFetch(picked ? `${apiBase(slug)}/version/${picked}/${encPath(view.path)}` : null)
@@ -430,7 +433,7 @@ function Versions({ slug, view, onSaved }) {
               <pre className="raw mono">{view.content}</pre>
             </div>
           </div>
-          {one.data.version !== view.version && (
+          {may && one.data.version !== view.version && (
             <>
               <button type="button" className="btn btn-quiet" onClick={() => setConfirming(one.data.version)}>
                 Restore this version
@@ -610,7 +613,9 @@ function WalkerLine({ place, slug }) {
 
 // ConceptPane is one concept: the facts, the text (read, or the raw file),
 // the chunks and the versions; or the editor in its place.
-function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSaved, notice }) {
+// may is whether the session stores in the bundle (access.js): the editor, and
+// so the Edit button, are a writer's; a reader is told in a line who stores.
+function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSaved, notice, may, why }) {
   const q = useFetch(`${apiBase(slug)}/concepts/${encPath(path)}`, refreshKey)
   const lease = useFetch(q.data?.type === 'Task' ? `${apiBase(slug)}/lease/${encPath(path)}` : null)
   const [mode, setMode] = useState('read')
@@ -668,18 +673,21 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
               Raw file
             </button>
           </div>
-          <button type="button" className="btn btn-quiet" onClick={onEdit}>
-            Edit
-          </button>
+          {may && (
+            <button type="button" className="btn btn-quiet" onClick={onEdit}>
+              Edit
+            </button>
+          )}
         </div>
       </header>
+      {!may && <p className="state">{why}</p>}
       {place && <WalkerLine place={place} slug={slug} />}
       {notice && <Alert tone="info">{notice}</Alert>}
       <Facts view={view} lease={lease.data} leaseError={lease.error} />
       {mode === 'raw' ? <pre className="raw mono">{view.content}</pre> : <Reader body={file.body} slug={slug} path={view.path} title={view.title} />}
       {mode === 'read' && file.frontmatter.trim() && <Frontmatter raw={file.frontmatter} />}
       <Chunks slug={slug} path={view.path} />
-      <Versions slug={slug} view={view} onSaved={onSaved} />
+      <Versions slug={slug} view={view} onSaved={onSaved} may={may} />
     </article>
   )
 }
@@ -858,8 +866,14 @@ function Catalogue({ slug, current, refreshKey }) {
 // Bundle is one bundle: the catalogue and a concept beside it, under the
 // screen's h1. A write the screen made reaches the catalogue through
 // refreshKey, and its line is kept here: a new concept changes the route.
-function Bundle({ slug, path }) {
+function Bundle({ slug, path, me }) {
   const navigate = useContext(NavContext)
+  // A base the session is not given is never asked: the line says so, with the
+  // way back — the server would answer 404, as for an unknown one.
+  const given = levelOn(me, slug) !== null
+  // may: whether the session stores in the bundle; why: the line of a reader.
+  const may = mayUse(me, slug, 'write', 'memory')
+  const why = refused(me, slug, 'write', 'memory', 'a concept', 'stored by a writer or an owner of the base')
   // editAt is the path the editor is open on ('' a new concept); a route
   // change ends it — the editor never follows a concept it was not opened on.
   const [editAt, setEditAt] = useState(null)
@@ -874,6 +888,13 @@ function Bundle({ slug, path }) {
   let main
   if (editAt === '' && !path)
     main = <Editor slug={slug} initial={null} onSaved={onSaved} onClosed={() => setEditAt(null)} />
+  else if (!given)
+    main = (
+      <div className="doc-placeholder">
+        <h2>Nothing open</h2>
+        <p className="state">{notGiven(slug)}</p>
+      </div>
+    )
   else if (path)
     main = (
       <ConceptPane
@@ -883,6 +904,8 @@ function Bundle({ slug, path }) {
         refreshKey={refreshKey}
         editing={editAt === path}
         notice={notice}
+        may={may}
+        why={why}
         onEdit={() => setEditAt(path)}
         onEditEnd={() => setEditAt(null)}
         onSaved={onSaved}
@@ -892,10 +915,19 @@ function Bundle({ slug, path }) {
     main = (
       <div className="doc-placeholder">
         <h2>Nothing open</h2>
-        <p className="lede">Choose a concept in the catalogue, or write a new one.</p>
-        <button type="button" className="btn btn-primary" onClick={() => setEditAt('')}>
-          New concept
-        </button>
+        {may ? (
+          <>
+            <p className="lede">Choose a concept in the catalogue, or write a new one.</p>
+            <button type="button" className="btn btn-primary" onClick={() => setEditAt('')}>
+              New concept
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="lede">Choose a concept in the catalogue to read it.</p>
+            <p className="state">{why}</p>
+          </>
+        )}
       </div>
     )
   return (
@@ -908,7 +940,7 @@ function Bundle({ slug, path }) {
               <Link to="/browse">All bundles</Link>
             </p>
             <h2 className="cat-title mono">{slug}</h2>
-            <Catalogue slug={slug} current={path} refreshKey={refreshKey} />
+            {given && <Catalogue slug={slug} current={path} refreshKey={refreshKey} />}
           </>
         }
       >
@@ -920,16 +952,17 @@ function Bundle({ slug, path }) {
 
 // Browse is the screen: the bundles, then one bundle — its catalogue, and
 // a concept under it by its path, every segment decoded.
-export default function Browse({ route }) {
+export default function Browse({ route, me }) {
   const rest = route.slice('/browse'.length).replace(/^\//, '')
   const segs = rest ? rest.split('/').map(decodeURIComponent) : []
-  if (segs.length === 0) return <Bundles />
-  if (segs.length === 1) return <Bundle key={segs[0]} slug={segs[0]} path={null} />
-  return <Bundle key={segs[0]} slug={segs[0]} path={segs.slice(1).join('/')} />
+  if (segs.length === 0) return <Bundles me={me} />
+  if (segs.length === 1) return <Bundle key={segs[0]} slug={segs[0]} path={null} me={me} />
+  return <Bundle key={segs[0]} slug={segs[0]} path={segs.slice(1).join('/')} me={me} />
 }
 
 // Bundles are the installation's bundles, each one screen.
-function Bundles() {
+function Bundles({ me }) {
+  const admin = isAdmin(me)
   const q = useFetch('/api/admin/bundles')
   // The route answers the list itself, not an envelope around it.
   const list = Array.isArray(q.data) ? q.data : []
@@ -940,7 +973,15 @@ function Bundles() {
         {q.error && <Failure error={q.error} onRetry={q.reload} />}
         {!q.error && !q.data && <Loading what="the bundles" />}
         {q.data && list.length === 0 && (
-          <p className="state">No bundle yet. One is made behind a token that may — through memory_store, or the admin API's POST /bundles.</p>
+          <p className="state">
+            {admin ? (
+              <>
+                No bundle yet. <Link to="/tokens">New bundle</Link> makes the first.
+              </>
+            ) : (
+              NO_BASE
+            )}
+          </p>
         )}
         {q.data && list.length > 0 && (
           <ul className="contents">

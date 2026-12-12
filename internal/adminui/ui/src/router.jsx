@@ -46,6 +46,12 @@ export function useRoute() {
 
 export const NavContext = createContext(() => {})
 
+// replaceRoute changes the address without a history row: a route a session is
+// not shown gives way to their first screen, and Back does not return to it.
+export function replaceRoute(next) {
+  window.history.replaceState(null, '', BASE + routeOf(next))
+}
+
 // A screen with unsaved work — the editor — registers a guard while its text
 // is dirty; every link of the console asks through it before the route
 // changes. The browser's own confirm, as the old page asked.

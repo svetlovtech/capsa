@@ -230,12 +230,12 @@ itself, so a chunk is findable by its words from the moment it is written.
 ## The console's login and sessions
 
 A person signs in with a login and a password and gets a session in a cookie.
-An administrator manages the users from the command line or over the admin API:
-`GET` and `POST /api/admin/users`, and `PUT /api/admin/users/{login}/password`,
-`/role`, `/bundles` and `/disabled` answer an administrator's session or a
-bearer of the `admin` scope alone — a session of a `user` is 403 from all six.
-Each is one call of the service: the command line's refusals and audit rows,
-under the caller's name. A password sent to them reaches no log line, no error
+An administrator manages the users from the command line, in the console's
+Users screen or over the admin API: `GET` and `POST /api/admin/users`, and `PUT
+/api/admin/users/{login}/password`, `/role`, `/bundles` and `/disabled` answer
+an administrator's session or a bearer of the `admin` scope alone — a session
+of a `user` is 403 from all six. Each is one call of the service: the same
+refusals and the same audit rows by every hand, under the caller's name. A password sent to them reaches no log line, no error
 and no answer, and a user is never answered with a hash.
 The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the
 console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to
