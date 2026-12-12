@@ -136,11 +136,15 @@ func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bund
 		}
 		moved, err := s.repo.MigrateBase(ctx, b, s.cfg.HomeURL, store.OpenDatabase(s.cfg.OpenDatabase), store.AuditRow{Actor: actor, Action: baseMigrateAction})
 		if errors.Is(err, store.ErrMoved) {
-			database := ""
-			if current, readErr := s.bundle(ctx, b.Slug); readErr == nil {
-				database = current.Database
+			// The base is named as one that has a database only on a reread that gave the database's name: one that
+			// failed stops the run here, as a failed move does.
+			current, readErr := s.bundle(ctx, b.Slug)
+			if readErr != nil {
+				out.Complete = out.Moved == 0
+				out.Stopped = b.Slug
+				return errors.Join(fmt.Errorf("move the base %s: another run moved it, and the registry could not be read again", b.Slug), readErr)
 			}
-			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: database})
+			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: current.Database})
 			continue
 		}
 		if err != nil {

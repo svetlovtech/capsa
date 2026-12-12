@@ -630,3 +630,38 @@ func TestOneRunOfTheBasesMoveStandsInAnInstallationAtATime(t *testing.T) {
 	assert.Equal(t, before, exportOf(t, first, slug))
 	assert.Zero(t, homeConcepts(t, home, slug))
 }
+
+// rereadFails is a home whose store answers ErrMoved to a move and does not answer the registry's reread.
+type rereadFails struct {
+	store.Store
+}
+
+func (r *rereadFails) MigrateBase(context.Context, *store.Bundle, string, store.OpenDatabase, store.AuditRow) (*store.BaseMigration, error) {
+	return nil, fmt.Errorf("%w: it names the database elsewhere", store.ErrMoved)
+}
+
+func (r *rereadFails) GetBundle(context.Context, string) (*store.Bundle, error) {
+	return nil, fmt.Errorf("the registry did not answer")
+}
+
+// A run whose move answered ErrMoved — another run moved the base — names the base as one that has a database only
+// after the registry's reread gave the database's name. A reread that fails stops the run there, with the error: it
+// never answers a base in a database whose name it does not know.
+func TestAMovedBaseWhoseRereadFailedStopsTheRun(t *testing.T) {
+	home, _, _ := teststore.StoreOnDB(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	const slug = "older-a"
+	older := New(home, nil, logger, Config{})
+	_, err := older.CreateBundle(t.Context(), "agent", slug, "Older", "d")
+	require.NoError(t, err)
+	none := func(context.Context, string) (store.Store, error) { return nil, fmt.Errorf("no database is opened") }
+	svc := New(&rereadFails{home}, nil, logger, Config{DatabasePerBase: true, OpenDatabase: none})
+
+	out, err := svc.MigrateBases(t.Context(), "cli:migrate-bases", nil, true)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "the registry did not answer")
+	assert.Empty(t, out.Bases, "the base is not named as one that has a database")
+	assert.Equal(t, slug, out.Stopped)
+	assert.True(t, out.Complete, "nothing stands half-way")
+	assert.Zero(t, out.Moved)
+}
