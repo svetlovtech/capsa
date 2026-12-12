@@ -844,11 +844,19 @@ that order; every other instant of the schema is kept to the millisecond.
 The two unique indexes are named `token.name` and `token.hash`: a refused
 create answers the index by its name.
 
+`user_id` (`0014_token_account.sql`) is the account a token is made for. It
+is nullable: absent is the installation's token, as every token is before
+that migration, and no row is written for one. Its reference to `users`
+takes a deleted account's tokens with it. The row keeps what a token was
+made with: a right is not cut here, but by the service at each request, from
+the account the read below brings with the token.
+
 | Method | The statement | The index it reads |
 | --- | --- | --- |
-| `CreateTokenWithGroups` | one transaction: `INSERT … RETURNING`, then the audit row | `token.name`, `token.hash` |
-| `GetTokenByHash`, `GetToken`, `GetTokenByName` | `WHERE hash = $1`, `WHERE id = $1`, `WHERE name = $1` | `token.hash`, `tokens_pkey`, `token.name` |
-| `ListTokens` | `ORDER BY created_at DESC, id DESC LIMIT $1` | `tokens_newest_first` |
+| `CreateTokenWithGroups`, `CreateTokenWithExpiry`, `CreateTokenFor` | one transaction: `INSERT … RETURNING`, then the audit row; the last writes `user_id`, NULL for the other two | `token.name`, `token.hash`, `users_pkey` (the reference) |
+| `GetTokenByHash` | one statement: `FROM tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.hash = $1`, and a subselect over `user_bundles` for the account's grants as they stand | `token.hash`, `users_pkey`, `user_bundles_pkey` |
+| `GetToken`, `GetTokenByName` | `WHERE id = $1`, `WHERE name = $1` | `tokens_pkey`, `token.name` |
+| `ListTokens` | `LEFT JOIN users` for the login of each token's account, `ORDER BY created_at DESC, id DESC LIMIT $1` | `tokens_newest_first`, `users_pkey` |
 | `RevokeToken` | one transaction: `SELECT … FOR UPDATE`, one guarded `UPDATE`, then the audit row | `tokens_pkey` |
 | `ReleaseTokenName` | one guarded `UPDATE` | `tokens_pkey` |
 | `TouchToken` | `UPDATE … WHERE id = $1` | `tokens_pkey` |

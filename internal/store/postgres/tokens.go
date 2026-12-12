@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -18,9 +19,42 @@ const (
 	idxTokenName = "token.name"
 	idxTokenHash = "token.hash"
 
-	// tokenColumns is what every read of a token selects, in scanToken's order.
-	tokenColumns = `id, name, hash, data, created_at, last_used_at, revoked_at` //nolint:gosec // G101: a list of column names, not a credential
+	// tokenColumns is what every read of a token selects, in scanToken's order. Every name is bare — the
+	// column's alone — so the insert's RETURNING names the target row, and a read beside the token's account
+	// qualifies the list (qualified).
+	tokenColumns = `id, name, hash, data, created_at, last_used_at, revoked_at, user_id` //nolint:gosec // G101: a list of column names, not a credential
 )
+
+// grantsOfToken is the grants of a token's account as the one read of a request selects them: the shape the
+// session's statement answers — the base's id and slug, the level and the tool groups — keyed on the account the
+// row names. An account that holds no base answers an empty list.
+//
+//nolint:gosec // G101: a statement's text, not a credential
+const grantsOfToken = `(SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level, 'groups', ub.tool_groups) ORDER BY b.id), '[]'::json)
+	FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = t.user_id)`
+
+// tokenByHashSQL is the one read of every request with a bearer token: the token by the hash of what the caller
+// sent — the unique index — and, in the same statement, the account it is made for as it stands at this read: the
+// login, the role, whether it is disabled and the grants. The account is a LEFT JOIN, so the installation's token,
+// bound to none, reads NULLs there and is cut by nothing. No second round trip is ever made for the account.
+// After tokenColumns come, in GetTokenByHash's order: the login, the role, disabled_at and the grants.
+var tokenByHashSQL = `SELECT ` + qualified("t", tokenColumns) + `, u.login, u.role, u.disabled_at, ` + grantsOfToken + `
+	FROM tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.hash = $1`
+
+// listTokensSQL is the listing, each token with the login of its account — NULL on the installation's.
+//
+//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
+var listTokensSQL = `SELECT ` + qualified("t", tokenColumns) + `, u.login FROM tokens t LEFT JOIN users u ON u.id = t.user_id
+	ORDER BY t.created_at DESC, t.id DESC LIMIT $1`
+
+// qualified is a list of bare column names as a read beside a join selects them: each under the table's name.
+func qualified(table, columns string) string {
+	names := strings.Split(columns, ", ")
+	for i := range names {
+		names[i] = table + "." + names[i]
+	}
+	return strings.Join(names, ", ")
+}
 
 // tokenData is what a token's data holds: no bundle_ids is every bundle, no tool_groups the installation's groups,
 // no expires_at a token that lives until it is revoked.
@@ -52,15 +86,19 @@ func revokedName(name, id string) string {
 	return name + store.RevokedMark + id[:min(len(id), 8)]
 }
 
-// scanToken decodes one row of tokenColumns: the token as it is stored, its times the server's, in UTC.
-func scanToken(scan func(dest ...any) error) (*store.Token, error) {
+// scanToken decodes one row of tokenColumns: the token as it is stored, its times the server's, in UTC. The
+// account is nullable — the installation's token names none — and after is whatever the statement selects past
+// the columns, scanned in the caller's own variables.
+func scanToken(scan func(dest ...any) error, after ...any) (*store.Token, error) {
 	var (
-		t   store.Token
-		raw []byte
+		t    store.Token
+		raw  []byte
+		user sql.NullString
 	)
-	if err := scan(&t.ID, &t.Name, &t.TokenHash, &raw, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt); err != nil {
+	if err := scan(append([]any{&t.ID, &t.Name, &t.TokenHash, &raw, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &user}, after...)...); err != nil {
 		return nil, err
 	}
+	t.UserID = user.String
 	var d tokenData
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, fmt.Errorf("a token's data: %w", err)
@@ -136,6 +174,15 @@ func (s *Store) CreateTokenWithGroups(ctx context.Context, name, hash, prefix st
 // as RFC 3339 in UTC, at the milliseconds a read keeps (utc), so the row and every read answer the same moment;
 // nil is no expiry, and nothing is written for it.
 func (s *Store) CreateTokenWithExpiry(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, expiresAt *time.Time, audit *store.AuditRow) (*store.Token, error) {
+	return s.CreateTokenFor(ctx, "", name, hash, prefix, scopes, bundleIDs, toolGroups, expiresAt, audit)
+}
+
+// CreateTokenFor is CreateTokenWithExpiry made for an account: userID is written in the row and names the
+// account by id; empty is NULL, the installation's token. The account is not read here — a token's rights are
+// cut by it where the token is read (GetTokenByHash), never at its making: the service refuses a right the
+// account does not hold before anything comes here. A userID that names no account is refused by the row's
+// reference to users, and nothing is written.
+func (s *Store) CreateTokenFor(ctx context.Context, userID, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, expiresAt *time.Time, audit *store.AuditRow) (*store.Token, error) {
 	if len(bundleIDs) == 0 {
 		bundleIDs = nil // an empty restriction is no restriction
 	}
@@ -155,8 +202,8 @@ func (s *Store) CreateTokenWithExpiry(ctx context.Context, name, hash, prefix st
 	}
 	var made *store.Token
 	err = s.transact(ctx, func(tx *sql.Tx) error {
-		tok, err := scanToken(tx.QueryRowContext(ctx, `INSERT INTO tokens (id, name, hash, data, created_at)
-			VALUES (gen_random_uuid(), $1, $2, $3::jsonb, clock_timestamp()) RETURNING `+tokenColumns, name, hash, raw).Scan)
+		tok, err := scanToken(tx.QueryRowContext(ctx, `INSERT INTO tokens (id, name, hash, data, created_at, user_id)
+			VALUES (gen_random_uuid(), $1, $2, $3::jsonb, clock_timestamp(), NULLIF($4, '')) RETURNING `+tokenColumns, name, hash, raw, userID).Scan)
 		if err != nil {
 			return nameTaken(name, mapErr(err))
 		}
@@ -179,9 +226,45 @@ func (s *Store) CreateTokenWithExpiry(ctx context.Context, name, hash, prefix st
 	return made, nil
 }
 
-// GetTokenByHash resolves a token's hash: the bearer gate's read, on every request — one lookup by a unique index.
+// GetTokenByHash is the one read of a request with a bearer token: the token by the hash of what the caller sent
+// — one lookup by a unique index — and, in the same statement, the account it is made for as it stands at this
+// read (Token.UserLogin and Token.Account): its role, whether it is disabled, and its grants. The token's own
+// rights are answered as they are stored; the cut is the service's. The installation's token answers no account:
+// Account is nil. No row is ErrNotFound. A revoked and an expired token are answered as they are — the caller
+// judges them.
 func (s *Store) GetTokenByHash(ctx context.Context, hash string) (*store.Token, error) {
-	return oneToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE hash = $1`, hash), "get token by hash")
+	const op = "get token by hash"
+	var (
+		login    sql.NullString
+		role     sql.NullString
+		disabled sql.NullTime
+		grants   []byte
+	)
+	tok, err := scanToken(func(dest ...any) error {
+		return s.db.QueryRowContext(ctx, tokenByHashSQL, hash).Scan(dest...)
+	}, &login, &role, &disabled, &grants)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if !role.Valid {
+		return tok, nil // the installation's token: bound to no account
+	}
+	tok.UserLogin = login.String
+	tok.Account = &store.TokenAccount{Role: role.String, Disabled: disabled.Valid}
+	if len(grants) > 0 {
+		var given []store.Grant
+		if err := json.Unmarshal(grants, &given); err != nil {
+			return nil, fmt.Errorf("%s: the grants of a token's account: %w", op, err)
+		}
+		if len(given) > 0 {
+			tok.Account.Grants = given // none is nil, never an empty list
+		}
+		noEmptyGroups(tok.Account.Grants)
+	}
+	return tok, nil
 }
 
 // GetToken returns the token by id.
@@ -195,20 +278,23 @@ func (s *Store) GetTokenByName(ctx context.Context, name string) (*store.Token, 
 }
 
 // ListTokens returns every token, newest first — by the clock at its creation and by its id where two share an
-// instant. Revoked tokens are included. More than maxListing tokens is ErrListingBounded, never a cut listing.
+// instant — each naming its account: by id on the row and by its login. Revoked tokens are included. More than
+// maxListing tokens is ErrListingBounded, never a cut listing.
 func (s *Store) ListTokens(ctx context.Context) ([]store.Token, error) {
 	const op = "list tokens"
-	rows, err := s.db.QueryContext(ctx, `SELECT `+tokenColumns+` FROM tokens ORDER BY created_at DESC, id DESC LIMIT $1`, listingLimit)
+	rows, err := s.db.QueryContext(ctx, listTokensSQL, listingLimit)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 	}
 	defer func() { _ = rows.Close() }()
 	list := make([]store.Token, 0, 8)
 	for rows.Next() {
-		tok, err := scanToken(rows.Scan)
+		var login sql.NullString
+		tok, err := scanToken(rows.Scan, &login)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
+		tok.UserLogin = login.String
 		list = append(list, *tok)
 	}
 	if err := rows.Err(); err != nil {

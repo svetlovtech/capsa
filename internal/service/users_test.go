@@ -1267,7 +1267,8 @@ func TestAGrantNamesItsToolGroups(t *testing.T) {
 	assert.JSONEq(t, `{"login":"bob","bundles":["docs:read:tasks","ops:write:tasks"]}`, string(last.Detail))
 
 	// The session's token carries them: the grant's on a route naming its base; every group where the grant
-	// names none; on a route naming none, what the grants share — and where any names none, every group.
+	// names none; on a route naming none, what the grants share — a grant that names none gives every group
+	// and takes nothing from the answer, and where every grant names none, every group.
 	token, _, err := svc.Login(ctx, "bob", testPassword, "127.0.0.1:4000")
 	require.NoError(t, err)
 	on, _, err := svc.SessionOn(ctx, token, "ops")
@@ -1283,7 +1284,12 @@ func TestAGrantNamesItsToolGroups(t *testing.T) {
 	assert.True(t, svc.HoldsGroup(on, "lint"))
 	anywhere, _, err := svc.SessionOn(ctx, token, "")
 	require.NoError(t, err)
-	assert.Nil(t, anywhere.ToolGroups, "a grant that names none limits nothing")
+	assert.Equal(t, []string{"tasks"}, anywhere.ToolGroups, "a grant that names none takes nothing from what the others share")
+	assert.False(t, svc.HoldsGroup(anywhere, "lint"), "and opens no group a grant in view withholds")
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write", "docs:read"}))
+	anywhere, _, err = svc.SessionOn(ctx, token, "")
+	require.NoError(t, err)
+	assert.Nil(t, anywhere.ToolGroups, "where every grant names none, every group")
 	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks,lint", "docs:write:lint,tasks"}))
 	anywhere, _, err = svc.SessionOn(ctx, token, "")
 	require.NoError(t, err)

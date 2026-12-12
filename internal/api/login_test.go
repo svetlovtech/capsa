@@ -609,12 +609,12 @@ func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusNotFound, as(http.MethodPut, "/api/admin/bundles/beta/concepts/howto/y", bodyOfAHowTo).status)
 
-	// The whole installation is closed to the session, and so is a route of a bundle that is the admin's.
+	// The whole installation is closed to the session — but the token routes, which are the session's own: it
+	// makes a token for itself, within its rights (TestTheTokensRowsOfTheMatrix) — and so is a route of a
+	// bundle that is the admin's.
 	closed := []struct{ method, path, body string }{
 		{http.MethodPost, "/api/admin/bundles", `{"slug":"new"}`},
 		{http.MethodDelete, "/api/admin/bundles/ops", ""},
-		{http.MethodGet, "/api/admin/tokens", ""},
-		{http.MethodPost, "/api/admin/tokens", `{"name":"minted"}`},
 		{http.MethodGet, "/api/admin/status", ""},
 		{http.MethodGet, "/api/admin/audit", ""},
 		{http.MethodGet, "/api/admin/search?q=x", ""},
@@ -623,6 +623,8 @@ func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 	for _, c := range closed {
 		assert.Equal(t, http.StatusForbidden, as(c.method, c.path, c.body).status, "%s %s", c.method, c.path)
 	}
+	assert.Equal(t, http.StatusOK, as(http.MethodGet, "/api/admin/tokens", "").status)
+	assert.Equal(t, http.StatusCreated, as(http.MethodPost, "/api/admin/tokens", `{"name":"minted"}`).status)
 
 	// A bundle given is seen by the same session at its next request; one taken is not.
 	require.NoError(t, svc.SetUserBundles(t.Context(), "cli", worker, []string{slugOps, slugBeta}))
