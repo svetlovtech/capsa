@@ -30,9 +30,10 @@ func notJournaled(h http.HandlerFunc) http.HandlerFunc {
 
 // journaled is the recorder of one route: around the handler, inside the gate. The token's last use is noted
 // on every call the gate admitted; the row is written after the answer, with the status the handler wrote —
-// 200 when it wrote none. The row names the route's own {slug}, or the bundle of the query on a route that
-// reads one (bundleQuery) — and only a slug by the one grammar: the path and the query are the client's, and
-// a value that is not a slug is never kept.
+// 200 when it wrote none — and on every end of the handler: an export whose client went away ends in a
+// panic, and its call is a row all the same. The row names the route's own {slug}, or the bundle of the
+// query on a route that reads one (bundleQuery) — and only a slug by the one grammar: the path and the query
+// are the client's, and a value that is not a slug is never kept.
 func journaled(svc *service.Service, name string, bundleQuery bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := adminToken(r)
@@ -42,22 +43,26 @@ func journaled(svc *service.Service, name string, bundleQuery bool, h http.Handl
 		}
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		// Deferred, so that it runs when the handler panics too. Nothing is recovered here: the panic goes
+		// on to the server, which ends the answer of an export as the handler meant it to.
+		defer func() {
+			svc.TokenUsed(r.Context(), tok)
+			if r.Context().Value(journalMark{}) == true {
+				return
+			}
+			slug := r.PathValue("slug")
+			if slug == "" && bundleQuery {
+				slug = r.URL.Query().Get("bundle")
+			}
+			if !service.ValidSlug(slug) {
+				slug = ""
+			}
+			svc.Journal(r.Context(), store.JournalEntry{
+				At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug,
+				Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
+			})
+		}()
 		h(sw, r)
-		svc.TokenUsed(r.Context(), tok)
-		if r.Context().Value(journalMark{}) == true {
-			return
-		}
-		slug := r.PathValue("slug")
-		if slug == "" && bundleQuery {
-			slug = r.URL.Query().Get("bundle")
-		}
-		if !service.ValidSlug(slug) {
-			slug = ""
-		}
-		svc.Journal(r.Context(), store.JournalEntry{
-			At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug,
-			Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
-		})
 	}
 }
 

@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"testing"
@@ -103,6 +105,73 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/journal?since=0", restricted, "").status)
+}
+
+// cutResponse is a response whose client went away while the answer was being written: every write fails.
+type cutResponse struct {
+	header http.Header
+}
+
+func (w *cutResponse) Header() http.Header { return w.header }
+
+func (w *cutResponse) WriteHeader(int) {}
+
+func (w *cutResponse) Write([]byte) (int, error) {
+	return 0, errors.New("the client is gone")
+}
+
+// TestJournalKeepsACallThatAborted: an export whose client went away ends in the panic that cuts the answer —
+// and the call is one row all the same, with the status that went out, and its token's use is noted. The
+// recorder leaves the panic alone: the one that reaches the server is the handler's own.
+func TestJournalKeepsACallThatAborted(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	writer, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", writer, `{"slug":"ops","title":"Ops"}`).status)
+	// A token no call has used: its first authenticated call is the export, so the write of its use is due.
+	exporter, tok, err := svc.CreateToken(t.Context(), nameTest, "journal-exporter", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	lastUsed := func() bool {
+		listed := call(t, h, http.MethodGet, "/api/admin/tokens", admin, "")
+		require.Equal(t, http.StatusOK, listed.status)
+		for _, v := range listed.obj()["tokens"].([]any) {
+			if m := v.(map[string]any); m["id"] == tok.ID {
+				_, used := m["last_used_at"]
+				return used
+			}
+		}
+		t.Fatalf("the token is not in the list")
+		return false
+	}
+	require.False(t, lastUsed(), "a token no call has used")
+	rows := func() journalView {
+		page := call(t, h, http.MethodGet, "/api/admin/journal?since=0&limit=100", admin, "")
+		require.Equal(t, http.StatusOK, page.status)
+		var v journalView
+		require.NoError(t, json.Unmarshal([]byte(page.raw), &v))
+		return v
+	}
+	before := rows().Journal
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/bundles/ops/export", nil)
+	req.Header.Set("Authorization", "Bearer "+exporter)
+	panicked := func() (recovered any) {
+		defer func() { recovered = recover() }()
+		h.ServeHTTP(&cutResponse{header: http.Header{}}, req)
+		return nil
+	}()
+	require.Equal(t, http.ErrAbortHandler, panicked, "the panic that cuts the answer goes on to the server")
+
+	after := rows().Journal
+	require.Len(t, after, len(before)+1, "the aborted call is one row, and one alone")
+	row := after[len(after)-1]
+	assert.Equal(t, "GET /api/v1/bundles/{slug}/export", row.Name)
+	assert.Equal(t, "ops", row.Bundle)
+	assert.Equal(t, "200", row.Status, "the status that went out before the answer was cut")
+	assert.Equal(t, tok.ID, row.TokenID)
+	assert.Equal(t, "api:journal-exporter", row.Actor)
+	assert.Equal(t, store.JournalAPI, row.Kind)
+	assert.True(t, lastUsed(), "the call's token had its use noted")
 }
 
 // TestJournalRouteNameIsThePattern: a row names a route by its method and the table's pattern under the door's
