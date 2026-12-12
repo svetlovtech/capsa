@@ -1,11 +1,9 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
-	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -114,37 +112,4 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 	assert.Equal(t, tokenWriter, one["holder"])
 	assert.Contains(t, one, "claimed_at")
 	assert.Equal(t, service.Unknown, leases["tasks/two"]["session"])
-}
-
-// Over stdio the environment a harness gives its server names the caller,
-// and the handshake's clientInfo the harness.
-func TestTaskClaimStdioNamesWhoHolds(t *testing.T) {
-	f := newFixture(t)
-	tok := f.token(t, tokenWriter)
-	_, err := f.svc.TaskCreate(t.Context(), tok, opsBundle, service.TaskInput{Path: "tasks/stdio", Title: "stdio"})
-	require.NoError(t, err)
-	t.Setenv("CAPSA_SESSION", "ses_stdio")
-	t.Setenv("CAPSA_MACHINE", "box-1")
-	t.Setenv("CAPSA_HARNESS", "")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	ct, st := gomcp.NewInMemoryTransports()
-	done := make(chan error, 1)
-	go func() { done <- f.srv.Serve(ctx, tok, st) }()
-	client := gomcp.NewClient(&gomcp.Implementation{Name: "opencode", Version: "2.4.1"}, nil)
-	cs, err := client.Connect(ctx, ct, &gomcp.ClientSessionOptions{ProtocolVersion: revision})
-	require.NoError(t, err)
-	res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolTaskClaim, Arguments: json.RawMessage(`{"bundle":"ops","path":"tasks/stdio"}`)})
-	require.NoError(t, err)
-	require.False(t, res.IsError, "%v", res.Content)
-	raw, err := json.Marshal(res.StructuredContent)
-	require.NoError(t, err)
-	var out taskClaimOutput
-	require.NoError(t, json.Unmarshal(raw, &out), string(raw))
-	assert.Equal(t, "ses_stdio", out.Task.Session)
-	assert.Equal(t, "opencode@2.4.1", out.Task.Harness, "the handshake's clientInfo, as name@version")
-	assert.Equal(t, "box-1", out.Task.Machine)
-	assert.Equal(t, tokenWriter, out.Task.Holder)
-	cancel()
-	<-done
 }

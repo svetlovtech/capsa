@@ -391,7 +391,7 @@ func TestTokenCreateClientStdio(t *testing.T) {
 			assert.Equal(t, transportStdio, cc["transport"])
 			assert.Equal(t, cl.place, cc["file"])
 			assert.Contains(t, cc["note"], "the entry runs `capsa mcp` as the bridge", "the entry says what it is")
-			assert.Contains(t, cc["note"], "run the client where neither names the database", "and what it depends on")
+			assert.Contains(t, cc["note"], "no second door", "and what it depends on")
 			shapes := asJSON(t, map[string]any{"entry": cc["entry"], keyCommand: cc[keyCommand], "toml": cc["toml"]})
 			assert.NotContains(t, shapes, "ENV_FILE", "the bridge reads no env file through the entry")
 			assert.NotContains(t, shapes, url, "no database reaches the entry: the client's binary opens none")
