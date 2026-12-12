@@ -647,6 +647,39 @@ func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin}, me.obj())
 }
 
+// A password changed from the command line ends the user's sessions: a cookie that was admitted is 401
+// with the cookie cleared at its next request, and the console signs in again with the new password. A
+// kept change — `--keep-sessions` — and a refused one end none. No route changes a password: the command
+// line is the door, and the service is what it calls.
+func TestAPasswordChangedEndsTheConsoleSession(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	add(t, svc, userAlice)
+	const peer = "127.0.0.2:4000"
+	cookie := signIn(t, h, userAlice, peer)
+	assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), cookie)).status)
+
+	// Kept, and then refused: the session is admitted still.
+	n, err := svc.SetUserPassword(t.Context(), "cli:user", userAlice, "a password rotated once", true)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	_, err = svc.SetUserPassword(t.Context(), "cli:user", userAlice, "short", false)
+	require.ErrorIs(t, err, service.ErrBadPassword)
+	assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), cookie)).status)
+
+	// The default: the same cookie is 401 with the cookie cleared, on the console's route and on the API's.
+	n, err = svc.SetUserPassword(t.Context(), "cli:user", userAlice, alicePassword, false)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	rec := write(h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), cookie))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Negative(t, sessionCookie(t, rec).MaxAge, "dropped")
+	assert.Equal(t, http.StatusUnauthorized, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/bundles", ""), cookie)).status)
+
+	// The console signs in again, with the new password.
+	cookie = signIn(t, h, userAlice, peer)
+	assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/bundles", ""), cookie)).status)
+}
+
 // A user whose last bundle is deleted — the cascade takes the grant — is closed out: the next request of
 // a live session of theirs is answered as a disabled user's is, and the login is refused with the cause.
 // The password was right, so the throttle counts nothing: the refusals repeat, and another login from

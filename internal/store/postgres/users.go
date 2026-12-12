@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -419,19 +420,43 @@ func rowsMoved(res sql.Result, err error) (int64, error) {
 	return n, nil
 }
 
-// SetUserPassword replaces the hash a user's password is held by. The old hash is overwritten and never read.
-// An unknown id is ErrNotFound.
-func (s *Store) SetUserPassword(ctx context.Context, id, passwordHash string, audit *store.AuditRow) error {
-	return s.set(ctx, "set user password", audit, id, func(q userDB) (bool, error) {
-		n, err := rowsMoved(q.ExecContext(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, id, passwordHash))
+// SetUserPassword replaces the hash a user's password is held by and, unless keepSessions is set, ends every
+// session of the user: both in one transaction, under one audit row when audit is given, whose detail carries
+// how many sessions ended and `keep_sessions`. A row that cannot be written takes the hash and the sessions back
+// with it. The old hash is overwritten and never read. An unknown id is ErrNotFound and writes nothing. It
+// answers how many sessions ended.
+func (s *Store) SetUserPassword(ctx context.Context, id, passwordHash string, keepSessions bool, audit *store.AuditRow) (int, error) {
+	const op = "set user password"
+	var ended int
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		n, err := rowsMoved(tx.ExecContext(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, id, passwordHash))
 		if err != nil {
-			return false, err
+			return err
 		}
 		if n == 0 {
-			return false, store.ErrNotFound
+			return store.ErrNotFound
 		}
-		return true, nil
+		if !keepSessions {
+			n, err = rowsMoved(tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, id))
+			if err != nil {
+				return err
+			}
+			ended = int(n)
+		}
+		if audit == nil {
+			return nil
+		}
+		detail := map[string]any{"sessions_ended": ended, "keep_sessions": keepSessions}
+		maps.Copy(detail, audit.Extra)
+		return auditRow(ctx, tx, *audit, nil, id, detail)
 	})
+	if err != nil {
+		return 0, userErr(op, err)
+	}
+	if audit != nil {
+		s.wakeFeed()
+	}
+	return ended, nil
 }
 
 // SetUserDisabled disables a user, disabled_at being the database's clock, or enables it again. A user already
