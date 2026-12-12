@@ -11,7 +11,8 @@
 #   2. `doctor --fix` applies the ledger of a fresh database, and `doctor`
 #      agrees
 #   3. `serve` starts and `capsa ready` answers (words only: no embeddings)
-#   4. tokens are minted (admin, agent)
+#   4. tokens are minted (admin, agent — the agent's with a life of 30 days);
+#      a wrong --expires is a usage error, and mints nothing
 #   5. a dry run names the concepts an import would create and writes nothing;
 #      testdata/smoke is then imported as the bundle "smoke", as the dry run
 #      said, and its chunks stay pending
@@ -249,12 +250,20 @@ log "server ready on $BASE"
 # ---------------------------------------------------------------------------
 step 4 "token create (admin, agent)"
 ADMIN_TOKEN="$("$CAPSA_BIN" token create --name admin --scopes admin | jq -r .token)"
-AGENT_TOKEN="$("$CAPSA_BIN" token create --name agent --scopes read,write | jq -r .token)"
+AGENT_OUT="$("$CAPSA_BIN" token create --name agent --scopes read,write --expires 30d)" \
+  || die "token create --expires 30d failed"
+AGENT_TOKEN="$(jq -r .token <<<"$AGENT_OUT")"
+jq -e '.expires_at | type == "string"' <<<"$AGENT_OUT" >/dev/null \
+  || die "token create --expires did not say when the token runs out"
 case "$ADMIN_TOKEN$AGENT_TOKEN" in
   sk-capsa-*sk-capsa-*) ;;
   *) die "token create did not return two tokens" ;;
 esac
-log "tokens: admin (admin), agent (read,write)"
+code=0
+"$CAPSA_BIN" token create --name never --expires soon >/dev/null 2>&1 || code=$?
+[ "$code" = 2 ] || die "token create --expires soon exited $code, want 2 (a usage error)"
+[ "$("$CAPSA_BIN" token list | jq length)" = 2 ] || die "a refused --expires left a token behind"
+log "tokens: admin (admin), agent (read,write, a life of 30 days)"
 
 # ---------------------------------------------------------------------------
 # 5. Import
