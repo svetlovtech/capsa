@@ -138,7 +138,13 @@ docker run -d --name capsa -p 127.0.0.1:8116:8116 \
   next finds it, and a volume goes there.
 - `docker stop` ends the server first and then PostgreSQL — a fast shutdown,
   bounded at thirty seconds — and the container exits with the server's code,
-  0 for a stop. When either of the two dies, the container ends with 1. The
+  0 for a stop. A stop that comes before the server is launched ends with 0
+  and no server; one that comes in the instant of the launch asks the server
+  again while the entrypoint waits, so a TERM lost there is followed by
+  another. While the two live, the entrypoint asks at least once a second
+  whether a stop stands, so one recorded just before it began to wait is
+  answered within a second. When either of the two dies, the container ends
+  with 1. The
   server is bounded at fifteen seconds and killed after them, so a stop window
   of at least forty-five seconds lets the two end: the command above gives
   sixty.
