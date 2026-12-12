@@ -763,3 +763,26 @@ func TestInitTryIsOneCall(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, before, rerankCalls, "an address or a shape that is not one is refused before any call")
 }
+
+// The end names the file that wins: a .env of the working directory is read before the default home's file by
+// every command run from there with no ENV_FILE. No line without one, and none when ENV_FILE names a file.
+func TestInitReadFirstNamesTheFileThatWins(t *testing.T) {
+	clearSettings(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("ENV_FILE", "")
+	envPath := filepath.Join(dir, "home", initEnvName)
+	dotEnv := filepath.Join(dir, initEnvName)
+	require.NoError(t, os.WriteFile(dotEnv, []byte("CAPSA_LOG_LEVEL=info\n"), 0o600))
+	note := initReadFirst(capsa.EnvFileOf(os.Getenv("ENV_FILE")), envPath)
+	assert.Contains(t, note, "a .env stands in the working directory and is read first", "the file is named as EnvFileOf names it, for the directory it stands in")
+	assert.Contains(t, note, "ENV_FILE="+shQuote(envPath))
+
+	require.NoError(t, os.Remove(dotEnv))
+	assert.Empty(t, initReadFirst(capsa.EnvFileOf(os.Getenv("ENV_FILE")), envPath), "no .env here: nothing to name")
+
+	named := filepath.Join(dir, "named.env")
+	require.NoError(t, os.WriteFile(named, []byte("CAPSA_LOG_LEVEL=info\n"), 0o600))
+	t.Setenv("ENV_FILE", named)
+	assert.Empty(t, initReadFirst(capsa.EnvFileOf(os.Getenv("ENV_FILE")), envPath), "a file ENV_FILE names wins: nothing to name")
+}

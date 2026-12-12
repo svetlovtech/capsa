@@ -819,6 +819,8 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		return err
 	}
 	envPath := filepath.Join(home, initEnvName)
+	// The env file a later command reads first, as the shell stands: asked before this process names its own.
+	readFirst := capsa.EnvFileOf(strings.TrimSpace(os.Getenv("ENV_FILE")))
 	if in.asking() {
 		// At a terminal with no flag naming the database: the way is asked first, and a quit leaves
 		// nothing behind — nothing of the home is read and nothing is written before the answers.
@@ -885,6 +887,11 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		Server:             initServerView{DataDir: in.dataDir, Encrypted: encrypted},
 		Database:           database,
 		Tokens:             []initTokenView{}, Imports: []initImportView{}}
+	if in.defaultHome {
+		if note := initReadFirst(readFirst, envPath); note != "" {
+			doc.Notes = append(doc.Notes, note)
+		}
+	}
 	stop := func(step string, err error) error {
 		doc.Stopped = step
 		printInitDoc(cmd, doc)
@@ -1181,6 +1188,18 @@ func generatePassword() (string, error) {
 		out[i] = alphabet[n.Int64()]
 	}
 	return string(out), nil
+}
+
+// initReadFirst is the line the end adds when a .env of the working directory stands first in the order of the
+// env files (capsa.EnvFileOf): a command of the default home names no ENV_FILE, so one run from that directory
+// reads that file, not the one the wizard wrote. The wizard moves nothing there.
+func initReadFirst(first capsa.EnvFile, envPath string) string {
+	if first.Rule != capsa.EnvHere {
+		return ""
+	}
+	return "a " + first.Path + " stands in the working directory and is read first by every capsa command run from it " +
+		"with no ENV_FILE — not the env file written here; name ENV_FILE=" + shQuote(envPath) +
+		" on each command, or move that file"
 }
 
 // embeddings says what the env file holds for the vectors: `set`, `local`, or
