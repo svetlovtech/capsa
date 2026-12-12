@@ -153,7 +153,7 @@ func TestJournalKeepsACallThatAborted(t *testing.T) {
 	}
 	before := rows().Journal
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/bundles/ops/export", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/bundles/ops/export", http.NoBody)
 	req.Header.Set("Authorization", "Bearer "+exporter)
 	panicked := func() (recovered any) {
 		defer func() { recovered = recover() }()

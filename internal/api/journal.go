@@ -43,27 +43,32 @@ func journaled(svc *service.Service, name string, bundleQuery bool, h http.Handl
 		}
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		// Deferred, so that it runs when the handler panics too. Nothing is recovered here: the panic goes
-		// on to the server, which ends the answer of an export as the handler meant it to.
-		defer func() {
-			svc.TokenUsed(r.Context(), tok)
-			if r.Context().Value(journalMark{}) == true {
-				return
-			}
-			slug := r.PathValue("slug")
-			if slug == "" && bundleQuery {
-				slug = r.URL.Query().Get("bundle")
-			}
-			if !service.ValidSlug(slug) {
-				slug = ""
-			}
-			svc.Journal(r.Context(), store.JournalEntry{
-				At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug,
-				Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
-			})
-		}()
+		// Deferred, so that it runs when the handler panics too. Nothing is recovered on the way: the panic
+		// goes on to the server, which ends the answer of an export as the handler meant it to.
+		defer journalCall(r.Context(), svc, tok, name, bundleQuery, r, sw, start)
 		h(sw, r)
 	}
+}
+
+// journalCall ends one recorded call: the token's use is noted, and the row — the slug the call names, kept
+// only when it is a slug by the one grammar, the status that went out and the wall time — is written unless
+// the call is the journal's own read.
+func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, name string, bundleQuery bool, r *http.Request, sw *statusWriter, start time.Time) {
+	svc.TokenUsed(ctx, tok)
+	if r.Context().Value(journalMark{}) == true {
+		return
+	}
+	slug := r.PathValue("slug")
+	if slug == "" && bundleQuery {
+		slug = r.URL.Query().Get("bundle")
+	}
+	if !service.ValidSlug(slug) {
+		slug = ""
+	}
+	svc.Journal(ctx, store.JournalEntry{
+		At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug,
+		Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
+	})
 }
 
 // statusWriter remembers the status the handler wrote.
