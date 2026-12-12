@@ -166,7 +166,7 @@ func TestAdminRoutes(t *testing.T) {
 
 // An admin token restricted to one bundle sees that bundle only: its
 // concepts yes, the whole-installation routes (statistics, logs,
-// tokens, bundle creation) and the other bundle no.
+// tokens, the users, bundle creation) and the other bundle no.
 func TestAdminTokenBundleRestriction(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	for _, slug := range []string{slugOps, slugBeta} {
@@ -191,18 +191,82 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ghost", restricted, "").status)
 	assert.Equal(t, http.StatusOK, call(t, h, "DELETE", "/api/admin/bundles/ops", restricted, "").status, "its own bundle it may delete")
 
-	for _, path := range []string{"stats", "status", "usage", "queries", "audit", "tokens"} {
+	for _, path := range []string{"stats", "status", "usage", "queries", "audit", "tokens", "users"} {
 		assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/"+path, restricted, "").status, path)
 	}
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles", restricted, `{"slug":"x"}`).status)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/tokens", restricted, `{"name":"x"}`).status)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/stats", admin, "").status, "the unrestricted admin sees everything")
+
+	// A line of the console holds the restriction as every line does: the base the token is given reaches the
+	// handler, another is 404 as an unknown one — for the admin token restricted to the base, and for a token of
+	// the line's own scope restricted likewise. A token without the line's scope is refused by the gate, naming
+	// it, before any base is looked at.
+	// A base of its own for the three tokens: ops above was deleted, and a token's restriction is to the bundle's id.
+	const con = "con"
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"`+con+`"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles/"+con+"/tasks", admin, `{"path":"tasks/first","title":"First"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles/"+con+"/tasks", admin, `{"path":"tasks/second","title":"Second"}`).status)
+	adm, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	for _, base := range []string{con, slugBeta} {
+		_, _, err := svc.PutConcept(t.Context(), adm, base, "howto/x", "---\ntype: How-to\n---\nzephyr\n")
+		require.NoError(t, err)
+	}
+	conAdmin, _, err := svc.CreateToken(t.Context(), nameTest, "con-admin", []string{store.ScopeAdmin}, []string{con})
+	require.NoError(t, err)
+	opsRead, _, err := svc.CreateToken(t.Context(), nameTest, "con-read", []string{store.ScopeRead}, []string{con})
+	require.NoError(t, err)
+	opsWrite, _, err := svc.CreateToken(t.Context(), nameTest, "con-write", []string{store.ScopeWrite}, []string{con})
+	require.NoError(t, err)
+	type onBase struct{ own, other, unknown int }
+	board := func(tok, slug string) int {
+		return call(t, h, methodGET, "/api/admin/bundles/"+slug+"/tasks/board", tok, "").status
+	}
+	move := func(tok, slug, task string) int {
+		return call(t, h, methodPOST, "/api/admin/bundles/"+slug+"/tasks/move", tok, `{"path":"`+task+`","to":"in_progress"}`).status
+	}
+	good, hidden, gated := http.StatusOK, http.StatusNotFound, http.StatusForbidden
+	for name, c := range map[string]struct {
+		token               string
+		board, move         onBase // the board is behind read, the move behind write
+		boardN, moveN, task string // the scope a refusal names on each, and the task the token moves
+	}{
+		"the admin scope": {conAdmin, onBase{good, hidden, hidden}, onBase{good, hidden, hidden}, "", "", "tasks/first"},
+		"read":            {opsRead, onBase{good, hidden, hidden}, onBase{gated, gated, gated}, "", "write", "tasks/first"},
+		"write":           {opsWrite, onBase{gated, gated, gated}, onBase{good, hidden, hidden}, "read", "", "tasks/second"},
+	} {
+		for slug, want := range map[string]int{con: c.board.own, slugBeta: c.board.other, "ghost": c.board.unknown} {
+			assert.Equal(t, want, board(c.token, slug), "%s: the board of %s", name, slug)
+		}
+		for slug, want := range map[string]int{con: c.move.own, slugBeta: c.move.other, "ghost": c.move.unknown} {
+			assert.Equal(t, want, move(c.token, slug, c.task), "%s: the move of %s", name, slug)
+		}
+		if c.boardN != "" {
+			assert.Contains(t, call(t, h, methodGET, "/api/admin/bundles/"+con+"/tasks/board", c.token, "").obj()["detail"], `"`+c.boardN+`"`, name)
+		}
+		if c.moveN != "" {
+			assert.Contains(t, call(t, h, methodPOST, "/api/admin/bundles/"+con+"/tasks/move", c.token, `{"path":"`+c.task+`","to":"in_progress"}`).obj()["detail"], `"`+c.moveN+`"`, name)
+		}
+	}
+	// The search and the pulse name no base: they answer over the base the token is given, and a concept worded
+	// alike in another base is no hit of the token's.
+	r = call(t, h, methodGET, "/api/admin/search?q=zephyr", conAdmin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	require.NotEmpty(t, hitPaths(r.obj()["hits"]), "the concept of the token's bundle is a hit")
+	for _, path := range hitPaths(r.obj()["hits"]) {
+		assert.True(t, strings.HasPrefix(path, con+"/"), "a hit outside the token's bundle: %s", path)
+	}
+	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/pulse", conAdmin, "").status)
+	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/pulse", opsRead, "").status)
+	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/pulse", opsWrite, "").status, "write is not read")
 }
 
 // TestAdminForeignBundleIsUnknown walks every line of the admin API that takes a bundle's slug. A
 // token restricted to another bundle gets 404 on each, a read and a write alike, with the body the
 // same route answers a slug that does not exist: the token learns no slug it was not given. Its own
-// bundle reaches the handlers, and a read-only token gets the scope's 403.
+// bundle reaches the handlers, and a read-only token gets the scope's 403 — except on a line of the
+// console behind read, which it reaches.
 func TestAdminForeignBundleIsUnknown(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	for _, slug := range []string{slugOps, slugBeta} {
@@ -230,8 +294,14 @@ func TestAdminForeignBundleIsUnknown(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, unknown.status, "%s of an unknown bundle", name)
 		assert.Equal(t, unknown.raw, strings.Replace(r.raw, slugBeta, "ghost", 1), "%s: a foreign bundle answers as an unknown one", name)
 		assert.NotContains(t, r.raw, "may not access", name)
-		assert.Equal(t, http.StatusForbidden, call(t, h, rt.method, adminPath(rt.pattern, slugBeta)+v1Query(rt.pattern), reader, v1Body(rt)).status,
-			"%s: a read-only token gets the scope's 403", name)
+		// A line of the console behind read reaches a read-only token; any other line is behind more, and the
+		// token gets the scope's 403.
+		ro := call(t, h, rt.method, adminPath(rt.pattern, slugBeta)+v1Query(rt.pattern), reader, v1Body(rt))
+		if rt.bearerScope() == store.ScopeRead {
+			assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, ro.status, "%s: behind read, a read-only token is answered", name)
+		} else {
+			assert.Equal(t, http.StatusForbidden, ro.status, "%s: a read-only token gets the scope's 403", name)
+		}
 	}
 	for _, name := range []string{
 		"PUT /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}", "POST /bundles/{slug}/lint/fix", "POST /bundles/{slug}/import",
@@ -491,13 +561,15 @@ func TestAdminSearchPreview(t *testing.T) {
 	require.NoError(t, err)
 	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
+	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
 
 	for _, c := range []struct {
 		name, path, token string
 		status            int
 	}{
 		{"no token", "/api/admin/search?q=canary", "", http.StatusUnauthorized},
-		{"read token", "/api/admin/search?q=canary", reader, http.StatusForbidden},
+		{"a write token", "/api/admin/search?q=canary", writer, http.StatusForbidden},
 		{"empty query", "/api/admin/search?q=&bundle=ops", admin, http.StatusBadRequest},
 		{detailUnknownBundle, "/api/admin/search?q=canary&bundle=ghost", admin, http.StatusNotFound},
 	} {
@@ -507,7 +579,12 @@ func TestAdminSearchPreview(t *testing.T) {
 		})
 	}
 
-	r := call(t, h, methodGET, "/api/admin/search?q=canary&bundle=ops", admin, "")
+	// A read token reaches the console's search, as it reaches /api/v1's: the playground is behind read.
+	r := call(t, h, methodGET, "/api/admin/search?q=canary", reader, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.ElementsMatch(t, []string{opsDeployPath, "beta/howto/deploy"}, hitPaths(r.obj()["hits"]), "every bundle: the token is unrestricted")
+
+	r = call(t, h, methodGET, "/api/admin/search?q=canary&bundle=ops", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	res := r.obj()
 	assert.Equal(t, "fts", res["mode"], "no provider: the full-text index answers")
@@ -527,7 +604,7 @@ func TestAdminSearchPreview(t *testing.T) {
 	r = call(t, h, methodGET, "/api/admin/queries?limit=10", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	logged, _ := r.obj()["queries"].([]any)
-	assert.Len(t, logged, 3)
+	assert.Len(t, logged, 4, "the administrator's three and the read token's: a search by any caller is logged")
 	for _, q := range logged {
 		assert.Equal(t, "memory_search", q.(map[string]any)["tool"])
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // door starts the fixture's /mcp on a real server as the token: the endpoint a direct POST goes
@@ -105,6 +106,32 @@ func TestBridgeHoldsTheScopesAsTheDoorDoes(t *testing.T) {
 	s.say(asSent(t, 2, "tools/call", `{"name":"no_such_tool","arguments":{}}`))
 	assert.Equal(t, refusedByProtocol.Error, through(t, s.out.await(t, 2)[1]).Error, "the door's own error, carried as it was written")
 	require.NoError(t, s.end())
+}
+
+// A claim carried by the bridge names who is working from the environment the bridge was given: the
+// session, the harness and the machine of the holder, as the door reads the three headers.
+func TestBridgeClaimNamesWhoIsWorking(t *testing.T) {
+	f := newFixture(t)
+	tok := f.token(t, tokenWriter)
+	_, err := f.svc.TaskCreate(t.Context(), tok, opsBundle, service.TaskInput{Path: "tasks/bridge", Title: "bridge"})
+	require.NoError(t, err)
+	t.Setenv("CAPSA_SESSION", "ses_bridge")
+	t.Setenv("CAPSA_HARNESS", "harness-of-the-test")
+	t.Setenv("CAPSA_MACHINE", "box-of-the-test")
+	_, address := f.door(t, f.plain[tokenWriter])
+	s := startWith(t, address, f.plain[tokenWriter])
+	s.say(asSent(t, 1, "tools/call", `{"name":"task_claim","arguments":{"bundle":"ops","path":"tasks/bridge"}}`))
+	line := s.out.await(t, 1)[0]
+	require.NoError(t, s.end())
+	res := through(t, line).Result
+	require.False(t, res.IsError, line)
+	var out taskClaimOutput
+	require.NoError(t, json.Unmarshal(res.StructuredContent, &out), line)
+	require.NotNil(t, out.Task, line)
+	assert.Equal(t, "ses_bridge", out.Task.Session)
+	assert.Equal(t, "harness-of-the-test", out.Task.Harness)
+	assert.Equal(t, "box-of-the-test", out.Task.Machine)
+	assert.Equal(t, tokenWriter, out.Task.Holder)
 }
 
 // A session's cookie opens the admin API alone. As the bridge's token it is refused at the first

@@ -24,8 +24,11 @@
 #   8. `import` and `export` against the running server (`CAPSA_SERVER_URL`,
 #      no database) carry the bundle: the export over HTTP is the export of
 #      the database, file for file
-#   9. a revoked token is refused (403) and `stats` reflects the run (three tokens)
-#  10. the server, the container and the temp dir are removed on exit
+#   9. `capsa mcp` as the bridge carries stdio to the running server:
+#      tools/list asked over the bridge is the door's answer, a refused
+#      token is exit 1 naming CAPSA_TOKEN
+#  10. a revoked token is refused (403) and `stats` reflects the run (three tokens)
+#  11. the server, the container and the temp dir are removed on exit
 #
 # Usage:
 #   CAPSA_BIN=./bin/capsa scripts/smoke.sh
@@ -403,9 +406,56 @@ fi
 log "export over HTTP: identical to the export of the database, a non-empty directory refused"
 
 # ---------------------------------------------------------------------------
-# 9. Revoke and stats
+# 9. The bridge: capsa mcp carries stdio to the server
 # ---------------------------------------------------------------------------
-step 9 "token revoke, stats"
+step 9 "capsa mcp as the bridge: stdio carried to /mcp"
+# One request over the bridge's stdin, the way a client of the revision sends
+# it. The stream stays open until the answer is read: the end of stdin ends the
+# bridge, and a call in flight is dropped with it. Then the end of stdin ends
+# the command with success.
+ASKED='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"smoke","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
+: > "$SMOKE_TMP/bridge.out"
+coproc BRIDGE { timeout 60 env CAPSA_DATABASE_URL='' CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN="$AGENT_TOKEN" \
+    "$CAPSA_BIN" mcp 2> "$SMOKE_TMP/bridge.err"; }
+# The pid is saved at once: the shell forgets BRIDGE_PID once it has reaped the
+# coprocess, and the end of the stream may end it first. A coprocess that is
+# already gone leaves nothing to wait for, and the answer is the refusal below.
+BRIDGE_PROC="${BRIDGE_PID:-}"
+# The stream's write end, by its descriptor: a name without brackets, for shellcheck's parser too.
+BRIDGE_WRITE="${BRIDGE[1]}"
+printf '%s\n' "$ASKED" >&"$BRIDGE_WRITE"
+if read -r -t 60 ANSWER <&"${BRIDGE[0]}"; then printf '%s\n' "$ANSWER" > "$SMOKE_TMP/bridge.out"; fi
+exec {BRIDGE_WRITE}>&-
+BRIDGE_STATUS=1 # a coprocess already gone: nothing is waited for
+if [ -n "$BRIDGE_PROC" ]; then
+  BRIDGE_STATUS=0
+  wait "$BRIDGE_PROC" || BRIDGE_STATUS=$?
+fi
+if [ "$BRIDGE_STATUS" -ne 0 ]; then
+  cat "$SMOKE_TMP/bridge.err" >&2
+  die "the bridge did not end with success at the end of stdin"
+fi
+jq -e '.jsonrpc == "2.0" and .id == 1 and (.result.tools | map(.name) | index("memory_search") != null)' \
+  < "$SMOKE_TMP/bridge.out" >/dev/null \
+  || { cat "$SMOKE_TMP/bridge.err" "$SMOKE_TMP/bridge.out" >&2; die "the bridge did not answer tools/list with the door's catalog"; }
+log "bridge: tools/list answered with the door's catalog, stdin's end ended it with success"
+# A token the server refuses: the ping of the start fails — exit 1, the
+# setting named, the token never echoed.
+if printf '' | timeout 60 env CAPSA_DATABASE_URL='' CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN='sk-capsa-not-a-token' \
+    "$CAPSA_BIN" mcp > "$SMOKE_TMP/bridge-refused.out" 2> "$SMOKE_TMP/bridge-refused.err"; then
+  die "a token the server refuses must end the bridge with exit 1"
+fi
+grep -q "CAPSA_TOKEN is not an active token" "$SMOKE_TMP/bridge-refused.err" \
+  || { cat "$SMOKE_TMP/bridge-refused.err" >&2; die "the refused token was not named as inactive"; }
+if grep -q "sk-capsa-not-a-token" "$SMOKE_TMP/bridge-refused.err" "$SMOKE_TMP/bridge-refused.out"; then
+  die "the bridge echoed the refused token"
+fi
+log "bridge: a refused token is exit 1 naming CAPSA_TOKEN, never echoed"
+
+# ---------------------------------------------------------------------------
+# 10. Revoke and stats
+# ---------------------------------------------------------------------------
+step 10 "token revoke, stats"
 "$CAPSA_BIN" token revoke --name agent >/dev/null || die "token revoke failed"
 status="$(mcp "$AGENT_TOKEN" tools/call '{"name":"memory_search","arguments":{"query":"x","bundle":"smoke"}}')" \
   || die "the request to $BASE/mcp failed"
@@ -423,6 +473,6 @@ jq -e '
 log "stats: $(jq -c '{tokens, bundles: (.bundles | map({slug, concepts, pending_chunks}))}' <<<"$out")"
 
 # ---------------------------------------------------------------------------
-# 10. Cleanup runs in the EXIT trap.
+# 11. Cleanup runs in the EXIT trap.
 # ---------------------------------------------------------------------------
 log "OK: the smoke test passed"
