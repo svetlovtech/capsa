@@ -11,6 +11,7 @@ it stands here.
 | `empty.txt`, `blank.txt` | No character, and whitespace alone | Written for the package | Apache-2.0 |
 | `page.html` | A page of a few elements | Written for the package | Apache-2.0 |
 | `document.md`, `document.docx` | A document of five headings, emphasis, a link, two lists, a quote, a table and a code block; the DOCX is pandoc 3.1.11.1's writer's, run as `pandoc testdata/document.md -o testdata/document.docx` | Written for the package | Apache-2.0 |
+| `book.xlsx` | A workbook of three sheets — one of three rows with a shared string, an inline string, a number, a boolean, an error, a formula's result and a cell of 250 characters; one empty; one of 53 rows — its XML written for the package and zipped | Written for the package | Apache-2.0 |
 | `red-3x2.png` | A plain colour, 3 × 2 pixels | ImageMagick's `convert`, from a colour | Apache-2.0 |
 | `blue-4x2.jpg` | A plain colour, 4 × 2 pixels | ImageMagick's `convert`, from a colour | Apache-2.0 |
 | `yellow-2x5.gif` | A plain colour, 2 × 5 pixels | ImageMagick's `convert`, from a colour | Apache-2.0 |

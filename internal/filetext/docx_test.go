@@ -45,8 +45,8 @@ func TestDOCXReadsAPandocDocument(t *testing.T) {
 
 // The archive's directory names it: a DOCX by its document part, any other archive "zip".
 func TestAZipIsNamedByItsPart(t *testing.T) {
-	assert.Equal(t, "docx", sniff("x.bin", "", docxBytes(t, "word/document.xml", "")))
-	other := docxBytes(t, "content.xml", "<x/>")
+	assert.Equal(t, "docx", sniff("x.bin", "", zipOf(t, "word/document.xml", "")))
+	other := zipOf(t, "content.xml", "<x/>")
 	assert.Equal(t, "zip", sniff("notes.docx", docxMediaType, other))
 	assert.Equal(t, "zip", sniff("x.zip", "application/zip", []byte("PK\x05\x06"+strings.Repeat("\x00", 18))))
 
@@ -59,12 +59,12 @@ func TestAZipIsNamedByItsPart(t *testing.T) {
 
 // A document part that is not XML is an error that names no byte of it.
 func TestADOCXWithoutADocumentIsRefused(t *testing.T) {
-	_, err := readRaw(t, docxBytes(t, "word/document.xml", "<w:document><w:body><w:p>secret body"))
+	_, err := readRaw(t, zipOf(t, "word/document.xml", "<w:document><w:body><w:p>secret body"))
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "secret body")
 	assert.Contains(t, err.Error(), "cannot be parsed")
 
-	_, err = readRaw(t, docxBytes(t, "word/document.xml", "<w:document/>"))
+	_, err = readRaw(t, zipOf(t, "word/document.xml", "<w:document/>"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no body")
 }
@@ -83,7 +83,7 @@ func TestDOCXReadsCodeAndSaysWhatItDoesNot(t *testing.T) {
 		`</w:body></w:document>`
 	styles := `<w:styles xmlns:w="w"><w:style w:styleId="SourceCode"><w:name w:val="Source Code"/></w:style>` +
 		`<w:style w:styleId="VerbatimChar"><w:rPr><w:rFonts w:ascii="Consolas"/></w:rPr></w:style></w:styles>`
-	res := readBytes(t, "notes.docx", docxMediaType, docxBytes(t,
+	res := readBytes(t, "notes.docx", docxMediaType, zipOf(t,
 		"word/document.xml", body, "word/styles.xml", styles))
 	assert.Equal(t, "```\na < b\n  c   d\n```\n\n`x*2` after [up](#top).\n\n***both*** and a tab", res.Text)
 	assert.Equal(t, []string{"not read: 1 footnotes", "not read: 1 pictures", "not read: 1 symbols"}, res.Warnings)
@@ -95,8 +95,8 @@ func readRaw(t *testing.T, data []byte) (*Result, error) {
 	return New(Options{}).Read(t.Context(), "notes.docx", docxMediaType, bytes.NewReader(data), int64(len(data)))
 }
 
-// docxBytes makes a zip archive of the files given, each by its name and its content.
-func docxBytes(t *testing.T, files ...string) []byte {
+// zipOf makes a zip archive of the files given, each by its name and its content.
+func zipOf(t *testing.T, files ...string) []byte {
 	t.Helper()
 	require.Zero(t, len(files)%2, "a name and a content for each file")
 	var buf bytes.Buffer

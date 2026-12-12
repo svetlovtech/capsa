@@ -73,8 +73,8 @@ func sniff(name, mediaType string, data []byte) string {
 }
 
 // zipKind names a zip archive by the part that opens it: word/document.xml a
-// DOCX; any other archive is "zip", which no reader takes. Only the archive's
-// directory is read for it.
+// DOCX, xl/workbook.xml an XLSX; any other archive is "zip", which no reader
+// takes. Only the archive's directory is read for it.
 func zipKind(data []byte) string {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -82,6 +82,9 @@ func zipKind(data []byte) string {
 	}
 	if slices.ContainsFunc(zr.File, func(f *zip.File) bool { return f.Name == "word/document.xml" }) {
 		return "docx"
+	}
+	if slices.ContainsFunc(zr.File, func(f *zip.File) bool { return f.Name == "xl/workbook.xml" }) {
+		return "xlsx"
 	}
 	return "zip"
 }

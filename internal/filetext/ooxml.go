@@ -188,6 +188,27 @@ func (n *xnode) find(name string) *xnode {
 	return nil
 }
 
+// words is the text written in the element and in all under it, in order. A
+// phonetic guide — rPh — is not text of its own.
+func (n *xnode) words() string {
+	if n == nil {
+		return ""
+	}
+	var sb strings.Builder
+	n.writeWords(&sb)
+	return sb.String()
+}
+
+// writeWords writes the text of an element and of all under it but a phonetic guide.
+func (n *xnode) writeWords(sb *strings.Builder) {
+	sb.WriteString(n.text.String())
+	for _, k := range n.kids {
+		if k.name != "rPh" {
+			k.writeWords(sb)
+		}
+	}
+}
+
 // mdTable writes rows as a Markdown table: the first row is the header, and a
 // row shorter than it is padded to its width.
 func mdTable(rows [][]string) string {

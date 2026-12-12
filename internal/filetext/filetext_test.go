@@ -131,7 +131,7 @@ func TestAFormatNoReaderTakesIsRefusedByName(t *testing.T) {
 			var refused *UnsupportedError
 			require.ErrorAs(t, err, &refused)
 			assert.Equal(t, c.format, refused.Format)
-			assert.Equal(t, "no reader takes the format \""+c.format+"\": taken are txt, html, docx, image", err.Error())
+			assert.Equal(t, "no reader takes the format \""+c.format+"\": taken are txt, html, docx, xlsx, image", err.Error())
 		})
 	}
 }
