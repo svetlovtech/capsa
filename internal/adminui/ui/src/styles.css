@@ -22,6 +22,13 @@
   --text-xl: 1.5rem;
   --text-2xl: 2rem;
 
+  /* The type of a place — DESIGN.md, «Density and type». The numbers are the
+     table's, at the console's 14px root: a rule spends a token and writes no
+     size of a place of its own. */
+  --type-view: clamp(27px, 3vw, 36px); /* a view's heading: 27 to 36 with the width */
+  --type-body: 14px; /* the lede, a row's name, prose */
+  --type-card: 15px; /* a card's heading, semibold */
+
   /* Spacing: a 4px base. */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -146,7 +153,8 @@ h3 {
 }
 
 h2 {
-  font-size: var(--text-lg);
+  font-size: var(--type-card);
+  font-weight: 600;
   margin: 0 0 var(--space-2);
 }
 
@@ -439,7 +447,7 @@ code {
 
 .view-title {
   margin: 0;
-  font-size: clamp(1.9rem, 3vw, 2.55rem);
+  font-size: var(--type-view);
   font-weight: 660;
   letter-spacing: -0.04em;
   line-height: 1.13;
@@ -449,7 +457,7 @@ code {
 .lede {
   max-width: 72ch;
   margin: var(--space-2) 0 var(--space-5);
-  font-size: var(--text-md);
+  font-size: var(--type-body);
   color: var(--color-muted);
 }
 
@@ -493,8 +501,6 @@ code {
 
 .panel-head h2 {
   margin: 0;
-  font-size: var(--text-md);
-  font-weight: 650;
   letter-spacing: -0.02em;
 }
 
