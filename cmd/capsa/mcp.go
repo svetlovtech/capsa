@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	capsa "github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/mcp"
 )
 
