@@ -52,23 +52,17 @@ func (s *Service) Journal(ctx context.Context, e store.JournalEntry) { //nolint:
 // JournalLost is how many rows of the journal this process could not write.
 func (s *Service) JournalLost() int64 { return s.journalLost.Load() }
 
-// JournalPage is the journal after the cursor since — the calls, oldest first — of the kind, the token and
-// the bundle named, each left out when empty. since nil is a baseline at the head: no rows, and Next the
-// head, as the change feed's baseline is; 0 is the beginning. limit 0 is a page of DefaultChangesLimit, at
-// most MaxChangesLimit. The token is named by its id.
-func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
-	if kind != "" && kind != store.JournalTool && kind != store.JournalAPI {
-		return nil, ErrInvalidJournalKind
-	}
+// journalPage reads one page through a filter and sets where the next one starts.
+func (s *Service) journalPage(ctx context.Context, since *int64, limit int, f store.JournalFilter) (*JournalPage, error) {
 	limit = feedLimit(limit)
 	if since == nil {
-		_, head, _, err := s.repo.JournalPage(ctx, 0, 0, "", "", "")
+		_, head, _, err := s.repo.JournalPageIn(ctx, 0, 0, f)
 		if err != nil {
 			return nil, fmt.Errorf("journal: %w", err)
 		}
 		return &JournalPage{Journal: []store.JournalEntry{}, Next: head}, nil
 	}
-	rows, head, more, err := s.repo.JournalPage(ctx, max(*since, 0), limit, kind, tokenID, bundle)
+	rows, head, more, err := s.repo.JournalPageIn(ctx, max(*since, 0), limit, f)
 	if err != nil {
 		return nil, fmt.Errorf("journal: %w", err)
 	}
@@ -82,6 +76,43 @@ func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, 
 		page.Next = head // an empty page ends at the head: a cursor past it comes back with the head
 	}
 	return page, nil
+}
+
+// JournalPage is the journal after the cursor since — the calls, oldest first — of the kind, the token and the
+// bundle named, each left out when empty: every row, an administrator's read. since nil is a baseline at the
+// head: no rows, and Next the head, as the change feed's baseline is; 0 is the beginning. limit 0 is a page of
+// DefaultChangesLimit, at most MaxChangesLimit. The token is named by its id.
+func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
+	if kind != "" && kind != store.JournalTool && kind != store.JournalAPI {
+		return nil, ErrInvalidJournalKind
+	}
+	return s.journalPage(ctx, since, limit, store.JournalFilter{Kind: kind, TokenID: tokenID, Bundle: bundle})
+}
+
+// JournalPageOf is the journal as a session reads it: the rows of the account's own calls — of its sessions and
+// of the tokens made for it — and every row of the bases it owns; a member sees their own calls alone, and an
+// administrator's session every row. kind and token narrow as for every caller. bundle narrows to one base given
+// to the session, at any level; one not given is ErrNoBundle, as an unknown base is. The cursor and the limit are
+// JournalPage's.
+func (s *Service) JournalPageOf(ctx context.Context, sess *store.Session, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
+	if kind != "" && kind != store.JournalTool && kind != store.JournalAPI {
+		return nil, ErrInvalidJournalKind
+	}
+	if sess.Role == store.RoleAdmin {
+		return s.JournalPage(ctx, since, kind, tokenID, bundle, limit)
+	}
+	f := store.JournalFilter{Kind: kind, TokenID: tokenID, Bundle: bundle, Account: sess.UserID}
+	given := bundle == ""
+	for _, g := range sess.Grants {
+		given = given || g.Slug == bundle
+		if g.Level == LevelOwner {
+			f.Bundles = append(f.Bundles, g.Slug)
+		}
+	}
+	if !given {
+		return nil, fmt.Errorf("%w: %s", ErrNoBundle, bundle)
+	}
+	return s.journalPage(ctx, since, limit, f)
 }
 
 // PruneJournal deletes the journal's rows older than before — pages of store.JournalPrunePage while one
