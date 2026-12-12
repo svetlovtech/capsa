@@ -101,19 +101,40 @@ func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin,
 // gates is a line of the table behind the gate of each door it is mounted on. A line both APIs have takes its
 // own scope for a session's cookie — a member's session is the member's level on the base the route names, or
 // the union of their grants where it names none; a route of the whole installation, and a bearer on any route,
-// take the admin scope.
+// take the admin scope. Inside each stands the door of the tool groups, the line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
+	held := h.holding(rt.group, rt.h)
 	if rt.admin {
 		sessionScope := store.ScopeAdmin
 		if rt.v1 {
 			sessionScope = rt.scope
 		}
-		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, rt.h)
+		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, held)
 	}
 	if rt.v1 {
-		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(rt.h))
+		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(held))
 	}
 	return onAdmin, onAPI
+}
+
+// holding is the door of the tool groups: the one for a bearer token and for a session, on /api/admin and on
+// /api/v1. The line names its group, and the caller's groups — a token's own, a grant's on the base the route
+// names — are held to it: a route of a group the caller does not hold answers 403 naming the group, as the
+// scope's refusal names the scope. memory is never refused. An administrator's session has every group on every
+// route. The door stands after the gate: the scope is asked first, then the group.
+func (h *Handler) holding(group string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := adminToken(r)
+		if tok != nil && tok.HasScope(store.ScopeAdmin) && bearer.SessionOf(r.Context()) != nil {
+			next.ServeHTTP(w, r) // an administrator's session: every group, on every route
+			return
+		}
+		if !h.svc.HoldsGroup(tok, group) {
+			httpx.WriteError(w, http.StatusForbidden, fmt.Sprintf("this caller (%s) has no %q tool group", tok.Name, group))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // actorToken is the token under the name every write is audited and versioned with: "admin:<name>"
@@ -230,19 +251,22 @@ func respond(w http.ResponseWriter, v any, err error) {
 // ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
 // usage route does not answer, ErrInvalidSort a listing by reads asked to be
 // ordered by what is not one of its orders, or sent a cursor of another listing;
+// ErrSecrets — an import over HTTP whose archive holds a line that looks like a secret, refused before
+// anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with its stats.
 // ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
 	if code, ok := httpx.StatusCodeOf(err); ok {
-		status = code // 413 for an oversized body, 422 for a malformed one
+		status = code // 413 for an oversized body, 422 for a malformed one, 415 for another content type
 	}
 	switch {
 	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrForbidden):
 		status = http.StatusForbidden
-	case errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
+	case errors.Is(err, service.ErrSecrets),
+		errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
 		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery),
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady),
