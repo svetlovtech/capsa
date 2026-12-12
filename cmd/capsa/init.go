@@ -1109,6 +1109,19 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 		}
 		doc.noteClient(initClientLabel(in.client), in.apply)
 	}
+	if agentToken != "" && len(doc.handed)+len(doc.unwritten)+len(doc.served) == 0 {
+		// No client was chosen: the entry of the agent token is in the document all the same, for the client this
+		// machine has — printed, to add by hand, as a chosen entry that was not written. The token is shown once, at
+		// its making, and its entry goes with it.
+		unwritten := *in
+		unwritten.client, unwritten.transport, unwritten.apply = unchosenClient(), transportStdio, false
+		if err := c.initClient(ctx, &unwritten, agentToken, doc); err != nil {
+			return stop("client", err)
+		}
+		doc.Clients = append(doc.Clients, *doc.Client)
+		doc.Client = nil
+		doc.noteClient(initClientLabel(unwritten.client), false)
+	}
 	if in.plugin {
 		// Asked for, never forced: a command that fails is said with its exit status, and the run goes on.
 		w := cmd.ErrOrStderr()
@@ -1122,6 +1135,17 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 	}
 	printInitDoc(cmd, doc)
 	return nil
+}
+
+// unchosenClient is the client whose entry the document carries where no client was chosen: the first of those
+// the setup offers that this machine has, and where it has none, the first capsa knows.
+func unchosenClient() string {
+	for _, c := range foundClients() {
+		if c.found {
+			return c.name
+		}
+	}
+	return clients[0].name
 }
 
 // initImport imports the directory as `capsa import` does. A refused import

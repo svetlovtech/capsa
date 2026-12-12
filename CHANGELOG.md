@@ -7,6 +7,7 @@
 ### Fixed
 
 - **cli** — `capsa init` with Compose looks at its two ports before anything is written: a port another server holds on the loopback (a PostgreSQL of the host's own on 5432, most often) is a usage error — one line naming the port and `--database-port` or `--http-port` — and the home is left as it was: no env file, no compose file, no container. A container of the home's own may hold a port, as on a rerun
+- **cli** — where no client is chosen, the document of `capsa init` carries the entry of the `agent` token it made — the bridge's, for the first client found on this machine — to add by hand; «no client has capsa's entry yet» is said only where the token was kept
 - **cli** — the end of a stopped `capsa init` says when no login was made (never «sign in as» with none), and the line under it names why the run stopped — a port a server took since the look before the write, with its flag; else where the cause is — and the command that takes back what Compose made (`docker compose … down -v`)
 - **cli** — at a terminal, `capsa init` asks the database's port where another server holds the one named and Compose is the way: the first free one is proposed, and the run goes on where it ended on the port's usage error with the answers lost
 - **cli** — where no embeddings endpoint is set, the end of `capsa init` names the way to search by meaning under `next:` — two settings of the env file, and `capsa index` after it — and the document of `capsa example` says the same in one line (`embeddings`)
