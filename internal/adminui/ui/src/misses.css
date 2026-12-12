@@ -37,7 +37,7 @@
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-body);
-  font-size: 1rem;
+  font-size: var(--type-body);
   font-weight: 550;
   line-height: 1.45;
   color: var(--color-fg);
@@ -75,7 +75,7 @@ button.miss-words {
   gap: var(--space-1) 0;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: var(--text-base);
+  font-size: var(--type-data);
   font-variant-numeric: tabular-nums;
   color: var(--color-muted);
 }
@@ -122,7 +122,7 @@ a.miss-bundle:focus-visible {
   border-radius: var(--radius-sm);
   background: none;
   font-family: var(--font-body);
-  font-size: var(--text-sm);
+  font-size: var(--type-control);
   color: var(--color-muted);
   cursor: pointer;
 }
