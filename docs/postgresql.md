@@ -547,7 +547,11 @@ the concept's version, and writes no audit row. The write is one transaction
 under the adoption's lock, and it stores nothing under a model an adoption
 replaced: a late answer of that model leaves the chunk in the page of the
 adopted one. A chunk with no vector, or one
-another or no recorded model made, is pending.
+another or no recorded model made, is pending. A vector's recorded identity
+carries its width at every width but the first, so a change of the width under
+one model leaves every chunk pending: the next `capsa index` makes every vector
+again at the new width, and until then the search's predicate
+(`vector_dims(embedding) = n`) keeps the old ones out of the ranking.
 
 The page of the pending chunks adopts the model before it is read. An adoption
 is one transaction: every chunk whose vector another model made is flagged
