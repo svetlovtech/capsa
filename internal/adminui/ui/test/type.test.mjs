@@ -84,7 +84,7 @@ test('prose leads at 1.65: a hit’s text and a line of help', () => {
 // red, and a screen that takes the table's tokens lowers the count of its own. A stylesheet at zero leaves the
 // table; one of another step (`browse.css`, the catalogue's) is counted as it stands and is not this test's to lower.
 const OLD_SCALE = /--text-(?:xs|sm|base|md|lg|xl)\b|^\s*font(?:-size)?:\s*[^;]*\d(?:px|rem|em)\b/
-const SPENT = { 'api.css': 1, 'board.css': 1, 'browse.css': 25, 'pulse.css': 1, 'styles.css': 15 }
+const SPENT = { 'board.css': 1, 'browse.css': 25, 'pulse.css': 1, 'styles.css': 9 }
 const spent = (file) => source(file).split('\n').filter((line) => OLD_SCALE.test(line)).length
 
 test('the old scale of the console is spent by no line a stylesheet does not count', () => {
