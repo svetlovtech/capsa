@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -51,7 +52,7 @@ func trCursor(t *testing.T, stdout string) string {
 	t.Helper()
 	cursor, ok := trDoc(t, stdout)["cursor"].(float64)
 	require.True(t, ok, stdout)
-	return fmt.Sprintf("%d", int64(cursor))
+	return strconv.FormatInt(int64(cursor), 10)
 }
 
 // The commands against the database's own door, with the test server: a bundle imported and exported by the

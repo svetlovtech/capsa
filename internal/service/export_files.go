@@ -69,5 +69,5 @@ func (f *Files) Remove(conceptPath string) (bool, error) {
 
 // Close releases the root.
 func (f *Files) Close() error {
-	return f.root.Close()
+	return fmt.Errorf("close the directory: %w", f.root.Close())
 }

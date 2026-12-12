@@ -41,6 +41,9 @@ const (
 	maxEntry = 64 << 20
 	// maxDetail is the most bytes read of an answer's detail.
 	maxDetail = 64 << 10
+	// maxTail is the most read past the archive's end: the gzip's trailer and a tar record's padding, never a
+	// stream that decompresses without end.
+	maxTail = 10 << 10
 	// serverIndexing is what an import's document says of who embeds the chunks left pending.
 	serverIndexing = "server"
 	// archiveMode is every entry's mode; its time is zero.
@@ -85,15 +88,14 @@ func (r *remote) send(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+r.token)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not reached: %s", serverEnv, netReason(err))
+		return nil, fmt.Errorf("%s is not reached: %w", serverEnv, netReason(err))
 	}
 	return res, nil
 }
 
 // netReason is why a request did not arrive: the network's text, without the address the library repeats.
 func netReason(err error) error {
-	var u *url.Error
-	if errors.As(err, &u) {
+	if u, ok := errors.AsType[*url.Error](err); ok {
 		return u.Err
 	}
 	return err
@@ -167,7 +169,7 @@ func importRemote(cmd *cobra.Command, c *cli, dir, slug string, opts service.Imp
 	}
 	if !st.Complete {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "the import did not finish: import again to finish")
-		return fmt.Errorf("import: the run stopped after it changed something")
+		return errors.New("import: the run stopped after it changed something")
 	}
 	if st.Created+st.Updated > 0 {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "the search statistics were not refreshed: over HTTP that is the server's, not this command's")
@@ -200,8 +202,11 @@ func (r *remote) postArchive(cmd *cobra.Command, slug string, q url.Values, dir 
 	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPost, r.bundleURL(slug, "import", q), pr)
 	if err != nil {
 		_ = pr.Close()
-		<-packed
-		return st, err
+		// The walk ends with the closed pipe; an error of its own is the answer.
+		if walkErr := <-packed; walkErr != nil && !errors.Is(walkErr, io.ErrClosedPipe) {
+			return st, walkErr
+		}
+		return st, fmt.Errorf("the request could not be made: %w", err)
 	}
 	req.Header.Set("Content-Type", apiMIME)
 	res, err := r.send(req)
@@ -251,7 +256,10 @@ func packDir(w *io.PipeWriter, dir string) error {
 		err = zw.Close()
 	}
 	_ = w.CloseWithError(err)
-	return err
+	if err != nil {
+		return fmt.Errorf("the directory was not packed: %w", err)
+	}
+	return nil
 }
 
 // walkFiles walks the directory as the scan reads it and calls visit for every file under the root: a
@@ -264,10 +272,10 @@ func walkFiles(dir string, visit func(rt *os.Root, rel string, d fs.DirEntry) er
 	}
 	rt, err := os.OpenRoot(root)
 	if err != nil {
-		return err
+		return fmt.Errorf("opening %s: %w", root, err)
 	}
 	defer func() { _ = rt.Close() }()
-	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -282,10 +290,13 @@ func walkFiles(dir string, visit func(rt *os.Root, rel string, d fs.DirEntry) er
 		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s against %s: %w", p, root, err)
 		}
 		return visit(rt, filepath.ToSlash(rel), d)
-	})
+	}); err != nil {
+		return fmt.Errorf("walking %s: %w", root, err)
+	}
+	return nil
 }
 
 // linksUnder counts the symbolic links under the directory that the scan would skip; a dot-path's are not
@@ -309,19 +320,19 @@ func putFile(tw *tar.Writer, rt *os.Root, rel string, d fs.DirEntry) error {
 	}
 	info, err := d.Info()
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", rel, err)
 	}
 	f, err := rt.Open(rel)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", rel, err)
 	}
 	defer func() { _ = f.Close() }()
 	if err := tw.WriteHeader(&tar.Header{Name: rel, Typeflag: tar.TypeReg, Mode: archiveMode, Size: info.Size()}); err != nil {
-		return err
+		return fmt.Errorf("%s: %w", rel, err)
 	}
 	n, err := io.Copy(tw, f)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", rel, err)
 	}
 	if n != info.Size() {
 		return fmt.Errorf("%s changed while it was read", rel)
@@ -353,7 +364,7 @@ func exportRemote(cmd *cobra.Command, c *cli, slug, dir string, from int64, with
 	if withSince {
 		q.Set(keySince, strconv.FormatInt(from, 10))
 	}
-	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, cl.bundleURL(slug, "export", q), nil)
+	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, cl.bundleURL(slug, "export", q), http.NoBody)
 	if err != nil {
 		return fmt.Errorf("export: %w", err)
 	}
@@ -444,7 +455,7 @@ func unpackExport(body io.Reader, files *service.Files) (*exportNumbers, error) 
 		return nil, errNotRoute(apiIndex + " is missing")
 	}
 	// The gzip is read to its end: a stream that was cut does not read as a whole archive.
-	if _, err := io.Copy(io.Discard, zr); err != nil {
+	if _, err := io.Copy(io.Discard, io.LimitReader(zr, maxTail)); err != nil {
 		return nil, errNotRoute("it ends early")
 	}
 	n.changed = n.files + len(head.Removed)
@@ -476,7 +487,7 @@ func removeGone(files *service.Files, removed []string, n *exportNumbers) error 
 		}
 		gone, err := files.Remove(p)
 		if err != nil {
-			return err
+			return fmt.Errorf("taking %s away: %w", p, err)
 		}
 		if gone {
 			n.removed++
@@ -506,7 +517,7 @@ func writeEntries(tr *tar.Reader, files *service.Files, n *exportNumbers) (bool,
 		}
 		wrote, err := files.Put(hdr.Name, data)
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("%s: %w", hdr.Name, err)
 		}
 		sawIndex = sawIndex || hdr.Name == apiIndex
 		if hdr.Name != apiIndex {
@@ -530,7 +541,7 @@ func plainPath(p string) bool {
 	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || path.Clean(p) != p {
 		return false
 	}
-	for _, part := range strings.Split(p, "/") {
+	for part := range strings.SplitSeq(p, "/") {
 		if part == "" || part == "." || part == ".." {
 			return false
 		}
