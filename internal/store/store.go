@@ -77,6 +77,11 @@ type Store interface {
 	Resends() ResendStats
 	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
 	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
+	// SearchSimilar answers when the word search answers no row: the chunks nearest to the text by trigram
+	// similarity, over the normalised words and the same filter. Nil when the normalisation (CAPSA_FTS_NORM) is
+	// off, when the text names no term, or for a bundle outside the token's restriction. No row is nil, not an
+	// error: the caller answers that nothing was found.
+	SearchSimilar(ctx context.Context, text string, f *Filter) ([]Hit, error)
 	// RefreshSearchStatistics runs ANALYZE of the tables whose statistics the plans of the two searches read:
 	// one statement a table, awaited. A role that owns no table and is no member of pg_maintain is answered
 	// as ErrAnalyzeDenied: the caller says so and does not fail what it had done.
