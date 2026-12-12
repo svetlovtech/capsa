@@ -51,8 +51,8 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      under `simple`**: every chunk is in its index from its write (no vector, no
      backfill), the terms ORed. **The normalised words are on by default**
      (`CAPSA_FTS_NORM`): a chunk's heading and text are stored normalised — lower
-     case, `ё` → `е`, a Russian word reduced to its stem by the product's own
-     stemmer, which stems Russian alone, and a Latin identifier cut at its case
+     case, `ё` → `е`, a Russian or an English word reduced to its stem by the
+     product's own stemmers, and a Latin identifier cut at its case
      boundaries and where a digit meets a letter (`memoryList` is `memory list`)
      — under an index of their own, and `store.SearchFTS` asks of it with a query
      made the same way. **While a chunk of the database waits for its column —
@@ -68,9 +68,10 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      process asks again, and a process with no worker (`capsa mcp`) reads the
      text until it restarts, losing no hit. `0` is the word search over the
      text: no stemming, no prefix, a word matched whole, the heading not matched.
-     **Its recall through the product on PostgreSQL is 60.0 % R@5 and MRR@10 0.420
-     under the default, and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0`** — 75
-     questions, 2026-12-11 ([the benchmark](docs/benchmark.md)).
+     **Its recall through the product on PostgreSQL is 60.0 % R@5 and MRR@10 0.427
+     under the default (2026-12-12), and 52.9 % and 0.375 with
+     `CAPSA_FTS_NORM=0` (2026-12-11)** — 75
+     questions ([the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
      `status` field, dependencies in `x-capsa-depends-on`, a lease on every
      claim). A task's status is outside `draft | stable | deprecated`, so it is
@@ -169,7 +170,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 
 | Path | What | Rules |
 |---|---|---|
-| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `user.go` (`user add`, `list`, `passwd`, `disable`, `enable`), `token.go` (`token create`, `list`, `revoke`; a revoke frees the name for the next token, the node keeps it as `called`; `--client` prints a client's entry over `--transport http\|stdio` — opencode, claude-code, codex — and `--apply` runs it), `bundle.go` (`import` with `--exclude` and `--prune`, `export` — `--vectors` adds the sidecar, taken by an import of the same identity —, `index`, `stats`), `init.go` (`init`: the env file first, `0600`; a usage error before anything is written; a failed step leaves what stands), `hook.go` (`hook session-start`, `hook pre-compact` — with `--summary`, the instruction for a compaction summary; both fail open), `backup.go` (`backup` with `--out` and `--yes`, `restore FILE`: into empty databases alone — every database through the store's own package, never a service), `mcp.go` (`mcp`: the bridge — the stdio binding carried to the server `CAPSA_SERVER_URL` names, as the token in `CAPSA_TOKEN`; without the server it is a usage error before anything is read, a database named alone or nothing at all alike, and a database named too is refused as every door-walking command's — `internal/mcp/bridge.go`, on the SDK's client transport, every message as it came and one `ping` before stdin is read), `transfer.go` (the client of the API's two operations that carry a bundle: with `CAPSA_SERVER_URL` set and no database, `import` and `export` walk through `/api/v1` — the directory streamed from the walk as the route's archive, an export's archive unpacked through an `os.Root` and written with the service's own writes, `internal/service/export_files.go`; the same flags, the same document, the same exit codes). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. JSON on stdout (`printJSON`), diagnostics on stderr. Commands never speak to the database: `c.service()`. `user add`: the password twice from the tty, or `--password-stdin` — never a flag, never an output; no token of its own, the audit actor `cli:user`. `--client`'s shape is looked up anew the day it is written. `cli.load` makes the process's meter (`Config.Meter`), `cli.wire` binds it to the repository and `cli.close` flushes it at the command's end — `capsa mcp`'s too. |
+| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `user.go` (`user add`, `list`, `passwd`, `disable`, `enable`), `token.go` (`token create`, `list`, `revoke`; a revoke frees the name for the next token, the node keeps it as `called`; `--client` prints a client's entry over `--transport http\|stdio` — opencode, claude-code, codex — and `--apply` runs it), `bundle.go` (`import` with `--exclude`, `--prune` and `--dry-run` — the import read as a plan, `internal/service/import_dry.go`, nothing written —, `export` — `--vectors` adds the sidecar, taken by an import of the same identity —, `index`, `stats`), `init.go` (`init`: the env file first, `0600`; a usage error before anything is written; a failed step leaves what stands), `hook.go` (`hook session-start`, `hook pre-compact` — with `--summary`, the instruction for a compaction summary; both fail open), `backup.go` (`backup` with `--out` and `--yes`, `restore FILE`: into empty databases alone — every database through the store's own package, never a service), `mcp.go` (`mcp`: the bridge — the stdio binding carried to the server `CAPSA_SERVER_URL` names, as the token in `CAPSA_TOKEN`; without the server it is a usage error before anything is read, a database named alone or nothing at all alike, and a database named too is refused as every door-walking command's — `internal/mcp/bridge.go`, on the SDK's client transport, every message as it came and one `ping` before stdin is read), `transfer.go` (the client of the API's two operations that carry a bundle: with `CAPSA_SERVER_URL` set and no database, `import` and `export` walk through `/api/v1` — the directory streamed from the walk as the route's archive, an export's archive unpacked through an `os.Root` and written with the service's own writes, `internal/service/export_files.go`; the same flags, the same document, the same exit codes). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. JSON on stdout (`printJSON`), diagnostics on stderr. Commands never speak to the database: `c.service()`. `user add`: the password twice from the tty, or `--password-stdin` — never a flag, never an output; no token of its own, the audit actor `cli:user`. `--client`'s shape is looked up anew the day it is written. `cli.load` makes the process's meter (`Config.Meter`), `cli.wire` binds it to the repository and `cli.close` flushes it at the command's end — `capsa mcp`'s too. |
 | `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif`, `--rules`, `--exclude PATTERN`, `--strict`, `--fix` with `--yes`. A lint that is not a fix prints the bundle's hygiene (`okf.HygieneOf`). | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change. The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
 | `cmd/capsa/config.go` | `capsa config`: `show` (secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]`, `check`. The shared keys live once in `configSettings`; a database's key is a pattern there, and `settingsOf` makes its row at run for each database named. | Usage errors through `usagef` first. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_DATABASE_URL` is masked wherever capsa quotes it. |
 | `internal/api/` | Admin REST handlers under `/api/admin`, the HTTP API for automations under `/api/v1` (`v1.go`: the routes and the index; `openapi.go`: [docs/api.md](docs/api.md)), the login's three routes (`login.go`: `POST /login`, `POST /logout`, `GET /me`). One file per resource — `bundles.go`, `concepts.go`, `search.go`, `status.go`, `usage.go` (`GET /api/admin/usage`: the providers' use over the days asked — whole-installation data, 403 to a bundle-restricted token), `update.go`, `tokens.go`, `lint.go`, `hygiene.go`, `tasks.go`, `transfer.go` (a bundle's import and export as a tar archive in gzip: `POST …/import` unpacks the body into a private temporary directory and runs the local import; `GET …/export` streams it) — mounted by `admin.go` (`Register`, `wholeInstallation`, `existingBundle`); `keys.go` holds the repeated strings. | Routes only; logic in `service`. The document is generated and never edited (`TestOpenAPIDocument`). The login's routes are outside the bearer, mounted through `bearer.MountLoopbackOnly` (`loopback.go`), and the login is under the origin check too. |
@@ -314,14 +315,14 @@ the token's restriction stands in the SQL of both searches from the first bound.
 `TestTokenBundleRestrictionHoldsInEverySearchMode` and the default exclusion of
 non-current concepts are not negotiable. The word search names no language:
 pg_textsearch runs under `simple`, and a language's rule never enters the code;
-the normalisation of `CAPSA_FTS_NORM`, on by default — the product's own stemmer,
-which stems Russian alone — is the one exception. Each search is one query; its
+the normalisation of `CAPSA_FTS_NORM`, on by default — the product's own
+stemmers, of Russian and of English — is the one exception. Each search is one query; its
 error carries the SQLSTATE class alone, never the server's message (rule 1).
 Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
 The store on PostgreSQL is measured the same way, and its figures stand in the
 same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 with
-`CAPSA_FTS_NORM=0`, and 60.0 % and 0.420 under the default (2026-12-11); no
+`CAPSA_FTS_NORM=0`, and 60.0 % and 0.427 under the default (2026-12-12); no
 figure of the vector search stands there yet. A
 number is written only after it is measured, with its day and its conditions,
 and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
@@ -452,12 +453,14 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   command exits 1 naming what would go. `--exclude` leaves its patterns out:
   never linted, never stored, counted `excluded`; with `--prune` it needs
   `--yes`.
+- `capsa import --dry-run` is the import read as a plan and writes nothing: every file by the same comparison the import makes when it writes, and with `--prune` what it would take and whether the tenth would refuse it. It exits 1 when a concept would be created, updated or pruned, the bundle's own record change, or a prune be refused; a file kept or in conflict is no change. `edges` and `pending_chunks` are the bundle's as it stands — a plan relinks nothing and embeds nothing.
 - `capsa doctor`: a `warn` leaves `ready` true and names what to run — a role
   that may not create in its schema (a ledger at the head runs without it), a
   database whose storage has fsync off. A server that does not answer, and an
   index that exists with another definition, are failures: `ready: false`.
 - With `CAPSA_FTS_NORM=0` a word is matched whole: no prefix, no stemming
-  (`backend` finds `backend_runet_ip`). Under the default a Russian word is
+  (`backend` finds `backend_runet_ip`). Under the default a Russian word or an
+  English word is
   found by its stem, in any case or form, and an identifier is cut at its
   boundaries — a lower-case letter before an upper-case one, a digit beside a
   letter — so `memoryList` is found by `list` and `bge3` by `3`. A

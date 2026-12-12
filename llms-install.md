@@ -10,14 +10,15 @@ One database holds all of it. The tables, search by meaning (pgvector) and searc
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh
-capsa init --docker --bundle <an OKF directory> --slug kb --client opencode --apply
+capsa example --dir ~/kb
+capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr, and stdout stays the document alone.
+`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr, and stdout stays the document alone.
 
 The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
 
-Without a directory to import, drop `--bundle` and `--slug`. With a database that exists, `--docker` gives way to `--database URL`.
+Your own directory takes `--bundle` too. With a database that exists, `--docker` gives way to `--database URL`.
 
 Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. With Docker, `--local-embeddings` starts a local model. Without an endpoint the word search answers.
 

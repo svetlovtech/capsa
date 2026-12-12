@@ -200,6 +200,33 @@ paths:
                         type: boolean
                       kept_native:
                         type: integer
+                  obsidian:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      files_converted:
+                        type: integer
+                      files_skipped:
+                        type: integer
+                      links_resolved:
+                        type: integer
+                      links_ambiguous:
+                        type: integer
+                      links_unresolved:
+                        type: integer
+                      attachments_skipped:
+                        type: integer
+                      assets_skipped:
+                        type: integer
+                      tags_moved:
+                        type: integer
+                      types_given:
+                        type: integer
+                      keys_dropped:
+                        type: integer
+                  notice:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, an archive that is not one or that ends early, an entry that is not a regular file or a directory, a name that is not a plain relative path, an exclude the scan cannot read, a bundle whose line looks like a secret (allow-secrets stores it as written); 415 a body of another content type, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
