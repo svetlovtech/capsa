@@ -6,6 +6,8 @@ import { BASE, Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 import { defaultChoice } from './status-lines.js'
+import Misses from './misses.jsx'
+import { MISS_DAYS, askOf, takeAsk } from './misses-data.js'
 import * as walker from './walker.js'
 
 // The search playground: the query an agent sent, run leg by leg — the
@@ -16,8 +18,11 @@ import * as walker from './walker.js'
 // without one shows nothing of it — no disabled select, no «On». Its three
 // choices are Default, On and Off: Default sends no `rerank`, and each leg is
 // left to the server's switch, which the option's words say as /status gives
-// them. The query log lives in Activity alone; its «Run again» opens
-// /search#again-<id>. The
+// them. The query log's rows live in Activity alone; its «Run again» opens
+// /search#again-<id>. What the agents asked and did not find — the searches
+// that found nothing or weakly — has its one home here, under the hits: a
+// row's words run on this screen, and Today's card sends its words here
+// through the page's memory. The
 // query is content: it lives in the page's memory alone — never in the
 // URL, never in a storage.
 
@@ -135,11 +140,16 @@ export default function SearchScreen({ me }) {
   // other mount is a new one.
   const [back] = useState(() => walker.returning('/search'))
   const last = back ? shown : null
-  const [text, setText] = useState(() => (last ? last.text : ''))
-  const [legs, setLegs] = useState(() => (last ? last.legs : ['vector']))
+  // The words Today's card left for this screen, if any: they run once, in the
+  // legs the search was logged with and in its base.
+  const [ask] = useState(() => (last ? null : takeAsk()))
+  const [text, setText] = useState(() => (last ? last.text : ask ? ask.text : ''))
+  const [legs, setLegs] = useState(() => (last ? last.legs : ask ? ask.legs : ['vector']))
   const [rerank, setRerank] = useState(() => (last ? last.rerank : 'default'))
   const [limit, setLimit] = useState(() => (last ? last.limit : 5))
-  const [bundle, setBundle] = useState(() => (last ? last.bundle : ''))
+  const [bundle, setBundle] = useState(() => (last ? last.bundle : ask ? ask.bundle : ''))
+  // The window of the block under the hits: seven days or thirty.
+  const [missDays, setMissDays] = useState(MISS_DAYS[0])
   const [bundles, setBundles] = useState(() => (last ? last.bundles : null))
   const [server, setServer] = useState(() => (last ? last.server : null))
   const [answers, setAnswers] = useState(() => (last ? last.answers : {}))
@@ -189,12 +199,15 @@ export default function SearchScreen({ me }) {
   // denied: a row was asked of a session that is not answered the query log.
   const [denied, setDenied] = useState(false)
 
-  async function run(query, chosen = legs, withRerank = rerank) {
+  // base is the base the search is of: the picker's for a search of the
+  // user's own, and a row's own for a row of the list under the hits — never
+  // the picker's state read by this closure, which is a render behind.
+  async function run(query, chosen = legs, withRerank = rerank, base = bundle) {
     const request = ++replay.current
     const params = new URLSearchParams({ q: query, limit: String(limit) })
     // Default sends no rerank: the switch of each leg that answers decides.
     if (withRerank === 'on' || withRerank === 'off') params.set('rerank', withRerank)
-    if (bundle) params.set('bundle', bundle)
+    if (base) params.set('bundle', base)
     setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading' }])))
     await Promise.all(
       chosen.map(async (id) => {
@@ -252,6 +265,23 @@ export default function SearchScreen({ me }) {
       if (mine === replay.current) setReplayError(err)
     }
   }
+  useEffect(() => {
+    if (ask) run(ask.text, ask.legs)
+  }, [])
+
+  // A row of the block under the hits: its words run here, in the legs its
+  // search was logged with and in its own base — the picker then shows the
+  // row's base. The ask carries the base to `run` itself: the picker's state
+  // set here is a render away, and a row of a base other than the picker's
+  // would be searched in the picker's.
+  function askRow(row) {
+    const { text, legs: chosen, bundle: base } = askOf(row)
+    setLegs(chosen)
+    setBundle(base)
+    setText(text)
+    run(text, chosen, rerank, base)
+  }
+
   // The effect runs once, with the first render's lookup: the ref keeps the
   // one of the latest, with the limit and the bundle as they are now.
   const latest = useRef(null)
@@ -332,6 +362,22 @@ export default function SearchScreen({ me }) {
           <Leg key={leg.id} leg={leg} state={answers[leg.id] || {}} onMore={again} onOpen={fromHits} />
         ))}
       </div>
+      <Misses
+        key={missDays}
+        days={missDays}
+        heading="What they asked and did not find"
+        id="search-misses"
+        onAsk={askRow}
+        head={
+          <div className="miss-window" role="group" aria-label="The window of the list">
+            {MISS_DAYS.map((d) => (
+              <button key={d} type="button" aria-pressed={d === missDays} onClick={() => setMissDays(d)}>
+                {d} days
+              </button>
+            ))}
+          </div>
+        }
+      />
     </View>
   )
 }

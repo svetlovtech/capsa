@@ -305,3 +305,29 @@ func (s *Store) DeleteBundle(ctx context.Context, slug string, audit *store.Audi
 	}
 	return nil
 }
+
+// BundleSlugs answers the slugs of the bundles of the given ids — one statement over the registry's key, with no
+// count. An id no bundle has is left out; none asked is none answered.
+func (s *Store) BundleSlugs(ctx context.Context, ids []string) (map[string]string, error) {
+	const op = "bundle slugs"
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, slug FROM bundles WHERE id = ANY($1::text[])`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, slug string
+		if err := rows.Scan(&id, &slug); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+		}
+		out[id] = slug
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	return out, nil
+}
