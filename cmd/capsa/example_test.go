@@ -172,11 +172,11 @@ func TestExampleNamesTheNextCommand(t *testing.T) {
 		homeFile bool
 		next     string
 	}{
-		{"a database named by the environment", [][2]string{{envDatabaseURL, aDatabase}}, false, anImport,},
-		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport,},
-		{"a database named by the default home's env file", nil, true, anImport,},
-		{"a database beside a server", [][2]string{{envDatabaseURL, aDatabase}, {serverEnv, aServer}}, false, anImport,},
-		{"no door, as on a machine that has no capsa yet", nil, false, setup,},
+		{"a database named by the environment", [][2]string{{envDatabaseURL, aDatabase}}, false, anImport},
+		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport},
+		{"a database named by the default home's env file", nil, true, anImport},
+		{"a database beside a server", [][2]string{{envDatabaseURL, aDatabase}, {serverEnv, aServer}}, false, anImport},
+		{"no door, as on a machine that has no capsa yet", nil, false, setup},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
