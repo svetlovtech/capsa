@@ -1,0 +1,164 @@
+package example
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// smoke is the bundle the test imports: the one this package's files are held to.
+const smoke = "../../testdata/smoke"
+
+// TestBundleIsTheSmokeBundle holds the bundle to testdata/smoke, file by file
+// and byte for byte: the two are one bundle, and neither moves without the
+// other.
+func TestBundleIsTheSmokeBundle(t *testing.T) {
+	require.Equal(t, treeOf(t, os.DirFS(smoke)), treeOf(t, Bundle))
+}
+
+// treeOf is every file of a tree with its bytes, by its slash-separated path.
+func treeOf(t *testing.T, fsys fs.FS) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		files[p] = data
+		return nil
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	return files
+}
+
+// entriesOf is every path under a directory, the directories too, as it stands.
+func entriesOf(t *testing.T, dir string) []string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if rel != "." {
+			paths = append(paths, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return paths
+}
+
+// The bundle lints to zero errors wherever Write puts it, and Write answers
+// its files.
+func TestWriteLintsClean(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "kb")
+	n, err := Write(dir)
+	require.NoError(t, err)
+	assert.Equal(t, len(treeOf(t, Bundle)), n)
+	assert.Equal(t, treeOf(t, Bundle), treeOf(t, os.DirFS(dir)))
+
+	bundle, err := okf.ScanBundle(dir)
+	require.NoError(t, err)
+	report, err := okf.LintBundle(bundle, okf.LintOptions{})
+	require.NoError(t, err)
+	assert.Zero(t, report.Errors, "the written bundle is conformant")
+}
+
+// A directory that holds anything is refused, and so is a path that is a file:
+// nothing is written, and what stood stands as it was.
+func TestWriteRefusesWhatStands(t *testing.T) {
+	tests := []struct {
+		name string
+		hold func(t *testing.T, path string)
+		want error
+	}{
+		{"a file", func(t *testing.T, path string) {
+			require.NoError(t, os.WriteFile(filepath.Join(path, "notes.md"), []byte("mine"), fileMode))
+		}, ErrNotEmpty},
+		{"a hidden file", func(t *testing.T, path string) {
+			require.NoError(t, os.WriteFile(filepath.Join(path, ".DS_Store"), nil, fileMode))
+		}, ErrNotEmpty},
+		{"an empty directory", func(t *testing.T, path string) {
+			require.NoError(t, os.Mkdir(filepath.Join(path, "sub"), dirMode))
+		}, ErrNotEmpty},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "kb")
+			require.NoError(t, os.Mkdir(dir, dirMode))
+			tt.hold(t, dir)
+			before := entriesOf(t, dir)
+
+			n, err := Write(dir)
+
+			assert.Zero(t, n)
+			require.ErrorIs(t, err, tt.want)
+			assert.Equal(t, before, entriesOf(t, dir), "nothing was written")
+		})
+	}
+	t.Run("a file where the directory should be", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "kb")
+		require.NoError(t, os.WriteFile(path, []byte("mine"), fileMode))
+
+		n, err := Write(path)
+
+		assert.Zero(t, n)
+		require.ErrorIs(t, err, ErrNotDirectory)
+		raw, readErr := os.ReadFile(path)
+		require.NoError(t, readErr)
+		assert.Equal(t, "mine", string(raw), "the file stands as it was")
+	})
+}
+
+// A file that cannot be written takes back those written before it: the
+// directory is as it was — absent when Write made it, empty when it stood.
+func TestWriteTakesBackWhatAFailedWriteLeft(t *testing.T) {
+	previous := writeOne
+	t.Cleanup(func() { writeOne = previous })
+	var calls int
+	writeOne = func(dir, name string) error {
+		calls++
+		if calls == 3 {
+			return errors.New("the disk is full")
+		}
+		return previous(dir, name)
+	}
+
+	for _, stood := range []string{"absent", "empty"} {
+		t.Run(stood, func(t *testing.T) {
+			calls = 0
+			dir := filepath.Join(t.TempDir(), "kb")
+			if stood == "empty" {
+				require.NoError(t, os.Mkdir(dir, dirMode))
+			}
+
+			n, err := Write(dir)
+
+			assert.Zero(t, n)
+			require.ErrorContains(t, err, "the disk is full")
+			entries, err := os.ReadDir(dir)
+			if stood == "absent" {
+				require.ErrorIs(t, err, fs.ErrNotExist, "the directory Write made is gone")
+				return
+			}
+			require.NoError(t, err)
+			assert.Empty(t, entries, "the directory that stood is empty again")
+		})
+	}
+}
