@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
 import { Failure, Loading, View, When, dayKey } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
@@ -104,19 +105,24 @@ function countQueries(rows, days) {
 }
 
 // loadPulse reads the two listings and counts them; the server counts when a
-// listing is cut or may not be read.
-export async function loadPulse(days) {
+// listing is cut or may not be read. The listings are the installation's: with
+// `listings` false — a user's session, which is not answered them — neither is
+// asked and capsa counts alone: /pulse answers a session over the bases it is
+// given.
+export async function loadPulse(days, { listings = true } = {}) {
   let audit = []
   let queries = []
   let listingError = null
-  try {
-    const [a, q] = await Promise.all([api.get(`/api/admin/audit?limit=${LIMIT}`), api.get(`/api/admin/queries?limit=${LIMIT}`)])
-    audit = a.audit || []
-    queries = q.queries || []
-  } catch (e) {
-    listingError = e
+  if (listings) {
+    try {
+      const [a, q] = await Promise.all([api.get(`/api/admin/audit?limit=${LIMIT}`), api.get(`/api/admin/queries?limit=${LIMIT}`)])
+      audit = a.audit || []
+      queries = q.queries || []
+    } catch (e) {
+      listingError = e
+    }
   }
-  const byServer = Boolean(listingError) || audit.length >= LIMIT || queries.length >= LIMIT
+  const byServer = !listings || Boolean(listingError) || audit.length >= LIMIT || queries.length >= LIMIT
   const pulse = byServer
     ? await api.get(`/api/admin/pulse?days=${days}`)
     : { changes: countChanges(audit, windowDays(days)), queries: countQueries(queries, windowDays(days)) }
@@ -299,7 +305,9 @@ function Lines({ hours }) {
 
 export const emptyCells = (cells) => cells.reduce((sum, c) => sum + c.empty, 0)
 
-export default function PulseScreen() {
+export default function PulseScreen({ me }) {
+  // The two listings are the installation's: a user's session is not asked them, and capsa counts over the bases it is given.
+  const admin = isAdmin(me)
   const [days, setDays] = useState(30)
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
@@ -316,14 +324,14 @@ export default function PulseScreen() {
     let live = true
     setData(null)
     setError(null)
-    loadPulse(days).then(
+    loadPulse(days, { listings: admin }).then(
       (d) => live && setData(d),
       (e) => live && setError(e),
     )
     return () => {
       live = false
     }
-  }, [days, refresh])
+  }, [days, refresh, admin])
 
   const setDay = (next) => {
     const url = new URL(window.location.href)
