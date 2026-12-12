@@ -178,6 +178,28 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		rank = c.Rank
 	}
 	var left *store.TaskNote
+	// The registry's row of the base is held before anything of the concept is read and decided. A write that chose
+	// the home before a move committed finds nothing under the key, and the version it asks for would read as a
+	// conflict: it answers ErrMoved — which the caller sends again, into the database the registry names —, never a
+	// conflict, which it would not.
+	stands := !draft
+	if draft {
+		// The bundle may stand by now: another request's, under the slug.
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM bundles WHERE slug = $1`, b.Slug).Scan(&id)
+		switch {
+		case err == nil:
+			b, stands = &store.Bundle{ID: id, Slug: b.Slug}, true
+		case !errors.Is(err, sql.ErrNoRows):
+			return res, read, fmt.Errorf("upsert concept: %w", mapErr(err))
+		}
+	}
+	if stands {
+		// The base stands: the write holds its registry's row to its end, and answers ErrMoved when a move took the base.
+		if err := holdBase(ctx, tx, b.ID); err != nil {
+			return res, read, fmt.Errorf("upsert concept: %w", err)
+		}
+	}
 	{
 		stored, chunks, err := readStored(ctx, tx, key)
 		if err != nil {
@@ -192,24 +214,6 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			return res, read, &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
 		case stored != nil && o.MustNotExist:
 			return res, read, &store.VersionConflictError{Path: c.Path, Stored: stored.Version, MustNotExist: true}
-		}
-		stands := !draft
-		if draft {
-			// The bundle may stand by now: another request's, under the slug.
-			var id string
-			err := tx.QueryRowContext(ctx, `SELECT id FROM bundles WHERE slug = $1`, b.Slug).Scan(&id)
-			switch {
-			case err == nil:
-				b, stands = &store.Bundle{ID: id, Slug: b.Slug}, true
-			case !errors.Is(err, sql.ErrNoRows):
-				return res, read, fmt.Errorf("upsert concept: %w", mapErr(err))
-			}
-		}
-		if stands {
-			// The base stands: the write holds its registry's row to its end, and answers ErrMoved when a move took the base.
-			if err := holdBase(ctx, tx, b.ID); err != nil {
-				return res, read, fmt.Errorf("upsert concept: %w", err)
-			}
 		}
 		if stored != nil {
 			read = stored.Version

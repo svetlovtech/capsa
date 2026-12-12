@@ -561,6 +561,42 @@ func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
 	assert.ErrorIs(t, err, store.ErrNotFound)
 }
 
+// A checked write that chose the home before a move committed answers ErrMoved, never a conflict. The home forgot
+// the base's rows, so nothing stands under the key, and the write asks for a version: read as a conflict it would
+// fail the write, for the caller sends again an ErrMoved alone — and the destination holds that version. The
+// registry's row is held before anything of the concept is read: a single write, a list and a draft alike answer
+// ErrMoved. Before the fix they answered a version conflict.
+func TestACheckedWriteThatChoseTheHomeBeforeAMoveAnswersMoved(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	_, err := s.MigrateBase(ctx, b, dsn, open, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
+	require.NoError(t, err)
+	changed := &store.Concept{BundleID: "b1", Path: "x", Type: "Concept", Title: "x", Status: "stable", ContentHash: "changed"}
+	checked := store.WriteOptions{ExpectedVersion: 3}
+
+	_, err = s.UpsertConceptIn(ctx, changed, b, "agent", checked)
+	assert.ErrorIs(t, err, store.ErrMoved, "a single write")
+	var conflict *store.VersionConflictError
+	assert.False(t, errors.As(err, &conflict), "nothing under the key in the home is no conflict: the base moved")
+
+	_, at, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: changed, Options: checked}}, b, "agent")
+	assert.Equal(t, 0, at)
+	assert.ErrorIs(t, err, store.ErrMoved, "a list")
+
+	// A draft whose base stood and moved since the caller read the registry answers the same.
+	_, err = s.UpsertConceptIn(ctx, changed, &store.Bundle{Slug: "one"}, "agent", checked)
+	assert.ErrorIs(t, err, store.ErrMoved, "a draft")
+
+	var named *string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1'`).Scan(&named))
+	require.NotNil(t, named)
+	assert.Equal(t, name, *named)
+	left, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, left["concepts"], "nothing landed in the home")
+}
+
 // A write that began before a move holds its share of the registry's row: the move waits at the row and holds no
 // table meanwhile — so the write ends and is not stood in a cycle — and the write's rows are in the copy, not lost
 // between the read and the home's delete. The waiting is told by the server's locks, never by a sleep.
