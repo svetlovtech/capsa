@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -106,21 +107,38 @@ func (s *Service) relinkBundleWith(ctx context.Context, repo store.Store, slug s
 }
 
 // RelinkAll is the relink pass: every bundle is linked again from its stored
-// files — what the server runs once at its start, for a write that stopped
-// between its two steps. A bundle's failure ends the pass with what was
-// done before it — counted, as the answer says — and the next start tries again.
+// files on the store of its base — the home's bundles first, then those of
+// every base that has a database, one after another — what the server runs
+// once at its start, for a write that stopped between its two steps. A
+// bundle's failure ends the pass with what was done before it — counted, as
+// the answer says — and the next start tries again. A base whose database
+// cannot be opened is named in the log and left out: the pass goes on.
 func (s *Service) RelinkAll(ctx context.Context) (bundles, edges int, err error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
 		return 0, 0, fmt.Errorf("list bundles: %w", err)
 	}
-	for i := range rows {
-		n, err := s.relinkBundleWith(ctx, s.repo, rows[i].Slug, bundleManifest(&rows[i].Bundle))
-		if err != nil {
-			return bundles, edges, fmt.Errorf("relink %s: %w", rows[i].Slug, err)
+	for _, home := range []bool{true, false} {
+		for i := range rows {
+			if (rows[i].Database == "") != home {
+				continue
+			}
+			repo, done, err := s.holdStore(ctx, &rows[i].Bundle)
+			if errors.Is(err, ErrBaseDatabase) {
+				s.logger.Warn("capsa: the database of a base cannot be opened, the relink pass goes on without it", "pass", "relink", "base", rows[i].Slug)
+				continue
+			}
+			if err != nil {
+				return bundles, edges, fmt.Errorf("relink %s: %w", rows[i].Slug, err)
+			}
+			n, err := s.relinkBundleWith(ctx, repo, rows[i].Slug, bundleManifest(&rows[i].Bundle))
+			done()
+			if err != nil {
+				return bundles, edges, fmt.Errorf("relink %s: %w", rows[i].Slug, err)
+			}
+			bundles++
+			edges += n
 		}
-		bundles++
-		edges += n
 	}
 	return bundles, edges, nil
 }

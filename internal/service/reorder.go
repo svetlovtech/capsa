@@ -161,6 +161,8 @@ func taskColumn(rows []store.TypedConcept) []store.TypedConcept {
 // in creation order where nobody arranged it. It writes no content and no
 // transition, so no row.
 func (s *Service) FillTaskRanks(ctx context.Context) (int, error) {
-	n, err := s.repo.FillTaskRanks(ctx)
+	n, err := sum(ctx, s, "task_ranks", func(ctx context.Context, repo store.Store) (int, error) {
+		return repo.FillTaskRanks(ctx)
+	})
 	return n, wrap("fill task ranks", err)
 }

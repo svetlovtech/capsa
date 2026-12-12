@@ -16,32 +16,40 @@ var janitorToken = &store.Token{Name: JanitorActor, Scopes: []string{store.Scope
 
 // ReleaseExpiredTasks is the janitor: every in_progress task whose lease ran
 // out — or that has no lease at all — goes back to open, as a new version
-// written by JanitorActor. Returns how many tasks went back.
+// written by JanitorActor. The leases are expired in every database — the
+// home's first, then every base that has a database, one after another
+// (walkDatabases) — and a task is read and written through the store of its
+// base. Returns how many tasks went back, over every database.
 func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
-	stale, err := s.repo.ExpireTaskLeases(ctx, taskJanitorBatch)
-	if err != nil {
-		return 0, wrap("expire task leases", err)
-	}
 	released := 0
-	for _, st := range stale {
-		ok, err := s.releaseStale(ctx, st)
+	err := s.walkDatabases(ctx, "task_leases", func(ctx context.Context, repo store.Store, _ string) error {
+		stale, err := repo.ExpireTaskLeases(ctx, taskJanitorBatch)
 		if err != nil {
-			return released, err
+			return wrap("expire task leases", err)
 		}
-		if ok {
-			released++
-			countsOf().releases.With(releaseExpired).Inc()
+		for _, st := range stale {
+			ok, err := s.releaseStale(ctx, repo, st)
+			if err != nil {
+				return err
+			}
+			if ok {
+				released++
+				countsOf().releases.With(releaseExpired).Inc()
+			}
 		}
-	}
-	return released, nil
+		return nil
+	})
+	return released, err
 }
 
 // releaseStale is the janitor's write for one task whose lease it released:
 // `open`, as a new version of JanitorActor. It is a step of its own so that
 // a claim landing between the release and the write can be tested. The
-// write is conditional on no lease at all and on the version just read.
-func (s *Service) releaseStale(ctx context.Context, st store.StaleTask) (bool, error) {
-	c, err := s.repo.GetConcept(ctx, st.BundleID, st.Path)
+// write is conditional on no lease at all and on the version just read. The
+// task is read through repo — the store of the base its lease was released
+// on, never the home's for a base in a database of its own.
+func (s *Service) releaseStale(ctx context.Context, repo store.Store, st store.StaleTask) (bool, error) {
+	c, err := repo.GetConcept(ctx, st.BundleID, st.Path)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil // deleted meanwhile
 	}

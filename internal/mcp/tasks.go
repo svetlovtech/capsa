@@ -339,7 +339,7 @@ func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in t
 		return invalid("task_claim", "give path (this task) or next:true (the next ready task)"), out, nil
 	}
 	if err != nil {
-		return fail("task_claim", err), out, nil
+		return s.notFoundFailure(ctx, "task_claim", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
 	}
 	if task == nil {
 		return nil, out, nil // nothing ready: task:null
@@ -388,7 +388,7 @@ func (s *Server) taskNote(ctx context.Context, _ *gomcp.CallToolRequest, in task
 	}
 	note, err := s.svc.NoteTask(ctx, tok, in.Bundle, in.Path, in.Text)
 	if err != nil {
-		return fail("task_note", err), out, nil
+		return s.notFoundFailure(ctx, "task_note", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
 	}
 	out = taskNoteOutput{Bundle: in.Bundle, Path: in.Path, Note: noteRef{ID: note.ID, At: note.At}}
 	return nil, out, nil
@@ -436,7 +436,7 @@ func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in *taskU
 		return nil, nil, invalid("task_update", "unknown action %q", in.Action)
 	}
 	if err != nil {
-		return nil, nil, taskUpdateFailure(*in, err)
+		return nil, nil, s.taskUpdateFailure(ctx, in, err)
 	}
 	return v, note, nil
 }
@@ -447,13 +447,13 @@ func (s *Server) released(ctx context.Context, tok *store.Token, in *taskUpdateI
 	if in.Handoff == "" {
 		v, err := s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")
 		if err != nil {
-			return nil, nil, taskUpdateFailure(*in, err)
+			return nil, nil, s.taskUpdateFailure(ctx, in, err)
 		}
 		return v, nil, nil
 	}
 	out, err := s.svc.ReleaseTaskWithHandoff(ctx, tok, in.Bundle, in.Path, in.Handoff)
 	if err != nil {
-		return nil, nil, taskUpdateFailure(*in, err)
+		return nil, nil, s.taskUpdateFailure(ctx, in, err)
 	}
 	if out.Note == nil {
 		return out.ConceptView, nil, nil
@@ -464,14 +464,14 @@ func (s *Server) released(ctx context.Context, tok *store.Token, in *taskUpdateI
 // taskUpdateFailure is a transition's failure as the tool answers it: a task
 // no lease of this token holds names the way in, a missing task is not found
 // — and the service's own error is the answer for the rest.
-func taskUpdateFailure(in taskUpdateInput, err error) *gomcp.CallToolResult {
+func (s *Server) taskUpdateFailure(ctx context.Context, in *taskUpdateInput, err error) *gomcp.CallToolResult {
 	switch {
 	case errors.Is(err, service.ErrTaskNotClaimed):
 		// No lease of this token is on the task — never claimed, or
 		// released: the way in is the claim.
 		return fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path))
 	case errors.Is(err, store.ErrNotFound):
-		return notFound("task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
+		return s.notFound(ctx, "task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
 	}
 	return fail("task_update", err)
 }
