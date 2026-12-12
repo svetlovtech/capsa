@@ -133,10 +133,12 @@
 }
 
 /* A candidate's path breaks between its segments alone, as every path does (DESIGN.md): a segment
-   is a box of its own (`.rev-seg`) and is never cut between its characters. A segment wider than
-   the row is contained — it scrolls inside the row, and the page is not widened (headless
-   Chromium at 390 and at 360, 2026-12-12: every line of a long path ends in a slash, cut 0). The
-   box stands on the line's bottom, so its text sits where an inline's would. */
+   is a box of its own (`.rev-seg`) and is never cut between its characters — a hyphen inside it is
+   a place a line may break, so the box wraps nothing (`white-space: nowrap`). A segment wider than
+   the row is contained: it scrolls inside the row, and the page is not widened (headless Chromium
+   at 390 and at 360, 2026-12-12: a path of five long segments breaks after its slashes; a segment
+   with hyphens, wider than the row, is one line and scrolls, where without the rule it is two;
+   cut 0). The box stands on the line's bottom, so its text sits where an inline's would. */
 .rev-path {
   max-width: 100%;
   overflow-wrap: normal;
