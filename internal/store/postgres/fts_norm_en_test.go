@@ -62,7 +62,7 @@ func TestStemEN(t *testing.T) {
 		{"gaps", "gap"}, {"gas", "gas"}, {"this", "this"}, {"kiwis", "kiwi"}, {"ties", "tie"}, {"cries", "cri"},
 		{"pluses", "pluse"}, {"caresses", "caress"},
 		// Step 1b: eed in R1, and its three exceptions.
-		{"agreed", "agre"}, {"feed", "feed"}, {"succeed", "succeed"}, {"exceed", "exceed"}, {"proceed", "proceed"},
+		{"agreed", "agre"}, //nolint:misspell // the stem the page publishes{"feed", "feed"}, {"succeed", "succeed"}, {"exceed", "exceed"}, {"proceed", "proceed"},
 		{"plastered", "plaster"}, {"motoring", "motor"}, {"sing", "sing"}, {"conflated", "conflat"},
 		{"troubled", "troubl"}, {"hopping", "hop"}, {"tanned", "tan"}, {"falling", "fall"}, {"hissing", "hiss"},
 		{"add", "add"}, {"egg", "egg"}, {"off", "off"},
@@ -91,7 +91,7 @@ func TestStemEN(t *testing.T) {
 		{"communism", "communism"}, {"activate", "activ"}, {"effective", "effect"}, {"bowdlerize", "bowdler"},
 		{"section", "section"}, {"liquid", "liquid"},
 		// Step 5.
-		{"probate", "probat"}, {"rate", "rate"}, {"cease", "ceas"}, {"controll", "control"}, {"roll", "roll"},
+		{"probate", "probat"}, {"rate", "rate"}, {"cease", "ceas"}, {"controll", "control"}, //nolint:misspell // the stem the page publishes{"roll", "roll"},
 		{"same", "same"}, {"ohme", "ohm"}, {"love", "love"}, {"move", "move"}, {"home", "home"},
 		// The order of the steps: what one gives, a later one takes.
 		{"operator", "oper"}, {"rationalism", "ration"}, {"organization", "organiz"},
@@ -103,12 +103,15 @@ func TestStemEN(t *testing.T) {
 
 // TestStemENReady is what reaches the stemmer: lower-case letters a to z alone, and never an empty term.
 func TestStemENReady(t *testing.T) {
-	for term, ready := range map[string]bool{
-		"running": true, "run": true, "a": true,
-		"bge3": false, "e4021": false, "memorylist": true, "": false, "настройка": false,
-		"tablet ": false, "café": false, "i̇": false,
+	for _, c := range []struct {
+		term  string
+		ready bool
+	}{
+		{"running", true}, {"run", true}, {"a", true},
+		{"bge3", false}, {"e4021", false}, {"memorylist", true}, {"", false}, {"настройка", false},
+		{"tablet ", false}, {"café", false}, {"i̇", false},
 	} {
-		require.Equal(t, ready, stemENReady(term), "%q", term)
+		require.Equal(t, c.ready, stemENReady(c.term), "%q", c.term)
 	}
 }
 
@@ -117,11 +120,11 @@ func TestStemENReady(t *testing.T) {
 func TestNormWordsStemEN(t *testing.T) {
 	cases := []struct{ text, stem, before string }{
 		{"Running services", "run servic", "running services"},
-		{"running Run runs", "run run run", "running run runs"},
+		{"running Run runs", "run run run", "running run runs"}, //nolint:dupword // three words, one stem
 		{"The caches were replicated", "the cach were replic", "the caches were replicated"},
 		{"настройка Настройки", "настройк настройк", "настройк настройк"},
 		{"memoryList 404Error bge3", "memori list 404 error bge 3", "memory list 404 error bge 3"},
-		{"v2running running2", "v 2 run run 2", "v 2 running running 2"},
+		{"v2running running2", "v 2 run run 2", "v 2 running running 2"}, //nolint:dupword // two words, one stem
 		{"café Café", "café café", "café café"},
 		{"ёжики ЁЖИКИ", "ежик ежик", "ежик ежик"},
 	}

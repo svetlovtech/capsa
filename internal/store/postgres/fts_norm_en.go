@@ -299,18 +299,20 @@ func enStep4(b []byte, p2 int) []byte {
 // another l.
 func enStep5(b []byte, p1, p2 int) []byte {
 	n := len(b)
+	// The stem without the letter the step asks about.
+	n--
 	switch {
-	case enEnds(b, "e") && (n-1 >= p2 || n-1 >= p1 && !enShortSyllable(b[:n-1])):
-		return b[:n-1]
-	case enEnds(b, "ll") && n-1 >= p2:
-		return b[:n-1]
+	case enEnds(b, "e") && (n >= p2 || n >= p1 && !enShortSyllable(b[:n])):
+		return b[:n]
+	case enEnds(b, "ll") && n >= p2:
+		return b[:n]
 	}
 	return b
 }
 
 // enLongest is the first of a step's suffixes that a word ends with — the longest, as the table is ordered — and
 // what takes its place; 0 when none fits.
-func enLongest(b []byte, table []enRule) (int, string) {
+func enLongest(b []byte, table []enRule) (size int, by string) {
 	for _, r := range table {
 		if enEnds(b, r.suffix) {
 			return len(r.suffix), r.by
@@ -330,7 +332,7 @@ var enExceptional = map[string]string{
 
 // stemENReady reports whether a term, lower case, is a word for the English stemmer: the letters a to z alone.
 func stemENReady(t string) bool {
-	for i := 0; i < len(t); i++ {
+	for i := range t {
 		if t[i] < 'a' || t[i] > 'z' {
 			return false
 		}
