@@ -59,6 +59,17 @@ base already carries. Nothing of capsa is in it and it holds no key.
   runs it; on a data directory made before the line, an administrator runs it
   by hand. The binary reads neither of the two and needs neither: `capsa
   doctor` does not ask for them.
+- `pg_trgm` 1.6 is PostgreSQL's own, in the base's package, and is a **trusted**
+  extension: its control file in the image says `trusted = true`, and it was
+  measured there on 2026-12-12 — a role with no superuser's right and no
+  `CREATEDB` created it in a database it owns. The migration `0017` runs
+  `CREATE EXTENSION IF NOT EXISTS pg_trgm` in capsa's database at the upgrade. A
+  role that may not create in that database — not its owner, on an instance an
+  administrator keeps — gets it from the administrator before the upgrade:
+  `CREATE EXTENSION pg_trgm;` in capsa's database, once. Without it the server
+  refuses the migration — `permission denied to create extension "pg_trgm"`,
+  measured the same day — and nothing after it is applied
+  ([troubleshooting.md](troubleshooting.md)).
 - The NOTICE of the three (their copyright lines and the PostgreSQL Licence)
   is copied into the image at `/usr/share/doc/capsa-db/NOTICE` from
   [licenses/CAPSA-DB-NOTICE.txt](licenses/CAPSA-DB-NOTICE.txt).
@@ -410,6 +421,7 @@ Each is one statement, and no model is in the path of either search.
 | `chunks_by_words` | `chunks.text`, BM25 under `text_config = 'simple'` | By the migration `0002`, with the schema. |
 | `chunks_by_vector` | `embedding::vector(n)` by cosine distance (HNSW), where a vector stands and is `n` wide | When a store opens, at the width of the model in use. A second start changes nothing; a start at another width replaces it; a store with no width builds none. |
 | `chunks_by_norm_words` | `chunks.text_norm`, BM25 under `simple` | When the word search's normalisation is turned on for a store, and by nothing else. |
+| `chunks_by_trgm` | `chunks.text_norm`, trigrams under `gin_trgm_ops` (pg_trgm) | By the migration `0017`, at the upgrade; read by the nearest words' answer alone. |
 
 The vector column has no width, so its index is over the expression that casts
 to the provider's width, under a predicate that keeps out every vector of
@@ -637,11 +649,24 @@ many wait — a pass begins with it — and `capsa stats` answers it as
 the search reads a chunk's text. A chunk a later write takes over keeps the
 column as it had it, empty or not.
 
+### The nearest words
+
+When the word search answers no row — in the hybrid, when neither leg does —
+`SearchSimilar` answers the chunks nearest to the query:
+`word_similarity($1, k.text_norm)` above 0.6 through `<%`, the twenty most
+similar first, on the filter the two searches share. The threshold holds for its
+statement alone: a read-only transaction, `SET LOCAL`. `<%` is a bitmap index
+scan on `chunks_by_trgm`, and the similarity is computed on the candidates alone;
+an order by a `similarity()` computed on every row is a sequential scan, and is
+asked nowhere. The normalisation off, the column stands empty and nothing is
+answered. The figures and their day are in [the benchmark](benchmark.md).
+
 ### The grep
 
-The grep builds no index, and `EnsureSubstring` answers nil. A trigram index
-would be a third extension for an administrator to install. The grep is one
-statement, `strpos(lower(k.text), lower($1)) > 0`, on the same filter as the
+The grep builds no index of its own, and `EnsureSubstring` answers nil. The
+trigram index is the nearest words' (above), over the normalised words alone;
+the grep reads a chunk's text as written. The grep is one statement,
+`strpos(lower(k.text), lower($1)) > 0`, on the same filter as the
 two searches, in the order of the concepts' keys and the chunks' places. It
 ranks nothing and every hit's score is zero. Its cost is a scan of the chunks
 of the concepts the filter keeps, and no search of the product calls it:
