@@ -30,7 +30,9 @@ func TestInitStoredPasswordIsTheFormTheServerKeeps(t *testing.T) {
 	require.Equal(t, "4096", strings.Split(parts[1], ":")[0])
 	require.Len(t, strings.Split(parts[2], ":"), 2)
 	require.NotContains(t, stored, initTestWord)
-	require.NotContains(t, stored, "md5")
+	// A verifier in md5's form begins with md5. The salt is random, and these three letters can stand
+	// in the body of a SCRAM verifier by chance: the form is asked of the head alone.
+	require.False(t, strings.HasPrefix(stored, "md5"))
 }
 
 func TestInitServerFactsAbsentNamesWhatNoSQLCanInstall(t *testing.T) {
