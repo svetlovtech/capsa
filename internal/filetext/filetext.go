@@ -5,9 +5,9 @@
 // headings, paragraphs, lists, code, links, emphasis, quotes and tables, never
 // the head — by golang.org/x/net/html; a DOCX and an XLSX by a reader of their
 // own — every sheet a table of its header and its first rows, a cell at most
-// 200 characters; a picture by its header alone. The format is read from the
-// bytes' first eight bytes, a
-// zip archive by the part that opens it; the media type and the name choose
+// 200 characters; a PDF by a command; a picture by its header alone. The
+// format is read from the bytes' first eight bytes, a zip archive by the part
+// that opens it; the media type and the name choose
 // between two readers a mark leaves open — a text is HTML or plain — and never
 // overrule the bytes. A format no reader takes is refused by name, the
 // list of what is taken in the error. A picture, a scan and an empty file are a
@@ -24,8 +24,10 @@
 //     runs past it by itself: it is cut at the end of a line and counted among
 //     those left out. A rune is never cut.
 //
-// No model is called, and no document leaves the process but a PDF — read by the
-// command the administrator names, through a pipe and never a shell.
+// No model is called, and no document leaves the process but a PDF — read by
+// the command the administrator names, through a pipe and never a shell, in
+// the time and the size its options give (pdf.go says their defaults). A scan
+// — a PDF of no text layer — is no text read, never an error.
 package filetext
 
 import (
@@ -110,8 +112,13 @@ func (res *Result) Body() string {
 type Options struct {
 	// PDFCommand names the program that reads a PDF: its words apart, never a
 	// shell. Empty: pdftotext -layout - - when pdftotext is on the path, and
-	// otherwise no PDF is read.
+	// otherwise no PDF is read (ErrNoPDFReader).
 	PDFCommand []string
+	// PDFTimeout is how long the command may run; zero is the package's default.
+	PDFTimeout time.Duration
+	// PDFMaxBytes is the largest text the command may answer, the rest cut and
+	// said in a warning; zero is the package's default.
+	PDFMaxBytes int
 }
 
 // Reader reads a document's text, each format by its own reader behind the one Read.
@@ -155,6 +162,7 @@ var readers = []readerEntry{
 	{"html", "html", readHTML},
 	{"docx", "docx", readDOCX},
 	{"xlsx", "xlsx", readXLSX},
+	{"pdf", "pdf", readPDF},
 	{"png", "image", readImage},
 	{"jpeg", "image", readImage},
 	{"gif", "image", readImage},

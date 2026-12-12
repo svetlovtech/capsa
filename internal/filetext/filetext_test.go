@@ -121,7 +121,6 @@ func TestAFormatNoReaderTakesIsRefusedByName(t *testing.T) {
 		{"a RIFF container that is not a picture", "audio/wav", "binary", "voice.wav", append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, 20)...)},
 		{"bytes no text holds", "application/octet-stream", "binary", "blob", []byte{0, 1, 2, 3, 4, 5, 6, 7, 8}},
 		{"UTF-16 by its mark", "text/plain", "utf-16", "note.txt", []byte("\xff\xfeH\x00i\x00")},
-		{"a PDF by its bytes, the media type notwithstanding", "text/plain", "pdf", "note.txt", []byte("%PDF-1.7\n1 0 obj\n")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -131,7 +130,7 @@ func TestAFormatNoReaderTakesIsRefusedByName(t *testing.T) {
 			var refused *UnsupportedError
 			require.ErrorAs(t, err, &refused)
 			assert.Equal(t, c.format, refused.Format)
-			assert.Equal(t, "no reader takes the format \""+c.format+"\": taken are txt, html, docx, xlsx, image", err.Error())
+			assert.Equal(t, "no reader takes the format \""+c.format+"\": taken are txt, html, docx, xlsx, pdf, image", err.Error())
 		})
 	}
 }

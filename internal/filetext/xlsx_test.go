@@ -35,5 +35,5 @@ func TestXLSXIsNamedByItsPart(t *testing.T) {
 	_, err := readRaw(t, zipOf(t, "content.xml", "<x/>"))
 	var unsupported *UnsupportedError
 	require.ErrorAs(t, err, &unsupported)
-	assert.Equal(t, []string{"txt", "html", "docx", "xlsx", "image"}, unsupported.Taken)
+	assert.Equal(t, []string{"txt", "html", "docx", "xlsx", "pdf", "image"}, unsupported.Taken)
 }
