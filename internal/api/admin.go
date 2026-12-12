@@ -157,6 +157,9 @@ func (h *Handler) wrapped(next http.Handler) http.Handler {
 // (route.bearerScope). Inside each stands the door of the tool groups, the line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 	held := h.holding(rt.group, rt.h)
+	if rt.owners {
+		held = h.owning(held) // who the caller is on the base is asked before the door of the groups
+	}
 	if rt.admin {
 		gate := bearer.WrapAdminAs
 		if rt.console {
@@ -331,7 +334,8 @@ func errorStatus(err error) int {
 	switch {
 	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEnvAdmin):
+	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEnvAdmin),
+		errors.Is(err, service.ErrBelowOwner), errors.Is(err, service.ErrOwnersHand), errors.Is(err, service.ErrMemberIsAdmin):
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrSecrets),
 		errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
@@ -343,7 +347,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind),
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
-		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup):
+		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),

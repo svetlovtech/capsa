@@ -312,13 +312,13 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	return b, nil
 }
 
-// UpdateBundle changes the title and the description of a base as they are given, by the hand named: below an
-// owner is ErrBelowOwner. They are written and validated as CreateBundle writes and validates them — an empty
-// title is the slug — and the slug never changes: it is the record's key. The version and the settings stand. The
-// same record again moves nothing and writes no row. The audit row is `bundle.update`, with the slug; a base in a
+// UpdateBundle changes the title and the description of a base as they are given — nil leaves one as it stands —,
+// by the hand named: below an owner is ErrBelowOwner. They are written and validated as CreateBundle writes and
+// validates them — an empty title is the slug — and the slug never changes: it is the record's key. The version and
+// the settings stand. The same record again moves nothing and writes no row. The audit row is `bundle.update`, with the slug; a base in a
 // database of its own is told what the home says of it, as an import tells it (ownRecord), and a row of its own
 // that cannot be written is said by the error, the home's record standing changed: the next import finishes it.
-func (s *Service) UpdateBundle(ctx context.Context, actor, slug, title, description string, by Standing) (*store.Bundle, error) {
+func (s *Service) UpdateBundle(ctx context.Context, actor, slug string, title, description *string, by Standing) (*store.Bundle, error) {
 	if by == BelowOwner {
 		return nil, ErrBelowOwner
 	}
@@ -326,13 +326,20 @@ func (s *Service) UpdateBundle(ctx context.Context, actor, slug, title, descript
 	if err != nil {
 		return nil, err
 	}
-	if title == "" {
-		title = slug
+	name, text := b.Title, b.Description
+	if title != nil {
+		name = *title
 	}
-	if b.Title == title && b.Description == description {
+	if description != nil {
+		text = *description
+	}
+	if name == "" {
+		name = slug
+	}
+	if b.Title == name && b.Description == text {
 		return b, nil
 	}
-	stored, err := s.repo.UpdateBundle(ctx, slug, title, description,
+	stored, err := s.repo.UpdateBundle(ctx, slug, name, text,
 		&store.AuditRow{Actor: actor, Action: "bundle.update", Extra: map[string]any{"slug": slug}})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

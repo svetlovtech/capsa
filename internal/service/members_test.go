@@ -145,12 +145,12 @@ func TestTheRecordAndTheDeletionOfABaseByAnOwner(t *testing.T) {
 	}
 
 	// Below an owner nothing is written.
-	_, err := svc.UpdateBundle(ctx, ownerActor, "docs", "New", "", BelowOwner)
+	_, err := svc.UpdateBundle(ctx, ownerActor, "docs", new("New"), new(""), BelowOwner)
 	require.ErrorIs(t, err, ErrBelowOwner)
 	require.ErrorIs(t, svc.DeleteBundleAs(ctx, ownerActor, "docs", "docs", BelowOwner), ErrBelowOwner)
 
 	// The record: as given, the slug standing.
-	b, err := svc.UpdateBundle(ctx, ownerActor, "docs", "The docs", "How we write", Owner)
+	b, err := svc.UpdateBundle(ctx, ownerActor, "docs", new("The docs"), new("How we write"), Owner)
 	require.NoError(t, err)
 	assert.Equal(t, "docs", b.Slug)
 	assert.Equal(t, "The docs", b.Title)
@@ -161,20 +161,28 @@ func TestTheRecordAndTheDeletionOfABaseByAnOwner(t *testing.T) {
 	assert.Equal(t, "How we write", stored.Description)
 
 	// An empty title is the slug, as on a creation; an empty description empties it.
-	b, err = svc.UpdateBundle(ctx, ownerActor, "ops", "", "", Owner)
+	b, err = svc.UpdateBundle(ctx, ownerActor, "ops", new(""), new(""), Owner)
 	require.NoError(t, err)
 	assert.Equal(t, "ops", b.Title)
 	assert.Empty(t, b.Description)
 
 	// The same record again moves nothing: no row.
 	before, _ := rowsOf("bundle.update")
-	_, err = svc.UpdateBundle(ctx, ownerActor, "ops", "", "", Owner)
+	_, err = svc.UpdateBundle(ctx, ownerActor, "ops", new(""), new(""), Owner)
 	require.NoError(t, err)
 	after, _ := rowsOf("bundle.update")
 	assert.Equal(t, before, after, "the same record again writes no row")
 
+	// A change that gives nothing moves nothing: no row.
+	before, _ = rowsOf("bundle.update")
+	same, err := svc.UpdateBundle(ctx, ownerActor, "ops", nil, nil, Owner)
+	require.NoError(t, err)
+	assert.Equal(t, "ops", same.Title)
+	after, _ = rowsOf("bundle.update")
+	assert.Equal(t, before, after, "a change that gives nothing writes no row")
+
 	// An unknown base.
-	_, err = svc.UpdateBundle(ctx, ownerActor, "nope", "New", "", Owner)
+	_, err = svc.UpdateBundle(ctx, ownerActor, "nope", new("New"), new(""), Owner)
 	assert.ErrorIs(t, err, ErrNoBundle)
 	assert.ErrorIs(t, svc.DeleteBundleAs(ctx, ownerActor, "nope", "nope", Owner), ErrNoBundle)
 
