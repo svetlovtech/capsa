@@ -1018,14 +1018,18 @@ func onePerConcept(hits []store.Hit, n int) []store.Hit {
 
 // diversify keeps at most maxPerConcept chunks of one concept among the first diversityWindow
 // hits, so one long document cannot fill the whole answer. A hit that is the first of its concept is
-// never skipped. A limit of zero or less answers no hit and makes nothing: the capacity is cut to
-// the limit only once the limit is known to be a count — a negative one would be a capacity make
-// refuses with a panic, not an answer.
+// never skipped. A limit of zero or less answers no hit and makes nothing, and the slice is made
+// with the capacity the answer needs at most: the number of the hits the limit names, taken from
+// the hits and never from the limit alone.
 func diversify(hits []store.Hit, limit int) []store.Hit {
 	if limit <= 0 {
 		return nil
 	}
-	out := make([]store.Hit, 0, min(len(hits), limit))
+	named := hits
+	if limit < len(hits) {
+		named = hits[:limit]
+	}
+	out := make([]store.Hit, 0, len(named))
 	perConcept := map[conceptKey]int{}
 	for i := range hits {
 		if len(out) >= limit {
