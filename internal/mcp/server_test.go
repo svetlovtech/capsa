@@ -1119,6 +1119,226 @@ func groupRow(rows any, key string) map[string]any {
 	return nil
 }
 
+// reviewLitter is the bundle a review is read on over MCP, in path order: every reason at least once and
+// what is no candidate — a deprecated concept outside a loop. The words of its titles, descriptions and
+// bodies must never reach an answer.
+var reviewLitter = []struct{ path, content string }{
+	{"services/joy.md", "---\ntype: Service\ntitle: The joy of the service\ndescription: What it feels like\nstale_after: 2020-01-01\n---\n# joy\n\nSee [bridge](chat.md).\n"},
+	{"services/chat.md", "---\ntype: Service\ntitle: The bridge\ndescription: How they talk\n---\n# chat\n\nSee [retired](../old/retired.md) and [joy](joy.md).\n"},
+	{"old/retired.md", "---\ntype: Service\ntitle: Retired quietly\ndescription: Was here once\nstatus: deprecated\nsuperseded_by: /services/chat.md\n---\n# retired\n\nSee [gone](gone.md).\n"},
+	{"old/first.md", "---\ntype: Note\ntitle: First turn\ndescription: Half a loop\nstatus: deprecated\nsuperseded_by: /old/second.md\n---\n# first\n"},
+	{"old/second.md", "---\ntype: Note\ntitle: Second turn\ndescription: The other half\nstatus: deprecated\nsuperseded_by: /old/first.md\n---\n# second\n"},
+	{"run/notes.md", "---\ntype: How-to\ntitle: Field notes\ndescription: Taken alone\n---\n# notes\n"},
+	{"run/other-notes.md", "---\ntype: How-to\ntitle: field notes\ndescription: Taken alone too\n---\n# other\n"},
+	{"run/deploy.md", "---\ntype: How-to\ntitle: Deploy\ndescription: How to\n---\n# deploy\n\nSee [gone](gone.md), [missing](missing.md) and [joy](../services/joy.md).\n"},
+	{"tasks/stale.md", "---\ntype: Task\ntitle: An old task\ndescription: Never closed\nstatus: open\nstale_after: 2020-01-01\n---\n# stale\n"},
+	{"notes/orphan.md", "---\ntype: Note\ntitle: An orphan\ndescription: Linked by nobody\n---\n# Orphan\n\nAlone in the dark.\n"},
+}
+
+// reviewOrder is the litter's review: the rare and the grave first, the numerous last, a tie in path order.
+var reviewOrder = []string{"services/joy", "tasks/stale", "run/notes", "run/other-notes", "old/first", "old/second", "services/chat", "notes/orphan", "run/deploy"}
+
+// reviewPaths is the paths of a review's page, in their order.
+func reviewPaths(t *testing.T, out map[string]any) []string {
+	t.Helper()
+	rev, ok := out["review"].(map[string]any)
+	require.True(t, ok, "the answer carries review: %s", compact(t, out))
+	rows, ok := rev["candidates"].([]any)
+	require.True(t, ok, "candidates is a list")
+	return candidatePaths(t, rows)
+}
+
+// candidatePaths is a page's path a candidate.
+func candidatePaths(t *testing.T, rows []any) []string {
+	t.Helper()
+	paths := make([]string, 0, len(rows))
+	for _, r := range rows {
+		row, ok := r.(map[string]any)
+		require.True(t, ok)
+		p, ok := row["path"].(string)
+		require.True(t, ok)
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// memory_health with review answers a page of the bundle's review beside its hygiene: a candidate's path,
+// type, status and version, the rule of each of its reasons and its figures — identifiers alone, and no
+// title, description or line of a body. The page is the limit's, the cursor follows the last candidate kept
+// and is refused with another review; a token without the bundle is answered as an unknown one.
+func TestHealthReview(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	for _, c := range reviewLitter {
+		f.put(t, opsBundle, c.path, c.content)
+	}
+	byReason := map[string]any{"stale": float64(2), "shared_title": float64(2), "superseded_loop": float64(2),
+		"links_to_deprecated": float64(1), "island": float64(3), "dangling_link": float64(1)}
+
+	// The schema names the reasons of the service, all last, and the document says them in their order.
+	_, listing := e.rpc("tools/list", "")
+	names := append(service.ReviewNames(), service.ReviewAll)
+	want := make([]any, 0, len(names))
+	for _, name := range names {
+		want = append(want, name)
+	}
+	for _, tool := range listing.Result.Tools {
+		if tool.Name != toolMemoryHealth {
+			continue
+		}
+		props, _ := tool.InputSchema["properties"].(map[string]any)
+		review, _ := props["review"].(map[string]any)
+		assert.Equal(t, want, review["enum"], "the schema's reasons are the service's")
+		out, _ := tool.OutputSchema["properties"].(map[string]any)
+		nested, _ := out["review"].(map[string]any)
+		block, _ := nested["properties"].(map[string]any)
+		for _, k := range []string{"total", "by_reason", "candidates", "next_cursor"} {
+			assert.Contains(t, block, k, "the review's block names %s", k)
+		}
+	}
+	doc := strings.Join(docsSection(t, "### Lint"), "\n")
+	at := 0
+	for _, name := range names {
+		i := strings.Index(doc[at:], name)
+		assert.Positive(t, i, "docs/mcp.md says %s after the reason before it", name)
+		if i > 0 {
+			at += i
+		}
+	}
+
+	// The whole review in one page, beside the hygiene: the candidates ranked, each with identifiers and
+	// figures alone.
+	out := e.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
+	hyg, ok := out["hygiene"].(map[string]any)
+	require.True(t, ok, "the hygiene stands beside the review")
+	assert.Equal(t, opsBundle, hyg["bundle"])
+	rev, ok := out["review"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, float64(9), rev["total"])
+	assert.Equal(t, byReason, rev["by_reason"], "a count a reason, of the bundle")
+	assert.Equal(t, reviewOrder, reviewPaths(t, out))
+	assert.NotContains(t, rev, "next_cursor", "the review ended with the page")
+	assert.NotContains(t, out, "truncated", "the answer is whole within the budget")
+	joy := rev["candidates"].([]any)[0].(map[string]any)
+	reason := joy["reasons"].([]any)[0].(map[string]any)
+	age, ok := reason["figures"].(map[string]any)["age_days"].(float64)
+	require.True(t, ok, "the figure of age is a number")
+	assert.GreaterOrEqual(t, age, float64(0))
+	assert.Len(t, reason["figures"], 1, "one finding: a count is said from two on, and no period and no threshold stand beside the age")
+	delete(reason["figures"].(map[string]any), "age_days")
+	assert.Equal(t, map[string]any{"path": "services/joy", "type": "Service", "status": "stable", "version": float64(1),
+		"reasons": []any{map[string]any{"rule": "OKF-I005", "figures": map[string]any{}}}}, joy, "identifiers and figures alone")
+	deploy := rev["candidates"].([]any)[8].(map[string]any)
+	assert.Equal(t, []any{map[string]any{"rule": "OKF-I007", "figures": map[string]any{"age_days": deploy["reasons"].([]any)[0].(map[string]any)["figures"].(map[string]any)["age_days"], "findings": float64(2)}}},
+		deploy["reasons"], "a count on the concept, said from two on")
+	assert.Equal(t, "deprecated", rev["candidates"].([]any)[4].(map[string]any)["status"], "a loop's candidates are its deprecated concepts")
+
+	// No title, no description and no line of a body is in the answer.
+	raw := compact(t, out)
+	for _, secret := range []string{"The joy of the service", "What it feels like", "The bridge", "Retired quietly", "Was here once", "First turn",
+		"Taken alone", "How to", "Never closed", "Linked by nobody", "Alone in the dark", "See [gone]"} {
+		assert.NotContains(t, raw, secret)
+	}
+	for _, c := range reviewLitter {
+		parts := strings.SplitN(c.content, "---\n", 3)
+		require.Len(t, parts, 3, c.path)
+		for line := range strings.SplitSeq(strings.TrimSpace(parts[2]), "\n") {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				assert.NotContains(t, raw, trimmed, "no line of a body: %s", c.path)
+			}
+		}
+	}
+
+	// A review that names one reason keeps the candidates that carry it, in the order of all; the figures
+	// stay the bundle's.
+	one := e.must(toolMemoryHealth, `{"bundle":"ops","review":"island"}`)
+	assert.Equal(t, []string{"run/notes", "run/other-notes", "notes/orphan"}, reviewPaths(t, one))
+	assert.Equal(t, float64(3), one["review"].(map[string]any)["total"])
+	assert.Equal(t, byReason, one["review"].(map[string]any)["by_reason"], "a count of the bundle, not of the page")
+	assert.Equal(t, hyg, one["hygiene"])
+	stale := e.must(toolMemoryHealth, `{"bundle":"ops","review":"stale","limit":1}`)
+	assert.Equal(t, []string{"services/joy"}, reviewPaths(t, stale))
+	next, ok := stale["review"].(map[string]any)["next_cursor"].(string)
+	require.True(t, ok, "the page is the limit's: a cursor follows")
+
+	// The cursor walks the rest: no candidate twice and none left out, with the reason it was answered for.
+	rest := e.must(toolMemoryHealth, `{"bundle":"ops","review":"stale","limit":1,"cursor":"`+next+`"}`)
+	assert.Equal(t, []string{"tasks/stale"}, reviewPaths(t, rest))
+	assert.NotContains(t, rest["review"], "next_cursor", "the last page carries no cursor")
+	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ops","review":"island","cursor":"`+next+`"}`), "the cursor belongs to another review")
+	all := e.must(toolMemoryHealth, `{"bundle":"ops","review":"all","limit":4}`)
+	pages := reviewPaths(t, all)
+	for range reviewOrder {
+		next, ok = all["review"].(map[string]any)["next_cursor"].(string)
+		if !ok {
+			break
+		}
+		all = e.must(toolMemoryHealth, `{"bundle":"ops","review":"all","limit":4,"cursor":"`+next+`"}`)
+		pages = append(pages, reviewPaths(t, all)...)
+	}
+	assert.Equal(t, reviewOrder, pages, "four a page, across the places of the reasons")
+
+	// What the schema could not refuse: a review is of a bundle, and a cursor and a limit are a review's.
+	assert.Contains(t, e.fails(toolMemoryHealth, `{"review":"all"}`), "a review is of a bundle")
+	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ops","limit":3}`), "cursor and limit are a review's page")
+	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ops","review":"all","cursor":"bm90LWEgY3Vyc29y"}`), "not a cursor this server issued")
+	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ops","review":"near"}`), "validating", "an unknown reason is refused by the schema")
+
+	// Without review the answer is as it was: no block of a review.
+	assert.NotContains(t, e.must(toolMemoryHealth, `{"bundle":"ops"}`), "review")
+	assert.NotContains(t, e.must(toolMemoryHealth, `{}`), "review")
+
+	// The restriction holds as on every read: a foreign bundle answers as an unknown one.
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	require.NoError(t, err)
+	r := &endpoint{t: t, url: served(t, f.srv), token: restricted}
+	_, err = f.svc.CreateBundle(t.Context(), tokenAdmin, "other", "Other", "Nothing in it")
+	require.NoError(t, err)
+	assert.Contains(t, r.fails(toolMemoryHealth, `{"bundle":"other","review":"all"}`), "bundle not found: other; memory_whoami lists")
+	assert.Equal(t, reviewOrder, reviewPaths(t, r.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)))
+
+	// Over the byte budget the summary's rows go first — truncated, and where the whole of them is read —
+	// then the page loses candidates from its end, and the cursor follows the last one kept: the pages,
+	// end to end, are the review.
+	tok, err := f.svc.Authenticate(t.Context(), f.plain[tokenReader])
+	require.NoError(t, err)
+	h, revS, err := f.svc.ReviewHygiene(t.Context(), tok, opsBundle, service.ReviewAll)
+	require.NoError(t, err)
+	// room is the answer with its rows gone and no candidate: the figures, the review's figures and where
+	// the rows are read.
+	bare := &healthOutput{Hygiene: h, Review: &reviewPage{Total: revS.Total, ByReason: revS.ByReason, Candidates: []service.ReviewCandidate{}}}
+	bare.fitSummary(New(nil, Options{Version: testVersion, MaxResultBytes: 1}))
+	room := len(compact(t, bare))
+	budget := room + 400
+	small := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: budget})), token: f.plain[tokenReader]}
+	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
+	kept := reviewPaths(t, cut)
+	assert.NotEmpty(t, kept, "a candidate fits beside the figures")
+	assert.Less(t, len(kept), len(reviewOrder), "the page lost candidates to the budget")
+	assert.Equal(t, reviewOrder[:len(kept)], kept, "the first of the ranked stay")
+	assert.LessOrEqual(t, len(compact(t, cut)), budget)
+	assert.Equal(t, true, cut["truncated"], "the summary's rows went first")
+	assert.Equal(t, healthRestConsole, cut["rest_in"])
+	for _, table := range []string{"by_writer", "by_type", "by_folder"} {
+		assert.Empty(t, cut["hygiene"].(map[string]any)[table], "%s went to the budget", table)
+	}
+	assert.Equal(t, byReason, cut["review"].(map[string]any)["by_reason"], "the figures of the review never go")
+	for pages = kept; ; pages = append(pages, reviewPaths(t, cut)...) {
+		next, ok = cut["review"].(map[string]any)["next_cursor"].(string)
+		if !ok {
+			break
+		}
+		cut = small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","cursor":"`+next+`"}`)
+		assert.LessOrEqual(t, len(compact(t, cut)), budget)
+	}
+	assert.Equal(t, reviewOrder, pages, "the pages under the budget, end to end, are the review")
+
+	// Under a budget that holds no candidate beside the figures the page is an error naming the budget:
+	// it is never answered empty.
+	tiny := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: room})), token: f.plain[tokenReader]}
+	assert.Contains(t, tiny.fails(toolMemoryHealth, `{"bundle":"ops","review":"all"}`), "cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES")
+}
+
 func TestTaskTools(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])

@@ -175,7 +175,7 @@ func reviewOf(rep *okf.LintReport, concepts []*okf.Concept, rows []store.Concept
 	}
 	for _, cand := range order {
 		for _, f := range cand.Reasons {
-			rev.ByReason[reviewReasons[reviewPlace(f.Rule)].reason]++
+			rev.ByReason[reviewReasons[ReviewPlace(f.Rule)].reason]++
 		}
 	}
 	wanted := reviewReasonOf(review)
@@ -201,8 +201,18 @@ func carriesRule(c *ReviewCandidate, rule string) bool {
 	return slices.ContainsFunc(c.Reasons, func(f ReviewFinding) bool { return f.Rule == rule })
 }
 
-// reviewPlace is a rule's reason's place in reviewReasons; -1 for a rule that is none.
-func reviewPlace(rule string) int {
+// ReviewNames is the name of every reason of a review, in their order: the catalog's schema names them.
+func ReviewNames() []string {
+	names := make([]string, len(reviewReasons))
+	for i, r := range reviewReasons {
+		names[i] = string(r.reason)
+	}
+	return names
+}
+
+// ReviewPlace is a reason's rule's place in reviewReasons: 0 for the first; -1 for a rule that is none.
+// A page of a review is placed by it and by the path — a ranked list is not ordered by the path alone.
+func ReviewPlace(rule string) int {
 	return slices.IndexFunc(reviewReasons, func(r reviewRule) bool { return r.rule == rule })
 }
 

@@ -136,11 +136,15 @@ const whoamiSchema = `{
 }`
 
 // healthSchema is memory_health's input: a bundle's slug — or nothing, for
-// a line of figures a bundle, of every bundle the token may read.
+// a line of figures a bundle, of every bundle the token may read — and, with
+// a bundle, a review: one reason of it or all, a page at a time.
 const healthSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "The bundle's slug; absent: one line of figures a bundle, for every bundle this token may read"}
+    "bundle": {"type": "string", "description": "The bundle's slug; absent: one line of figures a bundle, for every bundle this token may read"},
+    "review": {"type": "string", "enum": ["stale", "shared_title", "superseded_loop", "links_to_deprecated", "island", "dangling_link", "all"]},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Candidates per page, 1 to 100; default 50"},
+    "cursor": {"type": "string", "description": "The last page's next_cursor; absent: from the start"}
   },
   "additionalProperties": false
 }`
