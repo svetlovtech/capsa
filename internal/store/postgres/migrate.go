@@ -150,9 +150,16 @@ type readChunk struct {
 // bytes — would hold the home's transaction, and its locks, for as long as the home stalled. The pipe is read by a
 // goroutine of its own, because a read of it cannot be left in time: the goroutine stands to the copy's end and goes
 // then, the pipe being closed.
+//
+// A chunk is answered whole, whatever buffer asks for it: what does not fit stays with the reader (rest) for its
+// next read, and the chunk's error comes after its last byte. The chunks are larger than what the destination asks
+// for at a time — 65,536 against 65,531 — and bytes dropped there were a COPY stream corrupted in a move.
 type lookingReader struct {
 	got  chan readChunk
 	over chan struct{}
+	// rest is what of the last chunk did not fit, and err its error: answered once rest is.
+	rest []byte
+	err  error
 }
 
 func newLookingReader(pr *io.PipeReader) *lookingReader {
@@ -174,10 +181,28 @@ func newLookingReader(pr *io.PipeReader) *lookingReader {
 	return l
 }
 
+// Read answers what a read of the pipe gave, cut to what p takes: the rest of a chunk is answered by the next read,
+// and the chunk's error only after its last byte. A read that waits copyLook and is given nothing returns with
+// nothing — never while a chunk's rest stands, which is answered first.
 func (l *lookingReader) Read(p []byte) (int, error) {
+	if len(l.rest) > 0 {
+		n := copy(p, l.rest)
+		l.rest = l.rest[n:]
+		if len(l.rest) > 0 {
+			return n, nil
+		}
+		err := l.err
+		l.err = nil
+		return n, err
+	}
 	select {
 	case c := <-l.got:
-		return copy(p, c.buf), c.err
+		n := copy(p, c.buf)
+		if n < len(c.buf) {
+			l.rest, l.err = c.buf[n:], c.err
+			return n, nil
+		}
+		return n, c.err
 	case <-time.After(copyLook):
 		return 0, nil
 	}
