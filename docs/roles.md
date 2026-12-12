@@ -1,7 +1,8 @@
 # Roles and levels
 
 Who may do what in an installation. A user of the console has a **role** in the installation — `admin` or
-`user` — and a member's grant on a base carries a **level**: `read`, `write` or `owner`. The roles below
+`user` — and a member's grant on a base carries a **level** — `read`, `write` or `owner` — and the **tool
+groups** they may use there (the last section). The roles below
 are three words for what these two properties give; the tables under them say, for each, what is built
 and what is not. Nothing here promises a row that says **not built**.
 
@@ -99,7 +100,7 @@ capsa user bundles NAME                                                 # lists 
 
 The same list with the same levels again moves nothing and writes no row; a level moved writes one. The
 audit rows `user.add` and `user.bundles` name the user — by id and by login — and the bases, each as
-`slug:level`: identifiers alone, never a text.
+`slug:level`, or `slug:level:groups` where the grant names some: identifiers alone, never a text.
 
 **Not built: the owner's own hand.** These are the rules it will be held to, and none of them is a route today:
 
@@ -110,3 +111,31 @@ audit rows `user.add` and `user.bundles` name the user — by id and by login �
   spans bases is the admin's.
 - An owner does not delete a base: it holds other members' work. Deleting is the admin's.
 - A member leaves a base; an owner leaves it when another owner remains.
+
+## The tools of a grant
+
+A grant carries, beside the level, the **tool groups** the member may use on its base: `memory`, `tasks`,
+`lint`, `core` and `literal` — the installation's five. **A grant that names no group has every group of the
+installation**: a grant made before the groups were recorded keeps what it gave, and the column's absence is
+the default. A grant may name a group `CAPSA_TOOLS` leaves out; at the door it is as a token's, which is shown
+no tool of a group the installation has off.
+
+- **One door decides for a token and for a session.** A route's line in the table of the routes names the
+  group it belongs to — `tasks` for the task routes, `lint` for the lint, its fixes and the hygiene, `memory`
+  for every other — and the caller's groups, a token's own or the grant's, are held to it on `/api/admin` and on
+  `/api/v1`. A route of a group the caller does not hold is 403, naming the group. The scope is asked first.
+- **`memory` is never refused** to a token or a grant that holds the base. An administrator's session has every
+  group on every route.
+- On a route naming a base the session's token carries the grant's groups; on one naming none, what the
+  grants share — and where any grant names none, every group.
+- `GET /api/admin/me` and `GET /api/admin/bundles` answer the groups of each grant, absent where it names
+  every group.
+
+A grant is given as `slug:level:groups`, the groups apart by commas; a list is read as it is printed, so a base
+that follows a grant with its groups is written `slug:level`. A group outside the five is a usage error before
+anything is written:
+
+```bash
+capsa user bundles NAME ops:write:tasks,lint      # tasks and lint on ops; every other route of it is 403
+capsa user bundles NAME ops:write                  # every group of the installation
+```

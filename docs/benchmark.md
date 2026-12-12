@@ -17,13 +17,30 @@ One kind of figure stands here, and it says who measured it and what a reader ca
 | Search | R@1 | R@3 | R@5 | R@10 | MRR@10 |
 |---|---|---|---|---|---|
 | `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |
-| The word search, the default: the normalised words | 27.1 % | 52.9 % | **58.6 %** | 65.7 % | 0.410 |
+| The word search over the normalised words, an identifier whole: the rule of every base made before | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |
+| The word search, the default: the normalised words, an identifier cut at its boundaries | 28.6 % | 51.4 % | **60.0 %** | 64.3 % | 0.420 |
 
-R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): with `CAPSA_FTS_NORM=0`, 6 · 8 · 11 · 2 · 8 · 2; with the normalisation, the default, 7 · 10 · 11 · 2 · 7 · 4.
+R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): with `CAPSA_FTS_NORM=0`, 6 · 8 · 11 · 2 · 8 · 2; with the normalisation and an identifier whole, 7 · 10 · 11 · 2 · 7 · 4; with an identifier cut at its boundaries, the default, 7 · 10 · 11 · 3 · 7 · 4.
 
 **The conditions.** The private corpus of [the method](#the-method), and nothing asked of a provider. The word search runs under `simple`, on the extensions the database image pins ([Dockerfile.db](../Dockerfile.db): PostgreSQL 17, pgvector 0.8.7, pg_textsearch 1.6.1).
 
-**The tokeniser of pg_textsearch under `simple`**, probed on invented words: `backend_runet_ip` makes three terms (a split at `_`, as the product's word search does); `camelCase` stays one term, lowercased; `don't` makes `don` and `t`; a run of Han characters is one term; a hyphenated word gives both parts and the whole word — wider than the product's rule, which splits at a hyphen; an ORed query returns every row holding any term. Under `russian` the behaviour moves: stop words and stemming (`как` makes no term, `don't` makes none).
+**The tokeniser of pg_textsearch under `simple`**, probed on invented words: `backend_runet_ip` makes three terms (a split at `_`, as the product's word search does); `camelCase` stays one term, lowercased; `don't` makes `don` and `t`; a run of Han characters is one term; a hyphenated word gives both parts and the whole word — wider than the product's rule, which splits at a hyphen; an ORed query returns every row holding any term. Under `russian` the behaviour moves: stop words and stemming (`как` makes no term, `don't` makes none). **The normaliser cuts what the tokeniser keeps:** under the default the normalised words hold `memoryList` as `memory list` and `bge3` as `bge 3` — a boundary between a lower-case letter and an upper-case one, and where a digit meets a letter — while the index over a chunk's text keeps the one term ([the measurement](#an-identifier-in-camelcase-found-by-its-parts-2026-12-11)).
+
+## An identifier in camelCase, found by its parts (2026-12-11)
+
+**Made, never chosen.** A script walked the private corpus and listed its words in camelCase — a lower-case letter followed by an upper-case one inside a run of letters: 1,072 words in 898 files (794 of two parts, 213 of three, 50 of four and 15 of five to seven), standing alone in 567 files. One question a word, in a frame fixed before the first run — `what is` and the word's parts, every one lower-cased — and for its gold every file whose text holds the word alone: **1,072 questions**, none dropped and none added by hand.
+
+**The rule, written before the measurement:** the split stays as the normaliser's when these questions gain more than their noise in R@5 — five questions — and the seventy-five lose at most one question of R@5. **It stays.** The conditions are the ones above, through the product's binary, the rule named while it was measured by a setting the release does not carry:
+
+| The words through the product, on the 1,072 questions | R@1 | R@3 | R@5 | R@10 | MRR@10 |
+|---|---|---|---|---|---|
+| An identifier whole — the rule of every base made before | 5.6 % | 14.3 % | 19.6 % | 27.1 % | 0.116 |
+| Cut at its case boundaries alone | 48.5 % | 72.0 % | 79.3 % | 87.3 % | 0.617 |
+| Cut at its case boundaries and where a digit meets a letter — the default | 56.2 % | 78.1 % | **84.1 %** | 90.8 % | 0.683 |
+
+Paired question by question (`capsa eval compare`, the default against the first row): at R@5, 205 questions found under both rules, 5 under the first alone and 697 under the default alone — **692 gained**. On the seventy-five (the table above), the default against the first rule: R@5 41 · 0 · 1 — none lost, one found — and at ten 45 · 1 · 0. Of the two rules the one with the digit boundary is the better on both sets. The case boundaries alone find at five 645 questions the first rule does not and lose 5 (R@5 79.3 %, MRR@10 0.617); on the seventy-five R@5 58.6 % and MRR@10 0.413 (41 · 0 · 0).
+
+**A base made by the first rule is made again by the pass:** the corpus imported by the binary of `main`, then `capsa index` — the words of 5,758 chunks made in 4.89 s, and in 6.15 s by the binary of the release on a host that ran another suite with it. Measured under the rule of the case boundaries alone, that base answers as one imported under it: R@5 79.4 % and MRR@10 0.618 on the 1,072, and on the seventy-five 58.6 % and 0.412 (R@5 41 · 0 · 0). Under the default, by the binary of the release: R@5 84.2 % and MRR@10 0.683 on the 1,072 — a fresh import under it answers 84.1 % and 0.683 — and on the seventy-five R@5 58.6 % and MRR@10 0.416, against the first rule R@5 40 · 1 · 1: one question under a fresh import, the rule's noise. Until the last chunk is made again, the word search reads a chunk's text.
 
 ## The words beside another bundle (2026-12-11)
 
