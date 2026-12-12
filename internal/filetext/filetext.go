@@ -3,11 +3,11 @@
 // One door, Read: a name, a media type and the bytes answer the text as Markdown.
 // TXT and Markdown are read as they are; HTML is read in the document's order —
 // headings, paragraphs, lists, code, links, emphasis, quotes and tables, never
-// the head — by golang.org/x/net/html; DOCX, XLSX and a PDF by a reader of their
-// own; a picture by its header alone. The format is read from the bytes'
-// first eight bytes; the media type and the name choose between two readers a
-// mark leaves open — a text is HTML or plain, a zip archive a DOCX or an XLSX —
-// and never overrule the bytes. A format no reader takes is refused by name, the
+// the head — by golang.org/x/net/html; a DOCX by a reader of its own; a picture
+// by its header alone. The format is read from the bytes' first eight bytes, a
+// zip archive by the part that opens it; the media type and the name choose
+// between two readers a mark leaves open — a text is HTML or plain — and never
+// overrule the bytes. A format no reader takes is refused by name, the
 // list of what is taken in the error. A picture, a scan and an empty file are a
 // result — no text was read — never an error: the file is a document all the same.
 //
@@ -151,6 +151,7 @@ type readerEntry struct {
 var readers = []readerEntry{
 	{"txt", "txt", readText},
 	{"html", "html", readHTML},
+	{"docx", "docx", readDOCX},
 	{"png", "image", readImage},
 	{"jpeg", "image", readImage},
 	{"gif", "image", readImage},

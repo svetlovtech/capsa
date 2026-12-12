@@ -1,8 +1,10 @@
 package filetext
 
 import (
+	"archive/zip"
 	"bytes"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -53,6 +55,9 @@ func sniff(name, mediaType string, data []byte) string {
 	}
 	for _, m := range marks {
 		if bytes.HasPrefix(head, []byte(m.bytes)) {
+			if m.format == "zip" {
+				return zipKind(data)
+			}
 			return m.format
 		}
 	}
@@ -65,6 +70,20 @@ func sniff(name, mediaType string, data []byte) string {
 		return "html"
 	}
 	return "txt"
+}
+
+// zipKind names a zip archive by the part that opens it: word/document.xml a
+// DOCX; any other archive is "zip", which no reader takes. Only the archive's
+// directory is read for it.
+func zipKind(data []byte) string {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "zip"
+	}
+	if slices.ContainsFunc(zr.File, func(f *zip.File) bool { return f.Name == "word/document.xml" }) {
+		return "docx"
+	}
+	return "zip"
 }
 
 // webp reports a WebP file's head: a RIFF container whose form, at its eighth byte, is WEBP.
@@ -108,6 +127,10 @@ func kindOf(mediaType string) string {
 		return "pdf"
 	case "application/zip":
 		return "zip"
+	case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+		return "docx"
+	case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+		return "xlsx"
 	case "text/html", "application/xhtml+xml":
 		return "html"
 	case "text/plain", "text/markdown", "text/x-markdown", "text/csv", "text/tab-separated-values", "text/xml":

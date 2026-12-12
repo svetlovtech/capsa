@@ -10,6 +10,7 @@ it stands here.
 | `notes.md` | A Markdown note: a heading, emphasis, a link, a list | Written for the package | Apache-2.0 |
 | `empty.txt`, `blank.txt` | No character, and whitespace alone | Written for the package | Apache-2.0 |
 | `page.html` | A page of a few elements | Written for the package | Apache-2.0 |
+| `document.md`, `document.docx` | A document of five headings, emphasis, a link, two lists, a quote, a table and a code block; the DOCX is pandoc 3.1.11.1's writer's, run as `pandoc testdata/document.md -o testdata/document.docx` | Written for the package | Apache-2.0 |
 | `red-3x2.png` | A plain colour, 3 × 2 pixels | ImageMagick's `convert`, from a colour | Apache-2.0 |
 | `blue-4x2.jpg` | A plain colour, 4 × 2 pixels | ImageMagick's `convert`, from a colour | Apache-2.0 |
 | `yellow-2x5.gif` | A plain colour, 2 × 5 pixels | ImageMagick's `convert`, from a colour | Apache-2.0 |
