@@ -19,6 +19,16 @@ func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// PendingChunks is how many chunks of every bundle wait for a vector of the configured identity: one count over
+// the chunks, by what they wait for.
+func (s *Service) PendingChunks(ctx context.Context) (int, error) {
+	n, err := s.repo.CountPendingChunks(ctx, "", s.chunkIdentity())
+	if err != nil {
+		return 0, fmt.Errorf("pending chunks: %w", err)
+	}
+	return n, nil
+}
+
 // IndexingRow is one bundle's row of the indexing: its concepts, its chunks, and among them the ones
 // with a vector of the configured identity and the ones pending for it.
 type IndexingRow struct {

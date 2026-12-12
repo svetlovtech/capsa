@@ -1,0 +1,117 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The journal on the API: one recorder around every route of /api/v1 and /api/admin, inside the bearer gate —
+// the token is known there, and a call the gate refuses (no credentials, a scope the token lacks) is no row.
+// After the answer a row carries the method and the route's pattern, never the raw path: a path holds a slug
+// or a concept's path, and the slug alone is kept — the route's own {slug}, and where the route has none, the
+// bundle its query names (the search, the change feed). The actor is the token's name as the audit log carries
+// it on this door.
+
+// journalMark is the mark of a request whose call is no row of the journal.
+type journalMark struct{}
+
+// notJournaled wraps a route whose own call the journal does not keep: the journal's read.
+func notJournaled(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(context.WithValue(r.Context(), journalMark{}, true)))
+	}
+}
+
+// journaled is the recorder of one route: around the handler, inside the gate. The token's last use is noted
+// on every call the gate admitted; the row is written after the answer, with the status the handler wrote —
+// 200 when it wrote none — and on every end of the handler: an export whose client went away ends in a
+// panic, and its call is a row all the same. The row names the route's own {slug}, or the bundle of the
+// query on a route that reads one (bundleQuery) — and only a slug by the one grammar: the path and the query
+// are the client's, and a value that is not a slug is never kept.
+func journaled(svc *service.Service, name string, bundleQuery bool, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok := adminToken(r)
+		if tok == nil {
+			h(w, r)
+			return
+		}
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		// Deferred, so that it runs when the handler panics too. Nothing is recovered on the way: the panic
+		// goes on to the server, which ends the answer of an export as the handler meant it to.
+		defer journalCall(r.Context(), svc, tok, name, bundleQuery, r, sw, start)
+		h(sw, r)
+	}
+}
+
+// journalCall ends one recorded call: the token's use is noted, and the row — the slug the call names, kept
+// only when it is a slug by the one grammar, the status that went out and the wall time — is written unless
+// the call is the journal's own read.
+func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, name string, bundleQuery bool, r *http.Request, sw *statusWriter, start time.Time) {
+	svc.TokenUsed(ctx, tok)
+	if r.Context().Value(journalMark{}) == true {
+		return
+	}
+	slug := r.PathValue("slug")
+	if slug == "" && bundleQuery {
+		slug = r.URL.Query().Get("bundle")
+	}
+	if !service.ValidSlug(slug) {
+		slug = ""
+	}
+	svc.Journal(ctx, store.JournalEntry{
+		At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug,
+		Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
+	})
+}
+
+// statusWriter remembers the status the handler wrote.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// routeName is what a row names a route: the method and the route's pattern as the table of routes names it
+// under its prefix — never the raw path.
+func routeName(prefix string, rt *route) string {
+	return rt.method + " " + prefix + rt.pattern
+}
+
+// journalView is one page of the journal as the route answers it.
+type journalView struct {
+	Journal []store.JournalEntry `json:"journal"`
+	Next    int64                `json:"next"`
+	HasMore bool                 `json:"has_more"`
+}
+
+// journal is the journal — the calls of the tools and of the routes, identifiers alone — for the whole
+// installation: a restricted token is refused, as on the audit log. since absent is a baseline at the head:
+// no rows, and next the head; 0 is the beginning, and the rows that follow come oldest first. kind, token
+// (a token's id) and bundle narrow the page. The call that reads the journal writes no row of its own.
+func (h *Handler) journal(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
+	since, ok := queryCursor(w, r, "since")
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	out, err := h.svc.JournalPage(r.Context(), since, q.Get("kind"), q.Get("token"), q.Get("bundle"), httpx.QueryInt(r, "limit", 0))
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	respond(w, &journalView{Journal: out.Journal, Next: out.Next, HasMore: out.HasMore}, nil)
+}

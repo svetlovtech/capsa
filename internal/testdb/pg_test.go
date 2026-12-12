@@ -141,11 +141,11 @@ func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
 // three libraries, auto_explain loaded and off. The plain server's second
 // life, on the volume the first made, starts without either.
 func TestPGContainerArgsCarryTheLibrariesAndTheGuard(t *testing.T) {
-	t.Setenv("PG_IMAGE", "capsa-db:test")
+	t.Setenv("PG_IMAGE", "capsa-pg:test")
 	args := containerArgs("capsa-pg-test-1", "", true)
 	require.Equal(t, []string{"run", "-d", "--rm", "--name", "capsa-pg-test-1",
 		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
-		"capsa-db:test", "postgres",
+		"capsa-pg:test", "postgres",
 		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
 		"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0",
 		"-c", "auto_explain.log_min_duration=-1", "-c", "fsync=off"}, args)
@@ -153,7 +153,7 @@ func TestPGContainerArgsCarryTheLibrariesAndTheGuard(t *testing.T) {
 	require.Equal(t, []string{"run", "-d", "--rm", "--name", "capsa-pg-plain-1-second",
 		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
 		"-v", "capsa-pg-plain-1:/var/lib/postgresql/data",
-		"capsa-db:test", "postgres", "-c", "fsync=off"}, plain)
+		"capsa-pg:test", "postgres", "-c", "fsync=off"}, plain)
 }
 
 // A handle to no server, and one to an adopted server, have no log to read: an adopted one's is its

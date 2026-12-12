@@ -2,7 +2,7 @@
 #
 # Everything runs with GOWORK=off: the module builds on its own, as in CI.
 # Tests need a store server: DATABASE_URL names a server that already runs,
-# PG_BIN a binary of one's own, PG_IMAGE an image (the pinned capsa-db image
+# PG_BIN a binary of one's own, PG_IMAGE an image (the capsa-pg image
 # when none is named). Without one of them the tests that need a server skip
 # themselves.
 #   make test DATABASE_URL=postgres://capsa:test@127.0.0.1:5432/capsa_test
@@ -13,7 +13,7 @@ VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo d
 LDFLAGS    := -ldflags "-s -w -X main.version=$(VERSION) -X github.com/svetlovtech/capsa.Version=$(VERSION)"
 GOLANGCI   := golangci-lint
 # The database image the compose file pins, by its digest: `make setup` pulls it.
-DB_IMAGE   := $(shell sed -n 's|.*image: \(ghcr.io/svetlovtech/capsa-db@sha256:[0-9a-f]*\).*|\1|p' docker-compose.yml)
+DB_IMAGE   := $(shell sed -n 's|.*image: \(ghcr.io/svetlovtech/capsa-pg@sha256:[0-9a-f]*\).*|\1|p' docker-compose.yml)
 # Coverage floor of `make coverage-gate`, the same as CI.
 COVERAGE_MIN := 70
 
@@ -28,7 +28,7 @@ export GOWORK := off
 
 ## setup: ready a fresh clone — download the modules, pull the database image the compose file pins, build the binary
 setup:
-	@test -n "$(DB_IMAGE)" || { echo "no capsa-db image pinned by digest in docker-compose.yml" >&2; exit 1; }
+	@test -n "$(DB_IMAGE)" || { echo "no capsa-pg image pinned by digest in docker-compose.yml" >&2; exit 1; }
 	$(GO) mod download
 	docker pull $(DB_IMAGE)
 	$(MAKE) build
