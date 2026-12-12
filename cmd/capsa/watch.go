@@ -54,6 +54,10 @@ var (
 	errWatchIncomplete = errors.New("the import did not finish: the pass is taken again")
 	// errNothingToSend is a walk that found the folder as the last pass sent it: no line, no request.
 	errNothingToSend = errors.New("nothing to send")
+	// errFolderMoved is a file whose bytes moved between the walk and the pack — a save in flight, a rename.
+	// The archive ends cut, so the door stores nothing of it and prunes for no absence the walk did not see;
+	// the state stands and the folder is walked again.
+	errFolderMoved = errors.New("a file moved between the walk and the pack; nothing was sent, the folder is walked again")
 )
 
 // stoppedError is the token's own refusal: the watch ends on it and the state stands as it was.
@@ -139,11 +143,28 @@ func (s watchState) save(path string) error {
 	return nil
 }
 
-// snapshot is a folder as a walk saw it: every Markdown file under it with the SHA-256 of its bytes, and the
-// paths of those that could not be read.
+// snapshot is a folder as a walk saw it: every Markdown file under it with the SHA-256 of its bytes and
+// their count, and the paths of those that could not be read. The archive of a pass is packed from these
+// bytes and no others.
 type snapshot struct {
 	sums   map[string]string
+	sizes  map[string]int64
 	unread []string
+}
+
+// movedUnder walks the folder again and names a file of the snapshot that is gone or holds other bytes
+// now; "" when each stands as it was hashed. A file new since the walk is nobody's: the next pass sends it.
+func (s snapshot) movedUnder(dir string) string {
+	now, err := walkFolder(dir)
+	if err != nil {
+		return "" // the pack's own walk says why
+	}
+	for p, sum := range s.sums {
+		if now.sums[p] != sum {
+			return p
+		}
+	}
+	return ""
 }
 
 // watchTakes says whether a file of the folder is the watch's: a regular Markdown file, and not a
@@ -157,35 +178,36 @@ func watchTakes(rel string, d fs.DirEntry) bool {
 // cannot be read is counted by its path and sent never: one vanishing under an atomic save is read by the
 // next walk.
 func walkFolder(dir string) (snapshot, error) {
-	s := snapshot{sums: map[string]string{}}
+	s := snapshot{sums: map[string]string{}, sizes: map[string]int64{}}
 	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
 		if !watchTakes(rel, d) {
 			return nil
 		}
-		sum, ok := sumOf(rt, rel)
+		sum, size, ok := sumOf(rt, rel)
 		if !ok {
 			s.unread = append(s.unread, rel)
 			return nil
 		}
-		s.sums[rel] = sum
+		s.sums[rel], s.sizes[rel] = sum, size
 		return nil
 	})
 	return s, err
 }
 
-// sumOf is the SHA-256 of a file's bytes, read through the root — a link swapped in under the walk cannot
-// lead outside the folder — and whether it could be read.
-func sumOf(rt *os.Root, rel string) (string, bool) {
+// sumOf is the SHA-256 of a file's bytes and how many there are, read through the root — a link swapped in
+// under the walk cannot lead outside the folder — and whether they could be read.
+func sumOf(rt *os.Root, rel string) (string, int64, bool) {
 	f, err := rt.Open(rel)
 	if err != nil {
-		return "", false
+		return "", 0, false
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	if _, err = io.Copy(h, f); err != nil {
-		return "", false
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, false
 	}
-	return hex.EncodeToString(h.Sum(nil)), true
+	return hex.EncodeToString(h.Sum(nil)), n, true
 }
 
 // watchCounts is a pass's line: the files the walk saw — those it carries for a change (sent) and the rest
@@ -247,6 +269,8 @@ type watch struct {
 	// path is the state file's; state is what it held at the start and what the last pass wrote.
 	path  string
 	state watchState
+	// afterWalk stands between the walk and what follows it; a test moves a file there.
+	afterWalk func()
 }
 
 func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, from string) (*watch, error) {
@@ -279,6 +303,9 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	if dry {
 		return n, nil
 	}
+	if w.afterWalk != nil {
+		w.afterWalk()
+	}
 	if n.sent == 0 && n.gone == 0 {
 		// Nothing to send.
 		w.state.Files = now.sums
@@ -297,7 +324,7 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		}
 		return n, w.save()
 	}
-	st, pack, err := w.post(ctx)
+	st, pack, err := w.post(ctx, now)
 	if err != nil {
 		return n, answered(w.slug, err)
 	}
@@ -368,17 +395,18 @@ func (w *watch) save() error {
 
 // post sends the folder as one archive to the import's door and reads its document. The body is the walk
 // itself, as `capsa import --dir` sends a directory: nothing is held but a buffer, and no temporary file.
-func (w *watch) post(ctx context.Context) (service.ImportStats, packResult, error) {
+// The bytes are the walk's: the pack reads each file against the hash the walk made of it (now).
+func (w *watch) post(ctx context.Context, now snapshot) (service.ImportStats, packResult, error) {
 	var st service.ImportStats
 	var none packResult
 	pr, pw := io.Pipe()
 	packed := make(chan packResult, 1)
 	go func() {
 		if w.from != "" {
-			packed <- packVault(pw, w.dir)
+			packed <- packVault(pw, w.dir, now)
 			return
 		}
-		packed <- packResult{err: packMarkdown(pw, w.dir)}
+		packed <- packResult{err: packMarkdown(pw, w.dir, now)}
 	}()
 	q := url.Values{}
 	if w.prune {
@@ -397,6 +425,10 @@ func (w *watch) post(ctx context.Context) (service.ImportStats, packResult, erro
 	res, err := w.cl.send(req)
 	_ = pr.Close() // the walk ends when the request does
 	pack := <-packed
+	if errors.Is(pack.err, errFolderMoved) {
+		// The folder's own doing, whatever the door answered to the cut archive.
+		return st, none, pack.err
+	}
 	if err != nil {
 		if pack.err != nil && !errors.Is(pack.err, io.ErrClosedPipe) {
 			return st, none, pack.err
@@ -418,16 +450,37 @@ func (w *watch) post(ctx context.Context) (service.ImportStats, packResult, erro
 
 // packMarkdown writes the folder's Markdown as the route's archive to w — one regular file an entry under
 // its name relative to the root, `/` between its parts, in the walk's order — and closes w with the walk's
-// error when there is one.
-func packMarkdown(w *io.PipeWriter, dir string) error {
+// error when there is one. Each entry is the bytes the walk hashed, and no others: a file the walk did not
+// see is left to the next pass, and one gone or changed since is errFolderMoved — the archive ends cut,
+// so the door stores nothing of it and --prune takes nothing for an absence the walk did not see.
+func packMarkdown(w *io.PipeWriter, dir string, now snapshot) error {
 	zw := gzip.NewWriter(w)
 	tw := tar.NewWriter(zw)
+	packed := make(map[string]bool, len(now.sums))
 	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
 		if !watchTakes(rel, d) {
 			return nil
 		}
-		return putFile(tw, rt, rel, d)
+		sum, seen := now.sums[rel]
+		if !seen {
+			return nil // new since the walk: the next pass sends it
+		}
+		if err := putHashed(tw, rt, rel, sum, now.sizes[rel]); err != nil {
+			return err
+		}
+		packed[rel] = true
+		return nil
 	})
+	if err == nil {
+		// A file of the walk the second walk did not meet is gone: its absence from the archive would be
+		// the prune's to act on.
+		for p := range now.sums {
+			if !packed[p] {
+				err = fmt.Errorf("%s: %w", p, errFolderMoved)
+				break
+			}
+		}
+	}
 	if err == nil {
 		err = tw.Close()
 	}
@@ -441,10 +494,38 @@ func packMarkdown(w *io.PipeWriter, dir string) error {
 	return nil
 }
 
+// putHashed is one file of the archive as the walk hashed it: the count the walk saw in the header, the
+// bytes read through the root and hashed as they are copied. A file the root cannot open, one that reads
+// to another count or to another hash, is errFolderMoved under its path.
+func putHashed(tw *tar.Writer, rt *os.Root, rel, sum string, size int64) error {
+	f, err := rt.Open(rel)
+	if err != nil {
+		return fmt.Errorf("%s: %w", rel, errFolderMoved)
+	}
+	defer func() { _ = f.Close() }()
+	if err := tw.WriteHeader(&tar.Header{Name: rel, Typeflag: tar.TypeReg, Mode: archiveMode, Size: size}); err != nil {
+		return fmt.Errorf("%s: %w", rel, err)
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tw, h), f)
+	if err != nil {
+		return fmt.Errorf("%s: %w", rel, err)
+	}
+	if n != size || hex.EncodeToString(h.Sum(nil)) != sum {
+		return fmt.Errorf("%s: %w", rel, errFolderMoved)
+	}
+	return nil
+}
+
 // once is one pass: `--once`, the way of a cron, and `--dry-run`, which walks and reports and sends
 // nothing. The line is printed whatever the pass found; the paths of what could not be read follow it.
+// A file that moved under the pass is said alone: nothing was sent, and there are no counts to print.
 func (w *watch) once(ctx context.Context, out io.Writer, dry bool) error {
 	n, err := w.pass(ctx, dry)
+	if errors.Is(err, errFolderMoved) {
+		_, _ = fmt.Fprintf(out, "watch %s: %v\n", w.slug, err)
+		return err
+	}
 	w.report(out, &n)
 	if errors.Is(err, errNothingToSend) {
 		return nil // the line said it: the folder is as the last pass sent it
@@ -504,6 +585,10 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 		case err == nil:
 			w.report(out, &n)
 			backoff = watchBackoff
+		case errors.Is(err, errFolderMoved):
+			// A save in flight: nothing reached the door whole and the state stands. The folder's own event
+			// wakes the next pass, or the interval does.
+			_, _ = fmt.Fprintf(out, "watch %s: %v\n", w.slug, err)
 		default:
 			stopped, is := errors.AsType[*stoppedError](err)
 			if is {
@@ -583,6 +668,9 @@ frontmatter. The vault is converted here, where the folder is — as capsa impor
 database is — and what it became goes through the import's door. A note the conversion cannot read is
 left out, and its path is said. Here a file gone is a change: a link to it is left as written, so the
 folder goes again and deprecates nothing without --prune.
+
+The archive of a pass is the bytes the walk hashed: a file that moves under the pass — a save in flight —
+sends nothing, and the folder is walked again.
 
 --once is one pass and exit 0: the way of a cron. --dry-run walks and reports, and sends nothing. Ctrl-C
 ends the pass in flight. A server not reached is asked again, with a backoff to 60 s. A token the server

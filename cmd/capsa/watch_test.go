@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // watchDoor is a server's import door as a test stands it: it reads every archive whole, keeps what each
@@ -426,4 +428,94 @@ func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
 	state, ok := stateOf(t, st.statePath())
 	require.True(t, ok)
 	assert.Equal(t, []string{"a.md"}, watchKeys(state.Files))
+}
+
+// watchOf is a watch of the stand's folder against its door, run by a test a pass at a time.
+func (st *watchStand) watchOf(t *testing.T, prune bool, from string) *watch {
+	t.Helper()
+	w, err := newWatch(st.dir, "kb", &remote{base: st.srv.URL, token: watchToken}, prune, watchInterval, from)
+	require.NoError(t, err)
+	return w
+}
+
+// The archive of a pass is the bytes the walk hashed. A file gone or changed between the walk and the pack
+// ends the pack: the archive reaches the door cut, and nothing is stored of it — so under --prune the store
+// keeps a concept the walk saw, and nothing is pruned for an absence the walk did not see. The state stands
+// and the pass is taken again. A file new since the walk is left to the next pass.
+func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
+	saved := "---\ntype: Document\n---\n# A\n\nThe first note, saved again.\n"
+	cases := []struct {
+		name string
+		from string
+		// under is what the folder does between the walk and the pack.
+		under func(t *testing.T, st *watchStand)
+		// moved is the path the pass names, and then what the next pass sends once the walk itself saw
+		// it; "" when the pass sends.
+		moved string
+		then  []string
+		// after is what the pass and the next one send, in the plain way; afterVault in the Obsidian way,
+		// where the vault is scanned again at the pack and a file new since the walk goes in with them.
+		after, afterVault [][]string
+	}{
+		{name: "a file gone", under: func(t *testing.T, st *watchStand) {
+			st.put(t, map[string]string{"notes/b.md": ""})
+		}, moved: "notes/b.md", then: []string{"a.md"}},
+		{name: "a file changed", under: func(t *testing.T, st *watchStand) {
+			st.put(t, map[string]string{"notes/b.md": "---\ntype: Document\n---\n# B\n\nOther bytes.\n"})
+		}, moved: "notes/b.md", then: []string{"a.md", "notes/b.md"}},
+		{name: "a file new", under: func(t *testing.T, st *watchStand) {
+			st.put(t, map[string]string{"new.md": "# New\n"})
+		}, after: [][]string{{"a.md", "notes/b.md"}, {"a.md", "new.md", "notes/b.md"}},
+			afterVault: [][]string{{"a.md", "new.md", "notes/b.md"}, {"a.md", "new.md", "notes/b.md"}}},
+		{name: "a file new in a subdirectory", under: func(t *testing.T, st *watchStand) {
+			st.put(t, map[string]string{"notes/new.md": "# New\n"})
+		}, after: [][]string{{"a.md", "notes/b.md"}, {"a.md", "notes/b.md", "notes/new.md"}},
+			afterVault: [][]string{{"a.md", "notes/b.md", "notes/new.md"}, {"a.md", "notes/b.md", "notes/new.md"}}},
+	}
+	for _, from := range []string{"", service.FromObsidian} {
+		for _, c := range cases {
+			t.Run(c.name+" from "+map[bool]string{true: "obsidian", false: "markdown"}[from != ""], func(t *testing.T) {
+				st := watchSetup(t)
+				args := []string{"watch", "--dir", st.dir, "--slug", "kb", "--once", "--prune"}
+				if from != "" {
+					args = append(args, "--from", from)
+				}
+				code, out := runArgs(t, args...)
+				require.Equal(t, exitOK, code, out.stderr)
+				before, _ := stateOf(t, st.statePath())
+				st.put(t, map[string]string{"a.md": saved}) // a save: the pass has something to send
+				w := st.watchOf(t, true, from)
+				w.afterWalk = func() { c.under(t, st) }
+				_, err := w.pass(context.Background(), false)
+				if c.moved == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, errFolderMoved)
+					assert.Contains(t, err.Error(), c.moved)
+					after, ok := stateOf(t, st.statePath())
+					require.True(t, ok)
+					assert.Equal(t, before, after, "the state stands: the pass is taken again")
+				}
+				w.afterWalk = nil
+				_, err = w.pass(context.Background(), false)
+				require.NoError(t, err)
+				st.close()
+				_, archives, queries := st.door.kept()
+				assert.Len(t, queries, 3)
+				for _, q := range queries {
+					assert.Equal(t, "prune=true", q)
+				}
+				if c.moved != "" {
+					assert.Equal(t, [][]string{{"a.md", "notes/b.md"}, nil, c.then}, archives,
+						"the cut archive was read whole by nobody; the next pass sends what its own walk saw")
+					return
+				}
+				want := c.after
+				if from != "" {
+					want = c.afterVault
+				}
+				assert.Equal(t, want, archives[1:], "in the plain way a file the walk did not see waits for the next pass")
+			})
+		}
+	}
 }

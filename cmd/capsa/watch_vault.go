@@ -35,7 +35,7 @@ type packResult struct {
 // bundle's reserved files — index.md keeps its block — in path order. A note the adapter could not read
 // is not in it and is named in the result. Nothing of .obsidian/, of a dot-file, of a conflict's file or
 // of a file that is not Markdown is read: the scan and the pattern leave them out.
-func packVault(w *io.PipeWriter, dir string) packResult {
+func packVault(w *io.PipeWriter, dir string, now snapshot) packResult {
 	// Lenient, as the import scans: a frontmatter that does not parse is the adapter's to count.
 	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: []string{vaultConflict}, Lenient: true})
 	if err != nil {
@@ -57,6 +57,12 @@ func packVault(w *io.PipeWriter, dir string) packResult {
 	}
 	for _, r := range converted.Reserved {
 		files = append(files, vaultFile{name: r.Path, data: r.Content})
+	}
+	// The archive is the bytes the walk hashed: a note gone or changed since the walk ends the pack here,
+	// before the first byte is written, and the folder is walked again.
+	if moved := now.movedUnder(dir); moved != "" {
+		_ = w.CloseWithError(errFolderMoved)
+		return packResult{err: fmt.Errorf("%s: %w", moved, errFolderMoved)}
 	}
 	slices.SortFunc(files, func(a, c vaultFile) int { return cmp.Compare(a.name, c.name) })
 	var res packResult
