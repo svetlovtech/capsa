@@ -179,11 +179,14 @@ func newUserListCmd(c *cli) *cobra.Command {
 	}
 }
 
+// newUserPasswdCmd is `capsa user passwd LOGIN`. The user's sessions are ended with the password: one
+// changed for fear of a leak closes what the old one opened. --keep-sessions keeps them, for a rotation
+// by a script.
 func newUserPasswdCmd(c *cli) *cobra.Command {
-	var fromStdin bool
+	var fromStdin, keepSessions bool
 	cmd := &cobra.Command{
 		Use:   "passwd LOGIN",
-		Short: "Replace a user's password; its sessions live on",
+		Short: "Replace a user's password and end its sessions; --keep-sessions keeps them",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			svc, err := c.service()
@@ -194,14 +197,16 @@ func newUserPasswdCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("user passwd: %w", err)
 			}
-			if err := svc.SetUserPassword(cmd.Context(), cliUser, args[0], password); err != nil {
+			n, err := svc.SetUserPassword(cmd.Context(), cliUser, args[0], password, keepSessions)
+			if err != nil {
 				return fmt.Errorf("user passwd: %w", err)
 			}
-			printJSON(map[string]string{loginKey: typedLogin(args[0]), "password": "replaced"})
+			printJSON(map[string]any{loginKey: typedLogin(args[0]), "password": "replaced", "sessions_ended": n})
 			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&fromStdin, "password-stdin", "p", false, "read the password from the first line of the standard input, not from a terminal")
+	cmd.Flags().BoolVarP(&keepSessions, "keep-sessions", "k", false, "keep the user's sessions: they are ended with the password otherwise")
 	return cmd
 }
 

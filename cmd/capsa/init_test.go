@@ -62,6 +62,14 @@ func fastClock() (now func() time.Time, after func(time.Duration) <-chan time.Ti
 	return now, after
 }
 
+// useSystemd says for the test whether a systemd user instance answers here.
+func useSystemd(t *testing.T, answers bool) {
+	t.Helper()
+	prev := initSystemd
+	initSystemd = func(context.Context) bool { return answers }
+	t.Cleanup(func() { initSystemd = prev })
+}
+
 // useProbe gives the command's wait for the server a probe of the test's own and the fast clock.
 func useProbe(t *testing.T, probe func(string) error) {
 	t.Helper()
@@ -527,7 +535,7 @@ func TestRenderInitEnvHeader(t *testing.T) {
 }
 
 // A home made with no --home is the default one, which no command needs ENV_FILE for: the last message
-// says so, the env file's header too, and a stdio entry carries no ENV_FILE. The home is the test's own.
+// says so, and the env file's header too. The home is the test's own.
 func TestInitOnTheDefaultHomeNeedsNoEnvFile(t *testing.T) {
 	clearSettings(t)
 	home := t.TempDir()
@@ -550,14 +558,74 @@ func TestInitOnTheDefaultHomeNeedsNoEnvFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "read when ENV_FILE names")
 	assert.NotContains(t, string(raw), "(ENV_FILE=<this file>)")
+
+	// The stdio entry is the bridge's: the server's address as the env file names it and the token, no ENV_FILE —
+	// the entry of the direct database door is not written here.
+	addr, err := godotenv.Unmarshal(string(raw))
+	require.NoError(t, err)
+	server := bridgeAddress(addr["CAPSA_HTTP_ADDR"])
+	assertInitEntryIsTheBridges(t, &doc, server)
+}
+
+// assertInitEntryIsTheBridges pins a stdio entry of capsa init: its environment holds the server's address
+// and the agent's token, and no ENV_FILE.
+func assertInitEntryIsTheBridges(t *testing.T, doc *initDoc, server string) {
+	t.Helper()
 	require.NotNil(t, doc.Client)
 	entry, err := json.Marshal(doc.Client.Entry)
 	require.NoError(t, err)
-	assert.NotContains(t, string(entry), "ENV_FILE")
 	assert.Contains(t, string(entry), doc.Tokens[1].Token, "the agent's token is handed over all the same")
-	assert.Contains(t, doc.Client.Command, "--env CAPSA_TOKEN=")
+	assert.Contains(t, string(entry), `"CAPSA_SERVER_URL":"`+server+`","CAPSA_TOKEN":"`+doc.Tokens[1].Token+`"`, "the environment is the bridge's two variables")
+	assert.NotContains(t, string(entry), "ENV_FILE")
+	assert.Contains(t, doc.Client.Command, "--env CAPSA_SERVER_URL="+server)
+	assert.Contains(t, doc.Client.Command, "--env CAPSA_TOKEN="+doc.Tokens[1].Token)
 	assert.NotContains(t, doc.Client.Command, "ENV_FILE")
-	assert.Contains(t, doc.Client.Note, "the entry carries no ENV_FILE")
+	assert.Contains(t, doc.Client.Note, "the entry runs `capsa mcp` as the bridge")
+}
+
+// bridgeAddress is the address of /mcp without its path: the base address a bridge's entry names.
+func TestBridgeAddress(t *testing.T) {
+	assert.Equal(t, "http://127.0.0.1:8116", bridgeAddress("127.0.0.1:8116"))
+	assert.Equal(t, "http://127.0.0.1:8116", bridgeAddress("0.0.0.0:8116"), "a wildcard is reached on the loopback")
+	_, err := (&clientEntry{client: clients[0], transport: transportStdio}).bridgedTo("127.0.0.1:8116/mcp")
+	require.Error(t, err, "no scheme: not a server's base address")
+}
+
+// The end says how capsa runs on the system found: Compose's command for its service; a systemd user unit's
+// commands where one is written; and one line where no systemd is — the server is started by hand, or the
+// client starts capsa mcp itself. No unit is written there.
+func TestInitSaysHowTheServerRuns(t *testing.T) {
+	clearSettings(t)
+	cmd := &cobra.Command{Use: "init"}
+	line := func(doc *initDoc) string {
+		done := capsys(t)
+		printInitDoc(cmd, doc)
+		out := done()
+		require.NotContains(t, out.stderr, "stopped at")
+		for l := range strings.SplitSeq(out.stderr, "\n") {
+			if strings.HasPrefix(l, "console:") {
+				return l
+			}
+		}
+		t.Fatal("no console line on stderr:\n" + out.stderr)
+		return ""
+	}
+	home := t.TempDir()
+	compose := &initDoc{Home: home, EnvFile: filepath.Join(home, initEnvName), defaultHome: true, Login: "owner",
+		Server: initServerView{Mode: initModeDocker, ConsoleURL: "http://127.0.0.1:8116/admin/", Project: "h-1234abcd", compose: []string{"compose.yaml", "docker-compose.host.yml"}}}
+	assert.Contains(t, line(compose), " — Compose runs capsa (the project h-1234abcd): in "+home+", docker compose -p h-1234abcd -f compose.yaml -f docker-compose.host.yml stop")
+	assert.NotContains(t, line(compose), "systemctl")
+
+	unit := &initDoc{Home: home, EnvFile: filepath.Join(home, initEnvName), Login: "owner",
+		Server: initServerView{Mode: initModeDatabase, ConsoleURL: "http://127.0.0.1:8116/admin/", Unit: filepath.Join(home, initUnitName)}}
+	assert.Contains(t, line(unit), "systemctl --user link "+shQuote(filepath.Join(home, initUnitName))+" && systemctl --user enable --now capsa")
+
+	none := &initDoc{Home: home, EnvFile: filepath.Join(home, initEnvName), defaultHome: true, Login: "owner",
+		Server: initServerView{Mode: initModeDatabase, ConsoleURL: "http://127.0.0.1:8116/admin/"}}
+	got := line(none)
+	assert.Contains(t, got, " (no systemd here: once it runs — start the server with capsa serve in a terminal or by the system's own means, or let the client start capsa mcp itself)")
+	assert.NotContains(t, got, "systemctl")
+	assert.NoFileExists(t, filepath.Join(home, initUnitName), "no systemd: no unit is written")
 }
 
 // The user unit names the env file twice and the binary; a `%` is doubled.
@@ -650,6 +718,7 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	require.NoError(t, err)
 	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
 	require.NoError(t, err)
+	useSystemd(t, true)
 	home := filepath.Join(t.TempDir(), "home")
 	args := []string{"--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
 
@@ -747,8 +816,8 @@ func TestInitSaysHowManyBundlesAfterTheFirstImport(t *testing.T) {
 	assert.NotContains(t, out.stderr, "bundles: ")
 }
 
-// Docker's mode with the database of the compose way on the tests' server: the client's entry points a stdio
-// server at the home's env file.
+// Docker's mode with the database of the compose way on the tests' server: a stdio client's entry is the
+// bridge's, to the server on the home's port — it names no env file.
 func TestInitDockerModeOnTheTestServer(t *testing.T) {
 	clearSettings(t)
 	port := initDockerReady(t)
@@ -771,7 +840,8 @@ func TestInitDockerModeOnTheTestServer(t *testing.T) {
 	assert.Equal(t, transportStdio, doc.Client.Transport)
 	entry, err := json.Marshal(doc.Client.Entry)
 	require.NoError(t, err)
-	assert.Contains(t, string(entry), filepath.Join(home, initEnvName), "the entry points the server at the home's env file")
+	assert.Contains(t, string(entry), `"CAPSA_SERVER_URL":"http://127.0.0.1:8116"`, "the entry is the bridge's, to the server on the home's port")
+	assert.NotContains(t, string(entry), filepath.Join(home, initEnvName), "no env file: the client's binary opens no database")
 	assert.Contains(t, string(entry), doc.Tokens[1].Token, "the agent's token, not the admin's")
 	assert.NotContains(t, string(entry), doc.Tokens[0].Token)
 	require.Len(t, docker.ups, 1)

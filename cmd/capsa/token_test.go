@@ -29,6 +29,7 @@ const (
 	flagPasswordStdin    = "--password-stdin"
 	urlAdminConsole      = "http://127.0.0.1:8116/admin/"
 	flagName             = "--name"
+	flagKeepSessions     = "--keep-sessions"
 	flagClient           = "--client"
 	flagTransport        = "--transport"
 	flagURL              = "--url"
