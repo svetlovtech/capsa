@@ -330,6 +330,53 @@ func TestAMoveWhoseRowsHoldTheHomesHeadWritesOneNumberInBothLogs(t *testing.T) {
 	}
 }
 
+// The case the head's leaves behind: the home holds row 8 of another base and row 10 of the moving one. The move
+// reserves 11 and the base's database writes 11; the home writes its row at 11 as well — it is written before the
+// old rows are forgotten, never one past what is left after — so a client polling the home after 10 answers the
+// move, and the CLI's number is the feed's.
+func TestAMoveWritesTheHomesRowAtTheNumberItReserved(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	for _, q := range []string{
+		`DELETE FROM audit_log WHERE seq IN (900, 901, 950)`,
+		`INSERT INTO audit_log (seq, action, bundle_id, path, data)
+		VALUES (8, 'concept.put', 'b2', 'two/z', '{}'::jsonb), (10, 'concept.put', 'b1', 'one/x', '{}'::jsonb)`,
+	} {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+
+	moved, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(11), moved.Head, "one past the home's head, which is the moving base's row")
+
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	there := auditRowsOf(t, ddb, "b1")
+	require.Len(t, there, 2)
+	assert.Equal(t, int64(10), there[0].seq, "the base's row keeps its number in its database")
+	home_ := auditRowsOf(t, db, "b1")
+	require.Len(t, home_, 1, "the home keeps of the base's log the move's row alone")
+	assert.Equal(t, int64(11), home_[0].seq, "the home's row takes the number that was reserved, not one past the 8 that stayed")
+	assert.Equal(t, home_, there[1:], "the move's row is the same in both logs, under one number")
+	assert.Equal(t, []movedRow{{seq: 8, at: true, bundle: sql.Null[string]{V: "b2", Valid: true}, action: "concept.put", path: "two/z",
+		changed: true, data: "{}"}}, auditRowsOf(t, db, "b2"), "the other base's row stands")
+
+	// A poll after 10 answers the move in the home's feed and in the base's database's.
+	base, err := open(ctx, name)
+	require.NoError(t, err)
+	for _, st := range []store.Store{s, base} {
+		page, head, err := st.Changes(ctx, 10, 10, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(11), head)
+		if assert.Len(t, page, 1) {
+			assert.Equal(t, "bundle.migrate", page[0].Kind)
+			assert.Equal(t, int64(11), page[0].Cursor)
+		}
+	}
+}
+
 func TestMigrateBaseTakesBackWhatItMade(t *testing.T) {
 	s, db, dsn, name, open := migrateFixture(t)
 	ctx := t.Context()
