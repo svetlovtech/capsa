@@ -110,14 +110,20 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 }
 
 // An owner's token for a member names no group the owner lacks, named or not. With no group named, its list
-// is what the owner holds on the base met with what the member holds there: a member who holds a group the
-// owner lacks is given what both hold, never that one.
+// is what the owner holds on the bases named met with what the member holds there: a member who holds a
+// group the owner lacks is given what both hold, never that one.
 func TestAnOwnersTokenForAMemberIsGivenNoGroupTheOwnerLacks(t *testing.T) {
 	svc, repo := newService(t, nil)
 	ctx := t.Context()
 	ops, err := svc.CreateBundle(ctx, "admin", "ops", "", "")
 	require.NoError(t, err)
-	oli, err := repo.CreateUserAs(ctx, "oli", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelOwner, Groups: []string{"lint"}}}, nil)
+	docs, err := svc.CreateBundle(ctx, "admin", "docs", "", "")
+	require.NoError(t, err)
+	// The owner names lint alone on ops and no group on docs.
+	oli, err := repo.CreateUserAs(ctx, "oli", "held", store.RoleUser, []store.Grant{
+		{ID: ops.ID, Level: store.LevelOwner, Groups: []string{"lint"}},
+		{ID: docs.ID, Level: store.LevelOwner},
+	}, nil)
 	require.NoError(t, err)
 	_, err = repo.CreateUserAs(ctx, "ada", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelWrite, Groups: []string{"tasks", "lint"}}}, nil)
 	require.NoError(t, err)
@@ -138,6 +144,20 @@ func TestAnOwnersTokenForAMemberIsGivenNoGroupTheOwnerLacks(t *testing.T) {
 	_, tok, err = svc.MintToken(ctx, minter, "test", &MintRequest{For: "bob", Name: "for-bob", Bundles: []string{"ops"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"core", "memory"}, tok.ToolGroups, "a member who holds what the owner lacks is given what both hold")
+
+	// A grant of the owner's that names no group on a second base takes nothing from what they hold on the
+	// first: a token on both bases is not given the member's tasks, a group the owner lacks on the first.
+	_, err = repo.CreateUserAs(ctx, "amy", "held", store.RoleUser, []store.Grant{
+		{ID: ops.ID, Level: store.LevelWrite, Groups: []string{"tasks", "lint"}},
+		{ID: docs.ID, Level: store.LevelWrite, Groups: []string{"tasks"}},
+	}, nil)
+	require.NoError(t, err)
+	plain, tok, err = svc.MintToken(ctx, minter, "test", &MintRequest{For: "amy", Name: "for-amy", Bundles: []string{"ops", "docs"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"core", "memory"}, tok.ToolGroups, "the owner's lint on one base met with the member's tasks: neither is given")
+	got, err = svc.Authenticate(ctx, plain)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"core", "memory"}, got.ToolGroups, "and read as stored at each request: tasks is not the member's to give")
 }
 
 // Who revokes: an account its own tokens, nobody another's but an administrator, and the installation's an

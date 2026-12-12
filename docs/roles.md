@@ -176,7 +176,8 @@ no tool of a group the installation has off.
 - **`memory` is never refused** to a token or a grant that holds the base. An administrator's session has every
   group on every route.
 - On a route naming a base the session's token carries the grant's groups; on one naming none, what the
-  grants share — and where any grant names none, every group.
+  grants share — a grant that names none gives every group and takes nothing from the answer, and where
+  every grant names none, every group.
 - `GET /api/admin/me` and `GET /api/admin/bundles` answer the groups of each grant, absent where it names
   every group.
 

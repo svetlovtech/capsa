@@ -518,24 +518,32 @@ func groupsOf(g store.Grant) []string {
 }
 
 // groupsShared is what the grants of a session share, for a route that names no base: a group every grant
-// gives. A grant that names none limits nothing — the answer is nil, every group. The grants are met as
-// holdsGroup reads them, never by their names alone: a list narrowed to core gives no memory, so where one
-// grant in view is, the meet names core and gives no memory; where every grant gives memory and they share
-// no other name, the answer is memory by name. It is never an empty list: at the HTTP door an empty list is
-// none but memory, and in a catalog every group of the installation.
+// gives. A grant that names none gives every group on its base, so it limits nothing and takes nothing
+// from the answer; where every grant names none, the answer is nil, every group. One grant narrowed is
+// enough: a token that reached every group beside it would reach a group that grant withholds. The grants
+// are met as holdsGroup reads them, never by their names alone: a list narrowed to core gives no memory,
+// so where one grant in view is, the meet names core and gives no memory; where every grant gives memory
+// and they share no other name, the answer is memory by name. It is never an empty list: at the HTTP door
+// an empty list is none but memory, and in a catalog every group of the installation.
 func groupsShared(grants []store.Grant) []string {
 	var out []string
 	narrowed := false
-	for i, g := range grants {
+	for _, g := range grants {
 		if len(g.Groups) == 0 {
-			return nil
+			continue
 		}
 		narrowed = narrowed || !holdsGroup(g.Groups, groupMemory)
-		if i == 0 {
+		if out == nil {
 			out = slices.Clone(g.Groups)
 			continue
 		}
 		out = slices.DeleteFunc(out, func(name string) bool { return !slices.Contains(g.Groups, name) })
+	}
+	if out == nil {
+		if len(grants) == 0 {
+			return []string{groupMemory}
+		}
+		return nil
 	}
 	if len(out) > 0 && (!narrowed || slices.Contains(out, groupCore)) {
 		return out // read as it stands: the names every grant gives, and memory where none is narrowed
