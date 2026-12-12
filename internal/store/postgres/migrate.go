@@ -357,7 +357,9 @@ var heldTables = strings.Join(baseTableNames()[:len(baseTables)-1], ", ")
 // above the home's head at the move, and no number is used twice in either log.
 //
 // A failure before the home's commit leaves the home as it was, and the database that was made is dropped — unless
-// it cannot be, which the error names. A database is dropped only on the proof that a move made it for THIS base: its
+// it cannot be, which the error names. The cleanup is bounded (unmakeBound) and takes no end from the move's context:
+// a live server completes it after the caller went away, and one that stopped answering ends the move's error with
+// the database that stands. A database is dropped only on the proof that a move made it for THIS base: its
 // comment carries the mark a move writes on the database it makes. A database that stands registered for no base and
 // carries that mark naming the base — an earlier run that did not end — is dropped before the move: nothing was ever
 // routed into it. One of the planned name that carries no mark, or another base's, is refused with ErrDatabaseTaken
@@ -412,10 +414,11 @@ func (s *Store) MigrateBase(ctx context.Context, b *store.Bundle, homeURL string
 	if err := markMove(ctx, s.db, name, b.ID, attempt); err != nil {
 		return nil, fmt.Errorf("move the base %s: the database %s was made and could not be marked; it stands, registered for no base, and no move drops it — %w", b.Slug, name, err)
 	}
-	// What was made is taken back when the move fails after it: a database registered for no base, on its mark.
+	// What was made is taken back when the move fails after it: a database registered for no base, on its mark. The
+	// cleanup stands on a context of its own (unmakeBound): the move's end does not reach it, and it is bounded.
 	unmake := func(what error) error {
-		if _, err := s.dropUnregistered(context.WithoutCancel(ctx), name, b.ID, attempt); err != nil {
-			return errors.Join(what, fmt.Errorf("the database %s it made stands, registered for no base: %w", name, err))
+		if err := unmakeMove(ctx, s, name, b.ID, attempt); err != nil {
+			return errors.Join(what, err)
 		}
 		return what
 	}
@@ -433,6 +436,25 @@ func (s *Store) MigrateBase(ctx context.Context, b *store.Bundle, homeURL string
 	}
 	s.wakeFeed()
 	return moved, nil
+}
+
+// unmakeBound is how long the cleanup of a move takes at most. It runs on a context of its own: the end of the move's
+// context does not reach it, so a live server completes it after the caller went away, and a server that stopped
+// answering ends it — the move answers its own error with the database that stands.
+var unmakeBound = 30 * time.Second
+
+// unmakeMove is the cleanup of a move that failed after it made its database: the database is dropped as
+// dropUnregistered drops one, on the mark of this attempt, and the error names it when it stands.
+func unmakeMove(ctx context.Context, s *Store, name, bundleID, attempt string) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), unmakeBound)
+	defer cancel()
+	if _, err := s.dropUnregistered(cleanup, name, bundleID, attempt); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("the database %s it made stands, registered for no base: the cleanup did not end in %s: %w", name, unmakeBound, err)
+		}
+		return fmt.Errorf("the database %s it made stands, registered for no base: %w", name, err)
+	}
+	return nil
 }
 
 // holdBase is the write's side of a base's move: the first statement of every transaction that writes a base's rows

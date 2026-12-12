@@ -885,3 +885,81 @@ func TestAFailureOfTheDestinationsCopyEndsTheHomesCopyAndFreesTheHome(t *testing
 	require.NoError(t, err)
 	assert.False(t, stands, "the database that was made is taken back")
 }
+
+// holdRegistry is another session of the home with the registry held alone — ACCESS EXCLUSIVE on the table of the
+// bundles — until release runs or ctx ends. What reads the registry waits from then.
+func holdRegistry(ctx context.Context, db *sql.DB) (release func(), err error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = conn.ExecContext(ctx, `BEGIN`); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	release = func() {
+		_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		_ = conn.Close()
+	}
+	if _, err = conn.ExecContext(ctx, `LOCK TABLE bundles IN ACCESS EXCLUSIVE MODE`); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// A move that fails after it made its database takes it back on a context of its own: the end of the move's context
+// does not reach the cleanup — a live server completes it — and the cleanup is bounded. Another session holds the
+// registry when the move's context ends, so the cleanup's first statement is not answered: the move answers its own
+// error and the database that stands inside its bound, and the home is as it was. Before the fix the cleanup had no
+// bound: the move stood for as long as the registry was held.
+func TestACleanupAfterTheMovesContextEndedIsBounded(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	plain := unmakeBound
+	unmakeBound = 300 * time.Millisecond
+	t.Cleanup(func() { unmakeBound = plain })
+	before, err := baseRowCounts(t.Context(), db, "b1")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	held := make(chan struct{}, 1)
+	var release func()
+	holding := func(ctx context.Context, database string) (store.Store, error) {
+		// The database is made and marked. Another session of the home holds the registry alone — on a context the
+		// move's end does not reach —, then the move's context ends: the cleanup's read of the registry waits from
+		// here.
+		var err error
+		if release, err = holdRegistry(context.WithoutCancel(ctx), db); err != nil {
+			return nil, err
+		}
+		t.Cleanup(release)
+		held <- struct{}{}
+		cancel()
+		return open(ctx, database)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, holding, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
+		ended <- err
+	}()
+	<-held
+	// The wait is wide: what stands after the opener is one refused statement and the cleanup's own short bound,
+	// whatever a slow machine makes of them.
+	select {
+	case err := <-ended:
+		release()
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "the database "+name+" it made stands, registered for no base: the cleanup did not end in 300ms")
+	case <-time.After(10 * time.Second):
+		release()
+		<-ended
+		t.Fatal("the cleanup waited for the server: the move did not end inside its bound")
+	}
+	stands, err := s.HasDatabase(context.Background(), name)
+	require.NoError(t, err)
+	assert.True(t, stands, "the database stands: the cleanup could not reach the registry")
+	assert.Zero(t, homeLocks(t, db), "the home holds no lock of the move")
+	after, err := baseRowCounts(context.Background(), db, "b1")
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the home is as it was")
+}
