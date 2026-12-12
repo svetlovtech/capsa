@@ -111,6 +111,11 @@ type Service struct {
 	providerFailure atomic.Value
 	// baseStores are the stores of the bases in a database of their own (storeOf); nil when every base is the home's.
 	baseStores *baseStores
+	// journalLost counts the rows of the journal this process could not write (journal.go); JournalLost
+	// answers the count.
+	journalLost atomic.Int64
+	// tokenUse is when each token's last use was last written (journal.go).
+	tokenUse tokenUse
 }
 
 // New creates the service over a store. provider may be nil: the service then searches through the word index

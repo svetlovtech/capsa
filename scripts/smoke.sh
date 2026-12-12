@@ -32,8 +32,7 @@
 #     CAPSA_BIN=/tmp/capsa scripts/smoke.sh
 #
 # Server: without SMOKE_DATABASE_URL a throwaway ghcr.io/svetlovtech/capsa-pg
-# container (capsa-db, the name pinned below, is its alias) — pinned by its
-# digest, as docker-compose.yml pins it — is started
+# container — pinned by its digest, as docker-compose.yml pins it — is started
 # on a random loopback port and removed on exit. The preload line goes on the
 # server's command, and the first start's init script creates both extensions:
 # a superuser's act the container does, so no hand is wanted for it. Its data
@@ -57,7 +56,7 @@ CAPSA_BIN="${CAPSA_BIN:-$ROOT/bin/capsa}"
 case "$CAPSA_BIN" in /*) ;; *) CAPSA_BIN="$PWD/$CAPSA_BIN" ;; esac
 FIXTURE="$ROOT/testdata/smoke"
 # The digest as docker-compose.yml pins it: one image everywhere.
-DB_IMAGE="${SMOKE_DATABASE_IMAGE:-ghcr.io/svetlovtech/capsa-db@sha256:4d33dbef33730499f5f5cb8e953dd4dc8a1ba4d1b80d1062effcffb09608db23}"
+DB_IMAGE="${SMOKE_DATABASE_IMAGE:-ghcr.io/svetlovtech/capsa-pg@sha256:c1b6c601b1d5aa64476d9f9f439f26125406e117710986ec35f267a2dbab3add}"
 DB_USER="${SMOKE_DATABASE_USER:-capsa}"
 DB_NAME="${SMOKE_DATABASE_NAME:-capsa}"
 QUERY="${SMOKE_QUERY:-beacon}"

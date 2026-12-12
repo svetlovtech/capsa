@@ -85,6 +85,7 @@ Structural columns (the filters, the listings and the pages need them):
 | `users` | `login`, `password_hash`, `created_at`, `disabled_at`, `role` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index; `role` is `admin` or `user` |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
 | `user_bundles` | `user_id`, `bundle_id`, `level`, `tool_groups` | the bases a console user is given, the level of each grant (`read`, `write` or `owner`) and the tool groups it names (empty: every group): ids and the groups' names alone, no text; a row goes with its user or its bundle |
+| `journal` | `token_id`, `actor`, `kind`, `name`, `bundle`, `status`, `ms`, `seq`, `at` | the journal: one row a call of an MCP tool or of a route of `/api/v1` or `/api/admin` — identifiers alone, by construction, nothing a call carried; kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default) |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
 A concept of `type: Skill` is an ordinary concept, served by nothing.
@@ -282,6 +283,15 @@ the name. Every sentence of this section is held by a test, in
   proxy every browser is that one peer. There is no lockout and no second factor.
 - **No log line, error or HTTP answer carries a password or a session's token**,
   and no log call of the service names one.
+- **The journal holds identifiers alone.** One row a call of an MCP tool and of
+  a route of `/api/v1` or `/api/admin`: the token's id and name, the tool's
+  name or the method and the route's pattern, the slug the call names, the
+  outcome and the wall time. The slug is what the call sent as `bundle` — an
+  argument or a `{slug}` of the path: the one argument a row keeps, a refused
+  call's too, and only when it is spelled as a slug. Never a query, a body,
+  another argument, a concept's path or a token's value. It is read at
+  `GET /api/admin/journal` by an administrator alone, and kept
+  `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
 - **The audit log records a sign-in by identifiers.** `session.login` names the
   user as `user:<login>` when it opens, and a write made from the console is
   audited as `admin:user:<login>`: the session carries the login of its user.
@@ -434,6 +444,8 @@ care like the rest; the audit log stores who did what to which path, with the
 content hash and version as detail. The usage rows are names and counts: a
 text sent to a provider is in none of them, as in no log line. A concept's
 reads are counts and stamps.
+The journal stores identifiers alone — a call's token, tool or route, slug,
+outcome and wall time — and nothing a call carried.
 
 ## Scope of this policy
 

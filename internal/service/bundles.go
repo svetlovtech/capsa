@@ -94,7 +94,7 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	case len(tok.BundleIDs) > 0:
 		return nil, err
 	}
-	if !validSlug(slug) {
+	if !ValidSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
 	draft := store.DraftBundle(slug, "", "", "0.3", s.bundleSettings())
@@ -288,7 +288,7 @@ func withManifest(settings, manifest json.RawMessage) (json.RawMessage, error) {
 
 // CreateBundle makes an empty bundle.
 func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, description string) (*store.Bundle, error) {
-	if !validSlug(slug) {
+	if !ValidSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
 	if title == "" {
@@ -342,7 +342,9 @@ func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
 	return nil
 }
 
-func validSlug(s string) bool {
+// ValidSlug says whether s is a slug — the one grammar, read by every door that keeps the identifier a
+// call names. A value that is not a slug is never kept: it may be any text a client sent.
+func ValidSlug(s string) bool {
 	if s == "" || len(s) > 100 {
 		return false
 	}

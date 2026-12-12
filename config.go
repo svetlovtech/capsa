@@ -40,6 +40,7 @@ const (
 	defaultTaskLease             = 900 * time.Second
 	defaultQueryLogRetentionDays = 30
 	maxQueryLogRetentionDays     = 3650
+	defaultJournalRetentionDays  = 90
 	qwenQueryInstruction         = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
 	// qwenFamily spells the Qwen3 embedding models as their names do, on any provider.
 	qwenFamily = "qwen3-embedding"
@@ -192,6 +193,9 @@ type Config struct {
 	// QueryLogRetentionDays is how many days the query log keeps a logged search:
 	// the worker deletes the folded rows older than this. 0 keeps every row.
 	QueryLogRetentionDays int
+	// JournalRetentionDays is how many days the journal keeps a call: the worker deletes the rows older
+	// than this. 0 keeps every row.
+	JournalRetentionDays int
 	// RerankBaseURL is the base of a rerank endpoint: OpenRouter, Voyage, Cohere,
 	// Jina, or a local vLLM or TEI. Empty: no reranker. RerankModel is the
 	// provider's model name; RerankAPI selects the request shape, inferred from the host when empty.
@@ -419,6 +423,7 @@ func defaultConfig() Config {
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
 		QueryLogRetentionDays:      defaultQueryLogRetentionDays,
+		JournalRetentionDays:       defaultJournalRetentionDays,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
 		RerankModel:                strings.TrimSpace(os.Getenv("CAPSA_RERANK_MODEL")),
@@ -530,6 +535,11 @@ func (c *Config) readWorker() error {
 		return err
 	}
 	c.QueryLogRetentionDays = days
+	journalDays, err := intEnv("CAPSA_JOURNAL_RETENTION_DAYS", defaultJournalRetentionDays)
+	if err != nil {
+		return err
+	}
+	c.JournalRetentionDays = journalDays
 	return c.validateRetention()
 }
 
@@ -947,6 +957,10 @@ func (c *Config) validateLease() error {
 func (c *Config) validateRetention() error {
 	if c.QueryLogRetentionDays < 0 || c.QueryLogRetentionDays > maxQueryLogRetentionDays {
 		return fmt.Errorf("CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to %d, got %d", maxQueryLogRetentionDays, c.QueryLogRetentionDays)
+	}
+	// The journal's retention has the query log's bound.
+	if c.JournalRetentionDays < 0 || c.JournalRetentionDays > maxQueryLogRetentionDays {
+		return fmt.Errorf("CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to %d, got %d", maxQueryLogRetentionDays, c.JournalRetentionDays)
 	}
 	return nil
 }

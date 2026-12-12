@@ -100,6 +100,8 @@ var configSettings = []setting{
 		note: "how long a claim holds a task"},
 	{name: "CAPSA_QUERYLOG_RETENTION_DAYS", value: func(c *capsa.Config) string { return strconv.Itoa(c.QueryLogRetentionDays) }, scope: shared,
 		note: "how many days the query log keeps a logged search; 0 keeps every row"},
+	{name: "CAPSA_JOURNAL_RETENTION_DAYS", value: func(c *capsa.Config) string { return strconv.Itoa(c.JournalRetentionDays) }, scope: shared,
+		note: "how many days the journal keeps a call of a tool or of the API; 0 keeps every row"},
 	{name: "CAPSA_RERANK_BASE_URL", value: func(c *capsa.Config) string { return c.RerankBaseURL }, scope: shared,
 		note: "reranking: the order a search answers in"},
 	{name: "CAPSA_RERANK_API_KEY", value: func(c *capsa.Config) string { return c.RerankAPIKey }, secret: true, scope: shared},
