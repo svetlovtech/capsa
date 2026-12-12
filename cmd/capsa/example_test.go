@@ -69,7 +69,7 @@ func TestExampleWritesTheSmokeBundle(t *testing.T) {
 	assert.Empty(t, out.stderr)
 	var doc exampleDoc
 	require.NoError(t, json.Unmarshal([]byte(out.stdout), &doc))
-	assert.Equal(t, exampleDoc{Dir: dir, Files: len(want), Next: "capsa init --docker --bundle " + dir + " --slug kb"}, doc)
+	assert.Equal(t, exampleDoc{Dir: dir, Files: len(want), Next: "capsa init --docker --bundle " + shQuote(dir) + " --slug kb"}, doc) // quoted as a shell reads it: a runner's temp path holds a ~
 	require.Equal(t, want, filesOf(t, dir), "what was written is testdata/smoke")
 
 	bundle, err := okf.ScanBundle(dir)
@@ -202,7 +202,7 @@ func TestExampleNamesTheNextCommand(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(out.stdout), &doc))
 			assert.Equal(t, dir, doc.Dir)
 			assert.Equal(t, 4, doc.Files)
-			assert.Equal(t, fmt.Sprintf(tt.next, "'"+dir+"'"), doc.Next)
+			assert.Equal(t, fmt.Sprintf(tt.next, shQuote(dir)), doc.Next)
 			if tt.note == "" {
 				assert.Empty(t, doc.Note)
 			} else {
