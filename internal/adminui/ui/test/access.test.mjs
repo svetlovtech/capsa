@@ -8,6 +8,7 @@ import {
   isAdmin,
   landsOn,
   levelOn,
+  memberStatus,
   ownsAny,
   roleInWords,
   sectionsFor,
@@ -125,4 +126,23 @@ test('an owner’s screen stands on a base they own, alone', () => {
 test('the role is named in words', () => {
   assert.equal(roleInWords(admin), 'administrator')
   assert.equal(roleInWords(owner), 'member')
+})
+
+test('a user’s figures are the sums over their bases alone', () => {
+  const bases = [
+    { slug: 'atlas', level: 'owner', concepts: 12, chunks: 40, indexed: 30 },
+    { slug: 'boreas', level: 'read', concepts: 3, chunks: 10, indexed: 10 },
+  ]
+  const status = memberStatus(bases)
+  assert.equal(status.member, true)
+  assert.deepEqual([status.chunks_total, status.chunks_indexed], [50, 40])
+  // The rows are the bases as the route answered them, their level with them.
+  assert.deepEqual(status.bundles.map((base) => [base.slug, base.level]), [
+    ['atlas', 'owner'],
+    ['boreas', 'read'],
+  ])
+  // A count the answer lacks is zero; nothing read yet is null — not an error.
+  assert.deepEqual([memberStatus([{ slug: 'ceres' }]).chunks_total, memberStatus([]).chunks_indexed], [0, 0])
+  assert.equal(memberStatus(null), null)
+  assert.equal(memberStatus(undefined), null)
 })

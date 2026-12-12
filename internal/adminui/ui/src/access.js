@@ -83,3 +83,14 @@ export function landsOn(route, me, sections, groups) {
 export function roleInWords(me) {
   return isAdmin(me) ? 'administrator' : 'member'
 }
+
+// memberStatus is the figures of a user's Today, made of what their session is
+// answered: their bases, each with its counts (GET /api/admin/bundles), and
+// their sums — the two the hero and the health sentence read — where an
+// administrator reads the installation's from /status, a route a user is not
+// answered. null until the bases are read.
+export function memberStatus(bases) {
+  if (!Array.isArray(bases)) return null
+  const sum = (key) => bases.reduce((n, row) => n + (Number(row[key]) || 0), 0)
+  return { member: true, bundles: bases, chunks_total: sum('chunks'), chunks_indexed: sum('indexed') }
+}
