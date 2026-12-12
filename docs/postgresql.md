@@ -99,6 +99,67 @@ starts with `pg_textsearch` preloaded, both extensions stand in it, and
 `SELECT version()` names the leg's processor. Nothing else is proved there —
 the suite with a server stays on Linux amd64 (`ci.yml`).
 
+### The all-in-one image
+
+`docker/standalone/Dockerfile` builds `ghcr.io/svetlovtech/capsa-standalone`:
+the database's image — by the digest the compose file and the smoke script
+pin — with the server's binary at `/capsa`, built as `Dockerfile` builds it.
+Nothing else is in it. It is the shortest road to a running capsa, for a
+laptop, a demonstration and a branch's tests; a server that matters stays on
+the two-container way, the compose file.
+
+```bash
+docker run -d --name capsa -p 127.0.0.1:8116:8116 \
+  -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> \
+  -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:17
+```
+
+| Variable | Default | What it is |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | — | Required: without it the container prints one line and exits 1. The database's superuser. |
+| `POSTGRES_USER` | `postgres` | The superuser's name. |
+| `POSTGRES_DB` | `capsa` | The database the store is in. |
+| `CAPSA_DATABASE_URL` | built from the three | The server's address: `postgres://…@127.0.0.1:5432/…` in the container. Named, it is taken as given. |
+| `CAPSA_HTTP_ADDR` | `0.0.0.0:8116` | The server's address in the container. The port is the operator's to publish. |
+| `PGPORT` | `5432` | PostgreSQL's port in the container. |
+| every other `CAPSA_*` | as given | An embeddings endpoint, `CAPSA_ADMIN_PASSWORD` and the rest go in as `-e`. |
+
+- The entrypoint (`docker/standalone-entrypoint.sh`, the image's `ENTRYPOINT`)
+  starts PostgreSQL through the image's own, with `pg_textsearch` preloaded
+  and listening on the loopback of the container and on its unix socket; waits
+  until it answers (thirty seconds); creates `vector` and `pg_textsearch`
+  once a start; and runs `capsa serve` beside it, staying PID 1. PostgreSQL's
+  port is never published.
+- The cluster is in `/var/lib/postgresql/data`: the first start makes it, the
+  next finds it, and a volume goes there.
+- `docker stop` ends the server first and then PostgreSQL — a fast shutdown,
+  bounded at thirty seconds — and the container exits with the server's code,
+  0 for a stop. When either of the two dies, the container ends with 1. The
+  server is bounded at fifteen seconds and killed after them, so a stop window
+  of at least forty-five seconds lets the two end: the command above gives
+  sixty.
+- The CLI is the entrypoint's, under the server's defaults:
+  `docker exec capsa /usr/local/bin/standalone-entrypoint.sh token create …`.
+  `docker exec … /capsa` alone has no database address — the entrypoint builds
+  it, and the password is on no command line. The healthcheck is the same
+  entrypoint's `ready`.
+- The console answers a loopback peer alone, and this image changes nothing of
+  that: through a published port the peer is the container network's gateway,
+  and `/admin/` is 404. `--network host` with `-e CAPSA_HTTP_ADDR=127.0.0.1:8116`
+  puts the server on the host's loopback — and PostgreSQL on the host's
+  `127.0.0.1:5432`, where a PostgreSQL already standing is a collision:
+  `PGPORT` names another. A reverse proxy on the container's network is the
+  other way ([hardening.md](hardening.md)).
+- `.github/workflows/standalone-image.yml` builds the image for linux/amd64 and
+  linux/arm64, each on its own runner, when the image's own files change and
+  when the server does, and by hand. On `main` a leg pushes by digest and the
+  tags job joins the two under `sha-<commit>` and `17`; a pull request loads
+  the image and pushes nothing. The proof runs on every leg: the image starts,
+  `/readyz` answers, both extensions stand, `/mcp` answers `tools/list`, and
+  `docker stop` ends with PostgreSQL's clean shutdown. No version tag is made:
+  it is the release workflow's, the day a release builds this image
+  ([releases.md](releases.md)).
+
 ### Where the time goes
 
 Two of PostgreSQL's own, in the image's package and on the command line
