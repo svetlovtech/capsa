@@ -76,7 +76,8 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates)
 	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", http.HandlerFunc(h.v1Index)))
-	h.registerLogin(mux) // the login's three routes, outside the bearer
+	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
+	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
 
 // mountTable mounts every line of the table that is built, through gates: the two handlers a line is mounted as,
@@ -229,19 +230,22 @@ func respond(w http.ResponseWriter, v any, err error) {
 // ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
 // usage route does not answer, ErrInvalidSort a listing by reads asked to be
 // ordered by what is not one of its orders, or sent a cursor of another listing;
+// ErrSecrets — an import over HTTP whose archive holds a line that looks like a secret, refused before
+// anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with its stats.
 // ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
 	if code, ok := httpx.StatusCodeOf(err); ok {
-		status = code // 413 for an oversized body, 422 for a malformed one
+		status = code // 413 for an oversized body, 422 for a malformed one, 415 for another content type
 	}
 	switch {
 	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrForbidden):
 		status = http.StatusForbidden
-	case errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
+	case errors.Is(err, service.ErrSecrets),
+		errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
 		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery),
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady),

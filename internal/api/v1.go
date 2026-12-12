@@ -18,7 +18,7 @@ import (
 // console's session cookie: a bearer token has no place in a browser. The token's bundle restriction
 // holds on every route: a foreign bundle answers 404 on a read and on a write, like an unknown one.
 // What the API has is the table below (routes), the document built from it (docs/api/openapi.yaml,
-// openapi.go) and the index a token reads first.
+// openapi.go; served at two paths, openapi_serve.go) and the index a token reads first.
 
 // V1Prefix is where the HTTP API for automations is mounted.
 const V1Prefix = "/api/v1"
@@ -88,6 +88,15 @@ func (h *Handler) routes() []route {
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
 		adminOnly("DELETE", "/bundles/{slug}", h.deleteBundle),
+		both("POST", "/bundles/{slug}/import", store.ScopeWrite, h.importBundle, &opDoc{summary: "A bundle imported: a tar archive in gzip in the body, unpacked and imported as a directory on the server would be", kind: "bundles", archive: true,
+			answer: reflect.TypeFor[*service.ImportStats](),
+			query: []queryDoc{{"prune", typeBoolean, "remove the concepts the archive no longer holds: true or 1"}, {"wrap", typeBoolean, "turn the plain markdown files (no type) into concepts: true or 1"},
+				{"yes", typeBoolean, "let prune delete more than a tenth of what an import gave, and store a file that conflicts with what capsa holds: true or 1"},
+				{"allow-secrets", typeBoolean, "store the archive although a line of it looks like a secret: true or 1"}, {"exclude", typeString, "a name at any depth or a directory with its tree, left out; repeats"}},
+			refuses: "an archive that is not one or that ends early, an entry that is not a regular file or a directory, a name that is not a plain relative path, an exclude the scan cannot read, a bundle whose line looks like a secret (allow-secrets stores it as written); 415 a body of another content type"}),
+		both("GET", "/bundles/{slug}/export", store.ScopeRead, h.exportBundle, &opDoc{summary: "A bundle as a tar archive in gzip, streamed: what capsa export writes into a directory", kind: "bundles", archive: true,
+			query:   []queryDoc{{"since", typeInteger, "the cursor of an earlier export: only what the change feed named since; absent is the whole bundle"}},
+			refuses: "a since that is not a cursor"}),
 		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts", kind: kindConcepts, answer: reflect.TypeFor[conceptListView](),
 			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", typeBoolean, "deprecated concepts too: true"},
 				{"sort", typeString, "orders the listing by a concept's reads — use, opened, shown (the two legs together), last_read (the later of the two stamps) or path — and pages it; each row then carries reads. use is a key to sort by, never a verdict"},
@@ -187,16 +196,22 @@ func viaV1(r *http.Request) bool {
 	return door == APIVersion
 }
 
-// v1IndexView is the index's answer: the version, and the routes the calling
+// v1IndexView is the index's answer: the version, the routes the calling
 // token may call — a method, a path and a scope each. A scope absent is a
-// route of every active token. The document itself is in the repository
-// (docs/api/openapi.yaml): no route serves it.
+// route of every active token — and the two paths the document of them is
+// served at, to the same callers (openapi_serve.go).
 type v1IndexView struct {
-	Version string        `json:"version"`
-	Routes  []v1RouteView `json:"routes"`
-	Planned []v1RouteView `json:"planned,omitempty"`
+	Version  string        `json:"version"`
+	Routes   []v1RouteView `json:"routes"`
+	Planned  []v1RouteView `json:"planned,omitempty"`
+	Document []string      `json:"document"`
 	// NotInV1 names what the door has not ...
 	NotInV1 []string `json:"not_in_v1"`
+}
+
+// openAPIPaths is where the document of /api/v1 is served, in the index.
+func openAPIPaths() []string {
+	return []string{OpenAPIYAMLPath, OpenAPIJSONPath}
 }
 
 // v1RouteView is one route of the index.
@@ -211,7 +226,7 @@ type v1RouteView struct {
 // allow, and the ones planned that it would be allowed once they are built.
 func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
-	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{},
+	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
 			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the pulse, the link graph, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {

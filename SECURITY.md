@@ -34,7 +34,7 @@ on loopback only), so the boundary is the network and the connection string:
 |---|---|
 | The database's port | On loopback or on a private network with capsa, never exposed. Where it must leave the host: `sslmode=verify-full` in `CAPSA_DATABASE_URL`, or `verify-ca` over a private CA. |
 | The database's storage | The database's own — fsync on, `capsa doctor` warns when it is off — on an encrypted volume, read by the host's own users alone. |
-| Backups | A dump by `pg_dump`: the whole store, as sensitive as the database itself, kept under a key. |
+| Backups | A file by `capsa backup`, or a dump by `pg_dump`: the whole store, as sensitive as the database itself. `capsa backup` writes its file with mode `0600` — on Windows, where a mode is the read-only attribute alone, the folder's access list is its protection; keep it as the database's own disk is kept. |
 | A key that slips into a bundle | A warning: the linter names a line that looks like a secret (`CAPSA-W007`, [docs/lint.md](docs/lint.md)) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given. |
 
 [docs/hardening.md](docs/hardening.md) has each recipe, run as written.
@@ -348,21 +348,38 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
 - **The database's storage is durable by default.** `capsa doctor` warns when
   its storage has fsync off (`storage`): acknowledged writes may be lost at a
   crash or a power cut.
-- **Backups:** a dump of the database (`pg_dump`) is the knowledge base
-  itself — as sensitive as the database — keep it under a key
-  ([the backup and the restore](docs/hardening.md)).
+- **Backups:** a file by `capsa backup`, or a dump by `pg_dump`, is the
+  knowledge base itself — as sensitive as the database. `capsa backup`
+  writes its file with mode `0600` — on Windows the folder's access list alone; keep it
+  as the database's own disk is kept ([the backup and the restore](docs/hardening.md)).
   `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`,
   directories `0750`): treat the directory as you treat the database.
   Its sidecar (`.capsa/vectors.jsonl.gz`, from `capsa export --vectors`) is derived
   from that text: treat it the same.
+  An export over the HTTP API (`GET /api/v1/bundles/{slug}/export`) answers the same
+  files as one archive in gzip: treat it the same.
   `capsa config export` writes an env file with the API keys in it: mode `0600`,
   never committed.
 - **Loopback by default.** `CAPSA_HTTP_ADDR` is `127.0.0.1:8116`. Bind another
   address only behind TLS.
-- **Limits:** JSON bodies are capped at 4 MiB, a concept
+- **Limits:** JSON bodies are capped at 4 MiB, an import's archive at 256 MiB as it came
+  and 256 MiB unpacked (100,000 files, a name of 1,024 bytes), a concept
   path at 500 characters, a bundle slug at 100 (`[a-z0-9_-]`). Nothing is rate
   limited but the console's login: put it in the reverse proxy if the endpoint
   is reachable by others.
+- **An import over HTTP** (`POST /api/v1/bundles/{slug}/import`) unpacks the
+  archive into a private directory under the server's temporary directory
+  (`TMPDIR`) for the length of the request and removes it at its end — on a
+  refusal, an error and a panic inside the request alike; a process killed
+  outright leaves it to the host's cleaning of its temporary directory, as
+  any program's. The directory is made by
+  the server's own user with mode `0700`: nobody else on the host reads what it
+  holds, and the disk it is on is kept as the database's is
+  ([docs/hardening.md](docs/hardening.md)). A file of the archive is written
+  through that directory's root under a plain name alone — no `..`, no
+  absolute path, no link — so nothing in the archive directs a write outside
+  it. The import that runs there is the one `capsa import` runs: the secret
+  gate stands before the first write.
 
 The store moves to PostgreSQL ([design.md](docs/design.md), §7). After the move
 the database is PostgreSQL: capsa's tables in its home database, in an
@@ -371,10 +388,12 @@ database that the table of named databases points to in the same instance or
 beside it. The boundary is the one this policy draws today
 ([hardening.md](docs/hardening.md)): a server on loopback or behind the
 operator's proxy, an encrypted volume, encrypted backups — the operator's
-trade-off, promised as nothing. The backup of an installation is `pg_dump` of
-its home database and of each content database it names: together they hold
-the installation's tokens, users, versions and audit log, and its content. A
-dump is as sensitive as the database: keep it under a key.
+trade-off, promised as nothing. The backup of an installation is one file by
+`capsa backup`, or a dump by `pg_dump` of its home database and of each
+content database it names: either holds the installation's tokens, users,
+versions and audit log, and its content. It is as sensitive as the database:
+`capsa backup` writes its file with mode `0600`, on Windows the folder's access list alone,
+and it is kept as the database's own disk is kept.
 The address of the database may carry a password: it is masked wherever capsa
 quotes it. The two extensions are packages of PostgreSQL's own repositories;
 installing them on a server and `CREATE EXTENSION` are an administrator's,
