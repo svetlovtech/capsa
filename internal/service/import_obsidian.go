@@ -65,7 +65,7 @@ func convertVault(dir string, opts ImportOptions) (*okf.Bundle, ImportLint, int,
 		return nil, ImportLint{}, 0, obsidian.Stats{}, fmt.Errorf("import bundle: %w", err)
 	}
 	defer func() { _ = src.Close() }()
-	v, err := readVault(src, b)
+	v, err := ReadVault(src, b)
 	if err != nil {
 		return nil, ImportLint{}, 0, obsidian.Stats{}, err
 	}
@@ -80,10 +80,13 @@ func convertVault(dir string, opts ImportOptions) (*okf.Bundle, ImportLint, int,
 	return &out, lint, secrets, vst, nil
 }
 
-// readVault is a directory as the adapter reads it: every Markdown file with its content, in path
+// ReadVault is a directory as the adapter reads it: every Markdown file with its content, in path
 // order — the concepts, the plain files, the reserved names and those a lenient scan could not
 // read — and the other files by path alone. Every read goes through the root the scan went through.
-func readVault(src *os.Root, b *okf.Bundle) (obsidian.Vault, error) {
+// It is exported for a client that converts a vault where the folder is — `capsa watch --from obsidian`
+// sends what the folder became to a server — so the adapter reads one vault one way, on either side of
+// the door.
+func ReadVault(src *os.Root, b *okf.Bundle) (obsidian.Vault, error) {
 	v := obsidian.Vault{
 		Notes:  make([]obsidian.File, 0, len(b.Concepts)+len(b.NonConcepts)+len(b.Reserved)+len(b.FileErrors)),
 		Assets: b.Assets,
