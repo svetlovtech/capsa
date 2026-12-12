@@ -163,6 +163,8 @@ jobs:
       # answers tools/list to a token made in the container, where the
       # entrypoint builds the database's address — and `docker stop` ends with
       # PostgreSQL's clean shutdown in the container's log, the exit code 0.
+      # The stop window is the documented command's, `--stop-timeout 60` on the
+      # run: `docker stop` is given no `--time` of its own.
       # The password is made for the run and printed nowhere. On main it is
       # what was pushed, pulled back by its digest; elsewhere the loaded image.
       - name: The proof
@@ -174,8 +176,8 @@ jobs:
             docker pull --quiet "$REF" > /dev/null
           fi
           password="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-          docker run -d --name capsa-standalone-proof -p 127.0.0.1::8116 -e POSTGRES_PASSWORD="$password" "$REF" > /dev/null
-          trap 'docker stop --time 60 capsa-standalone-proof > /dev/null 2>&1 || true; docker rm --force capsa-standalone-proof > /dev/null 2>&1 || true' EXIT
+          docker run -d --name capsa-standalone-proof --stop-timeout 60 -p 127.0.0.1::8116 -e POSTGRES_PASSWORD="$password" "$REF" > /dev/null
+          trap 'docker stop capsa-standalone-proof > /dev/null 2>&1 || true; docker rm --force capsa-standalone-proof > /dev/null 2>&1 || true' EXIT
           port="$(docker port capsa-standalone-proof 8116/tcp | head -n 1)"
           base="http://${port}"
 
@@ -223,7 +225,7 @@ jobs:
 
           # A stop is a clean shutdown: the exit code is the server's (0), and
           # PostgreSQL's last line says it shut down — not a kill.
-          docker stop --time 60 capsa-standalone-proof > /dev/null
+          docker stop capsa-standalone-proof > /dev/null
           code="$(docker inspect -f '{{.State.ExitCode}}' capsa-standalone-proof)"
           last="$(docker logs capsa-standalone-proof 2>&1 | tail -n 1)"
           echo "stopped: exit $code; the last line of the log: $last"

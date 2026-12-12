@@ -111,7 +111,7 @@ the two-container way, the compose file.
 ```bash
 docker run -d --name capsa -p 127.0.0.1:8116:8116 \
   -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> \
-  -v capsa-data:/var/lib/postgresql/data ghcr.io/svetlovtech/capsa-standalone:17
+  -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:17
 ```
 
 | Variable | Default | What it is |
@@ -134,7 +134,10 @@ docker run -d --name capsa -p 127.0.0.1:8116:8116 \
   next finds it, and a volume goes there.
 - `docker stop` ends the server first and then PostgreSQL — a fast shutdown,
   bounded at thirty seconds — and the container exits with the server's code,
-  0 for a stop. When either of the two dies, the container ends with 1.
+  0 for a stop. When either of the two dies, the container ends with 1. The
+  server is bounded at fifteen seconds and killed after them, so a stop window
+  of at least forty-five seconds lets the two end: the command above gives
+  sixty.
 - The CLI is the entrypoint's, under the server's defaults:
   `docker exec capsa /usr/local/bin/standalone-entrypoint.sh token create …`.
   `docker exec … /capsa` alone has no database address — the entrypoint builds
