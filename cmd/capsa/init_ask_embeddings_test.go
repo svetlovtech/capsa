@@ -1,0 +1,463 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/joho/godotenv"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/rerank"
+)
+
+// askKey is the key the tests type, built in pieces: no line reads as a credential.
+var askKey = strings.Join([]string{"ask-", "k#ey ", "/% ", "x"}, "")
+
+// initTries is what the tests saw of the tries: the configurations and how many calls.
+type initTries struct {
+	embed  *embed.OpenAIConfig
+	rerank *rerank.Config
+	calls  int
+}
+
+// useTries replaces the tries of a provider: one that answers through embed.NewFake, or one that does not.
+func useTries(t *testing.T, answers bool) *initTries {
+	t.Helper()
+	prevEmbed, prevRerank := initTryEmbed, initTryRerank
+	t.Cleanup(func() { initTryEmbed, initTryRerank = prevEmbed, prevRerank })
+	seen := &initTries{}
+	initTryEmbed = func(ctx context.Context, cfg *embed.OpenAIConfig) error {
+		seen.calls++
+		seen.embed = cfg
+		if !answers {
+			return errors.New("no answer")
+		}
+		_, err := embed.NewFake(cfg.Dim).Embed(ctx, []string{"a text"}, embed.Document)
+		return err
+	}
+	initTryRerank = func(_ context.Context, cfg *rerank.Config) error {
+		seen.calls++
+		seen.rerank = cfg
+		if !answers {
+			return errors.New("no answer")
+		}
+		return nil
+	}
+	return seen
+}
+
+func envMap(lines []envLine) map[string]string {
+	out := map[string]string{}
+	for _, l := range lines {
+		out[l.key] = l.value
+	}
+	return out
+}
+
+// The questions of the providers: the local model is offered on the Compose way alone and carries the measured
+// price; a hosted provider is asked its address, a key (hidden) and the model, with the product's own default in
+// brackets, and is tried once before it is kept; one that does not answer is asked about; the reranker is off
+// unless chosen. A flag or a base URL of the environment answers its question.
+func TestInitSetupAsksTheProviders(t *testing.T) {
+	clearSettings(t)
+	t.Setenv(initKeyDatabaseURL, "postgres://capsa@127.0.0.1:5432/capsa")
+	cfg, err := capsa.LoadConfig("")
+	require.NoError(t, err)
+	require.Equal(t, cfg.EmbeddingsModel, initEmbedModel, "the model the question offers is the product's default")
+
+	home := filepath.Join(t.TempDir(), "home")
+	docker := &fakeDocker{}
+	useDockerPath(t, true)
+	port := freePort(t)
+	var out bytes.Buffer
+	prev := initAsk
+	t.Cleanup(func() { initAsk = prev })
+	askWith := func(script string) *initOptions {
+		out.Reset()
+		in := &initOptions{httpPort: port, databasePort: initDatabasePort}
+		ask := scripted(script, &out)
+		initAsk = func(<-chan os.Signal) initAsker { return ask }
+		require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
+		return in
+	}
+	hosted := "1\n1\nhttps://api.example.com/v1\n" + askKey + "\n\n"
+
+	// The Compose way: the local model, among four; the reranker is not asked for by Enter.
+	tries := useTries(t, true)
+	in := askWith("1\n2\n\n")
+	assert.True(t, in.localEmbeddings, "the local model is --local-embeddings, as the flag sets it")
+	assert.Empty(t, in.answers, "the profile is the flag's line: no setting of a provider")
+	assert.Equal(t, map[string]bool{initKeyEmbedURL: true, initKeyEmbedModel: true, initKeyEmbedKey: true,
+		initFromEnv + "FALLBACK_URL": true, initFromEnv + "FALLBACK_API_" + "KEY": true,
+		initKeyRerankURL: true, initKeyRerankModel: true, initKeyRerankKey: true}, in.decided,
+		"the local model clears the endpoint and a fallback with it: the old file's and the environment's give way to the answers")
+	assert.Contains(t, out.String(), "  2) The local model through Docker here: a 5 GB image to pull, 4.1 GB of memory while it runs; the import of 898 concepts took 2 h 12 min on a 4-vCPU host's CPU, against 4.5 min hosted\n")
+	assert.Contains(t, out.String(), "Choose 1-4 [4]: ")
+	assert.Contains(t, out.String(), "None for now: the words alone, a lesser search: by words the answer was among the first five hits for 58.6 % of 70 questions")
+	assert.Contains(t, out.String(), "Add one?\n  1) Not now\n  2) A hosted reranker")
+	assert.Zero(t, tries.calls, "no provider was chosen: no call")
+
+	// A hosted provider: tried once, with the width of the product's vectors, and kept.
+	in = askWith(hosted + "\n")
+	require.NotNil(t, tries.embed)
+	assert.Equal(t, "https://api.example.com/v1", tries.embed.BaseURL)
+	assert.Equal(t, askKey, tries.embed.APIKey, "the key reaches the client")
+	assert.Equal(t, initEmbedModel, tries.embed.Model)
+	assert.Equal(t, capsa.VectorDim, tries.embed.Dim)
+	assert.Equal(t, 1, tries.embed.Attempts, "one call: no retry")
+	assert.Equal(t, 1, tries.calls)
+	assert.Equal(t, map[string]string{initKeyEmbedURL: "https://api.example.com/v1", initKeyEmbedModel: initEmbedModel, initKeyEmbedKey: askKey},
+		envMap(in.answers))
+	assert.False(t, in.localEmbeddings)
+	assert.Contains(t, out.String(), "Every text of a bundle reaches this provider, and it embeds each query; a hosted one bills both. A key is read hidden and goes to the env file alone.\n")
+	assert.Contains(t, out.String(), "The model ["+initEmbedModel+"]: ")
+	assert.Contains(t, out.String(), "The API key: \n")
+	assert.Contains(t, out.String(), "embeddings: api.example.com answered: one text embedded.\n")
+	assert.NotContains(t, out.String(), askKey, "the key is on no line printed")
+
+	// A server that already runs on this machine: no key, and the model the local profile serves.
+	in = askWith("2\n\n\n\n\n" + askSecret + "\n2\nhttp://127.0.0.1:11434/v1\n\n\n")
+	assert.Contains(t, out.String(), "Choose 1-3 [3]: ", "an existing server: the local model is not offered, it is Compose's")
+	assert.NotContains(t, out.String(), "The local model through Docker")
+	assert.Equal(t, "http://127.0.0.1:11434/v1", tries.embed.BaseURL)
+	assert.Empty(t, tries.embed.APIKey)
+	assert.Equal(t, initLocalEmbedModel, tries.embed.Model)
+	assert.Equal(t, map[string]string{initKeyEmbedURL: "http://127.0.0.1:11434/v1", initKeyEmbedModel: initLocalEmbedModel}, envMap(in.answers),
+		"a key that is nothing is not written")
+
+	// One that does not answer: said so, and kept anyway, chosen again, or none for now.
+	_ = useTries(t, false)
+	in = askWith(hosted + "2\n\n")
+	assert.Contains(t, out.String(), "the embeddings provider at api.example.com did not answer: check the address, the key and the model, or that the server runs.\n"+
+		"Keep it anyway?\n  1) Choose again\n  2) Keep it anyway\n  3) None for now\nChoose 1-3 [1]: ")
+	assert.Equal(t, askKey, envMap(in.answers)[initKeyEmbedKey], "kept anyway: the key reaches the env file")
+	assert.NotContains(t, out.String(), askKey)
+	in = askWith(hosted + "1\n4\n\n")
+	assert.Empty(t, in.answers, "chosen again, then none for now")
+	assert.Len(t, in.decided, 8, "chosen again, then none for now: both questions decided, the embeddings' with the fallback")
+	in = askWith(hosted + "3\n\n")
+	assert.Empty(t, in.answers, "none for now: the words alone")
+	assert.Zero(t, in.localEmbeddings)
+
+	// The reranker: its address, a key and its model, its shape named for its host; tried once.
+	tries = useTries(t, true)
+	in = askWith("1\n4\n2\nhttps://api.voyageai.com/v1\n" + askKey + "\nvoyage-rerank-2\n")
+	require.NotNil(t, tries.rerank)
+	assert.Equal(t, askKey, tries.rerank.APIKey)
+	assert.Equal(t, "voyage-rerank-2", tries.rerank.Model)
+	assert.Equal(t, rerank.APIVoyage, rerank.APIForHost(tries.rerank.BaseURL), "the shape is the host's, as the service names it")
+	assert.Equal(t, map[string]string{initKeyRerankURL: "https://api.voyageai.com/v1", initKeyRerankModel: "voyage-rerank-2", initKeyRerankKey: askKey},
+		envMap(in.answers))
+	assert.Contains(t, out.String(), "Its request shape, by its host: voyage\nThe API key: \nThe model []: ")
+	assert.Contains(t, out.String(), "reranker: api.voyageai.com answered: two texts reranked.\n")
+	assert.NotContains(t, out.String(), askKey)
+
+	// A flag or the environment answers the question: nothing is asked.
+	in = &initOptions{httpPort: port, databasePort: initDatabasePort, localEmbeddings: true}
+	out.Reset()
+	initAsk = func(<-chan os.Signal) initAsker { return scripted("1\n\n", &out) }
+	require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
+	assert.True(t, in.localEmbeddings)
+	assert.NotContains(t, out.String(), "How does this home embed")
+	t.Setenv(initKeyEmbedURL, "https://env.example/v1")
+	t.Setenv(initKeyRerankURL, "https://env.example/v1")
+	out.Reset()
+	initAsk = func(<-chan os.Signal) initAsker { return scripted("1\n", &out) }
+	in = &initOptions{httpPort: port, databasePort: initDatabasePort}
+	require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
+	assert.NotContains(t, out.String(), "How does this home embed")
+	assert.NotContains(t, out.String(), "A reranker")
+}
+
+// The probe asks what the saved configuration will use: the width and the input type the env file or the
+// environment keeps when one stands, the product's defaults when none does or the one named is not one.
+func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	useDockerPath(t, true)
+	docker := &fakeDocker{}
+	port := freePort(t)
+	var out bytes.Buffer
+	prev := initAsk
+	t.Cleanup(func() { initAsk = prev })
+	hosterScript := "\n1\n1\nhttps://api.example.com/v1\n" + askKey + "\n\n\n"
+	for name, tc := range map[string]struct {
+		line   string // the case's line of the env file written before the run, beside CAPSA_LOG_LEVEL
+		envKey string // the case's setting of the environment, and its value
+		envVal string
+		dim    int
+		input  bool
+	}{
+		"shipped width":                     {dim: capsa.VectorDim, input: true},
+		"the file's width":                  {line: "CAPSA_EMBEDDINGS_DIM=768\n", dim: 768, input: true},
+		"the environment's":                 {envKey: initKeyEmbedDim, envVal: "768", dim: 768, input: true},
+		"the environment over":              {line: "CAPSA_EMBEDDINGS_DIM=768\n", envKey: initKeyEmbedDim, envVal: "512", dim: 512, input: true},
+		"out of range":                      {line: "CAPSA_EMBEDDINGS_DIM=3000\n", dim: capsa.VectorDim, input: true},
+		"input type off of the file":        {line: "CAPSA_EMBEDDINGS_INPUT_TYPE=false\n", dim: capsa.VectorDim, input: false},
+		"input type off of the environment": {envKey: initKeyEmbedInput, envVal: "false", dim: capsa.VectorDim, input: false},
+		"a value that is not a boolean":     {line: "CAPSA_EMBEDDINGS_INPUT_TYPE=x\n", dim: capsa.VectorDim, input: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.envKey != "" {
+				t.Setenv(tc.envKey, tc.envVal)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, initEnvName), []byte("CAPSA_LOG_LEVEL=info\n"+tc.line), 0o600))
+			tries := useTries(t, true)
+			in := &initOptions{httpPort: port, databasePort: initDatabasePort, home: home}
+			initAsk = func(<-chan os.Signal) initAsker { return scripted(hosterScript, &out) }
+			require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
+			require.NotNil(t, tries.embed)
+			assert.Equal(t, tc.dim, tries.embed.Dim, "the probe asks the width the saved configuration will use")
+			assert.Equal(t, tc.input, tries.embed.InputType, "the probe sends the input type the service will send")
+		})
+	}
+
+	// The reranker's probe takes the shape the saved configuration names: an explicit CAPSA_RERANK_API
+	// wins over the host's guess, which stands when none is named. The env file stands in every case,
+	// so the script answers the confirm first.
+	rerankerScript := "\n1\n4\n2\nhttps://api.example.com/v1\n" + askKey + "\nr-model\n"
+	for name, tc := range map[string]struct {
+		line   string // the case's line of the env file written before the run
+		envKey string // the case's setting of the environment, and its value
+		envVal string
+		want   rerank.API
+	}{
+		"the host's guess":        {},
+		"the environment's shape": {envKey: initKeyRerankAPI, envVal: "cohere", want: rerank.APICohere},
+		"the file's shape":        {line: "CAPSA_RERANK_API=voyage\n", want: rerank.APIVoyage},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.envKey != "" {
+				t.Setenv(tc.envKey, tc.envVal)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, initEnvName), []byte("CAPSA_LOG_LEVEL=info\n"+tc.line), 0o600))
+			tries := useTries(t, true)
+			in := &initOptions{httpPort: port, databasePort: initDatabasePort, home: home}
+			initAsk = func(<-chan os.Signal) initAsker { return scripted(rerankerScript, &out) }
+			require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
+			require.NotNil(t, tries.rerank)
+			assert.Equal(t, tc.want, tries.rerank.API, "the probe sends the shape the saved configuration names, the host's guess when none")
+		})
+	}
+}
+
+// At the command, against two servers of the test's own — an embeddings one and a reranker's: the keys
+// typed reach the env file alone, in the mode 0600; the document on stdout names each provider by its host
+// and says that its key is set; the questions, the error and every other line on stderr carry neither key;
+// and a quit after a key leaves nothing behind.
+func TestInitSetupAtTheCommandKeepsTheKeys(t *testing.T) {
+	clearSettings(t)
+	useDocker(t, &fakeDocker{})
+	useDockerPath(t, true)
+	useProbe(t, refused)
+	useTerminal(t, true)
+	embedKey := strings.Join([]string{"ask-", "e#mbed ", "/% ", "key"}, "")
+	rerankKey := strings.Join([]string{"ask-", "r#erank ", "/% ", "key"}, "")
+	embeddings := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/embeddings" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"embedding":[` + strings.Repeat("0.1,", capsa.VectorDim-1) + `0.1],"index":0}],"usage":{"prompt_tokens":1,"total_tokens":1}}`))
+	}))
+	t.Cleanup(embeddings.Close)
+	reranker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/rerank" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`))
+	}))
+	t.Cleanup(reranker.Close)
+
+	home := filepath.Join(t.TempDir(), "home")
+	useAsk(t, strings.Join([]string{"1", "1", embeddings.URL + "/v1", embedKey, "", "2", reranker.URL + "/v1", rerankKey, "rerank-model", ""}, "\n"))
+	code, out, doc := initRun(t, "init", "--home", home, "--http-port", freePort(t))
+	assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
+	assert.Equal(t, initModeDocker, doc.Server.Mode)
+	require.NotNil(t, doc.EmbeddingsProvider)
+	// A provider is named by the host of its address — with its port, without the scheme and never a user info.
+	assert.Equal(t, strings.TrimPrefix(embeddings.URL, "http://"), doc.EmbeddingsProvider.Host, "a provider is named by its host")
+	assert.True(t, doc.EmbeddingsProvider.Key, "and said to hold a key")
+	require.NotNil(t, doc.Reranker)
+	assert.Equal(t, strings.TrimPrefix(reranker.URL, "http://"), doc.Reranker.Host)
+	assert.True(t, doc.Reranker.Key)
+	assert.Contains(t, out.stderr, "init stopped at", "the error is on stderr")
+	assert.NotContains(t, out.stdout+out.stderr, embedKey, "the key is on no output: not the document, not the error")
+	assert.NotContains(t, out.stdout+out.stderr, rerankKey)
+
+	// The env file alone: both keys and both addresses, as they were typed, and its mode 0600 where the filesystem keeps one.
+	envFile := filepath.Join(home, initEnvName)
+	got, err := godotenv.Read(envFile)
+	require.NoError(t, err)
+	of := func(keys ...string) map[string]string {
+		m := map[string]string{}
+		for _, k := range keys {
+			m[k] = got[k]
+		}
+		return m
+	}
+	providerKeys := []string{initKeyEmbedURL, initKeyEmbedModel, initKeyEmbedKey, initKeyRerankURL, initKeyRerankModel, initKeyRerankKey}
+	assert.Equal(t, map[string]string{initKeyEmbedURL: embeddings.URL + "/v1", initKeyEmbedModel: initEmbedModel, initKeyEmbedKey: embedKey,
+		initKeyRerankURL: reranker.URL + "/v1", initKeyRerankModel: "rerank-model", initKeyRerankKey: rerankKey}, of(providerKeys...))
+	stat, err := os.Stat(envFile)
+	require.NoError(t, err)
+	privateMode(t, "the env file", stat)
+
+	// A quit after a key — the embeddings one's, the reranker's one's: nothing is written, and the key
+	// typed is on no output. The run before left its env file as ENV_FILE, and capsa loads it: the settings
+	// are cleared again, or the environment answers the questions and no key is asked.
+	for name, script := range map[string]string{
+		"the embeddings": strings.Join([]string{"1", "1", embeddings.URL + "/v1", embedKey, "q"}, "\n"),
+		"the reranker":   strings.Join([]string{"1", "1", embeddings.URL + "/v1", embedKey, "", "2", reranker.URL + "/v1", rerankKey, "q"}, "\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearSettings(t)
+			home := filepath.Join(t.TempDir(), "home")
+			useAsk(t, script)
+			code, out := runArgs(t, "init", "--home", home, "--http-port", freePort(t))
+			assert.Equal(t, exitFail, code, out.stderr)
+			assert.Contains(t, out.stderr, "nothing was written")
+			assert.Empty(t, out.stdout)
+			assert.NoDirExists(t, home)
+			assert.NotContains(t, out.stdout+out.stderr, embedKey)
+			assert.NotContains(t, out.stdout+out.stderr, rerankKey)
+		})
+	}
+}
+
+// The env file holds what the answers made of their keys: what the file held and the environment holds of
+// them gives way, a key that is nothing is not written, and the rest of the family is written again as it stood.
+// None for now, embeddings or reranker, clears what the questions decide: the endpoint, a fallback kept without
+// its first endpoint is refused by the server, the reranker's three.
+func TestInitEnvTakesTheAnswers(t *testing.T) {
+	old := []envLine{{initKeyEmbedURL, "https://old.example/v1"}, {initKeyEmbedModel, "old/model"}, {initFromEnv + "DIM", "768"},
+		{initFromEnv + "FALLBACK_URL", "https://old-fb.example/v1"}, {initFromEnv + "FALLBACK_API_" + "KEY", "old-fb"},
+		{initKeyRerankURL, "https://old.example/v1"}, {initKeyRerankModel, "old/rerank"}}
+	environ := []string{"CAPSA_EMBEDDINGS_MODEL=env/model", "CAPSA_EMBEDDINGS_API_" + "KEY=env-key"}
+	base := initOptions{httpPort: "8116"}
+	none := base
+	none.decide(nil, slices.Concat(initEmbedKeys, initEmbedFallbackKeys))
+	none.decide(nil, initRerankKeys)
+	got := envMap(initEnv(&none, initModeDatabase, "postgres://x", environ, old))
+	assert.Equal(t, map[string]string{initFromEnv + "DIM": "768", initKeyDatabaseURL: "postgres://x", initKeyHTTPAddr: "127.0.0.1:8116"}, got,
+		"none for now: no endpoint, no fallback and no reranker, from nowhere")
+
+	untouched := envMap(initEnv(&base, initModeDatabase, "postgres://x", environ, old))
+	assert.Equal(t, "env/model", untouched[initKeyEmbedModel], "without the setup: the environment's value wins")
+	assert.Equal(t, "old/model", oldValue(old, initKeyEmbedModel))
+	assert.Equal(t, "https://old.example/v1", untouched[initKeyEmbedURL])
+	assert.Equal(t, "env-key", untouched[initKeyEmbedKey])
+	assert.Equal(t, "https://old-fb.example/v1", untouched[initFromEnv+"FALLBACK_URL"], "the fallback of the file stands")
+	assert.Equal(t, "https://old.example/v1", untouched[initKeyRerankURL], "the reranker's lines of the file stand")
+
+	hosted := base
+	hosted.decide([]envLine{{initKeyEmbedURL, "https://api.example.com/v1"}, {initKeyEmbedModel, "chosen/model"}, {initKeyEmbedKey, askKey}}, initEmbedKeys)
+	got = envMap(initEnv(&hosted, initModeDatabase, "postgres://x", environ, old))
+	assert.Equal(t, map[string]string{initFromEnv + "DIM": "768", initKeyEmbedURL: "https://api.example.com/v1", initKeyEmbedModel: "chosen/model",
+		initKeyEmbedKey: askKey, initFromEnv + "FALLBACK_URL": "https://old-fb.example/v1", initFromEnv + "FALLBACK_API_" + "KEY": "old-fb",
+		initKeyRerankURL: "https://old.example/v1", initKeyRerankModel: "old/rerank",
+		initKeyDatabaseURL: "postgres://x", initKeyHTTPAddr: "127.0.0.1:8116"}, got,
+		"the answer over the environment and the file; a chosen endpoint keeps the fallback and the reranker's lines")
+}
+
+// providerView names a provider by the host of its address, never by its user info, and says whether a key is set.
+func TestInitProviderView(t *testing.T) {
+	inURL := strings.Join([]string{"k", "ey-", "in-", "url"}, "")
+	view := providerView([]envLine{{initKeyEmbedURL, "https://user:" + inURL + "@api.example.com/v1"}, {initKeyEmbedKey, askKey}}, initKeyEmbedURL, initKeyEmbedKey)
+	require.NotNil(t, view)
+	assert.Equal(t, "api.example.com", view.Host)
+	assert.True(t, view.Key)
+	assert.NotContains(t, view.Host, inURL, "the user info of an address is never said")
+	assert.Nil(t, providerView([]envLine{{initKeyEmbedKey, askKey}}, initKeyEmbedURL, initKeyEmbedKey), "no address: no provider")
+}
+
+// The try of a chosen provider is one call, to the service's own route, with the key in its header and the
+// width of the product's vectors asked; a server of another width, or one that fails, is a provider that did not
+// answer.
+func TestInitTryIsOneCall(t *testing.T) {
+	var embedCalls, rerankCalls int
+	var embedKey, rerankKey, embedPath, rerankAnswer string
+	var body struct {
+		Model      string   `json:"model"`
+		Input      []string `json:"input"`
+		Dimensions int      `json:"dimensions"`
+		Documents  []any    `json:"documents"`
+	}
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch r.URL.Path {
+		case "/v1/embeddings":
+			embedCalls++
+			embedPath = r.URL.Path
+			embedKey = r.Header.Get("Authorization")
+			if status != http.StatusOK || body.Dimensions != capsa.VectorDim {
+				w.WriteHeader(status)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"embedding":[` + strings.Repeat("0.1,", capsa.VectorDim-1) + `0.1],"index":0}],"usage":{"prompt_tokens":1,"total_tokens":1}}`))
+		case "/v1/rerank":
+			rerankCalls++
+			rerankKey = r.Header.Get("Authorization")
+			if rerankAnswer == "" {
+				rerankAnswer = `{"results":[{"index":0,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`
+			}
+			_, _ = w.Write([]byte(rerankAnswer))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &embed.OpenAIConfig{BaseURL: srv.URL + "/v1", APIKey: askKey, Model: "m", Dim: capsa.VectorDim, Timeout: initTryTimeout, Attempts: 1}
+	require.NoError(t, tryEmbed(context.Background(), cfg))
+	assert.Equal(t, "/v1/embeddings", embedPath)
+	assert.Equal(t, "Bearer "+askKey, embedKey)
+	assert.Equal(t, 1, len(body.Input), "one text")
+	assert.Equal(t, "m", body.Model)
+	other := *cfg
+	other.Dim = capsa.VectorDim + 1
+	require.Error(t, tryEmbed(context.Background(), &other), "a server of another width did not answer")
+	status = http.StatusInternalServerError
+	require.Error(t, tryEmbed(context.Background(), cfg))
+	assert.Equal(t, 3, embedCalls, "three tries, three calls: none is retried")
+
+	rcfg := &rerank.Config{BaseURL: srv.URL + "/v1", APIKey: askKey, Model: "r", Timeout: initTryTimeout}
+	err := tryRerank(context.Background(), rcfg)
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer "+askKey, rerankKey)
+	assert.Equal(t, 2, len(body.Documents), "two texts")
+	assert.Equal(t, 1, rerankCalls)
+
+	// An answer that names no usable score for each of the two texts — an index outside them, or none
+	// for one — is a provider that did not answer, not one to save.
+	for name, answer := range map[string]string{
+		"an index outside": `{"results":[{"index":5,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`,
+		"an index short":   `{"results":[{"index":-1,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`,
+		"no index":         `{"results":[{"relevance_score":0.9}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rerankAnswer = answer
+			require.Error(t, tryRerank(context.Background(), rcfg), "%s: the answer is not one to save", name)
+		})
+	}
+	before := rerankCalls
+	rcfg.BaseURL = "not a url"
+	require.Error(t, tryRerank(context.Background(), rcfg))
+	err = tryRerank(context.Background(), &rerank.Config{BaseURL: srv.URL + "/v1", APIKey: askKey, Model: "r", API: rerank.API("other")})
+	require.Error(t, err)
+	assert.Equal(t, before, rerankCalls, "an address or a shape that is not one is refused before any call")
+}

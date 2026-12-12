@@ -35,7 +35,7 @@ Tick a box when its command ran and its output was read. Ask the user only where
 
 ## 2. Install — `capsa init`
 
-A person at a terminal: `capsa init` alone asks the way (the database, the port, a home that holds an env file). An agent passes the flags:
+A person at a terminal: `capsa init` alone asks the way (the database, the port, a home that holds an env file), then the embeddings — a hosted provider, the local model through Docker, an OpenAI-compatible server that already runs on this machine, or none for now (the words alone, a lesser search) — and a reranker, off unless chosen. A hosted provider and an OpenAI-compatible server are tried once before they are kept; the local model is not (it starts with Compose); a key typed goes to the env file alone, never to an output. An agent passes the flags:
 
 - `--docker` — Compose starts capsa and its PostgreSQL database from the compose files the binary carries (the default when
   `docker` is on the PATH and its daemon answers): the database is the repository's image pinned by its digest, the data on a named volume.
@@ -116,7 +116,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
 | `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|5432) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:5432->5432/tcp`; on `ss`, `127.0.0.1` as the local address of each | A local address of `[::]`, a star, or any but `127.0.0.1` is a port other machines reach: capsa binds loopback (`CAPSA_HTTP_ADDR=127.0.0.1:8116`) and the compose file publishes the database's port on loopback alone; capsa goes behind TLS — [docs/hardening.md](../../docs/hardening.md). |
 | `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, `--bundles <slug>` for one knowledge base, the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
 | `capsa user list` | The console's login is there, with its role | `capsa user add --login NAME`. A second person who works in one knowledge base alone: `capsa user add --login NAME --role user --bundles <slug>` (`capsa user role`, `capsa user bundles` change it later). A grant carries a level — read, write or owner: write `slug:read` instead of a bare slug, which is at write. |
-| `capsa doctor`: its `storage` row | No `warn`: the database's storage has fsync on | Acknowledged writes may be lost at a crash or a power cut: move the database's storage to durable storage, and back it up under a key ([the guide](../../docs/hardening.md)). |
+| `capsa doctor`: its `storage` row | No `warn`: the database's storage has fsync on | Acknowledged writes may be lost at a crash or a power cut: move the database's storage to durable storage, and back it up: `capsa backup` writes one file with the whole store, mode `0600` — keep it as the database's own disk is kept; `capsa restore FILE` loads it into empty databases ([the guide](../../docs/hardening.md)). |
 | `capsa doctor`, then `capsa ready` | `"ready": true`, no `warn` row; `ok` | Read the row's `fix`; [docs/troubleshooting.md](../../docs/troubleshooting.md) has the rest. |
 
 ## 7. Hand over

@@ -37,11 +37,12 @@ and what was left out.
 `GET /api/v1` answers every active token, whatever its scopes:
 
 ```json
-{"version":"v1","routes":[{"method":"GET","path":"/api/v1/search","scope":"read","summary":"A search, the answer memory_search gives"}],"not_in_v1":[…]}
+{"version":"v1","routes":[{"method":"GET","path":"/api/v1/search","scope":"read","summary":"A search, the answer memory_search gives"}],"document":["/api/openapi.yaml","/api/openapi.json"],"not_in_v1":[…]}
 ```
 
-`routes` are the lines the calling token may call — a method, a path, a scope each; `not_in_v1`
-what the door has not. An automation finds its way without the document.
+`routes` are the lines the calling token may call — a method, a path, a scope each; `document` the two
+paths the document below is served at; `not_in_v1` what the door has not. An automation finds its way
+without the document.
 
 ## The routes, by resource
 
@@ -131,6 +132,31 @@ scope — a `GET` never `write`, another method never `read`.
 What the document does not check: that a handler reads every query parameter its line
 declares. The declaration is beside the route, in one table, and a parameter the handler reads
 that the line does not name is a defect of the line — caught in review, not by the test.
+
+### Where it is served
+
+The server answers the document itself, built again at the request — never a file read, never a
+copy kept:
+
+| Path | Answers | Content type |
+| --- | --- | --- |
+| `GET /api/openapi.yaml` | the document as the repository holds it, byte for byte | `application/yaml` |
+| `GET /api/openapi.json` | the same tree as JSON — OpenAPI 3.1 is JSON's own subset | `application/json` |
+
+**Who reads them:** a bearer of any active token — the interface's description holds no data of a
+base, so `read`, `write` or `admin` alike — and a session of the console, from loopback and from the
+console's own origin, as its files are admitted. An anonymous caller has 401. No CORS header, as
+nowhere. `GET /api/v1` names both paths (`document`), and the console's page **API** renders
+`/api/openapi.json`.
+
+The two paths are not lines of the table and are not in the document: the document does not describe
+itself, and a change to them regenerates nothing. A test pins that the served YAML equals the
+committed file, so a route added without `-update-openapi` is caught twice.
+
+**A call from the console's page goes to `/api/admin`**, the door that reads a session's cookie:
+`/api/v1` reads a bearer alone, as above. The page writes the path of each route under the admin
+door, as the console's own screens do; a route of `/api/v1` alone — the edit and the deprecation of a
+concept — has no twin there, and the door answers 405 as it is.
 
 ## Not in v1
 

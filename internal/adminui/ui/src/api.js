@@ -59,3 +59,24 @@ export const api = {
   post: (url, body, options) => request('POST', url, body, options),
   del: (url) => request('DELETE', url),
 }
+
+// raw sends one call of the API page's «Try it» and answers it as it came —
+// the status, the content type and the text — for the page to show. The
+// fetch is the request's: same-origin, the session's cookie. A 401 ends the
+// session as on every route; a network failure is the request's own answer.
+export async function raw(method, url, body) {
+  let res
+  try {
+    res = await fetch(url, {
+      method,
+      credentials: 'same-origin',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body,
+    })
+  } catch {
+    throw new ApiError(0, detailOf(null, 0))
+  }
+  const text = await res.text()
+  if (res.status === 401) sessionEnded()
+  return { status: res.status, contentType: res.headers.get('Content-Type'), text }
+}
