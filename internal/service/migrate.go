@@ -66,6 +66,11 @@ type BasesMigration struct {
 // forgets them, names the database and writes the audit row in one commit. A base whose move fails takes nothing
 // back but the database it made; the run stops there and answers the document with the error, so a caller says how
 // far it went.
+//
+// One run of the move stands in an installation at a time: it takes the home's advisory lock before it first reads
+// the registry — a dry run's too — and holds it to its end, over the cleanup of a failure as well. A second run
+// waits, and when it runs it reads the registry as the first left it: a base the first moved it names as one that
+// has a database, and no database under another run's hands is dropped.
 func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string, apply bool) (*BasesMigration, error) {
 	if !s.cfg.DatabasePerBase {
 		return nil, fmt.Errorf("%w: turn CAPSA_DATABASE_PER_BASE on first — with it off no base has a database, and a registry row naming one would make a base invisible", ErrPerBaseOff)
@@ -73,6 +78,11 @@ func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string
 	if s.cfg.OpenDatabase == nil {
 		return nil, errors.New("capsa: no opener of a base's database is configured; the move cannot open one")
 	}
+	release, err := s.repo.LockBaseMoves(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("move the bases: %w", err)
+	}
+	defer release()
 	rows, err := s.repo.ListBundles(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)

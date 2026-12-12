@@ -402,8 +402,25 @@ func holdConceptsBase(ctx context.Context, tx *sql.Tx, conceptIDs []int64) error
 	return mapErr(rows.Err())
 }
 
+// movesLock is the key of the advisory lock a run that moves bases holds on the home: one run at a time in an
+// installation, a dry run's alike. A number of its own, apart from the ledger's and from the audit's.
+const movesLock int64 = 5211037702
+
+// LockBaseMoves takes the home's lock of the bases' moves and answers what releases it. The caller holds it from
+// before it first reads the registry to the end of its run, a dry run's too, so that the registry it reads is as the
+// run before left it: a stray's detection, the copy, the registration and the cleanup of a failure all stand of one
+// run at a time, and no run drops the database another is writing. A second run waits here.
+func (s *Store) LockBaseMoves(ctx context.Context) (func(), error) {
+	conn, pid, err := lockAdvisory(ctx, s.db, movesLock)
+	if err != nil {
+		return nil, fmt.Errorf("the lock of the bases' move: %w", err)
+	}
+	return func() { unlock(ctx, conn, pid, s.db, movesLock) }, nil
+}
+
 // dropUnregistered drops a database while the registry names it for no base, and says whether it did: the database
 // of a move that did not end, which nothing was routed into. One a base is registered in is never dropped here.
+// The caller holds the lock of the bases' moves (LockBaseMoves).
 func (s *Store) dropUnregistered(ctx context.Context, name string) (bool, error) {
 	var named bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM bundles WHERE database = $1)`, name).Scan(&named); err != nil {

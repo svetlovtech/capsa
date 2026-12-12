@@ -419,7 +419,12 @@ none.
   when `CAPSA_DATABASE_PER_BASE` is turned on. With it off the command refuses:
   no base has a database, and a registry row naming one would make a base
   invisible. Without `--yes` it is a dry run: the plan — a base, its rows by
-  table, the database it would take — and nothing written. A base's move is one
+  table, the database it would take — and nothing written. One run of the
+  command stands in an installation at a time, a dry run's alike: it holds the
+  home's advisory lock from before it reads the registry to its end, so a
+  second run waits and then reads the registry as the first left it — a base
+  the first moved it names as one that has a database, and it drops no
+  database under another run's hands. A base's move is one
   request. In the home's transaction the base's row in the registry is taken
   `FOR UPDATE` first and the ten tables that hold the base's rows in `SHARE`
   mode after it, so every write in flight has ended before a row is read and

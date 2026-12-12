@@ -169,11 +169,11 @@ func Apply(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	if err != nil {
 		return err
 	}
-	conn, pid, err := lockLedger(ctx, db)
+	conn, pid, err := lockAdvisory(ctx, db, ledgerLock)
 	if err != nil {
 		return err
 	}
-	defer unlock(ctx, conn, pid, db)
+	defer unlock(ctx, conn, pid, db, ledgerLock)
 	// Every statement runs on the connection that holds the lock: a pool that holds one connection is not left
 	// waiting for a second. The question and the making run there too, so two starts make the table once.
 	var there bool
@@ -329,36 +329,38 @@ func migrationFailed(m Migration, err error) error {
 	return &MigrationFailedError{Version: m.Version, Name: m.Name, SQLState: code}
 }
 
-// lockLedger takes the advisory lock on a connection held for the whole of Apply, and answers the number of the
-// server's process behind that connection: a lock that cannot be released is released by ending the process.
-func lockLedger(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {
+// lockAdvisory takes the advisory lock of a key on a connection held until unlock — Apply holds the ledger's for the
+// whole of it, and a run that moves bases holds its own from before its first read to its end — and answers the
+// number of the server's process behind that connection: a lock that cannot be released is released by ending the
+// process.
+func lockAdvisory(ctx context.Context, db *sql.DB, key int64) (*sql.Conn, int64, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, 0, fmt.Errorf("a connection for the ledger: %w", mapErr(err))
+		return nil, 0, fmt.Errorf("a connection for the lock: %w", mapErr(err))
 	}
 	// The process is named before the lock is taken: after it, a failure ends that process, and no connection goes
-	// back to the pool with the lock — there it would keep every later Apply waiting.
+	// back to the pool with the lock — there it would keep every later taker waiting.
 	var pid int64
 	if err := conn.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		_ = conn.Close()
-		return nil, 0, fmt.Errorf("the ledger's connection: %w", mapErr(err))
+		return nil, 0, fmt.Errorf("the lock's connection: %w", mapErr(err))
 	}
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, ledgerLock); err != nil {
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
 		ended, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
 		endHolder(ended, conn, pid, db)
 		cancel()
-		return nil, 0, fmt.Errorf("the ledger's lock: %w", mapErr(err))
+		return nil, 0, fmt.Errorf("the lock: %w", mapErr(err))
 	}
 	return conn, pid, nil
 }
 
-// unlock releases the lock and the connection. It runs detached from the call's context, so a cancelled call does
-// not keep the lock. A release that fails ends the session that holds the lock: no connection goes back to the pool
-// with it.
-func unlock(ctx context.Context, conn *sql.Conn, pid int64, db *sql.DB) {
+// unlock releases the lock of the key and the connection. It runs detached from the call's context, so a cancelled
+// call does not keep the lock. A release that fails ends the session that holds the lock: no connection goes back to
+// the pool with it.
+func unlock(ctx context.Context, conn *sql.Conn, pid int64, db *sql.DB, key int64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
 	defer cancel()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, ledgerLock); err != nil {
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, key); err != nil {
 		endHolder(ctx, conn, pid, db)
 		return
 	}

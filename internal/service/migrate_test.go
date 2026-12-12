@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -498,4 +499,134 @@ func TestTheRelinkPassGoesPastABaseMovedMeanwhile(t *testing.T) {
 	assert.Equal(t, []string{"moved", "kept"}, pass.linked)
 	assert.Equal(t, 1, bundles, "the base that moved is not counted as linked")
 	assert.Equal(t, 2, edges)
+}
+
+// moveAnswer is one run's answer as a goroutine of the test hands it back.
+type moveAnswer struct {
+	out *BasesMigration
+	err error
+}
+
+// waiterOnLock blocks until one session of the database named waits on a lock of the kind named — an advisory lock in
+// the home is a run waiting for the lock of the moves, a table's in a base's database a copy waiting at it —, told
+// by the server's locks and never by a sleep. It fails the test when none waits in time, or when ended carries the
+// run's answer first: the run went past where it had to wait.
+func waiterOnLock(t *testing.T, db *sql.DB, database, kind string, ended <-chan moveAnswer) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var waiting int
+		require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(DISTINCT l.pid) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE NOT l.granted AND l.locktype = $1::text AND a.datname = $2::text`, kind, database).Scan(&waiting))
+		if waiting == 1 {
+			return
+		}
+		select {
+		case a := <-ended:
+			t.Fatalf("the run ended while a waiter was looked for: %+v, %v", a.out, a.err)
+		default:
+		}
+		require.True(t, time.Now().Before(deadline), "no session waited on a "+kind+" lock in "+database)
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// One run of the move stands in an installation at a time: two runs — two stores of one home, as two processes are
+// — start together. The first is held inside its copy by a transaction of the test's own, which holds a table of the
+// database the copy writes; the second waits for the lock of the moves, told by the server's locks and never by a
+// sleep, and drops nothing meanwhile — the first's database stands under its hands. When the first has ended the
+// second reads the registry as it was left: the base has a database, it moves nothing. Without the lock the second
+// would take the first's database as one that no base is registered in and drop it.
+func TestOneRunOfTheBasesMoveStandsInAnInstallationAtATime(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	second := teststore.StoreOnDSN(t, dsn)
+	ctx := t.Context()
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	const slug = "older-a"
+	older := New(home, nil, logger, Config{})
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, err := older.CreateBundle(ctx, "agent", slug, "Older", "d")
+	require.NoError(t, err)
+	_, _, err = older.PutConcept(ctx, writer, slug, "notes/one", noteOf(slug, "notes/one"))
+	require.NoError(t, err)
+	before := exportOf(t, older, slug)
+	b, err := home.GetBundle(ctx, slug)
+	require.NoError(t, err)
+	database := store.DatabaseName(b.ID, b.Slug)
+	var homeDatabase string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT current_database()`).Scan(&homeDatabase))
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+database+`" WITH (FORCE)`)
+	})
+
+	// The opener of both runs. The first to open the base's database has that database held from under it: before
+	// the store is answered a transaction of the test's own takes a table the copy writes, and the copy waits there.
+	let := make(chan *sql.Tx, 1)
+	var opens atomic.Int32
+	open := baseOpener(t, dsn)
+	opening := func(ctx context.Context, name string) (store.Store, error) {
+		if opens.Add(1) == 1 {
+			own, err := sql.Open("pgx", mustInDatabase(t, dsn, name))
+			if err != nil {
+				return nil, err
+			}
+			t.Cleanup(func() { _ = own.Close() })
+			tx, err := own.BeginTx(ctx, nil)
+			if err != nil {
+				return nil, err
+			}
+			t.Cleanup(func() { _ = tx.Rollback() })
+			if _, err := tx.ExecContext(ctx, `LOCK TABLE chunks IN ACCESS EXCLUSIVE MODE`); err != nil {
+				return nil, err
+			}
+			let <- tx
+		}
+		return open(ctx, name)
+	}
+	cfg := Config{DatabasePerBase: true, OpenDatabase: opening, HomeURL: dsn}
+	first, another := New(home, nil, logger, cfg), New(second, nil, logger, cfg)
+	t.Cleanup(func() {
+		_ = first.CloseBaseStores()
+		_ = another.CloseBaseStores()
+	})
+
+	one := make(chan moveAnswer, 1)
+	two := make(chan moveAnswer, 1)
+	go func() {
+		out, err := first.MigrateBases(ctx, "cli:migrate-bases", nil, true)
+		one <- moveAnswer{out, err}
+	}()
+	// The first run is inside its copy: it waits at the table of the base's database that the test holds.
+	held := <-let
+	waiterOnLock(t, db, database, "relation", nil)
+	var oid int64
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, database).Scan(&oid))
+	go func() {
+		out, err := another.MigrateBases(ctx, "cli:migrate-bases", nil, true)
+		two <- moveAnswer{out, err}
+	}()
+	waiterOnLock(t, db, homeDatabase, "advisory", two)
+	var stands int64
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_database WHERE datname = $1`, database).Scan(&stands))
+	assert.EqualValues(t, 1, stands, "the first run's database stands while the second waits")
+	// The first run ends its copy and its move; the second takes the lock and reads the registry.
+	require.NoError(t, held.Rollback())
+	moved := <-one
+	require.NoError(t, moved.err)
+	assert.True(t, moved.out.Complete)
+	assert.Equal(t, 1, moved.out.Moved)
+	assert.Empty(t, moved.out.Stopped)
+	require.Len(t, moved.out.Bases, 1)
+	assert.Equal(t, BaseMove{Bundle: slug, State: MoveDone, Database: database, Rows: moved.out.Bases[0].Rows, Head: moved.out.Bases[0].Head}, moved.out.Bases[0])
+	waited := <-two
+	require.NoError(t, waited.err)
+	assert.Equal(t, &BasesMigration{Apply: true, Bases: []BaseMove{{Bundle: slug, State: MoveHas, Database: database}}, Moved: 0, Complete: true}, waited.out)
+	// The base stands in the database the first run made — the same database, never dropped and made again — and in
+	// no other place.
+	var again int64
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, database).Scan(&again))
+	assert.Equal(t, oid, again, "no database was dropped")
+	assert.Equal(t, before, exportOf(t, first, slug))
+	assert.Zero(t, homeConcepts(t, home, slug))
 }
