@@ -29,6 +29,7 @@
 - **adminui** — the Review: an administrator's list is every base, whatever grant `/me` still carries (a member promoted kept it, and the list was cut to it); a reason opened again starts at its first page — the pages read under the one before are let go; the six figures and the two ways stay in the page while the next page is read, and the focus returns to the control that was used (on the last page, to Previous); an address whose slug does not decode is the list, not a blank console; and a candidate's path breaks between its segments alone — a segment is never cut, and one wider than the row scrolls inside it (headless Chromium at 390 and at 360, 2026-12-12: cut 0).
 - **api** — `GET /bundles/{slug}/review`: a `limit` that is not a number — a value too large for an int among them — is 400, as one outside 1 to 100 is; it was read as the default.
 - **store** — the read end of a move's copy answers a chunk whole: what does not fit the destination's buffer stays for the next read, and the chunk's error comes after its last byte. Before, it was dropped — a chunk of the pipe is larger than what the driver asks for at a time — and a COPY stream was corrupted in a move.
+- **store** — the advisory lock of the bases' move has a key of its own. It was the adoption's, so a vector's write at the home and an adoption waited for a run that moves bases, a dry run's alike; a test reads every key the store declares and refuses two on one number.
 
 ## [0.6.0] - 2026-12-12
 

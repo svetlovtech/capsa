@@ -547,8 +547,9 @@ func holdConceptsBase(ctx context.Context, tx *sql.Tx, conceptIDs []int64) error
 }
 
 // movesLock is the key of the advisory lock a run that moves bases holds on the home: one run at a time in an
-// installation, a dry run's alike. A number of its own, apart from the ledger's and from the audit's.
-const movesLock int64 = 5211037702
+// installation, a dry run's alike. A number of its own: the next of the family after the audit's and the adoption's,
+// as a key is chosen (TestAdvisoryLockKeysAreApart reads the taken ones).
+const movesLock int64 = 5211037703
 
 // LockBaseMoves takes the home's lock of the bases' moves and answers what releases it. The caller holds it from
 // before it first reads the registry to the end of its run, a dry run's too, so that the registry it reads is as the
