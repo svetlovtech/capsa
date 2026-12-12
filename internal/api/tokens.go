@@ -28,6 +28,11 @@ type tokenView struct {
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 	// ExpiresAt is when the token's life ends: absent when it has none.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// UserID and UserLogin name the account a token is made for, as the row stands: absent on the installation's
+	// token. The rights above are the token's own as it was made; what its account leaves them is read at each
+	// request and answered by memory_whoami.
+	UserID    string `json:"user_id,omitempty"`
+	UserLogin string `json:"user_login,omitempty"`
 }
 
 func tokenViews(tokens []store.Token) []tokenView {
@@ -38,6 +43,7 @@ func tokenViews(tokens []store.Token) []tokenView {
 			ID: t.ID, Name: t.DisplayName(), Called: t.Called, Prefix: t.Prefix, Scopes: t.Scopes,
 			BundleIDs: t.BundleIDs, AllBundles: t.AllBundles, ToolGroups: t.ToolGroups,
 			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt, ExpiresAt: t.ExpiresAt,
+			UserID: t.UserID, UserLogin: t.UserLogin,
 		}
 	}
 	return out
