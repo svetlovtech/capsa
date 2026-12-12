@@ -426,6 +426,7 @@ function StarMap({ slug }) {
   const progressRef = useRef(null)
   const view = useRef({ k: 1, tx: 0, ty: 0 })
   const drag = useRef(null)
+  const pendingClick = useRef(null)
   const bump = () => setStamp((n) => n + 1)
 
   // The line's ends, by index.
@@ -628,6 +629,7 @@ function StarMap({ slug }) {
   const down = (e) => {
     if (e.button !== 0) return
     if (drag.current) return
+    pendingClick.current = null
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.current.tx, ty: view.current.ty, moved: false }
   }
@@ -657,13 +659,16 @@ function StarMap({ slug }) {
     drag.current = null
     if (d.moved || !layout) return
     const [px, py] = pointOf(e)
-    const i = hit(px, py, e.pointerType)
-    // A click on empty space closes what a click opened.
-    if (i < 0) setSelected(null)
-    else {
-      setHovered(-1)
-      setSelected(nodes[i].path)
-    }
+    pendingClick.current = hit(px, py, e.pointerType)
+  }
+  // Focusing the reader can scroll a narrow page. Wait for the actual
+  // click so a touch cannot activate a second link under the lifted finger.
+  const openHit = () => {
+    const i = pendingClick.current
+    pendingClick.current = null
+    if (i === null) return
+    setHovered(-1)
+    setSelected(i < 0 ? null : nodes[i]?.path ?? null)
   }
   // A pointer the browser cancels — or takes the capture from — ends its
   // drag and selects nothing; a record left behind would refuse the next press.
@@ -793,6 +798,7 @@ function StarMap({ slug }) {
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
+                onClick={openHit}
                 onPointerCancel={drop}
                 onLostPointerCapture={drop}
                 onPointerLeave={leave}
