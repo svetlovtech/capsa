@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -261,4 +262,61 @@ func TestPulseWindowIsTheUTCCalendar(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, DefaultPulseDays, n)
 	assert.Equal(t, utc.AddDate(0, 0, -(DefaultPulseDays-1)).Format(pulseDay), since.Format(pulseDay))
+}
+
+// ticksOfWalk is what the walk k answers: the cap, the tick i at (3i + k) seconds — three walks interleave without a tie.
+func ticksOfWalk(since time.Time, k int) []store.ChangeTick {
+	ticks := make([]store.ChangeTick, MaxPulseRows)
+	for i := range ticks {
+		ticks[i] = store.ChangeTick{At: since.Add(time.Duration(3*i+k) * time.Second), Kind: "concept.put", Actor: fmt.Sprintf("actor-%d", k)}
+	}
+	return ticks
+}
+
+// newestFirst says the ticks run from the newest, a tie in any order.
+func newestFirst(ticks []store.ChangeTick) bool {
+	return slices.IsSortedFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+}
+
+// The merge of the feed's walks keeps the cap as each walk folds in: every walk answers the cap, and the merged window
+// is never more than MaxPulseRows after a fold — not every walk's rows together, sorted and cut at the end. Cut is
+// true, since a fold discarded rows.
+func TestMergeTicksKeepsTheCapAsEachWalkFoldsIn(t *testing.T) {
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var ticks []store.ChangeTick
+	cut := false
+	for k := range 3 {
+		ticks, cut = mergeTicks(ticks, ticksOfWalk(since, k), cut, false)
+		assert.LessOrEqual(t, len(ticks), MaxPulseRows, "the merged window holds no more than the cap after walk %d", k)
+	}
+	assert.True(t, cut)
+	require.Len(t, ticks, MaxPulseRows)
+	assert.True(t, newestFirst(ticks))
+	// Of the 3 × MaxPulseRows ticks, numbered 0 to 3·MaxPulseRows − 1 by time, the newest MaxPulseRows stand.
+	assert.Equal(t, since.Add(time.Duration(3*(MaxPulseRows-1)+2)*time.Second), ticks[0].At, "the newest of every walk is first")
+	assert.Equal(t, since.Add(time.Duration(2*MaxPulseRows)*time.Second), ticks[MaxPulseRows-1].At, "and the oldest kept is the cap's last by time")
+}
+
+// The pulse over several databases counts the newest rows of the window whole: three walks answering the cap each merge
+// into one window of the cap, cut, newest first.
+func TestThePulseCountsTheNewestRowsOfEveryDatabaseWithinTheCap(t *testing.T) {
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	rows := make([]store.Bundle, 0, 3)
+	for k := range 3 {
+		rows = append(rows, store.Bundle{ID: fmt.Sprintf("id-%d", k), Slug: fmt.Sprintf("base-%d", k), Database: fmt.Sprintf("b_%d_da1b528", k)})
+	}
+	f := everyBaseOf(t, rows...)
+	f.new = func(database string) *baseStore {
+		return &baseStore{ticks: ticksOfWalk(since, int(database[2]-'0'))}
+	}
+	tok := &store.Token{ID: "tok", Name: "root", Scopes: []string{store.ScopeAdmin}}
+
+	ticks, cut, err := f.svc.changeTicks(t.Context(), tok, nil, since)
+	require.NoError(t, err)
+	assert.True(t, cut)
+	require.Len(t, ticks, MaxPulseRows)
+	assert.True(t, newestFirst(ticks))
+	assert.Equal(t, since.Add(time.Duration(3*(MaxPulseRows-1)+2)*time.Second), ticks[0].At)
+	assert.Equal(t, since.Add(time.Duration(2*MaxPulseRows)*time.Second), ticks[MaxPulseRows-1].At)
+	assert.Len(t, f.made, 3, "every database was asked once")
 }

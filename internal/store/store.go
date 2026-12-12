@@ -27,6 +27,12 @@ type Store interface {
 	StoreBundle(ctx context.Context, b *Bundle, audit *AuditRow) (*Bundle, error)
 	GetBundle(ctx context.Context, slug string) (*Bundle, error)
 	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
+	// BundleDatabases reads the registry by its databases, a page at a time: one row a database a base of the
+	// caller's lives in, with that base — the first by slug —, by name from the cursor; "" is the home's row, and
+	// an empty cursor is the beginning. The name answered is where the page that follows begins: empty, no row
+	// does. bundleIDs is the caller's restriction, and none named is every base's. No count is computed and no
+	// listing's bound is met: a registry of any size is read, a page at a time.
+	BundleDatabases(ctx context.Context, bundleIDs []string, after string, limit int) ([]BundleDatabase, string, error)
 	DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error
 	// UpdateBundle changes the title and the description of a stored bundle, the rest of its record as it stands,
 	// and its audit row in the same transaction. The slug never changes; an unknown slug is ErrNotFound.

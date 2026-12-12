@@ -87,6 +87,14 @@ type BundleWithCount struct {
 	Indexed int64 `json:"indexed"`
 }
 
+// BundleDatabase is one row of the registry read by its databases (BundleDatabases): a database of the instance —
+// "" is the home's — and a base of the caller's in it, the first by slug. The base is the registry's row: a store of
+// that database is opened by it, and a log line names it.
+type BundleDatabase struct {
+	Database string
+	Bundle   Bundle
+}
+
 // Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
 // its bundle's uuid.
 type Concept struct {
