@@ -115,7 +115,7 @@ the two-container way, the compose file.
 ```bash
 docker run -d --name capsa -p 127.0.0.1:8116:8116 \
   -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> \
-  -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:17
+  -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest
 ```
 
 | Variable | Default | What it is |
