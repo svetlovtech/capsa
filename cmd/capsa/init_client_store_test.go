@@ -51,7 +51,7 @@ func TestSettingsWithEnv(t *testing.T) {
 			"{\n    \"a\": 1,\n    \"env\": {\n        \"CAPSA_TOKEN\": \"" + testToken + "\"\n    }\n}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := settingsWithEnv([]byte(tc.old), tokenEnv, testToken)
+			got, err := settingsWithEnv([]byte(tc.old), testToken)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, string(got))
 		})
@@ -60,11 +60,11 @@ func TestSettingsWithEnv(t *testing.T) {
 	// What is not one JSON object in strict JSON, or whose env is no object, is refused: nothing is
 	// written over it.
 	for _, old := range []string{"{// a comment}", "{\"a\": 1,}", "[]", `{"env": "x"}`, "{} {}", `{"a": `, `"text"`} {
-		_, err := settingsWithEnv([]byte(old), tokenEnv, testToken)
+		_, err := settingsWithEnv([]byte(old), testToken)
 		require.Error(t, err, old)
 		assert.NotContains(t, err.Error(), testToken, "the error says the file, never the token")
 	}
-	_, err := settingsWithEnv([]byte(`{"env": "x"}`), tokenEnv, testToken)
+	_, err := settingsWithEnv([]byte(`{"env": "x"}`), testToken)
 	assert.ErrorContains(t, err, "env is not an object")
 }
 
@@ -102,10 +102,11 @@ func TestPutClaudeToken(t *testing.T) {
 	assert.Equal(t, "{\n  \"model\": \"opus\",\n  \"env\": {\n    \"CAPSA_TOKEN\": \""+testToken+"\"\n  }\n}", stubFile(t, path))
 	assertOwnerOnly(t, path)
 
-	// Not strict JSON: said with the path, the file as it stood, nothing left beside it.
+	// Not strict JSON: said with the path and what the file is not, the file as it stood, nothing left
+	// beside it.
 	require.NoError(t, os.WriteFile(path, []byte("{\n  // my own\n}"), 0o644))
 	err := putClaudeToken(path, testToken)
-	require.ErrorContains(t, err, path+": invalid character '/'")
+	require.ErrorContains(t, err, path+": not strict JSON: invalid character '/'")
 	assert.Equal(t, "{\n  // my own\n}", stubFile(t, path))
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)

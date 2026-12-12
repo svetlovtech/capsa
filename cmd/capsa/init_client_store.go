@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // The store of a client the setup hands capsa to: where its entry's token is kept, so that a written
@@ -25,7 +26,7 @@ func claudeSettingsAt() (string, error) {
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("the home directory: %w", err)
 		}
 		dir = filepath.Join(home, ".claude")
 	}
@@ -56,14 +57,14 @@ func storeClaudeToken(w io.Writer, agentToken string, doc *initDoc) {
 // file it names. The file's other keys stand as they were written, and the file ends mode 0600: it holds
 // a token now. The new text goes to a temporary file first, so a write that fails leaves what stood.
 func putClaudeToken(path, token string) error {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
 	}
 	old, err := os.ReadFile(path) // #nosec G703 G304 -- the client's settings, read to keep its other keys
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	text, err := settingsWithEnv(old, tokenEnv, token)
+	text, err := settingsWithEnv(old, token)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
@@ -75,7 +76,7 @@ func putClaudeToken(path, token string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	_, werr := tmp.WriteString(string(text))
+	_, werr := tmp.Write(text)
 	cerr := tmp.Close()
 	if werr != nil || cerr != nil {
 		_ = os.Remove(tmp.Name())
@@ -96,11 +97,11 @@ type jsonMember struct {
 	value json.RawMessage
 }
 
-// settingsWithEnv is a settings file with name set to value under its `env` key: the file as it stood —
-// every key where it stood, each value as written, the indentation and the last line's end kept — with
-// the one variable added or changed; nothing stood, and it is the file alone. Strict JSON: what does
+// settingsWithEnv is a settings file with CAPSA_TOKEN set to token under its `env` key: the file as it
+// stood — every key where it stood, each value as written, the indentation and the last line's end kept —
+// with the one variable added or changed; nothing stood, and it is the file alone. Strict JSON: what does
 // not parse, or an `env` that is no object, is an error, and nothing is written over it.
-func settingsWithEnv(old []byte, name, value string) ([]byte, error) {
+func settingsWithEnv(old []byte, token string) ([]byte, error) {
 	indent, tail := "  ", "\n"
 	var top []jsonMember
 	if len(bytes.TrimSpace(old)) > 0 {
@@ -110,22 +111,23 @@ func settingsWithEnv(old []byte, name, value string) ([]byte, error) {
 		}
 		indent, tail = layoutOf(old)
 	}
-	quoted, err := jsonString(value)
+	quoted, err := jsonString(token)
 	if err != nil {
 		return nil, err
 	}
-	pair := jsonMember{name: name, key: []byte(`"` + name + `"`), value: quoted}
-	i := lastMember(top, "env")
-	if i < 0 {
-		top = append(top, jsonMember{name: "env", key: []byte(`"env"`), value: writeObject([]jsonMember{pair})})
-	} else if string(top[i].value) == "null" {
-		top[i] = jsonMember{name: "env", key: []byte(`"env"`), value: writeObject([]jsonMember{pair})}
-	} else {
+	pair := jsonMember{name: tokenEnv, key: []byte(`"` + tokenEnv + `"`), value: quoted}
+	withToken := jsonMember{name: "env", key: []byte(`"env"`), value: writeObject([]jsonMember{pair})}
+	switch i := lastMember(top, "env"); {
+	case i < 0:
+		top = append(top, withToken)
+	case string(top[i].value) == "null":
+		top[i] = withToken
+	default:
 		env, err := readObject(top[i].value)
 		if err != nil {
 			return nil, fmt.Errorf("env is not an object: %w", err)
 		}
-		if j := lastMember(env, name); j >= 0 {
+		if j := lastMember(env, tokenEnv); j >= 0 {
 			env[j] = pair
 		} else {
 			env = append(env, pair)
@@ -140,7 +142,7 @@ func settingsWithEnv(old []byte, name, value string) ([]byte, error) {
 		err = json.Indent(&out, writeObject(top), "", indent)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("lay the file out: %w", err)
 	}
 	out.WriteString(tail)
 	return out.Bytes(), nil
@@ -156,7 +158,7 @@ func readObject(raw []byte) ([]jsonMember, error) {
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
-			return nil, err
+			return nil, notJSON(err)
 		}
 		name, isKey := tok.(string)
 		if !isKey {
@@ -164,11 +166,11 @@ func readObject(raw []byte) ([]jsonMember, error) {
 		}
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
-			return nil, err
+			return nil, notJSON(err)
 		}
 		key, err := jsonString(name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("write a key as it stood: %w", err)
 		}
 		// The decoder gives a value as it stands after the colon, the spaces before it included.
 		out = append(out, jsonMember{name: name, key: key, value: bytes.TrimSpace(value)})
@@ -177,10 +179,16 @@ func readObject(raw []byte) ([]jsonMember, error) {
 	return out, expectDelimiter(dec, '}')
 }
 
+// notJSON is what the decoder refuses in a settings file: its text says what stood — a comment, a
+// trailing comma, a value cut short — and the line the person reads names the file before it.
+func notJSON(err error) error {
+	return fmt.Errorf("not strict JSON: %w", err)
+}
+
 func expectDelimiter(dec *json.Decoder, want json.Delim) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return err
+		return notJSON(err)
 	}
 	if tok != want {
 		return errors.New("not a JSON object")
@@ -194,8 +202,8 @@ func expectDelimiter(dec *json.Decoder, want json.Delim) error {
 // lastMember is where an object holds a key for the last time — the value a reader keeps when a key stands
 // twice — or -1.
 func lastMember(members []jsonMember, name string) int {
-	for i := len(members) - 1; i >= 0; i-- {
-		if members[i].name == name {
+	for i, m := range slices.Backward(members) {
+		if m.name == name {
 			return i
 		}
 	}
@@ -246,7 +254,7 @@ func jsonString(s string) ([]byte, error) {
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(s); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("write a JSON string: %w", err)
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }

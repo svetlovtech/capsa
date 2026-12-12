@@ -224,15 +224,15 @@ func TestInitSetupHandsCapsaToTheClients(t *testing.T) {
 	// A settings file that is not strict JSON: said with its path, the file left as it stood, and the
 	// line the entry leaves stands.
 	require.NoError(t, os.WriteFile(settings, []byte("{\n  // my own\n}"), 0o644))
-	_, stderr, _, _ = run(t, "claude", "1\n\n\n1\ny\ny\n", "0")
-	assert.Contains(t, stderr, "claude-code: CAPSA_TOKEN is not in Claude Code's settings ("+settings+": invalid character '/'")
+	_, stderr, _, _ = run(t, "claude", "1\n\n\n1\ny\n"+"y\n", "0")
+	assert.Contains(t, stderr, "claude-code: CAPSA_TOKEN is not in Claude Code's settings ("+settings+": not strict JSON: invalid character '/'")
 	assert.Equal(t, "{\n  // my own\n}", stubFile(t, settings))
 	assert.Equal(t, 1, strings.Count(stderr, "left: Claude Code's entry reads CAPSA_TOKEN"), "the client's command ran once")
 
 	// Chosen, and not written now: no file of the client is touched, and the entry is printed.
 	other := filepath.Join(t.TempDir(), "claude")
 	t.Setenv("CLAUDE_CONFIG_DIR", other)
-	_, stderr, _, _ = run(t, "claude", "1\n\n\n1\nn\nn\n", "0")
+	_, stderr, _, _ = run(t, "claude", "1\n\n\n1\nn\n"+"n\n", "0")
 	assert.Contains(t, stderr, "left: Claude Code's entry is in the document on stdout (clients) - add it by hand\n")
 	assert.NoFileExists(t, filepath.Join(other, "settings.json"), "the entry was not written: no store is written")
 
