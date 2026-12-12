@@ -28,6 +28,8 @@ const (
 // grantsOfToken is the grants of a token's account as the one read of a request selects them: the shape the
 // session's statement answers — the base's id and slug, the level and the tool groups — keyed on the account the
 // row names. An account that holds no base answers an empty list.
+//
+//nolint:gosec // G101: a statement's text, not a credential
 const grantsOfToken = `(SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level, 'groups', ub.tool_groups) ORDER BY b.id), '[]'::json)
 	FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = t.user_id)`
 
@@ -40,6 +42,8 @@ var tokenByHashSQL = `SELECT ` + qualified("t", tokenColumns) + `, u.login, u.ro
 	FROM tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.hash = $1`
 
 // listTokensSQL is the listing, each token with the login of its account — NULL on the installation's.
+//
+//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 var listTokensSQL = `SELECT ` + qualified("t", tokenColumns) + `, u.login FROM tokens t LEFT JOIN users u ON u.id = t.user_id
 	ORDER BY t.created_at DESC, t.id DESC LIMIT $1`
 
