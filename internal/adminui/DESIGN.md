@@ -221,27 +221,50 @@ guide · asked 4 times · found nothing · 3 min ago    More
 ```
 
 **Memory — the catalogue** (`/browse`). The bundles with their counts, then a
-bundle as two panes. The catalogue is read whole — the concepts and the tasks —
-and filters in the page by type, status and prefix, with «Current only» (draft or
-stable, and not a Task; off by default). Columns: Path, Status, Type, Version; a
-column the pane cannot hold whole is not shown. The prefix and the type are the
-route's query (`?prefix=<folder>/`, `?type=<type>`): the URL is the filter. A
-task's chip is its lifecycle in words — `open`, `in progress`, `done`, `failed` —
-and a task opened from the board finds its row selected.
+bundle as two panes under one bar: the base's name with the way back, and the
+filters in one row — a field is its name beside its control, «Current only»
+its box beside its label; where the width is short the row wraps. The
+catalogue is read whole — the concepts and the tasks — and filters in the
+page by type, status and prefix, with «Current only» (draft or stable, and
+not a Task; off by default). Columns: Path, Status, Type, Version; a column
+the pane cannot hold whole is not shown. The prefix and the type are the
+route's query (`?prefix=<folder>/`, `?type=<type>`): the URL is the filter.
+A task's chip is its lifecycle in words — `open`, `in progress`, `done`,
+`failed` — and a task opened from the board finds its row selected.
+
+A row is a title in the sans at 14px with its chip at the right and its path
+under both, in the mono on one line: 41px. Path and Status share the first
+cell, so the chip is never the column a narrow pane hides; the pane gives its
+padding to the table and holds thirty-six characters of the mono — 306px at
+1440, where the list begins at 278px (235px and 506px before). A longer path
+is cut with an ellipsis, the whole of it in its title. A base of many rows
+scrolls inside its pane — the viewport below what stands over the list — and
+the filters stand where they are; while a document is read and the page
+scrolls, the pane stays in view.
+
+**The base at a glance** is the right pane on arrival, where no concept is
+open — a way in, never a dead end. The base's title and description (its
+record); the counts by type and by status and the folders under the prefix
+asked, over the rows the catalogue read — a folder's line sets the prefix, a
+level at a time, and under a prefix a line says so and is the way to the
+whole base — beside the base's five last changes, each a way to what it
+changed; and «New concept» for a writer. The whole pane stands inside the
+first screen at 1440. A read that fails is one line of its own with the way
+to read it again; the pane stands. Nothing is asked of a base the session is
+not given.
+
 ```
 Memory
 Catalogue · Map · Hygiene · Bases
-All bundles                         │ print-run
-Prefix [howto/        ]             │ First print run
-Type   [Every type   ▾]             │ A sample project decision …
-Status [Every status ▾]             │ Reader · Raw file · Edit
-                                    │ 3 of 3 · Previous · Next
-[ ] Current only                    │ Path print-run · Type Decision
-Second print run  Dec.              │ First print run
-  decisions/second-run              │ Order 250 copies for the first print run …
-Check the proofs  Task              │ Chunks 1, pending · Versions v1
-  tasks/proofs     open
-First print run   Dec.
+All bundles   smoke   Prefix [        ]  Type [Every type ▾]  Status [Every status ▾]  [ ] Current only
+Second print run       Dec.     │ Harbor operations
+  decisions/second-run           │ A sample project decision …                         [New concept]
+Check the proofs        Task    │ BY TYPE                          BY STATUS
+  tasks/proofs          open    │ How-to           2               stable          2
+First print run         Dec.    │ Decision          1               draft           1
+  decisions/first-run           │ FOLDERS                          LAST CHANGES             Every change
+                                │ decisions/      1                decisions/first-run
+                                │ howto/          2                1 min · concept.put · agent
 ```
 
 **The line through the list** (`walker.js`). A concept opened from a list has a line above its facts: where it
@@ -552,7 +575,7 @@ Every screen has each of the five.
 |---|---|---|
 | Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them» | eight changes, eight tasks; the card of what was not found: five rows and «Every one» |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
-| Memory | «This bundle has no concept yet. New concept is the way in.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
+| Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
 | System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them |
@@ -587,7 +610,9 @@ under Ready; a card is the row's full width and its line of state wraps, never
 clipped. A table's first column stays while the rest scrolls
 inside the wrapper (`position: sticky`); the wrapper's cut edge is a rule of the
 strong border; a cell's side padding is the small one, so the hours of the latency
-are whole on a 360 phone. A note's text is the row's full width; a figure and its
+are whole on a 360 phone. The catalogue's list comes first and the document
+under it: the list is bounded by the screen (its first row at 395px at 390 and
+at 360), and the filters wrap in their row above. A note's text is the row's full width; a figure and its
 reason stack; Pulse's timeline names its last day whole at every width. The
 Search screen's reranker control stands on a row of its own, its name above
 the select, which takes the row's width: a native select cannot wrap, and the
