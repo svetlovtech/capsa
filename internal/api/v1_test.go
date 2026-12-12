@@ -221,7 +221,7 @@ func TestV1BundleRestriction(t *testing.T) {
 		"PATCH /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}/concepts/{path...}",
 		"GET /bundles/{slug}/versions/{path...}", "GET /bundles/{slug}/version/{n}/{path...}", "GET /bundles/{slug}/chunks/{path...}",
 		"GET /bundles/{slug}/export", "POST /bundles/{slug}/import",
-		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene",
+		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene", "GET /bundles/{slug}/review",
 		"GET /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim",
 		"POST /bundles/{slug}/tasks/claim-next", "POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete",
 		"POST /bundles/{slug}/tasks/fail", "POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel",
@@ -229,7 +229,7 @@ func TestV1BundleRestriction(t *testing.T) {
 	} {
 		assert.True(t, walked[name], "%s was walked", name)
 	}
-	assert.Len(t, walked, 25, "every route of /api/v1 that takes a slug is in the list above")
+	assert.Len(t, walked, 26, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
@@ -259,7 +259,7 @@ func TestV1Index(t *testing.T) {
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 13, 15}, {"reader", f.reader, 13, 0}, {"writer", f.writer, 0, 15}, {"other", f.other, 13, 15}} {
+	}{{"full", f.full, 14, 15}, {"reader", f.reader, 14, 0}, {"writer", f.writer, 0, 15}, {"other", f.other, 14, 15}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
