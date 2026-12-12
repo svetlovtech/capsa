@@ -14,9 +14,9 @@ import (
 // the same bytes alone, its time of modification staying, and take a removed concept's file away with the
 // directories that the removal left empty.
 
-// ExportDirState is the directory rule of every export (exportDirState), for the client of the HTTP API:
+// CheckExportDir is the directory rule of every export (exportDirState), for the client of the HTTP API:
 // it is asked before the request is sent, so a refused directory costs no transfer.
-func ExportDirState(dir string, overwrite bool) error {
+func CheckExportDir(dir string, overwrite bool) error {
 	return exportDirState(dir, overwrite)
 }
 
@@ -26,8 +26,8 @@ type Files struct {
 	root *os.Root
 }
 
-// OpenExportDir makes dir when it is missing and opens it as the root of an export's files.
-func OpenExportDir(dir string) (*Files, error) {
+// OpenExportFiles makes dir when it is missing and opens it as the root of an export's files.
+func OpenExportFiles(dir string) (*Files, error) {
 	root, err := openExportDir(dir)
 	if err != nil {
 		return nil, err

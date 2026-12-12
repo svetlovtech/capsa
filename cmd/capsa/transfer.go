@@ -352,10 +352,10 @@ func exportRemote(cmd *cobra.Command, c *cli, slug, dir string, from int64, with
 	if err != nil {
 		return err
 	}
-	if err := service.ExportDirState(dir, yes); err != nil {
+	if err := service.CheckExportDir(dir, yes); err != nil {
 		return exportDirError(err)
 	}
-	files, err := service.OpenExportDir(dir)
+	files, err := service.OpenExportFiles(dir)
 	if err != nil {
 		return fmt.Errorf("export: %w", err)
 	}
