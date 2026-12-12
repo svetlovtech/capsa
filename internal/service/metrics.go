@@ -78,13 +78,13 @@ func countsOf() *serviceCounts {
 }
 
 // countSearch counts one answered search by its door and its mode, and its fallback by the class of its reason.
-func (s *Service) countSearch(door string, st searchState) {
+func (s *Service) countSearch(door, mode, fallbackClass string) {
 	c := countsOf()
 	if door == "" {
 		door = DoorOther
 	}
-	c.searches.With(door, st.mode).Inc()
-	if st.fallbackClass != "" {
-		c.fallbacks.With(door, st.mode, st.fallbackClass).Inc()
+	c.searches.With(door, mode).Inc()
+	if fallbackClass != "" {
+		c.fallbacks.With(door, mode, fallbackClass).Inc()
 	}
 }

@@ -194,7 +194,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
 		s.countReads(ctx, shownDeltas(&st, res))
-		s.countSearch(q.Door, st)
+		s.countSearch(q.Door, st.mode, st.fallbackClass)
 	}
 	return res, nil
 }
