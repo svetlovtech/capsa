@@ -119,6 +119,7 @@ type baseStore struct {
 	// onAsk and onCount run where the store is asked and where the counts of a show grow in it: a test reads the
 	// registry there.
 	onAsk, onCount func()
+	onWalk         func()
 }
 
 func (b *baseStore) SearchVector(context.Context, []float32, *store.Filter, int) ([]store.Hit, error) {
@@ -161,6 +162,9 @@ func (b *baseStore) GetBundle(_ context.Context, slug string) (*store.Bundle, er
 func (b *baseStore) ChangeTicks(_ context.Context, _ time.Time, bundleIDs []string, _ int) ([]store.ChangeTick, bool, error) {
 	b.walks.Add(1)
 	b.narrowed = bundleIDs
+	if b.onWalk != nil {
+		b.onWalk()
+	}
 	return b.ticks, false, nil
 }
 
@@ -216,11 +220,12 @@ func (b *baseStore) QueryLog(context.Context, string, string, string, string, st
 
 // everyBaseFixture is a service with the setting on over a home that lists the bases given. The opener answers
 // new(database) — a bare store unless the test says — and nothing for a database in broken; every store made is
-// kept by its database's name.
+// kept in all, and by its database's name in made — the last one made for it.
 type everyBaseFixture struct {
 	svc    *Service
 	home   *baseStore
 	made   map[string]*baseStore
+	all    []*baseStore
 	new    func(database string) *baseStore
 	broken map[string]bool
 }
@@ -240,6 +245,7 @@ func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
 			b = f.new(database)
 		}
 		f.made[database] = b
+		f.all = append(f.all, b)
 		return b, nil
 	}
 	f.svc = New(f.home, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
@@ -253,6 +259,18 @@ func (f *everyBaseFixture) held(database string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.open[database] != nil && p.open[database].held > 0
+}
+
+// heldNow is how many stores of the whole registry a request holds now.
+func (f *everyBaseFixture) heldNow() int {
+	p := f.svc.baseStores
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for _, o := range p.open {
+		n += o.held
+	}
+	return n
 }
 
 // flakyProvider is an embeddings provider that counts its calls and fails its first: what a search over several
@@ -345,34 +363,52 @@ func TestASearchThatNamesABaseHoldsItsStoreThroughItsShownCount(t *testing.T) {
 	assert.False(t, f.held(database), "the hold is let go when the search is over")
 }
 
-// A search that names no base holds the store of every database it asks to its last use, the counts of a show: over
-// more databases than the registry keeps open, none is closed under the read, and no ask reaches a closed store. The
-// holds are let go when the search is over: the idle pass then closes them all.
-func TestASearchOverEveryBaseHoldsItsStoresToItsLastUse(t *testing.T) {
+// A read that names no base holds at most eight stores at once. Over seventeen databases — one more than the registry
+// keeps open, so a store is closed for a later one — the search and the pulse ask them in batches of eight, a batch's
+// holds let go before the next is taken, and the counts of a show hold them again, a batch at a time: no ask and no
+// count runs outside a hold, no ask reaches a closed store, every database is asked, and its counts grow once in it.
+// No hold stands when the reads are over.
+func TestAReadOverEveryBaseHoldsEightStoresAtOnce(t *testing.T) {
 	n := maxOpenBaseStores + 1
 	rows := make([]store.Bundle, n)
 	for i := range rows {
 		rows[i] = store.Bundle{ID: fmt.Sprintf("id-%d", i), Slug: fmt.Sprintf("base-%d", i), Database: fmt.Sprintf("b_%02d_da1b528", i)}
 	}
 	f := everyBaseOf(t, rows...)
+	var most, unheld atomic.Int64 // the most stores held at once, and the asks and the counts that ran without one
+	under := func() {
+		held := int64(f.heldNow())
+		for old := most.Load(); held > old; old = most.Load() {
+			most.CompareAndSwap(old, held)
+		}
+		if held == 0 {
+			unheld.Add(1)
+		}
+	}
+	f.new = func(database string) *baseStore {
+		b := &baseStore{bundle: "base-of-" + database}
+		b.onAsk, b.onWalk, b.onCount = under, under, under
+		return b
+	}
 	tok := &store.Token{ID: "tok", Name: "root", Scopes: []string{store.ScopeRead}}
 
 	res, err := f.svc.Search(t.Context(), tok, &Query{Text: "one", Limit: 50})
-	require.NoError(t, err, "one database more than the registry keeps open")
+	require.NoError(t, err)
 	assert.Len(t, res.Hits, n, "a hit of every database")
-	require.Len(t, f.made, n, "each database opened once: none was closed and opened again under the search")
-	for name, b := range f.made {
-		assert.Zero(t, b.closes.Load(), "%s: not closed under the search", name)
-		assert.Zero(t, b.asksAfter.Load(), "%s: no ask reached a closed store", name)
-		assert.EqualValues(t, 1, b.grown.Load(), "%s: the counts of its show grew in it", name)
+	_, err = f.svc.ChangesByDay(t.Context(), tok, 1, time.Now())
+	require.NoError(t, err)
+	assert.LessOrEqual(t, most.Load(), int64(maxHeldStores), "at most eight stores held at once")
+	assert.EqualValues(t, maxHeldStores, most.Load(), "and a full batch is: eight")
+	assert.Zero(t, unheld.Load(), "no ask and no count ran outside a hold")
+	assert.Zero(t, f.heldNow(), "no hold stands when the reads are over")
+	var grown, walked int64
+	for _, b := range f.all {
+		assert.Zero(t, b.asksAfter.Load(), "no ask reached a store closed for a later database")
+		grown += b.grown.Load()
+		walked += b.walks.Load()
 	}
-	assert.Len(t, f.svc.baseStores.order, n, "every store open is held: none gives way to the next")
-
-	after := time.Now().Add(baseStoreIdle + time.Minute)
-	assert.Equal(t, n, f.svc.CloseIdleBaseStoresAt(after), "the holds are let go: the idle pass closes them all")
-	for name, b := range f.made {
-		assert.EqualValues(t, 1, b.closes.Load(), "%s", name)
-	}
+	assert.EqualValues(t, n, grown, "the counts of a show grew once in each database, over every store made for it")
+	assert.EqualValues(t, n, walked, "and its feed was walked once")
 }
 
 // A read that names no base discovers its databases through the registry's own read, a page at a time behind a

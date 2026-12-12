@@ -116,40 +116,64 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 // changeTicks is the feed's ticks of a window, in the token's bundles. With the setting off the home's store alone is
 // asked, as it always was. With it on, the registry is read by its databases, a page at a time, and the home is asked beside every
 // database a base the caller may read lives in — the home's rows are the installation's own, a base made and a base deleted, wherever
-// its bases live —, one after another — the token's restriction is each statement's filter —, and the lists merge by
-// time, newest first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows,
-// as one database's walk is: a window that holds more is counted on its newest rows — and the merged set keeps the
-// newest MaxPulseRows alone as each database's walk returns, never every walk's rows together (mergeTicks). A database
-// that cannot be opened is left out and named in the log (storesOfEveryBase); a walk that fails ends the read with its
-// error, as the home's does.
+// its bases live —, one after another — the token's restriction is each statement's filter —, in batches of eight
+// stores held at once, a batch let go before the next is held (holdRows); and the lists merge by time, newest
+// first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows, as one
+// database's walk is: a window that holds more is counted on its newest rows — and the merged set keeps the newest
+// MaxPulseRows alone as each database's walk returns, never every walk's rows together (mergeTicks). A database that
+// cannot be opened is left out and named in the log; a walk that fails ends the read with its error, as the home's does.
 func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs []string, since time.Time) ([]store.ChangeTick, bool, error) {
-	repos := []store.Store{s.repo}
-	if s.baseStores != nil {
-		dbs, err := s.storesOfEveryBase(ctx, tok, "pulse")
-		if err != nil {
-			return nil, false, err
-		}
-		defer dbs.release()
-		repos = dbs.repos
-		if !dbs.home {
-			repos = append([]store.Store{s.repo}, repos...)
-		}
-	}
-	ticks, cut, err := repos[0].ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
-	if err != nil {
-		return nil, false, fmt.Errorf("the feed's walk: %w", err)
-	}
-	if len(repos) == 1 {
-		return ticks, cut, nil
-	}
-	for _, repo := range repos[1:] {
-		part, partCut, err := repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+	homeAloneWalk := func() ([]store.ChangeTick, bool, error) {
+		ticks, cut, err := s.repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
 		if err != nil {
 			return nil, false, fmt.Errorf("the feed's walk: %w", err)
 		}
-		ticks, cut = mergeTicks(ticks, part, cut, partCut)
+		return ticks, cut, nil
 	}
-	slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+	if s.baseStores == nil {
+		return homeAloneWalk()
+	}
+	dbs, err := s.storesOfEveryBase(ctx, tok)
+	if err != nil {
+		return nil, false, err
+	}
+	var ticks []store.ChangeTick
+	var cut bool
+	asked := 0
+	walk := func(repo store.Store) error {
+		part, partCut, err := repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+		if err != nil {
+			return fmt.Errorf("the feed's walk: %w", err)
+		}
+		if asked == 0 {
+			ticks, cut = part, partCut
+		} else {
+			ticks, cut = mergeTicks(ticks, part, cut, partCut)
+		}
+		asked++
+		return nil
+	}
+	if !dbs.home {
+		if err := walk(s.repo); err != nil {
+			return nil, false, err
+		}
+	}
+	for start := 0; start < len(dbs.rows); start += maxHeldStores {
+		batch, err := s.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], "pulse")
+		if err != nil {
+			return nil, false, err
+		}
+		for _, repo := range batch.repos {
+			if err := walk(repo); err != nil {
+				batch.release()
+				return nil, false, err
+			}
+		}
+		batch.release()
+	}
+	if asked > 1 {
+		slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+	}
 	return ticks, cut, nil
 }
 

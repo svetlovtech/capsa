@@ -201,10 +201,11 @@ type searchState struct {
 	// failed in one database and not in another (mergeStates).
 	vectors, words []store.Hit
 	// repo is the store one database answered from. stores stands beside it when several did — by the base of each
-	// hit, which is the same in the registry and in the base's database —: a hit's reads grow in the store it was read
-	// from. Nothing resolves a store from a concept's id.
+	// hit, which is the same in the registry and in the base's database —: the registry's row of the database the hit
+	// was read from, by which its reads are grown with that database's store held again (countShown) — never the store,
+	// which a later batch may have closed. Nothing resolves a store from a concept's id.
 	repo   store.Store
-	stores map[string]store.Store
+	stores map[string]*store.BundleDatabase
 }
 
 // FallbackSimilar is what Result.Similar says when the nearest words answered.
@@ -223,9 +224,10 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if err != nil {
 		return nil, err
 	}
-	// The databases' stores stand to the last use of the search — the counts of a show.
+	// A base the request names holds its store to the last use of the search; a search that names no base holds its
+	// stores a batch at a time, in the search and in the counts of its show (countShown).
 	defer dbs.release()
-	st, err := s.searchEvery(ctx, dbs.repos, text, &filter, q, limit)
+	st, err := s.searchEvery(ctx, &dbs, text, &filter, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -236,9 +238,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res.QueryRunes = cutFrom
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
-		for _, b := range shownBatches(&st, res) {
-			s.countReads(ctx, b.repo, b.deltas)
-		}
+		s.countShown(ctx, shownBatches(&st, res))
 		s.countSearch(q.Door, st.mode, st.fallbackClass)
 	}
 	return res, nil
@@ -297,7 +297,7 @@ func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Quer
 		if s.baseStores == nil {
 			return filter, homeAlone(s.repo), nil
 		}
-		dbs, err := s.storesOfEveryBase(ctx, tok, "search")
+		dbs, err := s.storesOfEveryBase(ctx, tok)
 		return filter, dbs, err
 	}
 	b, err := s.bundle(ctx, q.Bundle)
@@ -315,13 +315,15 @@ func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Quer
 	return filter, everyBase{repos: []store.Store{repo}, holds: []func(){done}}, nil
 }
 
-// everyBase is the databases a read asks, each once. home says the home's is among them: a base of the caller's lives
-// there, or none is in the registry. A store but the home's is held from the read's first use to its last — a base
-// the request names, and every database of a read that names none —, and release lets the holds go, on every exit:
-// the registry keeps sixteen open and closes the least recently used for a seventeenth, and a read would lose its
-// store to another request's before its own last use — the counts of a show.
+// everyBase is the databases a read asks, each once. A read that names a base holds its one store from its first use to
+// its last (repos, holds). A read that names no base carries the registry's rows (rows) — a database once, with a base of
+// the caller's in it — and holds their stores a batch at a time, never all at once: the registry keeps sixteen open
+// and closes the least recently used for a seventeenth, and a read that held every one would hold the pool's
+// connections before it asked the first. home says the home's is among the rows: a base of the caller's lives there.
+// homeAlone answers the home's store alone, as a read with the setting off always did.
 type everyBase struct {
 	repos []store.Store
+	rows  []store.BundleDatabase
 	home  bool
 	holds []func()
 }
@@ -332,7 +334,7 @@ func homeAlone(home store.Store) everyBase {
 }
 
 // release lets go of the holds that keep the stores open: the read is over.
-func (d everyBase) release() {
+func (d *everyBase) release() {
 	for _, done := range d.holds {
 		done()
 	}
@@ -343,78 +345,99 @@ const databasesPage = 100
 
 // storesOfEveryBase is the databases of a read that names no base, with the setting on. The registry is read by its
 // databases — in the home, a page at a time behind a cursor, and never through the listing, which computes a count
-// of every base and refuses past its bound —, and every row, a base of the caller's in a database, asks for the
-// store of its database: the home's for a base that lives there. Each database is asked for once, whatever bases of
-// the caller's live in it. A base the caller may not read asks for none, whatever database it lives in. A database
-// that cannot be opened is left out: the read goes on without that base, and the log names it. No base of the
-// caller's is in the registry: the home's store alone, asked as it always was. The read names itself for that line.
-func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token, read string) (everyBase, error) {
+// of every base and refuses past its bound —, and every row, a database with a base of the caller's in it, is kept
+// as it came: one database once, whatever bases of the caller's live in it. A base the caller may not read asks for
+// none, whatever database it lives in. No store is held here — the read holds them a batch at a time (holdRows). No
+// base of the caller's is in the registry: the home's store alone, asked as it always was.
+func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token) (everyBase, error) {
 	dbs := everyBase{}
-	asked := map[string]bool{}
 	for after := ""; ; {
 		rows, next, err := s.repo.BundleDatabases(ctx, tok.BundleIDs, after, databasesPage)
 		if err != nil {
-			dbs.release()
 			return everyBase{}, fmt.Errorf("the registry by its databases: %w", err)
 		}
 		for i := range rows {
-			b := &rows[i].Bundle
-			if !tok.AllowsBundle(b.ID) {
-				continue
+			if tok.AllowsBundle(rows[i].Bundle.ID) {
+				dbs.rows = append(dbs.rows, rows[i])
+				dbs.home = dbs.home || rows[i].Database == ""
 			}
-			repo, done, err := s.holdStore(ctx, b)
-			if errors.Is(err, ErrBaseDatabase) {
-				s.logger.Warn("capsa: the database of a base cannot be opened, the read over every base goes on without it", "read", read, "base", b.Slug)
-				continue
-			}
-			if err != nil {
-				dbs.release()
-				return everyBase{}, err
-			}
-			if asked[b.Database] {
-				done()
-				continue
-			}
-			asked[b.Database] = true
-			dbs.repos = append(dbs.repos, repo)
-			dbs.holds = append(dbs.holds, done)
-			dbs.home = dbs.home || b.Database == ""
 		}
 		if next == "" {
 			break
 		}
 		after = next
 	}
-	if len(dbs.repos) == 0 {
+	if len(dbs.rows) == 0 {
 		return homeAlone(s.repo), nil
 	}
 	return dbs, nil
 }
 
+// holdRows holds the stores of one batch of the registry's rows — eight at most — for a read that names no base:
+// each database's store, the home's for a base that lives there, held to the batch's last use; repos and rows answer
+// together, a store for the row it was opened for. A database that cannot be opened is left out: the read goes on
+// without that base, and the log names it. Another error lets the holds taken go. The read names itself for that line.
+func (s *Service) holdRows(ctx context.Context, rows []store.BundleDatabase, read string) (everyBase, error) {
+	batch := everyBase{}
+	for i := range rows {
+		b := &rows[i].Bundle
+		repo, done, err := s.holdStore(ctx, b)
+		if errors.Is(err, ErrBaseDatabase) {
+			s.logger.Warn("capsa: the database of a base cannot be opened, the read over every base goes on without it", "read", read, "base", b.Slug)
+			continue
+		}
+		if err != nil {
+			batch.release()
+			return everyBase{}, err
+		}
+		batch.repos = append(batch.repos, repo)
+		batch.rows = append(batch.rows, rows[i])
+		batch.holds = append(batch.holds, done)
+	}
+	return batch, nil
+}
+
 // searchEvery is the search over the databases asked, one after another — never together: each is a load on one
-// server. One database answers as it always did. Several: each is asked for the candidate width, never the limit,
-// with the one filter, and their answers merge into one state (mergeStates) before anything is cut. A database whose
-// search fails ends the search with its error, as one database's does. The query's vector is the search's one
-// (queryVector): every database is asked by it, and the provider's failure is every database's.
-func (s *Service) searchEvery(ctx context.Context, repos []store.Store, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
-	qv := &queryVector{}
-	st, err := s.searchLeg(ctx, repos[0], text, filter, q, limit, qv)
-	if err != nil {
-		return searchState{}, err
-	}
-	st.repo = repos[0]
-	if len(repos) == 1 {
-		return st, nil
-	}
-	states := []searchState{st}
-	for _, repo := range repos[1:] {
-		other, err := s.searchLeg(ctx, repo, text, filter, q, limit, qv)
+// server. One database — the home's alone, or a base the request names — answers as it always did. Several: their
+// stores are held, asked and let go eight at a time, so no request holds the registry's sixteen; each is asked for
+// the candidate width, never the limit, with the one filter, and their answers merge into one state (mergeStates)
+// before anything is cut. A database whose search fails ends the search with its error, as one database's does. The
+// query's vector is the search's one (queryVector): every database is asked by it, and the provider's failure is
+// every database's.
+func (s *Service) searchEvery(ctx context.Context, dbs *everyBase, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+	if len(dbs.rows) == 0 {
+		st, err := s.searchLeg(ctx, dbs.repos[0], text, filter, q, limit, &queryVector{})
 		if err != nil {
 			return searchState{}, err
 		}
-		states = append(states, other)
+		st.repo = dbs.repos[0]
+		return st, nil
 	}
-	return mergeStates(states, repos)
+	qv := &queryVector{}
+	var states []searchState
+	var rows []store.BundleDatabase
+	for start := 0; start < len(dbs.rows); start += maxHeldStores {
+		batch, err := s.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], "search")
+		if err != nil {
+			return searchState{}, err
+		}
+		for i, repo := range batch.repos {
+			other, err := s.searchLeg(ctx, repo, text, filter, q, limit, qv)
+			if err != nil {
+				batch.release()
+				return searchState{}, err
+			}
+			states = append(states, other)
+			rows = append(rows, batch.rows[i])
+		}
+		batch.release()
+	}
+	if len(states) == 0 {
+		// Every database was left out: the home's store alone answers, as when no base of the caller's is registered.
+		home := homeAlone(s.repo)
+		return s.searchEvery(ctx, &home, text, filter, q, limit)
+	}
+	return mergeStates(states, rows)
 }
 
 // mergeStates is the answer of several databases as one state. The lists merge by the score of the mode that
@@ -423,20 +446,20 @@ func (s *Service) searchEvery(ctx context.Context, repos []store.Store, text str
 // where their statistics are alike. When one leg failed in a database and not in another the answers are of two
 // modes, whose scores compare no better than the legs' do: the union answers by the leg that answered in every
 // database, as one database answers by the leg that answered in it. A database that lost its vectors and another its
-// words is an error, as both legs failing in one database is.
-func mergeStates(states []searchState, repos []store.Store) (searchState, error) {
+// words is an error, as both legs failing in one database is. rows is the registry's row of each state's database.
+func mergeStates(states []searchState, rows []store.BundleDatabase) (searchState, error) {
 	for i := 1; i < len(states); i++ {
 		if states[i].mode != states[0].mode {
-			return byTheLegThatAnsweredEverywhere(states, repos)
+			return byTheLegThatAnsweredEverywhere(states, rows)
 		}
 	}
-	return union(states[0].mode, states, repos, func(st *searchState) []store.Hit { return st.hits }), nil
+	return union(states[0].mode, states, rows, func(st *searchState) []store.Hit { return st.hits }), nil
 }
 
 // byTheLegThatAnsweredEverywhere is mergeStates for answers of two modes: the words' when every database answered
 // them — a fused answer carries its word leg — and else the vectors'; the reason of the leg that failed is the
 // union's.
-func byTheLegThatAnsweredEverywhere(states []searchState, repos []store.Store) (searchState, error) {
+func byTheLegThatAnsweredEverywhere(states []searchState, rows []store.BundleDatabase) (searchState, error) {
 	words, vectors := true, true
 	var lostVector, lostWord string
 	for i := range states {
@@ -455,20 +478,21 @@ func byTheLegThatAnsweredEverywhere(states []searchState, repos []store.Store) (
 	}
 	switch {
 	case words:
-		return union(modeFTS, states, repos, func(st *searchState) []store.Hit { return st.words }), nil
+		return union(modeFTS, states, rows, func(st *searchState) []store.Hit { return st.words }), nil
 	case vectors:
-		return union(ModeVector, states, repos, func(st *searchState) []store.Hit { return st.vectors }), nil
+		return union(ModeVector, states, rows, func(st *searchState) []store.Hit { return st.vectors }), nil
 	}
 	return searchState{}, fmt.Errorf("search over several databases: %s; %s", lostVector, lostWord)
 }
 
 // union is the lists of the states — the one leg picks from each — in one state of the mode given: the hits merge
-// by score, the vector leg's cosines are one map, the fallback is the first named, and every hit keeps the store it
-// was read from, by its base. A database whose legs found no row may have answered by its nearest words: they stand
-// in the union while no database found a row — by any leg, whatever leg the union answers by —, and the union keeps
-// their mark; a row found anywhere sends them back to nothing, as in one database, where they are not asked then.
-func union(mode string, states []searchState, repos []store.Store, leg func(*searchState) []store.Hit) searchState {
-	out := searchState{mode: mode, stores: make(map[string]store.Store)}
+// by score, the vector leg's cosines are one map, the fallback is the first named, and every hit keeps the registry's
+// row of the database it was read from, by its base. A database whose legs found no row may have answered by its
+// nearest words: they stand in the union while no database found a row — by any leg, whatever leg the union answers
+// by —, and the union keeps their mark; a row found anywhere sends them back to nothing, as in one database, where
+// they are not asked then.
+func union(mode string, states []searchState, rows []store.BundleDatabase, leg func(*searchState) []store.Hit) searchState {
+	out := searchState{mode: mode, stores: make(map[string]*store.BundleDatabase)}
 	var found, nearest []store.Hit
 	regular := false
 	for i := range states {
@@ -482,8 +506,9 @@ func union(mode string, states []searchState, repos []store.Store, leg func(*sea
 			}
 			out.vecScore[k] = v
 		}
+		row := rows[i]
 		for j := range st.hits {
-			out.stores[st.hits[j].BundleID] = repos[i]
+			out.stores[st.hits[j].BundleID] = &row
 		}
 		if st.similar {
 			nearest = append(nearest, st.hits...)

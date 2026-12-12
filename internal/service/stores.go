@@ -24,6 +24,9 @@ const (
 	// maxOpenBaseStores is how many bases in a database of their own hold a store at once: the least recently used is
 	// closed when one more is needed, and opened again at its next request.
 	maxOpenBaseStores = 16
+	// maxHeldStores is how many stores one request holds at once over several databases — a search or a pulse that
+	// names no base: the databases are asked in batches of eight, a batch's holds let go before the next is taken.
+	maxHeldStores = 8
 	// baseStoreIdle is how long a store of a base goes unasked before the worker's pass closes it.
 	baseStoreIdle = 10 * time.Minute
 )

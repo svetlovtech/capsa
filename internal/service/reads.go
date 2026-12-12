@@ -155,9 +155,13 @@ func shownWeight(rank int) int64 {
 	return int64(math.Round(readWeight / math.Log2(float64(rank+1))))
 }
 
-// readBatch is what one answer grows the concepts of one database by: their deltas and the store they grow in.
+// readBatch is what one answer grows the concepts of one database by: their deltas and where they grow. One database
+// answered — repo: the home's alone, or a base the request names —, and its store was held to this line. Several
+// answered — row: the registry's row of the database the hit was read from, never the store, which a later batch may
+// have closed —, and the counts grow with that database's store held again (countShown).
 type readBatch struct {
 	repo   store.Store
+	row    *store.BundleDatabase
 	deltas []store.ReadDelta
 }
 
@@ -167,7 +171,7 @@ type readBatch struct {
 // base's and its id's: the first concept of two bases are two.
 func shownBatches(st *searchState, res *Result) []readBatch {
 	var out []readBatch
-	at := map[store.Store]int{}
+	at := map[string]int{}
 	seen := make(map[conceptKey]struct{}, len(res.Hits))
 	for i := range res.Hits {
 		h := &st.hits[i]
@@ -182,19 +186,67 @@ func shownBatches(st *searchState, res *Result) []readBatch {
 		} else {
 			d.ShownWord = 1
 		}
-		repo := st.repo
-		if r, is := st.stores[h.BundleID]; is {
-			repo = r
+		key, batch := "one", readBatch{repo: st.repo}
+		if row, is := st.stores[h.BundleID]; is {
+			key, batch = "row:"+row.Database, readBatch{row: row}
 		}
-		n, is := at[repo]
+		n, is := at[key]
 		if !is {
 			n = len(out)
-			at[repo] = n
-			out = append(out, readBatch{repo: repo})
+			at[key] = n
+			out = append(out, batch)
 		}
 		out[n].deltas = append(out[n].deltas, d)
 	}
 	return out
+}
+
+// countShown grows the reads by the batches of one answer. A batch of one database grows now, in the store the search
+// held to this line. A batch of the registry's rows grows with their stores held again, eight at a time, as the
+// search asked them: a store the search let go may have been closed since by a later database's.
+func (s *Service) countShown(ctx context.Context, batches []readBatch) {
+	held := make([]readBatch, 0, maxHeldStores)
+	for _, b := range batches {
+		if b.row == nil {
+			s.countReads(ctx, b.repo, b.deltas)
+			continue
+		}
+		held = append(held, b)
+		if len(held) == maxHeldStores {
+			s.countHeld(ctx, held)
+			held = held[:0]
+		}
+	}
+	s.countHeld(ctx, held)
+}
+
+// countHeld grows the batches of the registry's rows with their stores held: a database that cannot be opened loses
+// its counts, as one that cannot be held — a count lost is a log line of how many, never an error to the caller.
+func (s *Service) countHeld(ctx context.Context, batches []readBatch) {
+	if len(batches) == 0 {
+		return
+	}
+	rows := make([]store.BundleDatabase, len(batches))
+	lost := 0
+	for i := range batches {
+		rows[i] = *batches[i].row
+		lost += len(batches[i].deltas)
+	}
+	held, err := s.holdRows(ctx, rows, "search")
+	defer held.release()
+	if err == nil {
+		for i := range held.repos {
+			for _, b := range batches {
+				if b.row.Database == held.rows[i].Database {
+					s.countReads(ctx, held.repos[i], b.deltas)
+					lost -= len(b.deltas)
+				}
+			}
+		}
+	}
+	if lost > 0 {
+		s.logger.Warn("capsa: concept reads not counted", "lost", lost)
+	}
 }
 
 // countReads grows the reads by the deltas, in the lane the query log's row takes: unawaited, its error
