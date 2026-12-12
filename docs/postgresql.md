@@ -368,8 +368,10 @@ none.
   16 are open: the least recently used is closed when a seventeenth is needed,
   and the worker's pass closes one no request asked for in ten minutes. A store
   a long request holds — an import, an export that streams, the sidecar — is
-  left alone. No bound is set on a store's connections: `database/sql`'s
-  default, as the home's.
+  left alone. A search or a pulse that names no base holds at most eight
+  stores at once: the databases are asked in batches of eight, a batch's holds
+  let go before the next is taken. No bound is set on a store's connections:
+  `database/sql`'s default, as the home's.
 - **The routing.** Every method of the service that names a base runs on its
   store: a read, a write, a search of the base, its tasks, its lint, its graph,
   its import and its export. The home's row is the record of a base: an import
