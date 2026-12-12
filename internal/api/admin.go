@@ -143,7 +143,7 @@ func (h *Handler) holding(group string, next http.Handler) http.Handler {
 // method and the route's pattern as the table names it under the prefix. A route that keeps no row of its own
 // is marked so before its handler runs.
 func (h *Handler) recorder(prefix string, rt *route, next http.Handler) http.Handler {
-	rec := journaled(h.svc, routeName(prefix, *rt), rt.bundleQuery, next.ServeHTTP)
+	rec := journaled(h.svc, routeName(prefix, rt), rt.bundleQuery, next.ServeHTTP)
 	if rt.notJournaled {
 		rec = notJournaled(rec)
 	}

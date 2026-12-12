@@ -109,6 +109,6 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 // prefix — the raw path, which holds a slug or a concept's path, never.
 func TestJournalRouteNameIsThePattern(t *testing.T) {
 	rt := adminOnly(http.MethodGet, "/bundles/{slug}/concepts/{path...}", nil)
-	assert.Equal(t, "GET /api/admin/bundles/{slug}/concepts/{path...}", routeName(Prefix, rt))
-	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", routeName(V1Prefix, rt))
+	assert.Equal(t, "GET /api/admin/bundles/{slug}/concepts/{path...}", routeName(Prefix, &rt))
+	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", routeName(V1Prefix, &rt))
 }

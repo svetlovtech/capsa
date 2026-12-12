@@ -80,13 +80,13 @@ func adminOnly(method, pattern string, h http.HandlerFunc) route {
 }
 
 // unjournaled is the line whose own call the journal does not keep.
-func (rt route) unjournaled() route {
+func (rt route) unjournaled() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
 	rt.notJournaled = true
 	return rt
 }
 
 // namesBundle is the line that reads `bundle` from its query: its row of the journal names that slug.
-func (rt route) namesBundle() route {
+func (rt route) namesBundle() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
 	rt.bundleQuery = true
 	return rt
 }

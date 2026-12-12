@@ -74,7 +74,7 @@ func (w *statusWriter) WriteHeader(code int) {
 
 // routeName is what a row names a route: the method and the route's pattern as the table of routes names it
 // under its prefix — never the raw path.
-func routeName(prefix string, rt route) string {
+func routeName(prefix string, rt *route) string {
 	return rt.method + " " + prefix + rt.pattern
 }
 
