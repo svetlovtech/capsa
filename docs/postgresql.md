@@ -736,7 +736,8 @@ deleted.
 A bearer token is one row of `tokens`. `name` and `hash` are columns under
 their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
 its instants. The rest is `data`, one jsonb: the prefix, the scopes, the
-bundle restriction, the tool groups and `called`. No `bundle_ids` is every
+bundle restriction, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
+when the token has one) and `called`. No `bundle_ids` is every
 bundle and no `tool_groups` the installation's groups. `created_at` is kept
 to the microsecond, so two tokens made one after the other are listed in
 that order; every other instant of the schema is kept to the millisecond.
