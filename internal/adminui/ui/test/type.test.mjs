@@ -3,7 +3,7 @@
 // text. A place spends a token of the scale, the token is the table's number and the document has the line: a rule
 // that writes a size of its own, a token that moves or a line that leaves the document fails.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
@@ -78,4 +78,19 @@ test('prose leads at 1.65: a hit’s text and a line of help', () => {
   spends('.help', 'font-size', '--type-body')
   assert.match(rule(css, '.help'), /line-height: 1\.65;/)
   assert.match(rule(css, '.hit-text'), /line-height: 1\.65;/)
+})
+
+// The old scale of the console (10.5 to 21px) is spent by lines this test counts a stylesheet: a line added is
+// red, and a screen that takes the table's tokens lowers the count of its own. A stylesheet at zero leaves the
+// table; one of another step (`browse.css`, the catalogue's) is counted as it stands and is not this test's to lower.
+const OLD_SCALE = /--text-(?:xs|sm|base|md|lg|xl)\b|^\s*font(?:-size)?:\s*[^;]*\d(?:px|rem|em)\b/
+const SPENT = { 'api.css': 1, 'board.css': 22, 'browse.css': 21, 'home.css': 2, 'pulse.css': 1, 'styles.css': 15 }
+const spent = (file) => source(file).split('\n').filter((line) => OLD_SCALE.test(line)).length
+
+test('the old scale of the console is spent by no line a stylesheet does not count', () => {
+  const sheets = readdirSync(new URL('../src/', import.meta.url)).filter((file) => file.endsWith('.css'))
+  assert.deepEqual(sheets.filter((file) => spent(file) > 0).sort(), Object.keys(SPENT).sort(), 'a stylesheet with a line of the old scale is counted, and one counted has a line')
+  for (const [file, count] of Object.entries(SPENT)) {
+    assert.equal(spent(file), count, `${file}: lines that spend the old scale or write a size of their own`)
+  }
 })
