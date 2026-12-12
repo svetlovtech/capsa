@@ -128,7 +128,9 @@ func TestBackupAndRestoreCommandsWithABaseInItsOwnDatabase(t *testing.T) {
 	// The template as a start stands it: made with the two extensions, and brought to the head by one open.
 	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE capsa_template TEMPLATE template0`)
 	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS capsa_template WITH (FORCE)`) })
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS capsa_template WITH (FORCE)`)
+	})
 	require.NoError(t, postgres.CreateExtensions(t.Context(), databaseOf(t, from.URL, "capsa_template")))
 	template, err := postgres.Open(databaseOf(t, from.URL, "capsa_template"))
 	require.NoError(t, err)
@@ -164,7 +166,9 @@ func TestBackupAndRestoreCommandsWithABaseInItsOwnDatabase(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	_, err = admin.ExecContext(t.Context(), `DROP DATABASE "`+name+`" WITH (FORCE)`)
 	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`) })
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+	})
 
 	// A fresh installation: an empty home; the base's database is made from the template before anything is loaded.
 	to := extendedDatabase(t)
