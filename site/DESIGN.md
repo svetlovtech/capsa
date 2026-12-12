@@ -12,17 +12,21 @@ One chat records a decision. Another finds the source. The three notes under
 - The console preview uses captures of the embedded application with fictional
   data. Overview, Search and Tasks show the same project. A screenshot opens
   at its original size. Use only sample data when refreshing these assets.
-- The playground opens the existing guide as a separate document. Its frame
-  exists only while the dialog is open. Escape closes it.
+- The old playground URL redirects to the galaxy in the page.
 - Installation offers a prompt for an agent and the manual path. Keep commands
   consistent with the README and link to the maintained installation guide.
 
 ## Knowledge galaxy
 
-The interactive view reads the same Markdown links and opening paragraphs as
-the flight in the playground. `sky.js` provides the layout and painting shared
-with the console. Only the public page loads `galaxy-notes.js` and `explore.js`.
-The application supplies its own authenticated graph.
+The interactive view uses the guide’s opening paragraphs and Markdown links.
+Only the public page loads `galaxy-notes.js` and `explore.js`. The console
+supplies its own authenticated graph. Both use `sky.js` to project notes and
+links through the same camera as the spiral in `galaxy-disk.webp`. The dust
+is decorative. Picking a star uses its current screen position.
+
+Drag to turn the galaxy, or use the arrow keys. Home restores the camera.
+The full-screen view keeps the results and the note reader accessible.
+Motion starts paused with reduced motion and stops off screen.
 
 For each example question, compare the keyword matches with the semantic ones.
 The page computes BM25 with k1 of 1.2 and b of 0.75 over lowercase words, after
@@ -48,6 +52,6 @@ paused. Pins and links remain available without a graphics context. Radio
 controls work without JavaScript. Keyboard users can reach the demo, previews,
 installation choices and FAQ.
 
-Check the narrow menu, all three examples, each console preview, the dialog
+Check the narrow menu, all three examples, each dark console preview, the galaxy
 and copy controls. Inspect a phone and desktop with and without motion.
 Keep the social preview in `og.html` and `og.png` in sync.

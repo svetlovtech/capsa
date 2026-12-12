@@ -132,6 +132,9 @@ func (s *Service) RelinkAll(ctx context.Context) (bundles, edges int, err error)
 				return bundles, edges, fmt.Errorf("relink %s: %w", rows[i].Slug, err)
 			}
 			n, err := s.relinkBundleWith(ctx, repo, rows[i].Slug, bundleManifest(&rows[i].Bundle))
+			if err == nil {
+				s.lints.drop(rows[i].ID) // the bundle was linked again: its lint is made at the next read
+			}
 			done()
 			if errors.Is(err, store.ErrMoved) {
 				// The base was moved into a database of its own while the pass ran: its links are made again there,

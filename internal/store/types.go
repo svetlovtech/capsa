@@ -295,6 +295,10 @@ type ConceptContent struct {
 	// Rank is a Task's place in the board's order — what an export
 	// writes back as `x-capsa-rank`; nil for a concept that is not a task.
 	Rank *int64
+	// Version and UpdatedAt are the concept's as the listing read them: what a review answers for a candidate
+	// of the lint made over this listing — the version that was linted, and the time its age counts from.
+	Version   int
+	UpdatedAt time.Time
 }
 
 // Filter narrows a search.
