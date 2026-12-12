@@ -551,7 +551,18 @@ function Versions({ slug, view, onSaved, may }) {
   )
   return (
     <section className="parts" aria-labelledby="versions-title">
-      <h2 id="versions-title">Versions</h2>
+      {/* The line of a concept with one version stands in the heading's row:
+          with the compare closed the reader's boxes are as they were. */}
+      {only ? (
+        <div className="parts-head">
+          <h2 id="versions-title">Versions</h2>
+          <p className="state">
+            v{rows[0].version} is the only version: nothing to compare.
+          </p>
+        </div>
+      ) : (
+        <h2 id="versions-title">Versions</h2>
+      )}
       {rows.length === 0 ? (
         <p className="state">No version yet.</p>
       ) : (
@@ -579,11 +590,6 @@ function Versions({ slug, view, onSaved, may }) {
             </li>
           ))}
         </ol>
-      )}
-      {only && (
-        <p className="state">
-          v{rows[0].version} is the only version: nothing to compare.
-        </p>
       )}
       {picked !== null && (
         <>

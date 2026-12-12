@@ -543,6 +543,15 @@ pre.code[data-lang]::before {
 
 /* ---------- the compare of two versions, and the diff ---------- */
 
+/* A section's heading and the line that says what it holds, on one row: the
+   line adds no height to the section. */
+.parts-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+}
+
 /* Two picks — from and to — and the way to compare them, on a row that
    wraps in a narrow pane. */
 .compare-bar {
