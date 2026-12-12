@@ -48,6 +48,8 @@ type Stats struct {
 	LinksUnresolved int `json:"links_unresolved"`
 	// Attachments counts the links to a file that is not Markdown: the path is written, the file is never stored.
 	Attachments int `json:"attachments_skipped"`
+	// Assets is how many files of the vault are not Markdown: an image, a PDF, a canvas. None is stored.
+	Assets int `json:"assets_skipped"`
 	// TagsMoved is how many tags the bodies held.
 	TagsMoved int `json:"tags_moved"`
 	// TypesGiven is how many notes gained the type Document.
@@ -68,7 +70,7 @@ func Convert(v Vault) (*okf.Bundle, Stats) {
 	paths = append(paths, v.Assets...)
 	ix := NewIndex(paths)
 	b := &okf.Bundle{Assets: v.Assets}
-	var st Stats
+	st := Stats{Assets: len(v.Assets)}
 	for _, f := range v.Notes {
 		out := convertFile(ix, f, &st)
 		switch {

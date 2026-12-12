@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/obsidian"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -48,6 +49,11 @@ type ImportStats struct {
 	SecretsAllowed int `json:"secrets_allowed,omitempty"`
 	// Prune is what the prune did; absent when none was asked for.
 	Prune *PruneOutcome `json:"prune,omitempty"`
+	// Obsidian is what the adapter did; absent without FromObsidian.
+	Obsidian *obsidian.Stats `json:"obsidian,omitempty"`
+	// Notice is one line the command's stderr says beside the document: a vault imported without
+	// --from obsidian. Identifiers and no text of a file.
+	Notice string `json:"notice,omitempty"`
 }
 
 // PruneOutcome is the `prune` of an import's stats. The prune takes back only what an import gave: Of is
@@ -141,6 +147,11 @@ type ImportOptions struct {
 	// sets it: its directory is a private temporary one, gone when the request ends, and the change feed and the
 	// audit log read its rows as an import's — a change of the whole bundle.
 	HideDir bool
+	// From names what the directory is, when it is not an OKF bundle: FromObsidian converts an
+	// Obsidian vault once (importVault); "" is the plain import, which stores nothing converted.
+	From string
+	// notice is the line the document carries (ImportStats.Notice); set by the plain import alone.
+	notice string
 }
 
 // rowDir is what the import's audit rows name: the directory, or nothing when HideDir keeps it out.
@@ -186,6 +197,9 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
+	if opts.From != "" {
+		return s.importVault(ctx, actor, dir, slug, opts)
+	}
 	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: opts.Exclude})
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
@@ -195,6 +209,10 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	defer func() { _ = src.Close() }()
+	// A vault imported without --from is stored as it is read; its document says what it holds.
+	if holdsVault(src) {
+		opts.notice = vaultNotice
+	}
 	// The gate stands before the first write: the lint is made here, once.
 	lint, secrets, err := lintDirectory(b, opts.AllowSecrets)
 	if err != nil {
@@ -257,7 +275,7 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	concepts, sourceHashes := importConcepts(b, wrapped)
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(manifest, bundle),
-		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
+		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets, Notice: opts.notice},
 		record: written,
 	}
 	if opts.Prune {

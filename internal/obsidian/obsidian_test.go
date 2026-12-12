@@ -112,7 +112,7 @@ func TestConvert(t *testing.T) {
 		Assets: []string{"Attachments/Figure 1.png"},
 	}
 	b, st := Convert(v)
-	require.Equal(t, Stats{Converted: 4, Skipped: 3, LinksResolved: 4, LinksAmbiguous: 0, LinksUnresolved: 1, Attachments: 1,
+	require.Equal(t, Stats{Converted: 4, Skipped: 3, LinksResolved: 4, LinksAmbiguous: 0, LinksUnresolved: 1, Attachments: 1, Assets: 1,
 		TagsMoved: 2, TypesGiven: 2, KeysDropped: 2}, st)
 	require.Len(t, b.Concepts, 3)
 	require.Len(t, b.FileErrors, 1)
@@ -139,7 +139,7 @@ func TestConvert(t *testing.T) {
 		again.Notes = append(again.Notes, File{Path: r.Path, Content: r.Content})
 	}
 	b2, st2 := Convert(again)
-	require.Equal(t, Stats{Converted: 4, Skipped: 2, LinksUnresolved: 1}, st2)
+	require.Equal(t, Stats{Converted: 4, Skipped: 2, LinksUnresolved: 1, Assets: 1}, st2)
 	require.Empty(t, b2.FileErrors)
 	require.Len(t, b2.Concepts, 3)
 	for i, c := range b.Concepts {
