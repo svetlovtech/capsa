@@ -19,7 +19,7 @@ import (
 func newImportCmd(c *cli) *cobra.Command {
 	var dir, slug string
 	var exclude []string
-	var prune, index, wrap, yes, allowSecrets bool
+	var prune, index, wrap, yes, allowSecrets, dryRun bool
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "Store an OKF bundle directory in the database",
@@ -33,7 +33,10 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 
 With CAPSA_SERVER_URL set and no database the import goes to that server (/api/v1): the same flags, the
 same document, the token in CAPSA_TOKEN. The directory is sent as the scan reads it — a symbolic link is
-refused — the sidecar's vectors are not carried, and the chunks left pending are the server's worker's.`,
+refused — the sidecar's vectors are not carried, and the chunks left pending are the server's worker's.
+
+--dry-run answers what the import would change — its counts, and the paths by what it does with them —
+and writes nothing. It exits 1 when something would change, as lint --fix does without --yes.`,
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// The prune rule is answered before any configuration is read.
@@ -53,6 +56,11 @@ refused — the sidecar's vectors are not carried, and the chunks left pending a
 			svc, err := c.service()
 			if err != nil {
 				return err
+			}
+			// The dry run rides every form of the import, --yes with them: nothing is written.
+			if dryRun {
+				return importDryRun(cmd, svc, dir, slug,
+					service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
 			}
 			// One JSON document on stdout, whatever happened; diagnostics go to stderr, so a
 			// script reads stdout as one answer. An import is not atomic: a run that fails
@@ -123,7 +131,45 @@ refused — the sidecar's vectors are not carried, and the chunks left pending a
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import (the sidecar's vectors, .capsa/vectors.jsonl.gz, go in first); against a server nothing is embedded here: they are the server's worker's")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
 	cmd.Flags().BoolVar(&allowSecrets, "allow-secrets", false, "store the directory although a line looks like a secret (CAPSA-W007); the import refuses it otherwise, before anything is written")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list what the import would change — its counts and the paths, dry_run: true — and write nothing: no concept, no chunk, no audit row, no prune; exits 1 when something would change")
 	return cmd
+}
+
+// importDryRun is `capsa import --dry-run`: the plan of the import, one JSON document on stdout, and
+// nothing written. The exit is the plan's: 0 when nothing would change, 1 when something would — a
+// script takes 1 as «nothing was written» — and what would change is the error.
+func importDryRun(cmd *cobra.Command, svc *service.Service, dir, slug string, opts service.ImportOptions) error {
+	plan, err := svc.PlanImport(cmd.Context(), dir, slug, opts)
+	if err != nil {
+		if gate, refused := errors.AsType[*service.SecretsError](err); refused {
+			noteSecrets(cmd.ErrOrStderr(), gate)
+		}
+		return fmt.Errorf("import: %w", err)
+	}
+	printJSON(plan)
+	noteLint(cmd.ErrOrStderr(), plan.Lint)
+	return dryRunVerdict(plan)
+}
+
+// dryRunVerdict is the exit of a dry run: nil when the import would change nothing. A concept created,
+// updated or pruned, the bundle's own record, or a prune the tenth refuses is a change. A file kept or in
+// conflict is not: the import writes nothing for it.
+func dryRunVerdict(plan *service.ImportPlan) error {
+	var changes []error
+	if n := plan.Created + plan.Updated + plan.Removed; n > 0 {
+		changes = append(changes, fmt.Errorf("%d concept(s) would change", n))
+	}
+	if plan.Record {
+		changes = append(changes, errors.New("the bundle's own record would change"))
+	}
+	if plan.Prune != nil && plan.Prune.NeedsYes {
+		refused := &service.PruneNeedsYesError{WouldDelete: plan.Prune.WouldDelete, Of: plan.Prune.Of, Paths: plan.Paths.Refused.Paths}
+		changes = append(changes, fmt.Errorf("%w%s", refused, prunePaths(refused)))
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	return fmt.Errorf("import: nothing was written; rerun without --dry-run: %w", errors.Join(changes...))
 }
 
 // noteSecrets says what the import's gate found, one line each on stderr — never the value.
