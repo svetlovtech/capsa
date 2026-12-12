@@ -22,9 +22,18 @@ type Store interface {
 	RecentChanges(ctx context.Context, limit int, bundleIDs []string) ([]Change, int64, error)
 	UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, opts ...SendOption) (*Bundle, error)
 	CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *AuditRow) (*Bundle, error)
+	// StoreBundle stores a bundle as it is given, its id included — the registry's row of a base in the home,
+	// naming its database, and the base's row in that database — and never updates.
+	StoreBundle(ctx context.Context, b *Bundle, audit *AuditRow) (*Bundle, error)
 	GetBundle(ctx context.Context, slug string) (*Bundle, error)
 	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
 	DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error
+	// A database of the instance, from the home's own pool: whether the role may make one (and its name, for
+	// the grant), whether one stands, and a database made from a template or dropped.
+	CreateDatabaseRight(ctx context.Context) (role string, may bool, err error)
+	HasDatabase(ctx context.Context, name string) (bool, error)
+	CreateDatabase(ctx context.Context, name, template string) error
+	DropDatabase(ctx context.Context, name string) error
 	CountPendingChunks(ctx context.Context, bundleID, model string) (int, error)
 	CountChunks(ctx context.Context) (int64, error)
 	CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error)
@@ -83,6 +92,11 @@ type Store interface {
 	Resends() ResendStats
 	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
 	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
+	// SearchSimilar answers when the word search answers no row: the chunks nearest to the text by trigram
+	// similarity, over the normalised words and the same filter. Nil when the normalisation (CAPSA_FTS_NORM) is
+	// off, when the text names no term, or for a bundle outside the token's restriction. No row is nil, not an
+	// error: the caller answers that nothing was found.
+	SearchSimilar(ctx context.Context, text string, f *Filter) ([]Hit, error)
 	// RefreshSearchStatistics runs ANALYZE of the tables whose statistics the plans of the two searches read:
 	// one statement a table, awaited. A role that owns no table and is no member of pg_maintain is answered
 	// as ErrAnalyzeDenied: the caller says so and does not fail what it had done.

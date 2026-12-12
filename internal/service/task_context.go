@@ -48,7 +48,11 @@ func (s *Service) TaskContext(ctx context.Context, tok *store.Token, slug, conce
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, b, conceptPath)
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, repo, b, conceptPath)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +71,7 @@ func (s *Service) TaskContext(ctx context.Context, tok *store.Token, slug, conce
 			}
 		}
 	}
-	if err := s.contextDependencies(ctx, b, c, out); err != nil {
+	if err := s.contextDependencies(ctx, repo, b, c, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -76,8 +80,8 @@ func (s *Service) TaskContext(ctx context.Context, tok *store.Token, slug, conce
 // contextDependencies fills a context with the task's dependencies — every
 // one, and the ones not done yet — as the listing shows them: path, title,
 // status, and whether each is ready. The bundle's tasks are read once.
-func (s *Service) contextDependencies(ctx context.Context, b *store.Bundle, c *store.Concept, out *TaskContext) error {
-	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{})
+func (s *Service) contextDependencies(ctx context.Context, repo store.Store, b *store.Bundle, c *store.Concept, out *TaskContext) error {
+	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{})
 	if err != nil {
 		return wrap("the context's dependencies", err)
 	}

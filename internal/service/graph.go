@@ -98,7 +98,11 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	nodes, edges, near, err := s.repo.BundleGraph(ctx, b.ID, store.GraphOptions{Near: opts.Near, Model: s.chunkIdentity()})
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	nodes, edges, near, err := repo.BundleGraph(ctx, b.ID, store.GraphOptions{Near: opts.Near, Model: s.chunkIdentity()})
 	if err != nil {
 		return nil, wrap("graph", err)
 	}

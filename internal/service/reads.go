@@ -122,7 +122,11 @@ func (s *Service) ListConceptsByReads(ctx context.Context, tok *store.Token, slu
 		limit = min(max(limit, 1), MaxListLimit)
 	}
 	q.Prefix = NormalizePath(q.Prefix)
-	rows, err := s.repo.ListConceptsByReads(ctx, b.Slug, q, after, limit+1)
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := repo.ListConceptsByReads(ctx, b.Slug, q, after, limit+1)
 	if err != nil {
 		return nil, wrap("list concepts", err)
 	}
@@ -176,12 +180,13 @@ func shownDeltas(st *searchState, res *Result) []store.ReadDelta {
 
 // countReads grows the reads by the deltas, in the lane the query log's row takes: unawaited, its error
 // dropped. A failure is one log line of how many deltas were lost — a count, never a text — and never an
-// error to the caller: an answer is not lost for a count.
-func (s *Service) countReads(ctx context.Context, deltas []store.ReadDelta) {
+// error to the caller: an answer is not lost for a count. The counts are the concept's own: they grow in the
+// store the concept was read from (repo).
+func (s *Service) countReads(ctx context.Context, repo store.Store, deltas []store.ReadDelta) {
 	if len(deltas) == 0 {
 		return
 	}
-	if err := s.repo.GrowReads(ctx, deltas, store.Unawaited()); err != nil {
+	if err := repo.GrowReads(ctx, deltas, store.Unawaited()); err != nil {
 		s.logger.Warn("capsa: concept reads not counted", "lost", len(deltas), "error", err)
 	}
 }

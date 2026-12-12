@@ -105,6 +105,9 @@ type Query struct {
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
+	// Door is the transport the search came through, for its count: one of DoorMCP, DoorAdmin and DoorAPI — a name of
+	// the code, never of a request. No transport reads it from one.
+	Door string `json:"-"`
 }
 
 // Hit is one result.
@@ -141,6 +144,9 @@ type Result struct {
 	LowConfidence bool   `json:"low_confidence"`
 	// Fallback says why the word search answered or the reranker was skipped.
 	Fallback string `json:"fallback_reason,omitempty"`
+	// Similar names the fallback that answered, and does so only then: FallbackSimilar when the word search
+	// found no row and the chunks nearest to the query stand in their place.
+	Similar  string `json:"fallback,omitempty"`
 	Reranker string `json:"reranker,omitempty"`
 	// LatencyMs is how long the search took, the reranker included. The admin route's alone (`json:"-"`).
 	LatencyMs int `json:"-"`
@@ -156,12 +162,20 @@ type searchState struct {
 	hits     []store.Hit
 	mode     string
 	fallback string
-	before   map[[2]int64]float32
-	filtered int
+	// fallbackClass is the fallback's class — a value of a fixed set, for the count — while fallback is the
+	// answer's text.
+	fallbackClass string
+	before        map[[2]int64]float32
+	filtered      int
 	// vecScore is the vector leg's cosine by the chunk, the hybrid's alone: low_confidence
 	// reads it, and the view names the leg that placed a hit by it.
 	vecScore map[[2]int64]float32
+	// similar says the nearest words answered: no leg found a row.
+	similar bool
 }
+
+// FallbackSimilar is what Result.Similar says when the nearest words answered.
+const FallbackSimilar = "similar"
 
 // Search ranks the chunks of the allowed bundles against the query. Every
 // call is logged but a search the server made on its own (Query.Unlogged).
@@ -172,11 +186,11 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		return nil, err
 	}
 	limit := s.answerLimit(q.Limit)
-	filter, err := s.searchFilter(ctx, tok, q)
+	filter, repo, err := s.searchFilter(ctx, tok, q)
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.searchLeg(ctx, text, &filter, q, limit)
+	st, err := s.searchLeg(ctx, repo, text, &filter, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +201,8 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res.QueryRunes = cutFrom
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
-		s.countReads(ctx, shownDeltas(&st, res))
+		s.countReads(ctx, repo, shownDeltas(&st, res))
+		s.countSearch(q.Door, st.mode, st.fallbackClass)
 	}
 	return res, nil
 }
@@ -230,27 +245,32 @@ func cutToRunes(s string, n int) string {
 // searchFilter is the one filter both legs of a search read through. A token restricted to some
 // bundles searches only those, whether or not the request names a bundle: the restriction belongs to the
 // filter, never to a branch that resolves a bundle name.
-func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
+func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, store.Store, error) {
 	filter := store.Filter{
 		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
 		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
 		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore, Where: q.Where,
 	}
 	if !q.Stale.Valid() {
-		return filter, ErrInvalidStale
+		return filter, nil, ErrInvalidStale
 	}
 	if q.Bundle == "" {
-		return filter, nil
+		// A search over several bases reads the home's: the bases outside it are not in its answer.
+		return filter, s.repo, nil
 	}
 	b, err := s.bundle(ctx, q.Bundle)
 	if err != nil {
-		return filter, err
+		return filter, nil, err
 	}
 	if err := visible(tok, b); err != nil {
-		return filter, err
+		return filter, nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return filter, nil, err
 	}
 	filter.BundleID = b.ID
-	return filter, nil
+	return filter, repo, nil
 }
 
 // searchLeg is the leg that answers a search and how the answer will name it: the hybrid —
@@ -258,39 +278,67 @@ func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) 
 // One leg of the hybrid failing leaves the other to answer; each fall is named in Fallback.
 // Only the vector leg names the identity whose chunks are ranked. Each leg reads as wide as
 // its own reranker decision needs (candidateWidth).
-func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+func (s *Service) searchLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
 	switch q.Mode {
 	case ModeWord:
 		// The caller asked for the words: not a fallback, so no reason is named.
-		return s.wordLeg(ctx, text, filter, q, limit, "")
+		return s.wordLeg(ctx, repo, text, filter, q, limit, "", "")
 	case ModeVector:
-		return s.vectorLeg(ctx, text, filter, q, limit)
+		return s.vectorLeg(ctx, repo, text, filter, q, limit)
 	default:
-		return s.hybridLeg(ctx, text, filter, q, limit)
+		return s.hybridLeg(ctx, repo, text, filter, q, limit)
 	}
 }
 
 // wordLeg runs the word search and names its mode. The word search ranks no vector: a chunk
-// waiting for one is still found by its words. reason is the fall already known, "" when the
-// caller asked for the words.
-func (s *Service) wordLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int, reason string) (searchState, error) {
+// waiting for one is still found by its words. reason is the fall already known — its text, and its class for
+// the count — "" when the caller asked for the words.
+func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, reason, class string) (searchState, error) {
 	var st searchState
-	st.mode, st.fallback = modeFTS, reason
+	st.mode, st.fallback, st.fallbackClass = modeFTS, reason, class
 	filter.EmbeddingModel = ""
-	hits, err := s.repo.SearchFTS(ctx, text, filter, s.candidateWidth(modeFTS, q, limit))
+	hits, err := repo.SearchFTS(ctx, text, filter, s.candidateWidth(modeFTS, q, limit))
 	st.hits = hits
-	return st, wrap("word search", err)
+	if err != nil {
+		return st, wrap("word search", err)
+	}
+	s.withSimilar(ctx, repo, text, filter, &st)
+	return st, nil
+}
+
+// withSimilar is the state given, and when its legs answered no row, the nearest words' answer in their place:
+// the mode and the reason stand, and the answer says the fallback answered. The nearest words are asked of the
+// store the legs read — a base's own when the base lives in a database of its own.
+func (s *Service) withSimilar(ctx context.Context, repo store.Store, text string, filter *store.Filter, st *searchState) {
+	if len(st.hits) > 0 {
+		return
+	}
+	st.hits = s.similarLeg(ctx, repo, text, filter)
+	st.similar = len(st.hits) > 0
+}
+
+// similarLeg is the fallback of an empty answer: the chunks nearest to the query by trigram similarity, over
+// the normalised words and the same filter, in the store the search read. It is asked when a search answered no
+// row and failed not — a search that found something is ranked by its words, and nothing forgives a letter then.
+// Its own failure leaves the empty answer and is never the search's error.
+func (s *Service) similarLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter) []store.Hit {
+	hits, err := repo.SearchSimilar(ctx, text, filter)
+	if err != nil {
+		s.logger.Warn("capsa: the fallback of the nearest words failed, answering nothing", "error", err)
+		return nil
+	}
+	return hits
 }
 
 // vectorLeg runs the vector leg by name: chunks this identity made, and those of no recorded
 // model, are the candidates (Filter.EmbeddingModel). A provider that fails is the word
 // search's answer, named in Fallback.
-func (s *Service) vectorLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+func (s *Service) vectorLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
 	if s.embed == nil {
 		// No provider is configured: the word search index has every chunk (it is there from the chunk's write).
-		return s.wordLeg(ctx, text, filter, q, limit, "no embedding provider configured")
+		return s.wordLeg(ctx, repo, text, filter, q, limit, "no embedding provider configured", fallbackNoProvider)
 	}
-	hits, err := s.vectorHits(ctx, text, filter, q, limit)
+	hits, err := s.vectorHits(ctx, repo, text, filter, q, limit)
 	if err == nil {
 		return searchState{mode: ModeVector, hits: hits}, nil
 	}
@@ -301,7 +349,7 @@ func (s *Service) vectorLeg(ctx context.Context, text string, filter *store.Filt
 	}
 	reason := "embedding provider failed: " + shortErr(err)
 	s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
-	return s.wordLeg(ctx, text, filter, q, limit, reason)
+	return s.wordLeg(ctx, repo, text, filter, q, limit, reason, fallbackProviderFailed)
 }
 
 // providerError is the embeddings provider's failure to make the query's vector: the one failure of the
@@ -314,14 +362,14 @@ func (e providerError) Error() string { return e.err.Error() }
 func (e providerError) Unwrap() error { return e.err }
 
 // vectorHits embeds the query and reads the vector leg.
-func (s *Service) vectorHits(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) ([]store.Hit, error) {
+func (s *Service) vectorHits(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int) ([]store.Hit, error) {
 	vecs, err := s.embed.Embed(ctx, []string{text}, embed.Query)
 	if err != nil {
 		return nil, providerError{err}
 	}
 	f := *filter
 	f.EmbeddingModel = s.chunkIdentity()
-	hits, err := s.repo.SearchVector(ctx, vecs[0], &f, s.candidateWidth(ModeVector, q, limit))
+	hits, err := repo.SearchVector(ctx, vecs[0], &f, s.candidateWidth(ModeVector, q, limit))
 	return hits, wrap("vector search", err)
 }
 
@@ -331,9 +379,9 @@ func (s *Service) vectorHits(ctx context.Context, text string, filter *store.Fil
 // answer, the word search's failure is the vectors'
 // order with the lexical pass on it. Both failing is the error. No provider is the words
 // alone: nothing new fails.
-func (s *Service) hybridLeg(ctx context.Context, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
 	if s.embed == nil {
-		return s.wordLeg(ctx, text, filter, q, limit, "no embedding provider configured")
+		return s.wordLeg(ctx, repo, text, filter, q, limit, "no embedding provider configured", fallbackNoProvider)
 	}
 	var (
 		vh, wh        []store.Hit
@@ -343,30 +391,38 @@ func (s *Service) hybridLeg(ctx context.Context, text string, filter *store.Filt
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		vh, vecErr = s.vectorHits(ctx, text, filter, q, limit)
+		vh, vecErr = s.vectorHits(ctx, repo, text, filter, q, limit)
 	}()
 	go func() {
 		defer wg.Done()
 		f := *filter
 		f.EmbeddingModel = ""
-		wh, woErr = s.repo.SearchFTS(ctx, text, &f, s.candidateWidth(modeFTS, q, limit))
+		wh, woErr = repo.SearchFTS(ctx, text, &f, s.candidateWidth(modeFTS, q, limit))
 	}()
 	wg.Wait()
 	switch {
 	case vecErr != nil && woErr != nil:
 		return searchState{}, errors.Join(vecErr, woErr)
 	case vecErr != nil:
-		reason := "vector search failed: " + shortErr(vecErr)
+		reason, class := "vector search failed: "+shortErr(vecErr), fallbackVectorFailed
 		if _, ok := errors.AsType[providerError](vecErr); ok {
 			// The provider failed, not the store: the reason names the provider, as it always did.
-			reason = "embedding provider failed: " + shortErr(vecErr)
+			reason, class = "embedding provider failed: "+shortErr(vecErr), fallbackProviderFailed
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
 		}
-		return searchState{mode: modeFTS, hits: wh, fallback: reason}, nil
+		st := searchState{mode: modeFTS, hits: wh, fallback: reason, fallbackClass: class}
+		s.withSimilar(ctx, repo, text, filter, &st)
+		return st, nil
 	case woErr != nil:
 		// The words failed alone: the vectors' order answers as the vector mode's does, and
 		// the reason says which leg did not.
-		return searchState{mode: ModeVector, hits: vh, fallback: "word search failed: " + shortErr(woErr)}, nil //nolint:nilerr // one leg failing leaves the other to answer
+		return searchState{mode: ModeVector, hits: vh, fallback: "word search failed: " + shortErr(woErr), fallbackClass: fallbackWordFailed}, nil //nolint:nilerr // one leg failing leaves the other to answer
+	}
+	if len(vh) == 0 && len(wh) == 0 {
+		// Both legs answered no row: the nearest words answer once, for the two.
+		st := searchState{mode: ModeHybrid}
+		s.withSimilar(ctx, repo, text, filter, &st)
+		return st, nil
 	}
 	fused, scores := FuseRRF(vh, wh, func(h *store.Hit) [2]int64 { return [2]int64{h.ConceptID, int64(h.Ord)} })
 	for i := range fused {
@@ -384,7 +440,8 @@ func (s *Service) hybridLeg(ctx context.Context, text string, filter *store.Filt
 // the switch of the mode that answered agree it does (rerankWanted). When the reranker fails, the
 // order stands and the answer says so.
 func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, q *Query, limit int) {
-	if !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
+	// The reranker judges the vectors' candidates: an answer of the nearest words is its own order.
+	if st.similar || !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
 		return
 	}
 	st.before = make(map[[2]int64]float32, len(st.hits))
@@ -393,7 +450,7 @@ func (s *Service) rerankStage(ctx context.Context, text string, st *searchState,
 	}
 	reranked, err := s.rerank(ctx, text, st.hits, limit)
 	if err != nil {
-		st.fallback = "reranker failed: " + shortErr(err)
+		st.fallback, st.fallbackClass = "reranker failed: "+shortErr(err), fallbackRerankerFailed
 		s.logger.Warn("capsa: reranker failed, keeping the search order", "error", err)
 		return
 	}
@@ -471,6 +528,9 @@ func (s *Service) hitsView(st searchState, start time.Time) *Result {
 		})
 	}
 	res.LowConfidence = lowConfidenceOf(&st)
+	if st.similar {
+		res.Similar = FallbackSimilar
+	}
 	res.LatencyMs = int(time.Since(start).Milliseconds())
 	return res
 }
@@ -550,6 +610,10 @@ func (st *searchState) keepStale(keep store.StaleFilter, now time.Time) {
 		}
 	}
 	st.filtered, st.hits = len(st.hits)-len(kept), kept
+	if len(st.hits) == 0 {
+		// The mark follows the hits: an answer of the nearest words that the filter empties is an empty answer.
+		st.similar = false
+	}
 }
 
 // lowConfidence flags a vector answer that may have nothing behind it: no hit, a weak best score,
