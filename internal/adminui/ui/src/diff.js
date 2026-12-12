@@ -240,6 +240,7 @@ export const CONTEXT = 3
 // `del` and `add`. A closed run longer than twice context keeps its first and
 // its last context lines and folds what is between (a fold says its count and
 // the number of its first line); without a context the whole run is the fold.
+// An open run is its fold — the way to close it — and under it every line.
 export function rowsOf(hunks, isOpen = () => false, context = 0) {
   const rows = []
   let fold = 0
@@ -247,8 +248,10 @@ export function rowsOf(hunks, isOpen = () => false, context = 0) {
   for (const h of hunks) {
     if (h.kind === 'same') {
       const { lines } = h
-      if (isOpen(fold)) for (const line of lines) kept(line)
-      else if (lines.length <= 2 * context) for (const line of lines) kept(line)
+      if (isOpen(fold)) {
+        rows.push({ kind: 'fold', fold, open: true, count: lines.length, n: lines[0].n })
+        for (const line of lines) kept(line)
+      } else if (lines.length <= 2 * context) for (const line of lines) kept(line)
       else {
         for (const line of lines.slice(0, context)) kept(line)
         rows.push({ kind: 'fold', fold, count: lines.length - 2 * context, n: lines[context].n })

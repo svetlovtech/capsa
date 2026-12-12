@@ -186,9 +186,11 @@ test('a long run of the lines that stand in both is folded in its middle, three 
     'pair same same same fold same same same pair',
   )
   assert.deepEqual([rows[4].count, rows[4].n, rows[1].line.n, rows[7].line.n], [13, 5, 2, 20])
-  // Opened, the whole run is drawn in its place; without a context the run
-  // is one fold.
-  assert.equal(rowsOf(d.hunks, () => true, CONTEXT).length, 21)
+  // Opened, the fold stays as the way to close it and the whole run is drawn
+  // under it; without a context the run is one fold.
+  const opened = rowsOf(d.hunks, () => true, CONTEXT)
+  assert.equal(opened.length, 22)
+  assert.deepEqual([opened[1].open, opened[1].count, opened[1].n], [true, 19, 2])
   assert.deepEqual(
     rowsOf(d.hunks, () => false)
       .map((r) => r.kind)
