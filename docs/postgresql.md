@@ -246,6 +246,79 @@ service's decision.
 
 A column's comment in the migration names the query its index serves.
 
+### A base in a database of its own
+
+`CAPSA_DATABASE_PER_BASE` is `off` by default. Off, nothing changes on any
+path: every base lives in the home database — the one `CAPSA_DATABASE_URL`
+names — and its row names no database. On, a base made from then on lives in
+a database of its own in the same instance. The home keeps the installation —
+the accounts, the tokens, the registry of bases — and a base's row in the
+registry names its database. What protects the rows is what protects the
+home's: the host's ([hardening.md](hardening.md)). A database of its own adds
+none.
+
+- **The column.** `0015_base_database.sql` adds `database text COLLATE "C"` to
+  `bundles`. It is absent on every row that stood before the migration and on
+  every base of the home: absent means the base lives in the home. A name is
+  the database of the base's own. Nothing was backfilled, and no statement
+  filters by the column: the service reads it with the row.
+- **The name.** `b_`, the slug's first 21 runes with every `-` a `_`, `_`, and
+  seven hex characters of the SHA-256 of the base's id: 31 runes of `a-z`,
+  `0-9` and `_`, unique by the id. It is written once, at the making of the
+  base, and read from the registry after — nothing is derived from a slug at a
+  request.
+- **The template.** A base's database is a copy of `capsa_template`, which
+  stands at the head of the migrations with both extensions: nothing is applied
+  in a base at its making. `capsa serve` stands the template at its start when
+  it is missing, and opens it only for as long as the ledger and the index
+  take — the server refuses a copy from a template another session holds. A
+  role that may not leaves it missing, and nothing fails at the start: the
+  making of a base is refused before anything is written, with the grant and
+  the statements an administrator runs:
+
+  ```
+  ALTER ROLE <the role> CREATEDB;
+  CREATE DATABASE capsa_template TEMPLATE template0;
+  CREATE EXTENSION vector;
+  CREATE EXTENSION pg_textsearch;
+  ```
+
+  **Who runs which.** The grant, by a superuser. The first statement as the
+  role capsa serves as: the server lets a role that is not a superuser copy a
+  template it owns, and the base's database is copied by that role. The other
+  two by a superuser, in the database the first made. A template a superuser
+  made instead is handed over first: `ALTER DATABASE capsa_template OWNER TO
+  <the role>;`.
+- **The stores.** A `store.Store` is one database's. The service holds the
+  home's and opens the database of a base as a second store at the base's first
+  request — the home's connection string with the database's name in the path —
+  where it runs what a start runs: reach, the ledger, the vector index. At most
+  16 are open: the least recently used is closed when a seventeenth is needed,
+  and the worker's pass closes one no request asked for in ten minutes. A store
+  a long request holds — an import, an export that streams, the sidecar — is
+  left alone. No bound is set on a store's connections: `database/sql`'s
+  default, as the home's.
+- **The routing.** Every method of the service that names a base runs on its
+  store: a read, a write, a search of the base, its tasks, its lint, its graph,
+  its import and its export. The home's row is the record of a base: an import
+  that refreshes it tells the base's own row in its database, so the two never
+  disagree.
+- **The audit.** `bundle.create` and `bundle.delete` stand in the home, their
+  detail naming the database. The other rows of a base — its concepts', its
+  import's, its lint's — stand in its own database.
+- **Deleting.** The base's store is closed, the home's row and the grants go,
+  then `DROP DATABASE … WITH (FORCE)`. The row goes first, so a row never names
+  a database that is gone. A database the server refused to drop stands without
+  its row, and the error says so.
+- **A database dropped by hand.** Every path of the base answers 503 naming the
+  base, and its row stands in the registry. Each request of a base in its own
+  database asks the home whether its database still stands.
+
+**Not yet.** A read that names no base and the worker's passes stay on the
+home's: a search over every base, the change feed, the statistics, the
+indexing, the relink and the near passes do not see a base outside the home.
+`capsa doctor` and `capsa ready` ask the home alone.
+
 ### The one write
 
 `UpsertConceptIn` is one transaction. It reads the stored concept by its key and
