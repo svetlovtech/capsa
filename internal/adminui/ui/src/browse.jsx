@@ -450,7 +450,7 @@ function DiffPart({ part, open, onToggle }) {
           +{part.added} −{part.removed}
         </span>
       </h3>
-      {rows.length === 0 ? (
+      {part.added + part.removed === 0 ? (
         <p className="state">No line changed in the {part.name.toLowerCase()}.</p>
       ) : (
         <ol className="diff-lines" role="list" aria-label={`${part.name}, line by line`}>
@@ -553,15 +553,17 @@ function Versions({ slug, view, onSaved, may }) {
   )
   return (
     <section className="parts" aria-labelledby="versions-title">
-      {/* The line of a concept with one version stands in the heading's row:
-          with the compare closed the reader's boxes are as they were. */}
+      {/* The line of a concept with one version stands in the heading, in the
+          body's size: with the compare closed the reader's boxes are as they
+          were. */}
       {only ? (
-        <div className="parts-head">
-          <h2 id="versions-title">Versions</h2>
-          <p className="state">
+        <h2 id="versions-title" className="parts-title" title={`v${rows[0].version} is the only version: nothing to compare.`}>
+          Versions
+          <span className="parts-note">
+            {' '}
             v{rows[0].version} is the only version: nothing to compare.
-          </p>
-        </div>
+          </span>
+        </h2>
       ) : (
         <h2 id="versions-title">Versions</h2>
       )}

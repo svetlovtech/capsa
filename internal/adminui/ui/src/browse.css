@@ -543,13 +543,20 @@ pre.code[data-lang]::before {
 
 /* ---------- the compare of two versions, and the diff ---------- */
 
-/* A section's heading and the line that says what it holds, on one row: the
-   line adds no height to the section. */
-.parts-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-3);
+/* A line a section has to say stands in its heading, in the body's size: the
+   heading's box is as it was. Where the pane is too narrow for the line
+   whole, the heading is cut with an ellipsis and its title carries it. */
+.parts > .parts-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parts-note {
+  font-size: var(--text-base);
+  font-weight: 400;
+  color: var(--color-muted);
 }
 
 /* Two picks — from and to — and the way to compare them, on a row that
