@@ -75,6 +75,28 @@ func mustInDatabase(t *testing.T, dsn, database string) string {
 	return other
 }
 
+// The extensions the schema needs are made in a database made empty — the template, from template0 — by its own
+// connection string: both stand in it afterwards, and the statement is sent again for none. A string that is not
+// in the URL form is refused before anything is sent. The database is dropped whatever the test ends with.
+func TestTheExtensionsAreMadeInADatabaseMadeEmpty(t *testing.T) {
+	s, db, dsn := openedURL(t)
+	const fresh = "capsa_extensions_fresh"
+	_, err := db.ExecContext(t.Context(), `CREATE DATABASE "capsa_extensions_fresh" TEMPLATE template0`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.DropDatabase(context.Background(), fresh) })
+	assert.ErrorIs(t, CreateExtensions(t.Context(), "capsa"), ErrNotURL)
+
+	require.NoError(t, CreateExtensions(t.Context(), mustInDatabase(t, dsn, fresh)))
+	require.NoError(t, CreateExtensions(t.Context(), mustInDatabase(t, dsn, fresh)), "sent again: nothing stands in the way")
+	own, err := sql.Open(driver, mustInDatabase(t, dsn, fresh))
+	require.NoError(t, err)
+	var installed []string
+	require.NoError(t, own.QueryRowContext(t.Context(), `SELECT array_agg(extname ORDER BY extname) FROM pg_extension`).Scan(&installed))
+	require.NoError(t, own.Close())
+	assert.Contains(t, installed, VectorExt)
+	assert.Contains(t, installed, TextSearchExt)
+}
+
 // A role without CREATEDB may not make a database: the right is read as no, with the role's name, and the server
 // refuses the making. The role logs in with no password: the server of PG_IMAGE and of PG_BIN trusts every local
 // role, as capsa's image is run for the tests.

@@ -34,6 +34,16 @@ func DatabaseName(id, slug string) string {
 const (
 	databaseSlugRunes = 21
 	databaseIDHex     = 7
+
+	// TemplateDatabase is the database a base's own is made from: a copy of it carries the schema at the head of the
+	// migrations and both extensions, so nothing is applied in a base at its making. It is open only while it is made
+	// and brought to the head: the server refuses a copy from a template another session holds.
+	TemplateDatabase = "capsa_template"
+
+	// TemplateStatements are the three statements an administrator runs when the role capsa serves as may not make the
+	// template — it is NOCREATEDB, as capsa init makes it, and the extensions are a superuser's: the first on the
+	// server, the other two in the database the first made. A refusal quotes them as they stand here.
+	TemplateStatements = "CREATE DATABASE capsa_template TEMPLATE template0; CREATE EXTENSION vector; CREATE EXTENSION pg_textsearch;"
 )
 
 // DraftBundle is a bundle that is not stored yet: what the service hands a

@@ -1011,6 +1011,78 @@ func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Sto
 	return st, facts, read, nil
 }
 
+// errTemplateRefused: the role capsa serves as may not make the template database.
+var errTemplateRefused = errors.New("the role may not make a database")
+
+// EnsureTemplate stands the template database — the one a base's own is made from — at the head of the migrations when
+// a base may live in a database of its own (CAPSA_DATABASE_PER_BASE); with the setting off nothing is asked. Missing, it is
+// made from template0 with both extensions, as capsa init makes them, by a role that may; one that may not — NOCREATEDB, as
+// capsa init makes it — leaves it missing, and the making of a base is refused then with store.TemplateStatements. Whatever
+// stands is opened once, as every database of an installation is, and closed at once: the server refuses a copy from a
+// template another session holds. Nothing here fails a start: what could not be done is one line with no address, and a
+// template made half-way is dropped.
+func (c *Config) EnsureTemplate(ctx context.Context, home store.Store, logger *slog.Logger) {
+	if !c.DatabasePerBase {
+		return
+	}
+	if err := c.standTemplate(ctx, home); err != nil {
+		logger.Warn("capsa: the template database stands not at the head of the migrations; a base is refused its making until it does",
+			"template", store.TemplateDatabase, "error", err)
+	}
+}
+
+// standTemplate is EnsureTemplate's work: its error says what stood in the way and never an address.
+func (c *Config) standTemplate(ctx context.Context, home store.Store) error {
+	stands, err := home.HasDatabase(ctx, store.TemplateDatabase)
+	if err != nil {
+		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	}
+	if !stands {
+		if err := c.makeTemplate(ctx, home); err != nil {
+			return err
+		}
+	}
+	dsn, err := postgres.InDatabase(c.DatabaseURL, store.TemplateDatabase)
+	if err != nil {
+		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	}
+	st, _, _, err := c.openDatabase(ctx, dsn, store.TemplateDatabase)
+	if err != nil {
+		return err
+	}
+	if err := st.Close(); err != nil {
+		return fmt.Errorf("close the template %s: %w", store.TemplateDatabase, err)
+	}
+	return nil
+}
+
+// makeTemplate makes the template from template0, with both extensions. What was made when the extensions failed is
+// dropped, best-effort, and both are named.
+func (c *Config) makeTemplate(ctx context.Context, home store.Store) error {
+	role, may, err := home.CreateDatabaseRight(ctx)
+	if err != nil {
+		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	}
+	if !may {
+		return fmt.Errorf("%w (%s); an administrator runs: %s", errTemplateRefused, role, store.TemplateStatements)
+	}
+	if err := home.CreateDatabase(ctx, store.TemplateDatabase, "template0"); err != nil {
+		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	}
+	dsn, err := postgres.InDatabase(c.DatabaseURL, store.TemplateDatabase)
+	if err == nil {
+		err = postgres.CreateExtensions(ctx, dsn)
+	}
+	if err == nil {
+		return nil
+	}
+	what := fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	if dropErr := home.DropDatabase(ctx, store.TemplateDatabase); dropErr != nil {
+		return errors.Join(what, fmt.Errorf("its drop after that: %w", dropErr))
+	}
+	return what
+}
+
 // ReadLedger reads the schema ledger of the database the door opened: the versions applied, and the ones this
 // binary applies at its next start. The status view asks it live; a start reads it once itself.
 type ReadLedger func(ctx context.Context) (applied, pending []int, err error)

@@ -46,6 +46,23 @@ func (s *Store) CreateDatabase(ctx context.Context, name, template string) error
 	return nil
 }
 
+// CreateExtensions makes in the database a connection string names each extension the schema needs, as capsa init makes
+// them: once, and nothing else. It is for a database made empty — the template, from template0 — and runs before any store
+// opens it. The connection string is the role's own, so each extension is the role's.
+func CreateExtensions(ctx context.Context, dsn string) error {
+	db, err := Open(dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	for _, name := range neededExtensions {
+		if _, err := db.ExecContext(ctx, "CREATE EXTENSION IF NOT EXISTS "+name); err != nil {
+			return fmt.Errorf("make the extension %s: %w", name, mapErr(err))
+		}
+	}
+	return nil
+}
+
 // DropDatabase drops a database with the connections still open on it: a base is deleted while a request may hold
 // its store, and the store is closed first — the connections are ended here all the same.
 func (s *Store) DropDatabase(ctx context.Context, name string) error {

@@ -96,6 +96,9 @@ func (s *Server) Start(_ context.Context, st store.Store, logger *slog.Logger) e
 	if err := s.cfg.Validate(); err != nil {
 		return fmt.Errorf("capsa: configuration: %w", err)
 	}
+	// The template a base's own database is made from stands at the head before the first base is made; nothing
+	// here fails the start.
+	s.cfg.EnsureTemplate(ctx, st, logger)
 	provider, _, err := s.embeddings(logger)
 	if err != nil {
 		return err
