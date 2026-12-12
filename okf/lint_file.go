@@ -240,7 +240,8 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	if d.bomOrCRLF != "" {
 		l.emitf("OKF-I010", p, 1, "the %s (§4: a line that is exactly --- is the frontmatter delimiter)", d.bomOrCRLF)
 	}
-	s := &conceptSummary{id: id, dir: d.dir, typ: c.Type, current: c.IsCurrent(), title: c.Title, titleLine: d.keyLine("title")}
+	s := &conceptSummary{id: id, dir: d.dir, typ: c.Type, current: c.IsCurrent(), title: c.Title, titleLine: d.keyLine("title"),
+		deprecated: c.Status == StatusDeprecated}
 	l.concepts[id] = s
 	f := &fileLint{l: l, d: d, c: c, s: s, p: p, sc: scanBody(d.bodyLines(), d.bodyLine())}
 	f.frontmatter()

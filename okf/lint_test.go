@@ -2,6 +2,7 @@ package okf
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,6 +80,11 @@ verified: { by: process:nightly, at: "2026-06-21T00:00:00Z" }
 
 // titled is cleanFM under another title: two concepts of one bundle that both carry cleanFM would share a title (CAPSA-I017).
 func titled(title string) string { return strings.Replace(cleanFM, "Deploy the playbook", title, 1) }
+
+// retired is a deprecated concept under a title of its own that names successor: status on line 8, superseded_by on line 9.
+func retired(title, successor string) string {
+	return titled(title) + "status: deprecated\nsuperseded_by: " + successor + "\n"
+}
 
 // bare is what a concept with a type and nothing else gets: no generated (line 1), no title and no description
 // (the line of `type:`), then extra, in report order.
@@ -321,8 +327,41 @@ func TestLintRules(t *testing.T) {
 		{name: "a title shared with a deprecated concept is not shared", files: map[string]string{
 			aName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: A.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# A\n\nSee [b](b.md).\n"),
 			bName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: B.\nstatus: deprecated\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# B\n")},
-			want: []string{"b.md:5:OKF-I006"}, noWant: []string{"CAPSA-I017", "CAPSA-I015"}},
+			want: []string{"a.md:9:OKF-I015", "b.md:5:OKF-I006"}, noWant: []string{"CAPSA-I017", "CAPSA-I015"}},
 
+		// ---- a supersession that reaches no current concept, and a link to a deprecated concept ----
+		{name: "a supersession loop of two", files: map[string]string{aName: concept(retired("A retired note", "b.md"), "# T\n"), bName: concept(retired("Another retired note", "a.md"), "# T\n")},
+			want: []string{"a.md:9:OKF-W024", "b.md:9:OKF-W024"}, noWant: []string{"OKF-I006", ruleW008}},
+		{name: "a concept that supersedes itself", files: map[string]string{aName: concept(retired("A retired note", "a.md"), "# T\n")},
+			want: []string{"a.md:9:OKF-W024"}},
+		{name: "a supersession loop of three", files: map[string]string{
+			aName: concept(retired("A retired note", "b.md"), "# T\n"), bName: concept(retired("Another retired note", "d.md"), "# T\n"), dName: concept(retired("A third retired note", "a.md"), "# T\n")},
+			want: []string{"a.md:9:OKF-W024", "b.md:9:OKF-W024", "d.md:9:OKF-W024"}},
+		{name: "a chain that leads into a loop", files: map[string]string{
+			aName: concept(retired("A retired note", "b.md"), "# T\n"), bName: concept(retired("Another retired note", "d.md"), "# T\n"), dName: concept(retired("A third retired note", "b.md"), "# T\n")},
+			want: []string{"a.md:9:OKF-W024", "b.md:9:OKF-W024", "d.md:9:OKF-W024"}},
+		{name: "a chain that ends in a current concept", files: map[string]string{aName: concept(retired("A retired note", "b.md"), "# T\n"), bName: concept(retired("Another retired note", "c.md"), "# T\n")},
+			want: nil, noWant: []string{"OKF-W024", "OKF-I006", "CAPSA-I015", "CAPSA-I017"}},
+		{name: "a current concept links to a deprecated one", files: map[string]string{aName: concept(retired("A retired note", "c.md"), "# T\n"), dName: concept(titled("The other concept"), "# T\n\nSee [the old](a.md).\n")},
+			want: []string{"d.md:11:OKF-I015"}, noWant: []string{"CAPSA-I015", "OKF-W024"}},
+		{name: "a deprecated concept's own links are no findings", files: map[string]string{
+			aName: concept(retired("A retired note", "c.md"), "# T\n\nSee [another](b.md).\n"), bName: concept(retired("Another retired note", "c.md"), "# T\n")},
+			want: nil, noWant: []string{"OKF-I015", "OKF-W024"}},
+		{name: "a mapped field points at a deprecated concept", files: map[string]string{
+			indexName: "---\nokf_version: \"0.3\"\nx-capsa-links: { about: about }\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n- [A note apart](u.md) - A note that stands apart.\n",
+			uName:     concept(titled("A note apart")+"about: a\n", "# Note\n\nText.\n"), aName: concept(retired("A retired note", "c.md"), "# T\n")},
+			want: []string{"index.md:0:OKF-I008", "u.md:8:OKF-I015"}, noWant: []string{"CAPSA-I015", "CAPSA-W009"}},
+
+		// ---- the Task model ----
+		{name: "task depends on a deprecated task", files: map[string]string{
+			tName: concept("type: Task\nx-capsa-depends-on: [u]\n", "# T\n"), uName: concept(strings.Replace(titled("A task upstream"), "type: Playbook", "type: Task", 1)+"status: deprecated\n", "# T\n")},
+			want: append(bare("t"), "t.md:3:CAPSA-W003", "u.md:8:CAPSA-W002", "u.md:8:OKF-I006")},
+		{name: "task depends on a done task", files: map[string]string{
+			tName: concept("type: Task\nx-capsa-depends-on: [u]\n", "# T\n"), uName: concept(strings.Replace(titled("A task upstream"), "type: Playbook", "type: Task", 1)+"status: done\n", "# T\n")},
+			want: bare("t"), noWant: []string{"CAPSA-W003"}},
+		{name: "task depends on a deprecated concept that is not a Task", files: map[string]string{
+			tName: concept("type: Task\nx-capsa-depends-on: [a]\n", "# T\n"), aName: concept(retired("A retired note", "c.md"), "# T\n")},
+			want: bare("t", "t.md:3:CAPSA-W003")},
 		// ---- the manifest: capsa's keys in the bundle root's index.md ----
 		{name: "a manifest in the root index.md", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { resource: supports }\nx-capsa-write: read_only\n"))},
 			want: nil, noWant: []string{"CAPSA-W008", "CAPSA-I018"}},
@@ -391,6 +430,38 @@ func TestLintRules(t *testing.T) {
 	}
 }
 
+// A chain into one current concept is walked once through: a walk ends on a concept already known to close
+// nothing. The count is of the successors followed, one a deprecated concept, and never a timing.
+func TestSupersessionWalkIsLinear(t *testing.T) {
+	const chain = 2000
+	for _, tc := range []struct {
+		name    string
+		reverse bool
+	}{
+		{name: "the concept nearest the current one is walked first"},
+		{name: "the farthest one is walked first", reverse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLinter(LintOptions{Now: lintNow}, "0.3")
+			l.concepts["z"] = &conceptSummary{id: "z", current: true}
+			for i := range chain {
+				id, toward := fmt.Sprintf("a%05d", i), i-1
+				if tc.reverse {
+					toward = i + 1
+				}
+				next := "z"
+				if 0 <= toward && toward < chain {
+					next = fmt.Sprintf("a%05d", toward)
+				}
+				l.concepts[id] = &conceptSummary{id: id, deprecated: true, successor: next}
+			}
+			l.supersessionLoops()
+			assert.Empty(t, l.findings, "a chain that ends in a current concept is no finding")
+			assert.Equal(t, chain, l.steps, "the successors followed, one a deprecated concept")
+		})
+	}
+}
+
 // A bundle may be ugly and still conformant: warnings and infos never add up to an error.
 func TestLintConformantButUgly(t *testing.T) {
 	rep := lintFiles(t, map[string]string{
@@ -452,6 +523,13 @@ func TestLintContent(t *testing.T) {
 	assert.Equal(t, "concepts/deploy.md", findings[0].Path)
 	assert.NotContains(t, got, "OKF-I007", "no bundle: a relative link is not known to be broken")
 	assert.NotContains(t, got, ruleW008, "no bundle: the successor is not known to be missing")
+
+	got = got[:0]
+	for _, f := range LintContent("old", "", []byte(concept(retired("A retired note", "old.md"), "# T\n\nSee [it](it.md).\n")), LintOptions{}) {
+		got = append(got, f.Rule)
+	}
+	assert.NotContains(t, got, "OKF-W024", "no bundle: one concept alone cannot show a chain")
+	assert.NotContains(t, got, "OKF-I015", "no bundle: a link's target is not known to be deprecated")
 
 	got = make([]string, 0, 1)
 	for _, f := range LintContent("readme", "", []byte("# Readme\n"), LintOptions{}) {
@@ -576,7 +654,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 54)
+	require.Len(t, rules, 56)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)

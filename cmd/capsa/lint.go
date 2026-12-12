@@ -304,9 +304,10 @@ const hygieneColumns = "concepts, islands, unknown_keys, giants, one_word_titles
 // directory and a stored bundle: identifiers and counts alone.
 func printHygiene(p *printer, h *okf.HygieneSummary) {
 	p.printf("Hygiene of %s: %d concepts (%d current); islands %d, unknown_keys %d, giants %d, one_word_titles %d, "+
-		"shared_titles %d, no_description %d, unverified %d, stale %d, dangling_links %d, missing_targets %d.\n",
+		"shared_titles %d, no_description %d, unverified %d, stale %d, supersession_loops %d, links_to_deprecated %d, "+
+		"dangling_links %d, missing_targets %d.\n",
 		h.Bundle, h.Concepts, h.Current, h.Islands, h.UnknownKeys, h.Giants, h.OneWordTitles, h.SharedTitles,
-		h.NoDescription, h.Unverified, h.Stale, h.DanglingLinks, h.MissingTargets)
+		h.NoDescription, h.Unverified, h.Stale, h.SupersessionLoops, h.LinksToDeprecated, h.DanglingLinks, h.MissingTargets)
 	if len(h.Keys) > 0 {
 		p.printf("unknown keys most used: %s\n", unknownKeysOf(h.Keys))
 	}
