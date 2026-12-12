@@ -11,7 +11,7 @@ and what is not. Nothing here promises a row that says **not built**.
 | Role | What it is | What is built |
 |---|---|---|
 | **admin** | A user whose role is `admin`. The installation is theirs: every base and the routes of the installation. There may be many; the last one is never demoted. | All of it. |
-| **owner** of a base | A member whose grant on that base is at `owner`. One user is the owner of a base and a reader of another: the level is on the grant, not on the user. | The base is read and stored in, as for a member at `write`, and a token is made for a member of it (the section on a token for an account). The owner's own hand on the members and on the name of the base is **not built**. |
+| **owner** of a base | A member whose grant on that base is at `owner`. One user is the owner of a base and a reader of another: the level is on the grant, not on the user. | The base is read and stored in, as for a member at `write`, and a token is made for a member of it (the section on a token for an account). The owner's own hand on the members, on the record and on the life of the base is the section of that name. |
 | **user** of a base | A member whose grant on that base is at `read` or `write`. | At `read` the base is read; at `write` it is stored in too. |
 
 A grant made before levels were recorded is at `write`: nobody loses what the grant gave. A user of role
@@ -44,12 +44,13 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Action | An admin's session | A member's session | A token |
 |---|---|---|---|
 | See every base | yes | the bases they are given, each with their level | a token restricted to some bases: those alone |
-| Make a base · delete a base | yes · yes | no (403) · no: 403 on a base they are given, 404 on another | `admin` · `admin` |
+| Make a base · delete a base | yes · yes | no (403) · a base they own, under `?confirm=<slug>` (400 without it); a base they are given below `owner` 403, another 404 | `admin` · `admin` |
 | Users: make one, disable and enable, the role, a new password, the bases and their levels | yes: the six routes under `/api/admin/users` — the command line's calls over HTTP, with the same refusals and the same audit rows | no (403) | `admin` |
 | Make an admin, demote one (never the last) | `PUT /api/admin/users/{login}/role`, or `capsa user role` | no (403) | `admin` |
 | Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
-| Status, stats, usage, the query log, the audit log, the journal, the update check | yes | no (403) | `admin` |
+| Status, stats, usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
+| The journal | yes: every row | their own calls and every row of a base they own; `bundle` narrows to one given | the same | the same | `admin`: every row; another scope 403 |
 | A search (`/api/admin/search`), the pulse | yes | yes: over the bases they are given | `read`, or `admin` |
 | The console | every screen | the routes answer them, at their level; the screens are an admin's as yet: **not built** for a member | — |
 
@@ -62,13 +63,14 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes; a base imported from an archive | yes | yes | yes | no (403, naming `write`) | `write` |
 | A lease, the map of a base, the board, the form of a task | yes | yes | yes | yes | `read`, or `admin` |
 | The move, the edit and the reorder of a task | yes | yes | yes | no (403, naming `write`) | `write`, or `admin` |
-| List the members and their levels | `GET /api/admin/users`, or `capsa user list` | **not built** | — | — |
-| Add a member, remove one, change a level | `PUT /api/admin/users/{login}/bundles` or `capsa user bundles`; a base may stand with no owner: it is the installation's | **not built** | no | no | — |
+| List the members and their levels | yes (`GET /api/admin/users`, or `capsa user list`) | `GET /api/admin/bundles/{slug}/members` | no (403, naming `owner`) | no (403, naming `owner`) | `admin` |
+| Add a member, remove one, change a level | `PUT /api/admin/users/{login}/bundles` or `capsa user bundles`, or the two routes of an owner; a base may stand with no owner: it is the installation's | `PUT` and `DELETE /api/admin/bundles/{slug}/members/{login}`: at `read` or at `write`, one grant in one write; never an owner's grant and never themselves | no (403, naming `owner`) | no (403, naming `owner`) | `admin` |
 | A token for a member of the base (`read` or `write`, restricted to it): make | yes — `POST /api/admin/tokens` with `for`, or `capsa token create --for` | yes: for a member at `read` or at `write`, never another owner | no (403) | no (403) | — |
 | A token of the installation restricted to the base | yes (`capsa token create --bundles`) | no | no | no | — |
-| The base's title and description | **not built** on a route | **not built** | no | no | — |
-| Delete the base | yes | no (403) | no (403) | no (403) | `admin` |
-| Leave the base | a grant is taken from the command line (`capsa user bundles`) | **not built**: a member's own hand | **not built** | **not built** | — |
+| The base's title and description | `PATCH /api/admin/bundles/{slug}`; the slug never changes | `PATCH /api/admin/bundles/{slug}` | no (403, naming `owner`) | no (403, naming `owner`) | `admin` |
+| The tokens restricted to the base alone: list | `GET /api/admin/bundles/{slug}/tokens` | the same route; an owner revokes nobody's token | no (403, naming `owner`) | no (403, naming `owner`) | `admin` |
+| Delete the base | yes | `DELETE /api/admin/bundles/{slug}?confirm=<slug>`; without it 400 | no (403) | no (403) | `admin` |
+| Leave the base | a grant is taken from the command line (`capsa user bundles`) or by the route above | **not built**: a member's own hand; an owner does not take themselves off | **not built** | **not built** | — |
 
 `/api/v1` has the rows marked `read` and `write` behind those scopes, for a token alone; its one search
 (`GET /api/v1/search`) and its edit and its deprecate of a concept are on that door alone.
@@ -158,16 +160,27 @@ The same list with the same levels again moves nothing and writes no row; a leve
 audit rows `user.add` and `user.bundles` name the user — by id and by login — and the bases, each as
 `slug:level`, or `slug:level:groups` where the grant names some: identifiers alone, never a text.
 
-**Not built: the owner's own hand.** These are the rules it will be held to, and none of them is a route today:
+**The owner's own hand.** The lines are the console's — under `/api/admin` alone, on `/api/v1` never —
+and each asks who the caller is on the base: an owner of it or an administrator goes through, a member at
+`read` or at `write` is 403 naming `owner`, a session given nothing of the base is 404, and a bearer reaches
+them by the `admin` scope alone. The rules each line is held to:
 
-- An owner gives and takes levels on their base, and makes another owner; an owner takes nothing from
-  another owner but their own grant.
-- The last owner of a base is never removed by an owner's hand: an admin's alone.
+- An owner gives and takes a level on their base — `read` or `write` — and takes a member off it: one grant
+  in one write, and the user's other bases stand as they were.
+- **`owner` is an administrator's to give**: an owner makes no owner, changes no owner's grant and takes no
+  owner off, their own grant included. An administrator does each.
+- The last owner of a base is never removed by an owner's hand: an admin's alone. A member taken off keeps
+  at least one base (409), under an administrator's hand too.
 - An owner's token for a member is restricted to their base and carries `read` or `write`, never `admin`
-  (built: `POST /api/admin/tokens` with `for`). An owner's token for themselves is over their bases, never
-  `admin`.
-- An owner does not delete a base: it holds other members' work. Deleting is the admin's.
-- A member leaves a base; an owner leaves it when another owner remains.
+  (`POST /api/admin/tokens` with `for`). An owner's token for themselves is over their bases, never `admin`.
+  An owner lists the tokens restricted to their base alone and revokes nobody's: a token is its account's and
+  an administrator's to revoke.
+- An owner changes the title and the description of their base — the slug never changes — and deletes it
+  under the slug typed again: `DELETE /api/admin/bundles/{slug}?confirm=<slug>`, 400 without it.
+- **Not built:** a member leaves a base on their own hand, and an owner does not take themselves off.
+
+The audit rows are `member.set` and `member.remove` (the base and the user), `bundle.update` and
+`bundle.delete` (the base), under the name of the caller.
 
 ## The tools of a grant
 

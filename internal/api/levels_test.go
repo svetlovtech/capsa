@@ -53,13 +53,14 @@ func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, as(reader, http.MethodPut, concepts("rea")+"/howto/z", bodyOfAHowTo).status)
 	assert.Equal(t, http.StatusOK, as(reader, http.MethodGet, concepts("rea"), "").status)
 
-	// An owner reads and writes their base, the console's own lines among the rest. The management of a base is
-	// not built: deleting it is 403 to them.
+	// An owner reads and writes their base, the console's own lines among the rest, and deletes it under its slug
+	// typed again: without it the route answers 400, naming what it wants (TestAnOwnersLines).
 	owner := give("owner", "own:owner")
 	assert.Equal(t, http.StatusOK, as(owner, http.MethodGet, concepts("own"), "").status)
 	assert.Equal(t, http.StatusCreated, as(owner, http.MethodPut, writePath("own"), bodyOfAHowTo).status)
 	assert.Equal(t, http.StatusOK, as(owner, http.MethodGet, "/api/admin/bundles/own/graph", "").status)
-	assert.Equal(t, http.StatusForbidden, as(owner, http.MethodDelete, "/api/admin/bundles/own", "").status)
+	refused = as(owner, http.MethodDelete, "/api/admin/bundles/own", "")
+	assert.Equal(t, http.StatusBadRequest, refused.status, refused.raw)
 
 	// A route naming no base gets the union: the bases are listed with their levels, /me answers them with
 	// the levels, and the change feed shows the three and no other base.

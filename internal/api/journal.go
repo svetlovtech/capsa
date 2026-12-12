@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -95,19 +96,30 @@ type journalView struct {
 	HasMore bool                 `json:"has_more"`
 }
 
-// journal is the journal — the calls of the tools and of the routes, identifiers alone — for the whole
-// installation: a restricted token is refused, as on the audit log. since absent is a baseline at the head:
+// journal is the journal — the calls of the tools and of the routes, identifiers alone. A session answers the
+// rows it may read: its own calls, and every row of a base it owns (service.JournalPageOf). A bearer answers as
+// before, for the whole installation, by the admin scope: a restricted token is refused, as on the audit log.
+// since absent is a baseline at the head:
 // no rows, and next the head; 0 is the beginning, and the rows that follow come oldest first. kind, token
 // (a token's id) and bundle narrow the page. The call that reads the journal writes no row of its own.
 func (h *Handler) journal(w http.ResponseWriter, r *http.Request) {
-	if !wholeInstallation(w, r) {
-		return
-	}
 	since, ok := queryCursor(w, r, "since")
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
+	if sess := bearer.SessionOf(r.Context()); sess != nil {
+		out, err := h.svc.JournalPageOf(r.Context(), sess, since, q.Get("kind"), q.Get("token"), q.Get("bundle"), httpx.QueryInt(r, "limit", 0))
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		respond(w, &journalView{Journal: out.Journal, Next: out.Next, HasMore: out.HasMore}, nil)
+		return
+	}
+	if !wholeInstallation(w, r) {
+		return
+	}
 	out, err := h.svc.JournalPage(r.Context(), since, q.Get("kind"), q.Get("token"), q.Get("bundle"), httpx.QueryInt(r, "limit", 0))
 	if err != nil {
 		respond(w, nil, err)
