@@ -387,15 +387,14 @@ type clientEntry struct {
 
 // bridgeNote is said of a stdio entry that is the bridge's.
 const bridgeNote = "the entry runs `capsa mcp` as the bridge to the server at CAPSA_SERVER_URL, as the token in CAPSA_TOKEN, " +
-	"and capsa must stand on the machine where the client runs; it carries the database empty, which stands over the " +
-	"default home's env file, but a file named by ENV_FILE or a .env in the client's working directory wins over the entry: " +
-	"run the client where neither names the database; the token is in the client's own entry, and over plain http it travels in the clear"
+	"and capsa must stand on the machine where the client runs; it carries the database empty, and a database that an env " +
+	"file names is no second door: the bridge takes the entry's server and token; the token is in the client's own entry, " +
+	"and over plain http it travels in the clear"
 
 // envFor is the environment a stdio entry hands the bridge: the server's address, the token and the database
-// left empty. The empty value stands over the default home's env file — read with what the environment
-// holds — beside which `capsa init` and `capsa token create` run: the file does not name the other door.
-// A file named by ENV_FILE, or a .env in the client's working directory, wins over the entry; the entry's
-// note says to run the client where neither names the database.
+// left empty. The empty value stands over the default home's env file, which names the database beside
+// `capsa init` and `capsa token create`; and a database that any env file names is no second door while
+// the entry's environment names the server, wherever the client runs.
 func (e *clientEntry) envFor(token string) map[string]string {
 	if e.transport != transportStdio {
 		return nil

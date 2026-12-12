@@ -10,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/mcp"
 )
 
@@ -72,11 +71,11 @@ func newMCPCmd(c *cli) *cobra.Command {
 				return err
 			}
 			// The environment named the server: its two values are the bridge's, whatever a file says.
-			// A database the home's env file names is no second door — that file is the server's own
-			// configuration on this machine. One the environment names, or a file that wins over it
-			// (the one ENV_FILE names, or .env of the working directory), is the other door.
+			// A database an env file names is no second door — the home's, the one ENV_FILE names, a
+			// .env alike: a file is the server's own configuration on this machine. One the environment
+			// names is the other door, and a file's empty value may still un-name it.
 			c.cfg.ServerURL = plan.server
-			if database == "" && c.envFile.Rule == capsa.EnvHome {
+			if database == "" {
 				c.cfg.DatabaseURL = "" // the bridge opens none
 			}
 			if err := c.cfg.Validate(); err != nil {
