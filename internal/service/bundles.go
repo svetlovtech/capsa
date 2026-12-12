@@ -125,35 +125,41 @@ func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 // and a stored bundle then keeps the manifest it had. The defaults take the bundle's away: the store
 // says what the last import's file said.
 func (s *Service) importTarget(ctx context.Context, slug, title, description, version string, manifest *okf.Manifest) (*store.Bundle, bool, error) {
+	b, settings, written, err := s.importRecord(ctx, slug, title, description, version, manifest)
+	if err != nil || !written {
+		return b, written, err
+	}
+	if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
+		return nil, false, fmt.Errorf("ensure bundle %s: %w", slug, err)
+	}
+	return b, true, nil
+}
+
+// importRecord is importTarget's read: the bundle an import stores into — as stored, or a draft when none
+// is — with the settings it keeps there, and whether its own record would be written, which sameRecord
+// says of the title, the description, the version and the manifest. Nothing is written here.
+func (s *Service) importRecord(ctx context.Context, slug, title, description, version string, manifest *okf.Manifest) (b *store.Bundle, settings json.RawMessage, written bool, err error) {
 	if version == "" {
 		version = "0.3"
 	}
-	b, err := s.bundle(ctx, slug)
+	b, err = s.bundle(ctx, slug)
 	switch {
 	case err == nil:
 		kept := manifestOf(b)
 		if manifest != nil {
 			kept = storedManifest(manifest)
 		}
-		settings, err := withManifest(s.bundleSettings(), kept)
-		if err != nil {
-			return nil, false, err
+		if settings, err = withManifest(s.bundleSettings(), kept); err != nil {
+			return nil, nil, false, err
 		}
-		if sameRecord(b, title, description, version, settings) {
-			return b, false, nil
-		}
-		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
-			return nil, false, fmt.Errorf("ensure bundle %s: %w", slug, err)
-		}
-		return b, true, nil
+		return b, settings, !sameRecord(b, title, description, version, settings), nil
 	case !errors.Is(err, ErrNoBundle):
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	settings, err := withManifest(s.bundleSettings(), storedManifest(manifest))
-	if err != nil {
-		return nil, false, err
+	if settings, err = withManifest(s.bundleSettings(), storedManifest(manifest)); err != nil {
+		return nil, nil, false, err
 	}
-	return store.DraftBundle(slug, title, description, version, settings), false, nil
+	return store.DraftBundle(slug, title, description, version, settings), settings, false, nil
 }
 
 // sameRecord says whether a stored bundle already says what an import would write of it. The settings

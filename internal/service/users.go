@@ -49,6 +49,9 @@ const (
 	// throttleCap is where the map takes no new key: a caller that keeps
 	// inventing login names cannot grow the map past it.
 	throttleCap = 4096
+	// envAdminActor is the audit actor of the rows the start's assertion writes: the settings' hand,
+	// not a person's and not the command line's.
+	envAdminActor = "env:admin"
 )
 
 var (
@@ -62,6 +65,9 @@ var (
 	ErrLoginThrottled = errors.New("capsa: too many failed logins; try again in a minute")
 	// ErrBadRole marks a role outside the two, admin and user.
 	ErrBadRole = errors.New("capsa: a role is admin or user")
+	// ErrEnvAdmin marks a hand's change to the administrator the environment names, while the settings name one:
+	// the account is the setting's to change, and the refusal says which setting.
+	ErrEnvAdmin = errors.New("capsa: the administrator named by CAPSA_ADMIN_LOGIN is set by the environment: change the setting")
 	// ErrBadLevel marks a level outside the three, read, write and owner.
 	ErrBadLevel = errors.New("capsa: a level is read, write or owner")
 	// ErrBadToolGroup marks a grant's tool group outside the five of TokenGroups.
@@ -619,6 +625,13 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: "session.logout"}))
 }
 
+// isEnvAdmin says whether login is the administrator the environment names, while the settings name one:
+// CAPSA_ADMIN_PASSWORD set and the login theirs. It is read from the configuration at the call — a mark is
+// stored nowhere — so with the password unset again the account is an ordinary administrator.
+func (s *Service) isEnvAdmin(login string) bool {
+	return s.cfg.EnvAdmin != "" && normalizeLogin(login) == s.cfg.EnvAdmin
+}
+
 // AddUser makes a user as an admin, given no bundle: the way every user was made before roles were recorded.
 func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
 	return s.AddUserAs(ctx, actor, login, password, store.RoleAdmin, nil)
@@ -629,8 +642,12 @@ func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*
 // is ErrBadRole, a level outside the three is ErrBadLevel, a tool group outside the five is ErrBadToolGroup, a
 // slug that is no bundle is ErrNoBundle, and a user of role user with no bundle is store.ErrUserNoBundle — each
 // before anything is written. The audit row is `user.add`, with the role and the bases, each with its level and
-// the groups it names.
+// the groups it names. The login the environment names the first administrator by, while CAPSA_ADMIN_PASSWORD is
+// set, is refused with ErrEnvAdmin: the start's assertion makes that account, and no hand makes it again.
 func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role string, slugs []string) (*store.User, error) {
+	if s.isEnvAdmin(login) {
+		return nil, ErrEnvAdmin
+	}
 	if !ValidLogin(login) {
 		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
 	}
@@ -663,8 +680,12 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 
 // SetUserRole sets a user's role, admin or user; the audit row `user.role` rides the request, with the login
 // and the role. A user given no bundle is not made a user (store.ErrUserNoBundle) and the last admin is never
-// demoted (store.ErrLastAdmin). A role already the user's writes nothing and no row.
+// demoted (store.ErrLastAdmin). A role already the user's writes nothing and no row. The administrator the
+// environment names is refused in both directions, its role being the setting's (ErrEnvAdmin).
 func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) error {
+	if s.isEnvAdmin(login) {
+		return ErrEnvAdmin
+	}
 	if !ValidRole(role) {
 		return ErrBadRole
 	}
@@ -760,26 +781,42 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 	return users, nil
 }
 
-// SetUserPassword replaces a user's password; the audit row `user.passwd` rides the request. The user's
-// sessions live on: `capsa user disable` is what ends them.
-func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string) error {
+// SetUserPassword replaces a user's password and ends every session of the user — in the same transaction
+// as the hash, so a password changed for fear of a leak closes what the old one opened — unless
+// keepSessions is set: a rotation by a script keeps them. The audit row `user.passwd` rides the request and
+// carries how many sessions ended and `keep_sessions`: never a password, never a hash. It answers how many
+// sessions ended. The password of the administrator the environment names is the setting's, refused with
+// ErrEnvAdmin.
+func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string, keepSessions bool) (int, error) {
+	if s.isEnvAdmin(login) {
+		return 0, ErrEnvAdmin
+	}
 	if !ValidPassword(password) {
-		return ErrBadPassword
+		return 0, ErrBadPassword
 	}
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	h, err := hashPassword(password)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return wrap("set user password", s.repo.SetUserPassword(ctx, u.ID, h, &store.AuditRow{Actor: actor, Action: "user.passwd"}))
+	n, err := s.repo.SetUserPassword(ctx, u.ID, h, keepSessions, &store.AuditRow{Actor: actor, Action: "user.passwd"})
+	return n, wrap("set user password", err)
 }
 
 // SetUserDisabled disables a user or enables it again; a disabled user's sessions are deleted in the
-// same call, each with a row of its own. It answers how many sessions went.
+// same call, each with a row of its own. It answers how many sessions went. Disabling the
+// administrator the environment names is refused with ErrEnvAdmin; enabling it is a no-op success —
+// the start's assertion keeps the account enabled, and a hand's enable has nothing to do.
 func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disabled bool) (int, error) {
+	if s.isEnvAdmin(login) {
+		if !disabled {
+			return 0, nil
+		}
+		return 0, ErrEnvAdmin
+	}
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
 		return 0, err
@@ -796,6 +833,61 @@ func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disa
 	}
 	n, err := s.repo.DeleteUserSessions(ctx, u.ID, &store.AuditRow{Actor: actor, Action: "session.delete"})
 	return n, wrap("delete user sessions", err)
+}
+
+// AssertEnvAdmin asserts the administrator the environment names, at a start: the account of that login
+// exists, is an enabled admin, and its stored hash verifies against the password. A missing account is
+// made, a user is made an admin, a disabled one is enabled, and a password that does not verify is
+// replaced — the PBKDF2 computed only then. The rows carry the actor env:admin; an account already as
+// the settings say writes no row. A store that refuses one of these fails the start with its error:
+// the operator asked for the account by the setting.
+func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) error {
+	const op = "assert the administrator of the environment"
+	if !ValidLogin(login) {
+		return fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
+	}
+	if !ValidPassword(password) {
+		return ErrBadPassword
+	}
+	login = normalizeLogin(login)
+	u, err := s.repo.GetUserByLogin(ctx, login)
+	if errors.Is(err, store.ErrNotFound) {
+		h, err := hashPassword(password)
+		if err != nil {
+			return wrap(op, err)
+		}
+		if _, err := s.repo.CreateUserAs(ctx, login, h, store.RoleAdmin, nil, &store.AuditRow{Actor: envAdminActor,
+			Action: "user.add", Extra: map[string]any{"login": login, "role": store.RoleAdmin, "bundles": grantNames(nil)}}); err != nil {
+			return wrap(op, err)
+		}
+		return nil
+	}
+	if err != nil {
+		return wrap(op, err)
+	}
+	if u.Role != store.RoleAdmin {
+		if err := s.repo.SetUserRole(ctx, u.ID, store.RoleAdmin, &store.AuditRow{Actor: envAdminActor, Action: "user.role",
+			Extra: map[string]any{"login": u.Login, "role": store.RoleAdmin}}); err != nil {
+			return wrap(op, err)
+		}
+	}
+	if u.DisabledAt != nil {
+		if err := s.repo.SetUserDisabled(ctx, u.ID, false, &store.AuditRow{Actor: envAdminActor, Action: "user.enable"}); err != nil {
+			return wrap(op, err)
+		}
+	}
+	// The verification is one PBKDF2 of its own; the hash for the store is made only where it refused.
+	if !verifyPassword(u.PasswordHash, password) {
+		h, err := hashPassword(password)
+		if err != nil {
+			return wrap(op, err)
+		}
+		// The sessions of that account end with the password, as a password changed by a hand ends them.
+		if _, err := s.repo.SetUserPassword(ctx, u.ID, h, false, &store.AuditRow{Actor: envAdminActor, Action: "user.passwd"}); err != nil {
+			return wrap(op, err)
+		}
+	}
+	return nil
 }
 
 // ExpireSessions is the janitor's pass: the sessions whose end has passed are removed, at most a page of them.
