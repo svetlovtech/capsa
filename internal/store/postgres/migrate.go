@@ -378,6 +378,30 @@ func holdConceptBase(ctx context.Context, tx *sql.Tx, conceptID int64) error {
 	return nil
 }
 
+// holdConceptsBase is holdConceptBase for a write that names many concepts and none of their bases — the counts of
+// one answer. The registry's row of every base they stand in is taken FOR SHARE by one statement, in whatever order
+// the server reads them: the shares agree with one another, and a move holds one row alone, so no two such
+// statements stand in a cycle. A base that names a database answers ErrMoved before anything is written; a concept
+// that stands in no base is left out, as the write's own join leaves it out.
+func holdConceptsBase(ctx context.Context, tx *sql.Tx, conceptIDs []int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT b.database FROM bundles b JOIN concepts c ON c.bundle_id = b.id
+		WHERE c.id = ANY($1) FOR SHARE OF b`, conceptIDs)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var named *string
+		if err := rows.Scan(&named); err != nil {
+			return mapErr(err)
+		}
+		if named != nil {
+			return fmt.Errorf("%w: it names the database %s", store.ErrMoved, *named)
+		}
+	}
+	return mapErr(rows.Err())
+}
+
 // dropUnregistered drops a database while the registry names it for no base, and says whether it did: the database
 // of a move that did not end, which nothing was routed into. One a base is registered in is never dropped here.
 func (s *Store) dropUnregistered(ctx context.Context, name string) (bool, error) {
