@@ -12,6 +12,7 @@
 ### Changed
 
 - **cli** — `capsa init` with Compose pulls quietly: the image's progress is not printed before the home's own lines
+- **cli** — `capsa init --help` opens with «Usage» — the line and its flags — and its prose stands under it
 
 ## [0.6.0] - 2026-12-12
 

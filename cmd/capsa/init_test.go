@@ -265,6 +265,19 @@ func TestInitUsageErrors(t *testing.T) {
 	assert.Empty(t, docker.ups)
 }
 
+// `capsa init --help` opens with «Usage»: the line and its flags first, the prose under them.
+func TestInitHelpOpensWithUsage(t *testing.T) {
+	code, out := runArgs(t, "init", "--help")
+	require.Equal(t, exitOK, code, out.stderr)
+	help := out.stdout + out.stderr
+	require.True(t, strings.HasPrefix(help, "Usage:\n  capsa init [flags]\n"), help)
+	usage, prose, found := strings.Cut(help, "\n\nThe home is ")
+	require.True(t, found, "the prose follows the usage")
+	assert.Contains(t, usage, "--database-port")
+	assert.Contains(t, usage, "--http-port")
+	assert.Contains(t, prose, "No key reaches a flag or the output.")
+}
+
 // heldPort is a port a listener of the test's own holds until the test ends: another server's, to capsa.
 func heldPort(t *testing.T) string {
 	t.Helper()

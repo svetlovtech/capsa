@@ -124,6 +124,7 @@ func newInitCmd(c *cli) *cobra.Command {
 			"-- the bridge's: capsa mcp to this machine's server, no database opened by the client. Claude Code's\n" +
 			"token goes into the env of its settings, a file mode 0600; its plugin is asked after too. The end, on\n" +
 			"stderr, says what was made, where it lies and what to say to the agent; with a flag, or without a terminal, no question is asked.\n" +
+			"With --docker the two ports are looked at before anything is written: a port another server holds is named with the flag that names another.\n" +
 			"No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
@@ -155,6 +156,10 @@ func newInitCmd(c *cli) *cobra.Command {
 	cmd.Flags().BoolVarP(&in.wrap, "wrap", "w", false, "with --bundle: also import the plain markdown files as concepts with synthesized frontmatter")
 	cmd.Flags().BoolVar(&in.allowSecrets, "allow-secrets", false, "with --bundle: store the directory although a line looks like a secret (the import refuses it otherwise)")
 	cmd.Flags().BoolVarP(&in.yes, "yes", "y", false, "write the env file again when the home holds one: it is kept as a backup; the login and the tokens that exist are kept — and a compose file or a user unit that is not the binary's any more is written over (it is kept otherwise)")
+	// `--help` opens with «Usage», the prose under it: seventeen lines of prose stood before the first flag.
+	cmd.SetHelpTemplate(`{{if or .Runnable .HasSubCommands}}{{.UsageString}}{{end}}{{with .Long}}
+{{. | trimTrailingWhitespaces}}
+{{end}}`)
 	return cmd
 }
 
