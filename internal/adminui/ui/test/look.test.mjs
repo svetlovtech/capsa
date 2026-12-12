@@ -153,3 +153,37 @@ test('the catalogue reads at its width: the filters are a row above the two pane
   // «Current only»: the box beside its label, as the rule of the checkbox says everywhere.
   assert.match(rule(css, '.catalogue-frame .filters .check'), /display: inline-flex/)
 })
+
+test('the base at a glance is the right pane on arrival: the record, the counts, the folders and the last changes — a folder’s line sets the prefix, and nothing is asked of a base the session is not given', () => {
+  const page = source('browse.jsx')
+  const css = source('browse.css')
+  // The glance is the catalogue’s child: drawn for a base the session holds alone, as a function of the rows read.
+  const catalogue = page.indexOf('{given && <Catalogue')
+  assert.ok(catalogue >= 0 && /\{main\}<\/Catalogue>/.test(page.slice(catalogue)), 'the pane is the catalogue’s child')
+  assert.match(page, /children\(q\.data \? read : null, goFolder, prefix\)/, 'the rows are null while the listing is unread or failed')
+  assert.match(page, /main = \(rows, goFolder, prefix\) => \(\s*<Glance/)
+  // «Nothing open» is the line of a base the session is not given alone.
+  assert.match(page, /else if \(!given\)\s*main = \(\s*<div className="doc-placeholder">/)
+  assert.equal((page.match(/Nothing open/g) || []).length, 1, 'arrival at a base that is given is a way in')
+  // What it reads: the record and the base’s own five changes — routes the console already asks.
+  assert.match(page, /useFetch\('\/api\/admin\/bundles', refreshKey\)/)
+  assert.match(page, /`\/api\/admin\/changes\?newest&limit=\$\{GLANCE_CHANGES\}&bundle=\$\{enc\(slug\)\}`/)
+  assert.equal(page.match(/const GLANCE_CHANGES = (\d+)/)[1], '5')
+  assert.match(page, /lines=\{byType\(rows\)\}/)
+  assert.match(page, /lines=\{byStatus\(rows, statusWord\)\}/)
+  assert.match(page, /const folders = outlineOf\(rows \?\? \[\]\)/)
+  // The order of the pane: the record, the counts, the folders, the changes.
+  const glance = page.slice(page.indexOf('function Glance('), page.indexOf('// Bundle is one bundle'))
+  const order = ['aria-labelledby="glance-title"', 'glance-type-title', 'glance-folders-title', 'glance-changes-title'].map((id) => glance.indexOf(id))
+  assert.ok(order.every((at) => at >= 0) && order.every((at, i) => i === 0 || at > order[i - 1]), 'the record, the counts, the folders, the changes')
+  // A folder’s line is a button that sets the prefix; its depth is a class, never a style.
+  assert.match(glance, /className="glance-folder"[\s\S]*?onClick=\{\(\) => goFolder\(f\.prefix\)\}/)
+  assert.match(glance, /goFolder\(''\)/, 'the way back to the whole base')
+  assert.doesNotMatch(glance, /\sstyle=/)
+  // A read that failed is one line of its own, with the way to read it again.
+  assert.match(glance, /\{record\.error && <Unread what="The record of the base"/)
+  assert.match(glance, /\{changes\.error && <Unread what="The last changes"/)
+  // A folder’s line is a target of 24px or more.
+  assert.match(rule(css, '.glance-folder'), /min-height: 28px/)
+  assert.match(rule(css, '.glance h3'), /text-transform: uppercase/)
+})
