@@ -22,9 +22,18 @@ type Store interface {
 	RecentChanges(ctx context.Context, limit int, bundleIDs []string) ([]Change, int64, error)
 	UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, opts ...SendOption) (*Bundle, error)
 	CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *AuditRow) (*Bundle, error)
+	// StoreBundle stores a bundle as it is given, its id included — the registry's row of a base in the home,
+	// naming its database, and the base's row in that database — and never updates.
+	StoreBundle(ctx context.Context, b *Bundle, audit *AuditRow) (*Bundle, error)
 	GetBundle(ctx context.Context, slug string) (*Bundle, error)
 	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
 	DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error
+	// A database of the instance, from the home's own pool: whether the role may make one (and its name, for
+	// the grant), whether one stands, and a database made from a template or dropped.
+	CreateDatabaseRight(ctx context.Context) (role string, may bool, err error)
+	HasDatabase(ctx context.Context, name string) (bool, error)
+	CreateDatabase(ctx context.Context, name, template string) error
+	DropDatabase(ctx context.Context, name string) error
 	CountPendingChunks(ctx context.Context, bundleID, model string) (int, error)
 	CountChunks(ctx context.Context) (int64, error)
 	CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error)

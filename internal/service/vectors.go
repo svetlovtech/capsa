@@ -37,11 +37,17 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 	if !s.HasEmbeddings() {
 		return 0, ErrNoEmbeddings
 	}
+	// The base's store, held while the pages are written.
+	repo, done, err := s.holdStoreOfSlug(ctx, slug)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
 	identity := s.chunkIdentity()
 	w := &vectorsWriter{}
 	after := ""
 	for {
-		page, last, more, err := s.repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: slug, After: after, Limit: vectorsPage, Identity: identity})
+		page, last, more, err := repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: slug, After: after, Limit: vectorsPage, Identity: identity})
 		if err != nil {
 			return 0, fmt.Errorf("export vectors: %w", err)
 		}
@@ -59,7 +65,7 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 			}
 			lines = append(lines, line)
 		}
-		if err := s.hashAsExported(ctx, lines, keys); err != nil {
+		if err := s.hashAsExported(ctx, repo, lines, keys); err != nil {
 			return 0, err
 		}
 		for i := range lines {
@@ -86,11 +92,11 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 // hashAsExported sets a task's hash to the bytes its export writes: its
 // file carries the rank as x-capsa-rank, a line the stored content may
 // lack, and the import hashes what it stores. One read for the page's tasks.
-func (s *Service) hashAsExported(ctx context.Context, lines []ConceptVectors, keys []string) error {
+func (s *Service) hashAsExported(ctx context.Context, repo store.Store, lines []ConceptVectors, keys []string) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	files, err := s.repo.ConceptFilesByKeys(ctx, keys)
+	files, err := repo.ConceptFilesByKeys(ctx, keys)
 	if err != nil {
 		return fmt.Errorf("export vectors: %w", err)
 	}
@@ -176,13 +182,19 @@ func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out Vect
 		// checked: the repository's width is the provider's.
 		return vectorsSkipped("no embeddings model (CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL)"), nil
 	}
+	// The base's store, held while the pages are read.
+	repo, done, err := s.holdStoreOfSlug(ctx, slug)
+	if err != nil {
+		return out, err
+	}
+	defer done()
 	identity := s.chunkIdentity()
 	if vr.Header.Identity != identity || vr.Header.Dim != s.embedDim() {
 		// Both are quoted: the sidecar's identity is a file's, and a control
 		// character in it must move no terminal.
 		return vectorsSkipped(fmt.Sprintf("another identity: %q, the width %d; the configured one is %q", vr.Header.Identity, vr.Header.Dim, identity)), nil
 	}
-	st, err := s.takeVectors(ctx, slug, identity, vr)
+	st, err := s.takeVectors(ctx, repo, slug, identity, vr)
 	out.VectorStats = st
 	out.Refused += vr.Refused
 	out.Note = vr.Note
@@ -208,10 +220,10 @@ type vectorsLines struct {
 // vectors to store, awaited when it has none or the reading ended — the last
 // write of the sequence is awaited (doc.go). A run that stops leaves what it
 // stored; the rest is pending, and the next import or `capsa index` finishes it.
-func (s *Service) takeVectors(ctx context.Context, slug, identity string, vr *VectorsReader) (st VectorStats, err error) {
+func (s *Service) takeVectors(ctx context.Context, repo store.Store, slug, identity string, vr *VectorsReader) (st VectorStats, err error) {
 	send := func(reqs [][]store.ConceptVectorsIn, awaited bool) error {
 		for i := range reqs {
-			set, err := s.repo.StoreChunkVectors(ctx, identity, reqs[i], awaited && i == len(reqs)-1)
+			set, err := repo.StoreChunkVectors(ctx, identity, reqs[i], awaited && i == len(reqs)-1)
 			if err != nil {
 				return fmt.Errorf("import vectors: %w", err)
 			}
@@ -231,7 +243,7 @@ func (s *Service) takeVectors(ctx context.Context, slug, identity string, vr *Ve
 		if len(page.lines) == 0 {
 			return st, send(held, true)
 		}
-		in, err := s.matchVectorPage(ctx, slug, identity, page, &st)
+		in, err := s.matchVectorPage(ctx, repo, slug, identity, page, &st)
 		if err != nil {
 			return st, err
 		}
@@ -297,12 +309,12 @@ func splitVectorPage(in []store.ConceptVectorsIn) (out [][]store.ConceptVectorsI
 // one read — and says of each record whether it is the stored chunk's: the
 // vectors to store, and the counts. A concept the bundle does not have is
 // stale, as one whose content moved is.
-func (s *Service) matchVectorPage(ctx context.Context, slug, identity string, page vectorsLines, st *VectorStats) ([]store.ConceptVectorsIn, error) {
+func (s *Service) matchVectorPage(ctx context.Context, repo store.Store, slug, identity string, page vectorsLines, st *VectorStats) ([]store.ConceptVectorsIn, error) {
 	keys := make([]string, len(page.lines))
 	for i := range page.lines {
 		keys[i] = slug + "/" + page.lines[i].Path
 	}
-	stored, _, _, err := s.repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: slug, Keys: keys})
+	stored, _, _, err := repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: slug, Keys: keys})
 	if err != nil {
 		return nil, fmt.Errorf("import vectors: %w", err)
 	}

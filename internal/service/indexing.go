@@ -82,11 +82,12 @@ func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, to
 
 // indexConcept embeds the pending chunks of one concept. The vectors are stored under the version the
 // chunks were cut from: a write that moved the concept on while the provider answered makes them a no-op.
-func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
+// It runs on the store the concept was written to (repo): a concept's id is its database's alone.
+func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID int64) error {
 	if s.embed == nil {
 		return ErrNoEmbeddings
 	}
-	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID, s.chunkIdentity())
+	pending, err := repo.ListPendingChunksOf(ctx, conceptID, s.chunkIdentity())
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
@@ -102,7 +103,7 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.chunkIdentity(), ords, vecs); err != nil {
+	if _, err := repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.chunkIdentity(), ords, vecs); err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	return nil

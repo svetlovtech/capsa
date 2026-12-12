@@ -107,6 +107,24 @@ func Core(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 	})
 
+	// A bundle made as the rows that stood make one lives in the home database: its row names no database of its
+	// own, and the lookup and the listing read the same of it.
+	t.Run("a bundle made names no database of its own", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b, err := r.CreateBundle(ctx, "home", "Home", "", "0.3", nil, nil)
+		require.NoError(t, err)
+		assert.Empty(t, b.Database)
+
+		stored, err := r.GetBundle(ctx, "home")
+		require.NoError(t, err)
+		assert.Empty(t, stored.Database)
+		list, err := r.ListBundles(ctx, "")
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		assert.Empty(t, list[0].Database)
+	})
+
 	// A concept is stored with what hangs under it, read back, and listed in the byte order of its path: the
 	// upper case before the lower, as Go's strings order and a database's collation does not.
 	t.Run("a concept is stored, read back and listed in path order", func(t *testing.T) {

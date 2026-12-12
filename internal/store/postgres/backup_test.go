@@ -398,15 +398,18 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	}
 	lastKept := kept[len(kept)-1]
 
-	// A database as that capsa left it: its ledger alone — none of today's files — with a bundle and a concept. The
-	// store stands on it without New, which would bring the ledger to today's. The concept and its chunk are written
-	// as the older schema takes them: a write of today names what a later file adds to a chunk.
+	// A database as that capsa left it: its ledger alone — none of today's files — with a bundle and a concept,
+	// written as the older schema takes them: a write of today names what a later file adds to a bundle and to a
+	// chunk. No store is opened on it: New would bring the ledger to today's.
 	old := testdb.NewPG(t)
 	oldDB := old.DB(t)
 	withExtensions(t, oldDB)
 	require.NoError(t, Apply(t.Context(), oldDB, older))
-	oldStore := &Store{db: oldDB, normRefresh: normRefreshEvery}
-	b, err := oldStore.UpsertBundle(t.Context(), "notes", "Notes", "", "1", nil)
+	b := store.DraftBundle("notes", "Notes", "", "1", nil)
+	raw, err := dataOf(b).raw()
+	require.NoError(t, err)
+	_, err = oldDB.ExecContext(t.Context(), `INSERT INTO bundles (id, slug, data, created_at, updated_at)
+		VALUES ($1, $2, $3::jsonb, now(), now())`, b.ID, b.Slug, raw)
 	require.NoError(t, err)
 	var concept int64
 	require.NoError(t, oldDB.QueryRowContext(t.Context(), `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
