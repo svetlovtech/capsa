@@ -84,21 +84,21 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 17 960 | 17 960 |
-| `all` | `write` | 15 | 28 192 | 28 192 |
-| `all` | `all` | 15 | 28 192 | 28 192 |
-| `memory` | `read` | 5 | 11 743 | 11 743 |
-| `memory` | `write` | 8 | 15 685 | 15 685 |
-| `memory` | `all` | 8 | 15 685 | 15 685 |
-| `memory+lint` | `read` | 7 | 16 371 | 16 371 |
-| `memory+lint` | `write` | 10 | 20 313 | 20 313 |
-| `memory+lint` | `all` | 10 | 20 313 | 20 313 |
-| `memory+tasks` | `read` | 6 | 13 332 | 13 332 |
-| `memory+tasks` | `write` | 13 | 23 564 | 23 564 |
-| `memory+tasks` | `all` | 13 | 23 564 | 23 564 |
-| `core` | `read` | 3 | 7 283 | 7 283 |
-| `core` | `write` | 5 | 10 377 | 10 377 |
-| `core` | `all` | 5 | 10 377 | 10 377 |
+| `all` | `read` | 8 | 18 119 | 18 119 |
+| `all` | `write` | 15 | 28 351 | 28 351 |
+| `all` | `all` | 15 | 28 351 | 28 351 |
+| `memory` | `read` | 5 | 11 902 | 11 902 |
+| `memory` | `write` | 8 | 15 844 | 15 844 |
+| `memory` | `all` | 8 | 15 844 | 15 844 |
+| `memory+lint` | `read` | 7 | 16 530 | 16 530 |
+| `memory+lint` | `write` | 10 | 20 472 | 20 472 |
+| `memory+lint` | `all` | 10 | 20 472 | 20 472 |
+| `memory+tasks` | `read` | 6 | 13 491 | 13 491 |
+| `memory+tasks` | `write` | 13 | 23 723 | 23 723 |
+| `memory+tasks` | `all` | 13 | 23 723 | 23 723 |
+| `core` | `read` | 3 | 7 442 | 7 442 |
+| `core` | `write` | 5 | 10 536 | 10 536 |
+| `core` | `all` | 5 | 10 536 | 10 536 |
 | — | `instructions` | — | 1 208 |
 | — | `instructions, four rules` | — | 952 |
 | — | `instructions, three rules` | — | 666 |
@@ -196,7 +196,7 @@ filter is the scan's end.
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `where` (an object of strings, as `memory_search` takes it, with the same bounds), `fields[]` (the row's keys), `sort` (`path`, the default; `use`; `opened`; `shown`, the two legs together; `last_read`, the later of the two stamps), `order` (`asc`, `desc`; the default: `asc` for `path` and `last_read`, `desc` for the other three), `unopened` (never opened directly), `unshown` (never in a search's answer) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`, with `reads` on a list by reads and wherever `fields` names it. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. The cursor carries the four inputs with the listing's other filters: one sent with another of them is refused. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version` | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
-| `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, expires_at, version, catalog_hash}` — `expires_at` is there when the token has a life, and absent when it lives until it is revoked; `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
+| `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, tool_groups, user_login?, expires_at?, version, catalog_hash}` — the rights as read at this request: a token made for an account is cut to what the account holds now, and `user_login` is that account's login (absent on the installation's token), so a client sees what was cut. `tool_groups` is what the catalog this token is shown holds. `expires_at` is there when the token has a life, and absent when it lives until it is revoked; `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
 | `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone, oldest first — `memory_changes(bundle: "ops", path: "runbooks/restore", since: 0)`; a path the bundle does not hold is an empty page; an import's or a deletion's row names no path and is not among them) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`. Identifiers and versions only, never content; never assume an order within one write. The row of an import is a change like any other: a run that changed nothing writes none. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
 | `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor`, `path_prefix`, `stale`, `created_after`, `created_before` (all as `memory_search` takes them) | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?, filtered?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,literal`. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there. `section` is a heading's text (`Parent > Child` when the text appears twice). `append` adds a new section at the end of the body; `delete` takes the subsections with it; `rename` keeps the text. Refused: an operation without its `content` or with another, and a `type: Task`. |

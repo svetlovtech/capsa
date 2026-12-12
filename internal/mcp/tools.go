@@ -104,7 +104,7 @@ var (
 	}
 	whoamiTool = &gomcp.Tool{
 		Name:        "memory_whoami",
-		Description: "To learn the bundles this token reaches: its name, scopes, the server's version and catalog_hash. Reads no concept.",
+		Description: "To learn the bundles this token reaches and the rights it holds now: its name, scopes, tool groups, its account's login, the server's version and catalog_hash. Reads no concept.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
@@ -501,6 +501,11 @@ type whoamiOutput struct {
 	Scopes     []string `json:"scopes"`
 	Bundles    []string `json:"bundles"`
 	AllBundles bool     `json:"all_bundles"`
+	// ToolGroups is what the catalog this token is shown holds, as read at this request: the
+	// installation's groups met with the token's own, which follow the token's account.
+	ToolGroups []string `json:"tool_groups"`
+	// UserLogin is the login of the account the token is made for; absent on the installation's token.
+	UserLogin string `json:"user_login,omitempty"`
 	// ExpiresAt is when this token runs out; absent when it lives until it is revoked.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Version is the server's: a client tells an upgrade from it.
@@ -1179,6 +1184,9 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	}
 	out.Name, out.Scopes, out.AllBundles, out.ExpiresAt = tok.Name, tok.Scopes, tok.BundleIDs == nil, tok.ExpiresAt
 	out.Bundles, out.Version = []string{}, s.opts.Version
+	// The rights as read at this request: the token comes cut to its account's, and the groups are
+	// those of the catalog it is shown.
+	out.ToolGroups, out.UserLogin = []string(s.groups.met(toolGroupsOf(tok))), tok.UserLogin
 	out.CatalogHash = s.catalogHash(tok)
 	// A restricted token is shown slugs, which are what the tools take; the
 	// stored restriction is a list of ids.
