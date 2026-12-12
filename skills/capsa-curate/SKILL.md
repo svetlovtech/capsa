@@ -16,30 +16,25 @@ Tick a box when the call answered and its answer was read.
 
 ## 1. What is there
 
-- [ ] The bundle: `memory_whoami`, no arguments — `bundles` lists the ones this token may read.
-  - Take the bundle the user names; else ask, naming `bundles`.
-- [ ] The figures: `memory_health` with `bundle`.
-  - `islands`, `shared_titles`, `stale`, `dangling_links` and `giants` are the numbers the pass works through; `supersession_loops` and `links_to_deprecated` it reads and no step below acts on. `by_folder` says where the islands and the giants are; the two others' concepts are the paths of the `OKF-W024` and the `OKF-I015` findings.
-  - `errors` above zero: the linter's box comes first. A bundle that is not conformant is fixed before it is tidied.
-- [ ] The findings: `okf_lint` with `bundle` and `fix: "none"`.
-  - Read `findings` by rule: `CAPSA-I015` names the concepts without a link, `OKF-I005` the stale ones, `CAPSA-I017` the pairs on one title, `OKF-I007` the links to a concept nobody wrote.
-  - A finding with a `fix` is a line edit the linter makes by itself: a title, a description, a quoted version.
-  - `truncated: true`: the page holds less than `findings_total`; the rest is the next pass's. `path` lints one concept, never a folder.
-  - A finding names a file, with `.md`; `memory_get` takes its `path` as it is.
+- [ ] The review: `memory_health` with `bundle` and `review: "all"` — the pass starts from this one read, and §2 works through its answer. Take the bundle the user names; with none named, `memory_whoami` lists the ones this token may read (`bundles`), and the user is asked.
+  - `hygiene`: the figures of the bundle, kept for the end of the pass (§4). `errors` above zero: `okf_lint` with `bundle` and `fix: "none"`, and its errors fixed first. A bundle that is not conformant is fixed before it is tidied.
+  - `review.candidates`: the lifecycle of the bundle — a `path`, a `status`, a `version` and its `reasons`, ranked by the first reason: `stale`, `shared_title`, `superseded_loop`, `links_to_deprecated`, `island`, `dangling_link`. A candidate is identifiers and figures alone: the concept is read before it is proposed.
+  - `next_cursor`: the page holds less than `review.total`. Ask again with `cursor` while the agent needs more.
+  - `age_days` is the days since the concept's last write: a figure to weigh, never a verdict, and nothing is sorted by it.
 
 ## 2. What is proposed
 
-- [ ] A concept without a link: `memory_search` with `query` (its own `title`), `bundle` and `fields: ["path", "title", "type", "score"]`.
-  - The first hits that are not the concept itself are the ones it belongs beside.
-  - `memory_get` of a hit (`bundle`, `path`) before it is proposed: the link's text says why the two belong together.
-  - A search with no hit beside it ends the line: a concept that stands alone is not a defect.
-- [ ] Two concepts on one subject: a pair of `CAPSA-I017`, or a hit of the search above that says what the other says.
-  - `memory_get` of both.
-  - The proposed merge names the concept that stays, the sections it gains from the other, and the one that is deprecated, pointing to it with `superseded_by`.
-- [ ] What is stale: an `OKF-I005` finding. `memory_get` of the concept.
+Each candidate of the review — the answer of §1, asked once — is read by the first reason it carries:
+
+- [ ] `stale`: `memory_get` of the concept.
   - A proposed refresh when its subject moved on: the new facts, and the concept stored again whole.
   - A proposed deprecation when its subject is over. In doubt, ask the user.
-- [ ] The line edits: the findings with a `fix`, by concept. `okf_lint` with `bundle` and `fix: "dry_run"` answers in `fixes` what `fix: "apply"` would store.
+- [ ] `shared_title`: `memory_get` of both.
+  - The proposed merge names the concept that stays, the sections it gains from the other, and the one that is deprecated, pointing to it with `superseded_by`.
+- [ ] `superseded_loop`, `links_to_deprecated`, `dangling_link`: the candidate carries no path but its own. `okf_lint` with `bundle` and that `path` names the chain, the deprecated target or the missing one in its finding's `message`.
+  - A loop is broken at the concept whose `superseded_by` is wrong. A link to the deprecated is moved to its replacement, or the deprecated concept is made current again: the agent's call. A missing target is wanted by name: `memory_search` with it, `bundle` and `stale: "exclude"` — a hit takes the link's place, and with none the plan proposes a draft for what nobody has written.
+- [ ] `island`: `memory_get` with `near: true` — the concept and its three nearest, with their titles. The one it belongs beside is among them, by title and path. `memory_search` with `query` (its own `title`), `bundle` and `fields: ["path", "title", "type", "score"]` only when the three say nothing of it or `near_pending` stands. A concept that stands alone is not a defect.
+- [ ] The line edits: `okf_lint` with `bundle` and `fix: "dry_run"` answers in `fixes` what `fix: "apply"` would store.
 
 ## 3. The plan
 

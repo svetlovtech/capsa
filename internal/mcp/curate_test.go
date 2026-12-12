@@ -33,14 +33,19 @@ func pairConcepts() [2]string {
 	}
 }
 
-// idOf is a concept's id as the tools take it: a finding names the file, with its suffix.
-func idOf(path string) string { return strings.TrimSuffix(path, ".md") }
+// The price of the pass to the plan on the litter, where the skill is held: at most curateMaxReads reads and
+// fewer bytes than curateMaxBytes — what the pass cost when it read the linter's page, a search and two gets
+// an island (2026-12-09). An agent's tokens are not measured: a pass through a model is a paid one.
+const (
+	curateMaxReads = 7
+	curateMaxBytes = 12365
+)
 
-// TestCuratePassOverALitter walks the checklist of the capsa-curate skill over the smoke bundle
-// and the litter, on the tools as they are: the figures of memory_health are the findings of
-// okf_lint counted by rule, the concepts a finding names are read before they are proposed, and
-// the writes the plan lists move the figures. The bytes of every answer are logged — a
-// measurement for the report of the pass, never an assertion: they move with the schemas.
+// TestCuratePassOverALitter walks the checklist of the capsa-curate skill over the smoke bundle and
+// the litter, on the tools as they are: the pass starts from one read — memory_health's review — and a
+// candidate is read once by its reason; an island from its three nearest. The figures of the review are
+// the hygiene's, and the writes the plan lists move them. The bytes of every answer are logged — a
+// measurement for the report of the pass, and the bounds above are asserted.
 func TestCuratePassOverALitter(t *testing.T) {
 	f := newFixture(t)
 	reader := f.endpoint(t, f.plain[tokenReader])
@@ -60,6 +65,13 @@ func TestCuratePassOverALitter(t *testing.T) {
 	f.put(t, opsBundle, retention, "---\ntype: Note\ntitle: UDP retention\ndescription: How long the collector keeps a batch over UDP.\nstale_after: 2020-01-01\n---\n# UDP retention\n\nThirty seconds, per the [telemetry pipeline](/concepts/telemetry-pipeline.md).\n")
 	f.put(t, opsBundle, untitledDesc, "---\ntype: Note\ntitle: No description\n---\n# No description\n\nThe first prose line is the [deploys](/concepts/deploys.md) neighbour.\n")
 
+	// The worker's pass before the pass of the skill: a server makes the near edges after a write,
+	// and an island is proposed from them.
+	_, err := f.svc.IndexPass(t.Context(), 256)
+	require.NoError(t, err)
+	_, err = f.svc.NearPassAll(t.Context(), 256)
+	require.NoError(t, err)
+
 	// A read of the pass: the call, its answer as a client parses it, and its bytes on the wire.
 	calls, bytes := 0, 0
 	read := func(name, args string) map[string]any {
@@ -70,64 +82,73 @@ func TestCuratePassOverALitter(t *testing.T) {
 		t.Logf("%d. %s %s — %d B", calls, name, args, len(text))
 		return mustJSON(t, text)
 	}
+	obj := func(v any) map[string]any { return v.(map[string]any) }
 	pathOf := func(hit any) string { return hit.(map[string]any)[keyPath].(string) }
-
-	// 1. What is there: the figures and the findings, one count a rule.
-	read(toolMemoryWhoami, `{}`)
-	hyg := read(toolMemoryHealth, `{"bundle":"ops"}`)["hygiene"].(map[string]any)
-	findings := read(toolOKFLint, `{"bundle":"ops","fix":"none"}`)["findings"].([]any)
-	named := func(rule string) (paths []string) {
-		for _, finding := range findings {
-			if f := finding.(map[string]any); f["rule"] == rule {
-				paths = append(paths, f[keyPath].(string))
-			}
-		}
-		return paths
+	candidate := func(cand any) (path, rule string) {
+		return obj(cand)[keyPath].(string), obj(obj(cand)["reasons"].([]any)[0])["rule"].(string)
 	}
-	islands := named("CAPSA-I015")
-	assert.ElementsMatch(t, []string{canaryPath + ".md", beaconPath + ".md"}, islands, "the findings name files")
-	assert.ElementsMatch(t, []string{canaryPath, beaconPath}, []string{idOf(islands[0]), idOf(islands[1])})
-	assert.EqualValues(t, hyg["islands"], len(islands), "memory_health counts what okf_lint names")
-	stale := named("OKF-I005")
-	assert.Equal(t, []string{retention + ".md"}, stale)
-	assert.EqualValues(t, hyg["stale"], len(stale))
-	assert.ElementsMatch(t, []string{"notes/collector.md", "notes/collector-flow.md"}, named("CAPSA-I017"), "the pair on one title")
-	assert.Contains(t, named("OKF-I002"), untitledDesc+".md", "no description: the line edit")
 
-	// 2. What is proposed: a search by an island's own title, then the hit read before it is proposed.
-	beside := map[string]string{}
-	for _, path := range islands {
-		concept := read(toolMemoryGet, `{"bundle":"ops","path":"`+path+`"}`)
-		assert.Equal(t, idOf(path), concept[keyPath], "memory_get takes a finding's path as it is")
-		assert.Empty(t, concept["neighbors"], "%s has no link: memory_get agrees with the finding", path)
-		path = idOf(path)
-		args := `{"query":"` + concept["title"].(string) + `","bundle":"ops","fields":["path","title","type","score"]}`
-		hits := read(toolMemorySearch, args)["hits"].([]any)
-		for _, hit := range hits {
-			if pathOf(hit) != path {
-				beside[path] = pathOf(hit)
-				break
-			}
-		}
-		require.Contains(t, beside, path, "the search answers a concept that is not the island: %s", path)
-		read(toolMemoryGet, `{"bundle":"ops","path":"`+beside[path]+`"}`)
+	// 1. What is there: one read — the hygiene beside the review, its candidates ranked by reason.
+	health := read(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
+	hyg := obj(health["hygiene"])
+	review := obj(health["review"])
+	assert.EqualValues(t, 0, hyg["errors"], "a conformant bundle: okf_lint is not read for its errors")
+	assert.EqualValues(t, 5, review["total"], "the litter: one stale, a pair on one title, two islands")
+	byReason := obj(review["by_reason"])
+	for reason, n := range map[string]int{"stale": 1, "shared_title": 2, "island": 2, "superseded_loop": 0, "links_to_deprecated": 0, "dangling_link": 0} {
+		assert.EqualValues(t, n, byReason[reason], "by_reason counts %s: at zero where nobody carries it", reason)
 	}
-	assert.Equal(t, "concepts/deploys", beside[canaryPath], "the canary note belongs beside the rollout convention")
-	assert.Equal(t, "concepts/harbor-lighthouse", beside[beaconPath], "the beacon note beside the lighthouse")
+	assert.NotContains(t, review, "next_cursor", "the litter is one page")
+	for figure, reason := range map[string]string{"stale": "stale", "shared_titles": "shared_title", "islands": "island", "dangling_links": "dangling_link"} {
+		assert.EqualValues(t, hyg[figure], byReason[reason], "memory_health counts by reason what its hygiene counts: %s", figure)
+	}
+	candidates := review["candidates"].([]any)
+	require.Len(t, candidates, 5)
+	ranked := make([]string, 0, len(candidates))
+	for _, cand := range candidates {
+		path, rule := candidate(cand)
+		ranked = append(ranked, path+" "+rule)
+		assert.NotContains(t, obj(cand), "title", "a candidate is identifiers and figures alone")
+	}
+	assert.Equal(t, []string{
+		retention + " OKF-I005", "notes/collector CAPSA-I017", "notes/collector-flow CAPSA-I017",
+		beaconPath + " CAPSA-I015", canaryPath + " CAPSA-I015",
+	}, ranked, "the rare and the grave first, then by path; the rule beside its reason")
+
+	// 2. What is proposed: a candidate is read once, by the first reason it carries.
 	retained := read(toolMemoryGet, `{"bundle":"ops","path":"`+retention+`"}`)
 	assert.Equal(t, true, retained["stale"])
 	assert.Equal(t, "2020-01-01T00:00:00Z", retained["stale_after"])
+	for _, path := range []string{"notes/collector", "notes/collector-flow"} {
+		assert.Equal(t, "Metrics collector", read(toolMemoryGet, `{"bundle":"ops","path":"`+path+`"}`)["title"], "the pair on one title, both read")
+	}
+	// An island: one read with near — the concept and its three nearest, no search and no second get.
+	// The one it belongs beside is chosen among them by path and title: a concept of the bundle.
+	beside, linkTitle := map[string]string{}, map[string]string{}
+	for _, cand := range candidates[3:] {
+		path, _ := candidate(cand)
+		concept := read(toolMemoryGet, `{"bundle":"ops","path":"`+path+`","near":true}`)
+		assert.Empty(t, concept["neighbors"], "%s has no link: memory_get agrees with the review", path)
+		assert.NotContains(t, concept, "near_pending", "the pass made the edges")
+		near := concept["near"].([]any)
+		require.Len(t, near, 3, "%s: its three nearest", path)
+		for _, edge := range near {
+			if beside[path] == "" && strings.HasPrefix(obj(edge)[keyPath].(string), "concepts/") {
+				beside[path], linkTitle[path] = obj(edge)[keyPath].(string), obj(edge)["title"].(string)
+			}
+		}
+		require.NotEmpty(t, beside[path], "%s: a concept of the bundle is among the three: %v", path, near)
+	}
+	assert.Equal(t, "concepts/deploys", beside[canaryPath], "the canary note belongs beside the rollout convention")
+	assert.Equal(t, "concepts/harbor-lighthouse", beside[beaconPath], "the beacon note beside the lighthouse")
 	fixes := read(toolOKFLint, `{"bundle":"ops","fix":"dry_run"}`)["fixes"].([]any)
 	require.Len(t, fixes, 1)
-	assert.Equal(t, untitledDesc, fixes[0].(map[string]any)[keyPath], "the dry run names the concept the line edit changes")
+	assert.Equal(t, untitledDesc, obj(fixes[0])[keyPath], "the dry run names the concept the line edit changes")
 
-	// 3. The plan, as the skill produces it: a path, what would change, the tool that changes it.
-	t.Logf("plan: %s — a link to %s in a Related section — memory_edit", canaryPath, beside[canaryPath])
-	t.Logf("plan: %s — a link to %s in a Related section — memory_edit", beaconPath, beside[beaconPath])
-	t.Logf("plan: notes/collector gains Retention from notes/collector-flow, which is deprecated, superseded_by notes/collector — memory_edit, memory_deprecate")
-	t.Logf("plan: %s — a refresh: stale_after moved — memory_store", retention)
-	t.Logf("plan: %s — a description from the first prose line — okf_lint fix: apply", untitledDesc)
-	assert.NotZero(t, bytes)
+	// The price of the pass to the plan, on this litter: the bounds the skill is held to.
+	assert.LessOrEqual(t, calls, curateMaxReads, "reads to the plan")
+	assert.Less(t, bytes, curateMaxBytes, "bytes to the plan")
+	t.Logf("to the plan: %d reads, %d B", calls, bytes)
 
 	// 4. What is written: each line with the version just read. The user said yes to all but the beacon.
 	write := func(name, args string) map[string]any {
@@ -135,7 +156,7 @@ func TestCuratePassOverALitter(t *testing.T) {
 		require.False(t, env.Result.IsError, "%s failed: %s", name, text)
 		return mustJSON(t, text)
 	}
-	link := write(toolMemoryEdit, `{"bundle":"ops","path":"`+canaryPath+`","section":"Related","append":true,"content":"The rollout convention this note follows: [deploys](/concepts/deploys.md).","expected_version":1}`)
+	link := write(toolMemoryEdit, `{"bundle":"ops","path":"`+canaryPath+`","section":"Related","append":true,"content":"Beside it by meaning: [`+linkTitle[canaryPath]+`](/`+beside[canaryPath]+`.md).","expected_version":1}`)
 	assert.Equal(t, true, link["changed"])
 	merged := write(toolMemoryEdit, `{"bundle":"ops","path":"notes/collector","section":"Retention","content":"One minute, no longer.","expected_version":1}`)
 	assert.Equal(t, "replace", merged["op"])
@@ -154,7 +175,7 @@ func TestCuratePassOverALitter(t *testing.T) {
 	assert.EqualValues(t, 0, after["stale"], "the refresh moved stale_after")
 	assert.EqualValues(t, 0, after["no_description"], "the line edit stored the description")
 	assert.EqualValues(t, 0, after["dangling_links"], "a link written with a leading slash resolves")
-	assert.Equal(t, "concepts/deploys", pathOf(read(toolMemoryGet, `{"bundle":"ops","path":"`+canaryPath+`"}`)["neighbors"].([]any)[0]))
+	assert.Equal(t, beside[canaryPath], pathOf(read(toolMemoryGet, `{"bundle":"ops","path":"`+canaryPath+`"}`)["neighbors"].([]any)[0]))
 	assert.Equal(t, "deprecated", read(toolMemoryGet, `{"bundle":"ops","path":"notes/collector-flow"}`)[keyStatus])
 	assert.Equal(t, false, read(toolMemoryGet, `{"bundle":"ops","path":"`+retention+`"}`)["stale"])
 	t.Logf("the pass: %d reads, %d B; the writes: 5", calls, bytes)
