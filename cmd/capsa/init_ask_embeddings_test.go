@@ -199,14 +199,13 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 	t.Cleanup(func() { initAsk = prev })
 	hosterScript := "\n1\n1\nhttps://api.example.com/v1\n" + askKey + "\n\n\n\n"
 	for name, tc := range map[string]struct {
-		line    string // the case's line of the env file written before the run, beside CAPSA_LOG_LEVEL
-		envKey  string // the case's setting of the environment, and its value
-		envVal  string
-		dim     int
-		input   bool
-		saved   string // what the env file holds for the width; a line that is not there is none
-		note    string // the line the document adds, and none
-		refused string // what the service answers of the file, and nothing: a value that is not a boolean is saved as it stood
+		line   string // the case's line of the env file written before the run, beside CAPSA_LOG_LEVEL
+		envKey string // the case's setting of the environment, and its value
+		envVal string
+		dim    int
+		input  bool
+		saved  string // what the env file holds for the width; a line that is not there is none
+		note   string // the line the document adds, and none
 	}{
 		"shipped width":                     {dim: capsa.VectorDim, input: true},
 		"the file's width":                  {line: "CAPSA_EMBEDDINGS_DIM=768\n", dim: 768, input: true, saved: "768"},
@@ -223,7 +222,6 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 		"a value that is not a number":      {line: "CAPSA_EMBEDDINGS_DIM=many\n", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("a value that is not a number")},
 		"input type off of the file":        {line: "CAPSA_EMBEDDINGS_INPUT_TYPE=false\n", dim: capsa.VectorDim, input: false},
 		"input type off of the environment": {envKey: initKeyEmbedInput, envVal: "false", dim: capsa.VectorDim, input: false},
-		"a value that is not a boolean":     {line: "CAPSA_EMBEDDINGS_INPUT_TYPE=x\n", dim: capsa.VectorDim, input: true, refused: "CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.envKey != "" {
@@ -237,10 +235,8 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 			require.NotNil(t, tries.embed)
 			assert.Equal(t, tc.dim, tries.embed.Dim, "the probe asks the width the saved configuration will use")
 			assert.Equal(t, tc.input, tries.embed.InputType, "the probe sends the input type the service will send")
-			cfg := savedLoad(t, in, initKeyEmbedDim, tc.saved, tc.note, tc.refused)
-			if tc.refused == "" {
-				assert.Equal(t, uint(tc.dim), cfg.VectorWidth(), "the service reads from the file the width the probe asked with")
-			}
+			cfg := savedLoad(t, in, initKeyEmbedDim, tc.saved, tc.note)
+			assert.Equal(t, uint(tc.dim), cfg.VectorWidth(), "the service reads from the file the width the probe asked with")
 		})
 	}
 
@@ -274,7 +270,7 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 			require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
 			require.NotNil(t, tries.rerank)
 			assert.Equal(t, tc.want, tries.rerank.API, "the probe sends the shape the saved configuration names, the host's guess when none")
-			cfg := savedLoad(t, in, initKeyRerankAPI, tc.saved, "", "")
+			cfg := savedLoad(t, in, initKeyRerankAPI, tc.saved, "")
 			assert.Equal(t, tc.saved, cfg.RerankAPI, "the service reads from the file the shape the probe asked with")
 		})
 	}
@@ -282,8 +278,234 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 
 // dimNote is the line the document adds when a width the service refuses was replaced.
 func dimNote(refused string) string {
-	return initKeyEmbedDim + ": " + refused + " is not a width the service takes (" + strconv.Itoa(initDimMin) + " to " +
-		strconv.Itoa(initDimMax) + "); the env file holds " + strconv.Itoa(capsa.VectorDim)
+	least, most := capsa.EmbeddingsDimBounds()
+	return initKeyEmbedDim + ": " + refused + " is not a width the service takes (" + strconv.Itoa(least) + " to " +
+		strconv.Itoa(most) + "); the env file holds " + strconv.Itoa(capsa.VectorDim)
+}
+
+// The wizard and Validate read one pair of bounds: at both ends the width saved is the one the
+// service takes, and one past either end is the product's — refused as Validate refuses it.
+func TestInitWidthBoundsAreTheServiceOnes(t *testing.T) {
+	least, most := capsa.EmbeddingsDimBounds()
+	for _, n := range []int{least - 1, least, most, most + 1} {
+		cfg := &capsa.Config{DatabaseURL: "postgres://capsa@127.0.0.1:5432/capsa", EmbeddingsDim: n}
+		serviceErr := cfg.Validate()
+		dim, refused := savedDim(nil, []envLine{{initKeyEmbedDim, strconv.Itoa(n)}})
+		if serviceErr != nil {
+			require.ErrorContains(t, serviceErr, "CAPSA_EMBEDDINGS_DIM must be from", "a width of %d", n)
+			assert.Equal(t, capsa.VectorDim, dim, "a width of %d: the product's is saved", n)
+			assert.Equal(t, strconv.Itoa(n), refused)
+			continue
+		}
+		assert.Equal(t, n, dim, "a width of %d stands as saved", n)
+		assert.Empty(t, refused)
+	}
+}
+
+// input_type: the wizard reads the saved value as the service does — the same spellings, no space taken
+// off, empty unset. What the probe sends is what the service reads from the file, and a value the service
+// refuses is the one the wizard names.
+func TestInitInputTypeReadAsTheServiceReadsIt(t *testing.T) {
+	clearSettings(t)
+	for name, line := range map[string]string{
+		"true, a space before it":       "CAPSA_EMBEDDINGS_INPUT_TYPE=' true'\n",
+		"true, a space inside it":       "CAPSA_EMBEDDINGS_INPUT_TYPE='tr ue'\n",
+		"1":                             "CAPSA_EMBEDDINGS_INPUT_TYPE=1\n",
+		"on, which the service refuses": "CAPSA_EMBEDDINGS_INPUT_TYPE=on\n",
+		"TRUE":                          "CAPSA_EMBEDDINGS_INPUT_TYPE=TRUE\n",
+		"empty, which is unset":         "",
+		"false":                         "CAPSA_EMBEDDINGS_INPUT_TYPE=false\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), initEnvName)
+			require.NoError(t, os.WriteFile(file, []byte(initKeyDatabaseURL+"=postgres://capsa@127.0.0.1:5432/capsa\n"+line), 0o600))
+			t.Setenv("ENV_FILE", file)
+			cfg, _, err := capsa.LoadConfigFrom(file)
+			old := oldEnv([]byte(line))
+			raw := ""
+			if len(old) == 1 {
+				raw = old[0].value
+			}
+			on, refused := savedInputType(nil, old)
+			if err != nil {
+				require.ErrorContains(t, err, initKeyEmbedInput+" must be a boolean")
+				assert.Equal(t, raw, refused, "the wizard names the value the service refuses")
+				return
+			}
+			assert.Empty(t, refused)
+			assert.Equal(t, cfg.EmbeddingsInputType, on, "the probe sends what the service reads")
+		})
+	}
+}
+
+// A saved input_type the service refuses, in the env file of the home: the setup asks on or off before the
+// embeddings' question — on every way, since none of them writes the setting — and the answer is written in the
+// place of the value. The probe sends it, and the service reads it from the file written.
+func TestInitAsksOverAnInputTypeTheServiceRefuses(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("PATH", clientsPath(t))
+	useDockerPath(t, true)
+	docker := &fakeDocker{}
+	port := freePort(t)
+	home := filepath.Join(t.TempDir(), "home")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	hosted := "1\n1\nhttps://api.example.com/v1\n" + askKey + "\n\n\n"
+	for name, tc := range map[string]struct {
+		line   string // the env file's value, as it stands
+		way    string // the answers after the question of the input type: the way, then the rest
+		answer string // the answer to the question of the input type
+		on     bool
+		probed bool // whether the way tries a provider
+		envURL bool // the environment names the base URL: the question of the embeddings is not asked
+	}{
+		"a value that is not a boolean, the default": {line: "x", way: hosted, answer: "\n", on: true, probed: true},
+		"true with a space before it, off chosen":    {line: "' true'", way: hosted, answer: "2\n", on: false, probed: true},
+		"on, which the service refuses":              {line: "on", way: "2\n\n\n", answer: "\n", on: true},
+		"none for now, off":                          {line: "yes", way: "4\n\n\n", answer: "2\n", on: false},
+		"the environment's base URL, off":            {line: "x", way: "\n", answer: "2\n", on: false, envURL: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.envURL {
+				t.Setenv(initKeyEmbedURL, "https://env.example/v1")
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, initEnvName),
+				[]byte("CAPSA_LOG_LEVEL=info\n"+initKeyEmbedInput+"="+tc.line+"\n"), 0o600))
+			tries := useTries(t, true)
+			var out bytes.Buffer
+			prev := initAsk
+			t.Cleanup(func() { initAsk = prev })
+			// The script answers first the confirm over the env file that stands, then the way of the database; the
+			// question of the input type comes next, and the last empty line is the clients'.
+			in := &initOptions{httpPort: port, databasePort: initDatabasePort, home: home}
+			raw := oldValue(in.oldFile(), initKeyEmbedInput)
+			initAsk = func(<-chan os.Signal) initAsker { return scripted("\n1\n"+tc.answer+tc.way+"\n", &out) }
+			require.NoError(t, in.setup(context.Background(), docker, filepath.Join(home, initEnvName), func(string) bool { return false }))
+			question := initKeyEmbedInput + " in the env file is " + strconv.Quote(raw) + ": the service takes true or false, as written.\n" +
+				"Send the input type on each request?\n  1) On\n  2) Off\nChoose 1-2 [1]: "
+			assert.Contains(t, out.String(), question, "the value is named as it stands, and on is the default")
+			assert.Less(t, strings.Index(out.String(), "How does this home get its database?"), strings.Index(out.String(), "Send the input type"),
+				"asked after the way of the database, before the providers'")
+			if tc.probed {
+				require.NotNil(t, tries.embed)
+				assert.Equal(t, tc.on, tries.embed.InputType, "the probe sends the answer, as the service will read it")
+			}
+			cfg := savedLoad(t, in, initKeyEmbedInput, strconv.FormatBool(tc.on), "")
+			assert.Equal(t, tc.on, cfg.EmbeddingsInputType, "the service reads the answer from the file written")
+		})
+	}
+}
+
+// At the command, a saved input_type the service refuses is never left standing by a run that ends well: one of
+// the environment's stops the setup with a usage error that names the variable, its value as it stands and the
+// shell it stands in — nothing is written; without a terminal the one of the env file stops the same way, naming
+// the file, before an existing server is reached.
+func TestInitStopsOverAnInputTypeTheServiceRefuses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		terminal bool
+		inShell  bool   // the value stands in the shell; else in the env file of the home
+		server   bool   // --database names a server that does not answer
+		script   string // the answers before the stop, at a terminal
+		where    string // where the error says the value stands: a prefix, the file's path after it
+	}{
+		"the shell's, at a terminal":        {terminal: true, inShell: true, script: "1\n", where: "in this shell"},
+		"the file's, without a terminal":    {where: "in "},
+		"the shell's, without a terminal":   {inShell: true, where: "in this shell"},
+		"the file's, on an existing server": {server: true, where: "in "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearSettings(t)
+			useDocker(t, &fakeDocker{})
+			useDockerPath(t, true)
+			useTerminal(t, tc.terminal)
+			home := filepath.Join(t.TempDir(), "home")
+			envFile := filepath.Join(home, initEnvName)
+			args := []string{"init", "--home", home, "--http-port", freePort(t)}
+			switch {
+			case tc.inShell:
+				t.Setenv(initKeyEmbedInput, " true")
+				if tc.terminal {
+					useAsk(t, tc.script)
+				}
+			default:
+				require.NoError(t, os.MkdirAll(home, 0o700))
+				if tc.server {
+					args = append(args, "--database", "postgres://u@"+closedPort(t)+"/capsa")
+				}
+				require.NoError(t, os.WriteFile(envFile, []byte(initKeyEmbedInput+"=' true'\n"), 0o600))
+				args = append(args, "--yes")
+			}
+			code, out := runArgs(t, args...)
+			assert.Equal(t, exitUsage, code, out.stderr)
+			assert.Empty(t, out.stdout, "no document: the run wrote nothing")
+			assert.Contains(t, out.stderr, "error: "+initKeyEmbedInput+` is " true" `+tc.where, "the variable and its value as it stands, with a space before it")
+			assert.True(t, strings.HasSuffix(out.stderr, "run `capsa --help` for usage\n"), "the stop is the last line: no question follows it")
+			if tc.inShell {
+				assert.NoDirExists(t, home, "nothing is written")
+				return
+			}
+			got, err := os.ReadFile(envFile)
+			require.NoError(t, err)
+			assert.Equal(t, initKeyEmbedInput+"=' true'\n", string(got), "the env file stands as it was")
+			assert.NoFileExists(t, filepath.Join(home, initComposeName))
+		})
+	}
+}
+
+// At the command, with the default home: the end names a .env of the working directory, which every command run
+// from there with no ENV_FILE reads before the file the wizard wrote — and names none without one, or when
+// ENV_FILE names a file.
+func TestInitEndNamesTheDotEnvOfTheWorkingDirectory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dotEnv bool // a .env stands in the working directory
+		named  bool // ENV_FILE names a file
+		note   bool // the end names the .env
+	}{
+		"a .env here":                  {dotEnv: true, note: true},
+		"no .env here":                 {},
+		"a .env here, ENV_FILE naming": {dotEnv: true, named: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearSettings(t)
+			home := t.TempDir()
+			previous := capsa.SetHomeLookup(func() (string, error) { return home, nil })
+			t.Cleanup(func() { capsa.SetHomeLookup(previous) })
+			defaultHome, err := capsa.DefaultHome()
+			require.NoError(t, err)
+			useDocker(t, &fakeDocker{})
+			useDockerPath(t, true)
+			useProbe(t, refused)
+			useTerminal(t, false)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			if tc.dotEnv {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, initEnvName), []byte("CAPSA_LOG_LEVEL=info\n"), 0o600))
+			}
+			if tc.named {
+				named := filepath.Join(dir, "named.env")
+				require.NoError(t, os.WriteFile(named, []byte("CAPSA_LOG_LEVEL=info\n"), 0o600))
+				t.Setenv("ENV_FILE", named)
+			}
+			prev := os.Args
+			os.Args = []string{"capsa", "init", "--http-port", freePort(t)}
+			t.Cleanup(func() { os.Args = prev })
+			read := capsys(t)
+			code := run()
+			out := read()
+			var doc initDoc
+			require.NoError(t, json.Unmarshal([]byte(out.stdout), &doc), out.stdout)
+			assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
+			assert.Equal(t, filepath.Join(defaultHome, initEnvName), doc.EnvFile)
+			note := "a " + initEnvName + " stands in the working directory and is read first by every capsa command run from it " +
+				"with no ENV_FILE — not the env file written here; name ENV_FILE=" + shQuote(doc.EnvFile) + " on each command, or move that file"
+			if tc.note {
+				assert.Equal(t, []string{note}, doc.Notes)
+				assert.Contains(t, out.stderr, note+"\n")
+			} else {
+				assert.Empty(t, doc.Notes)
+				assert.NotContains(t, out.stderr, "stands in the working directory")
+			}
+		})
+	}
 }
 
 // exportedNote is the line the default home's document adds for a setting the shell holds over the file's line.
@@ -294,7 +516,7 @@ func exportedNote(key string) string {
 
 // savedLoad pins the three readings of a saved setting: the env file holds what the probe asked with
 // (saved, for key), the document says note and nothing else, and the service loads the file.
-func savedLoad(t *testing.T, in *initOptions, key, saved, note, refused string) capsa.Config {
+func savedLoad(t *testing.T, in *initOptions, key, saved, note string) capsa.Config {
 	t.Helper()
 	lines := initEnv(in, initModeDatabase, "postgres://capsa@127.0.0.1:5432/capsa", os.Environ(), in.oldFile())
 	assert.Equal(t, saved, envMap(lines)[key], "the env file saves the value the probe asked with")
@@ -306,11 +528,7 @@ func savedLoad(t *testing.T, in *initOptions, key, saved, note, refused string) 
 	// The load sets the file's settings in the process: they are unset first, and so they stand at the end.
 	clearSettings(t)
 	cfg, _, err := capsa.LoadConfigFrom(file)
-	if refused != "" {
-		require.ErrorContains(t, err, refused)
-		return capsa.Config{}
-	}
-	require.NoError(t, err)
+	require.NoError(t, err, "the file written loads")
 	return cfg
 }
 
@@ -707,4 +925,27 @@ func TestInitTryIsOneCall(t *testing.T) {
 	err = tryRerank(context.Background(), &rerank.Config{BaseURL: srv.URL + "/v1", APIKey: askKey, Model: "r", API: rerank.API("other")})
 	require.Error(t, err)
 	assert.Equal(t, before, rerankCalls, "an address or a shape that is not one is refused before any call")
+}
+
+// The end names the file that wins: a .env of the working directory is read before the default home's file by
+// every command run from there with no ENV_FILE. No line without one, and none when ENV_FILE names a file.
+func TestInitReadFirstNamesTheFileThatWins(t *testing.T) {
+	clearSettings(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("ENV_FILE", "")
+	envPath := filepath.Join(dir, "home", initEnvName)
+	dotEnv := filepath.Join(dir, initEnvName)
+	require.NoError(t, os.WriteFile(dotEnv, []byte("CAPSA_LOG_LEVEL=info\n"), 0o600))
+	note := initReadFirst(capsa.EnvFileOf(os.Getenv("ENV_FILE")), envPath)
+	assert.Contains(t, note, "a .env stands in the working directory and is read first", "the file is named as EnvFileOf names it, for the directory it stands in")
+	assert.Contains(t, note, "ENV_FILE="+shQuote(envPath))
+
+	require.NoError(t, os.Remove(dotEnv))
+	assert.Empty(t, initReadFirst(capsa.EnvFileOf(os.Getenv("ENV_FILE")), envPath), "no .env here: nothing to name")
+
+	named := filepath.Join(dir, "named.env")
+	require.NoError(t, os.WriteFile(named, []byte("CAPSA_LOG_LEVEL=info\n"), 0o600))
+	t.Setenv("ENV_FILE", named)
+	assert.Empty(t, initReadFirst(capsa.EnvFileOf(os.Getenv("ENV_FILE")), envPath), "a file ENV_FILE names wins: nothing to name")
 }

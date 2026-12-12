@@ -1262,3 +1262,17 @@ func TestDatabasePrintsNoPassword(t *testing.T) {
 	assert.Equal(t, `work=postgres://u:***@10.0.0.2:5432/work`, db.String())
 	assert.Equal(t, `[]capsa.Database{work=postgres://u:***@10.0.0.2:5432/work}`, fmt.Sprintf("%#v", []Database{db}))
 }
+
+// EmbeddingsDimBounds is the pair Validate reads: a width at either end is taken, one past it refused.
+func TestEmbeddingsDimBoundsAreWhatValidateReads(t *testing.T) {
+	least, most := EmbeddingsDimBounds()
+	assert.Equal(t, minEmbeddingsDim, least)
+	assert.Equal(t, maxEmbeddingsDim, most)
+	for _, n := range []int{least, most} {
+		require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: n}).Validate(), "a width of %d", n)
+	}
+	for _, n := range []int{least - 1, most + 1} {
+		require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: n}).Validate(),
+			"CAPSA_EMBEDDINGS_DIM must be from", "a width of %d", n)
+	}
+}
