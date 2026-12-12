@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The column of a base's database is absent on every row that stood before it: a bundle made as the rows are made
@@ -35,4 +37,37 @@ func TestBundleDatabaseIsAbsentUntilARowNamesOne(t *testing.T) {
 	raw, err := json.Marshal(stored)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "database", "no answer carries the name")
+}
+
+// A bundle is stored as it is given: the row names the database of its own, a taken slug is refused with nothing
+// written, and a refresh of the metadata leaves the name as it stands.
+func TestStoreBundleNamesTheDatabaseAndNeverUpdates(t *testing.T) {
+	s, db := opened(t)
+	ctx := t.Context()
+	registry := store.DraftBundle("kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	registry.Database = "b_kb_da1b528"
+	stored, err := s.StoreBundle(ctx, registry, nil)
+	require.NoError(t, err)
+	assert.Equal(t, registry.ID, stored.ID, "the id is the caller's")
+	assert.Equal(t, "b_kb_da1b528", stored.Database)
+
+	// The base's row in its own database: the same id, slug and data, and no database.
+	_, err = s.StoreBundle(ctx, &store.Bundle{ID: registry.ID, Slug: "kb", Title: "Knowledge", OKFVersion: "0.3", Settings: json.RawMessage(`{}`)}, nil)
+	require.Error(t, err, "a slug that stands is refused")
+	assert.Contains(t, err.Error(), "is taken")
+
+	if _, err := s.UpsertBundle(ctx, "kb", "Knowledge, again", "", "0.3", json.RawMessage(`{"embedding":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := s.GetBundle(ctx, "kb")
+	require.NoError(t, err)
+	assert.Equal(t, "b_kb_da1b528", kept.Database, "a refresh leaves the name")
+	assert.Equal(t, "Knowledge, again", kept.Title)
+
+	// A row that cannot be written takes the bundle with it, and none stands under another slug.
+	_, err = s.StoreBundle(ctx, &store.Bundle{Slug: "refused", OKFVersion: "0.3"}, &store.AuditRow{Action: "bundle.create", Extra: map[string]any{"bad": make(chan int)}})
+	require.Error(t, err)
+	var stands int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM bundles WHERE slug IN ('kb', 'refused')`).Scan(&stands))
+	assert.Equal(t, 1, stands)
 }
