@@ -135,6 +135,86 @@ func TestMCPCmdServerAlone(t *testing.T) {
 	assert.Contains(t, out.stderr, "capsa mcp, capsa import and capsa export are the server's clients")
 }
 
+// The rule of the bridge's configuration, in the cases the tests above leave. The door is decided by
+// the first source that names a server: the process's environment, else the env file the load reads.
+// The environment's server beside a database the home's env file names is the bridge: that file is
+// the server's own configuration on this machine. A server a file alone names is the bridge with the
+// file's, and a database beside it — in the same file, or in the environment — is one door too many.
+func TestMCPCmdTheRuleOfItsConfiguration(t *testing.T) {
+	const dsn = "postgres://nobody@127.0.0.1:1/capsa" // never opened
+	for _, tt := range []struct {
+		name string
+		// env is the process's environment before any file; home and named are the two env files.
+		env           map[string]string
+		home, named   string
+		wantExit      int
+		want, notWant string
+	}{
+		{
+			name:     "the environment's server beside the home's file naming the database: the bridge",
+			env:      map[string]string{serverEnv: "http://" + closedPort(t), tokenEnv: "mem_not_a_token"},
+			home:     "CAPSA_DATABASE_URL=" + dsn + "\n",
+			wantExit: exitFail, want: "CAPSA_SERVER_URL", notWant: "both set",
+		},
+		{
+			name:     "a file alone names the server, and the same file the database: refused",
+			named:    "CAPSA_SERVER_URL=http://127.0.0.1:1\nCAPSA_TOKEN=mem_not_a_token\nCAPSA_DATABASE_URL=" + dsn + "\n",
+			wantExit: exitUsage, want: "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set",
+		},
+		{
+			name:     "a file alone names the server, and the environment the database: refused",
+			env:      map[string]string{envDatabaseURL: dsn},
+			named:    "CAPSA_SERVER_URL=http://127.0.0.1:1\nCAPSA_TOKEN=mem_not_a_token\n",
+			wantExit: exitUsage, want: "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set",
+		},
+		{
+			name:     "the home's file names the server and the database: refused",
+			home:     "CAPSA_SERVER_URL=http://127.0.0.1:1\nCAPSA_TOKEN=mem_not_a_token\nCAPSA_DATABASE_URL=" + dsn + "\n",
+			wantExit: exitUsage, want: "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearSettings(t)
+			if tt.named == "" {
+				t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+			} else {
+				path := filepath.Join(t.TempDir(), "client.env")
+				require.NoError(t, os.WriteFile(path, []byte(tt.named), 0o600))
+				t.Setenv("ENV_FILE", path)
+			}
+			homeWithEnvFile(t, tt.home)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			code, out := runArgs(t, cmdMCP)
+			assert.Equal(t, tt.wantExit, code, out.stderr)
+			assert.Contains(t, out.stderr, tt.want)
+			if tt.notWant != "" {
+				assert.NotContains(t, out.stderr, tt.notWant)
+			}
+			assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
+		})
+	}
+}
+
+// The environment naming the server makes the bridge the environment's: its server and its token,
+// and no file overrides the two. A file named by ENV_FILE names another server and a token the door
+// takes; the environment's server is asked all the same, with the environment's token, and refused.
+func TestMCPCmdTheEnvironmentsTwoValuesAreTheBridges(t *testing.T) {
+	address, plain := mcpDoor(t)
+	clearSettings(t)
+	path := filepath.Join(t.TempDir(), "client.env")
+	require.NoError(t, os.WriteFile(path, []byte("CAPSA_SERVER_URL=http://"+closedPort(t)+"\nCAPSA_TOKEN="+plain+"\n"), 0o600))
+	t.Setenv("ENV_FILE", path)
+	t.Setenv(serverEnv, address)
+	t.Setenv(tokenEnv, "mem_not_a_token")
+	code, out := runArgs(t, cmdMCP)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "CAPSA_TOKEN is not an active token", "the environment's server, asked with the environment's token")
+	assert.NotContains(t, out.stderr, plain)
+	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
+}
+
 // mcpDoor starts the server's own /mcp on a real server, the door the bridge is
 // carried to, with one token of read,write. It needs a database: teststore's.
 func mcpDoor(t *testing.T) (address, token string) {
