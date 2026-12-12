@@ -94,7 +94,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
       { query: 'how to roll back a release', bundle: '', tool: 'memory_search', mode: 'fts', times: 1, results: 3, top_score: 1.5, low_confidence: true, first_at: '2026-01-06T10:00:00Z', last_at: '2026-01-07T09:00:00Z' },
     ],
   })
-  assert.match(rows, /<p class="miss-counts"><span class="num">12<\/span> searches · <span class="num">2<\/span> found nothing · <span class="num">1<\/span> weakly<\/p>/)
+  assert.match(rows, /<p class="miss-counts"><span class="num">12<\/span> searches · <span class="num">3<\/span> questions with nothing or a weak answer<\/p>/)
   assert.match(rows, /<span class="miss-words"><a href="\/admin\/search">when do the proofs have to be checked<\/a><\/span>/)
   assert.match(rows, /<a href="\/admin\/browse\/guide" class="miss-bundle"><svg[\s\S]*?<\/svg>guide<\/a>/)
   assert.match(rows, /<span>asked <span class="num">4<\/span> times<\/span><span class="miss-outcome">found nothing<\/span>/)
@@ -106,4 +106,6 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const inline = misses({ ...window, rows: [{ query: 'roll back', bundle: 'guide', tool: 'memory_search', mode: 'fts', times: 2, results: 0, last_at: '2026-01-07T09:00:00Z' }] }, () => {})
   assert.match(inline, /<button type="button" class="miss-words">roll back<\/button>/)
   assert.doesNotMatch(inline, /href="\/admin\/search"/)
+  // One line on the list: the count is in the singular.
+  assert.match(misses({ ...window, empty: 0, weak: 1, rows: [{ query: 'roll back', bundle: 'guide', mode: 'fts', times: 1, results: 2, low_confidence: true, last_at: '2026-01-07T09:00:00Z' }] }), /<span class="num">1<\/span> question with nothing or a weak answer/)
 })

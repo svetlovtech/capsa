@@ -116,8 +116,9 @@ owner · Sign out
 **Today** (`/`). One sentence of health from `/healthz` and `/status` — each figure
 a way to the screen that says more, the one that needs the person in the warning
 ink. The hero's figure is the share of the chunks with a vector of the configured
-identity. Then the newest eight changes; **the open work**, the whole width of its
-row; and the sections. A mount reads, a reload reads again; nothing is polled.
+identity. Then the newest eight changes, beside what the agents asked and did
+not find; **the open work**, the whole width of its row; the bundles and the
+sections. A mount reads, a reload reads again; nothing is polled.
 
 
 The open work is the agent's brief made for a person: the tasks in progress of
@@ -140,32 +141,31 @@ words, the base as a way to its catalogue, «asked N times», what was found and
 how long ago. The words are the way to read what the search answered: Search
 opens with them in its field and runs them there — the words travel in the
 page's memory, never in the address. «Every one» goes to the whole list, whose
-one home is Search. The card stands after the open work, beside the sections; a
-session is answered the bases it is given, and a failure of the read is the
-card's own line.
+one home is Search. The card stands beside the changes, in sight at 1440×900
+without a scroll; a session is answered the bases it is given, and a failure
+of the read is the card's own line.
 
 ```
 Today
 KNOWLEDGE INDEX   80%  [stack]   │ Totals: Bundles 3 · Concepts 412
 capsa is answering. Search by words alone — no embeddings provider; 400 of 500 chunks
 indexed. The index: System            (400 of 500 chunks indexed)
-Bundles   Browse                  │ What the agents changed
-Name · Concepts · Indexed         │ 2 min  agent  task.claim
-guide  230  1,480 / 1,480         │ 2 min  agent  task.done
-paper  182    980 / 1,020         │ … (eight rows)
+What the agents changed              │ What the agents asked and did not find   Every one
+2 min  agent  task.claim  guide      │ 12 searches · 2 found nothing · 1 weakly
+2 min  agent  task.done   guide      │ when do the proofs have to be checked
+… (eight rows)                      │ guide · asked 4 times · found nothing · 3 min ago
+                                    │ roll back a release
+                                    │ every base · asked 2 times · found weakly · 3 hits
 The open work                                              Every board
 2 in progress · 5 open
 Write a legend         held by p…          tasks/legend · guide since 22 min
 Check the proofs             ready        tasks/proofs · guide
 Draft the index       blocked by 2        tasks/index · paper
 guide · and 4 more
-What the agents asked and did not find                       Every one
-12 searches · 2 found nothing · 1 weakly
-when do the proofs have to be checked
-guide · asked 4 times · found nothing · 3 min ago
-roll back a release
-every base · asked 2 times · found weakly · 3 hits · 1 hour ago
-The sections: Search · Memory · Tasks · Activity · System
+Bundles                             │ The sections: Search · Memory · Tasks · Activity · System
+Name · Concepts · Indexed
+guide  230  1,480 / 1,480
+paper  182    980 / 1,020
 ```
 
 **The login.** A form with two fields and one button; the focus lands on the

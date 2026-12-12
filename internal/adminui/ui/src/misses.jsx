@@ -110,32 +110,18 @@ export function MissList({ data, onAsk }) {
   if (!data) return <p className="muted">Reading the searches…</p>
   const days = data.days
   if (data.searches === 0) return <p className="muted">No search of the agents in the last {days} days yet</p>
-  const since =
-    data.since && new Date(data.since).getTime() > new Date(data.from).getTime() ? (
-      <>
-        {' '}
-        The log holds the searches of these days since <When at={data.since} className="num" /> alone.
-      </>
-    ) : null
   if (data.rows.length === 0) {
-    return (
-      <p className="muted">
-        Every search of the last {days} days found something — {data.searches.toLocaleString()} of them.{since}
-      </p>
-    )
+    return <p className="muted">Every search of the last {days} days found something — {data.searches.toLocaleString()} of them</p>
   }
   return (
     <>
+      // The counts are the list's lines — a wording, a tool, a mode and a base —
+      // said as questions, beside the searches of the window: a line is asked
+      // more than once.
       <p className="miss-counts">
-        <span className="num">{data.searches.toLocaleString()}</span> searches · <span className="num">{data.empty.toLocaleString()}</span>{' '}
-        found nothing
-        {data.weak > 0 && (
-          <>
-            {' · '}
-            <span className="num">{data.weak.toLocaleString()}</span> weakly
-          </>
-        )}
-        {since}
+        <span className="num">{data.searches.toLocaleString()}</span> searches ·{' '}
+        <span className="num">{(data.empty + data.weak).toLocaleString()}</span> question
+        {data.empty + data.weak === 1 ? '' : 's'} with nothing or a weak answer
       </p>
       <ol className="misses">
         {data.rows.map((row) => (
