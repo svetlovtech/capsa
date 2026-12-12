@@ -286,6 +286,12 @@ func dimNote(refused string) string {
 		strconv.Itoa(initDimMax) + "); the env file holds " + strconv.Itoa(capsa.VectorDim)
 }
 
+// exportedNote is the line the default home's document adds for a setting the shell holds over the file's line.
+func exportedNote(key string) string {
+	return key + " is exported in this shell and wins over the default home's env file: every later capsa " +
+		"command reads it — unset it in the shell"
+}
+
 // savedLoad pins the three readings of a saved setting: the env file holds what the probe asked with
 // (saved, for key), the document says note and nothing else, and the service loads the file.
 func savedLoad(t *testing.T, in *initOptions, key, saved, note, refused string) capsa.Config {
@@ -487,6 +493,87 @@ func TestInitNoneForNowWithAFallbackExported(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With the default home the environment wins over its file, a value it holds blank too, and the wizard cannot
+// change a shell: the document names each setting of a provider the shell holds over a line of the file that
+// reads otherwise, and none where the two read the same.
+func TestInitDefaultHomeNamesWhatTheShellHoldsOverTheFile(t *testing.T) {
+	clearSettings(t)
+	typed := strings.Join([]string{"typ", "ed-", "key"}, "")
+	fallback := initFromEnv + "FALLBACK_URL"
+	old := []envLine{{initKeyEmbedDim, "768"}, {initKeyRerankAPI, "cohere"}}
+	for name, tc := range map[string]struct {
+		environ []string   // what the shell holds
+		answers []envLine  // what the questions answered
+		decided [][]string // the keys the questions decided
+		key     string     // the line looked at, and what the env file holds for it
+		line    string
+		notes   []string
+	}{
+		"nothing in the shell":                       {key: initKeyEmbedDim, line: "768"},
+		"the shell's width, one the service takes":   {environ: []string{initKeyEmbedDim + "=768"}, key: initKeyEmbedDim, line: "768"},
+		"the shell's shape, with blanks around it":   {environ: []string{initKeyRerankAPI + "= cohere "}, key: initKeyRerankAPI, line: "cohere"},
+		"a blank width of the shell over the file's": {environ: []string{initKeyEmbedDim + "=  "}, key: initKeyEmbedDim, line: "768", notes: []string{exportedNote(initKeyEmbedDim)}},
+		"a width the shell holds, refused":           {environ: []string{initKeyEmbedDim + "=3000"}, key: initKeyEmbedDim, line: "1024", notes: []string{dimNote("3000"), exportedNote(initKeyEmbedDim)}},
+		"a blank key of the shell, an answer typed":  {environ: []string{initKeyEmbedKey + "= "}, answers: []envLine{{initKeyEmbedKey, typed}}, decided: [][]string{initEmbedKeys}, key: initKeyEmbedKey, line: typed, notes: []string{exportedNote(initKeyEmbedKey)}},
+		"the shell's key, the answer the same":       {environ: []string{initKeyEmbedKey + "=" + typed}, answers: []envLine{{initKeyEmbedKey, typed}}, decided: [][]string{initEmbedKeys}, key: initKeyEmbedKey, line: typed},
+		"the shell's fallback over a cleared one":    {environ: []string{fallback + "=https://fb.example/v1"}, decided: [][]string{initEmbedFallbackKeys}, key: fallback, line: "", notes: []string{exportedNote(fallback) + ", or name the first endpoint (" + initKeyEmbedURL + ") in the env file"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := &initOptions{httpPort: "8116", defaultHome: true}
+			for _, keys := range tc.decided {
+				in.decide(tc.answers, keys)
+			}
+			got := envMap(initEnv(in, initModeDatabase, "postgres://x", tc.environ, old))
+			assert.Equal(t, tc.line, got[tc.key], "the env file saves the file's own reading")
+			assert.Equal(t, tc.notes, in.notes, "the document names what the shell holds over the file, and nothing else")
+		})
+	}
+}
+
+// At the command, a blank width exported in the process over the env file's, with the default home: the file
+// saves the file's width, the document names the variable, and a later command reads the product's width while
+// the variable stands — unset, as the document says, it reads the file's.
+func TestInitBlankWidthExportedWithTheDefaultHome(t *testing.T) {
+	clearSettings(t)
+	home := t.TempDir()
+	previous := capsa.SetHomeLookup(func() (string, error) { return home, nil })
+	t.Cleanup(func() { capsa.SetHomeLookup(previous) })
+	defaultHome, err := capsa.DefaultHome()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(defaultHome, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(defaultHome, initEnvName), []byte("CAPSA_EMBEDDINGS_DIM=768\n"), 0o600))
+	useDocker(t, &fakeDocker{})
+	useDockerPath(t, true)
+	useProbe(t, refused)
+	useTerminal(t, true)
+	useTries(t, true)
+	t.Setenv(initKeyEmbedDim, " ")
+	// The script answers first the confirm over the env file that stands, then the way, the provider, the
+	// reranker and the clients.
+	useAsk(t, "\n1\n1\nhttps://api.example.com/v1\n"+askKey+"\n\n\n\n")
+	code, out, doc := initRun(t, "init", "--http-port", freePort(t))
+	assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
+	assert.Equal(t, filepath.Join(defaultHome, initEnvName), doc.EnvFile)
+	assert.Equal(t, []string{exportedNote(initKeyEmbedDim)}, doc.Notes)
+	assert.Contains(t, out.stderr, exportedNote(initKeyEmbedDim)+"\n")
+	got, err := godotenv.Read(doc.EnvFile)
+	require.NoError(t, err)
+	assert.Equal(t, "768", got[initKeyEmbedDim], "the file saves the file's width: the shell's blank one is no value")
+
+	// A later command reads the default home's file with no ENV_FILE: the environment wins over it, and the
+	// blank width is read as none — the product's. The variable is exported again: the run above set the
+	// file's settings in the process.
+	require.NoError(t, os.Unsetenv("ENV_FILE"))
+	t.Setenv(initKeyEmbedDim, " ")
+	cfg, err := capsa.LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, uint(capsa.VectorDim), cfg.VectorWidth(), "while the variable stands, the service reads the product's width")
+	require.NoError(t, os.Unsetenv(initKeyEmbedDim))
+	cfg, err = capsa.LoadConfig("")
+	require.NoError(t, err, "unset, as the document says: the later command runs")
+	assert.Equal(t, uint(768), cfg.VectorWidth(), "and reads the file's width")
 }
 
 // The env file holds what the answers made of their keys: what the file held and the environment holds of

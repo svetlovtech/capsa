@@ -488,23 +488,34 @@ func initEnv(in *initOptions, mode, databaseURL string, environ []string, old []
 		}
 	}
 	in.notes = nil
+	dim, refusedDim := savedDim(environ, old)
 	if i := slices.IndexFunc(passed, func(l envLine) bool { return l.key == initKeyEmbedDim }); i >= 0 {
-		dim, refused := savedDim(environ, old)
 		passed[i].value = strconv.Itoa(dim)
-		if refused != "" {
+		if refusedDim != "" {
 			in.notes = append(in.notes, fmt.Sprintf("%s: %s is not a width the service takes (%d to %d); the env file holds %d",
-				initKeyEmbedDim, refused, initDimMin, initDimMax, dim))
+				initKeyEmbedDim, refusedDim, initDimMin, initDimMax, dim))
 		}
 	}
 	if in.defaultHome {
-		// The environment wins over the default home's file, and the wizard cannot change a shell.
-		for _, k := range slices.Sorted(maps.Keys(in.decided)) {
-			if strings.TrimSpace(envSetting(environ, k)) == "" {
-				continue
+		// The environment wins over the default home's file, a value it holds blank too, and the wizard cannot
+		// change a shell: the document names each setting of a provider the shell holds over a line of the file
+		// that reads otherwise, and none where the two read the same.
+		written := slices.Concat(passed, in.answers)
+		firstEndpoint := slices.ContainsFunc(written, func(l envLine) bool {
+			return l.key == initKeyEmbedURL && l.value != ""
+		})
+		exported := map[string]bool{}
+		for _, l := range written {
+			v, inShell := envNamed(environ, l.key)
+			same := strings.TrimSpace(v) != "" && strings.TrimSpace(v) == strings.TrimSpace(l.value)
+			if inShell && initProviderKey(l.key) && !same {
+				exported[l.key] = true
 			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(exported)) {
 			note := k + " is exported in this shell and wins over the default home's env file: every later capsa " +
 				"command reads it — unset it in the shell"
-			if k == initFromEnv+"FALLBACK_URL" || k == initFromEnv+"FALLBACK_API_"+"KEY" {
+			if !firstEndpoint && (k == initFromEnv+"FALLBACK_URL" || k == initFromEnv+"FALLBACK_API_"+"KEY") {
 				note += ", or name the first endpoint (" + initKeyEmbedURL + ") in the env file"
 			}
 			in.notes = append(in.notes, note)

@@ -86,12 +86,20 @@ func savedSetting(environ []string, old []envLine, key string) string {
 // envSetting is a key's value in an environment as a list of KEY=value: the first one's, as written,
 // and none when the list names it not.
 func envSetting(environ []string, key string) string {
+	v, _ := envNamed(environ, key)
+	return v
+}
+
+// envNamed is envSetting, and says whether the environment names the key at all. A value it holds
+// blank is named: the service reads it as no value, and under the default home it stands over the
+// file's line all the same.
+func envNamed(environ []string, key string) (string, bool) {
 	for _, kv := range environ {
 		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
-			return v
+			return v, true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // The width the service takes of CAPSA_EMBEDDINGS_DIM, as Validate refuses one outside it.
