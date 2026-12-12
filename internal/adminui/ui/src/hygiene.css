@@ -218,12 +218,14 @@
     grid-column: 1 / -1;
   }
 
-  /* The column's name stands over its value, in the head's own ink and size. */
+  /* The column's name stands over its value, in the head's own ink, size and
+     font — a cell of the code's font does not give it to its name. */
   .hyg-cards .table td::before {
     content: attr(data-label);
     display: block;
     margin-bottom: var(--space-1);
     color: var(--color-muted);
+    font-family: var(--font-body);
     font-size: var(--text-xs);
     font-weight: 600;
   }
