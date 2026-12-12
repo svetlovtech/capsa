@@ -50,7 +50,9 @@ type ownBase struct {
 	p    *testdb.PG
 }
 
-func ownBaseOf(t *testing.T) *ownBase {
+// ownBaseOf wires ownBase; set changes the configuration before anything is opened (a hand-built Config has every
+// other setting at its zero value — the normalised words off, for one).
+func ownBaseOf(t *testing.T, set ...func(*Config)) *ownBase {
 	t.Helper()
 	p := doorDatabase(t)
 	dropDatabases(t, p, `capsa_template`)
@@ -60,6 +62,9 @@ func ownBaseOf(t *testing.T) *ownBase {
 	})
 	on := doorConfig(p.URL)
 	on.DatabasePerBase = true
+	for _, f := range set {
+		f(on)
+	}
 	home, _, _, err := on.NewStore(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = home.Close() })
@@ -209,6 +214,27 @@ func TestWithTheSettingOnAFirstWriteMakesABaseInItsOwnDatabase(t *testing.T) {
 	t.Cleanup(func() { _ = draft.Close() })
 	assert.Equal(t, 1, rowsOf(ctx, t, draft, `SELECT count(*) FROM concepts`))
 	assert.Zero(t, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM concepts WHERE bundle_id = $1`, b.ID))
+}
+
+// With the setting on, the nearest words are asked of the base's own database: a word one letter off finds, through
+// the fallback and by name, a concept of a base that lives outside the home — and the answer names the fallback.
+func TestWithTheSettingOnTheNearestWordsAreAskedOfTheBaseDatabase(t *testing.T) {
+	s := ownBaseOf(t, func(c *Config) { c.FTSNorm = true })
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, _, err := svc.PutConcept(ctx, tok, "draft-notes", "backup", "---\ntype: Playbook\n---\nnightly backup of the vault\n")
+	require.NoError(t, err)
+	b, err := home.GetBundle(ctx, "draft-notes")
+	require.NoError(t, err)
+	require.NotEmpty(t, b.Database)
+	assert.Zero(t, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM concepts WHERE bundle_id = $1`, b.ID), "the concept is not in the home")
+
+	res, err := svc.Search(ctx, tok, &service.Query{Text: "backp", Bundle: "draft-notes", Mode: "word"})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1, "the nearest words answer from the base's database")
+	assert.Equal(t, "draft-notes", res.Hits[0].Bundle)
+	assert.Equal(t, service.FallbackSimilar, res.Similar, "and the answer names the fallback")
 }
 
 // With the setting on, a base whose database was dropped by hand — the server drops it here, as a hand would —

@@ -1,0 +1,77 @@
+/* Activity, Journal: one list of calls — the live toolbar, the filters and
+   the figures (styles.css) of the rows shown. The shapes are the feed's;
+   the names are the screen's. */
+
+.journal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+/* The Live switch: a named target of 24px at least. */
+.journal-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.journal-switch input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+/* The live line: the age of the last read, in tabular figures. */
+.journal-live {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.journal-live-failed {
+  color: var(--color-fg);
+}
+
+.journal-live .btn {
+  vertical-align: baseline;
+}
+
+/* The head of the screen: the figures of the rows shown, above the list —
+   a strip of rules, not cards, as the feed's head is. */
+.journal-head {
+  margin-top: var(--space-6);
+  margin-bottom: var(--space-6);
+}
+
+.journal-head > h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-lg);
+}
+
+.journal-head > .figures {
+  margin-bottom: var(--space-3);
+}
+
+.journal-head > .help {
+  margin: 0;
+}
+
+.journal-section {
+  margin-top: var(--space-6);
+}
+
+.journal-section > h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-lg);
+}
+
+.journal-section > .filters {
+  margin-bottom: var(--space-3);
+}
