@@ -122,6 +122,11 @@ func planFixes(scan *okf.Bundle) (fixed []FixedConcept, planned []plannedFix, er
 // storeFixes stores the planned fixes and records the run: one audit row (bundle.lint_fix, the
 // paths and their count) and a log line. It returns how many were written.
 func (s *Service) storeFixes(ctx context.Context, tok *store.Token, slug string, b *store.Bundle, planned []plannedFix, fixed []FixedConcept) (int, error) {
+	// The base's store, asked before the first fix: the fixes' rows and the row of the run stand in one database.
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return 0, err
+	}
 	wrote, err := s.applyFixes(ctx, tok, slug, planned, fixed)
 	if err != nil {
 		return wrote, err
@@ -130,7 +135,7 @@ func (s *Service) storeFixes(ctx context.Context, tok *store.Token, slug string,
 	for i, f := range fixed {
 		paths[i] = f.Path
 	}
-	s.audit(ctx, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", map[string]any{"fixed": len(fixed), "paths": paths})
+	s.audit(ctx, repo, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", map[string]any{"fixed": len(fixed), "paths": paths})
 	s.logger.Info("capsa: bundle fixed", "bundle", slug, "concepts", len(fixed), "actor", tok.Name)
 	return wrote, nil
 }
@@ -197,7 +202,11 @@ func (s *Service) storedConcept(ctx context.Context, tok *store.Token, slug, con
 	if err := ValidatePath(p); err != nil {
 		return "", nil, err
 	}
-	c, err = s.repo.GetConcept(ctx, b.ID, p)
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return "", nil, err
+	}
+	c, err = repo.GetConcept(ctx, b.ID, p)
 	if err != nil {
 		return "", nil, fmt.Errorf("fix %s: %w", p, err)
 	}
@@ -220,7 +229,11 @@ func (s *Service) storedBundle(ctx context.Context, tok *store.Token, slug strin
 	if err := visible(tok, b); err != nil {
 		return nil, nil, err
 	}
-	rows, err := s.repo.ListConceptContents(ctx, b.Slug)
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := repo.ListConceptContents(ctx, b.Slug)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
 	}

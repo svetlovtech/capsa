@@ -26,15 +26,15 @@ func (s *Service) NoteTask(ctx context.Context, tok *store.Token, slug, conceptP
 	if text == "" || utf8.RuneCountInString(text) > store.MaxTaskNoteText {
 		return store.TaskNote{}, fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTask, store.MaxTaskNoteText)
 	}
-	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return store.TaskNote{}, err
 	}
-	c, err := s.task(ctx, b, conceptPath)
+	c, err := s.task(ctx, repo, b, conceptPath)
 	if err != nil {
 		return store.TaskNote{}, err
 	}
-	note, err := s.repo.AddTaskNote(ctx, c.ID, tok.ID, text, store.AuditRow{TokenID: tok.ID, Actor: tok.Name}, b, c.Path)
+	note, err := repo.AddTaskNote(ctx, c.ID, tok.ID, text, store.AuditRow{TokenID: tok.ID, Actor: tok.Name}, b, c.Path)
 	if err != nil {
 		if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
 			return store.TaskNote{}, fmt.Errorf("%w: %s is held by %s until %s; the holder notes freely, and the task is free to claim once the lease runs out",
@@ -65,11 +65,15 @@ func (s *Service) ListTaskNotes(ctx context.Context, tok *store.Token, slug, con
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, b, conceptPath)
+	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return nil, err
 	}
-	notes, err := s.repo.ListTaskNotes(ctx, c.ID, in.Before, in.Limit)
+	c, err := s.task(ctx, repo, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	notes, err := repo.ListTaskNotes(ctx, c.ID, in.Before, in.Limit)
 	if err != nil {
 		return nil, wrap("list task notes", err)
 	}

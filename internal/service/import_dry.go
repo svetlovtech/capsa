@@ -66,8 +66,14 @@ func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportO
 	if err != nil {
 		return nil, err
 	}
+	// The base's store, as the import's run takes it: a plan is answered where the import would write — in the
+	// database of a base of its own, not in the home's, which holds nothing of it.
+	repo, err := s.storeOf(ctx, bundle)
+	if err != nil {
+		return nil, err
+	}
 	r := &importRun{
-		s: s, slug: slug, bundle: bundle, record: record,
+		s: s, slug: slug, bundle: bundle, record: record, repo: repo,
 		st: &ImportStats{Concepts: len(concepts), Excluded: src.bundle.Excluded, Complete: true, Lint: src.lint, SecretsAllowed: src.secrets},
 	}
 	if opts.Prune {
@@ -91,11 +97,11 @@ func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportO
 // concept the prune would take.
 func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, opts ImportOptions) (*ImportPlan, error) {
 	rows := r.s.importRows(r.bundle.ID, concepts, sourceHashes)
-	stored, err := r.s.repo.StoredHashes(ctx, r.bundle.ID)
+	stored, err := r.repo.StoredHashes(ctx, r.bundle.ID)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
-	ways, err := waysUnder(ctx, r.s.repo, stored, rows)
+	ways, err := waysUnder(ctx, r.repo, stored, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -149,10 +155,10 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 		plan.Prune.Deleted = len(pruned)
 	}
 	// What the bundle holds as it stands: the counts the import answers of what it leaves behind.
-	if plan.Edges, err = r.s.repo.CountLinks(ctx, r.bundle.ID); err != nil {
+	if plan.Edges, err = r.repo.CountLinks(ctx, r.bundle.ID); err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
-	if plan.Pending, err = r.s.repo.CountPendingChunks(ctx, r.bundle.ID, r.s.chunkIdentity()); err != nil {
+	if plan.Pending, err = r.repo.CountPendingChunks(ctx, r.bundle.ID, r.s.chunkIdentity()); err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	plan.Paths = ImportPaths{
@@ -188,7 +194,7 @@ func (r *importRun) planPruned(opts ImportOptions, live map[string]bool, left *[
 // leasedPaths is the paths of the bundle's concepts a live lease sits on: what AnyLeaseRefuses makes the
 // import's write refuse, and what the prune's delete keeps.
 func (r *importRun) leasedPaths(ctx context.Context, stored map[string]store.StoredConcept) (map[string]bool, error) {
-	leases, err := r.s.repo.ListTaskLeases(ctx, r.bundle.ID)
+	leases, err := r.repo.ListTaskLeases(ctx, r.bundle.ID)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}

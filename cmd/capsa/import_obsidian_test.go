@@ -42,6 +42,7 @@ const (
 // second import changes nothing, and the export is what the conversion wrote, byte for byte. Without
 // the flag the same directory is stored as it is read, and stderr names the flag.
 func TestImportFromObsidian(t *testing.T) {
+	clearSettings(t)
 	scratch(t)
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
