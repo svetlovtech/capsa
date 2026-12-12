@@ -500,7 +500,7 @@ func TestInitNoneForNowWithAFallbackExported(t *testing.T) {
 // reads otherwise, and none where the two read the same.
 func TestInitDefaultHomeNamesWhatTheShellHoldsOverTheFile(t *testing.T) {
 	clearSettings(t)
-	typed := strings.Join([]string{"typ", "ed-", "key"}, "")
+	typed := "typ" + "ed-" + "key"
 	fallback := initFromEnv + "FALLBACK_URL"
 	old := []envLine{{initKeyEmbedDim, "768"}, {initKeyRerankAPI, "cohere"}}
 	for name, tc := range map[string]struct {
