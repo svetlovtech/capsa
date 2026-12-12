@@ -456,7 +456,10 @@ none.
   lease, its rank, a count of a concept's reads, a relink — answers
   `ErrMoved`, and nothing lands in the home: the write is made again in the
   database the registry names, and a count or a relink is skipped — by its id,
-  the base the write was allowed to and no other one under the same slug. An
+  the base the write was allowed to and no other one under the same slug. A
+  lease's renewal answers it too when the move committed after the caller
+  read the task: its guard asks the registry by the base's id, never through
+  the concept, of which the home keeps nothing then. An
   export with `--since` from a cursor below the move's number is refused,
   naming the remedy: a whole export of the base, once — what changed before
   the move is not in the feed an export reads.

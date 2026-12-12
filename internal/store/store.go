@@ -155,7 +155,7 @@ type Store interface {
 	RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error)
 	ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration, opts ...SendOption) (TaskLease, bool, error)
 	ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
-	RenewTaskLease(ctx context.Context, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error)
+	RenewTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error)
 	ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error)
 	CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error)
 	CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error)

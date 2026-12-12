@@ -534,6 +534,81 @@ func TestATasksClaimAndRenewalThatWaitForABaseMoveLandInTheBasesDatabase(t *test
 	}
 }
 
+// moveAfterRead is the home's store of a renewal whose base moves between the task's read and the renewal: with the
+// seam armed, the first concept it reads is answered from the home, and the move is committed before the caller
+// gets that answer. It names, for the test, what the home's store answered the renewal.
+type moveAfterRead struct {
+	store.Store
+	armed    atomic.Bool
+	moved    func() error
+	answered error
+}
+
+func (m *moveAfterRead) GetConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
+	c, err := m.Store.GetConceptOf(ctx, b, path)
+	if err == nil && m.armed.CompareAndSwap(true, false) {
+		err = m.moved()
+	}
+	return c, err
+}
+
+func (m *moveAfterRead) RenewTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string, lease time.Duration) (store.TaskLease, bool, error) {
+	got, ok, err := m.Store.RenewTaskLease(ctx, baseID, conceptID, tokenID, lease)
+	m.answered = err
+	return got, ok, err
+}
+
+// A renewal whose base moved between the task's read and the renewal itself: the move commits after the service read
+// the task from the home, and nothing of the concept is left there for the store to find the base by. The home's
+// store answers ErrMoved at the registry's row — the base's, read by its id —, and the renewal is made in the base's
+// database: the lease there is longer than it was. Before, the store read the task as gone and the renewal answered
+// ErrTaskNotClaimed: a lease lost in the window of a move.
+func TestARenewalWhoseBaseMovedAfterTheTasksReadIsMadeInTheBasesDatabase(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	const slug = "older-window"
+	b, err := older.CreateBundle(t.Context(), "agent", slug, "", "")
+	require.NoError(t, err)
+	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	seam := &moveAfterRead{Store: home}
+	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	worker := token(t, svc, store.ScopeWrite)
+	ctx := t.Context()
+	_, err = svc.TaskCreate(ctx, worker, slug, TaskInput{Path: "tasks/one", Title: "one", Body: "do one"})
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(ctx, worker, slug, "tasks/one", "")
+	require.NoError(t, err)
+	leases, err := home.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	require.Len(t, leases, 1)
+	claimed := leases[0]
+
+	// The seam: the move is committed between the task's read and the renewal.
+	seam.armed.Store(true)
+	seam.moved = func() error {
+		_, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{slug}, true)
+		return err
+	}
+	_, err = svc.RenewTask(ctx, worker, slug, "tasks/one", "")
+	require.NoError(t, err, "the renewal is made again in the base's database, never answered as a lease lost")
+	require.ErrorIs(t, seam.answered, store.ErrMoved, "the home's store named the move, with no concept of the base left to find it by")
+	assert.Zero(t, homeConcepts(t, home, slug))
+
+	// The lease stands in the base's database, and it is the longer one the renewal wrote there.
+	current, err := svc.bundle(ctx, slug)
+	require.NoError(t, err)
+	repo, err := svc.storeOf(ctx, current)
+	require.NoError(t, err)
+	leases, err = repo.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	require.Len(t, leases, 1, "the lease stands in the base's database")
+	assert.Equal(t, worker.ID, leases[0].TokenID, "the same holder's")
+	assert.True(t, leases[0].LeaseUntil.After(claimed.LeaseUntil), "renewed there")
+}
+
 // movedDuringPass is a store of the registry's two bases for the relink pass, with no server under it: a method it
 // does not name was never asked. The first was moved into a database of its own before the pass reached it, so the
 // home's store answers ErrMoved for it; it names the bundles the pass asked, in its order.

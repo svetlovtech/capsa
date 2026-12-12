@@ -30,6 +30,7 @@
 - **api** — `GET /bundles/{slug}/review`: a `limit` that is not a number — a value too large for an int among them — is 400, as one outside 1 to 100 is; it was read as the default.
 - **store** — the read end of a move's copy answers a chunk whole: what does not fit the destination's buffer stays for the next read, and the chunk's error comes after its last byte. Before, it was dropped — a chunk of the pipe is larger than what the driver asks for at a time — and a COPY stream was corrupted in a move.
 - **store** — the advisory lock of the bases' move has a key of its own. It was the adoption's, so a vector's write at the home and an adoption waited for a run that moves bases, a dry run's alike; a test reads every key the store declares and refuses two on one number.
+- **service** — a lease's renewal whose base moved between the task's read and the renewal is made in the base's database. Before, the store found no concept in the home, read the task as gone, and the renewal answered `ErrTaskNotClaimed`: a lease lost in the window of a move. `RenewTaskLease` takes the base's id, and its guard asks the registry by it, as a write's does.
 
 ## [0.6.0] - 2026-12-12
 

@@ -36,7 +36,7 @@ func claimCarriesTheHoldersIdentity(t *testing.T, r store.Store) {
 	assert.Equal(t, who.Holder, got.Holder)
 
 	// A renewal keeps who took the lease: only the end moves.
-	renewed, ok, err := r.RenewTaskLease(ctx, task, tokenID(1), testLease)
+	renewed, ok, err := r.RenewTaskLease(ctx, b.ID, task, tokenID(1), testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, want, identityOf(&renewed))

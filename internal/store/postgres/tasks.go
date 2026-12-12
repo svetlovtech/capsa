@@ -166,16 +166,19 @@ func (s *Store) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder 
 }
 
 // RenewTaskLease extends a live lease held by the token to now + lease. Nothing renewed answers false. The base's
-// registry row is held FOR SHARE to the end (holdConceptBase): a renewal that waited for a move of the base
-// answers ErrMoved, and one whose task is gone renews nothing.
-func (s *Store) RenewTaskLease(ctx context.Context, conceptID int64, tokenID string, lease time.Duration) (store.TaskLease, bool, error) {
+// registry row — found by the base's id, as a write finds it, and never through the concept — is held FOR SHARE to
+// the end (holdBase): a renewal that waited for a move of the base answers ErrMoved, and so does one whose base
+// moved after the caller read the task, when nothing of the concept is left in the home to find the base by. Read
+// as a task that is gone, that renewal answered "not claimed" and the caller let a lease go that stands in the
+// base's database. A base whose row is gone renews nothing.
+func (s *Store) RenewTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string, lease time.Duration) (store.TaskLease, bool, error) {
 	var (
 		id      int64
 		l       leaseRow
 		renewed bool
 	)
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		if err := holdConceptBase(ctx, tx, conceptID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := holdBase(ctx, tx, baseID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("renew task lease: %w", err)
 		}
 		err := tx.QueryRowContext(ctx, renewOne, conceptID, tokenID, lease.Milliseconds()).Scan(&id,

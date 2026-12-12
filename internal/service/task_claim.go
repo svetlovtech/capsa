@@ -223,7 +223,7 @@ func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, concept
 		if err != nil {
 			return nil, err
 		}
-		lease, ok, err := repo.RenewTaskLease(ctx, c.ID, tok.ID, s.lease())
+		lease, ok, err := repo.RenewTaskLease(ctx, b.ID, c.ID, tok.ID, s.lease())
 		if err != nil {
 			return nil, wrap("renew task", err)
 		}
