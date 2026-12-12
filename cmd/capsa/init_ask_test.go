@@ -58,6 +58,8 @@ func (stderrAt) Write(p []byte) (int, error) { return os.Stderr.Write(p) }
 // captures it, and no interrupt comes.
 func useAsk(t *testing.T, script string) {
 	t.Helper()
+	// The clients the setup looks for are sought on a PATH of the test's own, never the host's.
+	t.Setenv("PATH", clientsPath(t))
 	prevAsk, prevFeed := initAsk, initInterrupt
 	initInterrupt = func() (<-chan os.Signal, func()) { return nil, func() {} }
 	initAsk = func(<-chan os.Signal) initAsker { return scripted(script, stderrAt{}) }
@@ -175,7 +177,8 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 		t.Cleanup(func() { _ = l.Close() })
 	}
 	var out bytes.Buffer
-	ask := scripted("\n2\n\n\n\npostgres\n"+askSecret+"\n\n\n", &out)
+	t.Setenv("PATH", clientsPath(t))
+	ask := scripted("\n2\n\n\n\npostgres\n"+askSecret+"\n\n\n\n", &out)
 	in := &initOptions{httpPort: initHTTPPort, databasePort: initDatabasePort}
 	prev := initAsk
 	initAsk = func(<-chan os.Signal) initAsker { return ask }
@@ -195,6 +198,8 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 		"The host of the PostgreSQL server [127.0.0.1]: ",
 		"Its port [5432]: ",
 		"The database to connect to [postgres]: The superuser's login [postgres]: The superuser's password: \n",
+		"Which clients should reach capsa? (any number, like 1,3; Enter: none)\n" +
+			"  1) Claude Code (claude): not found\n  2) OpenCode (opencode): not found\n  3) Codex (codex): not found\nChoose []: ",
 	} {
 		assert.Contains(t, out.String(), want)
 	}
@@ -210,6 +215,7 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 	assert.Equal(t, "postgres://postgres:***@127.0.0.1:5432/postgres?sslmode=disable", initMaskURL(in.database))
 	assert.Equal(t, initFreePort(t.Context(), initHTTPPort), in.httpPort, "a new home takes the first free port after the one that is taken")
 	assert.False(t, in.yes)
+	assert.Empty(t, in.clients, "Enter: no client")
 
 	// A port that is not one is refused, and asked again.
 	in = &initOptions{httpPort: initHTTPPort, databasePort: initDatabasePort}
@@ -277,6 +283,7 @@ func TestInitSetupAsksOverAnEnvFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(envPath, []byte("CAPSA_A=1\n"), 0o600))
 	docker := &fakeDocker{}
 	useDockerPath(t, false)
+	t.Setenv("PATH", clientsPath(t)) // the clients are sought on a PATH of the test's own
 	port := freePort(t)
 	var out bytes.Buffer
 	in := &initOptions{httpPort: port, databasePort: initDatabasePort}
@@ -291,7 +298,7 @@ func TestInitSetupAsksOverAnEnvFile(t *testing.T) {
 	assert.False(t, in.yes)
 
 	out.Reset()
-	initAsk = func(<-chan os.Signal) initAsker { return scripted("\n1\n\n\n\n\n"+askSecret+"\n\n\n", &out) }
+	initAsk = func(<-chan os.Signal) initAsker { return scripted("\n1\n\n\n\n\n"+askSecret+"\n\n\n\n", &out) }
 	err = in.setup(context.Background(), docker, envPath, unchanged)
 	require.NoError(t, err, "Enter takes the default; with no daemon the server that exists is the first way")
 	assert.True(t, in.yes)
@@ -333,7 +340,7 @@ func TestInitSetupAtTheCommand(t *testing.T) {
 	assert.Contains(t, out.stderr, "--database URL")
 	assert.NoDirExists(t, home, "a quit writes nothing")
 
-	useAsk(t, "1\n\n\n")
+	useAsk(t, "1\n\n\n\n")
 	code, out, doc := initRun(t, "init", "--home", home, "--http-port", port)
 	assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
 	assert.Equal(t, initModeDocker, doc.Server.Mode)
@@ -379,7 +386,7 @@ func TestInitSetupChecksTheFlagsAgainstTheWay(t *testing.T) {
 	require.NoError(t, err)
 	// The existing server, among three ways: its host, port, database and login by Enter, a password; then no
 	// embeddings and no reranker by Enter.
-	existing := strings.Join([]string{"2", "", "", "", "", askSecret, "", "", ""}, "\n")
+	existing := strings.Join([]string{"2", "", "", "", "", askSecret, "", "", "", ""}, "\n")
 
 	for _, tc := range []struct {
 		name string
@@ -403,7 +410,7 @@ func TestInitSetupChecksTheFlagsAgainstTheWay(t *testing.T) {
 			assert.NotContains(t, out.stderr, askSecret, "the password typed is on no output")
 			assert.NoDirExists(t, home)
 
-			useAsk(t, "1\n\n\n")
+			useAsk(t, "1\n\n\n\n")
 			code, out, doc := initRun(t, args...)
 			assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
 			assert.Equal(t, initModeDocker, doc.Server.Mode)
@@ -434,7 +441,7 @@ func TestInitSetupOnAnExistingServer(t *testing.T) {
 	httpPort := freePort(t)
 	useTerminal(t, true)
 	useDockerPath(t, false)
-	useAsk(t, strings.Join([]string{"1", parsed.Hostname(), port, strings.TrimPrefix(parsed.Path, "/"), parsed.User.Username(), password, "", "", ""}, "\n"))
+	useAsk(t, strings.Join([]string{"1", parsed.Hostname(), port, strings.TrimPrefix(parsed.Path, "/"), parsed.User.Username(), password, "", "", "", ""}, "\n"))
 
 	code, out, doc := initRun(t, "init", "--home", home, "--http-port", httpPort, "--login", "owner")
 	require.Equal(t, exitOK, code, out.stderr)

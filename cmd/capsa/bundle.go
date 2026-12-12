@@ -31,6 +31,10 @@ x-capsa-write), is kept in the bundle's settings: the last import's file says wh
 A file is not stored over a change made in capsa since the last import: the import counts it kept when
 the file did not change, a conflict when it did. --yes takes the files of a conflict.
 
+With CAPSA_SERVER_URL set and no database the import goes to that server (/api/v1): the same flags, the
+same document, the token in CAPSA_TOKEN. The directory is sent as the scan reads it — a symbolic link is
+refused — the sidecar's vectors are not carried, and the chunks left pending are the server's worker's.
+
 --dry-run answers what the import would change — its counts, and the paths by what it does with them —
 and writes nothing. It exits 1 when something would change, as lint --fix does without --yes.`,
 		Args: cobra.NoArgs,
@@ -44,6 +48,10 @@ and writes nothing. It exits 1 when something would change, as lint --fix does w
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("import needs --dir and --slug")
+			}
+			if c.cfg.ServerURL != "" {
+				return importRemote(cmd, c, dir, slug,
+					service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
 			}
 			svc, err := c.service()
 			if err != nil {
@@ -120,7 +128,7 @@ and writes nothing. It exits 1 when something would change, as lint --fix does w
 		"leave what the pattern names out of the directory (repeatable; a name at any depth, a directory with its tree)")
 	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove the concepts the directory no longer holds when an import gave them; what was written in capsa stays")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --prune: delete more than a tenth of what an import gave, and the concepts of the paths --exclude leaves out; and take a file that conflicts with a change made in capsa")
-	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import (the sidecar's vectors, .capsa/vectors.jsonl.gz, go in first)")
+	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import (the sidecar's vectors, .capsa/vectors.jsonl.gz, go in first); against a server nothing is embedded here: they are the server's worker's")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
 	cmd.Flags().BoolVar(&allowSecrets, "allow-secrets", false, "store the directory although a line looks like a secret (CAPSA-W007); the import refuses it otherwise, before anything is written")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list what the import would change — its counts and the paths, dry_run: true — and write nothing: no concept, no chunk, no audit row, no prune; exits 1 when something would change")
@@ -215,8 +223,12 @@ type importReport struct {
 	// the chunks whose vectors it took, kept, found stale or refused, or why it took none.
 	Vectors service.VectorsOutcome `json:"vectors"`
 	// Analyzed says the statistics the searches' plans read were made fresh: true when the import
-	// changed a concept and the store's ANALYZE ran, false when nothing changed or the role may not.
+	// changed a concept and the store's ANALYZE ran, false when nothing changed or the role may not —
+	// or when the import went to a server, where the statistics are not this command's to make.
 	Analyzed bool `json:"analyzed"`
+	// Indexing is who embeds the chunks left pending: "server" for an import that went to a server — its
+	// worker's — and absent when the command embedded them itself or was told to leave them (--index=false).
+	Indexing string `json:"indexing,omitempty"`
 	// Error is set when the run stopped: what was stored stands.
 	Error string `json:"error,omitempty"`
 }
@@ -346,7 +358,10 @@ func newExportCmd(c *cli) *cobra.Command {
 		Long: `Write a bundle back as an OKF directory.
 
 The generated index.md carries the bundle's manifest in its frontmatter (x-capsa-links, x-capsa-write),
-so an import of the directory keeps it.`,
+so an import of the directory keeps it.
+
+With CAPSA_SERVER_URL set and no database the bundle comes from that server (/api/v1): the same flags,
+the same document, the token in CAPSA_TOKEN. --vectors is not carried: it needs the database.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
@@ -360,6 +375,9 @@ so an import of the directory keeps it.`,
 					return usagef("--since is a cursor: the non-negative integer an earlier export printed as \"cursor\"")
 				}
 				from = n
+			}
+			if c.cfg.ServerURL != "" {
+				return exportRemote(cmd, c, slug, dir, from, since != "", yes, vectors)
 			}
 			svc, err := c.service()
 			if err != nil {
