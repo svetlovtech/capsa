@@ -319,7 +319,7 @@ jobs:
       # end cleanly is red too.
       - name: Test and count
         run: |
-          packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/)
+          packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/mcp/)
           status=0
           # No server is configured. Where Docker is (the Linux control) a test that needs one would start a
           # container of the default image instead of skipping: for the tests alone every directory of the PATH

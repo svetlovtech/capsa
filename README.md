@@ -446,7 +446,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 
 ## Admin page and admin API
 
-The admin page, `/admin/`, is a React application the binary serves. Its rail has six sections: Today, Search, Memory, Tasks, Activity, System. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
+The admin page, `/admin/`, is a React application the binary serves. Its rail has seven sections: Today, Search, Memory, Tasks, Activity, System, API. A screen is a route, and a palette (Ctrl+K) reaches any screen and any concept.
 Under Activity, the replay plays a bundle's writes and searches over time. Its sources are in `internal/adminui/ui/`; `npm run build` there writes the bundle the binary embeds, so `go build` and CI need no Node. The page loads nothing from another origin and runs no inline script.
 
 The admin API is under `/api/admin`. Every route needs a bearer token with the `admin` scope or, on the admin API alone, the session cookie of a login ([below](#the-console-behind-a-login)). A write is audited as `admin:<token name>`; made from the console, under a session's cookie, the name is `user:<login>`. `GET /api/admin/usage?days=N` answers what the providers were asked over the last N days (30 by default, 366 at most): a row a day, role, kind, model and host with its calls, errors, texts and tokens, the sums per role and kind, and the dollars at the operator's prices where they are set ([quality and cost](#quality-and-cost)). [docs/api.md](docs/api.md) is the contract — every route, its parameters and its answers, generated from the code.
@@ -467,6 +467,8 @@ A user has a role, `admin` or `user`, and a grant on a bundle carries a level �
 
 A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each. `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer.
 
+The server answers the API's own OpenAPI document: `GET /api/openapi.yaml` and `GET /api/openapi.json` answer it to any active token and to a signed-in session of the console. The console's page **API** (`/admin/api`) renders that document as the server serves it — a block a group of routes, its parameters and the schema of its body and its answers — and sends a call with the session; a write or a delete asks first.
+
 ## Development
 
 ```bash
@@ -479,13 +481,13 @@ scripts/thirdparty.sh              # the licences of what the binary bundles; no
 # PG_BIN starts a child process, PG_IMAGE a container (the pinned image, pulled once); without one of the three
 # they skip, and say so — a skip is not a pass
 go test -race -shuffle=on -count=1 ./...
-go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages alone
+go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/ ./internal/mcp/   # the unit packages alone
 PG_IMAGE=ghcr.io/svetlovtech/capsa-db:17 go test -race -count=1 -p 1 ./internal/store/postgres/   # the store's tests on PostgreSQL
 make cover                         # the same with a profile: the coverage of every package and the total
 make smoke                         # end-to-end: build, doctor, serve, import, MCP search, export
 ```
 
-The fourth kind runs over private material and skips without it, on purpose. The packages that need no server — `cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank` and `internal/httpx` — are tested in CI on Windows, macOS and Linux too, built as the release builds them (`cli-platforms` in `ci.yml`; what needs a server, or what cannot stand on that system's filesystem, skips there and is counted, never passed: `scripts/test-counts.py`). Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one database, `internal/store/postgres` the only package that speaks to it. [docs/releases.md](docs/releases.md) is how a release is cut.
+The fourth kind runs over private material and skips without it, on purpose. The packages that need no server — `cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx` and `internal/mcp` — are tested in CI on Windows, macOS and Linux too, built as the release builds them (`cli-platforms` in `ci.yml`; what needs a server, or what cannot stand on that system's filesystem, skips there and is counted, never passed: `scripts/test-counts.py`). Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one database, `internal/store/postgres` the only package that speaks to it. [docs/releases.md](docs/releases.md) is how a release is cut.
 
 ## Roadmap
 
