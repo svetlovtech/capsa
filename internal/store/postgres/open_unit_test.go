@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,6 +33,41 @@ func TestInDatabase(t *testing.T) {
 	}
 	_, err = InDatabase("u:p@127.0.0.1:5432/capsa", "b_x")
 	assert.ErrorIs(t, err, ErrNotURL)
+}
+
+// The driver reads a `dbname` or `database` of the query after the path: left in, it names the database over the one
+// asked, and the home would be opened for every base. Both go as they are spelled, and the other parameters stand as
+// they were written.
+func TestInDatabaseTakesTheQuerysDatabaseOut(t *testing.T) {
+	// The pair that names the database: the driver's own reading of the string says which it opens.
+	for _, query := range []string{
+		"dbname=home", "database=home", "dbname=", "db%6Eame=home", "dbname=other&dbname=home", " dbname =home",
+		"dbname=home&database=other", "dbname=%68ome",
+	} {
+		other, err := InDatabase("postgres://capsa@127.0.0.1:5432/home?"+query, "b_x")
+		require.NoError(t, err, query)
+		cfg, err := pgx.ParseConfig(other)
+		require.NoError(t, err, query)
+		assert.Equal(t, "b_x", cfg.Database, "the query %q", query)
+		assert.Equal(t, "postgres://capsa@127.0.0.1:5432/b_x", other, "the query %q", query)
+	}
+
+	// Every other pair stands as it was written, in its order and its spelling.
+	for _, tc := range []struct{ query, kept string }{
+		{"sslmode=disable&dbname=home&application_name=capsa", "sslmode=disable&application_name=capsa"},
+		{"dbname=home&sslmode=require&database=home&options=-c%20search_path%3Dx", "sslmode=require&options=-c%20search_path%3Dx"},
+		{"search_path=a%20b&dbname=home", "search_path=a%20b"},
+		{"sslmode=disable", "sslmode=disable"},
+	} {
+		other, err := InDatabase("postgres://capsa@127.0.0.1:5432/home?"+tc.query, "b_x")
+		require.NoError(t, err, tc.query)
+		assert.Equal(t, "postgres://capsa@127.0.0.1:5432/b_x?"+tc.kept, other, "the query %q", tc.query)
+	}
+
+	// A name that only begins like the parameter's is not it.
+	other, err := InDatabase("postgres://capsa@127.0.0.1:5432/home?dbnames=home&mydatabase=x", "b_x")
+	require.NoError(t, err)
+	assert.Equal(t, "postgres://capsa@127.0.0.1:5432/b_x?dbnames=home&mydatabase=x", other)
 }
 
 // A name is quoted for a statement only as capsa writes one.

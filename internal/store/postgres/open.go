@@ -100,7 +100,9 @@ func quoteDatabase(name string) (string, error) {
 }
 
 // InDatabase is the connection string of another database on the server a connection string names: the same role,
-// host and parameters, with the database in its path. Nothing is echoed: one carries a password.
+// host and parameters, with the database in its path. A parameter of the query that names a database goes: the
+// driver reads the query after the path, and one left there would stand over the database asked. Nothing is
+// echoed: one carries a password.
 func InDatabase(dsn, database string) (string, error) {
 	if err := CheckDatabaseName(database); err != nil {
 		return "", fmt.Errorf("the database %w", err)
@@ -110,7 +112,33 @@ func InDatabase(dsn, database string) (string, error) {
 		return "", ErrNotURL
 	}
 	u.Path, u.RawPath = "/"+database, ""
+	u.RawQuery = withoutDatabaseQuery(u.RawQuery)
 	return u.String(), nil
+}
+
+// databaseQueries are the query parameters the driver reads a database's name from — `dbname` is libpq's spelling of
+// `database`. They are read after the path's and stand over it (pgx v5.13.0, pgconn/parse_url.go, read 2026-12-12).
+var databaseQueries = map[string]bool{"dbname": true, "database": true}
+
+// withoutDatabaseQuery is a URL's query without the parameters that name its database: every other pair as it was
+// written.
+func withoutDatabaseQuery(query string) string {
+	kept := make([]string, 0, strings.Count(query, "&")+1)
+	for pair := range strings.SplitSeq(query, "&") {
+		if namesDatabase(pair) {
+			continue
+		}
+		kept = append(kept, pair)
+	}
+	return strings.Join(kept, "&")
+}
+
+// namesDatabase says whether a pair of a URL's query names the database: its key as the driver reads one — before
+// the first =, percent-decoded, the spaces about it gone.
+func namesDatabase(pair string) bool {
+	key, _, _ := strings.Cut(pair, "=")
+	name, err := url.QueryUnescape(strings.Trim(key, " "))
+	return err == nil && databaseQueries[name]
 }
 
 // Close releases the store's connections to the database: a process's end. The statements sent unawaited are not
