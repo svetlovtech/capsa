@@ -189,7 +189,7 @@ function HygieneBundles() {
   const q = useRows()
   return (
     <View title="Hygiene">
-      <p className="lede">Where the mess of a bundle is — by folder, by type and by writer — one row a bundle.</p>
+      <p className="lede">Find bundles with missing links, stale notes or other issues.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
       {!q.error && !q.data && <Loading what="the bundles' hygiene" />}
@@ -647,7 +647,7 @@ function HygieneBundle({ slug, mayWrite }) {
   }
   return (
     <View title={`Hygiene · ${slug}`}>
-      <p className="lede">Where the mess of this bundle is — the counts, by folder, by type and by writer, then the lint&apos;s findings.</p>
+      <p className="lede">Review issues by folder, type and author, then inspect the lint results.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="hyg-back">
         <Link to="/hygiene">All bundles</Link>

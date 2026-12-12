@@ -8,6 +8,7 @@
 // sink. A write goes through the editor's path alone: the content with the
 // version the screen opened, a 409 answered with its two ways out.
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { icon } from './icons.jsx'
 import { api, ApiError } from './api.js'
 import { isAdmin, levelOn, mayUse, NO_BASE, notGiven, refused } from './access.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
@@ -1138,12 +1139,15 @@ export default function Browse({ route, me }) {
 // Bundles are the installation's bundles, each one screen.
 function Bundles({ me }) {
   const admin = isAdmin(me)
+  const [filter, setFilter] = useState('')
   const q = useFetch('/api/admin/bundles')
   // The route answers the list itself, not an envelope around it.
   const list = Array.isArray(q.data) ? q.data : []
+  const needle = filter.trim().toLowerCase()
+  const matches = list.filter(b => [b.slug, b.title, b.description].some(value => value?.toLowerCase().includes(needle)))
   return (
-      <View title="Browse">
-        <p className="lede">One bundle is one screen: its catalogue and what is in it.</p>
+      <View title="Knowledge bundles">
+        <p className="lede">Open a bundle to explore its folders, read notes and review past versions.</p>
         <ScreenSwitch screens={MEMORY_SCREENS} />
         {q.error && <Failure error={q.error} onRetry={q.reload} />}
         {!q.error && !q.data && <Loading what="the bundles" />}
@@ -1159,16 +1163,25 @@ function Bundles({ me }) {
           </p>
         )}
         {q.data && list.length > 0 && (
-          <ul className="contents">
-            {list.map((b) => (
-              <li key={b.slug}>
-                <Link to={`/browse/${enc(b.slug)}`}>
-                  <span className="mono">{b.slug}</span>
-                </Link>
-                <span>{b.title || b.description || '—'}</span>
-              </li>
-            ))}
-          </ul>
+          <div className="catalogue-list">
+            <label className="field">
+              Filter bundles
+              <input type="search" placeholder="Name, slug or description" value={filter} autoComplete="off" onChange={e => setFilter(e.target.value)} />
+            </label>
+            <ul className="bundle-list panel">
+              {matches.map((b) => (
+                <li key={b.slug}>
+                  <Link to={`/browse/${enc(b.slug)}`}>
+                    <span className="folder-art">{icon('folder')}</span>
+                    <span className="bundle-name">{b.title || b.slug}<small>{b.title && b.slug}{b.title && b.description && ' · '}{b.description}</small></span>
+                    <span className="bundle-index">{b.concepts}<small>{b.concepts === 1 ? 'concept' : 'concepts'}</small></span>
+                    {icon('arrow')}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            {matches.length === 0 && <p role="status">No bundles match. <button type="button" className="btn" onClick={() => setFilter('')}>Clear filter</button></p>}
+          </div>
         )}
       </View>
   )

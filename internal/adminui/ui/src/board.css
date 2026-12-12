@@ -1,4 +1,4 @@
-/* The Board (/board). Three columns and a narrow rail from 1100px, two rows of two under
+/* The Board (/board). Three columns and a narrow rail from 1220px, two rows of two under
    that, one lane at a time under 760px (board.jsx). A card is a raised surface with the one
    radius: the title, the path, one line of state, chips, the newest note and its menu.
    Nothing is animated: no transition on a card, so nothing moves under
@@ -116,7 +116,7 @@
   border: 0;
 }
 
-/* The lanes: one under another until 760px; two rows of two under 1100px; from 1100px
+/* The lanes: one under another until 760px; two rows of two under 1220px; from 1220px
    Ready, In progress (the widest), Needs a look and the Closed rail. A lane is a zone: it
    never scrolls inside itself, the page does. */
 .lanes {
@@ -128,8 +128,8 @@
 
 .lane {
   min-width: 0;
-  padding: var(--space-1);
-  margin: calc(-1 * var(--space-1));
+  padding: var(--space-3);
+  background: var(--color-surface);
   border-radius: var(--radius);
 }
 
@@ -145,7 +145,7 @@
   gap: var(--space-2);
   margin: 0 0 var(--space-2);
   padding-bottom: var(--space-1);
-  border-bottom: 2px solid var(--color-fg);
+  border-bottom: 1px solid var(--color-border);
   font-size: var(--text-base);
   font-weight: 650;
 }
@@ -594,15 +594,15 @@
   }
 }
 
-@media (min-width: 760px) and (max-width: 1099.98px) {
+@media (min-width: 760px) and (max-width: 1219.98px) {
   .lanes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 1220px) {
   .lanes {
-    grid-template-columns: minmax(14rem, 1fr) minmax(16rem, 1.3fr) minmax(14rem, 1fr) minmax(9.5rem, 0.62fr);
+    grid-template-columns: minmax(14rem, 1fr) minmax(16rem, 1.3fr) minmax(14rem, 1fr) minmax(11rem, 0.72fr);
   }
 }
 

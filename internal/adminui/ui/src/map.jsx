@@ -345,7 +345,7 @@ function MapHead({ admin }) {
   const bundles = useBundles()
   return (
     <View title="Map">
-      <p className="lede">A bundle as a sky: its concepts as stars, its links as lines — what is in it, how it is connected, and where the islands are, before any search.</p>
+      <p className="lede">Choose a bundle to explore linked notes and find isolated concepts.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="help">A star&apos;s size is its chunks, its hue its type, its lightness its status. The same data is a list under every canvas.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
@@ -654,7 +654,7 @@ function StarMap({ slug }) {
   const under = hovered >= 0 ? nodes[hovered] : null
   return (
     <View title={`Map · ${slug}`}>
-      <p className="lede">What is in this bundle, how is it connected, and where are the islands — at a glance, before any search.</p>
+      <p className="lede">Select a concept to inspect its connections and open the original note.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {!bundles.error && <Switcher slug={slug} bundles={bundles.data} />}
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
