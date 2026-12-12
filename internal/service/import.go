@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/obsidian"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -48,6 +49,11 @@ type ImportStats struct {
 	SecretsAllowed int `json:"secrets_allowed,omitempty"`
 	// Prune is what the prune did; absent when none was asked for.
 	Prune *PruneOutcome `json:"prune,omitempty"`
+	// Obsidian is what the adapter did; absent without FromObsidian.
+	Obsidian *obsidian.Stats `json:"obsidian,omitempty"`
+	// Notice is one line the command's stderr says beside the document: a vault imported without
+	// --from obsidian. Identifiers and no text of a file.
+	Notice string `json:"notice,omitempty"`
 }
 
 // PruneOutcome is the `prune` of an import's stats. The prune takes back only what an import gave: Of is
@@ -141,6 +147,11 @@ type ImportOptions struct {
 	// sets it: its directory is a private temporary one, gone when the request ends, and the change feed and the
 	// audit log read its rows as an import's — a change of the whole bundle.
 	HideDir bool
+	// From names what the directory is, when it is not an OKF bundle: FromObsidian converts an
+	// Obsidian vault once (importVault); "" is the plain import, which stores nothing converted.
+	From string
+	// notice is the line the document carries (ImportStats.Notice); set by the plain import alone.
+	notice string
 }
 
 // rowDir is what the import's audit rows name: the directory, or nothing when HideDir keeps it out.
@@ -183,10 +194,15 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 
 // ImportBundleWith is ImportBundle under its options: an excluded file has no finding and counts as excluded.
 func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string, opts ImportOptions) (*ImportStats, error) {
+	// An Obsidian vault is converted at this door, once: it takes its own way to the store.
+	if opts.From != "" {
+		return s.importVault(ctx, actor, dir, slug, opts)
+	}
 	src, err := s.readImport(dir, slug, opts)
 	if err != nil {
 		return nil, err
 	}
+	opts.notice = src.notice
 	return s.runImport(ctx, actor, src.bundle, slug, importTitle(src.bundle, slug), src.manifest, opts, src.lint, src.secrets, src.wrapped)
 }
 
@@ -206,6 +222,8 @@ type importSource struct {
 	// secrets is how many lines that look like a secret the directory holds.
 	secrets int
 	wrapped map[string][]byte
+	// notice is the line the document of a plain import of a vault carries.
+	notice string
 }
 
 // readImport is the scan, the lint and its gate, and the wrapped files. The gate stands before the first
@@ -224,6 +242,11 @@ func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSourc
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	defer func() { _ = src.Close() }()
+	// A vault imported without --from is stored as it is read; its document says what it holds.
+	var notice string
+	if holdsVault(src) {
+		notice = vaultNotice
+	}
 	lint, secrets, err := lintDirectory(b, opts.AllowSecrets)
 	if err != nil {
 		return nil, err
@@ -235,7 +258,7 @@ func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSourc
 	if err := gateWrapped(wrapped, opts.AllowSecrets); err != nil {
 		return nil, err
 	}
-	return &importSource{bundle: b, manifest: indexManifest(b), lint: lint, secrets: secrets, wrapped: wrapped}, nil
+	return &importSource{bundle: b, manifest: indexManifest(b), lint: lint, secrets: secrets, wrapped: wrapped, notice: notice}, nil
 }
 
 // importManifest is the mapping an import links its concepts under: what the index.md states, and when it
@@ -279,7 +302,7 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	concepts, sourceHashes := importConcepts(b, wrapped)
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(manifest, bundle),
-		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
+		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets, Notice: opts.notice},
 		record: written,
 	}
 	if opts.Prune {

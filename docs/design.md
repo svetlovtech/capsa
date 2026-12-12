@@ -355,10 +355,24 @@ version on record is stored as before (`taken_unknown_base`), so that a store fr
 versions were kept is not a wall. A bundle that must stay a mirror of its files says
 `x-capsa-write: read_only`, and every write but the import's is refused.
 
+2026-12-12: an Obsidian vault is an adapter at the door, not a format of storage.
+`capsa import --from obsidian` converts a vault once, in memory, into OKF — a wikilink
+becomes a link, a tag of the body goes into the frontmatter, a note without a type is a
+`Document` — and what is stored is OKF, as for any bundle. The round trip is idempotent
+and not byte for byte: the same vault imported again changes nothing, and so does what an
+export wrote; the adapter reads no clock. A link resolves by name over the whole vault,
+without regard to case: an ambiguous name goes to the shortest path and then to the first
+in byte order, and is counted; an unresolved one stays as written and is no edge, and no
+stub is made for a note nobody wrote. Not built, and why: a live two-way sync (a conflict
+and a deletion have no end, and the store of record would be two things), the storage of
+attachments (capsa takes Markdown alone: the path is written, the file is not stored), an
+Obsidian plugin, and the semantics of Dataview and Canvas. A rename in Obsidian is a delete
+and a create.
+
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone
     asks for it, with a commit that says why), an LLM gateway and agent-issued
-    queries.
+    queries, and a two-way sync with a vault on disk.
 
 **A concept's reads (2026-12-11).** capsa keeps, for each concept, how many
 times a search's answer showed it — by the leg that placed the hit, and with

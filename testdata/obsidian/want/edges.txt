@@ -1,0 +1,7 @@
+A/Plan -> B/Plan
+A/Plan -> Note
+B/Plan -> A/Plan
+Note -> A/Plan
+Note -> B/Plan
+Note -> Plain
+Plain -> Note
