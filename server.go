@@ -97,8 +97,9 @@ type Server struct {
 	// feed is the change feed's wake: the repository pings it after a write that carried audit rows,
 	// and the event streams (docs/mcp.md §6a) read the feed on it.
 	feed *feedsignal.Signal
-	// nearAfter is where the worker's near pass resumes: the key after its last full page. The worker's goroutine alone touches it.
-	nearAfter string
+	// near is where the worker's near pass resumes, one cursor a database: the key after its last full page. The
+	// worker's goroutine alone touches it.
+	near service.NearCursors
 	// requests and durations are the HTTP door's two series on the process's registry.
 	requests  *metrics.Counters
 	durations *metrics.Histograms
@@ -106,7 +107,7 @@ type Server struct {
 
 // NewServer builds a server; a nil provider means the configured one, an injected one is a test's.
 func NewServer(cfg *Config, provider embed.Provider) *Server {
-	return &Server{cfg: cfg, providerOverride: provider, feed: feedsignal.New()}
+	return &Server{cfg: cfg, providerOverride: provider, feed: feedsignal.New(), near: service.NearCursors{}}
 }
 
 // Start wires the server over the store the door opened: the provider, the service and the routes. The
@@ -131,7 +132,33 @@ func (s *Server) Start(ctx context.Context, st store.Store, logger *slog.Logger)
 	if err := s.wire(st, provider, logger); err != nil {
 		return err
 	}
+	if err := s.startDatabases(ctx, logger); err != nil {
+		return err
+	}
 	return s.assertEnvAdmin(ctx)
+}
+
+// startDatabases is the start over every base's database: each is brought to the head before the server is ready, as
+// the home was. A database that is not on the server — dropped by hand — or does not answer is named in the log,
+// identifiers alone, and the start goes on: a request for its base answers 503. Any other refusal is one the home's
+// own open ends a start with — an extension missing, a ledger refused, an index that could not be built — and ends
+// this one too, naming the database.
+func (s *Server) startDatabases(ctx context.Context, logger *slog.Logger) error {
+	opened, failed, err := s.svc.StartDatabases(ctx)
+	if err != nil {
+		return fmt.Errorf("capsa: the start over every base's database: %w", err)
+	}
+	for _, f := range failed {
+		if !databaseAbsent(f.Err) {
+			return fmt.Errorf("capsa: the database %s of a base could not be brought to the head: %w", f.Database, f.Err)
+		}
+		logger.Warn("capsa: the database of a base is not on the server, or does not answer; the start goes on and a request for the base answers 503",
+			"database", f.Database, "error", f.Err)
+	}
+	if opened > 0 || len(failed) > 0 {
+		logger.Info("capsa: every base's database brought to the head at the start", "opened", opened, "not_opened", len(failed))
+	}
+	return nil
 }
 
 // assertEnvAdmin is the start's assertion of the first administrator: with CAPSA_ADMIN_PASSWORD set, the
@@ -631,18 +658,20 @@ func (s *Server) indexOnce(ctx context.Context) {
 }
 
 // nearOnce makes the near edges of one page of the concepts that wait for
-// them, behind a cursor. A full page takes about forty seconds on the measured
+// them, behind a cursor — one a database, in every database: a page of one
+// database moves no other's. A full page takes about forty seconds on the measured
 // server, so one page a tick. A page that failed makes
-// the next start from the beginning: what it skipped waits still.
+// the next start of its database from the beginning: what it skipped waits still.
 func (s *Server) nearOnce(ctx context.Context) {
-	made, next, err := s.svc.NearPass(ctx, s.nearAfter, store.NearPage)
+	if s.near == nil {
+		s.near = service.NearCursors{} // a Server built by hand
+	}
+	made, err := s.svc.NearPassEvery(ctx, s.near, store.NearPage)
 	switch {
 	case errors.Is(err, context.Canceled):
 	case err != nil:
 		s.logger.Warn("capsa: making the near edges", "error", err, "concepts", made)
-		next = ""
 	}
-	s.nearAfter = next
 	if made > 0 {
 		s.logger.Info("capsa: near edges made", "concepts", made)
 	}

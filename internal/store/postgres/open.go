@@ -44,8 +44,17 @@ func CheckURL(dsn string) error {
 	return nil
 }
 
+// maxOpenConns is how many connections a store's pool opens at once: set where the pool is opened, never in a query.
+// A statement beyond it waits for one to end, as it would wait for the server to take it. The ceiling is the
+// image's max_connections, 100: the pools of one process are the home's and at most sixteen stores of bases, and
+// seventeen times four stands at 68 — the rest is a person's psql's and another process's. Measured before it was
+// written (the suite's heaviest tests, 2026-12-12): a search and a pass opened three connections at most in a
+// store of a base.
+const maxOpenConns = 4
+
 // Open opens the database a connection string names, in the URL form. Nothing is sent until a statement is. The
-// driver's error is never echoed: it quotes the string, and one carries a password.
+// driver's error is never echoed: it quotes the string, and one carries a password. The pool is bounded
+// (maxOpenConns).
 func Open(dsn string) (*sql.DB, error) {
 	if err := CheckURL(dsn); err != nil {
 		return nil, err
@@ -54,6 +63,7 @@ func Open(dsn string) (*sql.DB, error) {
 	if err != nil {
 		return nil, ErrNotURL
 	}
+	db.SetMaxOpenConns(maxOpenConns)
 	return db, nil
 }
 
@@ -70,7 +80,9 @@ func OpenWithNotices(dsn string) (*sql.DB, error) {
 		return nil, ErrNotURL
 	}
 	cfg.OnNotice = logBuildNotice
-	return sql.OpenDB(stdlib.GetConnector(*cfg)), nil
+	db := sql.OpenDB(stdlib.GetConnector(*cfg))
+	db.SetMaxOpenConns(maxOpenConns)
+	return db, nil
 }
 
 // ErrDatabaseName: a database's name is not as capsa writes one — 1 to 63 runes of a-z, 0-9 and _, a letter the

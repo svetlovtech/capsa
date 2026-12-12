@@ -350,22 +350,16 @@ const databasesPage = 100
 // none, whatever database it lives in. No store is held here — the read holds them a batch at a time (holdRows). No
 // base of the caller's is in the registry: the home's store alone, asked as it always was.
 func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token) (everyBase, error) {
+	rows, err := s.registryDatabases(ctx, tok.BundleIDs)
+	if err != nil {
+		return everyBase{}, err
+	}
 	dbs := everyBase{}
-	for after := ""; ; {
-		rows, next, err := s.repo.BundleDatabases(ctx, tok.BundleIDs, after, databasesPage)
-		if err != nil {
-			return everyBase{}, fmt.Errorf("the registry by its databases: %w", err)
+	for i := range rows {
+		if tok.AllowsBundle(rows[i].Bundle.ID) {
+			dbs.rows = append(dbs.rows, rows[i])
+			dbs.home = dbs.home || rows[i].Database == ""
 		}
-		for i := range rows {
-			if tok.AllowsBundle(rows[i].Bundle.ID) {
-				dbs.rows = append(dbs.rows, rows[i])
-				dbs.home = dbs.home || rows[i].Database == ""
-			}
-		}
-		if next == "" {
-			break
-		}
-		after = next
 	}
 	if len(dbs.rows) == 0 {
 		return homeAlone(s.repo), nil
@@ -1082,9 +1076,13 @@ func wrap(op string, err error) error {
 	return fmt.Errorf("%s: %w", op, err)
 }
 
-// RefreshSearchStatistics makes the searches' statistics fresh through the store: the two commands that
-// change content — `capsa import` and `capsa index` — end with it, and nothing on the server calls it
-// (autovacuum is the database's own there). A role that may not run it is store.ErrAnalyzeDenied.
+// RefreshSearchStatistics makes the searches' statistics fresh through the store — in the home and in every base's
+// database of the registry, one after another, as every pass of a command that changes content —: the two commands
+// that change content — `capsa import` and `capsa index` — end with it, and nothing on the server calls it
+// (autovacuum is the database's own there). A role that may not run it is store.ErrAnalyzeDenied, in whichever
+// database it was refused; a database that cannot be opened is named and left out.
 func (s *Service) RefreshSearchStatistics(ctx context.Context) error {
-	return wrap("refresh the search statistics", s.repo.RefreshSearchStatistics(ctx))
+	return wrap("refresh the search statistics", s.walkDatabases(ctx, "refresh_search_statistics", func(ctx context.Context, repo store.Store, _ string) error {
+		return repo.RefreshSearchStatistics(ctx)
+	}))
 }
