@@ -36,6 +36,17 @@ type Store struct {
 	normWaiting atomic.Bool
 	normChecked atomic.Int64
 	normRefresh time.Duration
+	// buildMem is the memory the build of the vector index takes for itself alone (Options.IndexBuildMem): a size
+	// with its unit spelled. Empty: the server's own value stands.
+	buildMem string
+}
+
+// Options is what a store is opened with, beyond its width. The zero value is the store as it was.
+type Options struct {
+	// IndexBuildMem is the memory the build of the vector index takes for itself alone (CAPSA_INDEX_BUILD_MEM): a
+	// size with its unit spelled — 64MB, 512MB, 1GB — as the configuration refuses any other. Empty: the server's
+	// own value stands.
+	IndexBuildMem string
 }
 
 // A *Store is a store.Store. A method added to the interface is given its port or its stub with it.
@@ -51,6 +62,11 @@ func New(ctx context.Context, db *sql.DB) (*Store, error) {
 // NewDim is New with the vectors dim wide: the configured model's. The column takes any width — the index that
 // casts to this one is the search's, built here — and a vector of another width is refused before anything is sent.
 func NewDim(ctx context.Context, db *sql.DB, dim uint) (*Store, error) {
+	return NewDimWith(ctx, db, dim, Options{})
+}
+
+// NewDimWith is NewDim under the options given: the memory of the vector index's build, for the rest as NewDim.
+func NewDimWith(ctx context.Context, db *sql.DB, dim uint, opts Options) (*Store, error) {
 	fsys, err := Schema()
 	if err != nil {
 		return nil, err
@@ -58,7 +74,7 @@ func NewDim(ctx context.Context, db *sql.DB, dim uint) (*Store, error) {
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleDigit}
+	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleDigit, buildMem: opts.IndexBuildMem}
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.
 	if err := s.ensureVectorIndex(ctx); err != nil {
