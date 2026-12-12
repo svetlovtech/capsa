@@ -15,6 +15,7 @@
 // string of the API is a text node.
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin, NO_BASE } from './access.js'
 import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
@@ -340,7 +341,7 @@ export function StarReader({ slug, path, star, lines, nearest = null, onClose, o
 }
 
 // MapHead is /map: the bundles, a map each.
-function MapHead() {
+function MapHead({ admin }) {
   const bundles = useBundles()
   return (
     <View title="Map">
@@ -350,8 +351,13 @@ function MapHead() {
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
       {Array.isArray(bundles.data) && bundles.data.length === 0 && (
         <p className="state">
-          No bundle yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles; its first concept is its
-          first star.
+          {admin ? (
+            <>
+              No bundle yet. <Link to="/tokens">New bundle</Link> makes the first. Its first concept is its first star.
+            </>
+          ) : (
+            NO_BASE
+          )}
         </p>
       )}
       {Array.isArray(bundles.data) && bundles.data.length > 0 && (
@@ -818,7 +824,8 @@ function StarMap({ slug }) {
 // not named `Map`: a top-level function is its module's own name, and every
 // `new Map(…)` of this file would then build the screen instead of the
 // collection — the map crashed on its first render until it took this name.
-export default function MapScreen({ route }) {
+export default function MapScreen({ route, me }) {
+  const admin = isAdmin(me)
   const part = route.split('/')[2]
   // A slug that does not decode — /map/%ZZ — is no bundle: the list is
   // shown, and a throw in a render takes the console down with it.
@@ -828,5 +835,5 @@ export default function MapScreen({ route }) {
   } catch {
     slug = ''
   }
-  return slug ? <StarMap key={slug} slug={slug} /> : <MapHead />
+  return slug ? <StarMap key={slug} slug={slug} /> : <MapHead admin={admin} />
 }

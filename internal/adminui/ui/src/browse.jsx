@@ -9,6 +9,7 @@
 // version the screen opened, a 409 answered with its two ways out.
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, ApiError } from './api.js'
+import { isAdmin, NO_BASE } from './access.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
@@ -920,7 +921,8 @@ function Bundle({ slug, path }) {
 
 // Browse is the screen: the bundles, then one bundle — its catalogue, and
 // a concept under it by its path, every segment decoded.
-export default function Browse({ route }) {
+export default function Browse({ route, me }) {
+  const admin = isAdmin(me)
   const rest = route.slice('/browse'.length).replace(/^\//, '')
   const segs = rest ? rest.split('/').map(decodeURIComponent) : []
   if (segs.length === 0) return <Bundles />
@@ -940,7 +942,15 @@ function Bundles() {
         {q.error && <Failure error={q.error} onRetry={q.reload} />}
         {!q.error && !q.data && <Loading what="the bundles" />}
         {q.data && list.length === 0 && (
-          <p className="state">No bundle yet. One is made behind a token that may — through memory_store, or the admin API's POST /bundles.</p>
+          <p className="state">
+            {admin ? (
+              <>
+                No bundle yet. <Link to="/tokens">New bundle</Link> makes the first.
+              </>
+            ) : (
+              NO_BASE
+            )}
+          </p>
         )}
         {q.data && list.length > 0 && (
           <ul className="contents">

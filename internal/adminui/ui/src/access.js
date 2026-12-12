@@ -84,6 +84,10 @@ export function roleInWords(me) {
   return isAdmin(me) ? 'administrator' : 'member'
 }
 
+// NO_BASE is what a screen with no base says to a user: a bundle is made on Tokens by an administrator, and a
+// user is never led to that form (DESIGN.md, «The states»: an empty state names one way forward).
+export const NO_BASE = 'No base is given to you yet: an administrator makes one, or an owner of one gives it.'
+
 // memberStatus is the figures of a user's Today, made of what their session is
 // answered: their bases, each with its counts (GET /api/admin/bundles), and
 // their sums — the two the hero and the health sentence read — where an

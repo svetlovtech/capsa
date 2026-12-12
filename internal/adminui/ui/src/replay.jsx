@@ -11,7 +11,7 @@
 // same frame as text.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
-import { isAdmin } from './access.js'
+import { isAdmin, NO_BASE } from './access.js'
 import { StarReader } from './map.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
@@ -406,7 +406,7 @@ function EventRow({ slug, e, model }) {
 }
 
 // ReplayHead is /replay: the bundles, a replay each.
-function ReplayHead() {
+function ReplayHead({ admin }) {
   const bundles = useBundles()
   return (
     <View title="Replay">
@@ -415,7 +415,15 @@ function ReplayHead() {
       <p className="help">Nothing is asked of a model here: the picture is drawn from what the log already holds.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
       {Array.isArray(bundles.data) && bundles.data.length === 0 && (
-        <p className="state">No bundle yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles; its first concept is its first star.</p>
+        <p className="state">
+          {admin ? (
+            <>
+              No bundle yet. <Link to="/tokens">New bundle</Link> makes the first. Its first concept is its first star.
+            </>
+          ) : (
+            NO_BASE
+          )}
+        </p>
       )}
       {Array.isArray(bundles.data) && bundles.data.length > 0 && (
         <ul className="replay-bundles">
@@ -993,5 +1001,6 @@ export default function ReplayScreen({ route, me }) {
   } catch {
     slug = ''
   }
-  return slug ? <Replay key={slug} slug={slug} admin={isAdmin(me)} /> : <ReplayHead />
+  const admin = isAdmin(me)
+  return slug ? <Replay key={slug} slug={slug} admin={admin} /> : <ReplayHead admin={admin} />
 }

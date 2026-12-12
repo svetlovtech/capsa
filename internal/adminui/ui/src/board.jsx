@@ -26,7 +26,7 @@
 // Every string of the API is a text node.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
-import { isAdmin } from './access.js'
+import { isAdmin, NO_BASE } from './access.js'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
@@ -901,7 +901,13 @@ function BoardHead({ admin }) {
       {error && <Failure error={error} onRetry={() => setTick((n) => n + 1)} />}
       {bundles && rows.length === 0 && (
         <p className="state">
-          No bundle yet. <Link to="/browse">Browse</Link> makes one; a task is created on its board.
+          {admin ? (
+            <>
+              No bundle yet. <Link to="/tokens">New bundle</Link> makes the first. A task is created on a bundle&apos;s board.
+            </>
+          ) : (
+            NO_BASE
+          )}
         </p>
       )}
       {rows.length > 0 && (
