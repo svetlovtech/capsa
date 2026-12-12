@@ -56,9 +56,9 @@ func filesOf(t *testing.T, dir string) map[string][]byte {
 	return files
 }
 
-// The command writes the smoke test's bundle, file by file and byte for byte,
-// into a directory that was not there, and the bundle lints to zero errors.
-func TestExampleWritesTheSmokeBundle(t *testing.T) {
+// The command writes the starter bundle, file by file and byte for byte, into
+// a directory that was not there, and the bundle lints to no finding.
+func TestExampleWritesTheStarterBundle(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "kb")
 	// Read before the command runs: it runs in another working directory.
 	want := filesOf(t, fixtureSmokeDir)
@@ -76,7 +76,8 @@ func TestExampleWritesTheSmokeBundle(t *testing.T) {
 	require.NoError(t, err)
 	report, err := okf.LintBundle(bundle, okf.LintOptions{})
 	require.NoError(t, err)
-	assert.Zero(t, report.Errors)
+	assert.Empty(t, report.Findings, "no error, no warning, no info")
+	assert.Equal(t, len(want), report.Files)
 }
 
 // A directory that holds anything is refused — exit 1, the message names

@@ -21,8 +21,8 @@ func newExampleCmd(_ *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "example",
 		Short: "Write a small OKF bundle to try capsa with",
-		Long: `Write a small OKF bundle to try capsa with: three fictional concepts — a lighthouse, a telemetry
-pipeline, deploys — the files the smoke test imports.
+		Long: `Write a small OKF bundle to try capsa with: a starter project of three fictional concepts — a
+service, a playbook and a convention — that lints to nothing, so its first import prints no finding.
 
 --dir names the directory. It is made when it is not there; one that holds anything is refused
 (exit 1) and nothing is written: no file is written over, and there is no --yes. The document names

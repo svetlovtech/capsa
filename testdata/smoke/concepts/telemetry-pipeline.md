@@ -7,7 +7,7 @@ tags:
   - harbor
   - telemetry
 generated:
-  by: process:smoke-fixture
+  by: process:capsa-example
   at: 2026-11-01T10:00:00Z
 sources:
   - resource: /concepts/harbor-lighthouse
