@@ -67,8 +67,10 @@ func (s *Store) GrowReads(ctx context.Context, deltas []store.ReadDelta, _ ...st
 		if err := holdConceptsBase(ctx, tx, ids); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, growReadsSQL, ids, vectors, words, weights, opened)
-		return err
+		if _, err := tx.ExecContext(ctx, growReadsSQL, ids, vectors, words, weights, opened); err != nil {
+			return mapErr(err)
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("concept reads: %w", err)
