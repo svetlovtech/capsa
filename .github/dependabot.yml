@@ -8,7 +8,7 @@
 # - One label, `dependencies`: a label not defined in the repository is
 #   ignored by Dependabot.
 #
-# The compose file's database image (`ghcr.io/svetlovtech/capsa-db`) is built
+# The compose file's database image (`ghcr.io/svetlovtech/capsa-pg`) is built
 # from this tree (Dockerfile.db, published by the db-image workflow) and pinned
 # by its digest. A pull request that moves the digest is finished by hand, and
 # `TestComposeDatabaseImagePinnedByDigest` pins the shape of the pin. When the

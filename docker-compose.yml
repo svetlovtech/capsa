@@ -2,7 +2,7 @@
 # alone: no clone, nothing is built.
 #
 #   curl -fsSL -o compose.yaml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml
-#   CAPSA_DATABASE_PASSWORD=<a password of yours> docker compose up -d      # capsa-db + capsa on 127.0.0.1:8116
+#   CAPSA_DATABASE_PASSWORD=<a password of yours> docker compose up -d      # capsa-pg + capsa-server on 127.0.0.1:8116
 #   # another port on the host: CAPSA_HTTP_PORT=<port>, the header below
 #   docker compose exec capsa /capsa doctor   # the database is reached, its indexes built
 #   docker compose exec capsa /capsa token create --name admin --scopes admin
@@ -15,12 +15,13 @@
 # generated one there. No password is defaulted in this file.
 #
 # The capsa service runs the image the release publishes,
-# ghcr.io/svetlovtech/capsa:<tag>. The tag is the release's: the default below
+# ghcr.io/svetlovtech/capsa-server:<tag> (ghcr.io/svetlovtech/capsa is its
+# alias). The tag is the release's: the default below
 # is the release this file ships with, and CAPSA_IMAGE_TAG names another
 # (`edge` is the image a push to main publishes). An update is a change of the
 # tag and `docker compose up -d`; a moving tag is pulled again by `docker
 # compose pull`. Building from the source stays one line more, and takes the
-# clone: `docker build -t ghcr.io/svetlovtech/capsa:local .`, then
+# clone: `docker build -t ghcr.io/svetlovtech/capsa-server:local .`, then
 # `CAPSA_IMAGE_TAG=local docker compose up -d` (`make image` builds the source
 # too, as `capsa:<version>`).
 #
@@ -74,8 +75,10 @@
 services:
   capsa-db:
     # The database capsa runs in: PostgreSQL 17 with pgvector and pg_textsearch
-    # (Dockerfile.db builds it; the image db-image.yml publishes). Pinned by its
-    # digest, never a moving tag. The data is kept on a named volume mounted
+    # (Dockerfile.db builds it; the image db-image.yml publishes as
+    # ghcr.io/svetlovtech/capsa-pg, whose alias is the name pinned here until
+    # the first list under the new name). Pinned by its digest, never a moving
+    # tag. The data is kept on a named volume mounted
     # where the image has its own directory, /var/lib/postgresql/data.
     image: ghcr.io/svetlovtech/capsa-db@sha256:4d33dbef33730499f5f5cb8e953dd4dc8a1ba4d1b80d1062effcffb09608db23
     security_opt:
@@ -138,7 +141,7 @@ services:
   capsa:
     # The image the release publishes, not a build: the tag is the release's
     # (the header), and CAPSA_IMAGE_TAG names another.
-    image: ghcr.io/svetlovtech/capsa:${CAPSA_IMAGE_TAG:-0.5.2}
+    image: ghcr.io/svetlovtech/capsa-server:${CAPSA_IMAGE_TAG:-0.5.2}
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
