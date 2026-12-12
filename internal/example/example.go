@@ -36,8 +36,9 @@ const (
 // answers how many it wrote. A directory that holds anything is refused with
 // ErrNotEmpty and a path that is a file with ErrNotDirectory: nothing is
 // written in either case, and no file is ever written over. A file that cannot
-// be written takes back those written before it — its own files alone, never one another hand wrote
-// while it worked — and dir with them when Write made it.
+// be written takes back what this call wrote and made — its files, the
+// directories it created, never a thing another hand made — and dir with them
+// when this call made it.
 func Write(dir string) (int, error) {
 	names, err := fileNames(Bundle)
 	if err != nil {
@@ -47,31 +48,33 @@ func Write(dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	// The directories the bundle needs and that stand now were there before this call: they stay. The
-	// rest are this call's — a write makes them — and go when a write fails.
-	kept := standingDirs(dir, names)
+	root := filepath.Clean(dir)
+	// What this call creates: the destination, when its exclusive making succeeded, and every
+	// directory a write made — never one inferred from an earlier look.
+	var mine []string
+	if made {
+		if err := os.MkdirAll(filepath.Dir(root), dirMode); err != nil {
+			return 0, fmt.Errorf("write the directory %s: %w", root, err)
+		}
+		if err := mkdirOne(root, dirMode); err != nil {
+			if !errors.Is(err, fs.ErrExist) {
+				return 0, fmt.Errorf("write the directory %s: %w", root, err)
+			}
+			// Another hand made it first: it stands, and it is not this call's to take back.
+		} else {
+			mine = append(mine, root)
+		}
+	}
 	var written []string
 	for _, name := range names {
-		if err := writeOne(dir, name); err != nil {
-			return 0, errors.Join(err, undo(dir, names, written, kept, made))
+		created, err := writeOne(root, name)
+		mine = append(mine, created...)
+		if err != nil {
+			return 0, errors.Join(err, undo(root, written, mine))
 		}
 		written = append(written, name)
 	}
 	return len(names), nil
-}
-
-// standingDirs is the set of the bundle's directories under dir that stand now.
-func standingDirs(dir string, names []string) map[string]bool {
-	root := filepath.Clean(dir)
-	kept := map[string]bool{}
-	for _, name := range names {
-		if d := filepath.Dir(filepath.Join(root, filepath.FromSlash(name))); d != root {
-			if _, err := os.Stat(d); err == nil {
-				kept[d] = true
-			}
-		}
-	}
-	return kept
 }
 
 // fileNames is every file of the bundle, slash-separated, in the order a walk
@@ -117,23 +120,30 @@ func checkDir(dir string) (bool, error) {
 	return false, nil
 }
 
-// writeOne writes one file of the bundle under dir; a test replaces it.
+// mkdirOne makes one directory, exclusively; a test replaces it.
+var mkdirOne = os.Mkdir
+
+// writeOne writes one file of the bundle under dir and answers the directories
+// the call made for it; a test replaces it.
 var writeOne = writeFile
 
-// writeFile writes one file of the bundle under dir: its directory made when
-// absent, the file created — never opened over one that stands.
-func writeFile(dir, name string) error {
+// writeFile writes one file of the bundle under dir: the directories it needs
+// are made one level at a time and exclusively — a level that stands, or that
+// another hand made first, is not answered — and the file is created, never
+// opened over one that stands.
+func writeFile(dir, name string) ([]string, error) {
 	target := filepath.Join(dir, filepath.FromSlash(name))
 	data, err := Bundle.ReadFile(name)
 	if err != nil {
-		return fmt.Errorf("the bundle's %s: %w", name, err)
+		return nil, fmt.Errorf("the bundle's %s: %w", name, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(target), dirMode); err != nil {
-		return fmt.Errorf("write %s: %w", target, err)
+	mine, err := makeDirs(dir, filepath.Dir(target))
+	if err != nil {
+		return mine, fmt.Errorf("write %s: %w", target, err)
 	}
 	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
 	if err != nil {
-		return fmt.Errorf("write %s: %w", target, err)
+		return mine, fmt.Errorf("write %s: %w", target, err)
 	}
 	_, werr := f.Write(data)
 	cerr := f.Close()
@@ -143,41 +153,67 @@ func writeFile(dir, name string) error {
 		if rerr := os.Remove(target); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 			err = errors.Join(err, rerr)
 		}
-		return fmt.Errorf("write %s: %w", target, err)
+		return mine, fmt.Errorf("write %s: %w", target, err)
 	}
-	return nil
+	return mine, nil
 }
 
-// undo takes back what a failed write left under dir: each file Write wrote, by
-// its path — one another hand wrote is not among them — then the bundle's
-// directories that did not stand before the write, empty now — never a tree, and
-// dir itself only when Write made it. The directory is compared cleaned: one
-// named with a separator at its end is the same directory to the cleanup as one
-// without. What is not there is no error; what cannot go is said.
-func undo(dir string, names, written []string, kept map[string]bool, made bool) error {
-	root := filepath.Clean(dir)
+// makeDirs makes the directories between dir and root that do not stand, the
+// shallowest first and each exclusively, and answers those this call made. A
+// level that another hand made first is passed and is not among them.
+func makeDirs(root, dir string) ([]string, error) {
+	if dir == root {
+		return nil, nil
+	}
+	var missing []string
+	for d := dir; ; d = filepath.Dir(d) {
+		_, err := os.Stat(d)
+		switch {
+		case err == nil:
+		case errors.Is(err, fs.ErrNotExist):
+			missing = append(missing, d)
+		default:
+			return nil, err
+		}
+		if d == root || d == filepath.Dir(d) {
+			break
+		}
+	}
+	slices.Reverse(missing)
+	var mine []string
+	for _, d := range missing {
+		if err := os.Mkdir(d, dirMode); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+			return mine, err
+		}
+		mine = append(mine, d)
+	}
+	return mine, nil
+}
+
+// undo takes back what a failed write left under root: each file this call
+// wrote, by its path — one another hand wrote is not among them — then the
+// directories this call created, the deepest first, each only when it is empty —
+// never a tree. The directory is compared cleaned: one named with a separator
+// at its end is the same directory to the cleanup as one without. What is not
+// there is no error; what cannot go is said.
+func undo(root string, written, mine []string) error {
 	var errs []error
 	for _, name := range written {
-		target := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}
-	var dirs []string
-	for _, name := range names {
-		if d := filepath.Dir(filepath.Join(root, filepath.FromSlash(name))); d != root && !kept[d] && !slices.Contains(dirs, d) {
-			dirs = append(dirs, d)
+	slices.SortFunc(mine, func(a, b string) int { return len(b) - len(a) })
+	seen := map[string]bool{}
+	for _, d := range mine {
+		if seen[d] {
+			continue
 		}
-	}
-	// The deepest first: a directory goes when what it holds is gone.
-	slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
-	for _, d := range dirs {
+		seen[d] = true
 		if err := os.Remove(d); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
-		}
-	}
-	if made {
-		if err := os.Remove(root); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}

@@ -132,10 +132,10 @@ func TestWriteTakesBackWhatAFailedWriteLeft(t *testing.T) {
 	previous := writeOne
 	t.Cleanup(func() { writeOne = previous })
 	var calls int
-	writeOne = func(dir, name string) error {
+	writeOne = func(dir, name string) ([]string, error) {
 		calls++
 		if calls == 3 {
-			return errors.New("the disk is full")
+			return nil, errors.New("the disk is full")
 		}
 		return previous(dir, name)
 	}
@@ -168,11 +168,11 @@ func TestWriteTakesBackWhatAFailedWriteLeft(t *testing.T) {
 func TestWriteTakesBackOnlyWhatItWrote(t *testing.T) {
 	previous := writeOne
 	t.Cleanup(func() { writeOne = previous })
-	writeOne = func(dir, name string) error {
+	writeOne = func(dir, name string) ([]string, error) {
 		if name == "index.md" {
 			// Another hand: the file stands by the time the exclusive create comes.
 			if err := os.WriteFile(filepath.Join(dir, name), []byte("another hand\n"), fileMode); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		return previous(dir, name)
@@ -194,10 +194,10 @@ func TestWriteKeepsADestinationNamedWithASeparator(t *testing.T) {
 	previous := writeOne
 	t.Cleanup(func() { writeOne = previous })
 	var calls int
-	writeOne = func(dir, name string) error {
+	writeOne = func(dir, name string) ([]string, error) {
 		calls++
 		if calls == 3 {
-			return errors.New("the disk is full")
+			return nil, errors.New("the disk is full")
 		}
 		return previous(dir, name)
 	}
@@ -219,12 +219,13 @@ func TestWriteKeepsADestinationNamedWithASeparator(t *testing.T) {
 func TestWriteTakesBackTheDirectoryItMade(t *testing.T) {
 	previous := writeOne
 	t.Cleanup(func() { writeOne = previous })
-	writeOne = func(dir, _ string) error {
+	writeOne = func(dir, _ string) ([]string, error) {
 		// As the real write begins: the file's directory is made, then the write fails.
-		if err := os.MkdirAll(filepath.Join(dir, "concepts"), dirMode); err != nil {
-			return err
+		mine, err := makeDirs(dir, filepath.Join(dir, "concepts"))
+		if err != nil {
+			return nil, err
 		}
-		return errors.New("the disk is full")
+		return mine, errors.New("the disk is full")
 	}
 	dir := filepath.Join(t.TempDir(), "kb")
 	require.NoError(t, os.Mkdir(dir, dirMode))
@@ -236,4 +237,51 @@ func TestWriteTakesBackTheDirectoryItMade(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "the directory that stood is empty again: the one the write made is gone")
+}
+
+// A directory another hand made while this call wrote is not this call's: a failed write leaves it.
+func TestWriteLeavesADirectoryAnotherHandMade(t *testing.T) {
+	previous := writeOne
+	t.Cleanup(func() { writeOne = previous })
+	writeOne = func(dir, _ string) ([]string, error) {
+		// Another hand makes the file's directory first; the write finds it and fails.
+		if err := os.Mkdir(filepath.Join(dir, "concepts"), dirMode); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("the disk is full")
+	}
+	dir := filepath.Join(t.TempDir(), "kb")
+	require.NoError(t, os.Mkdir(dir, dirMode))
+
+	n, err := Write(dir)
+
+	assert.Zero(t, n)
+	require.ErrorContains(t, err, "the disk is full")
+	assert.DirExists(t, filepath.Join(dir, "concepts"), "the directory another hand made stands")
+}
+
+// A destination another hand made first, between the look and the making, is not this call's either:
+// a failed write leaves it, empty.
+func TestWriteLeavesADestinationAnotherHandMadeFirst(t *testing.T) {
+	previousWrite, previousMkdir := writeOne, mkdirOne
+	t.Cleanup(func() { writeOne, mkdirOne = previousWrite, previousMkdir })
+	mkdirOne = func(name string, mode os.FileMode) error {
+		// Another hand made it a moment before: the exclusive making answers that it stands.
+		if err := os.Mkdir(name, mode); err != nil {
+			return err
+		}
+		return fs.ErrExist
+	}
+	writeOne = func(_, _ string) ([]string, error) {
+		return nil, errors.New("the disk is full")
+	}
+	dir := filepath.Join(t.TempDir(), "kb")
+
+	n, err := Write(dir)
+
+	assert.Zero(t, n)
+	require.ErrorContains(t, err, "the disk is full")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err, "the destination another hand made stands")
+	assert.Empty(t, entries)
 }
