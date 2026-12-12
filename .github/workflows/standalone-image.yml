@@ -10,8 +10,12 @@
 # under sha-<commit> and 17. On a pull request and by hand (workflow_dispatch)
 # the image is loaded into the runner's docker and never pushed.
 #
-# A version tag is not made here: it is a release's, the day the release
-# workflow builds this image (docs/releases.md).
+# A release builds this image through this file, not beside it: a v* tag
+# runs it too, the same legs push by digest, and the tags job puts the tag's
+# tags on the list — 1.2.3, 1.2, 1, latest and the commit's; a pre-release
+# gets its version alone — read from the ref by the action and the patterns
+# of the server's image (release.yml). main keeps sha-<commit> and 17
+# (docs/releases.md).
 #
 # The image is for linux/amd64 and linux/arm64, each built on the processor it
 # runs on — two jobs of one matrix, no emulation: the Go build cross-compiles
@@ -26,6 +30,8 @@ name: All-in-one image
 on:
   push:
     branches: [main]
+    # A release's tag: the same legs, and the release's tags on the list.
+    tags: ["v*"]
     paths:
       - "docker/standalone/Dockerfile"
       - "docker/standalone/Dockerfile.dockerignore"
@@ -61,6 +67,10 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/svetlovtech/capsa-standalone
+  # A release's tag, and a run that ships an image: main's push, or that tag.
+  # A pull request and a dispatch load the image and push nothing.
+  RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+  SHIP: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   # The pins are the other workflows', read in the tree on 2026-12-12;
@@ -104,22 +114,35 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        if: github.ref == 'refs/heads/main'
+        if: env.SHIP == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # On main: this platform's image, pushed by digest and under no tag —
-      # one build on its own runner, the way a multi-platform image is built
-      # on native runners (db-image.yml). The cache is written from main
-      # alone: a build that ships reads nothing a pull request may have
-      # written (zizmor's cache poisoning). The version label is the commit's:
-      # a release's tag is a release's to give.
+      # On a release's tag: the version the server's image reads from the same
+      # ref, by the same action and the same pattern — the label of the image,
+      # and the binary's, which prints it. Elsewhere the step does not run and
+      # the commit stands, as on main. The pin is release.yml's, read in the
+      # tree on 2026-12-12.
+      - name: The release's version
+        if: env.RELEASE == 'true'
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/svetlovtech/capsa-standalone
+          tags: |
+            type=semver,pattern={{version}}
+
+      # main and a release's tag: this platform's image, pushed by digest and
+      # under no tag — one build on its own runner, the way a multi-platform
+      # image is built on native runners (db-image.yml). The cache is written
+      # from main alone: a build that ships reads nothing a pull request may
+      # have written (zizmor's cache poisoning), and a tag writes none.
       - name: Build and push by digest
         id: push
-        if: github.ref == 'refs/heads/main'
+        if: env.SHIP == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -127,16 +150,16 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
-            VERSION=${{ github.sha }}
+            VERSION=${{ steps.meta.outputs.version || github.sha }}
           cache-from: type=gha,scope=capsa-standalone-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=capsa-standalone-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=capsa-standalone-{0}', matrix.arch) || '' }}
 
       # Elsewhere — a pull request, a dispatch on a branch: loaded into the
       # runner's docker and never pushed. A pull request reads the cache and
       # writes none.
       - name: Build and load (never pushed)
         id: load
-        if: github.ref != 'refs/heads/main'
+        if: env.SHIP != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -165,14 +188,16 @@ jobs:
       # PostgreSQL's clean shutdown in the container's log, the exit code 0.
       # The stop window is the documented command's, `--stop-timeout 60` on the
       # run: `docker stop` is given no `--time` of its own.
-      # The password is made for the run and printed nowhere. On main it is
-      # what was pushed, pulled back by its digest; elsewhere the loaded image.
+      # The password is made for the run and printed nowhere. On main and on a
+      # release's tag it is what was pushed, pulled back by its digest;
+      # elsewhere the loaded image.
       - name: The proof
         env:
-          REF: ${{ github.ref == 'refs/heads/main' && format('{0}@{1}', env.IMAGE, steps.push.outputs.digest) || 'capsa-standalone:leg' }}
+          SHIPPED: ${{ env.SHIP == 'true' }}
+          REF: ${{ env.SHIP == 'true' && format('{0}@{1}', env.IMAGE, steps.push.outputs.digest) || 'capsa-standalone:leg' }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+          if [ "$SHIPPED" = true ]; then
             docker pull --quiet "$REF" > /dev/null
           fi
           password="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
@@ -235,12 +260,15 @@ jobs:
             *) echo "::error::the container's last line is not PostgreSQL's clean shutdown"; exit 1 ;;
           esac
 
-  # The two tags move together, from one command, when both legs stand: the
-  # commit's, and 17, the PostgreSQL major of the base. Elsewhere there is
-  # nothing to join — the two images were never pushed — so the job checks
-  # that both legs answered, and pushes nothing.
+  # The tags move together, from one command, when both legs stand. On main:
+  # the commit's, and 17, the PostgreSQL major of the base. On a release's
+  # tag: the release's — 1.2.3, 1.2, 1, latest and the commit's — read from
+  # the ref by the action and the patterns of the server's image: the three of
+  # semver and the commit's, latest by the flavour, which a pre-release does
+  # not get. Elsewhere there is nothing to join — the two images were never
+  # pushed — so the job checks that both legs answered, and pushes nothing.
   tags:
-    name: Tags (sha-<commit>, 17)
+    name: Tags
     needs: image
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -261,11 +289,11 @@ jobs:
           echo "linux/arm64: $ARM64"
 
       - name: Set up Docker Buildx
-        if: github.ref == 'refs/heads/main'
+        if: env.SHIP == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        if: github.ref == 'refs/heads/main'
+        if: env.SHIP == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -284,3 +312,40 @@ jobs:
             -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:17" \
             "$IMAGE@$AMD64" "$IMAGE@$ARM64"
           docker buildx imagetools inspect "$IMAGE:17"
+
+      # A release's tags, from the tag's ref: the three patterns of semver and
+      # the commit's — the list the server's image gets on a tag — with latest
+      # by the flavour, which a pre-release does not get. The pin is
+      # release.yml's, read in the tree on 2026-12-12.
+      - name: The release's tags
+        if: env.RELEASE == 'true'
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/svetlovtech/capsa-standalone
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha,format=long
+
+      # The same one command on a release: every tag of the list, on the one
+      # image, after both legs stand. The list is the action's, read through
+      # the environment; its first tag is inspected.
+      - name: Join the two under the release's tags
+        if: env.RELEASE == 'true'
+        env:
+          AMD64: ${{ needs.image.outputs.amd64 }}
+          ARM64: ${{ needs.image.outputs.arm64 }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          test -n "$TAGS" || { echo "::error::the tag gave no image tag"; exit 1; }
+          args=()
+          while IFS= read -r tag; do
+            args+=(-t "$tag")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
+          docker buildx imagetools inspect "${TAGS%%$'\n'*}"
