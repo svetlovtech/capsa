@@ -771,7 +771,9 @@ func TestGrepIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
 
 // A token restricted to one bundle finds nothing from the other — in the vector
 // mode, in the full-text fallback, and when the request names no bundle at all: the
-// restriction must not live only in the branch that resolves a bundle name.
+// restriction must not live only in the branch that resolves a bundle name. A base in
+// a database of its own is the root package's case, through the server's wiring:
+// TestWithTheSettingOnTheRestrictionHoldsInEveryDatabaseAsked (base_own_test.go).
 func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	fake := embed.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
