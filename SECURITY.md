@@ -50,7 +50,7 @@ What is **not** protected:
 | The search inside the database | The vector index and the BM25 index over the chunks' text are the database's own, made by PostgreSQL from the rows capsa writes — derived copies of every chunk's words and vectors, in the database. They widen nothing a token may see: the token's bundle restriction stands in the SQL of every search. | They are protected as the database is; a dump carries them. The server is PostgreSQL, a program capsa neither links nor ships (its driver pgx is MIT, [docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. |
 | Anyone with a valid token | A token with `read` reads the knowledge through MCP; one with `admin` reads it through the admin API. | Tokens are the access control: the least scope, the least bundles. A token made for an account is never above it, whatever it was made with (below, **a token follows its account**). |
 | The structure | Paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors are stored as written; a concept path such as `incidents/2026-04-churn` says a lot on its own. | The database's protection. |
-| Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. `capsa mcp` as a bridge sends `CAPSA_TOKEN` to the address `CAPSA_SERVER_URL` names — the two belong together: give the bridge an `https` address, or the loopback address of a tunnel. |
+| Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. `capsa mcp` is a bridge: it sends `CAPSA_TOKEN` to the address `CAPSA_SERVER_URL` names — the two belong together: give the bridge an `https` address, or the loopback address of a tunnel. |
 | The vectors | A vector is a function of the chunk text, and an attacker who has the data can read it back towards that text by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored one. Measured on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only). No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none; capsa's chunks are short — the attacker's easy case. Even without inversion, a vector confirms a guess and lets a dump be sorted by topic. | Treat a stored vector as the text it came from, with the formatting lost. There is no setting that turns this off. |
 | The fingerprints | `content_hash`, a SHA-256 of the whole file, makes an unchanged file a no-op on re-import. It cannot be reversed, but it confirms a guess: with a candidate text you can tell whether it is what a row holds. | The database's protection. |
 
@@ -109,7 +109,8 @@ itself, so a chunk is findable by its words from the moment it is written.
   `memory_get`, `memory_list`, `memory_changes`, `task_list`, and
   the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
   `memory_deprecate`, the task tools,
-  and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route. A
+  and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route, and
+  nine of its routes take besides the scope they name (the console's, below). A
   token with no scope given gets `read`; an unknown scope is refused. The scope
   `skills` is refused as removed; a token whose stored scopes still carry it is
   not locked out — the gate ignores a scope that no longer exists.
@@ -130,8 +131,16 @@ itself, so a chunk is findable by its words from the moment it is written.
     deleted, and `GET /api/admin/search` (with the admin token as the caller, so
     the restriction holds whether or not the request names a bundle) all work
     inside them.
+  - **The console's lines:** `GET /api/admin/search` and `/pulse`, a base's map
+    (`/bundles/{slug}/graph`), a task's lease, the board and a task's form
+    behind `read`; a task's move, edit and reorder behind `write`. A bearer
+    with `read` or `write` reads and works in the bundles it may through them —
+    what `/api/v1` already answers it — and a base outside its restriction is
+    404, as an unknown one, on a read and on a write alike; the search and the
+    pulse name no bundle, and answer over the bundles of the restriction.
   - **The whole installation — 403:** `GET /api/admin/status`, `/stats`,
-    `/queries`, `/audit`, `/tokens` (listing, creating, revoking), and `POST
+    `/usage`, `/queries`, `/audit`, `/journal`, `/tokens` (listing, creating,
+    revoking), the six routes of `/api/admin/users`, and `POST
     /api/admin/bundles`.
 
   A restricted admin token never sees another bundle's slug, title or
@@ -186,17 +195,23 @@ itself, so a chunk is findable by its words from the moment it is written.
   reads no cookie and sends no CORS header. The bundle restriction holds on
   every route; `GET /api/v1` names the routes the calling token may call and
   nobody else's; a write is audited as `api:<token name>`. A token with `read`
-  and `write` and no `admin` reaches nothing of `/api/admin`, so an automation
-  is given that token, never the admin one. `docs/api/openapi.yaml` is generated
+  and `write` and no `admin` reaches, of `/api/admin`, the console's nine lines
+  alone — which carry what `/api/v1` carries — and no route of the whole
+  installation; so an automation is given that token, never the admin one. `docs/api/openapi.yaml` is generated
   from the handlers' own types (`TestOpenAPIDocument`).
-- **`capsa mcp` (stdio) acts as one token, read from `CAPSA_TOKEN`**: a stdio
-  server has no request to carry a bearer, and it refuses to start without one
-  (exit 2). The variable is read by every child process the client launches:
-  give a stdio server the least token that suffices, never the admin token. The
-  entry `capsa token create --transport stdio` prints hands the configuration
-  over by reference — an `ENV_FILE` naming the env file `capsa config export`
-  writes (mode `0600`, never committed) — so the token and the API keys never
-  enter a client's file.
+- **`capsa mcp` acts as one token, read from `CAPSA_TOKEN`**: it is the bridge
+  of a server, it sends the token as the bearer on every request, and it
+  refuses to start without one (exit 2). The variable is read by every child
+  process the client launches: give the bridge the least token that suffices,
+  never the admin token. `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE`
+  of the bridge's environment go to the server as headers — the client's own
+  word about who is working, shown beside a lease and trusted for no right. The
+  entry `capsa token create --transport stdio` prints — the one `capsa init`
+  writes for a client it finds — is the bridge's: it carries the token itself
+  and `CAPSA_SERVER_URL`, the server's address, and names no env file, so no
+  API key and no database address of the configuration enter a client's file.
+  The token does: put `https` in front of `/mcp`, or reach the server through
+  a tunnel's loopback address, so plain `http` never carries it.
 - **Nothing reaches a client outside its own request or stream, and no answer is
   larger than the byte budget.** The server sends no notification of its own
   over a session and exposes no MCP resources; an event stream is a
@@ -215,6 +230,13 @@ itself, so a chunk is findable by its words from the moment it is written.
 ## The console's login and sessions
 
 A person signs in with a login and a password and gets a session in a cookie.
+An administrator manages the users from the command line or over the admin API:
+`GET` and `POST /api/admin/users`, and `PUT /api/admin/users/{login}/password`,
+`/role`, `/bundles` and `/disabled` answer an administrator's session or a
+bearer of the `admin` scope alone — a session of a `user` is 403 from all six.
+Each is one call of the service: the command line's refusals and audit rows,
+under the caller's name. A password sent to them reaches no log line, no error
+and no answer, and a user is never answered with a hash.
 The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the
 console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to
 the console from loopback) answer a peer that is not loopback, and a loopback

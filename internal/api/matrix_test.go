@@ -22,6 +22,10 @@ import (
 // fixed set of callers asks each, and each is answered what the matrix names — allowed is anything but 401,
 // 403 and 404; a refusal is the one status the matrix gives. A route of the table with no line fails the test,
 // so a route is ruled in the matrix the day it is added.
+//
+// A line of the console alone is behind the scope it names for a session and for a bearer alike, and a bearer
+// with the admin scope reaches it as every route of the admin API; what a restricted bearer is answered on it
+// is the handlers' own — a base not given is 404 — and the real handlers say it (TestAdminForeignBundleIsUnknown).
 
 // matrixCallers is the fixed set of those who ask, in the order a line's answers are written: an admin's
 // session; the sessions of a member who owns one base, writes in a second and reads a third — the route's
@@ -37,16 +41,23 @@ var matrixCallers = []string{"admin", "owner", "writer", "reader", "outside", "n
 const (
 	// allowed in a line: the stub's answer.
 	allowed = "200"
-	// theInstallation: a route of the installation — an admin's alone, a session's and a token's.
+	// theInstallation: a route of the installation — an admin's alone, a session's and a token's. The users'
+	// six routes are of it: a member's session is refused by all six.
 	theInstallation = "200 403 403 403 403 401"
 	// theInstallationOnABase: a route of a base that is an admin's today. A member's session is refused
 	// whatever their level: the management of a base is not built. A base not given is as an unknown one.
 	theInstallationOnABase = "200 403 403 403 404 401"
+	// theConsole is a line of the console alone: behind the scope it names for a session and for a bearer
+	// alike. At read it is aBaseAtRead for the sessions; at write, aBaseAtWrite. The line below says which.
+	aConsoleRead  = aBaseAtRead
+	aConsoleWrite = aBaseAtWrite
 	// aBaseAtRead: read by every member given the base; one given another base reads an unknown one.
 	aBaseAtRead = "200 200 200 200 404 401"
-	// aBaseAtWrite: written by a member at write or owner; a reader is refused naming the scope.
+	// aBaseAtWrite: written by a member at write or owner; a reader is refused naming the scope. The console's
+	// writes — the move, the edit and the reorder of a task — are of it too.
 	aBaseAtWrite = "200 200 200 403 404 401"
-	// theUnion: a route naming no base — the bases the member is given, at the union of their levels.
+	// theUnion: a route naming no base — the bases the member is given, at the union of their levels. The
+	// console's search and pulse are of it: the answer is scoped by the session's bases.
 	theUnion = "200 200 200 200 200 401"
 	// theTokens: a token route — reached by the session of every account, a reader's too, for who makes,
 	// sees and revokes what is the service's to rule (TestTheTokensRowsOfTheMatrix); a session whose
@@ -68,10 +79,10 @@ var matrixOf = map[string]string{
 	"GET /bundles/{slug}/versions/{path...}":    aBaseAtRead,
 	"GET /bundles/{slug}/version/{n}/{path...}": aBaseAtRead,
 	"GET /bundles/{slug}/chunks/{path...}":      aBaseAtRead,
-	"GET /bundles/{slug}/lease/{path...}":       theInstallationOnABase,
-	"GET /bundles/{slug}/graph":                 theInstallationOnABase,
-	"GET /pulse":                                theInstallation,
-	"GET /search":                               theInstallation,
+	"GET /bundles/{slug}/lease/{path...}":       aConsoleRead,
+	"GET /bundles/{slug}/graph":                 aConsoleRead,
+	"GET /pulse":                                theUnion,
+	"GET /search":                               theUnion,
 	"GET /status":                               theInstallation,
 	"GET /usage":                                theInstallation,
 	"GET /update":                               theInstallation,
@@ -80,10 +91,10 @@ var matrixOf = map[string]string{
 	"POST /bundles/{slug}/lint/fix":             aBaseAtWrite,
 	"GET /bundles/{slug}/hygiene":               aBaseAtRead,
 	"GET /bundles/{slug}/tasks":                 aBaseAtRead,
-	"GET /bundles/{slug}/tasks/board":           theInstallationOnABase,
-	"POST /bundles/{slug}/tasks/move":           theInstallationOnABase,
-	"GET /bundles/{slug}/tasks/edit":            theInstallationOnABase,
-	"POST /bundles/{slug}/tasks/edit":           theInstallationOnABase,
+	"GET /bundles/{slug}/tasks/board":           aConsoleRead,
+	"POST /bundles/{slug}/tasks/move":           aConsoleWrite,
+	"GET /bundles/{slug}/tasks/edit":            aConsoleRead,
+	"POST /bundles/{slug}/tasks/edit":           aConsoleWrite,
 	"POST /bundles/{slug}/tasks":                aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/claim":          aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/claim-next":     aBaseAtWrite,
@@ -93,12 +104,18 @@ var matrixOf = map[string]string{
 	"POST /bundles/{slug}/tasks/release":        aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/cancel":         aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/reopen":         aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/reorder":        theInstallationOnABase,
+	"POST /bundles/{slug}/tasks/reorder":        aConsoleWrite,
 	"GET /bundles/{slug}/tasks/notes":           aBaseAtRead,
 	"POST /bundles/{slug}/tasks/notes":          aBaseAtWrite,
 	"GET /tokens":                               theTokens,
 	"POST /tokens":                              theTokens,
 	"DELETE /tokens/{id}":                       theTokens,
+	"GET /users":                                theInstallation,
+	"POST /users":                               theInstallation,
+	"PUT /users/{login}/password":               theInstallation,
+	"PUT /users/{login}/role":                   theInstallation,
+	"PUT /users/{login}/bundles":                theInstallation,
+	"PUT /users/{login}/disabled":               theInstallation,
 	"GET /stats":                                theInstallation,
 	"GET /queries":                              theInstallation,
 	"GET /queries/{id}":                         theInstallation,
@@ -159,7 +176,7 @@ func newMatrixCallers(t *testing.T, svc *service.Service, h http.Handler) []matr
 
 // matrixPath fills a pattern as a caller's request has it: their base, a concept's path, a version and an id.
 func matrixPath(pattern, slug string) string {
-	for _, fill := range [][2]string{{"{slug}", slug}, {"{path...}", "howto/x"}, {"{n}", "1"}, {"{id}", "1"}} {
+	for _, fill := range [][2]string{{"{slug}", slug}, {"{path...}", "howto/x"}, {"{n}", "1"}, {"{id}", "1"}, {"{login}", "amy"}} {
 		pattern = strings.ReplaceAll(pattern, fill[0], fill[1])
 	}
 	return pattern
@@ -232,12 +249,16 @@ func TestTheMatrixOfRights(t *testing.T) {
 					}
 				case c.name == "none":
 					assert.Equal(t, http.StatusUnauthorized, status, "no credential on %s", key)
-				default: // a bearer on the admin API: the admin scope alone
+				default: // a bearer on the admin API: the admin scope, or besides the line's own where it is the console's
 					expected := http.StatusForbidden
-					if c.name == "admintoken" {
+					if c.name == "admintoken" || (rt.console && rt.scope == c.name) {
 						expected = http.StatusOK
 					}
 					assert.Equal(t, expected, status, "the %s token on %s", c.name, key)
+					if status == http.StatusForbidden {
+						// A refusal names the scope the route needs of a bearer: the console's own, the admin scope elsewhere.
+						assert.Contains(t, detail, `"`+rt.bearerScope()+`"`, "the %s token on %s", c.name, key)
+					}
 				}
 			}
 			if !rt.v1 {

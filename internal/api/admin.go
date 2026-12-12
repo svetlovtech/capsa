@@ -1,10 +1,11 @@
 // Package api holds the admin HTTP handlers under /api/admin: the bundles,
-// concepts (read, written and searched), tokens, statistics, the query log,
-// the audit log and the journal. Every route needs a bearer token with the admin scope. A
-// token restricted to some bundles sees only those bundles and their
+// concepts (read, written and searched), tasks, tokens, users, statistics, the query log,
+// the audit log and the journal. A route of the whole installation needs the admin scope, of a
+// token or of an administrator's session; a route of the console alone needs read or write, as
+// the line names. A token restricted to some bundles sees only those bundles and their
 // concepts; the routes that show the whole installation (status,
-// statistics, usage, queries, audit, tokens, creating bundles) need an unrestricted
-// admin token.
+// statistics, usage, queries, audit, tokens, users, creating bundles) need an unrestricted
+// admin token or an administrator's session.
 package api
 
 import (
@@ -78,10 +79,11 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 	return h
 }
 
-// Register mounts the table of routes (routes) through gates: a line of the admin API under /api/admin behind the
-// admin scope, and a line of /api/v1 under its own scope, behind the bearer gate alone: an automation reads no
-// cookie. GET /api/v1 answers the index. A session's cookie on a line both APIs have is held to that line's own
-// scope (bearer.WrapAdminAs): a console user of role user reaches a bundle's routes and no route of the whole
+// Register mounts the table of routes (routes) through gates: a line of the admin API under /api/admin behind
+// the admin scope — or behind the scope it names, where the line is the console's —, and a line of /api/v1 under
+// its own scope, behind the bearer gate alone: an automation reads no cookie. GET /api/v1 answers the index. A
+// session's cookie on a line that names a scope is held to that scope (bearer.WrapAdminAs): a console user of
+// role user reaches the routes of the bases they are given, at their level, and no route of the whole
 // installation.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates, h.measure)
@@ -150,12 +152,17 @@ func (h *Handler) wrapped(next http.Handler) http.Handler {
 // gates is a line of the table behind the gate of each door it is mounted on, and inside each gate under the
 // journal's recorder. A line both APIs have takes its own scope for a session's cookie — a member's session is
 // the member's level on the base the route names, or the union of their grants where it names none; a line every
-// session reaches takes none; a route of the whole installation, and a bearer on any route, take the admin scope
-// (route.sessionScope). Inside each stands the door of the tool groups, the line's own.
+// session reaches takes none; a route of the whole installation takes the admin scope (route.sessionScope). A
+// bearer takes the line's own scope on a line of the console and the admin scope on any other
+// (route.bearerScope). Inside each stands the door of the tool groups, the line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 	held := h.holding(rt.group, rt.h)
 	if rt.admin {
-		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, rt.sessionScope(), h.recorder(Prefix, rt, held))
+		gate := bearer.WrapAdminAs
+		if rt.console {
+			gate = bearer.WrapAdminEither // the line's own scope for a token, or the admin scope
+		}
+		onAdmin = gate(h.svc, rt.bearerScope(), rt.sessionScope(), h.recorder(Prefix, rt, held))
 	}
 	if rt.v1 {
 		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(h.recorder(V1Prefix, rt, held)))
@@ -223,7 +230,7 @@ func callerOf(r *http.Request) service.Caller {
 // bundle's data when the admin token is restricted to some bundles.
 func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
 	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
-		httpx.WriteError(w, http.StatusForbidden, "this admin token is restricted to specific bundles; statistics, logs, tokens and bundle creation need an unrestricted admin token")
+		httpx.WriteError(w, http.StatusForbidden, "this admin token is restricted to specific bundles; statistics, logs, tokens, the users and bundle creation need an unrestricted admin token")
 		return false
 	}
 	return true
@@ -311,7 +318,9 @@ func respond(w http.ResponseWriter, v any, err error) {
 // ErrInvalidJournalKind a page of the journal asked for a kind that is neither a
 // tool's nor a route's; ErrSecrets — an import over HTTP whose archive holds a line that looks like a
 // secret, refused before anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with
-// its stats.
+// its stats. ErrEnvAdmin — a hand's change to the administrator the environment names — is 403. The users'
+// refusals: a login, a password, a role, a level or a tool group outside its grammar is 400; a login taken,
+// the last admin and a user left with no base are 409; an unknown login is 404, as store.ErrNotFound.
 // ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
@@ -322,7 +331,7 @@ func errorStatus(err error) int {
 	switch {
 	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, service.ErrForbidden):
+	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEnvAdmin):
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrSecrets),
 		errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
@@ -332,12 +341,15 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
 		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
-		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind):
+		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind),
+		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
+		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
 		errors.Is(err, store.ErrLeaseHeld),
-		errors.Is(err, service.ErrVersionConflict):
+		errors.Is(err, service.ErrVersionConflict),
+		errors.Is(err, store.ErrLoginTaken), errors.Is(err, store.ErrLastAdmin), errors.Is(err, store.ErrUserNoBundle):
 		status = http.StatusConflict
 	case errors.Is(err, service.ErrBaseDatabase),
 		errors.Is(err, service.ErrNoCreatedB), errors.Is(err, service.ErrNoTemplate):

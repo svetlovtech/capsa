@@ -1157,8 +1157,8 @@ func (c *cli) initClient(ctx context.Context, in *initOptions, agentToken string
 }
 
 // planInitClient is the client's entry of `capsa init`. Over HTTP it is `capsa token create`'s. A stdio
-// entry is the bridge's: `capsa mcp` carried to the server the home's env file names, as the token — no
-// ENV_FILE, so the entry of the direct database door is not written here.
+// entry is the bridge's: `capsa mcp` carried to the server the home's env file names, as the token, and names
+// no ENV_FILE: the bridge needs none.
 func planInitClient(in *initOptions, _ *initDoc, c *cli) (*clientEntry, error) {
 	if in.transport != transportStdio {
 		return planClientEntry(in.client, in.transport, "", c)

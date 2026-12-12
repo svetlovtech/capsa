@@ -106,6 +106,7 @@ func TestTokenCreateApply(t *testing.T) {
 	t.Setenv(envHTTPAddr, addrLoopback8116)
 	t.Setenv(tokenEnv, "mem_of-the-shell") // capsa's own: the child must not see it
 	const url = "http://127.0.0.1:8116/mcp"
+	const server = "http://127.0.0.1:8116" // the bridge's: the address without /mcp
 	tests := []struct {
 		name, stub string
 		args       []string // the client, then the flags after --client
@@ -127,17 +128,17 @@ func TestTokenCreateApply(t *testing.T) {
 			"codex mcp add capsa --url " + url + " --bearer-token-env-var " + tokenEnv,
 			[]any{tokenEnv}, noteReadsEnv},
 		{"opencode over stdio", clientOpencode, []string{clientOpencode, flagTransport, transportStdio},
-			[]string{"mcp", "add", "capsa", "--env", "ENV_FILE=" + envFile, "--env", "CAPSA_TOKEN={env:CAPSA_TOKEN}", "--", exe, cmdMCP},
-			fmt.Sprintf("opencode mcp add capsa --env ENV_FILE=%s --env 'CAPSA_TOKEN={env:CAPSA_TOKEN}' -- %s mcp", envFile, exe),
+			[]string{"mcp", "add", "capsa", "--env", serverEnv + "=" + server, "--env", "CAPSA_TOKEN={env:CAPSA_TOKEN}", "--env", databaseEnv + "=", "--", exe, cmdMCP},
+			fmt.Sprintf("opencode mcp add capsa --env CAPSA_SERVER_URL=%s --env 'CAPSA_TOKEN={env:CAPSA_TOKEN}' --env CAPSA_DATABASE_URL= -- %s mcp", server, exe),
 			[]any{tokenEnv}, noteReadsEnv},
 		{"claude code over stdio", "claude", []string{"claude-code", flagTransport, transportStdio},
-			[]string{"mcp", "add", "--transport", "stdio", "capsa", "--env", "ENV_FILE=" + envFile, "--env", "CAPSA_TOKEN=${CAPSA_TOKEN}", "--", exe, cmdMCP},
-			fmt.Sprintf("claude mcp add --transport stdio capsa --env ENV_FILE=%s --env 'CAPSA_TOKEN=${CAPSA_TOKEN}' -- %s mcp", envFile, exe),
+			[]string{"mcp", "add", "--transport", "stdio", "capsa", "--env", serverEnv + "=" + server, "--env", "CAPSA_TOKEN=${CAPSA_TOKEN}", "--env", databaseEnv + "=", "--", exe, cmdMCP},
+			fmt.Sprintf("claude mcp add --transport stdio capsa --env CAPSA_SERVER_URL=%s --env 'CAPSA_TOKEN=${CAPSA_TOKEN}' --env CAPSA_DATABASE_URL= -- %s mcp", server, exe),
 			[]any{tokenEnv}, noteReadsEnv},
 		// Codex over stdio documents no reference: the token is one argument's value, `CAPSA_TOKEN=<token>`.
 		{"codex over stdio", "codex", []string{"codex", flagTransport, transportStdio},
-			[]string{"mcp", "add", "capsa", "--env", "ENV_FILE=" + envFile, "--env", "CAPSA_TOKEN=" + inToken, "--", exe, cmdMCP},
-			"codex mcp add capsa --env ENV_FILE=" + envFile + " --env CAPSA_TOKEN=" + maskedToken + " -- " + exe + " mcp",
+			[]string{"mcp", "add", "capsa", "--env", serverEnv + "=" + server, "--env", "CAPSA_TOKEN=" + inToken, "--env", databaseEnv + "=", "--", exe, cmdMCP},
+			"codex mcp add capsa --env CAPSA_SERVER_URL=" + server + " --env CAPSA_TOKEN=" + maskedToken + " --env CAPSA_DATABASE_URL= -- " + exe + " mcp",
 			nil, noteInArguments},
 	}
 	for _, tt := range tests {

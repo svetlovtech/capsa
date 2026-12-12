@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -17,67 +18,92 @@ const (
 	serverEnv = "CAPSA_SERVER_URL"
 )
 
-// newMCPCmd is `capsa mcp`: the MCP server over stdio, for a client that runs
-// a command instead of reaching a URL, as the one token in CAPSA_TOKEN: the
-// server never runs with more rights than a token grants.
+// bridgePlan is what `capsa mcp` runs on. The door is decided by the first
+// source that names a server: the process's environment, read before any file,
+// else the env file the load reads.
+type bridgePlan struct {
+	server, token string
+	// environment: the process's environment named the server. Its server and
+	// token are the bridge's, and no file overrides them.
+	environment bool
+}
+
+// newMCPCmd is `capsa mcp`: the bridge of a server — the stdio binding of this
+// process, carried to the /mcp of the server CAPSA_SERVER_URL names, as the one
+// token in CAPSA_TOKEN. The command opens no database: where the database is,
+// the server runs.
 func newMCPCmd(c *cli) *cobra.Command {
+	var plan bridgePlan
 	return &cobra.Command{
 		Use:   mcpCommand,
-		Short: "Run the MCP server over stdio (the token from CAPSA_TOKEN)",
-		Long: "capsa mcp speaks MCP over stdin and stdout (newline-delimited JSON-RPC) with the same tools\n" +
-			"as /mcp, made as the token in CAPSA_TOKEN — mint one with\n" +
-			"`capsa token create --name agent --scopes read,write`. Only the protocol reaches stdout;\n" +
-			"diagnostics go to stderr. It ends when the client closes the stream.\n" +
-			"With CAPSA_SERVER_URL set and no database, it is the bridge: the same stdio carried to that\n" +
-			"server's /mcp — the server runs elsewhere, on Linux.",
+		Short: "Carry stdio MCP to a server's /mcp (CAPSA_SERVER_URL, CAPSA_TOKEN)",
+		Long: "capsa mcp is the bridge of the server CAPSA_SERVER_URL names: it speaks MCP over stdin and\n" +
+			"stdout (newline-delimited JSON-RPC), carried to that server's /mcp as the token in CAPSA_TOKEN —\n" +
+			"mint one where the server runs with `capsa token create --name agent --scopes read,write`. The\n" +
+			"server is read from the process's environment first, else from an env file, with the token beside\n" +
+			"it. Only the protocol reaches stdout; diagnostics go to stderr. It ends when the client closes\n" +
+			"the stream. The commands that open the database (`capsa serve`, `doctor`, `import`) run where\n" +
+			"the database is. CAPSA_SESSION, CAPSA_HARNESS and CAPSA_MACHINE of the environment go along, as\n" +
+			"the headers of who is working.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runMCP(cmd, c)
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return runMCP(c, plan)
+		},
+		// The env files are read after the environment: a server named in one is named, as for every
+		// command. With none named the answer is the bridge's own — nothing named at all and a database
+		// named alike — before stdin is read.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			plan = bridgePlan{
+				server: strings.TrimSpace(os.Getenv(serverEnv)),
+				token:  strings.TrimSpace(os.Getenv(tokenEnv)),
+			}
+			plan.environment = plan.server != ""
+			database := strings.TrimSpace(os.Getenv(databaseEnv))
+			err := c.load(cmd.Name())
+			if !plan.environment {
+				if strings.TrimSpace(os.Getenv(serverEnv)) == "" {
+					return usagef("%s is required: capsa mcp is the bridge of a server — its stdio carried to that server's /mcp, as the token in %s; mint one with `capsa token create --name agent --scopes read,write` and set both where the bridge reads them: the process's environment, or an env file", serverEnv, tokenEnv)
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+			// The environment named the server: its two values are the bridge's, whatever a file says.
+			// A database an env file names is no second door — the home's, the one ENV_FILE names, a
+			// .env alike: a file is the server's own configuration on this machine. One the environment
+			// names is the other door, and a file's empty value may still un-name it.
+			c.cfg.ServerURL = plan.server
+			if database == "" {
+				c.cfg.DatabaseURL = "" // the bridge opens none
+			}
+			if err := c.cfg.Validate(); err != nil {
+				return fmt.Errorf("configuration: %w", err)
+			}
+			return nil
 		},
 	}
 }
 
-func runMCP(cmd *cobra.Command, c *cli) error {
-	plain := strings.TrimSpace(os.Getenv(tokenEnv))
-	if plain == "" {
-		return usagef("%s is required: mint a token with `capsa token create --name agent --scopes read,write` and set it in this process's environment", tokenEnv)
-	}
+func runMCP(c *cli, plan bridgePlan) error {
 	if err := c.cfg.OneDoor(); err != nil {
 		return usagef("%s", err)
 	}
-	if c.cfg.ServerURL != "" {
-		return runBridge(cmd, c, plain)
+	plain := strings.TrimSpace(os.Getenv(tokenEnv))
+	if plan.environment {
+		plain = plan.token
 	}
-	svc, err := c.service()
-	if err != nil {
-		return err
+	if plain == "" {
+		return usagef("%s is required: mint a token with `capsa token create --name agent --scopes read,write` and set it where the bridge reads it: the process's environment, or an env file", tokenEnv)
 	}
-	tok, err := svc.Authenticate(cmd.Context(), plain)
-	if err != nil {
-		// The error carries the reason, never the token.
-		return fmt.Errorf("mcp: %s is not an active token: %w", tokenEnv, err)
-	}
-	instructions, err := c.cfg.InstructionsText()
-	if err != nil {
-		return fmt.Errorf("mcp: %w", err)
-	}
-	srv := mcp.New(svc, mcp.Options{
-		Version: buildVersion(), Instructions: instructions, MaxResultBytes: c.cfg.MaxResultBytes, Groups: c.cfg.Tools, Logger: c.logger,
-	})
-	// A signal ends the server cleanly; the client's exit ends it too.
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := srv.ServeStdio(ctx, tok); err != nil {
-		return fmt.Errorf("mcp: %w", err)
-	}
-	return nil
+	return runBridge(c, plain)
 }
 
-// runBridge is `capsa mcp` on a machine that reaches a server alone: the stdio binding on this
-// process's streams, carried to the server CAPSA_SERVER_URL names as the token in CAPSA_TOKEN.
-func runBridge(cmd *cobra.Command, c *cli, plain string) error {
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+// runBridge carries the stdio binding on this process's streams to the server
+// CAPSA_SERVER_URL names, as the token in CAPSA_TOKEN.
+func runBridge(c *cli, plain string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := mcp.Bridge(ctx, os.Stdin, os.Stdout, mcp.BridgeOptions{
 		ServerURL: c.cfg.ServerURL, Token: plain, Logger: c.logger,
