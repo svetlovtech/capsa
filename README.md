@@ -34,6 +34,8 @@ To have an agent install capsa, give it [llms-install.md](llms-install.md): one 
 
 capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text by choice: Markdown goes in. A PDF, an image or a binary is read by the agent with its own tools, and the agent stores what it learned. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
+A PDF, a scan or an image is not an exception to wait for. Text extraction differs too much from one production to the next — a scanned invoice, a slide deck and a photographed whiteboard are each their own problem, and a team picks the engine that solves its own — for one built into capsa to serve many: it would make capsa heavier and retrieval no better. So the reading stays outside, and the doors are open. A tool of yours — an OCR engine, a PDF-to-Markdown converter, a pipeline of both — writes Markdown, and capsa takes it as it takes any concept. A file with OKF frontmatter goes in as it is; a plain one gets its frontmatter from an import with `--wrap` (the route's `wrap`). A directory goes in at once with `capsa import --dir` or `POST /api/v1/bundles/{slug}/import`; one file with `memory_store` over MCP or `PUT /api/v1/bundles/{slug}/concepts/{path}`. The file itself is not stored: keep it where it is and name its place in the concept.
+
 ## Get capsa
 
 You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistant that has terminal access to your computer. To set it up yourself, you need Docker Compose and a binary of a release ([Get it](#get-it)). These three commands install it, write a small example bundle — three fictional concepts — and start capsa and its database with that bundle imported:
@@ -513,7 +515,7 @@ The fourth kind runs over private material and skips without it, on purpose. The
 
 None of it dated:
 
-1. Files and assets — not planned, by choice: capsa takes Markdown, and the agent reads a PDF, an image or a binary with its own tools and stores what it learned.
+1. Files and assets — not planned, by choice: capsa takes Markdown, and the agent reads a PDF, an image or a binary with its own tools and stores what it learned. An OCR or a PDF tool of the operator's does the same through the doors every writer uses ([Why capsa](#why-capsa)).
 2. Restoring an old version — not planned, by choice: `memory_get` reads a version (`version`), and a write stores what was read.
 3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them.
 
