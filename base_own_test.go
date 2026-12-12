@@ -365,3 +365,44 @@ func TestWithTheSettingOnSixteenStoresAreOpenAtMostAndTheIdlePassCloses(t *testi
 		assert.Empty(t, user.Bundles)
 	})
 }
+
+// With the setting on, a plan — `capsa import --dry-run` — makes no base: over a slug no base answers it says what
+// the import would create and leaves no row and no database. Over a base in a database of its own it is answered
+// from that database — the home holds nothing of the base — and writes nothing in either.
+func TestWithTheSettingOnAPlanMakesNoBaseAndReadsABaseFromItsDatabase(t *testing.T) {
+	s := ownBaseOf(t)
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	const bases = `SELECT count(*) FROM pg_database WHERE datname LIKE 'b\_%'`
+
+	plan, err := svc.PlanImport(ctx, "testdata/smoke", "own", service.ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 3, plan.Created)
+	assert.Zero(t, plan.Unchanged)
+	_, err = home.GetBundle(ctx, "own")
+	require.ErrorIs(t, err, store.ErrNotFound, "a plan makes no base")
+	assert.Zero(t, rowsOf(ctx, t, p.DB(t), bases), "and no database")
+	const audits = `SELECT count(*) FROM audit_log`
+	assert.Zero(t, rowsOf(ctx, t, p.DB(t), audits), "and no audit row")
+
+	_, err = svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "own", service.ImportOptions{})
+	require.NoError(t, err)
+	b, err := home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+	require.NotEmpty(t, b.Database)
+	dsn, err := postgres.InDatabase(p.URL, b.Database)
+	require.NoError(t, err)
+	own, err := postgres.Open(dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = own.Close() })
+	before, ownBefore := rowsOf(ctx, t, p.DB(t), audits), rowsOf(ctx, t, own, audits)
+
+	plan, err = svc.PlanImport(ctx, "testdata/smoke", "own", service.ImportOptions{})
+	require.NoError(t, err)
+	assert.Zero(t, plan.Created)
+	assert.Equal(t, 3, plan.Unchanged, "answered from the base's database: the home holds none of its concepts")
+	assert.False(t, plan.Record)
+	assert.Equal(t, before, rowsOf(ctx, t, p.DB(t), audits), "no audit row in the home")
+	assert.Equal(t, ownBefore, rowsOf(ctx, t, own, audits), "and none in the base's database")
+	assert.Equal(t, 1, rowsOf(ctx, t, p.DB(t), bases), "the base's database alone stands")
+}
