@@ -474,8 +474,8 @@ func TestTheBaseScreenAsksItsRoutesAlone(t *testing.T) {
 		if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
 			call = call[:i]
 		}
-		switch {
-		case call == "/bundles", call == "/bundles/", call == "/tokens":
+		switch call {
+		case "/bundles", "/bundles/", "/tokens":
 		default:
 			t.Errorf("the screen of a base asks %q", "/api/admin"+call)
 		}
@@ -562,7 +562,7 @@ func TestEveryNameOfAccessIsImported(t *testing.T) {
 		code := comment.ReplaceAllString(text, "")
 		bound := map[string]bool{}
 		for _, m := range clause.FindAllStringSubmatch(text, -1) {
-			for _, part := range strings.Split(m[1], ",") {
+			for part := range strings.SplitSeq(m[1], ",") {
 				bound[strings.TrimSpace(part)] = true
 			}
 		}
@@ -821,7 +821,7 @@ func TestEveryMemberCalledOnApiExists(t *testing.T) {
 	require.NotNil(t, object, "the api object of api.js")
 	key := regexp.MustCompile(`^\s*([A-Za-z]+)\s*:`)
 	members := map[string]bool{}
-	for _, line := range strings.Split(object[1], "\n") {
+	for line := range strings.SplitSeq(object[1], "\n") {
 		if m := key.FindStringSubmatch(line); m != nil {
 			members[m[1]] = true
 		}
