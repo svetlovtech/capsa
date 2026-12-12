@@ -315,10 +315,34 @@ none.
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.
 
-**Not yet.** A read that names no base and the worker's passes stay on the
-home's: a search over every base, the change feed, the statistics, the
-indexing, the relink and the near passes do not see a base outside the home.
-`capsa doctor` and `capsa ready` ask the home alone.
+**A read that names no base.** With the setting on, the service reads the
+registry once, in the home, and asks the store of every database a base the
+caller may read lives in — the home's for a base of the home's —, one database
+after another: never together, since each is a load on one server. The token's
+restriction is the filter's in every database asked: a base outside it is in no
+answer, wherever it lives. A search asks each database for the candidate width,
+never the limit, with the one filter; the lists merge by the score of the mode
+that answered — in `hybrid` each database answers its fused list — and the
+union is cut once into one page. The vectors compare, since one model, one
+recipe and one width are the installation's. **BM25's figure is each database's
+own**: its statistics are its index's, so the words' scores are honest only
+where two databases are alike. The figures of a base — its concepts, its
+chunks, what a row carries — are read in its own database, and the pulse sums
+the ticks of one day over them. The merge is the service's, in the process: a
+`store.Store` stays one database's and every query is the store's. Each
+database counts its ids from its own sequence, so nothing resolves a concept by
+its id alone: a key of a search is its base's and its concept's. The query log
+is the home's: a search is one row there, whatever databases it asked.
+
+A database that cannot be opened is left out of such a read — the search, the
+figures, the pulse — and the server's log names the base. No answer says so.
+
+**Not yet.** The change feed is one database's: its cursor is a counter's and a
+counter is one database's, and a merge by time could skip a late row. A base
+named is read in its own database; with none named the home's bases alone
+answer. The counts of what waits and the worker's passes stay on the home's:
+the indexing, the relink and the near passes do not see a base outside the
+home. `capsa doctor` and `capsa ready` ask the home alone.
 
 ### The one write
 
