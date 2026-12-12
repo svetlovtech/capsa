@@ -116,6 +116,8 @@ type Service struct {
 	journalLost atomic.Int64
 	// tokenUse is when each token's last use was last written (journal.go).
 	tokenUse tokenUse
+	// lints are the bundles' lints between two of their writes (lintcache.go).
+	lints lintCache
 }
 
 // New creates the service over a store. provider may be nil: the service then searches through the word index

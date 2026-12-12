@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **service** — a bundle's lint is made once between two of its writes, and the hygiene, the review and a lint of the stored bundle are answered from it until the next one: the key is the bundle and the greatest number of its rows of the change feed, read in one statement from an index (`audit_of_bundle_by_seq`); at most 64 bundles keep their lint, the least recently used leaves, and the callers of one lint wait on it. The answers are as they were — only the time changes. A review's candidates carry the version the listing answered beside the content that was linted; no concept is read again after the lint.
+
 ## [0.6.0] - 2026-12-12
 
 A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.
