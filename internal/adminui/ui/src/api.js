@@ -4,10 +4,18 @@
 // token, no session id and no query ever reaches a storage or a URL.
 
 let sessionEnded = () => {}
+let sessionRefused = () => {}
 
 // onUnauthorized names what a 401 does while a session is open.
 export function onUnauthorized(fn) {
   sessionEnded = fn
+}
+
+// onForbidden names what a 403 does while a session is open: the session is
+// read again, so a grant or a role that moved is drawn at once. The page that
+// was refused still shows the refusal in its own line.
+export function onForbidden(fn) {
+  sessionRefused = fn
 }
 
 export class ApiError extends Error {
@@ -50,6 +58,7 @@ async function request(method, url, body, { session = true } = {}) {
   }
   if (res.ok) return data
   if (res.status === 401 && session) sessionEnded()
+  if (res.status === 403 && session) sessionRefused(res)
   throw new ApiError(res.status, detailOf(data, res.status), res.headers.get('Retry-After'))
 }
 
