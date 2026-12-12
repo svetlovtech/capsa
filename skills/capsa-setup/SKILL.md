@@ -32,6 +32,7 @@ Tick a box when its command ran and its output was read. Ask the user only where
 - [ ] Say that `capsa serve` asks GitHub once a day whether a newer release is out — the running version in its `User-Agent`, nothing else; `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
 - [ ] A price for the providers' tokens — optional: `CAPSA_EMBEDDINGS_USD_PER_MTOK` and `CAPSA_RERANK_USD_PER_MTOK`, the operator's figures in USD per million tokens — capsa knows no provider's price; with one set, `/api/admin/usage` estimates the dollars beside the tokens it counted; unset, the tokens stand alone.
 - [ ] Other databases of the installation — optional: `CAPSA_DATABASES` names each, `name=address` apart by commas (a name is 1 to 32 of `a-z`, `0-9`, `-` and `_`, never `home`; an address is a PostgreSQL connection string in the URL form, with that database's own role and password) — the database `CAPSA_DATABASE_URL` names is the home, with the tokens and the users. `capsa config check` asks each of them after the home.
+- [ ] A base in a database of its own — optional: `CAPSA_DATABASE_PER_BASE=on` in the env file makes every base made from then on in a database of its own in the same PostgreSQL instance, from the template `capsa_template`; the role needs `CREATEDB` (`ALTER ROLE <the role> CREATEDB`). `off`, the default, keeps every base in the home database.
 
 ## 2. Install — `capsa init`
 

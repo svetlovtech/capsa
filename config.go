@@ -115,6 +115,11 @@ type Config struct {
 	// credentials. The home — the database CAPSA_DATABASE_URL names, which holds the installation — is not among
 	// them; nil when none is named.
 	Databases []Database
+	// DatabasePerBase is whether a base made from now on lives in a database of its own in the instance of the home
+	// (CAPSA_DATABASE_PER_BASE, off by default). The home — the database CAPSA_DATABASE_URL names — keeps the
+	// installation: the accounts, the tokens and the registry of bases, whose row names the base's database. Off,
+	// nothing changes on any path: a base lives in the home, as every base did before the setting stood.
+	DatabasePerBase bool
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR): loopback by default, exposed deliberately, behind TLS.
 	HTTPAddr string
 	// LogLevel is debug, info, warn or error; LogFormat is text or json.
@@ -578,10 +583,19 @@ func (c *Config) readUpdateCheck() error {
 	return nil
 }
 
-// readDatabases reads the table of named databases — name=address, apart by commas. Unset or empty: no other
-// database. A refusal names the setting and the name, never an address: one may carry a password.
+// envDatabasePerBase names the switch of a base's database of its own: on or off, off by default.
+const envDatabasePerBase = "CAPSA_DATABASE_PER_BASE"
+
+// readDatabases reads the table of named databases — name=address, apart by commas — and whether a base made from
+// now on lives in a database of its own. Unset or empty: no other database, and every base in the home. A refusal
+// names the setting and the name, never an address: one may carry a password.
 func (c *Config) readDatabases() error {
 	c.Databases = nil
+	perBase, err := switchEnv(envDatabasePerBase, false)
+	if err != nil {
+		return err
+	}
+	c.DatabasePerBase = perBase
 	raw := strings.TrimSpace(os.Getenv(envDatabases))
 	if raw == "" {
 		return nil

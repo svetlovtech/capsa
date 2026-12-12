@@ -75,7 +75,7 @@ const (
 )
 
 // settings are every variable LoadConfig reads.
-var settings = []string{envDatabaseURL, envDatabases, envServerURL, "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
+var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envServerURL, "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
@@ -102,6 +102,27 @@ func TestUpdateCheckConfig(t *testing.T) {
 	assert.True(t, cfg.UpdateCheck)
 
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_UPDATE_CHECK": "false"}), `CAPSA_UPDATE_CHECK must be on or off, got "false"`)
+}
+
+// A base lives in a database of its own only while CAPSA_DATABASE_PER_BASE says on: unset is off, and nothing on
+// any path changes while it is. On and off are the two words it takes.
+func TestDatabasePerBaseConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.DatabasePerBase, "unset is off")
+
+	t.Setenv(envDatabasePerBase, "on")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.DatabasePerBase)
+
+	t.Setenv(envDatabasePerBase, "off")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.DatabasePerBase)
+
+	assert.Contains(t, refusal(t, map[string]string{envDatabasePerBase: "true"}), `CAPSA_DATABASE_PER_BASE must be on or off, got "true"`)
 }
 
 // The word search's normalisation is on until CAPSA_FTS_NORM turns it off; on and off are booleans, and nothing else.
