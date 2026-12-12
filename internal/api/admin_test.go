@@ -166,7 +166,7 @@ func TestAdminRoutes(t *testing.T) {
 
 // An admin token restricted to one bundle sees that bundle only: its
 // concepts yes, the whole-installation routes (statistics, logs,
-// tokens, bundle creation) and the other bundle no.
+// tokens, the users, bundle creation) and the other bundle no.
 func TestAdminTokenBundleRestriction(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	for _, slug := range []string{slugOps, slugBeta} {
@@ -191,7 +191,7 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ghost", restricted, "").status)
 	assert.Equal(t, http.StatusOK, call(t, h, "DELETE", "/api/admin/bundles/ops", restricted, "").status, "its own bundle it may delete")
 
-	for _, path := range []string{"stats", "status", "usage", "queries", "audit", "tokens"} {
+	for _, path := range []string{"stats", "status", "usage", "queries", "audit", "tokens", "users"} {
 		assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/"+path, restricted, "").status, path)
 	}
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, "/api/admin/bundles", restricted, `{"slug":"x"}`).status)

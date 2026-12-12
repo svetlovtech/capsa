@@ -13,7 +13,8 @@ import (
 // The users of the console over the admin API: the command line's six calls in their HTTP form, for the console's
 // screen. Each is one call of the service — the audit rows and the refusals are the command line's, decided
 // once, in the service — and each is the installation's: an administrator's session or a bearer of the admin
-// scope, and nobody else (docs/roles.md). A password is read from the body and reaches no log line, no error and
+// scope over the whole installation — one restricted to a base is refused before anything is read, as on every
+// route of the whole installation — and nobody else (docs/roles.md). A password is read from the body and reaches no log line, no error and
 // no answer: the journal keeps a route's pattern and a status, never a body.
 
 // userView is a user as the routes answer them — never a hash. The bases are the user's grants, each with its
@@ -84,6 +85,9 @@ type userDoorView struct {
 
 // listUsers answers every user, in login order.
 func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
 	users, err := h.svc.ListUsers(r.Context())
 	if err != nil {
 		respond(w, nil, err)
@@ -99,6 +103,9 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 // createUser makes a user; 201. A password outside its bounds is refused before it is hashed, and the answer
 // never carries it.
 func (h *Handler) createUser(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
 	var req userCreateBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
@@ -114,6 +121,9 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request) {
 
 // userPassword replaces a user's password and ends their sessions, as `capsa user passwd` does.
 func (h *Handler) userPassword(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
 	var req userPasswordBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
@@ -131,6 +141,9 @@ func (h *Handler) userPassword(w http.ResponseWriter, r *http.Request) {
 // userRole sets a user's role: the last admin is never demoted, and a user is made only where a base is given —
 // the service's refusals.
 func (h *Handler) userRole(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
 	var req userRoleBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
@@ -147,6 +160,9 @@ func (h *Handler) userRole(w http.ResponseWriter, r *http.Request) {
 // userBundles replaces the bases a user is given, each at a level and with the tool groups they may use there,
 // as `capsa user bundles` does; the answer is the list as stored, in slug order.
 func (h *Handler) userBundles(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
 	var req userBundlesBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
@@ -171,6 +187,9 @@ func (h *Handler) userBundles(w http.ResponseWriter, r *http.Request) {
 
 // userDisabled closes a user's door — their sessions go in the same call — or opens it again.
 func (h *Handler) userDisabled(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
 	var req userDisabledBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)

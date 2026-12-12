@@ -36,7 +36,8 @@ func threeOf(m map[string]any) map[string]any {
 // The six routes of the users are the command line's six calls over the admin API. An administrator's session
 // lists, makes, changes and closes the users: each answer, each refusal — one status for one cause — and the
 // command line's audit rows, under the actor admin:user:<login>. A member's session is 403 from all six, and so
-// is a bearer without the admin scope. A password reaches no log line, no error and no answer.
+// is a bearer without the admin scope, and a bearer of it restricted to a base. A password reaches no log line,
+// no error and no answer.
 func TestTheRoutesOfTheUsers(t *testing.T) {
 	var logs bytes.Buffer
 	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{})
@@ -190,6 +191,25 @@ func TestTheRoutesOfTheUsers(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, call(t, h, c.method, c.path, reader, c.body).status, "a read token on %s %s", c.method, c.path)
 		assert.Equal(t, http.StatusUnauthorized, call(t, h, c.method, c.path, "", c.body).status, "no credential on %s %s", c.method, c.path)
 	}
+	// An admin token restricted to a base is refused by all six, as by every route of the whole installation: it
+	// lists no user, makes none and replaces no password — an administrator's the least, by which a login would
+	// walk around the restriction. Each is 403 before anything is read or written.
+	limited, _, err := svc.CreateToken(t.Context(), nameTest, "limited", []string{store.ScopeAdmin}, []string{"own"})
+	require.NoError(t, err)
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodGet, users, ""},
+		{http.MethodPost, users, `{"login":"Kim","password":"` + second + `","role":"admin"}`},
+		{http.MethodPut, users + "/alice/password", `{"password":"` + second + `"}`},
+		{http.MethodPut, users + "/alice/role", `{"role":"user"}`},
+		{http.MethodPut, users + "/alice/bundles", `{"bundles":["own:write"]}`},
+		{http.MethodPut, users + "/alice/disabled", `{"disabled":true}`},
+	} {
+		refused := call(t, h, c.method, c.path, limited, c.body)
+		assert.Equal(t, http.StatusForbidden, refused.status, "an admin token restricted to a base on %s %s: %s", c.method, c.path, refused.raw)
+	}
+	assert.Len(t, rows(), 3, "no user was made and none was changed")
+	assert.Equal(t, service.RoleAdmin, rows()[0]["role"], "the administrator's role stands")
+	assert.Equal(t, http.StatusNoContent, signInAs("alice", alicePassword, "127.0.0.7:4000"), "the administrator's password stands")
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, users, robot, `{"login":"Kim","password":"`+alicePassword+`","role":"admin"}`).status)
 	assert.Len(t, rows(), 4)
 
