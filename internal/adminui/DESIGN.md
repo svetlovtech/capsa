@@ -4,9 +4,9 @@ A reference for a change to the console. `ui/src/styles.css` is this file's
 projection; where they differ, this file wins. The landing page has its own
 [site/DESIGN.md](../../site/DESIGN.md).
 
-The console is a React application with twelve screens behind a login: seven
-sections in the rail, a section of two screens (System) or three (Memory, Activity)
-carrying a switcher between them.
+The console is a React application with thirteen screens behind a login: seven
+sections in the rail, a section of two screens (System), three (Memory) or four
+(Activity) carrying a switcher between them.
 
 ## The direction
 
@@ -36,6 +36,7 @@ carrying a switcher between them.
 | (c) what is moving, what is next and what needs a person | Tasks: `/board` is every bundle's tasks in one Board, a bundle's own under it |
 | (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles |
 | (e) is it healthy; what did the last query cost | Today's sentence of health; System, one cause and one remedy; the last query is the first row of Activity's «What was asked» |
+| (f) who called which tool and route, with which token, and what answered | Journal |
 
 ## The navigation
 
@@ -49,7 +50,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
-| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log |
+| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles` |
 | API | `/api` — API | what a route of the HTTP API takes and answers; send a call | `/api/openapi.json`, the document as the server answers it; the call goes to `/api/admin` with the session |
 
@@ -62,7 +63,7 @@ when a newer release is out, that line says so and is the way to State, and
 nothing else of the release is on every page. Under 760px the foot draws no
 line: the news stands in the top bar's row, and the rail stays one row. The
 switcher stands under a screen's lede and marks the route's
-own: **Catalogue · Map · Hygiene**, **The feed · Pulse · Replay**, **State · Tokens**. The
+own: **Catalogue · Map · Hygiene**, **The feed · Pulse · Replay · Journal**, **State · Tokens**. The
 route is the URL; a render moves the focus to the view's heading; an unknown route
 offers the way home. Under 960px the two panes stack. Under 760px the rail is one
 control in the bar's one row, «Menu · <the current section>», opening the sections
@@ -293,7 +294,7 @@ installation's own (sessions, tokens, imports), which the feed does not carry.
 
 ```
 Activity ◀
-The feed · Pulse · Replay
+The feed · Pulse · Replay · Journal
 30 days: 41 writes · 12 % of the searches empty · p50 9 ms
 ▁▁▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█   a column a day
 CHANGES   Kind [Every change ▾]  Bundle [Every ▾]  Actor [Every▾]
