@@ -351,7 +351,7 @@ capsa init --docker --bundle ~/kb --slug kb --client opencode --apply</code></pr
                 <code>COMPOSE_PROFILES=local-embeddings docker compose up -d</code> starts one service more: an embeddings model on the CPU, with no key. Name the profile through <code>COMPOSE_PROFILES</code>, not <code>--profile</code>.
               </p>
               <p>
-                All in one, for a laptop or a demonstration: <code>ghcr.io/svetlovtech/capsa-standalone:17</code> is PostgreSQL 17 with the two extensions and capsa in one container. A server that matters stays on the compose file.
+                All in one, for a laptop or a demonstration: <code>ghcr.io/svetlovtech/capsa-standalone:latest</code> is PostgreSQL 17 with the two extensions and capsa in one container. A server that matters stays on the compose file.
               </p>
               <p>
                 The binary comes by <code>go install github.com/svetlovtech/capsa/cmd/capsa@latest</code> (Go 1.27), as a Linux package, by the install script on Linux and macOS, by Scoop on Windows and by Homebrew on macOS. Each needs one PostgreSQL database, named by <code>CAPSA_DATABASE_URL</code>; <code>capsa init --database</code> prepares an existing instance. An agent installs it from <a href="https://github.com/svetlovtech/capsa/blob/main/llms-install.md">the install page</a>.
