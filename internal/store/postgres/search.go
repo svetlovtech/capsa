@@ -135,7 +135,7 @@ func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, lim
 			return nil, s.normErr
 		}
 		if !s.wordsReadText(ctx) {
-			column, indexName, asked = `k.text_norm`, normWordsIndex, normWords(text)
+			column, indexName, asked = `k.text_norm`, normWordsIndex, s.normWords(text)
 		}
 	}
 	hits, err := s.wordsStatement(column, indexName, asked, f, allowed, limit).hits(ctx, s.db, "word search")
