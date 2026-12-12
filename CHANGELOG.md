@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
+A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.
+
 ### Added
 
 - **adminui** — the catalogue of a bundle reads at its width: the base's name, the way back and the filters stand in one row above the two panes, so the first row of the list is seen under the switcher; a row is a title in the sans with its chip at the row's right and its path under them on one line, the path and the chip never a column a narrow pane hides, and the document's column is as it was ([internal/adminui/DESIGN.md](internal/adminui/DESIGN.md)).
@@ -469,7 +473,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.6.0
 [0.5.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.2
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
