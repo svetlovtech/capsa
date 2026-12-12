@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -163,4 +165,26 @@ func wrapGrant(op string, err error) error {
 		return err
 	}
 	return fmt.Errorf("%s: %w", op, err)
+}
+
+// BundleTokens answers the live tokens restricted to one base alone — a token whose list of bases is this base and
+// nothing else, the installation's among them — in name order: what an owner sees of their base. A revoked token,
+// and one whose life ended, is not among them. The listing is the one every caller reads, bounded as it is, read
+// once and narrowed here: the store's contract does not move. A slug that is no bundle is ErrNoBundle.
+func (s *Service) BundleTokens(ctx context.Context, slug string) ([]store.Token, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := s.ListTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	tokens = slices.DeleteFunc(tokens, func(t store.Token) bool {
+		return t.RevokedAt != nil || t.ExpiresAt != nil && !t.ExpiresAt.After(now) || t.AllBundles ||
+			len(t.BundleIDs) != 1 || t.BundleIDs[0] != b.ID
+	})
+	slices.SortFunc(tokens, func(a, b store.Token) int { return strings.Compare(a.Name, b.Name) })
+	return tokens, nil
 }
