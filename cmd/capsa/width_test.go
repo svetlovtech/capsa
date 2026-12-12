@@ -86,8 +86,8 @@ func searchWidth(t *testing.T, mode string) (paths []string, fallback string) {
 	reader := &store.Token{Name: "reader", AllBundles: true, Scopes: []string{scopeRead}}
 	found, err := svc.Search(t.Context(), reader, &service.Query{Text: "beacon", Bundle: slugSmoke, Mode: mode})
 	require.NoError(t, err)
-	for _, h := range found.Hits {
-		paths = append(paths, h.Path)
+	for i := range found.Hits {
+		paths = append(paths, found.Hits[i].Path)
 	}
 	return paths, found.Fallback
 }
