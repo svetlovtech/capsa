@@ -199,8 +199,54 @@ root or from the server's own process.
 
 ## Back up the database and restore it
 
-`pg_dump` makes a consistent dump while capsa serves: nothing stops, nothing blocks, nothing
-is lost (read on 2026-12-10). What a dump carries is the whole store — the concepts, the
+`capsa backup` and `capsa restore` are the binary's own: they read and write the databases
+through capsa's own connection, so they run wherever capsa runs — a laptop, a container — and
+need no other tool. One file holds every database the configuration names: the database
+`CAPSA_DATABASE_URL` names and each one `CAPSA_DATABASES` names. What it holds is everything
+the databases hold — the concepts, their chunks with the vectors, the users, the tokens' hashes
+and the two logs — so it is as sensitive as the database itself. The file is written with mode
+`0600`: whoever can read it reads the store. Keep it as the database's own disk is kept. On
+Windows a mode is the read-only attribute alone: there the archive is protected by the access
+list of the folder it is written to, and by nothing else — name with `--out` a folder that the
+account of capsa alone may read.
+
+~~~bash
+capsa backup --out capsa.bak
+~~~
+
+Each database is read in one snapshot while capsa serves: nothing stops, nothing blocks, and
+the backup writes nothing to the store. A database a restore could not replay is refused by
+name, the migration or the table, and nothing is written: a ledger that holds a migration this
+capsa does not carry or whose file changed, or a table no migration of the ledger makes. The
+command prints the manifest — the capsa that made
+the archive, the count of every table and the digest of the data. Without `--out` the file is
+`capsa-<UTC stamp>.bak` in the working directory; a file that stands is refused unless `--yes`
+replaces it.
+
+To restore, point the configuration at empty databases with the two extensions installed —
+`vector` and `pg_textsearch`, which `capsa doctor` checks — and name the file:
+
+~~~bash
+capsa restore capsa.bak
+~~~
+
+A database that holds a table is refused with nothing written. The schema is made as the
+backup's ledger had it, the data is loaded in one transaction per database, and the rows of
+every table are counted against the manifest before anything is committed. A file a byte of
+which changed, or one cut short, is refused. A backup of an older capsa loads as it stood and
+the next start brings its schema to today's; one of a newer capsa is refused, naming the two
+versions. A restore writes one row of its own to the audit log, and nothing else.
+
+Each database is made whole on its own: its count and its commit are its own, and the databases
+are loaded one after the other, as the manifest names them. When the second of two fails, the
+first stands restored and the error names both. A retry is refused there, for it is no longer
+empty. To try again: drop each database the error names as restored and make it empty with the
+two extensions, then run the command once more — it loads every database of the archive anew,
+and nothing is merged into a database that stands.
+
+`pg_dump` is the engine's own way, and stays beside the two commands. It makes a consistent
+dump while capsa serves: nothing stops, nothing blocks, nothing is lost (read on 2026-12-10).
+What a dump carries is the whole store — the concepts, the
 users, the tokens' hashes and the two logs — as sensitive as the database itself. The plain
 format is SQL text; the custom and directory formats are compressed, and compression is not
 encryption. A dump is kept encrypted, like the database's own disk.
