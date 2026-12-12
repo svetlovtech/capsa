@@ -63,16 +63,17 @@ async function readQueries() {
   return { rows, cut: true }
 }
 
-// loadReplay reads the routes and answers the model. The token names are
+// loadReplay reads the routes and answers the model. With `searches` false — a user's session, which the query log
+// refuses — no search is read and the model plays the writes alone: noSearches says so. The token names are
 // the installation's: a token the listing no longer names is drawn under
 // its id. A logged search names its bundle by id, so the bundle's id is
 // read from the listing of bundles.
-export async function loadReplay(slug, days) {
+export async function loadReplay(slug, days, { searches = true } = {}) {
   const base = `/api/admin/bundles/${enc(slug)}`
   const [graph, changes, queries, tokens, listed] = await Promise.all([
     api.get(`${base}/graph`),
     readChanges(slug),
-    readQueries(),
+    searches ? readQueries() : { rows: [], cut: false },
     api.get('/api/admin/tokens').then(
       (t) => t.tokens || [],
       () => [],
@@ -81,7 +82,7 @@ export async function loadReplay(slug, days) {
       .get('/api/admin/bundles')
       .then((l) => (Array.isArray(l) ? l.find((b) => b.slug === slug) : null), () => null),
   ])
-  return buildReplay({ slug, bundleId: listed ? listed.id || '' : '', days, graph, changes, queries, tokens })
+  return { ...buildReplay({ slug, bundleId: listed ? listed.id || '' : '', days, graph, changes, queries, tokens }), noSearches: !searches }
 }
 
 // buildReplay is the model from what the routes answered: the field (the

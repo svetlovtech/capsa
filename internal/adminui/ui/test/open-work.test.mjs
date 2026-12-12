@@ -138,7 +138,7 @@ test('the card stands after the changes, alone in its row, and nothing is polled
   const body = home.slice(home.indexOf('export default function Home'))
   const at = (name) => body.indexOf(`<${name} `)
   assert.ok(at('Changes') > -1 && at('OpenWork') > at('Changes') && at('Sections') > at('OpenWork'))
-  assert.match(body, /className="today today-wide">\s*<OpenWork \/>\s*<\/div>/)
+  assert.match(body, /className="today today-wide">\s*<OpenWork admin=\{admin\} \/>\s*<\/div>/)
   assert.match(home, /\/tasks\/board\?limit=\$\{PAGE\}/)
   for (const timer of ['setInterval', 'setTimeout', 'requestAnimationFrame']) assert.ok(!home.includes(timer), timer)
 })
