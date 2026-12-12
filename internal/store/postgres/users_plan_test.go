@@ -69,7 +69,10 @@ func planOf(t *testing.T, db *sql.DB, query string, args ...any) string {
 }
 
 // The read of a session takes its user's grants under the primary key of user_bundles: the grants of one user
-// are a page of one key, never the table. The planner chooses by the table's size, so the table is given one.
+// are a page of one key, never the table. The planner chooses by the table's size and by how many users share
+// it: a table that one user holds alone is that user's own page, and a wider row moves the read of it to the
+// table's whole scan. So the table is given many — twenty thousand users holding one base each — and the
+// session's user a page of its own.
 func TestTheSessionReadTakesTheGrantsUnderTheirPrimaryKey(t *testing.T) {
 	pg := testdb.NewPG(t)
 	ctx := t.Context()
@@ -82,17 +85,27 @@ func TestTheSessionReadTakesTheGrantsUnderTheirPrimaryKey(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at) VALUES ('u1', 'ada', 'held', now())`)
 	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at)
+		SELECT 'v' || g, 'l' || g, 'held', now() FROM generate_series(1, 20000) g`)
+	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
 		SELECT 'b' || g, 's' || g, '{}'::jsonb, now(), now() FROM generate_series(1, 20000) g`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id)
-		SELECT 'u1', 'b' || g FROM generate_series(1, 20000) g`)
+		SELECT 'v' || g, 'b' || g FROM generate_series(1, 20000) g`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
+		SELECT 'a' || g, 't' || g, '{}'::jsonb, now(), now() FROM generate_series(1, 20) g`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id)
+		SELECT 'u1', 'a' || g FROM generate_series(1, 20) g`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `ANALYZE user_bundles`)
 	require.NoError(t, err)
 
 	read := planOf(t, db, getSessionSQL, strings.Repeat("0", 59)+"abc")
 	t.Logf("the read's plan:\n%s", read)
-	assert.Contains(t, read, "using user_bundles_pkey on user_bundles ub", read)
+	assert.Contains(t, read, "Index Scan using user_bundles_pkey on user_bundles ub", read)
+	assert.Contains(t, read, "Index Cond: (user_id = u.id)", read)
 	assert.NotContains(t, read, "Seq Scan on user_bundles", read)
 }

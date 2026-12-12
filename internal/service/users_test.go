@@ -999,3 +999,93 @@ func TestALevelIsGivenMovedAndAudited(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelOwner}}, grants)
 }
+
+// A grant names the tool groups a member may use on its base. A command gives them as the third field of a
+// grant, and they are printed so; the service stores them, the session's token carries them and the door —
+// HoldsGroup — holds them to a route's group. A group outside the five is refused before anything is written.
+func TestAGrantNamesItsToolGroups(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	for _, slug := range []string{"ops", "docs"} {
+		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
+		require.NoError(t, err)
+	}
+
+	// As a command gives them: a bare slug and slug:level name every group — nil, printed without them;
+	// slug:level:groups names some, in the catalog's order whatever order the command gave them in.
+	grants, err := ParseGrants([]string{"ops", "docs:read:lint,tasks", "art:write:tasks,lint,lint"})
+	require.NoError(t, err)
+	assert.Equal(t, []Grant{
+		{Slug: "ops", Level: LevelWrite},
+		{Slug: "docs", Level: LevelRead, Groups: []string{"tasks", "lint"}},
+		{Slug: "art", Level: LevelWrite, Groups: []string{"tasks", "lint"}},
+	}, grants)
+	assert.Equal(t, "ops:write", grants[0].String())
+	assert.Equal(t, "docs:read:tasks,lint", grants[1].String())
+	_, err = ParseGrants([]string{"ops:write:skills"})
+	require.ErrorIs(t, err, ErrBadToolGroup)
+
+	// Stored by a make, and by the list that replaces it; refused before anything is written.
+	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:write:skills"})
+	require.ErrorIs(t, err, ErrBadToolGroup)
+	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops:write:tasks,lint", "docs:read"})
+	require.NoError(t, err)
+	grants, err = svc.UserGrants(ctx, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelWrite, Groups: []string{"tasks", "lint"}}}, grants)
+	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:skills"}), ErrBadToolGroup)
+
+	// The audit row carries them, with the level: identifiers alone, in slug order.
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks", "docs:read:tasks"}))
+	all := recentRows(t, repo, 100) // newest first
+	var last *store.AuditEntry
+	for i := range all {
+		if all[i].Action == "user.bundles" {
+			last = &all[i]
+			break
+		}
+	}
+	require.NotNil(t, last)
+	assert.JSONEq(t, `{"login":"bob","bundles":["docs:read:tasks","ops:write:tasks"]}`, string(last.Detail))
+
+	// The session's token carries them: the grant's on a route naming its base; every group where the grant
+	// names none; on a route naming none, what the grants share — and where any names none, every group.
+	token, _, err := svc.Login(ctx, "bob", testPassword, "127.0.0.1:4000")
+	require.NoError(t, err)
+	on, _, err := svc.SessionOn(ctx, token, "ops")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks"}, on.ToolGroups)
+	assert.True(t, svc.HoldsGroup(on, "tasks"))
+	assert.False(t, svc.HoldsGroup(on, "lint"), "the grant leaves lint out")
+	assert.True(t, svc.HoldsGroup(on, "memory"), "memory is never refused")
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks", "docs:read"}))
+	on, _, err = svc.SessionOn(ctx, token, "docs")
+	require.NoError(t, err)
+	assert.Nil(t, on.ToolGroups, "a grant that names no group has every group")
+	assert.True(t, svc.HoldsGroup(on, "lint"))
+	anywhere, _, err := svc.SessionOn(ctx, token, "")
+	require.NoError(t, err)
+	assert.Nil(t, anywhere.ToolGroups, "a grant that names none limits nothing")
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks,lint", "docs:write:lint,tasks"}))
+	anywhere, _, err = svc.SessionOn(ctx, token, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks", "lint"}, anywhere.ToolGroups, "what the grants share")
+
+	// The same door for a token's own groups: met with the installation's, and memory never refused.
+	lean := &store.Token{ToolGroups: []string{"lint"}}
+	assert.False(t, svc.HoldsGroup(lean, "tasks"))
+	assert.True(t, svc.HoldsGroup(lean, "lint"))
+	assert.True(t, svc.HoldsGroup(lean, "core"), "a list that holds memory holds core")
+	narrowed := &store.Token{ToolGroups: []string{"core"}}
+	assert.True(t, svc.HoldsGroup(narrowed, "memory"), "memory is never refused to a token")
+	assert.False(t, svc.HoldsGroup(narrowed, "lint"))
+
+	// An administrator's session: every group.
+	_, err = svc.AddUser(ctx, "cli:user", "root", testPassword)
+	require.NoError(t, err)
+	admin, _, err := svc.Login(ctx, "root", testPassword, "127.0.0.1:4000")
+	require.NoError(t, err)
+	on, _, err = svc.SessionOn(ctx, admin, "ops")
+	require.NoError(t, err)
+	assert.Nil(t, on.ToolGroups)
+}

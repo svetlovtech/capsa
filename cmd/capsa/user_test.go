@@ -164,6 +164,43 @@ func TestUserCommands(t *testing.T) {
 	}
 }
 
+// A list of grants is read as the listing prints it: the groups of a grant are apart by commas, so a field
+// with no colon after a grant naming its groups is one more group — a base there is written `slug:level`.
+func TestGrantList(t *testing.T) {
+	for _, c := range []struct {
+		list string
+		want []string
+	}{
+		{"", []string{}},
+		{" , ", []string{}},
+		{"ops", []string{"ops"}},
+		{" ops , beta ,ops", []string{"ops", "beta", "ops"}},
+		{"ops:read", []string{"ops:read"}},
+		{"beta:read,tasks", []string{"beta:read", "tasks"}}, // no groups named before: a bare slug
+		{"beta:read:lint,tasks", []string{"beta:read:lint,tasks"}},
+		{"beta:read:lint, tasks ,", []string{"beta:read:lint,tasks"}},
+		{"beta:read:lint,tasks,ops:owner:tasks", []string{"beta:read:lint,tasks", "ops:owner:tasks"}},
+		{"beta:read:lint,tasks,ops:write", []string{"beta:read:lint,tasks", "ops:write"}},
+		{"beta:read:lint,tasks,ops", []string{"beta:read:lint,tasks,ops"}},
+		{"beta:write:,ops", []string{"beta:write:,ops"}}, // the third field stands, empty
+	} {
+		assert.Equal(t, c.want, grantList(c.list), "%q", c.list)
+	}
+	// The name that is no group's is the first such in the list; a base written bare after a grant with its
+	// groups is read as one of its groups, and is the name refused.
+	for list, want := range map[string]string{
+		"ops:write:skills":           "skills",
+		"ops:write:tasks,lint":       "",
+		"ops:write:lint,beta:read":   "",
+		"ops:write:lint,beta":        "beta",
+		"ops:write:lint,skills,beta": "skills",
+	} {
+		name, bad := refusedGroup(list)
+		assert.Equal(t, want != "", bad, "%q", list)
+		assert.Equal(t, want, name, "%q", list)
+	}
+}
+
 // usersOf decodes the array `capsa user list` prints.
 func usersOf(t *testing.T, out captured) []map[string]any {
 	t.Helper()
@@ -219,6 +256,10 @@ func TestUserRolesAndBundles(t *testing.T) {
 		{[]string{cmdUser, "bundles"}, "accepts between 1 and 2 arg(s)"},
 		{[]string{cmdUser, "bundles", "alice", "ops", "beta"}, "accepts between 1 and 2 arg(s)"},
 		{[]string{cmdUser, "bundles", "alice", "ops:root"}, `takes a level read, write or owner, not "ops:root"`},
+		{[]string{cmdUser, "bundles", "alice", "ops:write:skills"}, `takes a tool group memory, tasks, lint, core or literal, not "skills"`},
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:skills", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "skills"`},
+		{[]string{cmdUser, "bundles", "alice", "ops:write:tasks,beta"}, `takes a tool group memory, tasks, lint, core or literal, not "beta"`},
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:tasks,beta", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "beta"`},
 	} {
 		code, out = runArgs(t, c.args...)
 		assert.Equal(t, exitUsage, code, "%v: %s", c.args, out.stderr)
@@ -309,6 +350,36 @@ func TestUserRolesAndBundles(t *testing.T) {
 	code, out = runArgs(t, cmdUser, "bundles", "carol", "ops:owner,beta:read")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, before, rows(), "the same list at the same levels writes no row")
+	// A grant names the tool groups a member may use: the third field, apart by commas; listed in the catalog's
+	// order, and the same list again writes no row.
+	before = rows()
+	code, out = runArgs(t, cmdUser, "bundles", "carol", bundleBeta+":read:lint,tasks,"+bundleOps+":owner:tasks")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"carol","bundles":["beta:read:tasks,lint","ops:owner:tasks"]}`, strings.TrimSpace(out.stdout))
+	code, out = runArgs(t, cmdUser, "bundles", "carol", bundleBeta+":read:tasks,lint,"+bundleOps+":owner:tasks")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, before+1, rows(), "the same list with the same groups again writes no row")
+	code, out = runArgs(t, cmdUser, "bundles", "carol")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"carol","bundles":["beta:read:tasks,lint","ops:owner:tasks"]}`, strings.TrimSpace(out.stdout))
+	// The list is read as the listing prints it: the groups of a grant apart by commas, and a base that follows
+	// such a grant written with its level. Written bare there it is one more group of the grant, and refused —
+	// the message says how a base is written — before anything is read or written.
+	before = rows()
+	code, out = runArgs(t, cmdUser, "bundles", "carol", bundleBeta+":read:lint,tasks,"+bundleOps+":write")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, before+1, rows(), "the level of the second grant moved: a row")
+	code, out = runArgs(t, cmdUser, "bundles", "carol")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.JSONEq(t, `{"login":"carol","bundles":["beta:read:tasks,lint","ops:write"]}`, strings.TrimSpace(out.stdout))
+	code, out = runArgs(t, cmdUser, "bundles", "carol", bundleBeta+":read:tasks,lint,"+bundleOps)
+	assert.Equal(t, exitUsage, code, out.stderr)
+	assert.Contains(t, out.stderr, `takes a tool group memory, tasks, lint, core or literal, not "ops"`)
+	assert.Contains(t, out.stderr, "is written slug:level")
+	assert.Equal(t, before+1, rows(), "a refused list wrote nothing")
+	code, out = add("erin", "-r", roleUser, "-b", bundleBeta+":read:lint,tasks,"+bundleOps+":owner")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, []any{bundleBeta + ":read:tasks,lint", bundleOps + ":owner"}, mustJSON(t, out)["bundles"], "`user add` reads the list the same way")
 	code, out = add("dan", "-r", roleUser, "-b", bundleOps+":root")
 	assert.Equal(t, exitFail, code, out.stderr)
 	assert.Empty(t, out.stdout)
