@@ -548,6 +548,42 @@ func TestAWriteOfABaseIsAWriters(t *testing.T) {
 	}
 }
 
+// TestEveryNameOfAccessIsImported: a source that uses a name of access.js imports it — or declares its own
+// of that name. The build refuses nothing here: an undeclared name stays a global in the bundle, and the
+// render that reaches it throws — the catalogue of a bundle read mayUse without importing it, an
+// administrator's with it, and no test saw it until every screen was rendered by four sessions.
+func TestEveryNameOfAccessIsImported(t *testing.T) {
+	all := sources(t, ".jsx")
+	exported := regexp.MustCompile(`(?m)^export (?:function|const) ([A-Za-z]+)\b`).FindAllStringSubmatch(sources(t, ".js")["ui/src/access.js"], -1)
+	require.NotEmpty(t, exported)
+	clause := regexp.MustCompile(`import\s*\{([^}]*)\}\s*from\s*'./access.js'`)
+	comment := regexp.MustCompile(`(?m)//.*$`)
+	for name, text := range all {
+		code := comment.ReplaceAllString(text, "")
+		bound := map[string]bool{}
+		for _, m := range clause.FindAllStringSubmatch(text, -1) {
+			for _, part := range strings.Split(m[1], ",") {
+				bound[strings.TrimSpace(part)] = true
+			}
+		}
+		for _, m := range exported {
+			own := regexp.MustCompile(`(?m)^(?:export )?(?:function|const|let)\s+` + m[1] + `\b`).MatchString(text)
+			if own {
+				continue
+			}
+			// A function is a call; a constant is its upper-case word alone — a lower-case
+			// name of the prose (`given`, `holds`) is no use of it.
+			use := `\b` + m[1] + `\b`
+			if m[1] != strings.ToUpper(m[1]) {
+				use = `\b` + m[1] + `\(`
+			}
+			if regexp.MustCompile(use).MatchString(code) {
+				assert.True(t, bound[m[1]], name+" uses "+m[1]+" without importing it from access.js")
+			}
+		}
+	}
+}
+
 // TestNoSourceShadowsAGlobal: a top-level function is its module's own name,
 // so under a `function Map` every `new Map(…)` of the file builds the screen,
 // not the collection — the map crashed on its first render until its screen

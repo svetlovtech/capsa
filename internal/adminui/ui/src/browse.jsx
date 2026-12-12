@@ -9,7 +9,7 @@
 // version the screen opened, a 409 answered with its two ways out.
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, ApiError } from './api.js'
-import { isAdmin, levelOn, NO_BASE, notGiven, refused } from './access.js'
+import { isAdmin, levelOn, mayUse, NO_BASE, notGiven, refused } from './access.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
