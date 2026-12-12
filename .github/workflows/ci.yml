@@ -133,8 +133,8 @@ jobs:
             jq -r 'select(.Action == "fail" and .Test != null) | "\(.Package) \(.Test)"' stores.json > stores-failed.txt || true
             jq -r 'select(.Action == "skip" and .Test != null) | "\(.Package) \(.Test)"' stores.json > stores-skipped.txt || true
             {
-              jq -r 'select(.Action == "output" and .Test == null and ((.Output // "") | test("^(FAIL|panic|--- FAIL|# )")))' stores.json || true
-              jq -r 'select(.Action == "build-output") | "\(.ImportPath // .Package) \(.Output // "")"' stores.json || true
+              jq -r 'select(.Action == "output" and .Test == null and ((.Output // "") | test("^(FAIL|panic|--- FAIL|# )"))) | .Output' stores.json || true
+              jq -r 'select(.Action == "build-output") | .Output' stores.json || true
               jq -r 'select(.Action == "build-fail") | "build failed: \(.ImportPath // .Package)\n"' stores.json || true
             } > stores-summary.txt
             test_lines() {
