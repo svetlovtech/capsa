@@ -11,7 +11,7 @@ and what is not. Nothing here promises a row that says **not built**.
 | Role | What it is | What is built |
 |---|---|---|
 | **admin** | A user whose role is `admin`. The installation is theirs: every base and the routes of the installation. There may be many; the last one is never demoted. | All of it. |
-| **owner** of a base | A member whose grant on that base is at `owner`. One user is the owner of a base and a reader of another: the level is on the grant, not on the user. | The base is read and stored in, as for a member at `write`. The owner's own hand — the members, the tokens and the name of the base — is **not built**. |
+| **owner** of a base | A member whose grant on that base is at `owner`. One user is the owner of a base and a reader of another: the level is on the grant, not on the user. | The base is read and stored in, as for a member at `write`, and a token is made for a member of it (the section on a token for an account). The owner's own hand on the members and on the name of the base is **not built**. |
 | **user** of a base | A member whose grant on that base is at `read` or `write`. | At `read` the base is read; at `write` it is stored in too. |
 
 A grant made before levels were recorded is at `write`: nobody loses what the grant gave. A user of role
@@ -46,7 +46,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Make a base · delete a base | yes · yes | no (403) · no: 403 on a base they are given, 404 on another | `admin` · `admin` |
 | Users: make one, disable and enable, the role, a new password, the bases and their levels | not built on a route: the command line (`capsa user …`), which holds no token of its own | no | — |
 | Make an admin, demote one (never the last) | the command line (`capsa user role`) | no | — |
-| Tokens of the installation: list, make, revoke | yes | no (403) | `admin` |
+| Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
 | Status, stats, usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
 | A search (`/api/admin/search`), the pulse | yes | **not built** (403) | `admin` |
@@ -62,7 +62,8 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | A lease, the map of a base, the board, the move, the form and the edit of a task, the reorder | yes | no (403) | no (403) | no (403) | `admin` |
 | List the members and their levels | the command line (`capsa user list`) | **not built** | — | — | — |
 | Add a member, remove one, change a level | the command line (`capsa user bundles`); a base may stand with no owner: it is the installation's | **not built** | no | no | — |
-| Tokens of the base (`read` or `write`, restricted to it): make, list, revoke | yes — a token of the installation restricted to the base (`capsa token create`); no route of a session's | **not built** | no | no | — |
+| A token for a member of the base (`read` or `write`, restricted to it): make | yes — `POST /api/admin/tokens` with `for`, or `capsa token create --for` | yes: for a member at `read` or at `write`, never another owner | no (403) | no (403) | — |
+| A token of the installation restricted to the base | yes (`capsa token create --bundles`) | no | no | no | — |
 | The base's title and description | **not built** on a route | **not built** | no | no | — |
 | Delete the base | yes | no (403) | no (403) | no (403) | `admin` |
 | Leave the base | a grant is taken from the command line (`capsa user bundles`) | **not built**: a member's own hand | **not built** | **not built** | — |
@@ -70,23 +71,66 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 `/api/v1` has the rows marked `read` and `write` behind those scopes, for a token alone; its one search
 (`GET /api/v1/search`) and its edit and its deprecate of a concept are on that door alone.
 
+## A token for an account
+
+A token may be made for an account, and **it is never above the account's rights, read at each request**.
+Who makes a token for whom:
+
+| Action | An admin | The owner of a base | A member at `write` | A member at `read` |
+|---|---|---|---|---|
+| Tokens: for oneself | yes | yes (their bases, never `admin`) | yes (their bases, their level) | yes (`read` alone) |
+| Tokens: for another | any account but an admin; the installation's tokens | the members of their base at `read` or `write` | no | no |
+
+- **For oneself** is `POST /api/admin/tokens` with a session's cookie and no `for`: the token is the
+  session's own account's. An administrator's session with no `for` makes the installation's token, and
+  naming their own login one bound to the administrator's account.
+- **For another** is `for`, the login of the account, in the body of that route — or `--for` on
+  `capsa token create`, which is an administrator's and makes the installation's token without it. An
+  administrator makes no token for another administrator: equal powers. An owner's token for a member is
+  restricted to the bases named, each one the owner owns, and carries `read` or `write`, never `admin`; a
+  member who is an owner on one of them is refused.
+- **Within the account's rights, before anything is written.** A scope, a base or a tool group the account
+  does not hold is 403. `write` is held only where every base the token names is at `write` or `owner`, for a
+  token's scopes reach each base it names; a tool group only where every grant in view gives it. A base that
+  is no bundle, or that the maker is not given, is 404, as an unknown one.
+
+**The rights as read now.** At each request the token's scopes, its bases and its tool groups are cut to what
+the account holds at that request, in the one read that finds the token: the bases are those of its grants —
+the token's own among them, or all of the account's when it names none; `write` stands only where every base
+in view is at `write` or `owner`; `admin` is cut always; the tool groups are what the grants in view all give.
+So **a member removed from a base loses it through every token on the very next request**: a token that named
+that base alone is refused as an inactive one; one that named others answers the base lost as an unknown one.
+A token of a disabled account is refused as a revoked one. `memory_whoami` answers the rights as read now and
+the account's login, so a client sees what was cut.
+
+The token routes — `GET`, `POST` and `DELETE /api/admin/tokens` — are reached by the session of every
+account. **The listing and the revoke:** a session that is not an administrator's lists its own tokens alone
+— a token made for a member is the member's, not the maker's — and an account revokes its own; nobody revokes
+another's but an administrator. **The installation's tokens, bound to no account, are an administrator's
+alone**: the command line's, a bearer of the `admin` scope, and an administrator's session; a bearer that is
+not an administrator's reaches no token route. The audit rows `token.create` and `token.revoke` carry the
+account's id and, for a token made for another, who made it — identifiers, never a value.
+
 ## The routes
 
 The table of the routes (`internal/api/v1.go`) is walked by a test with a fixed set of callers — the
 sessions of an admin, of a member who owns one base, writes in a second and reads a third, of that member
 asking for a base they are not given, of a user whose grants are gone; the tokens `read`, `write` and
-`admin`; and no credential. Every route is in one of five classes, and the class says what each session's
+`admin`; and no credential. Every route is in one of six classes, and the class says what each session's
 cookie is answered on the admin API:
 
 | Class | The sessions | The routes |
 |---|---|---|
-| The installation | the admin alone | making a base, the tokens, the status, the usage, the update check, the statistics, the query log, the audit log, the admin API's search, the pulse |
+| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the query log, the audit log, the admin API's search, the pulse |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base, a lease, the map, the board, the move, the form and the edit, the reorder |
 | A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal, an export of the base |
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes, an import of a base |
 | The union | every member given a base | `GET /bundles`, `GET /changes` |
+| A token route | every session, a reader's included; one whose grants are gone is closed out (401). What the session may do there is the service's to rule | `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` |
 
 A route added to the table with no line in the test fails it: the route is ruled here the day it is added.
+The two rows on a token for an account are asked cell by cell through the route with the session of each
+account, in the same file.
 
 ## Giving a level
 
@@ -107,8 +151,9 @@ audit rows `user.add` and `user.bundles` name the user — by id and by login �
 - An owner gives and takes levels on their base, and makes another owner; an owner takes nothing from
   another owner but their own grant.
 - The last owner of a base is never removed by an owner's hand: an admin's alone.
-- An owner's tokens are restricted to their base and carry `read` or `write`, never `admin`. A token that
-  spans bases is the admin's.
+- An owner's token for a member is restricted to their base and carries `read` or `write`, never `admin`
+  (built: `POST /api/admin/tokens` with `for`). An owner's token for themselves is over their bases, never
+  `admin`.
 - An owner does not delete a base: it holds other members' work. Deleting is the admin's.
 - A member leaves a base; an owner leaves it when another owner remains.
 
