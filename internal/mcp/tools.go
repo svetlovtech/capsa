@@ -32,8 +32,9 @@ const fieldType = "type"
 const fieldVersion = "version"
 
 // changesTool is memory_changes: the feed of what changed, for a client that caches and
-// refetches exactly what moved. The feed is one database's — its cursor is a counter's, and a counter is one
-// database's —: a base named is read in its own database, and with none named the home's bases alone answer.
+// refetches exactly what moved. The feed is the home's, a base named or not — its cursor is a counter's, and a
+// counter is one database's —: with none named the home's bases alone answer, and a base in a database of its own
+// has its concepts' changes in that database's feed, which the tool does not read.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
 	Description: "To refetch what moved, list what changed since a cursor — or since_time, a time — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +

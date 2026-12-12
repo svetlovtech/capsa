@@ -403,7 +403,8 @@ in a database whose legs found no row and merge by their similarity; the
 union keeps their mark while no database found a row, and a row found
 anywhere sends them back to nothing. The figures of a base — its concepts, its
 chunks, what a row carries — are read in its own database, and the pulse sums
-the ticks of one day over them. The merge is the service's, in the process: a
+the ticks of one day over them and over the home's, whose feed holds what the
+home wrote of a base. The merge is the service's, in the process: a
 `store.Store` stays one database's and every query is the store's. Each
 database counts its ids from its own sequence, so nothing resolves a concept by
 its id alone: a key of a search is its base's and its concept's. The query log
@@ -412,12 +413,15 @@ is the home's: a search is one row there, whatever databases it asked.
 A database that cannot be opened is left out of such a read — the search, the
 figures, the pulse — and the server's log names the base. No answer says so.
 
-**Not yet.** The change feed is one database's: its cursor is a counter's and a
-counter is one database's, and a merge by time could skip a late row. A base
-named is read in its own database; with none named the home's bases alone
-answer. The counts of what waits and the worker's passes stay on the home's:
-the indexing, the relink and the near passes do not see a base outside the
-home. `capsa doctor` and `capsa ready` ask the home alone.
+**Not yet.** The change feed stays the home's, a base named or not: its cursor
+is a counter's and a counter is one database's, and a merge by time could skip
+a late row. The home's feed holds what the home wrote of a base in a database
+of its own — its `bundle.create`, its `bundle.delete` — and never its
+concepts' changes, which are rows of that database's own feed: no read of the
+feed reaches them. With none named the home's bases alone answer. The counts
+of what waits and the worker's passes stay on the home's: the indexing, the
+relink and the near passes do not see a base outside the home. `capsa doctor`
+and `capsa ready` ask the home alone.
 
 ### The one write
 
