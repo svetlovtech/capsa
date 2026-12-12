@@ -458,6 +458,41 @@ func TestTheUsersScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.NotContains(t, text, "?password")
 }
 
+// TestAWriteOfABaseIsAWriters: the Board and the reader write into a base by a
+// writer's hand alone — the session's level and the grant's tool group are read
+// before a request is made (access.js: mayUse at write), a card the session may
+// not write is not draggable and has no menu, a reader's editor is not opened,
+// and a base the session is not given is never asked (docs/roles.md).
+func TestAWriteOfABaseIsAWriters(t *testing.T) {
+	all := sources(t, ".jsx")
+	board := all["ui/src/board.jsx"]
+	for _, needle := range []string{
+		"mayUse(me, slug, 'write', 'tasks')",
+		"mayUse(me, card.bundle, 'write', 'tasks')",
+		"draggable={writable}",
+		"{writable && (",
+		"{writers.length > 0 && (",
+	} {
+		assert.Contains(t, board, needle)
+	}
+	// No card of the board is dragged by a session that may not write in its
+	// bundle: the attribute is bound to the rule, never named bare.
+	assert.NotRegexp(t, regexp.MustCompile(`\sdraggable[\s>]`), board)
+	reader := all["ui/src/browse.jsx"]
+	for _, needle := range []string{
+		"mayUse(me, slug, 'write', 'memory')",
+		"levelOn(me, slug) !== null",
+		"{may && (",
+		"{may && one.data.version !== view.version && (",
+		"{given && <Catalogue",
+	} {
+		assert.Contains(t, reader, needle)
+	}
+	// A base the session is not given is 404 at the server: the console reads
+	// the session again on a 404 as on a 403, and the rail follows a grant taken.
+	assert.Contains(t, sources(t, ".js")["ui/src/api.js"], "(res.status === 403 || res.status === 404) && session")
+}
+
 // TestNoSourceShadowsAGlobal: a top-level function is its module's own name,
 // so under a `function Map` every `new Map(…)` of the file builds the screen,
 // not the collection — the map crashed on its first render until its screen

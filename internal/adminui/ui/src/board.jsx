@@ -26,7 +26,7 @@
 // Every string of the API is a text node.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
-import { isAdmin, NO_BASE } from './access.js'
+import { isAdmin, NO_BASE, mayUse, notGiven, refused } from './access.js'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
@@ -255,7 +255,10 @@ function Updated({ at, error, off, onRetry }) {
 // lane shows of a bundle; live is the page's live line in the head; missing is said when the
 // first read of the board's only bundle fails; reloadOf is the poll's count of the reads it
 // asked for; onRead answers the page after every read; onWrote follows a write of this board.
-function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
+// me is the session (access.js): a card of a bundle the session may not write in — a reader's,
+// or a grant whose tool groups leave `tasks` out — is read alone: no menu, no drag, no
+// reorder, and the board says why in a line. The server refuses the write at the same rule.
+function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
   const keysId = useId()
   const rootRef = useRef(null)
   const dragging = useRef(null) // the key of the card being dragged
@@ -291,6 +294,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const [railSpan, setRailSpan] = useState('all') // what the Closed rail lists
   const list = slugs.join('\n')
   const names = list === '' ? [] : list.split('\n')
+  const may = (slug) => mayUse(me, slug, 'write', 'tasks')
   const namesRef = useRef(names)
   namesRef.current = names
   const reloads = slugs.map(reloadOf).join(',')
@@ -415,6 +419,13 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   // — or the refusal, with the card where it stayed and who holds it.
   async function send(card, route, body, said) {
     const key = keyOf(card)
+    // A card of a bundle the session may not write in is never asked: the rule
+    // is held where the request is made, as at the menu and the drag.
+    const why = refused(me, card.bundle, 'write', 'tasks', 'a task on the board', 'moved by a writer or an owner of the base')
+    if (why) {
+      setAnnounce(`${card.title} stays. ${why}`)
+      return null
+    }
     setMoving((m) => new Map(m).set(key, (m.get(key) ?? 0) + 1))
     setNotice(null)
     let refusal = null
@@ -597,7 +608,9 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
   const rail = laneOf(board, 'closed')
   const listed = rail.cards.filter((card) => inRail(card, railSpan)).slice(0, RAIL)
   const emptyText =
-    names.length === 1 ? (
+    writers.length === 0 ? (
+      <>No task here yet. A writer or an owner of the base makes one; agents make theirs through <span className="mono">task_create</span>.</>
+    ) : names.length === 1 ? (
       <>
         No task in this bundle yet. New task makes the first; agents make theirs through <span className="mono">task_create</span>.
       </>
@@ -617,6 +630,11 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
       </>
     )
 
+  // The bundles the session may write in: New task is offered for them alone,
+  // and the form chooses among them. The others are named in one line each.
+  const writers = names.filter(may)
+  const readonly = [...new Set(names.filter((slug) => !may(slug)).map((slug) => refused(me, slug, 'write', 'tasks', 'a task on the board', 'moved by a writer or an owner of the base')))]
+
   const cards = (lane, compact = false) =>
     lane.cards.map((card, place) => (
       <Card
@@ -627,6 +645,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
         compact={compact}
         bundleChip={names.length > 1}
         keysId={keysId}
+        writable={may(card.bundle)}
         moving={isMoving(card)}
         over={over === keyOf(card)}
         drag={drag}
@@ -670,14 +689,23 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
             </label>
           )}
           {live}
-          <button type="button" className="btn btn-primary" onClick={() => setDialog({ kind: 'create', slug: only || names[0] })}>
-            New task
-          </button>
+          {writers.length > 0 && (
+            <button type="button" className="btn btn-primary" onClick={() => setDialog({ kind: 'create', slug: only && may(only) ? only : writers[0] })}>
+              New task
+            </button>
+          )}
         </div>
       </div>
       <p id={keysId} className="board-vh">
-        Enter or the menu key opens the actions of a card. The arrow keys move the card: up and down reorder it in its lane, left and right make the transition that goes that way.
+        {writers.length === 0
+          ? 'The cards are read alone: a title opens the task. Nothing here is moved from this session.'
+          : 'Enter or the menu key opens the actions of a card. The arrow keys move the card: up and down reorder it in its lane, left and right make the transition that goes that way.'}
       </p>
+      {readonly.map((line) => (
+        <p className="state" key={line}>
+          {line}
+        </p>
+      ))}
       {notice && !placeOf(board, notice.key) && (
         <Alert tone="danger">
           <p>
@@ -687,17 +715,26 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
           </p>
         </Alert>
       )}
-      {failed.map((slug) => (
-        <Failure key={slug} error={boards[slug]} onRetry={readAll}>
-          {names.length === 1 ? (
-            missing
-          ) : (
-            <p>
-              The board of <span className="mono">{slug}</span> was not read; the other bundles stand.
-            </p>
-          )}
-        </Failure>
-      ))}
+      {failed.map((slug) =>
+        boards[slug].status === 404 || boards[slug].status === 403 ? (
+          // A base not given is 404 and a session not answered the board is 403: a line with
+          // the way forward, never a failure page (docs/roles.md).
+          <p className="state" key={slug}>
+            {boards[slug].status === 404 ? notGiven(slug) : (refused(me, slug, 'read', 'tasks', 'the board') ?? boards[slug].detail)}{' '}
+            <Link to="/board">The list of boards</Link>.
+          </p>
+        ) : (
+          <Failure key={slug} error={boards[slug]} onRetry={readAll}>
+            {names.length === 1 ? (
+              missing
+            ) : (
+              <p>
+                The board of <span className="mono">{slug}</span> was not read; the other bundles stand.
+              </p>
+            )}
+          </Failure>
+        ),
+      )}
       {pending.length > 0 && (
         <p className="state" role="status">
           Still being read: {pending.map((slug, index) => (
@@ -811,8 +848,8 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
       <div className="board-vh" role="status" aria-live="polite">
         {announce}
       </div>
-      {dialog?.kind === 'create' && <NewTask slugs={names} slug={dialog.slug} boards={boards} onClose={() => setDialog(null)} onCreated={onCreated} />}
-      {dialog?.kind === 'edit' && <EditTask card={dialog.card} board={boards[dialog.card.bundle]} onClose={() => setDialog(null)} onSaved={onSaved} />}
+      {dialog?.kind === 'create' && <NewTask slugs={writers} slug={dialog.slug} boards={boards} me={me} onClose={() => setDialog(null)} onCreated={onCreated} />}
+      {dialog?.kind === 'edit' && <EditTask card={dialog.card} board={boards[dialog.card.bundle]} me={me} onClose={() => setDialog(null)} onSaved={onSaved} />}
       {dialog?.kind === 'cancel' && (
         <Dialog
           title={`Cancel ${dialog.card.title}?`}
@@ -844,7 +881,8 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
 }
 
 // BundlePage is /board/<slug>: the bundle's board alone, the page's live line in its head.
-function BundlePage({ slug, admin }) {
+function BundlePage({ slug, me }) {
+  const admin = isAdmin(me)
   const one = useMemo(() => [slug], [slug])
   const boards = useBoards(one, admin)
   return (
@@ -864,13 +902,15 @@ function BundlePage({ slug, admin }) {
         reloadOf={boards.reloadOf}
         onRead={boards.onRead}
         onWrote={boards.onWrote}
+        me={me}
       />
     </View>
   )
 }
 
 // BoardHead is /board: every bundle's tasks in the same lanes.
-function BoardHead({ admin }) {
+function BoardHead({ me }) {
+  const admin = isAdmin(me)
   const [bundles, setBundles] = useState(null)
   const [error, setError] = useState(null)
   const [tick, setTick] = useState(0)
@@ -919,6 +959,7 @@ function BoardHead({ admin }) {
           reloadOf={boards.reloadOf}
           onRead={boards.onRead}
           onWrote={boards.onWrote}
+          me={me}
         />
       )}
     </View>
@@ -929,7 +970,10 @@ function BoardHead({ admin }) {
 // of state — who holds it and the time as a person reads it, or why it needs a person — what
 // it waits for as chips, the newest note of its journal, and the menu of what its state
 // allows. compact is a card of the Closed rail: the title, when it closed and the menu.
-function Card({ card, lane, place, compact = false, bundleChip = false, keysId, moving, over, drag, onKey, onChoose, notice }) {
+// writable is whether the session stores in the card's bundle: a card it may not
+// write is read alone — not draggable, with no menu and no arrow — and the
+// board's line says why.
+function Card({ card, lane, place, compact = false, bundleChip = false, keysId, writable, moving, over, drag, onKey, onChoose, notice }) {
   const menu = useRef(null)
   const lease = leaseWords(card)
   const title = card.title || card.path
@@ -959,19 +1003,27 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
     <li
       className={`card${over ? ' is-over' : ''}${card.next ? ' is-next' : ''}`}
       data-key={keyOf(card)}
-      draggable
+      draggable={writable}
       aria-busy={moving}
-      onDragStart={(event) => drag.start(event, card)}
+      onDragStart={writable ? (event) => drag.start(event, card) : undefined}
       onDragEnd={drag.end}
-      onDragOver={(event) => {
-        event.preventDefault()
-        drag.over(keyOf(card))
-      }}
-      onDrop={(event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        drag.drop(card)
-      }}
+      onDragOver={
+        writable
+          ? (event) => {
+              event.preventDefault()
+              drag.over(keyOf(card))
+            }
+          : undefined
+      }
+      onDrop={
+        writable
+          ? (event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              drag.drop(card)
+            }
+          : undefined
+      }
     >
       <Link to={browseTo(card.bundle, card.path)} className="card-title">
         {card.title}
@@ -1041,43 +1093,45 @@ function Card({ card, lane, place, compact = false, bundleChip = false, keysId, 
           {notice.holder ? ` Held by ${notice.holder}.` : ''}
         </p>
       )}
-      <details
-        ref={menu}
-        className="card-menu"
-        onFocusOut={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            close()
-          }
-        }}
-      >
-        <summary
-          className="card-menu-btn"
-          aria-label={`Actions for ${title}`}
-          aria-describedby={keysId}
+      {writable && (
+        <details
+          ref={menu}
+          className="card-menu"
+          onFocusOut={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+          }}
           onKeyDown={(event) => {
-            // Enter and the menu key open the actions and stand on the first of them: the
-            // card, the menu, the action.
-            if (event.key === 'ContextMenu' || event.key === 'Enter') {
+            if (event.key === 'Escape') {
               event.preventDefault()
-              event.currentTarget.parentElement.open = true
-              event.currentTarget.parentElement.querySelector('button')?.focus()
-            } else onKey(event, card, lane, place)
+              close()
+            }
           }}
         >
-          <span aria-hidden="true">⋯</span>
-        </summary>
-        <div className="card-menu-items">
-          {actions.map((action) => (
-            <button key={action} type="button" className="btn" onClick={() => choose(action)}>
-              {ACTION[action].label}
-            </button>
-          ))}
-        </div>
-      </details>
+          <summary
+            className="card-menu-btn"
+            aria-label={`Actions for ${title}`}
+            aria-describedby={keysId}
+            onKeyDown={(event) => {
+              // Enter and the menu key open the actions and stand on the first of them: the
+              // card, the menu, the action.
+              if (event.key === 'ContextMenu' || event.key === 'Enter') {
+                event.preventDefault()
+                event.currentTarget.parentElement.open = true
+                event.currentTarget.parentElement.querySelector('button')?.focus()
+              } else onKey(event, card, lane, place)
+            }}
+          >
+            <span aria-hidden="true">⋯</span>
+          </summary>
+          <div className="card-menu-items">
+            {actions.map((action) => (
+              <button key={action} type="button" className="btn" onClick={() => choose(action)}>
+                {ACTION[action].label}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
     </li>
   )
 }
@@ -1095,7 +1149,7 @@ function knownPaths(board, except = null) {
 // NewTask is the create form: a title, a path (blank: tasks/<slug of the title>), the
 // description, the dependencies (the bundle's tasks) and the body. On /board the bundle is
 // chosen in the form. The write is task_create's, audited under the session's name.
-function NewTask({ slugs, slug, boards, onClose, onCreated }) {
+function NewTask({ slugs, slug, boards, onClose, onCreated, me }) {
   const [bundle, setBundle] = useState(slug)
   const [title, setTitle] = useState('')
   const [path, setPath] = useState('')
@@ -1106,8 +1160,12 @@ function NewTask({ slugs, slug, boards, onClose, onCreated }) {
   const [error, setError] = useState(null)
   const known = knownPaths(boards[bundle])
 
+  // may: whether the session stores in the bundle chosen — the form offers the
+  // writable bundles alone, and the rule is held where the request is made.
+  const may = () => mayUse(me, slug, 'write', 'tasks')
   async function submit(event) {
     event.preventDefault()
+    if (!may()) return
     setBusy(true)
     setError(null)
     try {
@@ -1197,8 +1255,12 @@ function NewTask({ slugs, slug, boards, onClose, onCreated }) {
 // a task changed in between is refused and never overwritten; a card another token holds is
 // the holder's to write, and the dialog says who. The status is the board's to change, not the
 // editor's.
-function EditTask({ card, board, onClose, onSaved }) {
+function EditTask({ card, board, me, onClose, onSaved }) {
   const base = apiBase(card.bundle)
+  // may: whether the session stores in the card's bundle — the editor opens
+  // from the menu of a writable card alone, and the rule is held where the
+  // request is made.
+  const may = mayUse(me, card.bundle, 'write', 'tasks')
   const [form, setForm] = useState(null)
   const [readError, setReadError] = useState(null)
   const [title, setTitle] = useState('')
@@ -1228,6 +1290,7 @@ function EditTask({ card, board, onClose, onSaved }) {
 
   async function submit(event) {
     event.preventDefault()
+    if (!may) return
     setBusy(true)
     setError(null)
     try {
@@ -1262,7 +1325,7 @@ function EditTask({ card, board, onClose, onSaved }) {
           <button type="button" className="btn btn-quiet" onClick={onClose} disabled={busy}>
             Close
           </button>
-          <button type="submit" form="board-edit" className="btn btn-primary" disabled={cantSave}>
+          <button type="submit" form="board-edit" className="btn btn-primary" disabled={cantSave || !may}>
             Save
           </button>
         </>
@@ -1375,6 +1438,5 @@ function Handoff({ card, locked, error, onClose, onRelease }) {
 export default function BoardScreen({ route, me }) {
   const parts = route.split('/')
   const slug = parts.length > 2 && parts[2] ? decodeURIComponent(parts[2]) : ''
-  const admin = isAdmin(me)
-  return slug ? <BundlePage key={slug} slug={slug} admin={admin} /> : <BoardHead admin={admin} />
+  return slug ? <BundlePage key={slug} slug={slug} me={me} /> : <BoardHead me={me} />
 }

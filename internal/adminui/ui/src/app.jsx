@@ -10,8 +10,9 @@ import { Failure, Loading } from './ui.jsx'
 // who holds it — the login, the role and, for a user, the bases they are given
 // (access.js). The first screen is the login form; a 401 on any route returns
 // to it. The session is read again when the page is shown again and when a
-// route refuses a request (403), so a role or a grant that moved is seen at
-// the next request, with the rail drawn again and nobody signed in again.
+// route refuses a request (403) or answers 404 — a base the session is not
+// given —, so a role or a grant that moved is seen at the next request, with
+// the rail drawn again and nobody signed in again.
 function Gate({ children }) {
   return (
     <main id="main" className="gate" tabIndex={-1}>
@@ -32,7 +33,8 @@ export default function App() {
   const open = useRef(false)
   open.current = Boolean(session && session.login)
   // read: the moment /me was last asked. A refusal re-reads the session at
-  // most once in five seconds: a screen refused on many routes asks once.
+  // most once in five seconds: a screen refused on many routes asks once, and
+  // a concept that is not there (404) costs the same one read.
   const read = useRef(0)
 
   const check = useCallback(async () => {

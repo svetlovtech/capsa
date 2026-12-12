@@ -37,6 +37,10 @@ export function ownsAny(me, slugs) {
   return (slugs || []).some((slug) => holds(me, slug, 'owner'))
 }
 
+// given lists the bases a session is given — null for an administrator, whose
+// every base is theirs.
+export const given = (me) => (isAdmin(me) ? null : (me?.bases || []).map((base) => base.slug))
+
 // ADMINISTRATION is the rail's group a user is never shown: its screens are
 // the installation's (DESIGN.md, «The navigation»).
 const ADMINISTRATION = 'Administration'
@@ -82,6 +86,40 @@ export function landsOn(route, me, sections, groups) {
 // roleInWords names the role in the console's voice, for the rail's foot.
 export function roleInWords(me) {
   return isAdmin(me) ? 'administrator' : 'member'
+}
+
+// mayUse says whether the session is answered the routes of a screen on a
+// base: the level they need, and the tool group they are of — a grant may
+// name groups that leave one out, and its route is 403, naming the group.
+export const mayUse = (me, slug, level, group) => holds(me, slug, level) && hasGroup(me, slug, group)
+
+const WHO = { read: 'a reader', write: 'a writer', owner: 'an owner' }
+
+// refused is the line a screen says when mayUse is false, and null when it is
+// true: what names the screen's routes («the board») and by who does the thing
+// for a level below the need.
+export function refused(me, slug, level, group, what, by = '') {
+  if (mayUse(me, slug, level, group)) return null
+  const have = levelOn(me, slug)
+  if (have === null) return notGiven(slug)
+  if (!hasGroup(me, slug, group))
+    return `Your grant on ${slug} names no \`${group}\` group, so ${what} is not answered to you. An owner of the base or an administrator gives the group.`
+  return `You are ${WHO[have]} of ${slug}: ${what} is ${by}.`
+}
+
+// notGiven is the line of a base the session is not given — the API's 404 on a
+// route naming a base — never a failure page.
+export const notGiven = (slug) => `${slug} is not given to you, or is no more. An owner of the base or an administrator gives it.`
+
+// The tool groups of a grant. hasGroup says whether the session's grant on a
+// base gives one, as the door holds it: a grant that names no group gives
+// every group of the installation, `memory` is never refused to a grant that
+// holds the base — named or not —, and an administrator has every group on
+// every base. A base not given gives none.
+export function hasGroup(me, slug, group) {
+  if (isAdmin(me)) return true
+  const grant = (me?.bases || []).find((base) => base.slug === slug)
+  return Boolean(grant) && (group === 'memory' || !Array.isArray(grant.groups) || grant.groups.includes(group))
 }
 
 // NO_BASE is what a screen with no base says to a user: a bundle is made on Tokens by an administrator, and a

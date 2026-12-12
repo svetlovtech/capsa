@@ -11,9 +11,10 @@ export function onUnauthorized(fn) {
   sessionEnded = fn
 }
 
-// onForbidden names what a 403 does while a session is open: the session is
-// read again, so a grant or a role that moved is drawn at once. The page that
-// was refused still shows the refusal in its own line.
+// onForbidden names what a 403 and a 404 do while a session is open: the
+// session is read again, so a grant or a role that moved is drawn at once — a
+// base the session is not given is answered 404, as an unknown one. The page
+// that was refused still shows the refusal in its own line.
 export function onForbidden(fn) {
   sessionRefused = fn
 }
@@ -58,7 +59,7 @@ async function request(method, url, body, { session = true } = {}) {
   }
   if (res.ok) return data
   if (res.status === 401 && session) sessionEnded()
-  if (res.status === 403 && session) sessionRefused(res)
+  if ((res.status === 403 || res.status === 404) && session) sessionRefused(res)
   throw new ApiError(res.status, detailOf(data, res.status), res.headers.get('Retry-After'))
 }
 
