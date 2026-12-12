@@ -97,6 +97,8 @@ type Service struct {
 	cfg    Config
 	// throttle counts the failed logins (users.go).
 	throttle *loginThrottle
+	// now is the clock a token's life is read against: time.Now, and a test's own.
+	now func() time.Time
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
@@ -127,7 +129,7 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle()}
+	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle(), now: time.Now}
 }
 
 // failoverOf is the failover under a provider, if there is one: the provider itself, or the one its query cache wraps.
