@@ -119,21 +119,21 @@ func UserRoles(t *testing.T, newStore Factory) {
 		assert.Equal(t, store.RoleUser, got.Role, "the role stands: it is the grant that went")
 	})
 
-	t.Run("a grant carries its level, and a level moved writes a row", func(t *testing.T) {
+	t.Run("a grant carries its level and its groups, and a move of either writes a row", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
 		ops, docs := seedBundle(t, r, "ops"), seedBundle(t, r, "docs")
 		ada, err := r.CreateUserAs(ctx, "ada", hashOfAda, store.RoleUser,
-			[]store.Grant{{ID: ops.ID, Level: store.LevelOwner}, {ID: docs.ID, Level: store.LevelRead}}, nil)
+			[]store.Grant{{ID: ops.ID, Level: store.LevelOwner, Groups: []string{"tasks"}}, {ID: docs.ID, Level: store.LevelRead}}, nil)
 		require.NoError(t, err)
-		// In slug order, with the slug and the level: what /me answers is read from here.
-		assert.Equal(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelRead}, {ID: ops.ID, Slug: "ops", Level: store.LevelOwner}}, ada.Bundles)
+		// In slug order, with the slug, the level and the groups: what /me answers is read from here.
+		assert.Equal(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelRead}, {ID: ops.ID, Slug: "ops", Level: store.LevelOwner, Groups: []string{"tasks"}}}, ada.Bundles)
 
 		live := mustSession(t, r, ada, 44, sessionTTL)
 		sess, err := r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)
 		// The session reads the grants under the primary key of the bases, the user's row in slug order: the
-		// grants and their levels are the same, and the order is each read's own.
+		// grants, their levels and their groups are the same, and the order is each read's own.
 		assert.ElementsMatch(t, ada.Bundles, sess.Grants, "the session answers the grants of the user's row")
 
 		rows := func() int {
@@ -143,20 +143,30 @@ func UserRoles(t *testing.T, newStore Factory) {
 		}
 		before := rows()
 		audit := &store.AuditRow{Actor: "cli:user", Action: "user.bundles"}
-		// The same bases at the same levels again: nothing moves, no row — and the session reads them still.
-		same := []store.Grant{{ID: ops.ID, Level: store.LevelOwner}, {ID: docs.ID, Level: store.LevelRead}}
+		// The same bases at the same levels and the same groups again: nothing moves, no row — and the session reads them still.
+		same := []store.Grant{{ID: ops.ID, Level: store.LevelOwner, Groups: []string{"tasks"}}, {ID: docs.ID, Level: store.LevelRead}}
 		require.NoError(t, r.SetUserBundles(ctx, ada.ID, same, audit))
 		assert.Equal(t, before, rows(), "the same list with the same levels writes no row")
 
 		// A level moved moves one: a row, and the next read of the same session answers the new level.
-		moved := []store.Grant{{ID: ops.ID, Level: store.LevelRead}, {ID: docs.ID, Level: store.LevelWrite}}
+		moved := []store.Grant{{ID: ops.ID, Level: store.LevelRead, Groups: []string{"tasks"}}, {ID: docs.ID, Level: store.LevelWrite}}
 		require.NoError(t, r.SetUserBundles(ctx, ada.ID, moved, audit))
 		assert.Equal(t, before+1, rows(), "one row for the level that moved")
 		sess, err = r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)
-		assert.ElementsMatch(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead}}, sess.Grants)
+		assert.ElementsMatch(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead, Groups: []string{"tasks"}}}, sess.Grants)
 
-		// A grant with no level is written at write, the column's default.
+		// The groups moved, the levels as they were: one row, and the next read answers the new groups.
+		regrouped := []store.Grant{{ID: ops.ID, Level: store.LevelRead, Groups: []string{"lint"}}, {ID: docs.ID, Level: store.LevelWrite}}
+		require.NoError(t, r.SetUserBundles(ctx, ada.ID, regrouped, audit))
+		assert.Equal(t, before+2, rows(), "one row for the groups that moved")
+		sess, err = r.GetSession(ctx, live.Hash)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []store.Grant{{ID: docs.ID, Slug: "docs", Level: store.LevelWrite}, {ID: ops.ID, Slug: "ops", Level: store.LevelRead, Groups: []string{"lint"}}}, sess.Grants)
+		require.NoError(t, r.SetUserBundles(ctx, ada.ID, regrouped, audit))
+		assert.Equal(t, before+2, rows(), "the same groups again write no row")
+
+		// A grant with no level and no group is written at write with every group, the column's defaults.
 		require.NoError(t, r.SetUserBundles(ctx, ada.ID, grantsOf(ops.ID), audit))
 		sess, err = r.GetSession(ctx, live.Hash)
 		require.NoError(t, err)

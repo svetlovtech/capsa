@@ -39,14 +39,18 @@ type User struct {
 	Bundles []Grant `json:"bundles,omitempty"`
 }
 
-// Grant is one base a member is given and the level on it: the bundle by its
-// id and its slug. A user's grants are as they are stored; a session's are
-// read again at every request, the level on each. A store's write takes the id
-// and the level alone.
+// Grant is one base a member is given, the level on it and the tool groups
+// they may use there: the bundle by its id and its slug. Groups is empty —
+// nil — when the grant names none, which is every group of the installation:
+// a grant made before the groups were recorded keeps what it gave. A user's
+// grants are as they are stored; a session's are read again at every request,
+// the level and the groups on each. A store's write takes the id, the level
+// and the groups alone.
 type Grant struct {
-	ID    string `json:"id"`
-	Slug  string `json:"slug"`
-	Level string `json:"level"`
+	ID     string   `json:"id"`
+	Slug   string   `json:"slug"`
+	Level  string   `json:"level"`
+	Groups []string `json:"groups,omitempty"`
 }
 
 // Session is one login of a user. Hash is the SHA-256 hex of the token its
