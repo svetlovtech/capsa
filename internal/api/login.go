@@ -30,10 +30,10 @@ func (h *Handler) registerLogin(mux *http.ServeMux) {
 	// routes: each goes behind LoopbackOnly with the twin of its pattern,
 	// so from outside every method answers as an unknown path does — and
 	// each refusal is the server's to log.
-	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, fromConsoleOrigin(h.login), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, h.wrapped(fromConsoleOrigin(h.login)), h.onRefusal)
 	// The console's own two routes are behind no scope for a session: any live one, whatever the user's role.
-	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.logout)), h.onRefusal)
-	bearer.MountLoopbackOnly(mux, bearer.RouteMe, bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.me)), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.logout))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.me))), h.onRefusal)
 }
 
 // fromConsoleOrigin refuses a request that is not from the console's own

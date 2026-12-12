@@ -106,7 +106,7 @@ capsa doctor                                                  # reached, ready: 
 export CAPSA_EMBEDDINGS_BASE_URL=https://openrouter.ai/api/v1 CAPSA_EMBEDDINGS_API_KEY=sk-or-…   # every text of the bundle reaches that provider
 #    or a local model — no key, and nothing leaves the host:
 # export CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1 CAPSA_EMBEDDINGS_MODEL=bge-m3   # a local Ollama
-# the server: /mcp, /api/admin, /admin/, /healthz, /readyz
+# the server: /mcp, /api/admin, /admin/, /healthz, /readyz, /metrics (loopback alone)
 capsa serve &
 # a token for an agent (the secret is shown once), then some knowledge
 capsa token create --name agent --scopes read,write
@@ -418,7 +418,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | Command | Flags | What it does |
 | --- | --- | --- |
 | `capsa` | none | Prints help. |
-| `capsa serve` | none | The server — `/mcp`, `/api/admin`, `/admin/`, `/healthz`, `/readyz` — and the worker: it returns tasks whose lease ran out, and when there is an embeddings provider it embeds the chunks left pending and makes a page of near edges, at start and every `CAPSA_INDEX_INTERVAL_SECONDS`. |
+| `capsa serve` | none | The server — `/mcp`, `/api/admin`, `/admin/`, `/healthz`, `/readyz`, and `/metrics` (the counts as Prometheus reads them: loopback alone, [docs/hardening.md](docs/hardening.md), Scraping) — and the worker: it returns tasks whose lease ran out, and when there is an embeddings provider it embeds the chunks left pending and makes a page of near edges, at start and every `CAPSA_INDEX_INTERVAL_SECONDS`. |
 | `capsa ready` | none | Probes `/readyz` of a running server; the container healthcheck. Loopback only (`READINESS_ADDR` overrides). |
 | `capsa doctor` | `--fix` (accepted; changes nothing) | The database reached and ready: its version, the two extensions, the preload line, the schema's ledger, the role's right in its schema, its storage, and its own diagnostics. `warn` names what to run and keeps `ready` true; a database that does not answer, or an index of another definition, exits 1. |
 | `capsa init` | `--home` (default `~/.config/capsa`), `--docker`, `--database URL` (an existing instance: the superuser's address, given once), `--http-port` (default 8116), `--local-embeddings`, `--login`/`-l`, `--password-stdin`/`-p`, `--client`/`-c`, `--transport`/`-t`, `--apply`/`-a`, `--bundle`/`-b DIR`, `--slug`/`-s`, `--exclude`/`-e PATTERN` (repeatable), `--wrap`/`-w`, `--allow-secrets`, `--yes`/`-y` | Sets up capsa on a host (in a container: exit 2): the home's env file, a database, the console's login, two tokens (`admin`, `agent`) shown once, an import and a client's entry. `--docker` runs the compose files the binary carries; `--database URL` prepares an existing PostgreSQL instance — the preload line for the server's next start, the role with a generated password, its database and the two extensions — and names what SQL cannot do (the packages' files, the restart); the same command run again finishes. The document names the step it stopped at (exit 1, everything before it standing). An env file already in the home is refused (exit 1) unless `--yes`. |

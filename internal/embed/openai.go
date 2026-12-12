@@ -162,8 +162,10 @@ func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 		}
 		vecs, err := p.embedBatch(ctx, batch, kind)
 		if err != nil {
+			requests.With(outcomeFailed).Inc()
 			return nil, fmt.Errorf("embed %d..%d of %d with %s: %w", start, end, len(texts), p.cfg.Model, err)
 		}
+		requests.With(outcomeStored).Inc()
 		out = append(out, vecs...)
 	}
 	return out, nil
@@ -179,6 +181,7 @@ func (p *OpenAI) embedBatch(ctx context.Context, batch []string, kind Kind) ([][
 		return vecs, err
 	}
 	half := len(batch) / 2
+	requests.With(outcomeSplit).Inc()
 	first, err := p.embedBatch(ctx, batch[:half], kind)
 	if err != nil {
 		return nil, err
