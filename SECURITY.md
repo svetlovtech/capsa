@@ -285,7 +285,18 @@ the name. Every sentence of this section is held by a test, in
   when the login exists — a password typed into the login's field reaches no row.
   `user.add`, `user.role` and `user.bundles` carry the login, the role and the
   slugs of the grant.
-- **The first user comes from `capsa user add` alone.** No route makes one, and
+- **The first administrator can be named by the environment.** With `CAPSA_ADMIN_PASSWORD` set, every
+  start asserts the account of `CAPSA_ADMIN_LOGIN` (default `admin`): it exists, it is an enabled
+  admin, and its stored hash verifies against the setting — a missing account is made, a `user` is
+  promoted, a disabled one is enabled, a password that does not verify is replaced, each with its
+  audit row under the actor `env:admin`. While the settings name it, no hand changes it: a command or
+  a route that would set its password, change its role, disable it or make a user on its login again
+  is refused, naming the setting, before anything is written and without an audit row; `user enable`
+  succeeds as a no-op. The protection is read from the configuration at the call — with the password
+  unset again, the account is an ordinary administrator. The password is a setting like the database's
+  address: it comes from the environment or the env file, `capsa config show` masks it, and no log
+  line and no error carries it.
+- **The first user comes from `capsa user add` or from the environment.** No route makes one, and
   while none exists every login answers 401 and nothing of the admin API is open.
 
 ## The audit log, the change feed and the trust tier
