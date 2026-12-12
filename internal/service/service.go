@@ -163,6 +163,15 @@ func (s *Service) storeOfView(v *ConceptView) store.Store {
 	return s.repo
 }
 
+// storeOfSlug is the store of the base a slug names: the registry's row in the home, then storeOf.
+func (s *Service) storeOfSlug(ctx context.Context, slug string) (store.Store, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	return s.storeOf(ctx, b)
+}
+
 // CloseIdleBaseStores closes the stores of the bases not asked for in the last ten minutes: the worker's pass, so a
 // database no request names holds no connection. It answers how many it closed.
 func (s *Service) CloseIdleBaseStores() int { return s.CloseIdleBaseStoresAt(time.Now()) }

@@ -29,7 +29,7 @@ func TestLeaseRaceHolderWritesAfterAClaimTookOver(t *testing.T) {
 	f.expire(t, taskPathA)
 
 	// The holder's last check: the row is still its own, run out.
-	b, c, lease, err := svc.held(t.Context(), worker, f.slug, taskPathA)
+	b, _, c, lease, err := svc.held(t.Context(), worker, f.slug, taskPathA)
 	require.NoError(t, err)
 	// Another token takes the lease over.
 	again, err := svc.ClaimTask(t.Context(), rival, f.slug, taskPathA, "")
@@ -116,7 +116,7 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, taskPathClosed, okf.TaskDone, done), "late")
 	require.NoError(t, err)
-	_, err = svc.claimed(t.Context(), rival, b, &store.ClaimedTaskRow{TaskLease: closed, Path: taskPathClosed}, c.Version)
+	_, err = svc.claimed(t.Context(), rival, f.repo, b, &store.ClaimedTaskRow{TaskLease: closed, Path: taskPathClosed}, c.Version)
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrTaskNotReady)
 	assert.Contains(t, err.Error(), "done")
@@ -139,7 +139,7 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, "tasks/changed", okf.TaskOpen, reopened), "put")
 	require.NoError(t, err)
-	_, err = svc.claimed(t.Context(), rival, b, &store.ClaimedTaskRow{TaskLease: changed, Path: "tasks/changed"}, before.Version)
+	_, err = svc.claimed(t.Context(), rival, f.repo, b, &store.ClaimedTaskRow{TaskLease: changed, Path: "tasks/changed"}, before.Version)
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrVersionConflict)
 	stored, expected, _ := StoredVersion(err)
@@ -159,7 +159,7 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	before = f.get(t, "tasks/same")
 	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, "tasks/same", okf.TaskInProgress, before.Content+"\nmore work\n"), "put")
 	require.NoError(t, err)
-	_, err = svc.claimed(t.Context(), rival, b, &store.ClaimedTaskRow{TaskLease: same, Path: "tasks/same"}, before.Version)
+	_, err = svc.claimed(t.Context(), rival, f.repo, b, &store.ClaimedTaskRow{TaskLease: same, Path: "tasks/same"}, before.Version)
 	require.NoError(t, err)
 	row, has := f.lease(t, "tasks/same")
 	require.True(t, has, "the claim stands")
