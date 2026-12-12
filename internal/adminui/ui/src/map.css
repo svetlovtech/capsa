@@ -386,8 +386,9 @@
   --color-raised: var(--poster);
   --color-accent: var(--signal-soft);
   background: var(--poster);
-  cursor: pointer;
+  cursor: grab;
 }
+.sky-canvas:active { cursor: grabbing }
 .map-stage:has(.sky-canvas) { background: var(--poster) }
 .map-stage:has(.sky-canvas) .map-progress { color: var(--poster-ink); background: var(--poster) }
 
@@ -395,4 +396,46 @@
   .map-canvas.sky-canvas { height: clamp(310px, 80vw, 460px) }
   .map-bar .map-search { flex-basis: 100% }
   .map-bar .map-zoom { order: 1 }
+}
+
+.map-split:not(:fullscreen) .map-stage:has(.sky-canvas) { align-self: start }
+.sky-picker {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  width: min(17rem, 80%);
+  color-scheme: dark;
+}
+.sky-controls {
+  position: absolute;
+  inset: auto var(--space-3) var(--space-3) auto;
+  display: flex;
+  gap: var(--space-2);
+}
+.sky-picker,
+.sky-controls button {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--poster-track);
+  border-radius: var(--radius-sm);
+  background: var(--poster);
+  color: var(--poster-ink);
+  font-size: var(--type-control);
+  cursor: pointer;
+}
+.sky-picker:is(:hover, :focus-visible),
+.sky-controls button:is(:hover, :focus-visible) {
+  border-color: var(--signal-soft);
+  color: var(--signal-soft);
+}
+.map-split:fullscreen {
+  overflow: auto;
+  margin: 0;
+  background: var(--color-bg);
+}
+.map-split:fullscreen .sky-canvas { height: 100dvh }
+.map-split:fullscreen .map-stage { border: 0; border-radius: 0 }
+.map-split:fullscreen .map-reader { overflow: auto; padding: var(--space-4) }
+@media (max-width: 959px) {
+  .map-split.has-reader:fullscreen .sky-canvas { height: 56dvh }
+  .map-split.has-reader:fullscreen { grid-template-rows: 56dvh 1fr }
 }

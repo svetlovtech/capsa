@@ -3,10 +3,9 @@
 // before any search. Routes: /map (the bundles) and /map/<slug>.
 //
 // One read of the admin API (GET …/graph) brings identifiers and counters —
-// never a text. The layout is computed once: a force layout by hand
-// (repulsion, the links' springs, a mild pull to the centre), in idle slices,
-// and nothing is drawn before it is at rest — nothing moves after it, under
-// reduced motion as without it. A control chooses what joins the stars: the
+// never a text. The flat map settles once in idle slices. Galaxy places the
+// same stars on a rotating disc, paused by default with reduced motion.
+// A control chooses what joins the stars: the
 // links, or the near edges — the same route asked with near=1, read when Near
 // is chosen the first time and kept while the page stands. One kind of line is
 // on the canvas at a time. A hover reads what the page already holds:
@@ -24,6 +23,8 @@ import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, 
 import * as walker from './walker.js'
 import './map.css'
 import '../../../../site/sky.js'
+
+const dustURL = new URL('../../../../site/galaxy-disk.webp', import.meta.url).href
 
 const sky = globalThis.capsaSky
 
@@ -59,8 +60,10 @@ function drawMap(canvas, m) {
   if (pos.hubs) {
     const active = hovered >= 0 && match[hovered] ? hovered : match[selected] ? selected : -1
     const label = i => nodes[i].title || nodes[i].path
-    const tint = i => paint.colour(0.82, paint.chroma, hueOf(nodes[i].type))
-    m.labels.current = sky.draw(ctx, {
+    const halos = ['#ffb5bd', '#f9cb82', '#98edd6', '#97c6ff', '#c5a6ff']
+    const tint = i => halos[Math.floor(hueOf(nodes[i].type) / 72)]
+    m.scene.current?.update({
+      locked: active >= 0 || match.includes(false),
       layout: pos, view, width: w, height: h, edges: near ? nearLines : ends,
       active, emphasis: [], match, title: label, radius: i => radiusOf(nodes[i]), color: tint, near,
       paint: (context, i, x, y, r) => {
@@ -411,7 +414,11 @@ function StarMap({ slug }) {
   const links = g && Array.isArray(g.links) ? g.links : []
   const [query, setQuery] = useState('')
   const [galaxy, setGalaxy] = useState(true)
-  const labels = useRef([])
+  const scene = useRef(null)
+  const container = useRef(null)
+  const [playing, setPlaying] = useState(null)
+  const [canExpand, setCanExpand] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [layout, setLayout] = useState(null) // {x, y}: the stars at rest
   const [hovered, setHovered] = useState(-1)
   const [selected, setSelected] = useState(null)
@@ -491,6 +498,40 @@ function StarMap({ slug }) {
   }, [nodes])
 
   const drawn = nodes.length > 0
+  useEffect(() => {
+    if (!drawn || !galaxy || !canvasRef.current) return
+    const skyView = sky.create(canvasRef.current, dustURL)
+    scene.current = skyView
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const syncMotion = () => {
+      skyView.motion(!preference.matches)
+      setPlaying(!preference.matches)
+    }
+    const syncSize = () => setExpanded(document.fullscreenElement === container.current)
+    setCanExpand(!!document.fullscreenEnabled)
+    syncSize()
+    syncMotion()
+    document.addEventListener('fullscreenchange', syncSize)
+    preference.addEventListener('change', syncMotion)
+    return () => {
+      document.removeEventListener('fullscreenchange', syncSize)
+      preference.removeEventListener('change', syncMotion)
+      skyView.dispose()
+      scene.current = null
+    }
+  }, [drawn, galaxy])
+  useEffect(() => {
+    if (playing !== null) scene.current?.motion(playing)
+  }, [playing])
+  const expand = async () => {
+    try {
+      if (expanded) await document.exitFullscreen()
+      else await container.current.requestFullscreen()
+    } catch {
+      setCanExpand(false)
+    }
+  }
+
   // The size of the canvas follows its box; a change repaints, the centre of
   // the map kept where it was. The canvas mounts with the data.
   useEffect(() => {
@@ -527,7 +568,6 @@ function StarMap({ slug }) {
   useEffect(() => {
     setLayout(null)
     setHovered(-1)
-    labels.current = []
     if (nodes.length === 0) return undefined
     if (galaxy) {
       setLayout(sky.layout(nodes.length, ends))
@@ -573,7 +613,8 @@ function StarMap({ slug }) {
     const canvas = canvasRef.current
     if (!canvas || !layout || nodes.length !== layout.x.length) return
     // (selectedIndex is read after it is set: the effect runs after the render)
-    drawMap(canvas, { labels, nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
+    if (!!layout.hubs !== galaxy) return
+    drawMap(canvas, { scene, nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
   })
 
   // The wheel zooms about the pointer; a passive listener cannot keep the
@@ -609,15 +650,14 @@ function StarMap({ slug }) {
   const resetView = () => {
     const canvas = canvasRef.current
     if (!canvas || !layout) return
+    scene.current?.reset()
     view.current = galaxy ? sky.fit(canvas.clientWidth, canvas.clientHeight) : fitLayout(canvas, layout.x, layout.y)
     setHovered(-1)
     bump()
   }
   const hit = (x, y, pointer) => {
-    const i = starAt(nodes, layout, view.current, x, y, match, galaxy && pointer === 'touch' ? 9 : 0)
-    if (i >= 0 || !galaxy) return i
-    const at = sky.labelAt(labels.current, x, y)
-    return match[at] ? at : -1
+    if (galaxy) return scene.current?.at(x, y, pointer === 'touch' ? 9 : 0) ?? -1
+    return starAt(nodes, layout, view.current, x, y, match)
   }
   const pointOf = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -631,7 +671,8 @@ function StarMap({ slug }) {
     if (drag.current) return
     pendingClick.current = null
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.current.tx, ty: view.current.ty, moved: false }
+    scene.current?.grab(true)
+    drag.current = { orbit: galaxy && !e.shiftKey, id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.current.tx, ty: view.current.ty, moved: false }
   }
   const move = (e) => {
     const d = drag.current
@@ -648,6 +689,13 @@ function StarMap({ slug }) {
     const dy = e.clientY - d.y
     if (Math.hypot(dx, dy) > 3) d.moved = true
     if (d.moved) {
+      if (d.orbit) {
+        scene.current?.turn(dx, dy)
+        d.x = e.clientX
+        d.y = e.clientY
+        setHovered(-1)
+        return
+      }
       view.current.tx = d.tx + dx
       view.current.ty = d.ty + dy
       bump()
@@ -657,6 +705,7 @@ function StarMap({ slug }) {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     drag.current = null
+    scene.current?.grab(false)
     if (d.moved || !layout) return
     const [px, py] = pointOf(e)
     pendingClick.current = hit(px, py, e.pointerType)
@@ -673,7 +722,10 @@ function StarMap({ slug }) {
   // A pointer the browser cancels — or takes the capture from — ends its
   // drag and selects nothing; a record left behind would refuse the next press.
   const drop = (e) => {
-    if (drag.current && drag.current.id === e.pointerId) drag.current = null
+    if (drag.current?.id === e.pointerId) {
+      drag.current = null
+      scene.current?.grab(false)
+    }
   }
   const leave = () => {
     if (!drag.current) setHovered(-1)
@@ -681,7 +733,12 @@ function StarMap({ slug }) {
   const key = (e) => {
     const v = view.current
     const step = 48
-    if (e.key === 'ArrowLeft') v.tx += step
+    if (e.key === 'Home') resetView()
+    else if (galaxy && e.shiftKey && e.key.startsWith('Arrow')) {
+      const x = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+      const y = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+      scene.current?.turn(x, y)
+    } else if (e.key === 'ArrowLeft') v.tx += step
     else if (e.key === 'ArrowRight') v.tx -= step
     else if (e.key === 'ArrowUp') v.ty += step
     else if (e.key === 'ArrowDown') v.ty -= step
@@ -788,13 +845,13 @@ function StarMap({ slug }) {
             {g.tasks > 0 ? ` · ${g.tasks} tasks are on the Board, not here` : ''}
             {g.truncated ? ` · the ${nodes.length} most linked of ${g.total}: ${g.left_out} are left out, links outside the view are counted below` : ''}
           </p>
-          <div className={`map-split${star ? ' has-reader' : ''}`}>
+          <div ref={container} className={`map-split${star ? ' has-reader' : ''}`}>
             <div className="map-stage">
               <canvas
                 ref={canvasRef}
                 className={galaxy ? 'map-canvas sky-canvas' : 'map-canvas'}
                 tabIndex={0}
-                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. The arrows move it, plus and minus zoom it; the list under it carries the same data.`}
+                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. Arrow keys pan. Plus and minus zoom. ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
@@ -804,6 +861,30 @@ function StarMap({ slug }) {
                 onPointerLeave={leave}
                 onKeyDown={key}
               />
+              {expanded && (
+                <select
+                  className="sky-picker"
+                  aria-label="Open a note"
+                  value={match[selectedIndex] ? selected : ''}
+                  disabled={!shown.length}
+                  onChange={e => {
+                    setHovered(-1)
+                    setSelected(e.target.value || null)
+                  }}
+                >
+                  <option value="">{shown.length ? 'Choose a note' : 'No matching notes'}</option>
+                  {shown.map(n => (
+                    <option key={n.path} value={n.path}>{n.title ? n.title + ' · ' + n.path : n.path}</option>
+                  ))}
+                </select>
+              )}
+              {galaxy && layout && (
+                <div className="sky-controls">
+                  {expanded && <button type="button" onClick={resetView}>Fit</button>}
+                  <button type="button" onClick={() => setPlaying(on => !on)}>{playing ? 'Pause motion' : 'Play motion'}</button>
+                  {canExpand && <button type="button" onClick={expand}>{expanded ? 'Exit full screen' : 'Full screen'}</button>}
+                </div>
+              )}
               {!layout && (
                 <p className="map-progress" role="status">
                   Laying out <span className="num">{nodes.length}</span> stars… <span ref={progressRef}>0 %</span>
@@ -830,7 +911,9 @@ function StarMap({ slug }) {
             )}
           </div>
           {kind === 'near' && near && near.status === 'failed' && <Failure error={near.error} onRetry={readNear} />}
-          <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : 'Hover a star for its title and path; click it to read the concept here, click empty space to close it. The wheel zooms, a drag moves the map.'}</p>
+          <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : galaxy
+            ? 'Select a star to read it. Drag to rotate, Shift-drag to pan, scroll to zoom. Shift + arrows rotate. Home resets the view.'
+            : 'Select a star to read it. Scroll to zoom and drag to pan.'}</p>
           <details className="map-list">
             <summary>
               Read it as a list — <span className="num">{shown.length}</span> of <span className="num">{nodes.length}</span> stars

@@ -59,3 +59,39 @@
   .engines button { padding-inline: 6px }
   .sky-meta { gap: 0 12px }
 }
+
+.sky-map { min-height: clamp(530px, 43vw, 650px); background: #050712 }
+.sky-meta { font-weight: 560; color: #edf1ff }
+#sky-count { color: #c9cce2 }
+.sky-foot { gap: 12px }
+.sky-foot label { padding: 0; font-size: .95rem; color: #e0e3f4 }
+.sky-foot select { background: #0e1120d9; color: #f4f5ff }
+.sky-tools { display: flex; margin-left: auto; gap: 6px }
+.sky-tools button { display: grid; place-items: center; color: #eef2ff; border-radius: 50%; background: #101425d9; border: 1px solid #ffffff36; width: 42px; height: 42px }
+.sky-tools button:hover { border-color: var(--sand); color: var(--sand) }
+.sky-tools .ico { width: 18px; height: 18px; stroke-width: 1.9 }
+.sky-tools .stop { stroke-width: 3 }
+.sky-tools .play, .sky-tools .paused .stop { display: none }
+.sky-tools .paused .play { display: block }
+#sky { cursor: grab; touch-action: pan-y }
+#sky:active { cursor: grabbing }
+#sky:focus-visible { outline-offset: -4px }
+.observatory:fullscreen { display: flex; flex-direction: column; border-radius: 0; border: 0; overflow: auto }
+.observatory:fullscreen .sky-window { flex: 1; grid-template-columns: minmax(0,1fr) minmax(350px,23vw) }
+.observatory:fullscreen .sky-map { min-height: 480px }
+.observatory:fullscreen .sky-detail { align-self: stretch }
+.observatory:fullscreen #sky { touch-action: none }
+.observatory:fullscreen #sky-expand { color: var(--sand); border-color: currentColor }
+@media (max-width: 960px) {
+  .sky-map { min-height: 0; height: clamp(350px, 74vw, 565px) }
+  .observatory:fullscreen .sky-window { grid-template-columns: 1fr }
+  .observatory:fullscreen .sky-map { height: 70dvh; min-height: 340px }
+  .sky-foot { gap: 6px }
+  .sky-foot select { min-height: 40px }
+}
+@media (max-width: 620px) {
+  .sky-foot label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  .sky-foot select { flex: 1; min-width: 0; font-size: 16px }
+  .sky-tools button { width: 38px; height: 38px }
+  .sky-tools { gap: 4px }
+}
