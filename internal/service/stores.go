@@ -39,6 +39,7 @@ type baseStores struct {
 type openStore struct {
 	st   store.Store
 	used time.Time // the last request for the base
+	held int       // the long requests that keep it open, a release each (hold)
 }
 
 func newBaseStores() *baseStores {
@@ -69,7 +70,7 @@ func (p *baseStores) get(ctx context.Context, b *store.Bundle, open OpenDatabase
 		p.toBack(b.Database)
 		return o.st, nil
 	}
-	for len(p.order) >= maxOpenBaseStores {
+	if len(p.order) >= maxOpenBaseStores {
 		p.closeFront()
 	}
 	p.open[b.Database] = &openStore{st: st, used: time.Now()}
@@ -88,17 +89,16 @@ func (p *baseStores) toBack(name string) {
 	}
 }
 
-// closeFront closes the least recently used store.
+// closeFront closes the least recently used store no request holds. When every one open is held nothing is closed,
+// and the caller's store opens beyond the bound: a store a request holds is not closed under it.
 func (p *baseStores) closeFront() {
-	if len(p.order) == 0 {
+	for _, name := range p.order {
+		if p.open[name].held > 0 {
+			continue
+		}
+		_ = p.close(name)
 		return
 	}
-	name := p.order[0]
-	if o, ok := p.open[name]; ok {
-		_ = o.st.Close()
-		delete(p.open, name)
-	}
-	p.order = p.order[1:]
 }
 
 // closeNamed closes the store of a database if one is open: a base's own, before and after its database is dropped.
@@ -110,13 +110,45 @@ func (p *baseStores) closeNamed(name string) {
 	}
 }
 
-// closeIdle closes every store not asked for since the given instant. It answers how many it closed.
+// hold is get for a request that runs long — an import, an export that streams: the store stays open until the
+// release it answers is called, whatever the idle pass and the seventeenth store would do. A store closed between
+// the two — its base was deleted meanwhile — is not held: the release does nothing, and the request's next call
+// fails as it would have.
+func (p *baseStores) hold(ctx context.Context, b *store.Bundle, open OpenDatabase) (store.Store, func(), error) {
+	st, err := p.get(ctx, b, open)
+	if err != nil {
+		return nil, nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	o, ok := p.open[b.Database]
+	if !ok {
+		return st, func() {}, nil
+	}
+	o.held++
+	return st, func() { p.unhold(b.Database) }, nil
+}
+
+// unhold takes back a hold: the store's last use is now, and the idle pass counts from it.
+func (p *baseStores) unhold(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	o, ok := p.open[name]
+	if !ok || o.held == 0 {
+		return
+	}
+	o.held--
+	o.used = time.Now()
+}
+
+// closeIdle closes every store not asked for since the given instant and no request holds. It answers how many it
+// closed.
 func (p *baseStores) closeIdle(since time.Time) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	closed := 0
 	for _, name := range append([]string(nil), p.order...) {
-		if !p.open[name].used.Before(since) {
+		if !p.open[name].used.Before(since) || p.open[name].held > 0 {
 			continue
 		}
 		_ = p.close(name)

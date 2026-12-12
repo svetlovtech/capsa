@@ -254,11 +254,17 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	if err != nil {
 		return nil, err
 	}
+	// The base's store, held for the run: the files, the prune, the links and the row are one sequence, on one database.
+	repo, done, err := s.holdStore(ctx, bundle)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	concepts, sourceHashes := importConcepts(b, wrapped)
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(manifest, bundle),
 		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
-		record: written,
+		record: written, repo: repo,
 	}
 	if opts.Prune {
 		if err := r.planPrune(ctx, concepts); err != nil {
@@ -389,6 +395,9 @@ type importRun struct {
 	root   string
 	st     *ImportStats
 	bundle *store.Bundle
+	// repo is the base's store — the home's, or the database of its own — taken once at the making and held for the
+	// run (Service.holdStore): a long import keeps it through the idle pass.
+	repo store.Store
 	// manifest is the mapping the import links under: what its index.md states, else what the bundle keeps.
 	manifest okf.Manifest
 	// plan is what the prune would do; set when one was asked for, before the first write.
@@ -424,7 +433,7 @@ func (r *importRun) planPrune(ctx context.Context, concepts []*okf.Concept) erro
 	for i, c := range concepts {
 		inDirectory[i] = c.ID
 	}
-	missing, native, total, err := r.s.repo.MissingConcepts(ctx, r.bundle.ID, inDirectory)
+	missing, native, total, err := r.repo.MissingConcepts(ctx, r.bundle.ID, inDirectory)
 	if err != nil {
 		return fmt.Errorf("import bundle: %w", err)
 	}
@@ -442,7 +451,7 @@ func (p *prunePlan) namedNative() []string { return p.native[:min(pruneNamed, le
 // fail ends a run that failed after it changed something: what it wrote stands, and its row says so.
 // A change is what isChange names: a link the run made an edge before the failure counts.
 func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
-	return importFailed(ctx, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, r.isChange(), err)
+	return importFailed(ctx, r.repo, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, r.isChange(), err)
 }
 
 // importWay is what the import does with one file.
@@ -489,7 +498,7 @@ type changedFile struct {
 // the bundle's stored concepts, and the base of each whose content differs. A concept that is not stored,
 // or whose file says what it stores, is taken as it always was.
 func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWay, error) {
-	stored, err := r.s.repo.StoredHashes(ctx, r.bundle.ID)
+	stored, err := r.repo.StoredHashes(ctx, r.bundle.ID)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
@@ -504,7 +513,7 @@ func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWa
 	for i, c := range changed {
 		ids[i] = c.id
 	}
-	bases, err := r.s.repo.ImportBases(ctx, ids)
+	bases, err := r.repo.ImportBases(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
@@ -552,7 +561,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			over = true
 		case take:
 		}
-		res, err := r.s.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
+		res, err := r.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
 			Imported: true, AnyLeaseRefuses: true, Chunks: chunkInputs(concepts[i].Body), Links: linkInputs(concepts[i], r.manifest),
 		}, store.Unawaited())
 		switch {
@@ -622,7 +631,7 @@ func (r *importRun) decidePrune(opts ImportOptions) error {
 // prune removes what the directory no longer holds and an import gave, only after every write succeeded.
 // A candidate a live lease sits on is kept by the delete itself and counted with the files left alone.
 func (r *importRun) prune(ctx context.Context, paths, left []string) error {
-	gone, kept, err := r.s.repo.DeleteConceptsNotIn(ctx, r.bundle.ID, paths, &store.AuditRow{Actor: r.actor, Action: "concept.delete"})
+	gone, kept, err := r.repo.DeleteConceptsNotIn(ctx, r.bundle.ID, paths, &store.AuditRow{Actor: r.actor, Action: "concept.delete"})
 	r.st.Removed, r.st.Prune.Deleted, r.st.ClaimedLeft = int(gone), int(gone), len(left)+int(kept)
 	if err != nil {
 		return fmt.Errorf("import bundle: %w", err)
@@ -641,19 +650,19 @@ func (r *importRun) follow(ctx context.Context) error {
 	mode := []store.SendOption{store.Unawaited()}
 	var before int
 	if !r.isChange() {
-		n, err := r.s.repo.CountLinks(ctx, r.bundle.ID)
+		n, err := r.repo.CountLinks(ctx, r.bundle.ID)
 		if err != nil {
 			return fmt.Errorf("import bundle: %w", err)
 		}
 		before, mode = n, nil
 	}
-	edges, err := r.s.relinkBundleWith(ctx, r.slug, r.manifest, mode...)
+	edges, err := r.s.relinkBundleWith(ctx, r.repo, r.slug, r.manifest, mode...)
 	r.became = max(0, edges-before) // with an error too: what the pass made stands
 	if err != nil {
 		return err
 	}
 	r.st.Edges = edges
-	pending, err := r.s.repo.CountPendingChunks(ctx, r.bundle.ID, r.s.chunkIdentity())
+	pending, err := r.repo.CountPendingChunks(ctx, r.bundle.ID, r.s.chunkIdentity())
 	if err != nil {
 		return fmt.Errorf("import bundle: %w", err)
 	}
@@ -670,7 +679,7 @@ func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := r.s.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
+		if err := r.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
 			// The row did not land, so nothing durable says the run is
 			// complete: the stats say so too, and the same command finishes
 			// the work.
@@ -719,9 +728,10 @@ type importProgress interface {
 }
 
 // importFailed ends an import that failed after it began to write; changed is isChange's answer, read
-// after the failure. A run that changed something writes its row with complete:false, the awaited write
+// after the failure. The row goes to the store given — the one the run wrote on, where its unawaited
+// requests are made durable by it. A run that changed something writes its row with complete:false, the awaited write
 // that makes the rest durable; a run that changed nothing writes none.
-func importFailed[P importProgress](ctx context.Context, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, changed bool, err error) (P, error) {
+func importFailed[P importProgress](ctx context.Context, repo store.Store, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, changed bool, err error) (P, error) {
 	if fresh(bundle) {
 		stored, derr := s.storedDraft(ctx, slug, bundle)
 		if errors.Is(derr, ErrNoBundle) {
@@ -739,7 +749,7 @@ func importFailed[P importProgress](ctx context.Context, s *Service, actor, acti
 	if derr != nil {
 		return st, errors.Join(err, fmt.Errorf("%s: %w", action, derr))
 	}
-	if aerr := s.repo.Audit(ctx, "", actor, action, bundle.ID, root, detail); aerr != nil {
+	if aerr := repo.Audit(ctx, "", actor, action, bundle.ID, root, detail); aerr != nil {
 		return st, errors.Join(err, fmt.Errorf("%s: the row of the failed run was not written: %w", action, aerr))
 	}
 	s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", action, "bundle", slug,

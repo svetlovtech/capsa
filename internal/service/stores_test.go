@@ -116,6 +116,60 @@ func TestTheIdlePassClosesAStoreNoRequestAskedFor(t *testing.T) {
 	assert.Empty(t, svc.baseStores.open)
 }
 
+// A request that holds a store — an import, an export that streams — keeps it through the idle pass and through the
+// seventeenth store; released, it is closed as any other. When every store open is held, one more opens beyond the
+// bound: a store a request holds is not closed under it.
+func TestAHeldStoreStaysThroughTheIdlePassAndTheSeventeenth(t *testing.T) {
+	r := newRegistry()
+	svc := &Service{baseStores: r.p, cfg: Config{OpenDatabase: r.open}}
+	ctx := t.Context()
+	_, done, err := svc.holdStore(ctx, baseIn("held", "b_held_da1b528"))
+	require.NoError(t, err)
+	// Its last use is eleven minutes ago: the clock of the test, not a sleep.
+	svc.baseStores.mu.Lock()
+	svc.baseStores.open["b_held_da1b528"].used = time.Now().Add(-baseStoreIdle - time.Minute)
+	svc.baseStores.mu.Unlock()
+	assert.Equal(t, 0, svc.CloseIdleBaseStoresAt(time.Now()))
+	assert.Zero(t, r.made["b_held_da1b528"].closeCount)
+
+	// Fifteen more are asked for: sixteen are open.
+	for i := range maxOpenBaseStores - 1 {
+		_, err := r.p.get(ctx, baseIn("base", "b_"+string(rune('a'+i))+"_da1b528"), r.open)
+		require.NoError(t, err)
+	}
+	assert.Len(t, r.p.order, maxOpenBaseStores)
+
+	// The seventeenth: the held one is the least recently used, and is not the one closed.
+	_, err = r.p.get(ctx, baseIn("base", "b_z_da1b528"), r.open)
+	require.NoError(t, err)
+	assert.Len(t, r.p.order, maxOpenBaseStores)
+	assert.Equal(t, 1, r.made["b_a_da1b528"].closeCount)
+	assert.Zero(t, r.made["b_held_da1b528"].closeCount)
+
+	// Every one open is held: the next opens beyond the bound, and nothing is closed.
+	release := make([]func(), 0, len(r.p.order)-1)
+	for _, name := range append([]string(nil), r.p.order...)[1:] {
+		_, unheld, err := svc.holdStore(ctx, baseIn("base", name))
+		require.NoError(t, err)
+		release = append(release, unheld)
+	}
+	_, err = r.p.get(ctx, baseIn("base", "b_last_da1b528"), r.open)
+	require.NoError(t, err)
+	assert.Len(t, r.p.order, maxOpenBaseStores+1)
+	assert.Equal(t, 1, r.made["b_a_da1b528"].closeCount, "the one closed before, and no other")
+
+	// Released: eleven minutes later the pass closes them all.
+	done()
+	for _, unheld := range release {
+		unheld()
+	}
+	after := time.Now().Add(baseStoreIdle + time.Minute)
+	assert.Equal(t, maxOpenBaseStores+1, svc.CloseIdleBaseStoresAt(after))
+	assert.Equal(t, 1, r.made["b_held_da1b528"].closeCount)
+	assert.Equal(t, 1, r.made["b_last_da1b528"].closeCount)
+	assert.Empty(t, svc.baseStores.open)
+}
+
 // A database that cannot be opened answers ErrBaseDatabase naming the base, with the opener's cause; nothing of the
 // attempt is kept, and the base's next request asks again.
 func TestABaseWhoseDatabaseCannotBeOpenedAnswers503NamingIt(t *testing.T) {

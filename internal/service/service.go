@@ -172,6 +172,29 @@ func (s *Service) storeOfSlug(ctx context.Context, slug string) (store.Store, er
 	return s.storeOf(ctx, b)
 }
 
+// holdStore is storeOf for a request that runs long — an import, an export that streams its files: the store stays
+// open until the function answered is called, whatever the idle pass and the seventeenth store would do. A base of
+// the home answers its store and a release that does nothing.
+func (s *Service) holdStore(ctx context.Context, b *store.Bundle) (store.Store, func(), error) {
+	if s.baseStores == nil || b.Database == "" {
+		return s.repo, func() {}, nil
+	}
+	return s.baseStores.hold(ctx, b, s.cfg.OpenDatabase)
+}
+
+// holdStoreOfSlug is holdStore for the base a slug names. A slug no base answers is the home's: its reads name
+// nothing, as they do without the store of a base.
+func (s *Service) holdStoreOfSlug(ctx context.Context, slug string) (store.Store, func(), error) {
+	b, err := s.bundle(ctx, slug)
+	if errors.Is(err, ErrNoBundle) {
+		return s.repo, func() {}, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.holdStore(ctx, b)
+}
+
 // CloseIdleBaseStores closes the stores of the bases not asked for in the last ten minutes: the worker's pass, so a
 // database no request names holds no connection. It answers how many it closed.
 func (s *Service) CloseIdleBaseStores() int { return s.CloseIdleBaseStoresAt(time.Now()) }
