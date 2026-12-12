@@ -85,20 +85,20 @@ this table to the file:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
 | `all` | `read` | 8 | 18 148 | 18 148 |
-| `all` | `write` | 15 | 28 380 | 28 380 |
-| `all` | `all` | 15 | 28 380 | 28 380 |
+| `all` | `write` | 15 | 29 769 | 29 769 |
+| `all` | `all` | 15 | 29 769 | 29 769 |
 | `memory` | `read` | 5 | 11 931 | 11 931 |
-| `memory` | `write` | 8 | 15 873 | 15 873 |
-| `memory` | `all` | 8 | 15 873 | 15 873 |
+| `memory` | `write` | 8 | 17 262 | 17 262 |
+| `memory` | `all` | 8 | 17 262 | 17 262 |
 | `memory+lint` | `read` | 7 | 16 559 | 16 559 |
-| `memory+lint` | `write` | 10 | 20 501 | 20 501 |
-| `memory+lint` | `all` | 10 | 20 501 | 20 501 |
+| `memory+lint` | `write` | 10 | 21 890 | 21 890 |
+| `memory+lint` | `all` | 10 | 21 890 | 21 890 |
 | `memory+tasks` | `read` | 6 | 13 520 | 13 520 |
-| `memory+tasks` | `write` | 13 | 23 752 | 23 752 |
-| `memory+tasks` | `all` | 13 | 23 752 | 23 752 |
+| `memory+tasks` | `write` | 13 | 25 141 | 25 141 |
+| `memory+tasks` | `all` | 13 | 25 141 | 25 141 |
 | `core` | `read` | 3 | 7 471 | 7 471 |
-| `core` | `write` | 5 | 10 565 | 10 565 |
-| `core` | `all` | 5 | 10 565 | 10 565 |
+| `core` | `write` | 5 | 11 954 | 11 954 |
+| `core` | `all` | 5 | 11 954 | 11 954 |
 | — | `instructions` | — | 1 208 |
 | — | `instructions, four rules` | — | 952 |
 | — | `instructions, three rules` | — | 666 |
@@ -123,6 +123,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 | `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
 | `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |
 | `memory_health` | The rows are fitted to the budget and the figures never go: `truncated: true` and `rest_in`. |
+| `memory_store` | A list's answer over the budget loses `near` first, from the last item that has one (`fallback_reason: "cut by the byte budget"`, `related` empty); under a budget no list of that size fits, the items go from the end and `truncated: true`. Every item is stored: `memory_get` names the version of one the answer does not. |
 
 ## 5. Pagination
 
@@ -194,7 +195,7 @@ filter is the scan's end.
 
 | `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?, reads?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. `reads` is the concept's counts of use (below); each call is one opening, this one included. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `where` (an object of strings, as `memory_search` takes it, with the same bounds), `fields[]` (the row's keys), `sort` (`path`, the default; `use`; `opened`; `shown`, the two legs together; `last_read`, the later of the two stamps), `order` (`asc`, `desc`; the default: `asc` for `path` and `last_read`, `desc` for the other three), `unopened` (never opened directly), `unshown` (never in a search's answer) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`, with `reads` on a list by reads and wherever `fields` names it. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. The cursor carries the four inputs with the listing's other filters: one sent with another of them is refused. |
-| `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version` | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). |
+| `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`; or `items` (1–16 of `{path, content, expected_version}`) — a call gives one shape or the other | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`; a list answers `{bundle, stored[…], truncated?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). `items` stores up to 16 concepts in ONE request, all or nothing: each item under its own `expected_version` as the single write is, a path named twice refused, and one refused item — a version conflict, a lease another token holds on a Task, an invalid path, a file that is not OKF, a base the token may not write — stores none of them. `stored` holds an item's answer as the single write gives it; one whose content is unchanged says `changed: false`, whatever its neighbours did. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
 | `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, expires_at, version, catalog_hash}` — `expires_at` is there when the token has a life, and absent when it lives until it is revoked; `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
 | `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone, oldest first — `memory_changes(bundle: "ops", path: "runbooks/restore", since: 0)`; a path the bundle does not hold is an empty page; an import's or a deletion's row names no path and is not among them) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`. Identifiers and versions only, never content; never assume an order within one write. The row of an import is a change like any other: a run that changed nothing writes none. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
@@ -250,6 +251,7 @@ cause ends with what to do next and carries a slug and a path, never content.
 | `task_update` on a task that is not there | `Error: task_update: not found: <bundle>/<path>; task_list shows the tasks of <bundle>` |
 | any tool, an unknown bundle or one the token may not read | `Error: <tool>: capsa: bundle not found: <bundle>; memory_whoami lists the bundles this token may read` |
 | a version conflict | `Error: memory_store: <path> is at version 4, not 3; memory_get it, then write with expected_version 4` |
+| `memory_store` with `items`, an item refused | `Error: memory_store: item 2 of 3 (<path>): <the reason the single write gives>`; a reason that begins with the path is not named twice: `Error: memory_store: item 2 of 3: <path> is at version 4, not 3; memory_get it, then write with expected_version 4`. Nothing of the list is stored. |
 | a token without the scope | `Error: this token (<name>) has no "<scope>" scope` |
 | any tool that writes, into a bundle whose manifest says `x-capsa-write: read_only` | `Error: <tool>: capsa: bundle <bundle> is read-only (x-capsa-write: read_only in its manifest): only capsa import writes it; change the bundle's files and import them`. Refused before any read: no row, no version, no lease. |
 

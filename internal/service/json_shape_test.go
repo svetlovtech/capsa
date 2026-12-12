@@ -74,6 +74,7 @@ var neverJSON = map[string]string{
 	"store.TokenAccount":     "the account a token is made for, as the one read of a request finds it; the service cuts the token's rights by it, and no transport answers it",
 	"service.MintRequest":    "what a caller asks the mint: the admin route decodes its own body and builds it, the command line its flags; never a document",
 	"store.LiteralConcept":   "a concept the literal search's walk reads, with its stored file, to cut its lines; the page's lines are the answer",
+	"service.ConceptWrite":   "one concept of a list PutConcepts stores: its path, its file and the options of its write — the tool decodes its own items and builds it; no transport marshals it",
 }
 
 // pkgSource is a package as this test reads it: its structs by type name, and the types named in the
