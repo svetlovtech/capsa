@@ -410,7 +410,7 @@ function ReplayHead({ admin }) {
   const bundles = useBundles()
   return (
     <View title="Replay">
-      <p className="lede">How the memory works, played back: a bundle&apos;s concepts as stars, and over them its writes and its searches, one event at a time.</p>
+      <p className="lede">Choose a bundle to replay its edits and searches in order.</p>
       <ScreenSwitch screens={ACTIVITY_SCREENS} />
       <p className="help">Nothing is asked of a model here: the picture is drawn from what the log already holds.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
@@ -890,7 +890,7 @@ function Replay({ slug, admin }) {
   const drawn = nodes.length > 0
   return (
     <View title={`Replay · ${slug}`}>
-      <p className="lede">How this bundle&apos;s memory works: who wrote what, what was asked and what answered — one event at a time.</p>
+      <p className="lede">Step through changes and search results for this bundle.</p>
       <ScreenSwitch screens={ACTIVITY_SCREENS} />
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
       {!model && !q.error && <Loading what="the logs of the bundle" />}

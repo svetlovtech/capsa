@@ -1,0 +1,61 @@
+/* The gallery uses the same renderer as Memory in the console. */
+.explore { border-bottom: 1px solid var(--line) }
+.observatory { overflow: hidden; border: 1px solid #323641; border-radius: 20px; background: #090c15 }
+.queries, .engines, .sky-foot, .sky-meta, .sky-info { display: flex; align-items: center; gap: 8px }
+.queries { flex-wrap: wrap; padding: 16px 22px; border-bottom: 1px solid #303542; background: #12151e }
+.queries button, .engines button, .sky-foot select, #sky-neighbours button { border-radius: 8px; min-height: 39px; padding: 6px 12px; text-align: left; color: #c5cee1; font-weight: 540 }
+.queries button::before { content: '↳'; margin-right: 8px; color: var(--orange) }
+.queries button:is(:hover,[aria-pressed=true]), .engines button:hover, #sky-neighbours button:hover { color: white; background: #262d3d }
+.queries button[aria-pressed=true] { box-shadow: inset 0 0 0 1px #556178 }
+.sky-window { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(355px, 1fr) }
+.sky-meta, .sky-foot { position: absolute; z-index: 1; left: 24px; right: 24px; justify-content: space-between; color: var(--soft); font-size: .95rem }
+.sky-meta { top: 20px; pointer-events: none; flex-wrap: wrap }
+#sky-count { font-family: var(--mono); font-size: .8rem }
+.sky-foot { bottom: 20px; justify-content: start }
+.sky-foot select { font: inherit; background: #101520; border: 1px solid #454c59; width: min(65%, 210px); cursor: pointer }
+.sky-map { position: relative; min-height: 532px }
+#sky { position: absolute; width: 100%; height: 100%; inset: 0; cursor: pointer }
+.sky-detail { padding: clamp(16px, 2vw, 32px); background: #12151e; border-left: 1px solid #303542; min-height: 540px }
+.engines { gap: 2px; padding: 4px; border-radius: 10px; background: #090c15 }
+.engines button { flex: 1; text-align: center; min-height: 38px }
+.engines button[aria-pressed=true] { color: var(--bg); background: var(--sand) }
+.sky-detail p { font-size: 1rem; max-width: none; line-height: 1.45 }
+#technique { margin-top: 14px; min-height: 3em }
+.matches { padding: 0; margin: 14px 0 20px; list-style: none; counter-reset: match }
+.matches li { counter-increment: match }
+.matches button { display: flex; align-items: center; padding: 9px 12px; gap: 12px; width: 100%; min-height: 44px; text-align: left; line-height: 1.25; border-radius: 7px }
+.matches button::before { content: counter(match); font-size: .85rem; color: var(--soft) }
+.matches button span { font: .82rem var(--mono); margin-left: auto; color: var(--soft) }
+.matches button[aria-pressed=true], .matches button:hover { background: #30232a; color: var(--sand) }
+.source { padding-top: 18px; border-top: 1px solid #343744 }
+#sky-source { color: var(--sand); font-weight: 600; font-size: 1.2rem; text-decoration: none }
+#sky-source::after { content: ' ↗' }
+#sky-source:hover { text-decoration: underline }
+#sky-excerpt { color: var(--ink); margin-top: 9px }
+#sky-excerpt mark { background: #6a3a23; color: #ffdbb3; border-radius: 3px }
+#sky-neighbours { margin-top: 14px; display: flex; gap: 5px; flex-wrap: wrap }
+#sky-neighbours button { font-size: .92rem; background: #1c2130; min-height: 32px; padding: 5px 9px }
+#sky-neighbours button::before { content: '↝ '; color: #94cfff }
+.sky-info { align-items: start; justify-content: space-between; gap: 24px; margin-top: 22px }
+.sky-info details { padding: 10px 0; border: none }
+.sky-info summary { color: var(--soft); font-size: 1.05rem; gap: 16px; font-weight: 500 }
+.sky-info p { font-size: 1rem; max-width: 72ch }
+.sky-info .button { min-height: 44px; font-size: 1rem; flex: none }
+@media (max-width: 960px) {
+  .sky-window { grid-template-columns: 1fr }
+  .sky-detail { min-height: 0; border: none; border-top: 1px solid #303542 }
+  .sky-map { min-height: 0; height: clamp(325px, 73vw, 530px) }
+  .sky-foot, .sky-meta { left: 14px; right: 14px; font-size: .83rem }
+  .sky-meta { top: 12px }
+  #sky-count { font-size: .72rem }
+  .sky-foot { bottom: 10px }
+  .sky-foot select { min-height: 34px }
+  .queries { padding: 10px; gap: 3px; align-items: stretch; flex-direction: column }
+  .queries button { font-size: .98rem; padding: 7px 10px }
+  .sky-info { flex-direction: column; gap: 6px }
+  #technique { min-height: 0 }
+}
+@media (max-width: 380px) {
+  .engines button { padding-inline: 6px }
+  .sky-meta { gap: 0 12px }
+}

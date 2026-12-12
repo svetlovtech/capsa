@@ -8,10 +8,10 @@ import './switcher.css'
 // Journal; System is three. A section's route is its first screen's; the
 // others stand beside it, and the rail marks the section on any of them
 // (shell.jsx reads these). No path moved: a bookmark of any opens its section.
-// Memory is five — Catalogue, Map, Hygiene, Bases and Review (DESIGN.md, «Review»).
+// Memory is five — Catalogue, Galaxy, Hygiene, Bases and Review (DESIGN.md, «Review»).
 export const MEMORY_SCREENS = [
   { path: '/browse', label: 'Catalogue' },
-  { path: '/map', label: 'Map' },
+  { path: '/map', label: 'Galaxy' },
   { path: '/hygiene', label: 'Hygiene' },
   { path: '/base', label: 'Bases' },
   { path: '/review', label: 'Review' },

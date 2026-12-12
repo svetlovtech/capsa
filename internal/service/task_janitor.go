@@ -63,7 +63,10 @@ func (s *Service) releaseStale(ctx context.Context, repo store.Store, st store.S
 		auditAs("task.release", map[string]any{"reason": "lease_expired", "holder": st.Holder}))
 	if err != nil {
 		if !errors.Is(err, store.ErrLeaseHeld) && !errors.Is(err, ErrVersionConflict) {
-			s.logger.Warn("capsa: stale task not written back to open; the next pass tries again", "path", c.Path, "error", err)
+			// The path is an identifier and stays; both values go through oneLine, so neither
+			// forges a line of the log. An error's text is not always the server's own: it can
+			// carry a name a request gave.
+			s.logger.Warn("capsa: stale task not written back to open; the next pass tries again", "path", oneLine(c.Path), "error", oneLine(err.Error()))
 		}
 		return false, nil // claimed again, or changed, since the lease was released: not the janitor's any more
 	}
