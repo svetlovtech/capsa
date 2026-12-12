@@ -42,7 +42,9 @@ func longReview(t *testing.T) (*service.Review, *healthInput, reviewWindow) {
 func TestHealthReviewFitsByTheEncodedAnswer(t *testing.T) {
 	rev, in, w := longReview(t)
 	page := func(n int) *healthOutput {
-		o := &healthOutput{Hygiene: &service.Hygiene{HygieneSummary: okf.HygieneSummary{Bundle: "ops"}},
+		figures := okf.HygieneSummary{Bundle: "ops"}
+		bare := service.Hygiene{HygieneSummary: figures}
+		o := &healthOutput{Hygiene: &bare,
 			Review: reviewPageOf(rev, w.rows[:n], true, in)}
 		o.fitSummary(New(nil, Options{Version: testVersion, MaxResultBytes: 1}))
 		return o
@@ -96,9 +98,10 @@ func rowedSummary() *service.Hygiene {
 	for i := range wanted {
 		wanted[i] = okf.MissingTarget{Target: "services/gone-" + strings.Repeat("g", i), References: i + 1}
 	}
-	return &service.Hygiene{HygieneSummary: okf.HygieneSummary{Bundle: "ops", Concepts: 40, Current: 36, Islands: 4, DanglingLinks: 9, MissingTargets: 9,
+	summary := okf.HygieneSummary{Bundle: "ops", Concepts: 40, Current: 36, Islands: 4, DanglingLinks: 9, MissingTargets: 9,
 		MostWanted: wanted, Keys: keys, ByFolder: groups("services", "run", "notes", "tasks", "old", "glossary"),
-		ByType: groups("Service", "How-to", "Note", "Task", "Term", "Playbook"), ByWriter: groups("agent:a", "agent:b", "human:c", "cli:import", "agent:d", "agent:e")}}
+		ByType: groups("Service", "How-to", "Note", "Task", "Term", "Playbook"), ByWriter: groups("agent:a", "agent:b", "human:c", "cli:import", "agent:d", "agent:e")}
+	return &service.Hygiene{HygieneSummary: summary}
 }
 
 // An answer is never left over the budget by the way it says a row went: `truncated` and `rest_in` are

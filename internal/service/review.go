@@ -149,7 +149,7 @@ func reviewRows(ctx context.Context, repo store.Store, b *store.Bundle, rep *okf
 		case errors.Is(err, store.ErrNotFound):
 			continue
 		case err != nil:
-			return nil, err
+			return nil, fmt.Errorf("read candidate %s: %w", c.ID, err)
 		}
 		// The linter's file is the stored one without its byte order mark (okf.ParseConcept).
 		if strings.TrimPrefix(cur.Content, "\ufeff") != c.Content {
