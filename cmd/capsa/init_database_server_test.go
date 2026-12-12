@@ -20,7 +20,7 @@ import (
 // The tests' server answers on the loopback without a password; the names below are the tests' own, so a server
 // that is not the test binary's is never met on them.
 const (
-	initTestImageDefault = "ghcr.io/svetlovtech/capsa-db:17"
+	initTestImageDefault = "ghcr.io/svetlovtech/capsa-pg:17"
 	initTestVolumePrefix = "capsa-init-test"
 )
 

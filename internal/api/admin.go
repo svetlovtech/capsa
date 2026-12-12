@@ -1,6 +1,6 @@
 // Package api holds the admin HTTP handlers under /api/admin: the bundles,
-// concepts (read, written and searched), tokens, statistics, the query log
-// and the audit log. Every route needs a bearer token with the admin scope. A
+// concepts (read, written and searched), tokens, statistics, the query log,
+// the audit log and the journal. Every route needs a bearer token with the admin scope. A
 // token restricted to some bundles sees only those bundles and their
 // concepts; the routes that show the whole installation (status,
 // statistics, usage, queries, audit, tokens, creating bundles) need an unrestricted
@@ -85,7 +85,8 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 // installation.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates, h.measure)
-	mux.Handle("GET "+V1Prefix, h.wrapped(bearer.Wrap(h.svc, "", http.HandlerFunc(h.v1Index))))
+	index := journaled(h.svc, "GET "+V1Prefix, false, http.HandlerFunc(h.v1Index))
+	mux.Handle("GET "+V1Prefix, h.wrapped(bearer.Wrap(h.svc, "", throughV1(index))))
 	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
 	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
@@ -146,10 +147,11 @@ func (h *Handler) wrapped(next http.Handler) http.Handler {
 	return wrap(h.measure, next)
 }
 
-// gates is a line of the table behind the gate of each door it is mounted on. A line both APIs have takes its
-// own scope for a session's cookie — a member's session is the member's level on the base the route names, or
-// the union of their grants where it names none; a route of the whole installation, and a bearer on any route,
-// take the admin scope. Inside each stands the door of the tool groups, the line's own.
+// gates is a line of the table behind the gate of each door it is mounted on, and inside each gate under the
+// journal's recorder. A line both APIs have takes its own scope for a session's cookie — a member's session is
+// the member's level on the base the route names, or the union of their grants where it names none; a route of
+// the whole installation, and a bearer on any route, take the admin scope. Inside each stands the door of the
+// tool groups, the line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 	held := h.holding(rt.group, rt.h)
 	if rt.admin {
@@ -157,10 +159,10 @@ func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 		if rt.v1 {
 			sessionScope = rt.scope
 		}
-		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, held)
+		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, h.recorder(Prefix, rt, held))
 	}
 	if rt.v1 {
-		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(held))
+		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(h.recorder(V1Prefix, rt, held)))
 	}
 	return onAdmin, onAPI
 }
@@ -183,6 +185,17 @@ func (h *Handler) holding(group string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// recorder is one route's door and handler inside the gate, under the journal's recorder: a row names the
+// method and the route's pattern as the table names it under the prefix. A route that keeps no row of its own
+// is marked so before its handler runs.
+func (h *Handler) recorder(prefix string, rt *route, next http.Handler) http.Handler {
+	rec := journaled(h.svc, routeName(prefix, rt), rt.bundleQuery, next.ServeHTTP)
+	if rt.notJournaled {
+		rec = notJournaled(rec)
+	}
+	return rec
 }
 
 // actorToken is the token under the name every write is audited and versioned with: "admin:<name>"
@@ -298,9 +311,11 @@ func respond(w http.ResponseWriter, v any, err error) {
 // where it was given, ErrInvalidSection an edit that cannot be made,
 // ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
 // usage route does not answer, ErrInvalidSort a listing by reads asked to be
-// ordered by what is not one of its orders, or sent a cursor of another listing;
-// ErrSecrets — an import over HTTP whose archive holds a line that looks like a secret, refused before
-// anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with its stats.
+// ordered by what is not one of its orders, or sent a cursor of another listing,
+// ErrInvalidJournalKind a page of the journal asked for a kind that is neither a
+// tool's nor a route's; ErrSecrets — an import over HTTP whose archive holds a line that looks like a
+// secret, refused before anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with
+// its stats.
 // ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
@@ -321,7 +336,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
 		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
-		errors.Is(err, service.ErrInvalidSort):
+		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),

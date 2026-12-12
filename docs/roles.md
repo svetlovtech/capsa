@@ -48,7 +48,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Make an admin, demote one (never the last) | the command line (`capsa user role`) | no | — |
 | Tokens of the installation: list, make, revoke | yes | no (403) | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
-| Status, stats, usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
+| Status, stats, usage, the query log, the audit log, the journal, the update check | yes | no (403) | `admin` |
 | A search (`/api/admin/search`), the pulse | yes | **not built** (403) | `admin` |
 | The console | every screen | the screens are an admin's as yet: **not built** for a member | — |
 
@@ -80,7 +80,7 @@ cookie is answered on the admin API:
 
 | Class | The sessions | The routes |
 |---|---|---|
-| The installation | the admin alone | making a base, the tokens, the status, the usage, the update check, the statistics, the query log, the audit log, the admin API's search, the pulse |
+| The installation | the admin alone | making a base, the tokens, the status, the usage, the update check, the statistics, the query log, the audit log, the journal, the admin API's search, the pulse |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base, a lease, the map, the board, the move, the form and the edit, the reorder |
 | A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal, an export of the base |
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes, an import of a base |
