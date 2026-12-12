@@ -136,7 +136,7 @@ func (c *lintCache) lint(ctx context.Context, key lintKey, run func(ctx context.
 		case <-f.done:
 			return f.snap, f.err
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, fmt.Errorf("wait for the bundle's lint: %w", ctx.Err())
 		}
 	}
 	f := &lintFlight{done: make(chan struct{})}
