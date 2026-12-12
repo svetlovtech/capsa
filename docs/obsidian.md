@@ -34,12 +34,18 @@ follows them. An export refuses a directory that is not empty, until `--yes`: th
 are never overwritten by a command, and that `--yes` is a person's decision. With
 `--since CURSOR` — the `cursor` an earlier export printed — only what changed since is written.
 
-## After edits, there is no sync
+## After edits: the folder goes to the store, and the store does not come back
 
-Import again after edits: files that did not change are skipped, an edit made in Obsidian is stored
-at the next import, and an edit made by an agent is seen in Obsidian at the next export — never,
-when the folder is not exported again. There is no sync, in either direction, and none is planned
-([docs/design.md](design.md#7-decisions)).
+Import again after edits, or let `capsa watch --dir ~/notes/vault --slug notes` do it: a client where the
+folder is, over `CAPSA_SERVER_URL` as `capsa import` is. At the start, and after each quiet spell of the
+folder's events, it sends the folder's Markdown as one archive through the import's door, and the door
+stores what differs — so a note saved in Obsidian reaches the store with no import to run. `--once` is one
+pass, the way of a cron; `--dry-run` says what would go; a note removed in the vault deprecates nothing
+without `--prune`. The watch takes a vault as the import does without `--from obsidian`: a note with a
+`type` is a concept, and a wikilink stays as written — the conversion of a vault is at the import alone.
+
+**The store → the folder is not built yet.** An edit made by an agent is seen in Obsidian at the next
+export — never, when the folder is not exported again ([docs/design.md](design.md#7-decisions)).
 
 ## What stays in the vault alone
 
