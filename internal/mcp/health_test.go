@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -76,4 +77,59 @@ func TestHealthReviewFitsByTheEncodedAnswer(t *testing.T) {
 	require.Nil(t, out.fitReview(wider, rev, in, w))
 	require.Len(t, out.Review.Candidates, 3)
 	assert.LessOrEqual(t, jsonBytes(out), sizes[1])
+}
+
+// rowedSummary is a bundle's summary with rows in each of its five tables.
+func rowedSummary() *service.Hygiene {
+	groups := func(keys ...string) []okf.HygieneGroup {
+		rows := make([]okf.HygieneGroup, len(keys))
+		for i, k := range keys {
+			rows[i] = okf.HygieneGroup{Key: k, Concepts: i + 1, Islands: i}
+		}
+		return rows
+	}
+	keys := make([]okf.HygieneKey, 6)
+	wanted := make([]okf.MissingTarget, 5)
+	for i := range keys {
+		keys[i] = okf.HygieneKey{Key: "x-team-key-" + strings.Repeat("k", i), Concepts: i + 1}
+	}
+	for i := range wanted {
+		wanted[i] = okf.MissingTarget{Target: "services/gone-" + strings.Repeat("g", i), References: i + 1}
+	}
+	return &service.Hygiene{HygieneSummary: okf.HygieneSummary{Bundle: "ops", Concepts: 40, Current: 36, Islands: 4, DanglingLinks: 9, MissingTargets: 9,
+		MostWanted: wanted, Keys: keys, ByFolder: groups("services", "run", "notes", "tasks", "old", "glossary"),
+		ByType: groups("Service", "How-to", "Note", "Task", "Term", "Playbook"), ByWriter: groups("agent:a", "agent:b", "human:c", "cli:import", "agent:d", "agent:e")}}
+}
+
+// An answer is never left over the budget by the way it says a row went: `truncated` and `rest_in` are
+// measured with the rows that stay, and a review's answer is checked against the budget with no
+// candidate in it — a page that fits is a success, and one whose figures alone do not fit is refused.
+func TestHealthSummaryCountsItsOwnRestIn(t *testing.T) {
+	empty := func() *reviewPage {
+		return &reviewPage{Total: 0, ByReason: map[service.ReviewReason]int{"stale": 0}, Candidates: []service.ReviewCandidate{}}
+	}
+	// The answer with every row gone and its rest_in said: its size is the budget.
+	probe := &healthOutput{Hygiene: rowedSummary(), Review: empty()}
+	probe.fitSummary(New(nil, Options{Version: testVersion, MaxResultBytes: 1}))
+	require.True(t, probe.Truncated)
+	full := jsonBytes(probe)
+
+	rev := &service.Review{Total: 0, ByReason: map[service.ReviewReason]int{"stale": 0}, Candidates: []service.ReviewCandidate{}}
+	in := &healthInput{Bundle: "ops", Review: "stale", Limit: 100}
+	s := New(nil, Options{Version: testVersion, MaxResultBytes: full})
+	out := &healthOutput{Hygiene: rowedSummary(), Review: empty()}
+	out.fitSummary(s)
+	assert.Nil(t, out.fitReview(s, rev, in, reviewWindowOf(in, rev, nil)), "a fitting page with no candidate is a success")
+	assert.True(t, out.Truncated, "rows went to make room")
+	assert.Equal(t, healthRestConsole, out.RestIn)
+	assert.LessOrEqual(t, jsonBytes(out), full, "the answer with its rest_in is within the budget")
+
+	// The figures alone under a budget that holds them not: an error naming the budget, never an
+	// answer over it.
+	tiny := New(nil, Options{Version: testVersion, MaxResultBytes: full - 1})
+	out = &healthOutput{Hygiene: rowedSummary(), Review: empty()}
+	out.fitSummary(tiny)
+	res := out.fitReview(tiny, rev, in, reviewWindowOf(in, rev, nil))
+	require.NotNil(t, res)
+	assert.Contains(t, res.Content[0].(*gomcp.TextContent).Text, "cannot hold the review's figures beside the summary; raise CAPSA_MCP_MAX_RESULT_BYTES")
 }

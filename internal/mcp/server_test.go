@@ -1369,6 +1369,31 @@ func TestHealthReviewWalksThePathsItReturns(t *testing.T) {
 	assert.Equal(t, []string{"notes/a", "notes/a-b"}, pages, "two pages, a candidate each: both are answered and neither twice")
 }
 
+// At the floor of the byte budget a review that has nothing to answer is a page that fits: nothing is
+// stale, the summary's rows go to the budget with the way they went, and the answer is within it.
+func TestHealthReviewOfNothingAtTheFloor(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.svc.CreateBundle(t.Context(), tokenAdmin, "wide", "A wide bundle", "Fresh concepts in many folders")
+	require.NoError(t, err)
+	for i, folder := range []string{"notes", "run", "docs", "faq"} {
+		for j, typ := range []string{"Note", "How-to", "Term"} {
+			name := folder[:1] + fmt.Sprintf("%02d", i*3+j)
+			f.put(t, "wide", folder+"/"+name, "---\ntype: "+typ+"\ntitle: Fresh "+name+"\ndescription: A fresh one\ngenerated: { by: agent:"+
+				string(rune('a'+j))+", at: \"2026-06-20T00:00:00Z\" }\n---\n# "+name+"\n\nFresh.\n")
+		}
+	}
+	floor := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: 1024})), token: f.plain[tokenReader]}
+	out := floor.must(toolMemoryHealth, `{"bundle":"wide","review":"stale"}`)
+	rev, ok := out["review"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, float64(0), rev["total"])
+	assert.Equal(t, []any{}, rev["candidates"], "an empty list, never null and never an error")
+	assert.NotContains(t, rev, "next_cursor")
+	assert.Equal(t, true, out["truncated"], "the summary's rows went to the budget")
+	assert.Equal(t, healthRestConsole, out["rest_in"])
+	assert.LessOrEqual(t, len(compact(t, out)), 1024, "rest_in is said within the budget")
+}
+
 func TestTaskTools(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])

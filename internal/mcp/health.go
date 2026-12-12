@@ -268,8 +268,11 @@ func healthLineOf(h *service.Hygiene) healthLine {
 // fitSummary cuts the summary's rows to the byte budget. The figures stay;
 // what goes first is the end of the summary — the rows by writer, then by
 // type, by folder, the unknown keys and the missing targets — each table to
-// its longest prefix that fits, so the rows kept are the largest of it. A
-// review's page beside the summary is kept whole here: it is the page's own
+// its longest prefix that fits, so the rows kept are the largest of it. From
+// the first row that goes the answer says so and where the whole is read
+// (`truncated`, `rest_in`), and both are measured with the rows that stay: the
+// answer is never left over the budget by its own way of saying a row went.
+// A review's page beside the summary is kept whole here: it is the page's own
 // to lose candidates (fitReview).
 func (o *healthOutput) fitSummary(s *Server) {
 	h := o.Hygiene.HygieneSummary
@@ -278,6 +281,11 @@ func (o *healthOutput) fitSummary(s *Server) {
 		c.Hygiene = &service.Hygiene{HygieneSummary: h}
 		return &c
 	}
+	if s.fits(asIs()) {
+		return
+	}
+	o.Truncated, o.RestIn = true, healthRestConsole
+	gone := false
 	for _, cut := range []func() bool{
 		func() bool { return fitInto(s, asIs, &h.ByWriter) },
 		func() bool { return fitInto(s, asIs, &h.ByType) },
@@ -288,12 +296,10 @@ func (o *healthOutput) fitSummary(s *Server) {
 		if s.fits(asIs()) {
 			break
 		}
-		if cut() {
-			o.Truncated = true
-		}
+		gone = cut() || gone
 	}
 	o.Hygiene.HygieneSummary = h
-	if o.Truncated {
-		o.RestIn = healthRestConsole
+	if !gone {
+		o.Truncated, o.RestIn = false, ""
 	}
 }
