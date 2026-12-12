@@ -147,3 +147,37 @@ func TestRequestsAreCountedByThePatternOfTheirRoute(t *testing.T) {
 		}
 	}
 }
+
+// The two gauges of the store are declared by a server alone and read the store at every scrape: without a provider
+// a write leaves its chunks waiting for a vector, and a server with a provider gives them theirs. An audit row this
+// process wrote is counted with the write that carried it.
+func TestTheGaugesOfTheStoreAreReadAtAScrape(t *testing.T) {
+	assert.NotContains(t, string(metrics.NewRegistry().Body()), "capsa_pending_chunks", "no server, no gauge of the store")
+	st := teststore.Store(t)
+	bare := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
+	require.NoError(t, bare.Start(context.Background(), st, quietLogger()))
+	h := bare.Handler()
+	scrape := func() map[string]float64 {
+		return parseScrape(t, ask(t, h, http.MethodGet, "/metrics", "", metricsInside, "127.0.0.1:8116").Body.String())
+	}
+	_, writer, err := bare.svc.CreateToken(context.Background(), "test", "gauges", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	before := scrape()
+	_, _, err = bare.svc.PutConcept(context.Background(), writer, "gauges", "notes/waiting",
+		"---\ntype: Convention\ntitle: Waiting\nstatus: stable\n---\nA body that waits for its vector.\n")
+	require.NoError(t, err)
+	waiting := scrape()
+	assert.Greater(t, waiting["capsa_pending_chunks"], before["capsa_pending_chunks"], "the chunks of the write wait for a vector")
+	assert.InDelta(t, 1, waiting["capsa_audit_rows_total"]-before["capsa_audit_rows_total"], 0, "the write carried one row")
+
+	// A server with a provider over the same store: its pass gives the waiting chunks their vectors, and the gauges
+	// read its service — the last wired.
+	with := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	require.NoError(t, with.Start(context.Background(), st, quietLogger()))
+	pass, err := with.svc.IndexPass(context.Background(), 256)
+	require.NoError(t, err)
+	assert.Zero(t, pass.Failed)
+	after := scrape()
+	assert.Zero(t, after["capsa_pending_chunks"], "the pass gave them their vectors")
+	assert.Zero(t, after["capsa_stale_embeddings"])
+}

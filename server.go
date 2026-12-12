@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/adminui"
@@ -181,6 +184,7 @@ func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logg
 		return err
 	}
 	s.svc = svc
+	s.declareStoreGauges()
 	// The store's switch is the service's: a write carries a chunk's normalised words and a search reads them
 	// under one setting. A store the configuration opened has it already; one given by hand takes it here.
 	st.SetNormalisedWords(s.cfg.FTSNorm)
@@ -274,6 +278,45 @@ func (s *Server) declareHTTP() {
 	labels := []metrics.Label{{Name: "method", Values: httpMethods}, {Name: "route", Values: routes}, {Name: "status", Values: httpStatus}}
 	s.requests = m.Counters("capsa_http_requests_total", "The HTTP requests, by method, by the pattern of the route and by the class of the status.", labels...)
 	s.durations = m.Histograms("capsa_http_request_duration_seconds", "The duration of an HTTP request in seconds.", httpBuckets, labels...)
+}
+
+var (
+	gaugesOnce sync.Once
+	// lastService is the service of the last server wired in the process: what the two gauges of the store read.
+	lastService atomic.Pointer[service.Service]
+)
+
+// gaugeTimeout bounds each of the two counts of a scrape, in a context of their own.
+const gaugeTimeout = 5 * time.Second
+
+// declareStoreGauges binds the two gauges of the store to this server's service and declares them once on the
+// process's registry: they stand in a body from the first server wired in the process. Each is read at every
+// scrape — one count over the chunks — and a store that does not answer in time stands as NaN.
+func (s *Server) declareStoreGauges() {
+	lastService.Store(s.svc)
+	gaugesOnce.Do(func() {
+		m := metrics.Default()
+		m.Gauge("capsa_pending_chunks", "The chunks that wait for a vector of the configured identity.", gaugeOf((*service.Service).PendingChunks))
+		m.Gauge("capsa_stale_embeddings", "The chunks whose vector was made by another identity and wait to be made again.", gaugeOf((*service.Service).StaleEmbeddings))
+	})
+}
+
+// gaugeOf is the reader of one count of the last server's service: a scrape waits for it no longer than
+// gaugeTimeout.
+func gaugeOf(read func(*service.Service, context.Context) (int, error)) func() float64 {
+	return func() float64 {
+		svc := lastService.Load()
+		if svc == nil {
+			return math.NaN()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), gaugeTimeout)
+		defer cancel()
+		n, err := read(svc, ctx)
+		if err != nil {
+			return math.NaN()
+		}
+		return float64(n)
+	}
 }
 
 // routeOf is a pattern without its method: what the `route` label names.
