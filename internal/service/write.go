@@ -83,6 +83,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		return nil, nil, res, err
 	}
 	var row, stored *store.Concept
+	moved := false
 	for range writeAttempts {
 		c, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, c, known, knownNow)
 		known, knownNow = nil, false
@@ -90,6 +91,15 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 			return nil, nil, res, err
 		}
 		res, err = repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, bundleManifest(b)))
+		if errors.Is(err, store.ErrMoved) && !moved {
+			// The base was moved while the write waited at its row: nothing landed here, and the registry
+			// names the database now. The write runs there from its read, once.
+			moved = true
+			if b, repo, err = s.movedTo(ctx, b); err != nil {
+				return nil, nil, res, err
+			}
+			continue
+		}
 		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
 			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
 		}

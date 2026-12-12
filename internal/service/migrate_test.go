@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"log/slog"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -270,4 +272,94 @@ func TestMigrateBasesIsRefusedByARoleWithoutCREATEDB(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, b.Database, "the registry names no database")
 	assert.Equal(t, 1, homeConcepts(t, home, "older"))
+}
+
+// waitForWaiters blocks until at least n sessions of this database wait on a lock: the statements the test sent have
+// reached the row it holds. It fails the test when they do not in time. Who waits is read from pg_locks — never from
+// a sleep.
+func waitForWaiters(t *testing.T, db *sql.DB, n int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var waiting int
+		err := db.QueryRowContext(t.Context(), `SELECT count(DISTINCT l.pid) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE NOT l.granted AND a.datname = current_database()`).Scan(&waiting)
+		require.NoError(t, err)
+		if waiting >= n {
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "no session waited on the row")
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A write that comes while its base is moved waits for the move and lands in the base's database — a single
+// concept's and a list's: the move's transaction holds the registry's row, the write waits at that row behind it,
+// and when the move has committed the write is read and decided again in the database the registry names. Nothing
+// lands in the home. The order is made by locks alone — a transaction of the test's own holds the row first, the
+// move queues at it, the write behind the move.
+func TestAWriteThatWaitsForABaseMoveLandsInTheBasesDatabase(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	cases := []struct {
+		name  string
+		slug  string
+		write func(ctx context.Context, slug string) error
+	}{
+		{name: "a single write", slug: "older-single", write: func(ctx context.Context, slug string) error {
+			_, _, err := svc.PutConcept(ctx, writer, slug, "notes/after", noteOf(slug, "after"))
+			return err
+		}},
+		{name: "a list", slug: "older-list", write: func(ctx context.Context, slug string) error {
+			_, err := svc.PutConcepts(ctx, writer, slug, []ConceptWrite{{Path: "notes/after", Content: noteOf(slug, "after")}})
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			b, err := older.CreateBundle(ctx, "agent", tc.slug, "", "")
+			require.NoError(t, err)
+			_, _, err = older.PutConcept(ctx, writer, tc.slug, "notes/one", noteOf(tc.slug, "one"))
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.DatabaseName(b.ID, b.Slug)+`" WITH (FORCE)`)
+			})
+
+			// The registry's row is held by a transaction of the test's own.
+			held, err := db.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = held.Rollback() })
+			var id string
+			require.NoError(t, held.QueryRowContext(ctx, `SELECT id FROM bundles WHERE id = $1 FOR UPDATE`, b.ID).Scan(&id))
+
+			moved := make(chan error, 1)
+			go func() {
+				_, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{tc.slug}, true)
+				moved <- err
+			}()
+			waitForWaiters(t, db, 1)
+
+			written := make(chan error, 1)
+			go func() { written <- tc.write(ctx, tc.slug) }()
+			waitForWaiters(t, db, 2)
+			assert.Equal(t, 1, homeConcepts(t, home, tc.slug), "nothing moved and nothing landed while the row is held")
+
+			require.NoError(t, held.Commit())
+			require.NoError(t, <-moved)
+			require.NoError(t, <-written)
+
+			assert.Zero(t, homeConcepts(t, home, tc.slug), "nothing of the base is left in the home")
+			repo, err := svc.storeOfSlug(ctx, tc.slug)
+			require.NoError(t, err)
+			contents, err := repo.ListConceptContents(ctx, tc.slug)
+			require.NoError(t, err)
+			assert.Len(t, contents, 2, "the concept that moved and the one written behind the move stand in the base's database")
+		})
+	}
 }

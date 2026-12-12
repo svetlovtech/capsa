@@ -197,3 +197,22 @@ func basesNamed(rows []store.BundleWithCount, slugs []string) ([]store.Bundle, e
 	}
 	return out, nil
 }
+
+// movedTo is where a write goes when its base was moved while the write waited at the registry's row: the store
+// answered ErrMoved, nothing landed, and the row — read again — names the database now. The base's row and the
+// store of its database are answered, and the caller reads and decides again there, once. A row that names no
+// database is the refusal as it was.
+func (s *Service) movedTo(ctx context.Context, b *store.Bundle) (*store.Bundle, store.Store, error) {
+	current, err := s.bundle(ctx, b.Slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	if current.Database == "" {
+		return nil, nil, fmt.Errorf("the base %s: %w", b.Slug, store.ErrMoved)
+	}
+	repo, err := s.storeOf(ctx, current)
+	if err != nil {
+		return nil, nil, err
+	}
+	return current, repo, nil
+}
