@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -12,8 +13,16 @@ import (
 
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
+
+// dropTemplate drops the template the bases' databases are made from, if one stands: a test starts without one.
+func dropTemplate(t *testing.T, db *sql.DB) {
+	t.Helper()
+	_, err := db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
+	require.NoError(t, err)
+}
 
 // With CAPSA_DATABASE_PER_BASE on, the CLI's import makes a base in a database of its own and its export gives the
 // bytes the home gives. capsa serve alone stands the template: with none standing the import is refused with the
@@ -21,12 +30,8 @@ import (
 func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	clearSettings(t)
 	home, db, dsn := teststore.StoreOnDB(t)
-	drop := func() {
-		_, err := db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-		require.NoError(t, err)
-	}
-	drop()
-	t.Cleanup(drop)
+	dropTemplate(t, db)
+	t.Cleanup(func() { dropTemplate(t, db) })
 	t.Setenv(envDatabaseURL, dsn)
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	smoke, err := filepath.Abs("../../testdata/smoke")
@@ -69,4 +74,75 @@ func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	_, err = cliRun(t, "export", flagDir, own, flagSlug, "own")
 	require.NoError(t, err)
 	assert.Equal(t, treeFiles(t, inTheHome), treeFiles(t, own), "the export is the home's, file for file and byte for byte")
+}
+
+// With the setting on, `capsa index` spans as the passes it calls do: its figures are the sums over every base's
+// database. Two bases in two databases are imported with no embeddings endpoint and the normalised words off, so
+// every chunk waits where it is; the command embeds each in the database it waits in, makes their words and their
+// concepts' near edges there, and answers the sums — and nothing waits in either after.
+func TestWithTheSettingOnTheIndexFiguresAreTheSums(t *testing.T) {
+	clearSettings(t)
+	home, db, dsn := teststore.StoreOnDB(t)
+	dropTemplate(t, db)
+	t.Cleanup(func() { dropTemplate(t, db) })
+	t.Setenv(envDatabaseURL, dsn)
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
+	t.Setenv("CAPSA_FTS_NORM", "0")
+	(&capsa.Config{DatabaseURL: dsn, DatabasePerBase: true}).EnsureTemplate(t.Context(), home, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	smoke, err := filepath.Abs("../../testdata/smoke") // absolute before the first runArgs: each call changes the working directory
+	require.NoError(t, err)
+	for _, slug := range []string{"own-a", "own-b"} {
+		_, err = cliRun(t, "import", flagDir, smoke, flagSlug, slug, "--index=false")
+		require.NoError(t, err)
+	}
+
+	// What waits in the database of each base, read there.
+	const (
+		unembedded   = `SELECT count(*) FROM chunks WHERE embedding IS NULL`
+		unnormalised = `SELECT count(*) FROM chunks WHERE text_norm IS NULL`
+		waitingNear  = `SELECT count(*) FROM concepts WHERE near_queued IS NOT NULL`
+	)
+	count := func(database *sql.DB, query string) int {
+		t.Helper()
+		var n int
+		require.NoError(t, database.QueryRowContext(t.Context(), query).Scan(&n))
+		return n
+	}
+	var pending, unworded, near int
+	databases := make([]*sql.DB, 0, 2)
+	for _, slug := range []string{"own-a", "own-b"} {
+		b, err := home.GetBundle(t.Context(), slug)
+		require.NoError(t, err)
+		require.NotEmpty(t, b.Database, "a base in a database of its own")
+		in, err := postgres.InDatabase(dsn, b.Database)
+		require.NoError(t, err)
+		own, err := postgres.Open(in)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = own.Close() })
+		databases = append(databases, own)
+		require.Positive(t, count(own, unembedded), "the chunks wait in the database of "+slug)
+		pending += count(own, unembedded)
+		unworded += count(own, unnormalised)
+		near += count(own, waitingNear)
+	}
+	require.Positive(t, unworded)
+	require.Positive(t, near)
+
+	endpoint := embeddingsServer(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
+	t.Setenv(envEmbeddingsModel, "bge-m3")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+	t.Setenv("CAPSA_FTS_NORM", "1")
+	code, out := runArgs(t, keyIndex)
+	require.Equal(t, exitOK, code, out.stderr)
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, pending, got["embedded"], "one chunk embedded where it waited, and the sum answered")
+	assert.EqualValues(t, unworded, got["normalised_words"], "the words' pass over every database")
+	assert.EqualValues(t, near, got["near_edges"], "the near pass over every database")
+	assert.Equal(t, true, got["analyzed"], "the statistics in every database")
+	for _, own := range databases {
+		assert.Zero(t, count(own, unembedded))
+		assert.Zero(t, count(own, unnormalised))
+		assert.Zero(t, count(own, waitingNear))
+	}
 }
