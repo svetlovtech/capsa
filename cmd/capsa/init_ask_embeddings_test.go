@@ -309,6 +309,7 @@ func TestInitInputTypeReadAsTheServiceReadsIt(t *testing.T) {
 	clearSettings(t)
 	for name, line := range map[string]string{
 		"true, a space before it":       "CAPSA_EMBEDDINGS_INPUT_TYPE=' true'\n",
+		"true, a space inside it":       "CAPSA_EMBEDDINGS_INPUT_TYPE='tr ue'\n",
 		"1":                             "CAPSA_EMBEDDINGS_INPUT_TYPE=1\n",
 		"on, which the service refuses": "CAPSA_EMBEDDINGS_INPUT_TYPE=on\n",
 		"TRUE":                          "CAPSA_EMBEDDINGS_INPUT_TYPE=TRUE\n",
