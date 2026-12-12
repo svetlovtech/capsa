@@ -135,20 +135,21 @@ func TestWithTheSettingOffNoPassAsksASecondDatabase(t *testing.T) {
 	require.NoError(t, err)
 
 	for name, pass := range map[string]func() error{
-		"PendingChunks":       func() error { _, err := svc.PendingChunks(ctx); return err },
-		"StaleEmbeddings":     func() error { _, err := svc.StaleEmbeddings(ctx); return err },
-		"IndexingTotals":      func() error { _, _, err := svc.IndexingTotals(ctx); return err },
-		"IndexingRows":        func() error { _, err := svc.IndexingRows(ctx); return err },
-		"NearWaiting":         func() error { _, err := svc.NearWaiting(ctx); return err },
-		"Stats":               func() error { _, err := svc.Stats(ctx); return err },
-		"NormalisedWordsPass": func() error { _, err := svc.NormalisedWordsPass(ctx, 256); return err },
-		"IndexPass":           func() error { _, err := svc.IndexPass(ctx, 256); return err },
-		"NearPassAll":         func() error { _, err := svc.NearPassAll(ctx, 4); return err },
-		"NearPassEvery":       func() error { _, err := svc.NearPassEvery(ctx, service.NearCursors{}, 4); return err },
-		"RelinkAll":           func() error { _, _, err := svc.RelinkAll(ctx); return err },
-		"FillTaskRanks":       func() error { _, err := svc.FillTaskRanks(ctx); return err },
-		"ReleaseExpiredTasks": func() error { _, err := svc.ReleaseExpiredTasks(ctx); return err },
-		"StartDatabases":      func() error { _, _, err := svc.StartDatabases(ctx); return err },
+		"PendingChunks":           func() error { _, err := svc.PendingChunks(ctx); return err },
+		"StaleEmbeddings":         func() error { _, err := svc.StaleEmbeddings(ctx); return err },
+		"IndexingTotals":          func() error { _, _, err := svc.IndexingTotals(ctx); return err },
+		"IndexingRows":            func() error { _, err := svc.IndexingRows(ctx); return err },
+		"NearWaiting":             func() error { _, err := svc.NearWaiting(ctx); return err },
+		"Stats":                   func() error { _, err := svc.Stats(ctx); return err },
+		"NormalisedWordsPass":     func() error { _, err := svc.NormalisedWordsPass(ctx, 256); return err },
+		"IndexPass":               func() error { _, err := svc.IndexPass(ctx, 256); return err },
+		"NearPassAll":             func() error { _, err := svc.NearPassAll(ctx, 4); return err },
+		"NearPassEvery":           func() error { _, err := svc.NearPassEvery(ctx, service.NearCursors{}, 4); return err },
+		"RelinkAll":               func() error { _, _, err := svc.RelinkAll(ctx); return err },
+		"FillTaskRanks":           func() error { _, err := svc.FillTaskRanks(ctx); return err },
+		"ReleaseExpiredTasks":     func() error { _, err := svc.ReleaseExpiredTasks(ctx); return err },
+		"StartDatabases":          func() error { _, _, err := svc.StartDatabases(ctx); return err },
+		"RefreshSearchStatistics": func() error { return svc.RefreshSearchStatistics(ctx) },
 	} {
 		require.NoError(t, pass(), name)
 	}
@@ -321,6 +322,31 @@ func TestWithTheSettingOnThePassesReachEveryBase(t *testing.T) {
 		}
 	})
 
+	t.Run("the ranks at a start are given in both, and the pass answers the sum", func(t *testing.T) {
+		keys := make([]string, 0, 2)
+		for i, slug := range []string{"own-a", "own-b"} {
+			task, err := with.TaskCreate(ctx, tok, slug, service.TaskInput{Title: "unranked"})
+			require.NoError(t, err)
+			keys = append(keys, slug+"/"+task.Path)
+			res, err := dbs[i].ExecContext(ctx, `UPDATE concepts SET rank = NULL WHERE key = $1`, slug+"/"+task.Path)
+			require.NoError(t, err)
+			n, err := res.RowsAffected()
+			require.NoError(t, err)
+			require.Equal(t, int64(1), n, "a task written before the rank existed")
+		}
+		n, err := with.FillTaskRanks(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 2, n, "one a database")
+		for i, key := range keys {
+			assert.Equal(t, 1, rowsOf(ctx, t, dbs[i], `SELECT count(*) FROM concepts WHERE key = $1 AND rank IS NOT NULL`, key),
+				"ranked in the database of the base")
+			assert.Zero(t, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM concepts WHERE key = $1`, key), "and the home holds none of it")
+		}
+		n, err = with.FillTaskRanks(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, n, "and again nothing waits")
+	})
+
 	t.Run("the words' pass reaches both", func(t *testing.T) {
 		st, err := with.Stats(ctx)
 		require.NoError(t, err)
@@ -334,6 +360,18 @@ func TestWithTheSettingOnThePassesReachEveryBase(t *testing.T) {
 		st, err = with.Stats(ctx)
 		require.NoError(t, err)
 		assert.Zero(t, st.WordsWaiting)
+	})
+
+	t.Run("the search statistics are made fresh in every database", func(t *testing.T) {
+		const analyzed = `SELECT count(*) FROM pg_stat_user_tables WHERE relname = 'chunks' AND last_analyze IS NOT NULL`
+		for _, db := range dbs {
+			assert.Zero(t, rowsOf(ctx, t, db, analyzed), "nothing analyzed there by hand yet")
+		}
+		require.NoError(t, with.RefreshSearchStatistics(ctx))
+		for i, db := range dbs {
+			assert.Equal(t, 1, rowsOf(ctx, t, db, analyzed), "the database of "+bs[i].Slug)
+		}
+		assert.Equal(t, 1, rowsOf(ctx, t, p.DB(t), analyzed), "the home's")
 	})
 
 	t.Run("a database dropped by hand is named, and the passes and the counts go on", func(t *testing.T) {
