@@ -439,17 +439,20 @@ func (s *entrypointStand) hold(name string, seam holdSeam) string {
 // reaped — their state in /proc. A child that ended between the listing and
 // the reading is gone, so it is none.
 func (s *entrypointStand) zombies() []string {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(s.cmd.Process.Pid) + "/task/" + strconv.Itoa(s.cmd.Process.Pid) + "/children")
+	task := "/proc/" + strconv.Itoa(s.cmd.Process.Pid) + "/task/" + strconv.Itoa(s.cmd.Process.Pid)
+	raw, err := os.ReadFile(task + "/children")
 	if err != nil {
 		return []string{"the children of the entrypoint are not read: " + err.Error()}
 	}
 	var found []string
-	for _, pid := range strings.Fields(string(raw)) {
+	for pid := range strings.FieldsSeq(string(raw)) {
 		stat, err := os.ReadFile("/proc/" + pid + "/stat")
 		if err != nil {
 			continue
 		}
-		if state := strings.SplitN(string(stat[strings.LastIndexByte(string(stat), ')')+1:]), " ", 3)[1]; state == "Z" {
+		// The state is the field after the name, which stands in parentheses.
+		fields := strings.Fields(string(stat[strings.LastIndex(string(stat), ")")+1:]))
+		if len(fields) > 1 && fields[1] == "Z" {
 			found = append(found, pid)
 		}
 	}
