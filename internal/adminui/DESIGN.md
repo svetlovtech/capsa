@@ -887,7 +887,10 @@ Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
 2026-12-08, 36 checks a size; the map on 2026-12-06, 68 checks and 24 of the AA
 gate, 898 stars and 534 lines settling in 1.59–1.63 s after the navigation; the
-pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation.
+pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation; the
+compare of the versions on 2026-12-12, 116 checks at 1440, 390, 360 and in
+the dark mode, with the reader's boxes the same to a tenth as `main`'s when the
+compare is closed.
 
 ## The look
 
