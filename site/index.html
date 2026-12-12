@@ -114,50 +114,53 @@
         <a href="https://github.com/svetlovtech/capsa#connect-an-mcp-client">Other clients <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
       <div id="galaxy"></div>
-      <section id="explore" class="wrap explore" hidden aria-labelledby="explore-title">
-        <div class="split">
-          <h2 id="explore-title">One question.<br>A galaxy of notes<span>.</span></h2>
-          <p>Choose a question. Drag to turn the galaxy, then open a star to read the note and follow its links.</p>
-        </div>
-        <div class="observatory">
-          <div class="queries" role="group" aria-label="Sample questions"></div>
-          <div class="sky-window">
-            <div class="sky-map">
-              <div class="sky-meta">Weekends on foot <span id="sky-count"></span></div>
-              <canvas id="sky" tabindex="0" aria-label="3D knowledge galaxy. Use arrow keys to turn the view and Home to reset. Open a note in the list below."></canvas>
-              <div class="sky-foot">
-                <label for="all-notes">Open a star</label>
-                <select id="all-notes"></select>
-                <div class="sky-tools" role="group" aria-label="Galaxy controls">
-                  <button type="button" id="sky-pause" aria-label="Pause motion" title="Pause motion"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path class="stop" d="M8 5v14M16 5v14"/><path class="play" d="m7 5 11 7-11 7Z"/></svg></button>
-                  <button type="button" id="sky-reset" aria-label="Reset view" title="Reset view"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M4 11a8 8 0 1 1 1 5M4 5v6h6"/></svg></button>
-                  <button type="button" id="sky-expand" aria-label="Full screen" title="Full screen" hidden><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg></button>
+      <section id="explore" class="wrap explore" aria-labelledby="explore-title">
+        <noscript><h2>Weekends on foot</h2><p><a class="button" href="galaxy/edition-desk.md">Browse the guide notes →</a></p></noscript>
+        <div id="sky-demo" hidden>
+          <div class="split">
+            <h2 id="explore-title">One question.<br>A galaxy of notes<span>.</span></h2>
+            <p>Choose a question. Drag to turn the galaxy, then open a star to read the note and follow its links.</p>
+          </div>
+          <div class="observatory">
+            <div class="queries" role="group" aria-label="Sample questions"></div>
+            <div class="sky-window">
+              <div class="sky-map">
+                <div class="sky-meta">Weekends on foot <span id="sky-count"></span></div>
+                <canvas id="sky" tabindex="0" aria-label="3D knowledge galaxy. Use arrow keys to turn the view and Home to reset. Open a note in the list below."></canvas>
+                <div class="sky-foot">
+                  <label for="all-notes">Open a star</label>
+                  <select id="all-notes"></select>
+                  <div class="sky-tools" role="group" aria-label="Galaxy controls">
+                    <button type="button" id="sky-pause" aria-label="Pause motion" title="Pause motion"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path class="stop" d="M8 5v14M16 5v14"/><path class="play" d="m7 5 11 7-11 7Z"/></svg></button>
+                    <button type="button" id="sky-reset" aria-label="Reset view" title="Reset view"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M4 11a8 8 0 1 1 1 5M4 5v6h6"/></svg></button>
+                    <button type="button" id="sky-expand" aria-label="Full screen" title="Full screen" hidden><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg></button>
+                  </div>
+                </div>
+              </div>
+              <div class="sky-detail">
+                <div class="engines" role="group" aria-label="Search the sample">
+                  <button type="button" data-engine="words">BM25</button>
+                  <button type="button" data-engine="vector">Vector</button>
+                  <button type="button" data-engine="both">Hybrid</button>
+                </div>
+                <p id="technique"></p>
+                <ol class="matches" aria-label="Best matches"></ol>
+                <div class="source" aria-live="polite">
+                  <a id="sky-source"></a>
+                  <p id="sky-excerpt"></p>
+                  <div id="sky-neighbours"></div>
                 </div>
               </div>
             </div>
-            <div class="sky-detail">
-              <div class="engines" role="group" aria-label="Search the sample">
-                <button type="button" data-engine="words">BM25</button>
-                <button type="button" data-engine="vector">Vector</button>
-                <button type="button" data-engine="both">Hybrid</button>
-              </div>
-              <p id="technique"></p>
-              <ol class="matches" aria-label="Best matches"></ol>
-              <div class="source" aria-live="polite">
-                <a id="sky-source"></a>
-                <p id="sky-excerpt"></p>
-                <div id="sky-neighbours"></div>
-              </div>
-            </div>
           </div>
-        </div>
-        <div class="sky-info">
-          <details><summary>How this demo works</summary>
-            <p>Each star is a note. Lines follow the links in its Markdown, in either direction. The brightest lines touch the selected note. Position helps you follow links and carries no similarity score.</p>
-            <p>The demo compares opening paragraphs. BM25 scores the query’s keywords in your browser. Vector scores are cosine similarities calculated in advance with MiniLM. Hybrid adds the reciprocal ranks of the top 20 from each list. Scores are specific to each method.</p>
-            <p>In your installation capsa searches chunks, normalises words and uses the embedding model you choose. The results here illustrate the methods on a small sample.</p>
-          </details>
-          <a class="button" href="#quickstart">Build your own galaxy →</a>
+          <div class="sky-info">
+            <details><summary>How this demo works</summary>
+              <p>Each star is a note. Lines follow the links in its Markdown, in either direction. The brightest lines touch the selected note. Position helps you follow links and carries no similarity score.</p>
+              <p>The demo compares opening paragraphs. BM25 scores the query’s keywords in your browser. Vector scores are cosine similarities calculated in advance with MiniLM. Hybrid adds the reciprocal ranks of the top 20 from each list. Scores are specific to each method.</p>
+              <p>In your installation capsa searches chunks, normalises words and uses the embedding model you choose. The results here illustrate the methods on a small sample.</p>
+            </details>
+            <a class="button" href="#quickstart">Build your own galaxy →</a>
+          </div>
         </div>
       </section>
       <section id="meaning" class="wrap handoff">

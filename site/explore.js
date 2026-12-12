@@ -43,7 +43,7 @@
   }
 
   const find = selector => document.querySelector('#explore ' + selector)
-  const panel = document.getElementById('explore')
+  const panel = document.getElementById('sky-demo')
   const canvas = find('#sky')
   const dropdown = find('select')
   const scene = sky.create(canvas, 'galaxy-disk.webp')

@@ -398,12 +398,21 @@
   .map-bar .map-zoom { order: 1 }
 }
 
+.map-split:not(:fullscreen) .map-stage:has(.sky-canvas) { align-self: start }
+.sky-picker {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  width: min(17rem, 80%);
+  color-scheme: dark;
+}
 .sky-controls {
   position: absolute;
   inset: auto var(--space-3) var(--space-3) auto;
   display: flex;
   gap: var(--space-2);
 }
+.sky-picker,
 .sky-controls button {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--poster-track);
@@ -413,6 +422,7 @@
   font-size: var(--type-control);
   cursor: pointer;
 }
+.sky-picker:is(:hover, :focus-visible),
 .sky-controls button:is(:hover, :focus-visible) {
   border-color: var(--signal-soft);
   color: var(--signal-soft);

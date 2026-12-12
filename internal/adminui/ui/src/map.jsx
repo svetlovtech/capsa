@@ -851,7 +851,7 @@ function StarMap({ slug }) {
                 ref={canvasRef}
                 className={galaxy ? 'map-canvas sky-canvas' : 'map-canvas'}
                 tabIndex={0}
-                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. The arrows move it, plus and minus zoom it; the list under it carries the same data.`}
+                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. Arrow keys pan. Plus and minus zoom. ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
@@ -861,6 +861,23 @@ function StarMap({ slug }) {
                 onPointerLeave={leave}
                 onKeyDown={key}
               />
+              {expanded && (
+                <select
+                  className="sky-picker"
+                  aria-label="Open a note"
+                  value={match[selectedIndex] ? selected : ''}
+                  disabled={!shown.length}
+                  onChange={e => {
+                    setHovered(-1)
+                    setSelected(e.target.value || null)
+                  }}
+                >
+                  <option value="">{shown.length ? 'Choose a note' : 'No matching notes'}</option>
+                  {shown.map(n => (
+                    <option key={n.path} value={n.path}>{n.title ? n.title + ' · ' + n.path : n.path}</option>
+                  ))}
+                </select>
+              )}
               {galaxy && layout && (
                 <div className="sky-controls">
                   {expanded && <button type="button" onClick={resetView}>Fit</button>}
