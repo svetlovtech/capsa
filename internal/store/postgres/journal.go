@@ -38,17 +38,41 @@ func (s *Store) Journal(ctx context.Context, e store.JournalEntry, _ ...store.Se
 	return nil
 }
 
+// accountRowsSQL keeps the calls of one account: the rows whose token is a session of the user's or a token made
+// for the account. A session is no row of the tokens, so the two are read apart.
+const accountRowsSQL = `(token_id IN (SELECT id FROM sessions WHERE user_id = $%d)
+	OR token_id IN (SELECT id FROM tokens WHERE user_id = $%d))`
+
 // JournalPage returns up to limit rows after the cursor since, oldest first — of the kind, the token and the
 // bundle named, any of them left out — and the head: the newest number a row took, where the next page begins
 // when this one is the last. has_more says a row stands after this page. A limit of zero or less is no rows,
 // and the head still.
 func (s *Store) JournalPage(ctx context.Context, since int64, limit int, kind, tokenID, bundle string) (rows []store.JournalEntry, head int64, hasMore bool, err error) {
+	return s.JournalPageIn(ctx, since, limit, store.JournalFilter{Kind: kind, TokenID: tokenID, Bundle: bundle})
+}
+
+// JournalPageIn is JournalPage narrowed besides by the filter's account and bases: the rows of the account's own
+// calls and every row of the bases named, ORed — and the page's own filters, kind, token and bundle, ANDed over
+// them. A filter left empty narrows nothing, and the statement is the page's one.
+func (s *Store) JournalPageIn(ctx context.Context, since int64, limit int, f store.JournalFilter) (rows []store.JournalEntry, head int64, hasMore bool, err error) {
 	conds, args := []string{"seq > $1"}, []any{max(since, 0)}
-	for _, equal := range []struct{ column, value string }{{"kind", kind}, {"token_id", tokenID}, {"bundle", bundle}} {
+	for _, equal := range []struct{ column, value string }{{"kind", f.Kind}, {"token_id", f.TokenID}, {"bundle", f.Bundle}} {
 		if equal.value != "" {
 			args = append(args, equal.value)
 			conds = append(conds, fmt.Sprintf("%s = $%d", equal.column, len(args)))
 		}
+	}
+	var kept []string
+	if f.Account != "" {
+		args = append(args, f.Account)
+		kept = append(kept, fmt.Sprintf(accountRowsSQL, len(args), len(args)))
+	}
+	if len(f.Bundles) > 0 {
+		args = append(args, f.Bundles)
+		kept = append(kept, fmt.Sprintf("bundle = ANY($%d)", len(args)))
+	}
+	if len(kept) > 0 {
+		conds = append(conds, "("+strings.Join(kept, " OR ")+")")
 	}
 	// One row more than the page says whether more stand after it.
 	args = append(args, max(limit, 0)+1)
