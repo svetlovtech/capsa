@@ -43,10 +43,14 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	if err != nil {
 		return nil, err
 	}
-	if err := s.dependenciesExist(ctx, b.ID, deps); err != nil {
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
 		return nil, err
 	}
-	if err := s.pathIsFree(ctx, b, p); err != nil {
+	if err := s.dependenciesExist(ctx, repo, b.ID, deps); err != nil {
+		return nil, err
+	}
+	if err := s.pathIsFree(ctx, repo, b, p); err != nil {
 		return nil, err
 	}
 	// The bundle is resolved and the path was just read as free: the write is
@@ -92,8 +96,8 @@ func (s *Service) bundleForNewTask(ctx context.Context, tok *store.Token, slug s
 
 // pathIsFree refuses the path of a concept that exists already (ErrExists);
 // any other failure of the read is the read's.
-func (s *Service) pathIsFree(ctx context.Context, b *store.Bundle, p string) error {
-	_, err := s.repo.GetConceptOf(ctx, b, p)
+func (s *Service) pathIsFree(ctx context.Context, repo store.Store, b *store.Bundle, p string) error {
+	_, err := repo.GetConceptOf(ctx, b, p)
 	switch {
 	case err == nil:
 		return fmt.Errorf("%w: path %s", ErrExists, p)
@@ -123,9 +127,9 @@ func normalizeDependencies(self string, deps []string) ([]string, error) {
 }
 
 // dependenciesExist refuses a dependency that is not an existing task of the bundle.
-func (s *Service) dependenciesExist(ctx context.Context, bundleID string, deps []string) error {
+func (s *Service) dependenciesExist(ctx context.Context, repo store.Store, bundleID string, deps []string) error {
 	for _, id := range deps {
-		c, err := s.repo.GetConcept(ctx, bundleID, id)
+		c, err := repo.GetConcept(ctx, bundleID, id)
 		switch {
 		case errors.Is(err, store.ErrNotFound), err == nil && c.Type != okf.TaskType:
 			return fmt.Errorf("%w: dependency %s is not a task of the bundle", store.ErrNotFound, id)

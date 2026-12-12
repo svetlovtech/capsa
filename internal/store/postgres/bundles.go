@@ -21,8 +21,9 @@ type bundleData struct {
 	Settings    json.RawMessage `json:"settings"`
 }
 
-// bundleColumns is what every read of a bundle selects, in scanBundle's order.
-const bundleColumns = `id, slug, data, created_at, updated_at`
+// bundleColumns is what every read of a bundle selects, in scanBundle's order: the database of its own last, as
+// the listing reads it before its counts.
+const bundleColumns = `id, slug, data, created_at, updated_at, database`
 
 // dataOf is the bundle's metadata as it is stored.
 func dataOf(b *store.Bundle) bundleData {
@@ -42,9 +43,14 @@ func scanBundle(scan func(dest ...any) error) (*store.Bundle, error) {
 	var (
 		b   store.Bundle
 		raw []byte
+		// The column is absent on every row that stood before it: the base lives in the home.
+		database sql.Null[string]
 	)
-	if err := scan(&b.ID, &b.Slug, &raw, &b.CreatedAt, &b.UpdatedAt); err != nil {
+	if err := scan(&b.ID, &b.Slug, &raw, &b.CreatedAt, &b.UpdatedAt, &database); err != nil {
 		return nil, err
+	}
+	if database.Valid {
+		b.Database = database.V
 	}
 	var d bundleData
 	if err := json.Unmarshal(raw, &d); err != nil {
@@ -81,25 +87,33 @@ func (s *Store) UpsertBundle(ctx context.Context, slug, title, description, vers
 // taken is refused here, not typed: the service answers ErrExists before it comes to that — and nothing is written,
 // no row among it. Without an audit row the bundle alone is stored: the import's way of a bare bundle.
 func (s *Store) CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *store.AuditRow) (*store.Bundle, error) {
-	b := store.DraftBundle(slug, title, description, version, settings)
+	return s.StoreBundle(ctx, store.DraftBundle(slug, title, description, version, settings), audit)
+}
+
+// StoreBundle stores a bundle as it is given — its id, which the caller chose — and never updates: a slug that is
+// taken is refused here, and nothing is written, no row among it. The row names the database of the bundle's own
+// when it has one, and no database when it has none: the registry's row in the home names the base's database, and
+// the base's row in that database names none — a store is one database's, and never routes. A refresh of a
+// bundle's metadata leaves the column as it stands. Without an audit row the bundle alone is stored.
+func (s *Store) StoreBundle(ctx context.Context, b *store.Bundle, audit *store.AuditRow) (*store.Bundle, error) {
 	raw, err := dataOf(b).raw()
 	if err != nil {
 		return nil, fmt.Errorf("create bundle: %w", err)
 	}
 	var made *store.Bundle
 	err = s.transact(ctx, func(tx *sql.Tx) error {
-		stored, err := scanBundle(tx.QueryRowContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
-			VALUES ($1, $2, $3::jsonb, now(), now())
+		stored, err := scanBundle(tx.QueryRowContext(ctx, `INSERT INTO bundles (database, id, slug, data, created_at, updated_at)
+			VALUES (NULLIF($4, ''), $1, $2, $3::jsonb, now(), now())
 			ON CONFLICT (slug) DO NOTHING
-			RETURNING `+bundleColumns, b.ID, slug, raw).Scan)
+			RETURNING `+bundleColumns, b.ID, b.Slug, raw, b.Database).Scan)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("create bundle: slug %s is taken", slug)
+			return fmt.Errorf("create bundle: slug %s is taken", b.Slug)
 		}
 		if err != nil {
 			return fmt.Errorf("create bundle: %w", mapErr(err))
 		}
 		if audit != nil {
-			if err := auditRow(ctx, tx, *audit, b, slug, audit.Extra); err != nil {
+			if err := auditRow(ctx, tx, *audit, b, b.Slug, audit.Extra); err != nil {
 				return fmt.Errorf("create bundle: %w", err)
 			}
 		}
@@ -150,7 +164,7 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 		return `(SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = b.id AND (` + rule + `))`
 	}
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
-	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.data, b.created_at, b.updated_at,
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.data, b.created_at, b.updated_at, b.database,
 		(SELECT count(*) FROM concepts c WHERE c.bundle_id = b.id),
 		`+chunksWhere("true")+`, `+chunksWhere(pending)+`, `+chunksWhere("NOT ("+pending+")")+`
 		FROM bundles b ORDER BY b.slug LIMIT $1`, args...)

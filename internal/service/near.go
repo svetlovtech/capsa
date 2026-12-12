@@ -46,7 +46,11 @@ func (s *Service) NearOf(ctx context.Context, tok *store.Token, slug, conceptPat
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	c, err := repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
 	if err != nil {
 		return nil, fmt.Errorf("get concept: %w", err)
 	}

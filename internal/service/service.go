@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -63,6 +64,12 @@ type Config struct {
 	// million (CAPSA_EMBEDDINGS_USD_PER_MTOK, CAPSA_RERANK_USD_PER_MTOK): nil names none, and the tokens stand alone.
 	EmbeddingsUSDPerMTok *float64
 	RerankUSDPerMTok     *float64
+	// DatabasePerBase is whether a base lives in a database of its own in the instance of the home
+	// (CAPSA_DATABASE_PER_BASE), named by the registry's row. Off, every base is the home's and no path changes.
+	DatabasePerBase bool
+	// OpenDatabase opens a database of the registry as a store. It is set beside DatabasePerBase; without either a
+	// base is the home's.
+	OpenDatabase OpenDatabase
 	// EnvAdmin is the login of the administrator the environment names, while CAPSA_ADMIN_PASSWORD is
 	// set: every hand's change to that account is refused with ErrEnvAdmin. Empty — the password
 	// unset — no account is named, and none is protected. The protection is read from this field at
@@ -102,6 +109,8 @@ type Service struct {
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
+	// baseStores are the stores of the bases in a database of their own (storeOf); nil when every base is the home's.
+	baseStores *baseStores
 	// journalLost counts the rows of the journal this process could not write (journal.go); JournalLost
 	// answers the count.
 	journalLost atomic.Int64
@@ -134,7 +143,82 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle(), now: time.Now}
+	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle(), now: time.Now}
+	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
+		svc.baseStores = newBaseStores()
+		svc.baseStores.stands = repo.HasDatabase
+	}
+	return svc
+}
+
+// storeOf is the store a request about a base runs on: the home's when the setting is off or the base lives there — its
+// row in the registry names no database — and else the store of the base's database. The row is the home's: the row of a
+// base in its own database names no database. A base whose database cannot be opened answers ErrBaseDatabase.
+func (s *Service) storeOf(ctx context.Context, b *store.Bundle) (store.Store, error) {
+	if s.baseStores == nil || b.Database == "" {
+		return s.repo, nil
+	}
+	return s.baseStores.get(ctx, b, s.cfg.OpenDatabase)
+}
+
+// storeOfView is the store a view's concept was read from: its own, or the home's for a view made without one.
+func (s *Service) storeOfView(v *ConceptView) store.Store {
+	if v.base != nil {
+		return v.base
+	}
+	return s.repo
+}
+
+// storeOfSlug is the store of the base a slug names: the registry's row in the home, then storeOf.
+func (s *Service) storeOfSlug(ctx context.Context, slug string) (store.Store, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	return s.storeOf(ctx, b)
+}
+
+// holdStore is storeOf for a request that runs long — an import, an export that streams its files: the store stays
+// open until the function answered is called, whatever the idle pass and the seventeenth store would do. A base of
+// the home answers its store and a release that does nothing.
+func (s *Service) holdStore(ctx context.Context, b *store.Bundle) (store.Store, func(), error) {
+	if s.baseStores == nil || b.Database == "" {
+		return s.repo, func() {}, nil
+	}
+	return s.baseStores.hold(ctx, b, s.cfg.OpenDatabase)
+}
+
+// holdStoreOfSlug is holdStore for the base a slug names. A slug no base answers is the home's: its reads name
+// nothing, as they do without the store of a base.
+func (s *Service) holdStoreOfSlug(ctx context.Context, slug string) (store.Store, func(), error) {
+	b, err := s.bundle(ctx, slug)
+	if errors.Is(err, ErrNoBundle) {
+		return s.repo, func() {}, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.holdStore(ctx, b)
+}
+
+// CloseIdleBaseStores closes the stores of the bases not asked for in the last ten minutes: the worker's pass, so a
+// database no request names holds no connection. It answers how many it closed.
+func (s *Service) CloseIdleBaseStores() int { return s.CloseIdleBaseStoresAt(time.Now()) }
+
+// CloseIdleBaseStoresAt is CloseIdleBaseStores at an instant given.
+func (s *Service) CloseIdleBaseStoresAt(now time.Time) int {
+	if s.baseStores == nil {
+		return 0
+	}
+	return s.baseStores.closeIdle(now.Add(-baseStoreIdle))
+}
+
+// CloseBaseStores closes every store of a base: the server's end. The home is the caller's that opened it.
+func (s *Service) CloseBaseStores() error {
+	if s.baseStores == nil {
+		return nil
+	}
+	return s.baseStores.closeAll()
 }
 
 // failoverOf is the failover under a provider, if there is one: the provider itself, or the one its query cache wraps.
