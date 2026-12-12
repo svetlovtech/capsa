@@ -51,6 +51,12 @@ type cursor struct {
 	Unshown  bool   `json:"h,omitempty"`
 	N        int64  `json:"v,omitempty"`
 	At       string `json:"t,omitempty"`
+	// A review's position (memory_health with review; Listing is "review"): the
+	// candidate After names, at the place of its first reason in the order of
+	// the reasons — a ranked list is not ordered by the path alone. Review
+	// binds the cursor to the reason it was answered for.
+	Review string `json:"r,omitempty"`
+	Place  int    `json:"pl,omitempty"`
 }
 
 // whereOf digests a listing's where — the keys sorted, as JSON writes a map —
