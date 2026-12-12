@@ -277,7 +277,10 @@ func normalizeToolGroups(tools []string) ([]string, error) {
 
 // Authenticate resolves a bearer token; an unknown token is store.ErrNotFound,
 // a revoked one ErrForbidden and a token whose life has passed the same, on
-// this process's clock.
+// this process's clock. A token made for an account comes with it from the
+// store's one statement and is never above it (cutToAccount): a disabled
+// account's is refused as a revoked one is, and one whose cut leaves it no
+// base is refused the same way — never a window into a base the account lost.
 func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.Token, error) {
 	plaintext = strings.TrimSpace(plaintext)
 	if plaintext == "" {
@@ -292,6 +295,14 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.To
 	}
 	if tok.Expired(s.now()) {
 		return nil, fmt.Errorf("%w: token %s has run out", ErrForbidden, tok.DisplayName())
+	}
+	if tok.Account != nil {
+		if tok.Account.Disabled {
+			return nil, fmt.Errorf("%w: token %s belongs to a disabled account", ErrForbidden, tok.DisplayName())
+		}
+		if !cutToAccount(tok) {
+			return nil, fmt.Errorf("%w: token %s: its account holds no base it reaches", ErrForbidden, tok.DisplayName())
+		}
 	}
 	return tok, nil
 }
