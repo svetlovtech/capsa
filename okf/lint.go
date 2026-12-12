@@ -122,6 +122,8 @@ var registry = []Rule{
 		Description: "Two sources entries share an id, so a footnote cannot tell them apart."},
 	{ID: "OKF-W023", Name: "computation-missing", Severity: SeverityWarning, Section: "§10.3",
 		Description: "An Attested Computation has neither a computation path nor a fenced block in its Computation section."},
+	{ID: "OKF-W024", Name: "superseded-by-loop", Severity: SeverityWarning, Section: sectionStatus,
+		Description: "superseded_by names the concept itself, or a chain of superseded_by that closes on itself: a consumer that follows it finds no replacement."},
 	{ID: "OKF-I001", Name: "title-missing", Severity: SeverityInfo, Section: "§4.1",
 		Description: "No title: capsa shows the filename. Fixable from the first heading, else the filename."},
 	{ID: "OKF-I002", Name: "description-missing", Severity: SeverityInfo, Section: "§4.1",
@@ -150,10 +152,12 @@ var registry = []Rule{
 		Description: "The bundle declares no okf_version, or one before 0.3: capsa reads it with the v0.3 rules and applies no earlier-version fallback."},
 	{ID: "OKF-I014", Name: "no-frontmatter", Severity: SeverityInfo, Section: "§3.2",
 		Description: "A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_store refuses it."},
+	{ID: "OKF-I015", Name: "link-to-deprecated", Severity: SeverityInfo, Section: "§5.4, §6.4",
+		Description: "A current concept's link or mapped field points at a deprecated concept: the edge stands, and a reader is sent to what was replaced."},
 	{ID: "CAPSA-W002", Name: "task-status", Severity: SeverityWarning, Section: sectionTask,
 		Description: "A Task status is not one of open, in_progress, done, failed, cancelled."},
 	{ID: "CAPSA-W003", Name: "task-depends-on", Severity: SeverityWarning, Section: sectionTask,
-		Description: "x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task."},
+		Description: "x-capsa-depends-on names a concept that is missing from the bundle, one that is not a Task, or a deprecated Task: only done satisfies a dependency, so the dependent is never ready."},
 	{ID: "CAPSA-W004", Name: "task-rank", Severity: SeverityWarning, Section: sectionTask,
 		Description: "A Task's x-capsa-rank is not an integer."},
 	{ID: "CAPSA-W005", Name: "frontmatter-unknown-key", Severity: SeverityWarning, Section: "§4.1",
@@ -284,6 +288,8 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	}
 	l.indexEntries(b)
 	l.resolvePending()
+	// The rules below need every concept: one alone cannot show a chain, an island or a shared title.
+	l.supersessionLoops()
 	l.islands()
 	l.sharedTitles()
 	l.caseCollisions()
@@ -309,6 +315,12 @@ type conceptSummary struct {
 	current   bool
 	title     string
 	titleLine int
+	// deprecated is whether the status is deprecated.
+	deprecated bool
+	// successor is the id of the concept superseded_by resolves to, "" when it names none; successorLine is
+	// the line superseded_by is written on.
+	successor     string
+	successorLine int
 	// pending holds the targets to resolve once the whole bundle is known.
 	pending []pendingTarget
 	depends []string
@@ -801,7 +813,9 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 	file := c.id + ".md"
 	switch {
 	case t.concept:
-		if !l.isConcept(resolved) {
+		if l.isConcept(resolved) {
+			c.successor, c.successorLine = strings.TrimSuffix(resolved, ".md"), t.line
+		} else {
 			l.emitf("OKF-W008", file, t.line, "%s names a concept that is not in the bundle (§5.4)", t.key)
 		}
 	case t.key != "":
@@ -812,7 +826,18 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 		l.missing[resolved]++
 		l.emitf("OKF-I007", file, t.line, "the link target %q is not in the bundle: knowledge that nobody has written yet (§6.1)", t.target)
 	case t.key == "" && l.isConcept(resolved):
-		l.link(c.id, strings.TrimSuffix(resolved, ".md"))
+		to := strings.TrimSuffix(resolved, ".md")
+		l.link(c.id, to)
+		l.toDeprecated(c, to, t.line, "a body link points at")
+	}
+}
+
+// toDeprecated reports a current concept's link or mapped field that resolves to a deprecated concept (OKF-I015).
+// A deprecated concept is kept for links and history: the edge stands and nothing is violated, so this is worth
+// knowing and no more. A deprecated concept's own links are no findings.
+func (l *linter) toDeprecated(c *conceptSummary, to string, line int, how string) {
+	if t := l.concepts[to]; c.current && t.deprecated {
+		l.emitf("OKF-I015", c.id+".md", line, "%s the deprecated concept %q: the edge stands (§6.4), and a reader is sent to what was replaced (§5.4)", how, t.id+".md")
 	}
 }
 
@@ -821,7 +846,9 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 func (l *linter) mappedTarget(c *conceptSummary, t pendingTarget, state targetState, resolved string) {
 	if state == targetInBundle {
 		if l.isConcept(resolved) {
-			l.link(c.id, strings.TrimSuffix(resolved, ".md"))
+			to := strings.TrimSuffix(resolved, ".md")
+			l.link(c.id, to)
+			l.toDeprecated(c, to, t.line, "the mapped field `"+t.key+"` points at")
 			return
 		}
 		l.missing[resolved]++
@@ -838,8 +865,62 @@ func (l *linter) taskRules(c *conceptSummary) {
 			l.emitf("CAPSA-W003", c.id+".md", c.dependsLine, "%s names %q, which is not a concept of the bundle (ids are bundle-relative, without .md)", dependsOnKey, dep)
 		case target.typ != "Task":
 			l.emitf("CAPSA-W003", c.id+".md", c.dependsLine, "%s names %q, which is a concept of type %s, not a Task", dependsOnKey, dep, target.typ)
+		case target.deprecated:
+			// The queue takes a task whose dependencies are all done; a deprecated one is never done, so the claim
+			// never takes this task while the dependency stands.
+			l.emitf("CAPSA-W003", c.id+".md", c.dependsLine, "%s names %q, a deprecated Task: only done satisfies a dependency, so this task is never ready until that one is done or the dependency is rewritten", dependsOnKey, dep)
 		}
 	}
+}
+
+// supersessionLoops reports a supersession that reaches no current concept (OKF-W024): superseded_by names the
+// concept itself, or a chain of superseded_by that closes on itself. A chain that ends in a current concept is
+// right — a concept moved twice. The finding stands on each deprecated concept whose chain closes, and names the
+// chain from there. A chain that does not close is walked once: fine holds the concepts of it.
+func (l *linter) supersessionLoops() {
+	fine := map[string]bool{}
+	for _, id := range l.conceptIDs() {
+		c := l.concepts[id]
+		if fine[id] || !c.deprecated || c.successor == "" {
+			continue
+		}
+		chain, closed := l.supersessionChain(c)
+		if closed {
+			l.emitf("OKF-W024", c.id+".md", c.successorLine, "superseded_by names a chain that closes on itself, %s: a consumer that follows it finds no replacement (§5.4)", chainPath(chain))
+			continue
+		}
+		for _, m := range chain {
+			fine[m.id] = true
+		}
+	}
+}
+
+// supersessionChain follows superseded_by from c for as long as each concept is deprecated and names a concept.
+// It answers the concepts met — the last one met twice when the chain closed — and whether it closed. A chain
+// that ends in a current concept, or in a deprecated concept that names no successor, does not close.
+func (l *linter) supersessionChain(c *conceptSummary) ([]*conceptSummary, bool) {
+	chain, on := []*conceptSummary{c}, map[string]bool{c.id: true}
+	for cur := c; ; {
+		next := l.concepts[cur.successor]
+		if !next.deprecated || next.successor == "" {
+			return chain, false
+		}
+		chain = append(chain, next)
+		if on[next.id] {
+			return chain, true
+		}
+		on[next.id] = true
+		cur = next
+	}
+}
+
+// chainPath names a chain by the paths of its concepts.
+func chainPath(chain []*conceptSummary) string {
+	paths := make([]string, len(chain))
+	for i, c := range chain {
+		paths[i] = strconv.Quote(c.id + ".md")
+	}
+	return strings.Join(paths, " → ")
 }
 
 func headingOf(line string, level int) (text string, ok bool) {
