@@ -10,6 +10,6 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- Built at the upgrade, in the ledger's transaction. A plain CREATE INDEX holds the writes of the table for its
 -- duration, and a read of the old index goes on: on the corpus of the benchmark (5,758 chunks) the build took
--- 1.6 s (2026-12-12). The search uses it through the <% operator, the nearest extent of a chunk to the query; an
--- order by a similarity computed on every row is not the index's and is not asked.
+-- 1.77 s (2026-12-12, docs/benchmark.md). The search uses it through the <% operator, the nearest extent of a chunk
+-- to the query; an order by a similarity computed on every row is not the index's and is not asked.
 CREATE INDEX chunks_by_trgm ON chunks USING gin (text_norm gin_trgm_ops);
