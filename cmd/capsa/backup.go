@@ -115,7 +115,7 @@ func (c *cli) restore(cmd *cobra.Command, path string) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	defer func() { _ = file.Close() }()
-	m, err := postgres.Restore(cmd.Context(), file, c.sources())
+	m, err := postgres.Restore(cmd.Context(), file, c.sources(), postgres.RestoreOptions{PerBase: c.cfg.DatabasePerBase})
 	if err != nil {
 		return fmt.Errorf("the restore: %w", err)
 	}

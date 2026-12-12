@@ -206,3 +206,113 @@ func TestTheKeyBaseOfAManifestEntry(t *testing.T) {
 	assert.False(t, hasBaseColumn([]LedgerRow{{Version: baseDatabaseVersion - 1}}))
 	assert.True(t, hasBaseColumn(ledgerOf(appliedOf(known, len(known)))))
 }
+
+// archiveWithBases is an archive of an installation with two bases in databases of their own, and nothing of them
+// left on the server: the template and the two databases are dropped once the archive stands, so a restore finds
+// the names free. It answers the archive's path, its manifest and the two names.
+func archiveWithBases(t *testing.T) (path string, m Manifest, names []string) {
+	t.Helper()
+	p, _, s, _ := seeded(t)
+	const template = "capsa_tpl_backup_archived"
+	templateOf(t, p, p.DB(t), template)
+	alpha, alphaDB := ownBase(t, p, s, template, "alpha", 3)
+	beta, betaDB := ownBase(t, p, s, template, "beta", 2)
+	file := newArchive(t)
+	m, err := Backup(t.Context(), file, about, []Source{home(p)})
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	for _, pair := range [][2]any{{alpha, alphaDB}, {beta, betaDB}} {
+		require.NoError(t, pair[0].(*Store).Close())
+		require.NoError(t, s.DropDatabase(t.Context(), pair[1].(string)))
+	}
+	require.NoError(t, s.DropDatabase(t.Context(), template))
+	return file.Name(), m, []string{alphaDB, betaDB}
+}
+
+// emptyAround makes, on the live home's server under the names given, a database that stands as a restore finds a
+// fresh installation's: empty, with the two extensions. They are dropped whatever the test ends with.
+func emptyAround(t *testing.T, live Source, names ...string) {
+	t.Helper()
+	db, err := Open(live.URL)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	for _, name := range names {
+		_, err := db.ExecContext(t.Context(), `CREATE DATABASE "`+name+`" TEMPLATE template0`)
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`) })
+		require.NoError(t, CreateExtensions(t.Context(), mustInDatabase(t, live.URL, name)))
+	}
+}
+
+// A base's database that stands — on the home's server, under the archive's name, empty with the two extensions —
+// is a target as the home is: the home is loaded first and each base after it, and every table stands where the
+// archive had it, the registry naming the bases.
+func TestARestoreBringsEveryBaseBackWhereTheArchiveHadIt(t *testing.T) {
+	path, m, names := archiveWithBases(t)
+	live := home(emptyWithExtensions(t))
+	emptyAround(t, live, names...)
+
+	restored, err := restoreOfOpt(t, path, RestoreOptions{PerBase: true}, live)
+	require.NoError(t, err)
+	assert.Equal(t, m, restored)
+
+	for i, d := range m.Databases {
+		src := Source{Name: d.Name, URL: live.URL}
+		if d.Base {
+			src.URL = mustInDatabase(t, live.URL, d.Name)
+		}
+		db, err := Open(src.URL)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		want := make(map[string]int64, len(d.Tables))
+		for _, tb := range d.Tables {
+			want[tb.Name] = tb.Rows
+		}
+		got := countsOf(t, db, &m.Databases[i])
+		delete(want, "audit_log")
+		delete(got, "audit_log")
+		assert.Equal(t, want, got, "%s: every table where the archive had it", d.Name)
+		var rows int64
+		require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_log WHERE action = 'backup.restore'`).Scan(&rows))
+		assert.Equal(t, int64(1), rows, "%s: one audit row of the restore", d.Name)
+		if !d.Base {
+			require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM bundles WHERE database IS NOT NULL`).Scan(&rows))
+			assert.Equal(t, int64(2), rows, "the registry of the home names the two bases")
+		}
+	}
+}
+
+// restoreOfOpt is restoreOf under the options given.
+func restoreOfOpt(t *testing.T, path string, opt RestoreOptions, targets ...Source) (Manifest, error) {
+	t.Helper()
+	return Restore(t.Context(), mustOpen(t, path), targets, opt)
+}
+
+// The refusals of a restore that holds a base, each with nothing written: the setting off, and a base's database
+// that stands and is not empty.
+func TestARestoreRefusesABaseItCannotHold(t *testing.T) {
+	t.Run("the setting off", func(t *testing.T) {
+		path, _, names := archiveWithBases(t)
+		live := home(emptyWithExtensions(t))
+		_, err := restoreOfOpt(t, path, RestoreOptions{}, live)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), names[0])
+		assert.Contains(t, err.Error(), "CAPSA_DATABASE_PER_BASE")
+		untouched(t, live)
+	})
+	t.Run("a base's database that stands and is not empty", func(t *testing.T) {
+		path, _, names := archiveWithBases(t)
+		live := home(emptyWithExtensions(t))
+		emptyAround(t, live, names[0])
+		db, err := Open(mustInDatabase(t, live.URL, names[0]))
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), `CREATE TABLE by_hand (i integer)`)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+
+		_, err = restoreOfOpt(t, path, RestoreOptions{PerBase: true}, live)
+		require.ErrorIs(t, err, ErrNotEmpty)
+		assert.Contains(t, err.Error(), names[0])
+		untouched(t, live)
+	})
+}

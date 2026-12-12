@@ -35,13 +35,25 @@ const createLedger = `CREATE TABLE schema_migrations (
 	applied_at timestamptz NOT NULL DEFAULT now()
 )`
 
+// RestoreOptions is what a restore is told beside its targets.
+type RestoreOptions struct {
+	// PerBase is CAPSA_DATABASE_PER_BASE. With it off an archive that holds a base's own database is refused, naming
+	// the database: the server reads every base from the home, and the base would stand there empty.
+	PerBase bool
+}
+
 // Restore loads the archive in file into the databases the configuration names — one for each database of the
-// archive, by its name — and answers the archive's manifest.
+// archive, by its name — and into every base's database the archive holds, and answers the archive's manifest.
+//
+// A database of the archive that the configuration names is today's target. One it does not name and whose entry
+// says base is a base's: its target is the home's server, under the archive's name, and it is asked what the home
+// is — empty, with the two extensions. Another database is refused, naming it.
 //
 // Nothing is written before every target is read to be empty (ErrNotEmpty) and to have the two extensions, and
 // before the archive's ledger is held against the migrations this capsa carries: a ledger past the last of them was
 // made by a newer capsa and is refused naming the two versions (LedgerAheadError); a migration of another family is
-// refused naming its version, since its file cannot be run.
+// refused naming its version, since its file cannot be run. An archive that holds a base's own database is refused
+// where CAPSA_DATABASE_PER_BASE is off.
 //
 // Then each database is made in one transaction, under the ledger's lock: the schema as the backup's ledger had it
 // — the files the ledger holds, and no row, for the rows come with the data —, the tables parents first, the
@@ -49,9 +61,9 @@ const createLedger = `CREATE TABLE schema_migrations (
 // commit, and a mismatch takes everything back. A ledger older than this capsa's is left as it stands: the next
 // start moves it forward, as it does for any database.
 //
-// Databases are restored one after the other, so a failure at the second of two leaves the first restored: the
-// error names both.
-func Restore(ctx context.Context, file *os.File, targets []Source) (Manifest, error) {
+// Databases are restored one after the other — the home's first —, so a failure at the second of two leaves the
+// first restored: the error names both.
+func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOptions) (Manifest, error) {
 	a, err := ReadArchive(file)
 	if err != nil {
 		return Manifest{}, err
@@ -63,6 +75,9 @@ func Restore(ctx context.Context, file *os.File, targets []Source) (Manifest, er
 	known, err := Load(fsys)
 	if err != nil {
 		return Manifest{}, err
+	}
+	if len(targets) == 0 {
+		return Manifest{}, errors.New("no database is named to restore into")
 	}
 	byName := make(map[string]Source, len(targets))
 	for _, t := range targets {
@@ -76,9 +91,9 @@ func Restore(ctx context.Context, file *os.File, targets []Source) (Manifest, er
 	}()
 	migs := make([][]Migration, 0, len(a.Manifest.Databases))
 	for _, d := range a.Manifest.Databases {
-		src, ok := byName[d.Name]
-		if !ok {
-			return Manifest{}, fmt.Errorf("the archive holds the database %s, and the configuration names none so", d.Name)
+		src, err := targetOf(&d, byName, targets[0], opt)
+		if err != nil {
+			return Manifest{}, err
 		}
 		held, err := heldMigrations(&d, known)
 		if err != nil {
@@ -106,6 +121,28 @@ func Restore(ctx context.Context, file *os.File, targets []Source) (Manifest, er
 		}
 	}
 	return a.Manifest, nil
+}
+
+// targetOf is where a database of the archive is restored: one the configuration names is today's target, by its
+// name; one it does not name and whose entry says base is a base's — the home's server, under the archive's name.
+// Another is refused, naming it: the archive holds a database the configuration names nowhere. The first target
+// is the home.
+func targetOf(d *DatabaseBackup, byName map[string]Source, home Source, opt RestoreOptions) (Source, error) {
+	if src, ok := byName[d.Name]; ok {
+		return src, nil
+	}
+	if !d.Base {
+		return Source{}, fmt.Errorf("the archive holds the database %s, and the configuration names none so", d.Name)
+	}
+	if !opt.PerBase {
+		return Source{}, fmt.Errorf("the archive holds the database %s of a base, and CAPSA_DATABASE_PER_BASE is off: with it off the server reads every base from the home",
+			d.Name)
+	}
+	url, err := InDatabase(home.URL, d.Name)
+	if err != nil {
+		return Source{}, fmt.Errorf("the database %s of a base: %w", d.Name, err)
+	}
+	return Source{Name: d.Name, URL: url}, nil
 }
 
 // namesOf is the names of the databases, in the archive's order.
