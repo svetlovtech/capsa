@@ -378,3 +378,21 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+/* Keep type hues and trust rings legible on the night sky in either theme. */
+.sky-canvas {
+  --star-stable-l: 0.83;
+  --star-draft-l: 0.64;
+  --color-raised: var(--poster);
+  --color-accent: var(--signal-soft);
+  background: var(--poster);
+  cursor: pointer;
+}
+.map-stage:has(.sky-canvas) { background: var(--poster) }
+.map-stage:has(.sky-canvas) .map-progress { color: var(--poster-ink); background: var(--poster) }
+
+@media (max-width: 760px) {
+  .map-canvas.sky-canvas { height: clamp(310px, 80vw, 460px) }
+  .map-bar .map-search { flex-basis: 100% }
+  .map-bar .map-zoom { order: 1 }
+}

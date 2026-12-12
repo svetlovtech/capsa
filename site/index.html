@@ -64,6 +64,10 @@
     </script>
     <!-- Yandex Metrika: the counter's snippet is a file — the page carries no inline script. -->
     <script src="metrika.js" async></script>
+    <link rel="stylesheet" href="explore.css">
+    <script src="sky.js" defer></script>
+    <script src="galaxy-notes.js" defer></script>
+    <script src="explore.js" defer></script>
     <script src="app.js" defer></script>
     <script src="orbit.js" defer></script>
   </head>
@@ -72,9 +76,9 @@
     <header class="wrap mast">
       <a class="brand" href="#top" aria-label="capsa home"><img src="mark.svg" alt="" width="38" height="38">capsa</a>
       <nav id="nav" aria-label="Main">
+        <a href="#explore">Galaxy</a>
         <a href="#meaning">How it works</a>
         <a href="#workspace">Workspace</a>
-        <a href="#galaxy">Playground</a>
         <a href="https://github.com/svetlovtech/capsa#readme">Docs <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         <a href="#faq">FAQ</a>
       </nav>
@@ -91,7 +95,7 @@
           <p>Give your team and its AI agents one knowledge base. Save a decision in one chat and find it in the next, right down to the original note.</p>
           <div class="actions">
             <a class="button primary" href="#quickstart">Install capsa <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-            <a class="button" href="#meaning"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 4 12 8-12 8z"/></svg> Try the demo</a>
+            <a class="button" href="#explore"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 4 12 8-12 8z"/></svg> Try the galaxy</a>
           </div>
         </div>
         <div class="scene" role="group" aria-label="Explore sample project decisions">
@@ -109,6 +113,47 @@
         <a href="https://github.com/svetlovtech/capsa#connect-an-mcp-client"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM11 10h2v6h-2z"/></svg> OpenCode</a>
         <a href="https://github.com/svetlovtech/capsa#connect-an-mcp-client">Other clients <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </div>
+      <section id="explore" class="wrap explore" hidden aria-labelledby="explore-title">
+        <div class="split">
+          <h2 id="explore-title">One question.<br>A galaxy of notes<span>.</span></h2>
+          <p>Every star is a note. Ask a question, compare word and vector search, then follow the links to see what shaped the answer.</p>
+        </div>
+        <div class="observatory">
+          <div class="queries" role="group" aria-label="Sample questions"></div>
+          <div class="sky-window">
+            <div class="sky-map">
+              <div class="sky-meta">Weekends on foot <span id="sky-count"></span></div>
+              <canvas id="sky" aria-hidden="true"></canvas>
+              <div class="sky-foot">
+                <label for="all-notes">Open a star</label>
+                <select id="all-notes"></select>
+              </div>
+            </div>
+            <div class="sky-detail">
+              <div class="engines" role="group" aria-label="Search the sample">
+                <button type="button" data-engine="words">BM25</button>
+                <button type="button" data-engine="vector">Vector</button>
+                <button type="button" data-engine="both">Hybrid</button>
+              </div>
+              <p id="technique"></p>
+              <ol class="matches" aria-label="Best matches"></ol>
+              <div class="source" aria-live="polite">
+                <a id="sky-source"></a>
+                <p id="sky-excerpt"></p>
+                <div id="sky-neighbours"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="sky-info">
+          <details><summary>How this demo works</summary>
+            <p>Each star is a note. Lines follow the links in its Markdown, in either direction. The brightest lines touch the selected note. Position helps you follow links and carries no similarity score.</p>
+            <p>The demo compares opening paragraphs. BM25 scores the query’s keywords in your browser. Vector scores are cosine similarities calculated in advance with MiniLM. Hybrid adds the reciprocal ranks of the top 20 from each list. Scores are specific to each method.</p>
+            <p>In your installation capsa searches chunks, normalises words and uses the embedding model you choose. The results here illustrate the methods on a small sample.</p>
+          </details>
+          <a class="button" href="#quickstart">Build your own galaxy →</a>
+        </div>
+      </section>
       <section id="meaning" class="wrap handoff">
         <div class="split">
           <h2>What did we decide?</h2>
@@ -167,7 +212,7 @@
         <h2>Keep the context<br>with the project<span>.</span></h2>
         <dl>
           <dt>Find a note in your own words</dt>
-          <dd>Word search works from the first note. Connect an embedding model to search by meaning, too. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md">See retrieval benchmarks</a>.</dd>
+          <dd>BM25 word search and Markdown links work from the first import. Connect an embedding model to add vector search and discover related notes. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/benchmark.md">See retrieval benchmarks</a>.</dd>
           <dt id="people">Choose who can change it</dt>
           <dd>Give teammates read, write or owner access per base. Limit each agent’s token to the work it needs. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/roles.md">Compare roles</a>.</dd>
           <dt id="choices">Take your work with you</dt>
@@ -193,7 +238,7 @@
       </section>
       <section id="galaxy" class="wrap playground">
         <div>
-          <h2>Explore the<br>knowledge galaxy.</h2>
+          <h2>Fly through<br>the guide<span>.</span></h2>
           <p>Follow the links between 72 notes from the guide. Start at the old station clock and see where one decision leads.</p>
           <div class="actions">
             <a class="button launch-galaxy" href="galaxy-play.html"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 4 12 8-12 8z"/></svg> Launch galaxy</a>
@@ -207,7 +252,7 @@
       <section class="wrap install" id="quickstart">
         <div>
           <h2>Get capsa<span>.</span></h2>
-          <p>Ask a coding assistant with terminal access to set it up, or run the commands yourself.</p>
+          <p>Start with word search and links. Add <a href="https://github.com/svetlovtech/capsa#get-it">local embeddings with Docker Compose</a> or connect your own provider for vector search.</p>
           <a href="https://github.com/svetlovtech/capsa#get-it">All installation options <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         </div>
         <fieldset class="setup">
@@ -215,7 +260,7 @@
           <input class="sr" type="radio" name="method" id="assisted" checked><label for="assisted">AI assistant</label>
           <input class="sr" type="radio" name="method" id="manual"><label for="manual">Terminal</label>
           <div class="setup-body">
-            <blockquote id="setup-request">Use the <a href="https://github.com/svetlovtech/capsa/blob/main/llms-install.md">capsa installation guide</a> to install capsa on my computer. Connect this assistant and help me save our first project decision.</blockquote>
+            <blockquote id="setup-request">Use the <a href="https://github.com/svetlovtech/capsa/blob/main/llms-install.md">capsa installation guide</a> to install capsa on my computer. Connect this assistant, help me save our first project decision and show me the knowledge galaxy in the console. Offer local embeddings for vector search.</blockquote>
             <button class="button primary" type="button" data-copy="setup-request" aria-live="polite" hidden>Copy prompt</button>
           </div>
           <div class="setup-body">

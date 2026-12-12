@@ -23,6 +23,9 @@ import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import * as walker from './walker.js'
 import './map.css'
+import '../../../../site/sky.js'
+
+const sky = globalThis.capsaSky
 
 const enc = encodeURIComponent
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
@@ -51,7 +54,28 @@ function drawMap(canvas, m) {
   const { nodes, ends, nearLines, pos, view, match, hovered, selected, near } = m
   const sx = (i) => pos.x[i] * view.k + view.tx
   const sy = (i) => pos.y[i] * view.k + view.ty
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
+  if (pos.hubs) {
+    const active = hovered >= 0 && match[hovered] ? hovered : match[selected] ? selected : -1
+    const label = i => nodes[i].title || nodes[i].path
+    const tint = i => paint.colour(0.82, paint.chroma, hueOf(nodes[i].type))
+    m.labels.current = sky.draw(ctx, {
+      layout: pos, view, width: w, height: h, edges: near ? nearLines : ends,
+      active, emphasis: [], match, title: label, radius: i => radiusOf(nodes[i]), color: tint, near,
+      paint: (context, i, x, y, r) => {
+        drawStar(context, nodes[i], x, y, r, paint)
+        if (RING.has(nodes[i].trust_tier)) {
+          context.strokeStyle = accent
+          context.lineWidth = 1.25
+          context.beginPath()
+          context.arc(x, y, r + 2.5, 0, TAU)
+          context.stroke()
+        }
+      },
+    })
+    return
+  }
 
   // The lines: dimmed ones first, then those between two lit stars.
   const pairs = near ? nearLines : ends
@@ -344,8 +368,8 @@ export function StarReader({ slug, path, star, lines, nearest = null, onClose, o
 function MapHead({ admin }) {
   const bundles = useBundles()
   return (
-    <View title="Map">
-      <p className="lede">Choose a bundle to explore linked notes and find isolated concepts.</p>
+    <View title="Knowledge galaxy">
+      <p className="lede">Choose a bundle to explore its notes, follow links and see which concepts are close in meaning.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="help">A star&apos;s size is its chunks, its hue its type, its lightness its status. The same data is a list under every canvas.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
@@ -386,6 +410,8 @@ function StarMap({ slug }) {
   const nodes = g && Array.isArray(g.nodes) ? g.nodes : []
   const links = g && Array.isArray(g.links) ? g.links : []
   const [query, setQuery] = useState('')
+  const [galaxy, setGalaxy] = useState(true)
+  const labels = useRef([])
   const [layout, setLayout] = useState(null) // {x, y}: the stars at rest
   const [hovered, setHovered] = useState(-1)
   const [selected, setSelected] = useState(null)
@@ -475,6 +501,11 @@ function StarMap({ slug }) {
       const above = canvas.height / dpr
       canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr))
       canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr))
+      if (galaxy) {
+        view.current = sky.fit(canvas.clientWidth, canvas.clientHeight)
+        bump()
+        return
+      }
       view.current.tx += (canvas.width / dpr - before) / 2
       view.current.ty += (canvas.height / dpr - above) / 2
       bump()
@@ -489,14 +520,18 @@ function StarMap({ slug }) {
       ro.disconnect()
       dark.removeEventListener('change', changed)
     }
-  }, [drawn])
+  }, [drawn, galaxy])
 
   // The layout: computed once, in idle slices; drawn when it is at rest.
   useEffect(() => {
     setLayout(null)
     setHovered(-1)
-    setSelected(null)
+    labels.current = []
     if (nodes.length === 0) return undefined
+    if (galaxy) {
+      setLayout(sky.layout(nodes.length, ends))
+      return undefined
+    }
     const pairs = new Int32Array(ends.length * 2)
     ends.forEach(([a, b], i) => {
       pairs[i * 2] = a
@@ -529,15 +564,15 @@ function StarMap({ slug }) {
       if (hasIdle) window.cancelIdleCallback(idle)
       else window.clearTimeout(idle)
     }
-  }, [nodes, ends])
+  }, [nodes, ends, galaxy])
 
   // Paint after every render: the view, the hover and the search each
   // change what the canvas shows.
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas || !layout) return
+    if (!canvas || !layout || nodes.length !== layout.x.length) return
     // (selectedIndex is read after it is set: the effect runs after the render)
-    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
+    drawMap(canvas, { labels, nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
   })
 
   // The wheel zooms about the pointer; a passive listener cannot keep the
@@ -570,6 +605,19 @@ function StarMap({ slug }) {
     v.k = k
     bump()
   }
+  const resetView = () => {
+    const canvas = canvasRef.current
+    if (!canvas || !layout) return
+    view.current = galaxy ? sky.fit(canvas.clientWidth, canvas.clientHeight) : fitLayout(canvas, layout.x, layout.y)
+    setHovered(-1)
+    bump()
+  }
+  const hit = (x, y, pointer) => {
+    const i = starAt(nodes, layout, view.current, x, y, match, galaxy && pointer === 'touch' ? 9 : 0)
+    if (i >= 0 || !galaxy) return i
+    const at = sky.labelAt(labels.current, x, y)
+    return match[at] ? at : -1
+  }
   const pointOf = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
     return [e.clientX - rect.left, e.clientY - rect.top]
@@ -589,7 +637,7 @@ function StarMap({ slug }) {
     if (!d) {
       if (layout) {
         const [px, py] = pointOf(e)
-        const i = starAt(nodes, layout, view.current, px, py, match)
+        const i = hit(px, py, e.pointerType)
         if (i !== hovered) setHovered(i)
       }
       return
@@ -609,11 +657,11 @@ function StarMap({ slug }) {
     drag.current = null
     if (d.moved || !layout) return
     const [px, py] = pointOf(e)
-    const i = starAt(nodes, layout, view.current, px, py, match)
+    const i = hit(px, py, e.pointerType)
     // A click on empty space closes what a click opened.
     if (i < 0) setSelected(null)
     else {
-      setHovered(i)
+      setHovered(-1)
       setSelected(nodes[i].path)
     }
   }
@@ -651,10 +699,10 @@ function StarMap({ slug }) {
   }, [slug, order])
   const selectedIndex = selected ? nodes.findIndex((n) => n.path === selected) : -1
   const star = selectedIndex >= 0 ? nodes[selectedIndex] : null
-  const under = hovered >= 0 ? nodes[hovered] : null
+  const under = hovered >= 0 && match[hovered] ? nodes[hovered] : null
   return (
-    <View title={`Map · ${slug}`}>
-      <p className="lede">Select a concept to inspect its connections and open the original note.</p>
+    <View title={`${galaxy ? 'Galaxy' : 'Map'} · ${slug}`}>
+      <p className="lede">Choose a star to read the note. Links show references. Near shows semantic neighbours when embeddings are ready.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {!bundles.error && <Switcher slug={slug} bundles={bundles.data} />}
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
@@ -671,7 +719,12 @@ function StarMap({ slug }) {
               <label htmlFor="map-query">Find</label>
               <input id="map-query" type="search" value={query} placeholder="A title or a path" onChange={(e) => setQuery(e.target.value)} />
             </p>
+            <div className="seg" role="group" aria-label="Layout">
+              <button type="button" className="seg-btn" aria-pressed={galaxy} onClick={() => setGalaxy(true)}>Galaxy</button>
+              <button type="button" className="seg-btn" aria-pressed={!galaxy} onClick={() => setGalaxy(false)}>Map</button>
+            </div>
             <div className="map-zoom" role="group" aria-label="Zoom and move the map">
+              <button type="button" className="btn btn-quiet" onClick={resetView}>Fit</button>
               <button type="button" className="btn btn-quiet" onClick={() => zoomBy(1.25)} aria-label="Zoom in">
                 +
               </button>
@@ -707,7 +760,7 @@ function StarMap({ slug }) {
               </li>
             ) : (
               <li>
-                <span className="map-key map-key-stub" aria-hidden="true" /> a link out of the view
+                <span className="map-key map-key-stub" aria-hidden="true" /> {galaxy ? 'links in the selected bundle' : 'a link out of the view'}
               </li>
             )}
             {types.map(([type, count]) => (
@@ -728,13 +781,13 @@ function StarMap({ slug }) {
               </>
             )}
             {g.tasks > 0 ? ` · ${g.tasks} tasks are on the Board, not here` : ''}
-            {g.truncated ? ` · the ${nodes.length} most linked of ${g.total}: ${g.left_out} are left out, and a link to one ends in a stub` : ''}
+            {g.truncated ? ` · the ${nodes.length} most linked of ${g.total}: ${g.left_out} are left out, links outside the view are counted below` : ''}
           </p>
           <div className={`map-split${star ? ' has-reader' : ''}`}>
             <div className="map-stage">
               <canvas
                 ref={canvasRef}
-                className="map-canvas"
+                className={galaxy ? 'map-canvas sky-canvas' : 'map-canvas'}
                 tabIndex={0}
                 aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. The arrows move it, plus and minus zoom it; the list under it carries the same data.`}
                 onPointerDown={down}

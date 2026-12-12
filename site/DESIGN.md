@@ -17,6 +17,21 @@ One chat records a decision. Another finds the source. The three notes under
 - Installation offers a prompt for an agent and the manual path. Keep commands
   consistent with the README and link to the maintained installation guide.
 
+## Knowledge galaxy
+
+The interactive view reads the same Markdown links and opening paragraphs as
+the flight in the playground. `sky.js` provides the layout and painting shared
+with the console. Only the public page loads `galaxy-notes.js` and `explore.js`.
+The application supplies its own authenticated graph.
+
+For each example question, compare the keyword matches with the semantic ones.
+The page computes BM25 with k1 of 1.2 and b of 0.75 over lowercase words, after
+dropping filler words in each question. The vector scores are precomputed on
+the opening paragraphs with `Xenova/all-MiniLM-L6-v2` (quantized ONNX,
+2026-12-13). Refresh the top 20 after changing a paragraph or question.
+The hybrid view sums reciprocal ranks with a constant of 60. The sample is
+illustrative and does not report server performance.
+
 ## Visual language
 
 The open rings in the mark, particle paths on the landing page and fine lines

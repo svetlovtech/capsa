@@ -216,7 +216,7 @@ opened. A 409 is answered in place with two ways out, each asking once: load the
 stored version, or overwrite anyway. Leaving an edited concept asks through the
 browser's own confirm.
 
-**Memory — the map** (`/map`, `/map/<slug>`): «The views». It is reached from the
+**Memory — Galaxy** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.
 
 **Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`). Where the mess of a bundle
@@ -663,6 +663,14 @@ mark whose meaning is not written here is not drawn.
 - The data is the admin API's — the top of a ranking, with how many it left out —
   and a node carries identifiers and counters, never a text; no model is called.
   No dependency without a reason; the app ships as one script under a hash.
+
+**Galaxy and Map** (`/map`). Galaxy reads the selected bundle's graph and
+walks linked notes from the busiest hub. The arms keep adjacent notes together
+where possible. The stable layout makes it possible to compare direct links
+with Near while keeping the same note selected. A label and its star open the
+same reader. Fit restores the full view. Use Map for the force-directed layout.
+The dust behind the graph marks no notes. All interactive stars correspond
+to concepts in the response. No demo records enter the application.
 
 **The map** (`/map`, `/map/<slug>`). A bundle as a sky: what is in it, how it is
 connected, where the islands are. One read, `GET /api/admin/bundles/{slug}/graph`:

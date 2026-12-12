@@ -84,6 +84,7 @@ function Bundles({ rows, admin }) {
     <section className="panel" aria-labelledby="today-bundles">
       <header className="panel-head">
         <h2 id="today-bundles">Knowledge bundles</h2>
+        <Link to="/map" className="text-action">Galaxy{icon('arrow')}</Link>
         <Link to="/browse" className="text-action">Catalogue{icon('arrow')}</Link>
       </header>
       {rows.length === 0 ? (
