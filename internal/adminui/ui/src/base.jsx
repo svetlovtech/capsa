@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import { api } from './api.js'
+import { api, sessionChanged } from './api.js'
 import { isAdmin, levelOn, notGiven, NO_BASE, refused } from './access.js'
 import { Link, NavContext } from './router.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
@@ -727,7 +727,7 @@ function BaseRecord({ me, slug, onDeleted, onOpen }) {
           slug={slug}
           onDone={() => {
             setDialog(null)
-            api.sessionChanged()
+            sessionChanged()
             onDeleted(`${slug} is deleted, with everything in it.`)
           }}
           onClose={() => setDialog(null)}

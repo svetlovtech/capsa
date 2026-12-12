@@ -808,3 +808,35 @@ func TestTheReleaseLinkIsGuarded(t *testing.T) {
 		assert.NotContains(t, text, "api.github.com", name)
 	}
 }
+
+// TestEveryMemberCalledOnApiExists: a call `api.name(` in the sources names a
+// member of the api object of api.js. The build refuses nothing here: the
+// screen of a base called api.sessionChanged — a named export, and no member
+// — inside a dialog's try, so the throw was caught after the dialog closed,
+// the session was not read again and the news of the deletion never came; no
+// gate saw it until every dialog of Bases was sent to a server.
+func TestEveryMemberCalledOnApiExists(t *testing.T) {
+	api := sources(t, ".js")["ui/src/api.js"]
+	object := regexp.MustCompile(`(?s)export const api = \{(.*?)\n\}`).FindStringSubmatch(api)
+	require.NotNil(t, object, "the api object of api.js")
+	key := regexp.MustCompile(`^\s*([A-Za-z]+)\s*:`)
+	members := map[string]bool{}
+	for _, line := range strings.Split(object[1], "\n") {
+		if m := key.FindStringSubmatch(line); m != nil {
+			members[m[1]] = true
+		}
+	}
+	require.NotEmpty(t, members)
+	call := regexp.MustCompile(`\bapi\.([A-Za-z]+)\(`)
+	comment := regexp.MustCompile(`(?m)//.*$`)
+	for _, ext := range []string{".jsx", ".js"} {
+		for name, text := range sources(t, ext) {
+			if strings.HasSuffix(name, "/api.js") {
+				continue
+			}
+			for _, m := range call.FindAllStringSubmatch(comment.ReplaceAllString(text, ""), -1) {
+				assert.True(t, members[m[1]], name+" calls api."+m[1]+", which is no member of the api object of api.js")
+			}
+		}
+	}
+}
