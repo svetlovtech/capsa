@@ -106,7 +106,9 @@ func TestARoleWithoutCreatedbMayNotMakeADatabase(t *testing.T) {
 	const limited = "pgdb_databases_limited"
 	_, err := db.ExecContext(ctx, `CREATE ROLE "pgdb_databases_limited" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`)
 	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DROP ROLE "pgdb_databases_limited"`) })
+	// What the role is granted below names it: the grants go before the role does, or the server keeps the role and
+	// the next run on this server refuses to make it again.
+	t.Cleanup(func() { dropRole(t, db, limited) })
 	// The store's open takes the ledger's lock and reads its table: the role is given the tables that stand —
 	// it may not create in the schema, and nothing here does — and the making of a database needs no privilege on
 	// them.

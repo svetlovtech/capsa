@@ -120,7 +120,14 @@ func TestARoleThatMayNotLeavesTheTemplateMissing(t *testing.T) {
 		_, err = db.ExecContext(t.Context(), grant)
 		require.NoError(t, err)
 	}
-	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DROP ROLE "capsa_tpl_limited"`) })
+	// What the role was granted names it: the grants go before the role does, or the server keeps the role and the
+	// next run on this server refuses to make it again.
+	t.Cleanup(func() {
+		_, err := db.ExecContext(context.Background(), `DROP OWNED BY "capsa_tpl_limited"`)
+		assert.NoError(t, err, "the role's grants in the test database")
+		_, err = db.ExecContext(context.Background(), `DROP ROLE "capsa_tpl_limited"`)
+		assert.NoError(t, err, "the role")
+	})
 
 	own, err := url.Parse(p.URL)
 	require.NoError(t, err)
