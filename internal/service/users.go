@@ -518,21 +518,32 @@ func groupsOf(g store.Grant) []string {
 }
 
 // groupsShared is what the grants of a session share, for a route that names no base: a group every grant
-// names. A grant that names none limits nothing — the answer is nil, every group; grants that share no group
-// answer an empty list, which is none but memory, never nil.
+// gives. A grant that names none limits nothing — the answer is nil, every group. The grants are met as
+// holdsGroup reads them, never by their names alone: a list narrowed to core gives no memory, so where one
+// grant in view is, the meet names core and gives no memory; where every grant gives memory and they share
+// no other name, the answer is memory by name. It is never an empty list: at the HTTP door an empty list is
+// none but memory, and in a catalog every group of the installation.
 func groupsShared(grants []store.Grant) []string {
 	var out []string
+	narrowed := false
 	for i, g := range grants {
 		if len(g.Groups) == 0 {
 			return nil
 		}
+		narrowed = narrowed || !holdsGroup(g.Groups, groupMemory)
 		if i == 0 {
 			out = slices.Clone(g.Groups)
 			continue
 		}
 		out = slices.DeleteFunc(out, func(name string) bool { return !slices.Contains(g.Groups, name) })
 	}
-	return out
+	if len(out) > 0 && (!narrowed || slices.Contains(out, groupCore)) {
+		return out // read as it stands: the names every grant gives, and memory where none is narrowed
+	}
+	if len(out) == 0 && !narrowed {
+		return []string{groupMemory}
+	}
+	return append([]string{groupCore}, out...)
 }
 
 // sessionToken is what a session's cookie becomes — the session is a token, read with the user's grants at
