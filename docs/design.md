@@ -6,6 +6,37 @@ Why capsa is the way it is: what it stores, how a search is answered, how the
     [README](../README.md), and the server's contract is [mcp.md](mcp.md). A
     number here is measured and names its day.
 
+## The components
+
+```mermaid
+flowchart LR
+    agents["The agents' clients — an MCP client over<br>Streamable HTTP, or a stdio client through<br>capsa mcp, the bridge (CAPSA_SERVER_URL, CAPSA_TOKEN)"]
+    console["The console — a browser on loopback"]
+    proxy["The reverse proxy"]
+    capsa["capsa serve — one listener,<br>loopback by default (CAPSA_HTTP_ADDR)<br>/mcp · /api/admin · /api/v1 · /admin/<br>/healthz · /readyz"]
+    db["PostgreSQL — the store's tables<br>HNSW over the vectors (pgvector)<br>BM25 over the words (pg_textsearch)"]
+    embed["The embeddings endpoint —<br>an OpenAI-compatible model,<br>local or hosted, with a mirror<br>(CAPSA_EMBEDDINGS_FALLBACK_URL)"]
+    rerank["The reranker (optional)"]
+
+    agents -- "CAPSA_TOKEN as a bearer" --> capsa
+    console -- "the session's cookie,<br>which the admin API alone reads" --> capsa
+    proxy -. "TLS is spoken here,<br>when capsa is reached from another machine" .-> capsa
+    capsa -- "CAPSA_DATABASE_URL" --> db
+    capsa -- "CAPSA_EMBEDDINGS_BASE_URL" --> embed
+    capsa -- "CAPSA_RERANK_BASE_URL" --> rerank
+```
+
+The bridge carries its client's stdio to the same `/mcp` and sends the token
+    as a bearer, as the HTTP client does. The proxy stands only where capsa is
+    reached from another machine; on the host itself the console reaches the
+    loopback listener directly. The database's rows are the host's to protect
+    ([hardening.md](hardening.md)); who may call what is the token's scopes and
+    the loopback rule ([SECURITY.md](../SECURITY.md)).
+
+The diagram does not show the server's background worker — the lease janitor,
+    the pending chunks' vectors and words, the near edges — nor the journals
+    beside the store (the audit trail, the query log).
+
 ## One server holds all of it
 
 - One PostgreSQL 17 server holds the store (its tables), search by meaning

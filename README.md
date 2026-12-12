@@ -10,7 +10,7 @@ Start a new chat and pick up where you left off. Ask your assistant to save a pr
 
 ## What capsa is
 
-**capsa** is a personal memory and knowledge base for AI agents, over one PostgreSQL database you run yourself: nothing is hosted but the database. It is for one person or a small team and their agents, not a service for many. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and stores what it learns while the session lives. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`.
+**capsa** is a personal memory and knowledge base for AI agents, over one PostgreSQL database you run yourself: nothing is hosted but the database. It is for one person or a small team and their agents, not a service for many. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and stores what it learns while the session lives. All of it goes over the Model Context Protocol: Streamable HTTP at `/mcp`, or stdio through `capsa mcp`. The components are drawn in [docs/design.md](docs/design.md#the-components).
 
 The terms are in [the glossary](docs/glossary.md).
 
