@@ -56,8 +56,8 @@ const paramLimit = "limit"
 
 // route is one line of the table: a method, a pattern under a prefix, the handler, where the line
 // is mounted — under /api/admin behind the admin scope, under /api/v1 behind the least scope that fits
-// it, or under both — and the tool group the line belongs to. A planned line (none today) is in the table and
-// in the document and mounted nowhere.
+// it, under both, or under /api/admin alone behind the scope it names (the console's) — and the tool group
+// the line belongs to. A planned line (none today) is in the table and in the document and mounted nowhere.
 type route struct {
 	method, pattern string
 	scope           string
@@ -68,6 +68,9 @@ type route struct {
 	// group is the tool group the line is the HTTP face of, and the door of the tool groups holds a caller's
 	// groups to it (holding): memory unless the line says otherwise.
 	group string
+	// console marks a line of the console alone: under /api/admin behind the scope it names — for a session
+	// and for a bearer alike — and on /api/v1 never, where a token of that scope has what it needs.
+	console bool
 	// anySession marks a line of the admin API alone that a session of every account reaches, a reader's
 	// included: its scope for a session's cookie is none, and the handler asks the service who may do
 	// what. A bearer is held to the admin scope, as on every route of the admin API.
@@ -84,13 +87,24 @@ func forAnySession(method, pattern string, h http.HandlerFunc) route {
 }
 
 // sessionScope is the scope a session's cookie is held to on the admin API: none on a line every session
-// reaches, the route's own where /api/v1 has it too, the admin scope on any other route of the admin API
-// alone. An admin's session answers the admin scope on every route whatever this says (bearer.scopeOfSession).
+// reaches, the route's own where it names one — /api/v1 has it too, or it is the console's —, the admin scope
+// on any other route of the admin API alone. An admin's session answers the admin scope on every route
+// whatever this says (bearer.scopeOfSession).
 func (rt *route) sessionScope() string {
 	switch {
 	case rt.anySession:
 		return ""
-	case rt.v1:
+	case rt.v1 || rt.console:
+		return rt.scope
+	}
+	return store.ScopeAdmin
+}
+
+// bearerScope is the scope a bearer is held to on the admin API: the line's own on a line of the console,
+// where /api/v1 does not have it for a token of read or write — an admin scope alone stands for neither, as
+// there —; the admin scope on every other line.
+func (rt *route) bearerScope() string {
+	if rt.console {
 		return rt.scope
 	}
 	return store.ScopeAdmin
@@ -99,6 +113,14 @@ func (rt *route) sessionScope() string {
 // adminOnly is a line of the admin API alone, of the memory group unless of says otherwise.
 func adminOnly(method, pattern string, h http.HandlerFunc) route {
 	return route{method: method, pattern: pattern, h: h, admin: true, group: mcp.GroupMemory}
+}
+
+// consoleOnly is a line of the console alone: under /api/admin behind scope — read or write — and on /api/v1
+// never, nor in its document. A session's cookie is the member's level on the base the line names, as on a line
+// both APIs have; a bearer is held to the scope itself or to the admin scope, and its bundle restriction holds
+// as on every line: a base it was not given answers as an unknown one.
+func consoleOnly(method, pattern, scope string, h http.HandlerFunc) route {
+	return route{method: method, pattern: pattern, scope: scope, h: h, admin: true, console: true, group: mcp.GroupMemory}
 }
 
 // unjournaled is the line whose own call the journal does not keep.
@@ -132,8 +154,9 @@ func (rt route) of(group string) route { //nolint:gocritic // hugeParam: a line 
 	return rt
 }
 
-// routes is the one table of routes: /api/admin mounts every line of its own; /api/v1 mounts the lines
-// with v1. The table's order is the admin API's.
+// routes is the one table of routes: /api/admin mounts every line of its own — the installation's behind
+// admin, the console's behind read or write —; /api/v1 mounts the lines with v1. The table's order is the
+// admin API's.
 func (h *Handler) routes() []route {
 	return []route{
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
@@ -167,10 +190,10 @@ func (h *Handler) routes() []route {
 		both("GET", "/bundles/{slug}/version/{n}/{path...}", store.ScopeRead, h.getVersion, &opDoc{summary: "One version of a concept, as it was written", kind: kindConcepts, answer: reflect.TypeFor[*store.Version]()}),
 		both("GET", "/bundles/{slug}/chunks/{path...}", store.ScopeRead, h.listChunks, &opDoc{summary: "A concept's chunks in ordinal order", kind: kindConcepts, answer: reflect.TypeFor[*service.ChunkPage](),
 			query: []queryDoc{{"after", typeInteger, "the last ordinal the previous page showed"}, {paramLimit, typeInteger, defaultPageDoc}}}),
-		adminOnly("GET", "/bundles/{slug}/lease/{path...}", h.getLease),
-		adminOnly("GET", "/bundles/{slug}/graph", h.bundleGraph),
-		adminOnly("GET", "/pulse", h.pulse),
-		adminOnly("GET", "/search", h.search).namesBundle(),
+		consoleOnly("GET", "/bundles/{slug}/lease/{path...}", store.ScopeRead, h.getLease),
+		consoleOnly("GET", "/bundles/{slug}/graph", store.ScopeRead, h.bundleGraph),
+		consoleOnly("GET", "/pulse", store.ScopeRead, h.pulse),
+		consoleOnly("GET", "/search", store.ScopeRead, h.search).namesBundle(),
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
 			query: []queryDoc{{"q", typeString, queryDescription()}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "hybrid (the default: both searches, fused by reciprocal rank), vector or word; empty is the default"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
 				{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
@@ -188,10 +211,10 @@ func (h *Handler) routes() []route {
 			answer: reflect.TypeFor[hygieneView]()}).of(mcp.GroupLint),
 		both("GET", "/bundles/{slug}/tasks", store.ScopeRead, h.listTasks, &opDoc{summary: "A bundle's tasks, one page", kind: kindTasks, answer: reflect.TypeFor[taskListView](),
 			query: []queryDoc{{keyStatus, typeString, "one status"}, {"prefix", typeString, "the paths under it"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped"}}}).of(mcp.GroupTasks),
-		adminOnly("GET", "/bundles/{slug}/tasks/board", h.taskBoard).of(mcp.GroupTasks),
-		adminOnly("POST", "/bundles/{slug}/tasks/move", h.taskMove).of(mcp.GroupTasks),
-		adminOnly("GET", "/bundles/{slug}/tasks/edit", h.taskForm).of(mcp.GroupTasks),
-		adminOnly("POST", "/bundles/{slug}/tasks/edit", h.taskEdit).of(mcp.GroupTasks),
+		consoleOnly("GET", "/bundles/{slug}/tasks/board", store.ScopeRead, h.taskBoard).of(mcp.GroupTasks),
+		consoleOnly("POST", "/bundles/{slug}/tasks/move", store.ScopeWrite, h.taskMove).of(mcp.GroupTasks),
+		consoleOnly("GET", "/bundles/{slug}/tasks/edit", store.ScopeRead, h.taskForm).of(mcp.GroupTasks),
+		consoleOnly("POST", "/bundles/{slug}/tasks/edit", store.ScopeWrite, h.taskEdit).of(mcp.GroupTasks),
 		both("POST", "/bundles/{slug}/tasks", store.ScopeWrite, h.createTask, &opDoc{summary: "A task created", kind: kindTasks, status: http.StatusCreated,
 			body: reflect.TypeFor[taskCreateBody](), answer: reflect.TypeFor[taskCreatedView]()}).of(mcp.GroupTasks),
 		// A transition names its action in the path and the task in the body:
@@ -205,7 +228,7 @@ func (h *Handler) routes() []route {
 		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{summary: "A claimed task released; an optional handoff is left in its journal", kind: kindTasks, body: reflect.TypeFor[taskReleaseBody](), answer: reflect.TypeFor[taskReleaseView]()}).of(mcp.GroupTasks),
 		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, &opDoc{summary: "An open task cancelled", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
 		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, &opDoc{summary: "A closed task reopened", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
-		adminOnly("POST", "/bundles/{slug}/tasks/reorder", h.reorderTask).of(mcp.GroupTasks),
+		consoleOnly("POST", "/bundles/{slug}/tasks/reorder", store.ScopeWrite, h.reorderTask).of(mcp.GroupTasks),
 		// The journal of a task: the path is in the query and in the body.
 		both("GET", "/bundles/{slug}/tasks/notes", store.ScopeRead, h.listTaskNotes, &opDoc{summary: "A page of a task's journal, the newest note first", kind: kindTasks, answer: reflect.TypeFor[taskNotesView](),
 			query: []queryDoc{{keyPath, typeString, "the task's path"}, {"before", typeInteger, "the id of the note the page follows; 0 the head"}, {paramLimit, typeInteger, defaultPageDoc}}}).of(mcp.GroupTasks),

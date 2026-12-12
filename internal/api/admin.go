@@ -1,10 +1,11 @@
 // Package api holds the admin HTTP handlers under /api/admin: the bundles,
-// concepts (read, written and searched), tokens, statistics, the query log,
-// the audit log and the journal. Every route needs a bearer token with the admin scope. A
-// token restricted to some bundles sees only those bundles and their
+// concepts (read, written and searched), tasks, tokens, users, statistics, the query log,
+// the audit log and the journal. A route of the whole installation needs the admin scope, of a
+// token or of an administrator's session; a route of the console alone needs read or write, as
+// the line names. A token restricted to some bundles sees only those bundles and their
 // concepts; the routes that show the whole installation (status,
-// statistics, usage, queries, audit, tokens, creating bundles) need an unrestricted
-// admin token.
+// statistics, usage, queries, audit, tokens, users, creating bundles) need an unrestricted
+// admin token or an administrator's session.
 package api
 
 import (
@@ -78,10 +79,11 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 	return h
 }
 
-// Register mounts the table of routes (routes) through gates: a line of the admin API under /api/admin behind the
-// admin scope, and a line of /api/v1 under its own scope, behind the bearer gate alone: an automation reads no
-// cookie. GET /api/v1 answers the index. A session's cookie on a line both APIs have is held to that line's own
-// scope (bearer.WrapAdminAs): a console user of role user reaches a bundle's routes and no route of the whole
+// Register mounts the table of routes (routes) through gates: a line of the admin API under /api/admin behind
+// the admin scope — or behind the scope it names, where the line is the console's —, and a line of /api/v1 under
+// its own scope, behind the bearer gate alone: an automation reads no cookie. GET /api/v1 answers the index. A
+// session's cookie on a line that names a scope is held to that scope (bearer.WrapAdminAs): a console user of
+// role user reaches the routes of the bases they are given, at their level, and no route of the whole
 // installation.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates, h.measure)
@@ -150,12 +152,17 @@ func (h *Handler) wrapped(next http.Handler) http.Handler {
 // gates is a line of the table behind the gate of each door it is mounted on, and inside each gate under the
 // journal's recorder. A line both APIs have takes its own scope for a session's cookie — a member's session is
 // the member's level on the base the route names, or the union of their grants where it names none; a line every
-// session reaches takes none; a route of the whole installation, and a bearer on any route, take the admin scope
-// (route.sessionScope). Inside each stands the door of the tool groups, the line's own.
+// session reaches takes none; a route of the whole installation takes the admin scope (route.sessionScope). A
+// bearer takes the line's own scope on a line of the console and the admin scope on any other
+// (route.bearerScope). Inside each stands the door of the tool groups, the line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 	held := h.holding(rt.group, rt.h)
 	if rt.admin {
-		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, rt.sessionScope(), h.recorder(Prefix, rt, held))
+		gate := bearer.WrapAdminAs
+		if rt.console {
+			gate = bearer.WrapAdminEither // the line's own scope for a token, or the admin scope
+		}
+		onAdmin = gate(h.svc, rt.bearerScope(), rt.sessionScope(), h.recorder(Prefix, rt, held))
 	}
 	if rt.v1 {
 		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(h.recorder(V1Prefix, rt, held)))
