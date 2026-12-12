@@ -72,6 +72,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 	defer func() { _ = dconn.Close() }()
 	dtx, err := dconn.BeginTx(ctx, nil)
 	require.NoError(t, err)
+	defer func() { _ = dtx.Rollback() }() // a failed copy ends the test here, and never hangs on the connection
 	got, err := copyBase(ctx, conn, tx, "b1", dconn)
 	require.NoError(t, err)
 	require.NoError(t, setBaseSequences(ctx, dtx))
