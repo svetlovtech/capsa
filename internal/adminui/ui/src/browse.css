@@ -780,3 +780,191 @@ pre.code[data-lang]::before {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------- the compare of two versions, and the diff ---------- */
+
+/* A line a section has to say stands in its heading, in the body's size: the
+   heading's box is as it was. Where the pane is too narrow for the line
+   whole, the heading is cut with an ellipsis and its title carries it. */
+.parts > .parts-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parts-note {
+  font-size: var(--text-base);
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+/* Two picks — from and to — and the way to compare them, on a row that
+   wraps in a narrow pane. */
+.compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
+  width: 100%;
+  min-width: 0;
+}
+
+.compare-bar .field {
+  margin: 0;
+}
+
+.compare-bar .seg {
+  margin-bottom: 2px;
+}
+
+.compare-arrow {
+  padding-bottom: 6px;
+  color: var(--color-muted);
+}
+
+/* Changes is its own container: whether a line changed is drawn as two — the
+   line removed beside the line added — follows the pane's width, not the
+   window's (the catalogue stands beside it above 960px). */
+.diff {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.diff-facts,
+.diff .help {
+  margin: 0;
+}
+
+.diff-facts {
+  font-size: var(--text-md);
+}
+
+.diff-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.diff-part h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.diff-part h3 .num {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+/* The lines: one column — a line removed, then the line added under it. A
+   line is its number, its sign and its text; the text keeps its spaces and
+   breaks anywhere, so no line widens the page. */
+.diff-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: var(--space-1) 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  list-style: none;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 2.75rem 1rem minmax(0, 1fr);
+  align-items: baseline;
+  padding: 0 var(--space-2);
+  min-width: 0;
+}
+
+.diff-num {
+  color: var(--color-muted);
+  text-align: right;
+}
+
+.diff-sign {
+  text-align: center;
+  font-weight: 700;
+}
+
+.diff-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* An empty line keeps its height. */
+.diff-text:empty::before {
+  content: '\200B';
+}
+
+/* The wash is the second signal: the sign and the line's name say the
+   first. Added is the accent's tint, removed the danger's. */
+.diff-add {
+  background: var(--color-accent-soft);
+}
+
+.diff-del {
+  background: var(--color-danger-soft);
+}
+
+.diff-same .diff-text {
+  color: var(--color-muted);
+}
+
+.diff-fold {
+  padding: 0 var(--space-1);
+}
+
+.diff-toggle {
+  width: 100%;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.diff-toggle:hover {
+  background: var(--color-surface);
+  color: var(--color-fg);
+}
+
+/* From 40rem in the pane: a line changed is two — the line removed on the
+   left, the line added on the right, one row; every other line takes the
+   whole width. */
+@container (width >= 40rem) {
+  .diff-lines {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .diff-lines > * {
+    grid-column: 1 / -1;
+  }
+
+  .diff-line.is-pair-del {
+    grid-column: 1;
+  }
+
+  .diff-line.is-pair-add {
+    grid-column: 2;
+  }
+}
