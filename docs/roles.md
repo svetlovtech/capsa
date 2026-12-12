@@ -45,8 +45,8 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 |---|---|---|---|
 | See every base | yes | the bases they are given, each with their level | a token restricted to some bases: those alone |
 | Make a base · delete a base | yes · yes | no (403) · no: 403 on a base they are given, 404 on another | `admin` · `admin` |
-| Users: make one, disable and enable, the role, a new password, the bases and their levels | not built on a route: the command line (`capsa user …`), which holds no token of its own | no | — |
-| Make an admin, demote one (never the last) | the command line (`capsa user role`) | no | — |
+| Users: make one, disable and enable, the role, a new password, the bases and their levels | yes: the six routes under `/api/admin/users` — the command line's calls over HTTP, with the same refusals and the same audit rows | no (403) | `admin` |
+| Make an admin, demote one (never the last) | `PUT /api/admin/users/{login}/role`, or `capsa user role` | no (403) | `admin` |
 | Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
 | Status, stats, usage, the query log, the audit log, the journal, the update check | yes | no (403) | `admin` |
@@ -62,8 +62,8 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes; a base imported from an archive | yes | yes | yes | no (403, naming `write`) | `write` |
 | A lease, the map of a base, the board, the form of a task | yes | yes | yes | yes | `read`, or `admin` |
 | The move, the edit and the reorder of a task | yes | yes | yes | no (403, naming `write`) | `write`, or `admin` |
-| List the members and their levels | the command line (`capsa user list`) | **not built** | — | — | — |
-| Add a member, remove one, change a level | the command line (`capsa user bundles`); a base may stand with no owner: it is the installation's | **not built** | no | no | — |
+| List the members and their levels | `GET /api/admin/users`, or `capsa user list` | **not built** | — | — |
+| Add a member, remove one, change a level | `PUT /api/admin/users/{login}/bundles` or `capsa user bundles`; a base may stand with no owner: it is the installation's | **not built** | no | no | — |
 | A token for a member of the base (`read` or `write`, restricted to it): make | yes — `POST /api/admin/tokens` with `for`, or `capsa token create --for` | yes: for a member at `read` or at `write`, never another owner | no (403) | no (403) | — |
 | A token of the installation restricted to the base | yes (`capsa token create --bundles`) | no | no | no | — |
 | The base's title and description | **not built** on a route | **not built** | no | no | — |
@@ -127,7 +127,7 @@ cookie is answered on the admin API:
 
 | Class | The sessions | The routes |
 |---|---|---|
-| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the query log, the audit log, the journal |
+| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the query log, the audit log, the journal, the users' six routes |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base |
 | A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes, an import of a base; the console's: the move, the edit and the reorder of a task |
@@ -144,7 +144,9 @@ account, in the same file.
 
 ## Giving a level
 
-An admin gives and takes any level — today from the command line, which audits under `cli:user`:
+An admin gives and takes any level — from `PUT /api/admin/users/{login}/bundles`, which audits under the
+caller (`admin:user:<login>` for a session, `admin:<token name>` for a bearer), or from the command line,
+which audits under `cli:user`:
 
 ```bash
 capsa user add --login NAME --role user --bundles ops:write,docs:read   # a bare slug is at write
