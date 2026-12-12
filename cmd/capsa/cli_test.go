@@ -20,13 +20,14 @@ import (
 // settings: a test that does not set one wants it unset, so the shell's own value must not leak in.
 var settings = []string{
 	"ENV_FILE", "READINESS_ADDR",
-	envDatabaseURL, envDatabases, "CAPSA_ADMIN_LOGIN", "CAPSA_ADMIN_PASSWORD", envHTTPAddr, envLogLevel, envLogFormat,
-	"CAPSA_EMBEDDINGS_BASE_URL", envEmbeddingsAPIKey, envEmbeddingsModel, "CAPSA_EMBEDDINGS_DIM",
+	envDatabaseURL, envDatabases, "CAPSA_DATABASE_PER_BASE", "CAPSA_ADMIN_LOGIN", "CAPSA_ADMIN_PASSWORD", envHTTPAddr, envLogLevel, envLogFormat,
+	"CAPSA_EMBEDDINGS_BASE_URL", envEmbeddingsAPIKey, envEmbeddingsModel, "CAPSA_EMBEDDINGS_DIM", "CAPSA_EMBEDDINGS_RECIPE",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
 	"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", "CAPSA_EMBEDDINGS_USD_PER_MTOK", "CAPSA_INDEX_BUILD_MEM",
-	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_QUERYLOG_RETENTION_DAYS",
+	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_QUERYLOG_RETENTION_DAYS", "CAPSA_FTS_NORM",
 	"CAPSA_RERANK_BASE_URL", envRerankAPIKey, "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_RERANK_USD_PER_MTOK",
+	"CAPSA_RERANK_WORDS", "CAPSA_RERANK_VECTOR", "CAPSA_RERANK_TIMEOUT_SECONDS", "CAPSA_UPDATE_CHECK",
 	envInstructionsFile, "CAPSA_MCP_MAX_RESULT_BYTES", envTools, tokenEnv, serverEnv,
 }
 
@@ -36,6 +37,14 @@ func clearSettings(t *testing.T) {
 	for _, k := range slices.Clone(settings) {
 		t.Setenv(k, "") // registers the restore to whatever the variable was
 		require.NoError(t, os.Unsetenv(k))
+	}
+}
+
+// TestClearSettingsNamesEverySetting: a setting the configuration reads and the
+// list leaves out leaks from the shell into every test that does not name it.
+func TestClearSettingsNamesEverySetting(t *testing.T) {
+	for _, s := range configSettings {
+		assert.Contains(t, settings, s.name, "%s is unset for no test that does not name it", s.name)
 	}
 }
 
