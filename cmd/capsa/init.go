@@ -111,12 +111,17 @@ func newInitCmd(c *cli) *cobra.Command {
 			"reads the home's env file — with no ENV_FILE for the default home, and with ENV_FILE=<home>/.env\n" +
 			"when --home named another; with --docker the compose files too, and the database they\n" +
 			"start — its data on a named volume, or with --data-dir on a directory of yours; with --database URL\n" +
-			"(a postgres:// address) nothing is started, and a systemd user unit is written for capsa serve.\n" +
+			"(a postgres:// address) nothing is started, and a systemd user unit for capsa serve is written where\n" +
+			"systemd answers (Linux), nowhere else.\n" +
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
 			"terminal and shown once — and two tokens, admin and agent, shown once. A home that holds an env\n" +
 			"file is written again with --yes alone. At a terminal, with neither --docker nor --database, the setup asks\n" +
 			"the way first (the database, then the embeddings and a reranker; on stderr; q ends it) and sets what those\n" +
-			"flags and the settings would set; with a flag, or without a terminal, no question is asked.\n" +
+			"flags and the settings would set. The setup then offers by name the clients it finds on the PATH (claude,\n" +
+			"opencode, codex) and, for each chosen one, writes the entry by the client's own command when you say so\n" +
+			"-- the bridge's: capsa mcp to this machine's server, no database opened by the client; Claude Code's\n" +
+			"plugin is asked after too. The end, on stderr, says what was made, where it lies and what to say to\n" +
+			"the agent; with a flag, or without a terminal, no question is asked.\n" +
 			"No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
@@ -130,7 +135,7 @@ func newInitCmd(c *cli) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&in.home, "home", "", "the home of this installation: its env file (.env, mode 0600), the compose files, the user unit (default ~/.config/capsa)")
 	cmd.Flags().BoolVar(&in.docker, "docker", false, "start capsa and its PostgreSQL database here with Docker Compose (the default when docker is on the PATH and its daemon answers)")
-	cmd.Flags().StringVar(&in.database, "database", "", "a PostgreSQL server that already exists, as a postgres:// address: nothing is started, and a systemd user unit is written")
+	cmd.Flags().StringVar(&in.database, "database", "", "a PostgreSQL server that already exists, as a postgres:// address: nothing is started, and a systemd user unit is written where systemd answers")
 	cmd.Flags().StringVar(&in.goneStore, removedFlagName, "", "")
 	_ = cmd.Flags().MarkHidden(removedFlagName)
 	cmd.Flags().StringVar(&in.httpPort, "http-port", initHTTPPort, "the port capsa answers on, on 127.0.0.1 (CAPSA_HTTP_PORT: the console and MCP at /mcp)")
@@ -934,6 +939,8 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 			return err
 		}
 	}
+	// The flag's client stands apart from the setup's: each is handed its entry once, the flag's as its flags say.
+	flagged := *in
 	for _, cl := range in.clients {
 		// The setup's client: the bridge's entry, written now by the client's own command when the person said so.
 		in.client, in.transport, in.apply = cl.name, transportStdio, cl.writeNow
@@ -942,11 +949,14 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 		}
 		doc.Clients = append(doc.Clients, *doc.Client)
 		doc.Client = nil
+		doc.noteClient(initClientLabel(cl.name), cl.writeNow)
 	}
+	*in = flagged
 	if in.client != "" {
 		if err := c.initClient(ctx, in, agentToken, doc); err != nil {
 			return stop("client", err)
 		}
+		doc.noteClient(initClientLabel(in.client), in.apply)
 	}
 	if in.plugin {
 		// Asked for, never forced: a command that fails is said with its exit status, and the run goes on.
@@ -956,6 +966,7 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 				err, initPluginMarketplace, initPluginName)
 		} else {
 			_, _ = fmt.Fprintf(w, "plugin: capsa's plugin is installed for Claude Code (%s)\n", initPluginName)
+			doc.plugin = true
 		}
 	}
 	printInitDoc(cmd, doc)
@@ -1177,6 +1188,75 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintln(w, initBundlesNote)
 	}
 	_, _ = fmt.Fprintf(w, "next: %scapsa doctor\n", prefix)
+	initPersonEnd(w, doc)
+}
+
+// initAgentSentence is what a person says to the agent once its client has capsa's entry.
+const initAgentSentence = `"Search your capsa memory before you answer, and store in it what is worth keeping."`
+
+// initPersonEnd is the end of a run that made everything, in a person's words on stderr: what was made,
+// where it lies, the line each client's entry leaves, and the sentence to say to the agent. The document on
+// stdout holds what a script reads. No secret is here: the tokens are in the document, shown once.
+func initPersonEnd(w io.Writer, doc *initDoc) {
+	_, _ = fmt.Fprintf(w, "made: %s\n", strings.Join(initMade(doc), "; "))
+	_, _ = fmt.Fprintf(w, "where: %s\n", doc.Home)
+	for _, c := range doc.handed {
+		// The entry reads the token from the client's environment, as the client's own command wrote it.
+		_, _ = fmt.Fprintf(w, "left: %s's entry reads %s from its environment - set it once to the agent token, "+
+			"in the document on stdout (tokens), before the client runs\n", c, tokenEnv)
+	}
+	for _, c := range doc.unwritten {
+		_, _ = fmt.Fprintf(w, "left: %s's entry is in the document on stdout (clients) - add it by hand\n", c)
+	}
+	if len(doc.handed)+len(doc.unwritten) == 0 {
+		_, _ = fmt.Fprintf(w, "left: no client has capsa's entry yet - `%s token create --client NAME` prints one with a new token\n", serverName)
+	}
+	_, _ = fmt.Fprintf(w, "say to the agent: %s\n", initAgentSentence)
+}
+
+// initMade is what a run made, in the order it made it: the env file, the server, the login, the tokens, the
+// bundles and the plugin.
+func initMade(doc *initDoc) []string {
+	envFile := "the home's env file"
+	if doc.Backup != "" {
+		envFile += ", the old one kept as a backup"
+	}
+	out := []string{envFile}
+	switch {
+	case doc.Server.Mode == initModeDocker:
+		out = append(out, "capsa's server, started by Docker Compose")
+	case doc.Server.Unit != "":
+		out = append(out, "a systemd user unit for capsa serve (not enabled)")
+	case doc.Server.Mode == initModeDatabase:
+		out = append(out, "no server started: capsa serve is started by hand")
+	}
+	if doc.Login != "" {
+		login := "the console's login " + doc.Login
+		if doc.Password != "" {
+			login += " (its password in the document, shown once)"
+		}
+		out = append(out, login)
+	}
+	if len(doc.Tokens) > 0 {
+		shown := "in the document, shown once"
+		if slices.ContainsFunc(doc.Tokens, func(t initTokenView) bool { return t.Kept }) {
+			shown = "those that existed kept, the others in the document"
+		}
+		names := make([]string, len(doc.Tokens))
+		for i, t := range doc.Tokens {
+			names[i] = t.Name
+		}
+		out = append(out, "the tokens "+strings.Join(names, " and ")+" ("+shown+")")
+	}
+	for _, imp := range doc.Imports {
+		if imp.Stats != nil {
+			out = append(out, fmt.Sprintf("the bundle %s (%d concepts new)", imp.Slug, imp.Stats.Created))
+		}
+	}
+	if doc.plugin {
+		out = append(out, "capsa's plugin for Claude Code")
+	}
+	return out
 }
 
 // initBundlesNote is said once, by the import that made a bundle: where to
@@ -1213,6 +1293,12 @@ type initDoc struct {
 	Applied *applied         `json:"applied,omitempty"`
 	Imports []initImportView `json:"imports"`
 	Stopped string           `json:"stopped,omitempty"`
+	// handed are the clients whose entry was written by their own command and reads CAPSA_TOKEN from the
+	// client's environment; unwritten, those whose entry is printed in the document, to be added by hand.
+	// plugin says Claude Code's was installed. The document does not carry them: the end on stderr says them.
+	handed    []string
+	unwritten []string
+	plugin    bool
 }
 
 // initProviderView is a provider the env file names: its host, and whether a key is set for it.
@@ -1254,6 +1340,19 @@ type initServerView struct {
 	Encrypted string `json:"encrypted,omitempty"`
 	// compose is Compose's command for the server of a home, as capsa init ran it; the document does not carry it.
 	compose []string
+}
+
+// noteClient remembers, for the end on stderr, how a client was handed its entry: written by the client's own
+// command, or printed in the document to be added by hand. A written entry whose token is in the client's own
+// file (Codex's over stdio) leaves nothing to set and is in neither.
+func (doc *initDoc) noteClient(label string, written bool) {
+	if !written {
+		doc.unwritten = append(doc.unwritten, label)
+		return
+	}
+	if doc.Applied != nil && len(doc.Applied.Env) > 0 {
+		doc.handed = append(doc.handed, label)
+	}
 }
 
 // composeCommand is Compose's command for the server of a home, as its files were given to `up`.

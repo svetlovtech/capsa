@@ -107,6 +107,17 @@ func clientLabel(c foundClient) string {
 	return c.label + " (" + c.exe + ")"
 }
 
+// initClientLabel is a client as the end of a run names it: its name among those the setup offers, elsewhere
+// the name --client knows it by.
+func initClientLabel(name string) string {
+	for _, c := range initFound {
+		if c.name == name {
+			return c.label
+		}
+	}
+	return name
+}
+
 func initFoundWord(found bool) string {
 	if found {
 		return "found"

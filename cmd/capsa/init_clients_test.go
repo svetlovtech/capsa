@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // clientsPath is the PATH of a test of the setup: a directory of the test's own with the named commands on
@@ -182,6 +184,14 @@ func TestInitSetupHandsCapsaToTheClients(t *testing.T) {
 	require.NotNil(t, doc.Applied)
 	assert.Equal(t, exitOK, doc.Applied.ExitCode)
 	assert.NotContains(t, stderr, "plugin:", "claude is not on the PATH: the plugin is not asked of")
+	// The end in a person's words: what was made, where, the line the entry leaves, and the sentence.
+	assert.Contains(t, stderr, "made: the home's env file; capsa's server, started by Docker Compose; the console's login "+doc.Login+
+		" (its password in the document, shown once); the tokens admin and agent (in the document, shown once)\n"+
+		"where: "+doc.Home+"\n"+
+		"left: OpenCode's entry reads CAPSA_TOKEN from its environment - set it once to the agent token, "+
+		"in the document on stdout (tokens), before the client runs\n"+
+		"say to the agent: \"Search your capsa memory before you answer, and store in it what is worth keeping.\"\n")
+	assert.Equal(t, 1, strings.Count(stderr, "left: OpenCode"), "the client's own command ran once")
 
 	// Claude Code chosen and written now, and the plugin asked for: the plugin's commands ran last.
 	doc, stderr, args, _ = run(t, "claude", "1\n\n\n1\ny\ny\n", "0")
@@ -189,11 +199,49 @@ func TestInitSetupHandsCapsaToTheClients(t *testing.T) {
 	assert.Equal(t, "claude-code", doc.Clients[0].Client)
 	assert.Equal(t, "plugin\ninstall\ncapsa@capsa\n", args)
 	assert.Contains(t, stderr, "plugin: capsa's plugin is installed for Claude Code (capsa@capsa)\n")
+	assert.Contains(t, stderr, "the tokens admin and agent (in the document, shown once); capsa's plugin for Claude Code\n")
+	assert.Contains(t, stderr, "left: Claude Code's entry reads CAPSA_TOKEN from its environment")
+	assert.Equal(t, 1, strings.Count(stderr, "left: Claude Code"), "the client's command ran once")
 
 	// No client, the plugin asked for, and its command fails: said with its exit status, and the run ends well.
 	doc, stderr, args, _ = run(t, "claude", "1\n\n\n\ny\n", "4")
 	assert.Empty(t, doc.Clients)
+	assert.Contains(t, stderr, "left: no client has capsa's entry yet - `capsa token create --client NAME` prints one with a new token\n")
 	assert.Equal(t, "plugin\nmarketplace\nadd\nsvetlovtech/capsa\n", args, "the marketplace first, and the plugin never")
 	assert.Contains(t, stderr, "plugin: not installed — `claude plugin marketplace add svetlovtech/capsa` exited 4; "+
 		"by hand: claude plugin marketplace add svetlovtech/capsa && claude plugin install capsa@capsa\n")
+}
+
+// The end of a run is said in a person's words: three lines, and one for each client's entry that leaves
+// something to do. Nothing secret is among them.
+func TestInitPersonEnd(t *testing.T) {
+	doc := &initDoc{Home: "/home/me/capsa", EnvFile: "/home/me/capsa/.env", Backup: "/home/me/capsa/.env.bak",
+		Server: initServerView{Mode: initModeDatabase, Unit: "/home/me/capsa/capsa.service"},
+		Login:  "me", Tokens: []initTokenView{{Name: "admin", Kept: true}, {Name: "agent", Token: "sk-capsa-x"}},
+		Imports: []initImportView{{Slug: "kb", Stats: &service.ImportStats{Created: 12}}},
+		handed:  []string{"OpenCode"}, unwritten: []string{"Claude Code"}}
+	var out bytes.Buffer
+	initPersonEnd(&out, doc)
+	assert.Equal(t, "made: the home's env file, the old one kept as a backup; a systemd user unit for capsa serve (not enabled); "+
+		"the console's login me; the tokens admin and agent (those that existed kept, the others in the document); "+
+		"the bundle kb (12 concepts new)\n"+
+		"where: /home/me/capsa\n"+
+		"left: OpenCode's entry reads CAPSA_TOKEN from its environment - set it once to the agent token, "+
+		"in the document on stdout (tokens), before the client runs\n"+
+		"left: Claude Code's entry is in the document on stdout (clients) - add it by hand\n"+
+		"say to the agent: \"Search your capsa memory before you answer, and store in it what is worth keeping.\"\n", out.String())
+	assert.NotContains(t, out.String(), "sk-capsa-x", "a token is on stderr never")
+
+	// A written entry whose token is in the client's own file leaves nothing; one not written is named.
+	doc = &initDoc{}
+	doc.noteClient("Codex", true)
+	assert.Empty(t, doc.handed)
+	assert.Empty(t, doc.unwritten)
+	doc.Applied = &applied{Env: []string{tokenEnv}}
+	doc.noteClient("OpenCode", true)
+	doc.noteClient("Codex", false)
+	assert.Equal(t, []string{"OpenCode"}, doc.handed)
+	assert.Equal(t, []string{"Codex"}, doc.unwritten)
+	assert.Equal(t, "OpenCode", initClientLabel("opencode"))
+	assert.Equal(t, "cursor", initClientLabel("cursor"))
 }
