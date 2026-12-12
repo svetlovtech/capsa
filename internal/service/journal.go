@@ -85,20 +85,21 @@ func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, 
 }
 
 // PruneJournal deletes the journal's rows older than before — pages of store.JournalPrunePage while one
-// comes back full, at most prunePages — and returns how many it deleted: the worker's retention.
-func (s *Service) PruneJournal(ctx context.Context, before time.Time) (int, error) {
-	deleted := 0
+// comes back full, at most prunePages — and returns how many it deleted, and whether the pass stopped at
+// its cap with a page still full: rows older than before may still stand, and the caller goes on. The
+// worker's retention.
+func (s *Service) PruneJournal(ctx context.Context, before time.Time) (deleted int, more bool, err error) {
 	for range prunePages {
 		n, err := s.repo.PruneJournal(ctx, before, store.JournalPrunePage)
 		if err != nil {
-			return deleted, wrap("the journal's prune", err)
+			return deleted, false, wrap("the journal's prune", err)
 		}
 		deleted += n
 		if n < store.JournalPrunePage {
-			break
+			return deleted, false, nil
 		}
 	}
-	return deleted, nil
+	return deleted, true, nil
 }
 
 // TokenUsed notes an authenticated use of a token, on /mcp and on either door of the API: the token's

@@ -340,6 +340,17 @@ func TestWorkerPrunesTheJournal(t *testing.T) {
 			wantOldestAge: 89 * day,
 		},
 		{
+			// A page of store.JournalPrunePage and ten pages a pass: a backlog over the cap is taken over
+			// two passes, and the second runs on the worker's next tick — the hour's wait begins once no
+			// expired row stands.
+			name:          "a backlog over the cap of one pass: the next tick goes on",
+			retention:     defaultJournalRetentionDays,
+			seeded:        []seed{{10*store.JournalPrunePage + 1, 91 * day}, {1, 0}},
+			lines:         []string{pruned + "10000", pruned + "1"},
+			wantRows:      1,
+			wantOldestAge: 0,
+		},
+		{
 			name:          "0 keeps every row: the prune is off",
 			retention:     0,
 			seeded:        []seed{{3, 91 * day}, {3, 89 * day}, {1, 0}},

@@ -310,8 +310,9 @@ func (s *Server) pruneQueryLog(ctx context.Context) {
 }
 
 // pruneJournal is the journal's retention, the query log's twin: at most ten pages a run, at 0 nothing is
-// deleted, and never more often than once an hour after the first pass. A failure is one line and never
-// stops the worker.
+// deleted, and never more often than once an hour after a pass — unless the pass stopped at its cap with
+// a page still full: the worker's next pass goes on, and the hour's wait begins once no expired row stands.
+// A failure is one line and never stops the worker.
 func (s *Server) pruneJournal(ctx context.Context) {
 	days := s.cfg.JournalRetentionDays
 	if days <= 0 || (!s.prunedJournalAt.IsZero() && time.Since(s.prunedJournalAt) < queryLogPruneInterval) {
@@ -319,7 +320,7 @@ func (s *Server) pruneJournal(ctx context.Context) {
 	}
 	now := time.Now()
 	s.prunedJournalAt = now
-	n, err := s.svc.PruneJournal(ctx, now.Add(-time.Duration(days)*24*time.Hour))
+	n, more, err := s.svc.PruneJournal(ctx, now.Add(-time.Duration(days)*24*time.Hour))
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			s.logger.Warn("capsa: pruning the journal", "error", err)
@@ -328,6 +329,9 @@ func (s *Server) pruneJournal(ctx context.Context) {
 	}
 	if n > 0 {
 		s.logger.Info("capsa: journal rows pruned", "count", n)
+	}
+	if more {
+		s.prunedJournalAt = time.Time{} // expired rows still stand: the next pass of the worker goes on
 	}
 }
 

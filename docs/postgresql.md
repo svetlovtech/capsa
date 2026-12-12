@@ -805,7 +805,10 @@ nothing from the answer, and the row is lost — the gap a lost row leaves in
 `seq` is read by nothing. A page is read from the newest number backwards only
 by its cursor: `since` absent is a baseline at the head, and the rows come
 oldest first. The worker deletes the rows older than
-`CAPSA_JOURNAL_RETENTION_DAYS`, pages of a thousand, as it prunes the query log.
+`CAPSA_JOURNAL_RETENTION_DAYS`, pages of a thousand, as it prunes the query
+log — ten pages a pass, and a pass that stops at that cap with a page still
+full runs again on the worker's next pass; the hour between two passes begins
+once no expired row stands.
 
 ## 8. The users
 
