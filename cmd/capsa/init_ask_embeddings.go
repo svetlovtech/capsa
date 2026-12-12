@@ -121,6 +121,27 @@ func savedDim(environ []string, old []envLine) (dim int, refused string) {
 	return capsa.VectorDim, "a value that is not a number"
 }
 
+// savedRaw is a saved setting as it stands, for one the service reads with no space taken off: the
+// environment's value when it is not blank, else the env file's.
+func savedRaw(environ []string, old []envLine, key string) string {
+	if v := envSetting(environ, key); strings.TrimSpace(v) != "" {
+		return v
+	}
+	return oldValue(old, key)
+}
+
+// savedInputType is what the probe sends for input_type and the service reads for the value saved:
+// the value as it stands, parsed as the service parses it (capsa.ParseEmbeddingsInputType). The
+// second answer names a value the service refuses; the probe sends the default for it.
+func savedInputType(environ []string, old []envLine) (on bool, refused string) {
+	raw := savedRaw(environ, old, initKeyEmbedInput)
+	on, err := capsa.ParseEmbeddingsInputType(raw)
+	if err != nil {
+		return true, raw
+	}
+	return on, ""
+}
+
 // oldFile reads the env file the home holds; a file that is not there or does not parse answers none
 // of it, as the run would keep it.
 func (in *initOptions) oldFile() []envLine {
@@ -253,12 +274,9 @@ func (in *initOptions) askEmbeddingsEndpoint(ctx context.Context, ask initAsker,
 	// The probe asks what the saved configuration will: the width the env file saves — the one that
 	// stands when the service takes it, the product's when none does or the one named is refused.
 	dim, _ := savedDim(os.Environ(), in.oldFile())
-	// input_type as the service will send it: on unless the saved configuration names it off; a value
-	// that is not a boolean is the default, and the configuration refuses it later.
-	inputType := true
-	if b, perr := strconv.ParseBool(strings.TrimSpace(in.saved(initKeyEmbedInput))); perr == nil {
-		inputType = b
-	}
+	// input_type as the service reads what is saved: the value as it stands, no space taken off — a value
+	// that is not a boolean is the default for the probe, and named as one the service refuses.
+	inputType, _ := savedInputType(os.Environ(), in.oldFile())
 	err = initTryEmbed(ctx, &embed.OpenAIConfig{BaseURL: base, APIKey: key, Model: model, Dim: dim,
 		InputType: inputType, Timeout: initTryTimeout, Attempts: 1})
 	if err == nil {

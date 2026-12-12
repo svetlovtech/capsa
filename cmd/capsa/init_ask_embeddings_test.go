@@ -306,6 +306,41 @@ func TestInitWidthBoundsAreTheServiceOnes(t *testing.T) {
 	}
 }
 
+// input_type: the wizard reads the saved value as the service does — the same spellings, no space taken
+// off, empty unset. What the probe sends is what the service reads from the file, and a value the service
+// refuses is the one the wizard names.
+func TestInitInputTypeReadAsTheServiceReadsIt(t *testing.T) {
+	clearSettings(t)
+	for name, line := range map[string]string{
+		"true, a space before it":       "CAPSA_EMBEDDINGS_INPUT_TYPE=' true'\n",
+		"1":                             "CAPSA_EMBEDDINGS_INPUT_TYPE=1\n",
+		"on, which the service refuses": "CAPSA_EMBEDDINGS_INPUT_TYPE=on\n",
+		"TRUE":                          "CAPSA_EMBEDDINGS_INPUT_TYPE=TRUE\n",
+		"empty, which is unset":         "",
+		"false":                         "CAPSA_EMBEDDINGS_INPUT_TYPE=false\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), initEnvName)
+			require.NoError(t, os.WriteFile(file, []byte(initKeyDatabaseURL+"=postgres://capsa@127.0.0.1:5432/capsa\n"+line), 0o600))
+			t.Setenv("ENV_FILE", file)
+			cfg, _, err := capsa.LoadConfigFrom(file)
+			old := oldEnv([]byte(line))
+			raw := ""
+			if len(old) == 1 {
+				raw = old[0].value
+			}
+			on, refused := savedInputType(nil, old)
+			if err != nil {
+				require.ErrorContains(t, err, initKeyEmbedInput+" must be a boolean")
+				assert.Equal(t, raw, refused, "the wizard names the value the service refuses")
+				return
+			}
+			assert.Empty(t, refused)
+			assert.Equal(t, cfg.EmbeddingsInputType, on, "the probe sends what the service reads")
+		})
+	}
+}
+
 // exportedNote is the line the default home's document adds for a setting the shell holds over the file's line.
 func exportedNote(key string) string {
 	return key + " is exported in this shell and wins over the default home's env file: every later capsa " +

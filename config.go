@@ -62,6 +62,17 @@ func EmbeddingsDimBounds() (min, max int) {
 	return minEmbeddingsDim, maxEmbeddingsDim
 }
 
+// ParseEmbeddingsInputType reads CAPSA_EMBEDDINGS_INPUT_TYPE as the service
+// does: empty is unset and the default stands; a value is parsed as written,
+// no space taken off. `capsa init` reads a saved value through it alone, so
+// the wizard and the service refuse the same spellings.
+func ParseEmbeddingsInputType(v string) (bool, error) {
+	if v == "" {
+		return defaultEmbeddingsInputType, nil
+	}
+	return strconv.ParseBool(v)
+}
+
 // VectorDim is the shipped width of an embedding vector: the default model's
 // own, asked for when CAPSA_EMBEDDINGS_DIM is unset. A change of width makes
 // every vector again by `capsa index`.
@@ -475,9 +486,11 @@ func (c *Config) readEmbeddings() error {
 	}
 	c.EmbeddingsTimeout = time.Duration(timeout) * time.Second
 	if v := os.Getenv("CAPSA_EMBEDDINGS_INPUT_TYPE"); v != "" {
-		if c.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
+		on, perr := ParseEmbeddingsInputType(v)
+		if perr != nil {
 			return fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
+		c.EmbeddingsInputType = on
 	}
 	price, err := priceEnv("CAPSA_EMBEDDINGS_USD_PER_MTOK")
 	if err != nil {
