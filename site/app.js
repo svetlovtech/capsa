@@ -73,3 +73,27 @@ document.querySelectorAll("[data-copy]").forEach((copy) => {
     }, 2400);
   });
 });
+
+
+const menu = document.querySelector('.menu')
+const navigation = document.querySelector('#nav')
+menu.hidden = false
+function expand(open) {
+  menu.setAttribute('aria-expanded', String(open))
+  navigation.classList.toggle('expanded', open)
+}
+menu.addEventListener('click', () => expand(menu.getAttribute('aria-expanded') !== 'true'))
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+    expand(false)
+    menu.focus()
+  }
+})
+document.addEventListener('click', event => {
+  if (!menu.contains(event.target)) expand(false)
+})
+document.querySelectorAll('[data-note]').forEach(link => {
+  link.addEventListener('click', () => {
+    document.getElementById(link.dataset.note).checked = true
+  })
+})

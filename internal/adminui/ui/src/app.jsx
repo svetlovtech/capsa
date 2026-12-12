@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, onForbidden, onUnauthorized } from './api.js'
 import { icon } from './icons.jsx'
+import { Weave } from './weave.jsx'
 import { Login } from './login.jsx'
 import { NavContext, useRoute } from './router.jsx'
 import { Shell } from './shell.jsx'
@@ -16,11 +17,16 @@ import { Failure, Loading } from './ui.jsx'
 function Gate({ children }) {
   return (
     <main id="main" className="gate" tabIndex={-1}>
-      <p className="brand gate-brand">
-        <span className="brand-mark">{icon('caps')}</span>
-        capsa<span className="wordmark-sub">admin</span>
-      </p>
-      {children}
+      <div className="gate-art">
+        <Weave />
+        <p>Shared memory for<br />your team<span>.</span></p>
+      </div>
+      <div className="gate-content">
+        <p className="brand gate-brand">
+          <span className="brand-mark">{icon('caps')}</span>capsa
+        </p>
+        {children}
+      </div>
     </main>
   )
 }
