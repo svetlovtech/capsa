@@ -19,6 +19,8 @@ readonly START_BOUND=30
 readonly STOP_BOUND=30
 # Seconds the server is given to end once it is asked; its own bound is ten.
 readonly SERVER_BOUND=15
+# Seconds at most between two tests of a stop while the two live.
+readonly WAIT_TICK=1
 
 # The two processes: the postmaster and the server, as the entrypoint started them.
 pg_pid=''
@@ -69,7 +71,15 @@ defaults() {
 	: "${CAPSA_HTTP_ADDR:=0.0.0.0:8116}"
 	export CAPSA_HTTP_ADDR
 	if [ -z "${CAPSA_DATABASE_URL:-}" ]; then
-		CAPSA_DATABASE_URL="postgres://$(urlencode "$POSTGRES_USER"):$(urlencode "$POSTGRES_PASSWORD")@127.0.0.1:${PGPORT:-5432}/$(urlencode "$POSTGRES_DB")"
+		# One piece by one simple command. Three command substitutions in one
+		# word ended the shell with 2 when a stop came while two of them
+		# were still to run: the pieces are made apart and joined in an
+		# assignment alone, so a stop lands between simple commands.
+		local user password database
+		user="$(urlencode "$POSTGRES_USER")"
+		password="$(urlencode "$POSTGRES_PASSWORD")"
+		database="$(urlencode "$POSTGRES_DB")"
+		CAPSA_DATABASE_URL="postgres://${user}:${password}@127.0.0.1:${PGPORT:-5432}/${database}"
 		export CAPSA_DATABASE_URL
 	fi
 	: "${READINESS_ADDR:=http://$(probe_host):${CAPSA_HTTP_ADDR##*:}/readyz}"
@@ -89,36 +99,38 @@ stop_postgres() {
 	say "PostgreSQL did not stop in ${STOP_BOUND} seconds"
 }
 
-# The server is asked to stop, and waited for as long as SERVER_BOUND.
+# The server is asked to stop and waited for as long as SERVER_BOUND.
 stop_server() {
 	[ -n "$cap_pid" ] || return 0
 	alive "$cap_pid" || return 0
-	kill -TERM "$cap_pid" 2> /dev/null || :
 	reap_server
 }
 
-# Waits for the server, its stop already asked, as long as SERVER_BOUND, and
-# kills it when the bound runs out: the stop of PostgreSQL behind it never
-# waits without end. `wait` is not what waits: a signal that comes for this
-# shell ends a `wait` with 128 and the signal's number while the server
+# Waits for the server as long as SERVER_BOUND and asks it again while it
+# lives: a TERM lost in the instant of the launch — the shell forked for the
+# server has the trap for a moment before it execs — is followed by another.
+# It is killed when the bound runs out: the stop of PostgreSQL behind it
+# never waits without end. `wait` is not what waits: a signal that comes for
+# this shell ends a `wait` with 128 and the signal's number while the server
 # lives, which is not its end. It is asked for the code once the server is
 # gone, and answers at once.
 reap_server() {
 	for ((i = 0; i < SERVER_BOUND * 4; i++)); do
 		alive "$cap_pid" || return 0
+		kill -TERM "$cap_pid" 2> /dev/null || :
 		sleep 0.25
 	done
+	alive "$cap_pid" || return 0
 	say "the server did not stop in ${SERVER_BOUND} seconds"
 	kill -KILL "$cap_pid" 2> /dev/null || :
 }
 
-# It ends well whatever it finds: under `set -e` a handler's status is the
-# shell's own.
+# A stop is marked and nothing else: the work it asks for is the main flow's
+# — the server is asked by reap_server — and the EXIT trap's. The handler is
+# one simple command wherever the signal finds the shell, and it ends well:
+# under `set -e` a handler's status is the shell's own.
 on_signal() {
 	stopping=1
-	if [ -n "$cap_pid" ]; then
-		kill -TERM "$cap_pid" 2> /dev/null || :
-	fi
 	return 0
 }
 
@@ -175,26 +187,36 @@ main() {
 	fi
 
 	defaults
+	# A stop that came while the defaults were made is answered here: the
+	# server is never launched for a stop, and 0 is the code of a stop.
+	if [ "$stopping" = 1 ]; then
+		say "stopped before the server ran"
+		return 0
+	fi
 	"$CAPSA" serve &
 	cap_pid=$!
-	# A stop that came between the test above and this line found no server
-	# to signal: it is forwarded, or the loop below would wait without end.
-	if [ "$stopping" = 1 ]; then
-		kill -TERM "$cap_pid" 2> /dev/null || :
-	fi
 
-	# The loop ends when one of the two is gone. A stop asked: the server ends
-	# first and its code is the container's. Otherwise, whichever ended, the
-	# container ends with 1: never a container where one lives alone.
-	local code=0
+	# The loop ends when one of the two is gone. A stop asked: the server is
+	# asked by reap_server — again when its first TERM was lost in the
+	# launch — and its code is the container's. Otherwise, whichever ended,
+	# the container ends with 1: never a container where one lives alone.
+	local code=0 sleeper=''
 	while alive "$pg_pid" && alive "$cap_pid"; do
 		if [ "$stopping" = 1 ]; then
 			reap_server
 			{ wait "$cap_pid"; } 2> /dev/null && code=0 || code=$?
 			break
 		fi
+		# A stop recorded before the wait began is a signal handled already:
+		# it ends no wait. A sleeper is made for every wait and never asked for
+		# life and kept: made right before its wait, it ends WAIT_TICK after it
+		# was forked, and the wait ends with it — the test above is asked again.
+		# The one of the wait before ended by itself and was reaped with it. A
+		# child's end and a signal still end the wait at once.
+		sleep "$WAIT_TICK" & sleeper=$!
 		{ wait -n; } 2> /dev/null || :
 	done
+	[ -z "$sleeper" ] || kill "$sleeper" 2> /dev/null || :
 	if ! alive "$pg_pid"; then
 		say "PostgreSQL ended: the container stops"
 		stop_server
