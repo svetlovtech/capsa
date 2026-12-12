@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
+A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.
+
 ### Added
 
 - **mcp** — `memory_health` takes `review`: beside a bundle's hygiene, a page of the bundle's review — its candidates, the concepts that carry a finding of one of six rules of the linter (`stale`, `shared_title`, `superseded_loop`, `links_to_deprecated`, `island`, `dangling_link`), ranked the rare and the grave first and then by path. A candidate is a path, a type, a status, a version and, a reason, its rule and its figures — the count of findings and `age_days`, the days since the last write: identifiers alone, no title and no line of a body, and never a verdict. `review` names one reason or `all`, a page is 50 by default and at most 100, the cursor is `memory_list`'s and is refused with another bundle or reason. Without `review` the answer is as it was. One lint — the hygiene's — and one read of each candidate with the content that was linted, and nothing written ([docs/mcp.md](docs/mcp.md) §6, [docs/design.md](docs/design.md) §7).
@@ -469,7 +473,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.6.0
 [0.5.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.2
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
