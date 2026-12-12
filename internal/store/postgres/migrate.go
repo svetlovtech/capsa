@@ -338,6 +338,27 @@ func (s *Store) MigrateBase(ctx context.Context, b *store.Bundle, homeURL string
 	return moved, nil
 }
 
+// holdBase is the write's side of a base's move: the first statement of every transaction that writes a base's rows
+// in the home. The registry's row is taken FOR SHARE and read, and the share stands to the transaction's end — a
+// move takes the row FOR UPDATE first, so it waits for the write, and the write's rows are in its copy. A write that
+// comes while a move holds the row waits here, and reads the row again under READ COMMITTED when the move has
+// committed: it names a database then, and the write answers ErrMoved and nothing of it is written — the caller
+// sends the write to the store the row names. A base whose row does not stand answers ErrNotFound.
+func holdBase(ctx context.Context, tx *sql.Tx, id string) error {
+	var named *string
+	err := tx.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = $1 FOR SHARE`, id).Scan(&named)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	if err != nil {
+		return mapErr(err)
+	}
+	if named != nil {
+		return fmt.Errorf("%w: it names the database %s", store.ErrMoved, *named)
+	}
+	return nil
+}
+
 // dropUnregistered drops a database while the registry names it for no base, and says whether it did: the database
 // of a move that did not end, which nothing was routed into. One a base is registered in is never dropped here.
 func (s *Store) dropUnregistered(ctx context.Context, name string) (bool, error) {
@@ -357,11 +378,14 @@ func (s *Store) dropUnregistered(ctx context.Context, name string) (bool, error)
 // moveBase is the move itself once the base's database stands and dst is its store: the home's transaction, the
 // copy, the verification and the home's forgetting. It answers with the transaction rolled back when it fails.
 //
-// The base is held against writes from the first statement: the tables that hold a base's rows are locked under
-// SHARE, which every INSERT, UPDATE and DELETE and every row lock of another transaction waits for, and then the
-// base's row is taken FOR UPDATE, as a deletion of the base takes it. The tables are locked before the row: a write
-// waiting for the row holds nothing the tables' lock waits for. Every write that stood in flight has ended when the
-// lock is granted, so the rows the copy reads are the base's whole.
+// The base is held against writes from the first statement: its row is taken FOR UPDATE, as a deletion of the base
+// takes it, and then the tables that hold a base's rows are locked under SHARE, which every INSERT, UPDATE and
+// DELETE and every row lock of another transaction waits for. The row comes first: every write of the base's rows
+// holds the row FOR SHARE while it runs (holdBase), so the move holding the tables while it waited for a share of
+// the row would stand in a cycle with a write that passed its share and asked a table. A write that passed its share
+// before the move ends while the move waits at the row — and is in the copy; one that comes after waits there and
+// reads the row as the move left it. Every write that stood in flight has ended when the tables are granted, so the
+// rows the copy reads are the base's whole.
 func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst *Store, audit store.AuditRow, moved *store.BaseMigration) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
@@ -373,9 +397,6 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 		return mapErr(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `LOCK TABLE `+heldTables+` IN SHARE MODE`); err != nil {
-		return fmt.Errorf("hold the base against writes: %w", mapErr(err))
-	}
 	var named *string
 	if err := tx.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = $1 FOR UPDATE`, b.ID).Scan(&named); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -385,6 +406,9 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 	}
 	if named != nil {
 		return fmt.Errorf("%w: it names the database %s", store.ErrMoved, *named)
+	}
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE `+heldTables+` IN SHARE MODE`); err != nil {
+		return fmt.Errorf("hold the base against writes: %w", mapErr(err))
 	}
 	// The audit lock, held to the commit: no row of any log in the home takes a number meanwhile, so the one read
 	// now is the one the move's row takes in both.

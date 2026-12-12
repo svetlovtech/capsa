@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -313,4 +314,82 @@ func TestMigrateBaseTakesBackWhatItMade(t *testing.T) {
 	stands, err = s.HasDatabase(ctx, name)
 	require.NoError(t, err)
 	assert.True(t, stands)
+}
+
+// waitForAWaiter blocks until a session of this database waits on a lock: the write the test sent against a row it
+// holds has reached that row. It fails the test when none waits in time.
+func waitForAWaiter(t *testing.T, db *sql.DB) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var waiting int
+		err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE NOT l.granted AND a.datname = current_database()`).Scan(&waiting)
+		require.NoError(t, err)
+		if waiting > 0 {
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "no session waited on the row")
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A write of a base's rows holds the registry's row while it runs: sent while a move holds that row — taken here by
+// a transaction of the test's own — it waits, told by the server's locks and never by a sleep, and writes nothing
+// meanwhile; and when the move has committed and the registry names a database, the write reads the row again and
+// answers ErrMoved: nothing of it lands in the home. A write that comes after answers the same before anything is
+// written, a single one and a list alike.
+func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
+	s, db, _, name, _ := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	fresh := &store.Concept{BundleID: "b1", Path: "new", Type: "Concept", Title: "new", Status: "stable", ContentHash: "new"}
+	other := &store.Concept{BundleID: "b1", Path: "other", Type: "Concept", Title: "other", Status: "stable", ContentHash: "other"}
+
+	// The move's first lock: the registry's row FOR UPDATE, left open as a move holds it while it copies.
+	held, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Rollback() })
+	var named *string
+	require.NoError(t, held.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1' FOR UPDATE`).Scan(&named))
+
+	done := make(chan error, 2)
+	go func() {
+		_, err := s.UpsertConceptIn(ctx, fresh, b, "agent", store.WriteOptions{})
+		done <- err
+	}()
+	go func() {
+		_, _, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: other, Options: store.WriteOptions{}}}, b, "agent")
+		done <- err
+	}()
+	waitForAWaiter(t, db)
+	var there int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE bundle_id = 'b1' AND path IN ('new', 'other')`).Scan(&there))
+	assert.Zero(t, there, "nothing is written while the writes wait")
+	select {
+	case err := <-done:
+		t.Fatalf("a write ended while the row was held: %v", err)
+	default:
+	}
+	// The move commits: the registry names the database, and the home forgot the base's rows.
+	_, err = held.ExecContext(ctx, `UPDATE bundles SET database = $1 WHERE id = 'b1'`, name)
+	require.NoError(t, err)
+	require.NoError(t, held.Commit())
+	for range 2 {
+		require.ErrorIs(t, <-done, store.ErrMoved)
+	}
+
+	// A write that comes after the move answers the same before anything is read, and nothing lands in the home.
+	_, err = s.UpsertConceptIn(ctx, fresh, b, "agent", store.WriteOptions{})
+	assert.ErrorIs(t, err, store.ErrMoved)
+	_, at, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: other, Options: store.WriteOptions{}}}, b, "agent")
+	assert.Equal(t, 0, at)
+	assert.ErrorIs(t, err, store.ErrMoved)
+	left, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, left["concepts"], "the home holds the base's concepts as they stood")
+
+	// A base whose row is gone is refused as unknown, before anything is written.
+	_, err = s.UpsertConceptIn(ctx, fresh, &store.Bundle{ID: "nobody", Slug: "nobody", CreatedAt: time.Now()}, "agent", store.WriteOptions{})
+	assert.ErrorIs(t, err, store.ErrNotFound)
 }
