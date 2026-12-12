@@ -20,10 +20,11 @@ var published = map[string]string{
 	"internal/store/postgres/testdata/en_stems.txt":      "8bb926ad62d3f4bb067f530ae754cee26ecd48de56192629af4dba32c34991a6",
 }
 
-// isPublished says whether a file is the publication's bytes under the name they have in the tree.
+// isPublished says whether a file is the publication's bytes under the name they have in the tree — as a walk
+// gives it on a system, its separators and all.
 func isPublished(path string, data []byte) bool {
 	sum := sha256.Sum256(data)
-	return published[path] == hex.EncodeToString(sum[:])
+	return published[filepath.ToSlash(path)] == hex.EncodeToString(sum[:])
 }
 
 // No file of the tree names another database: capsa stores on PostgreSQL, and
@@ -78,8 +79,8 @@ func TestTheTreeNamesOneStore(t *testing.T) {
 }
 
 // TestThePublicationIsBoundToItsBytes pins what the guard passes by: a file of the published list while its
-// bytes are the publication's, and nothing else — not the same bytes under another name, not the same name
-// with one byte more.
+// bytes are the publication's — under the name a walk gives it on this system — and nothing else: not the same
+// bytes under another name, not the same name with one byte more.
 func TestThePublicationIsBoundToItsBytes(t *testing.T) {
 	if len(published) != 2 {
 		t.Fatalf("the published list names %d files, 2 are the stemmer's", len(published))
@@ -91,6 +92,10 @@ func TestThePublicationIsBoundToItsBytes(t *testing.T) {
 		}
 		if !isPublished(path, data) {
 			t.Errorf("%s is not the publication's bytes under its name", path)
+		}
+		// The name a walk gives it: with the system's separators, as the guard asks.
+		if !isPublished(filepath.FromSlash(path), data) {
+			t.Errorf("%s is not the publication's bytes under the name a walk gives it on this system", path)
 		}
 		if isPublished(path+".txt", data) {
 			t.Errorf("the bytes of %s pass under another name", path)
