@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -14,7 +15,18 @@ import (
 // superuser has — and names the role, for the grant an administrator runs. A base is refused before anything is
 // written when the answer is no.
 func (s *Store) CreateDatabaseRight(ctx context.Context) (role string, may bool, err error) {
-	if err := s.db.QueryRowContext(ctx, `SELECT rolname, rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&role, &may); err != nil {
+	return createDatabaseRight(ctx, s.db)
+}
+
+// execer is what a statement that names no result is sent through: the store's pool, or the home's as a restore
+// holds it.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// createDatabaseRight is CreateDatabaseRight on any pool of the server: the store's, or the home's as a restore holds it.
+func createDatabaseRight(ctx context.Context, q querier) (role string, may bool, err error) {
+	if err := q.QueryRowContext(ctx, `SELECT rolname, rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&role, &may); err != nil {
 		return "", false, fmt.Errorf("the role's right to make a database: %w", mapErr(err))
 	}
 	return role, may, nil
@@ -22,11 +34,16 @@ func (s *Store) CreateDatabaseRight(ctx context.Context) (role string, may bool,
 
 // HasDatabase says whether a database of the name stands on the server.
 func (s *Store) HasDatabase(ctx context.Context, name string) (bool, error) {
+	return hasDatabase(ctx, s.db, name)
+}
+
+// hasDatabase is HasDatabase on any pool of the server.
+func hasDatabase(ctx context.Context, q querier, name string) (bool, error) {
 	if err := CheckDatabaseName(name); err != nil {
 		return false, fmt.Errorf("%q %w", name, err)
 	}
 	var stands bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&stands); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&stands); err != nil {
 		return false, fmt.Errorf("the database %s: %w", name, mapErr(err))
 	}
 	return stands, nil
@@ -36,11 +53,16 @@ func (s *Store) HasDatabase(ctx context.Context, name string) (bool, error) {
 // at — nothing is applied in it. The template may be held by no other session: the server refuses one that is.
 // The database is the role's, and its connection string is InDatabase of the home's.
 func (s *Store) CreateDatabase(ctx context.Context, name, template string) error {
+	return createDatabase(ctx, s.db, name, template)
+}
+
+// createDatabase is CreateDatabase on any pool of the server.
+func createDatabase(ctx context.Context, q execer, name, template string) error {
 	quoted, template, err := twoDatabases(name, template)
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `CREATE DATABASE `+quoted+` TEMPLATE `+template); err != nil {
+	if _, err := q.ExecContext(ctx, `CREATE DATABASE `+quoted+` TEMPLATE `+template); err != nil {
 		return fmt.Errorf("make the database %s: %w", name, mapErr(err))
 	}
 	return nil
@@ -66,11 +88,16 @@ func CreateExtensions(ctx context.Context, dsn string) error {
 // DropDatabase drops a database with the connections still open on it: a base is deleted while a request may hold
 // its store, and the store is closed first — the connections are ended here all the same.
 func (s *Store) DropDatabase(ctx context.Context, name string) error {
+	return dropDatabase(ctx, s.db, name)
+}
+
+// dropDatabase is DropDatabase on any pool of the server.
+func dropDatabase(ctx context.Context, q execer, name string) error {
 	quoted, err := quoteDatabase(name)
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `DROP DATABASE `+quoted+` WITH (FORCE)`); err != nil {
+	if _, err := q.ExecContext(ctx, `DROP DATABASE `+quoted+` WITH (FORCE)`); err != nil {
 		return fmt.Errorf("drop the database %s: %w", name, mapErr(err))
 	}
 	return nil

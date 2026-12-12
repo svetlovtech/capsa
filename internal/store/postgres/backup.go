@@ -21,8 +21,9 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-// The archive of `capsa backup`: every table of every database the configuration names, each database read in one
-// snapshot through the driver's own COPY in its binary form. restore.go loads it back.
+// The archive of `capsa backup`: every table of every database the configuration names and of every base's database
+// the registry of the home names, each database read in one snapshot through the driver's own COPY in its binary
+// form. restore.go loads it back.
 //
 // An archive, in order: the signature; the manifest's length in eight bytes; the manifest, a JSON document; then
 // the data, a database after the other as the manifest names them — a table's bytes under their length in eight
@@ -46,6 +47,9 @@ const (
 	seqBytes = 9
 	// ledgerTable is the table the ledger is read from: the one a start makes first.
 	ledgerTable = "schema_migrations"
+	// baseDatabaseVersion is the migration that gave the registry its column naming a base's database of its own
+	// (0015_base_database.sql): a home whose ledger stops before it has no base outside it.
+	baseDatabaseVersion = 15
 )
 
 var (
@@ -108,6 +112,10 @@ type DatabaseBackup struct {
 	// Tables are in name order, with their rows; Sequences are their names, in name order.
 	Tables    []TableCount `json:"tables"`
 	Sequences []string     `json:"sequences,omitempty"`
+	// Base says the database is a base's own: the registry of the home names it, where the configuration names every
+	// other one. It stands last, and only such an entry carries the key: an installation with no base outside the
+	// home gives the archive it gave before the key stood. A reader made before the key ignores it.
+	Base bool `json:"base,omitempty"`
 }
 
 // Manifest is at the head of an archive: the capsa that made it, what it read of each database — the server's
@@ -168,6 +176,14 @@ type snapshot struct {
 	seqs   []sequence
 }
 
+// baseRow is a row of the registry that names a database of its own: the base, and whether the server has it.
+type baseRow struct {
+	id       string
+	slug     string
+	database string
+	there    bool
+}
+
 // archiveOut writes an archive in order: the head, the data under one hash, the digest patched into the head.
 type archiveOut struct {
 	file *os.File
@@ -197,6 +213,12 @@ func (o *archiveOut) raw(p []byte) (int, error) {
 // nothing blocked for the reader. The tables are the schema's, read from the catalog and held against the ledger: a
 // table the archive does not carry ends the backup with an error naming it. Nothing is written before every
 // database is read; on an error what stands is the caller's to remove.
+//
+// The first source is the home. Its own snapshot names the bases outside it — every row of the registry that names a
+// database, in the registry's order — and a source follows for each, after those the configuration names: the bases
+// the archive holds are those that one reading names. The setting CAPSA_DATABASE_PER_BASE decides nothing here. A
+// base whose row names a database the server does not have, or one whose name the configuration gives to another
+// database, ends the backup naming the base.
 func Backup(ctx context.Context, file *os.File, about About, sources []Source) (Manifest, error) {
 	m := Manifest{Format: archiveFormat, Capsa: about.Build, EmbeddingsModel: about.Model, EmbeddingsWidth: about.Width}
 	if len(sources) == 0 {
@@ -208,7 +230,11 @@ func Backup(ctx context.Context, file *os.File, about About, sources []Source) (
 			s.close()
 		}
 	}()
+	taken := make(map[string]bool, len(sources))
 	for _, src := range sources {
+		taken[src.Name] = true
+	}
+	for i, src := range sources {
 		s, err := openSnapshot(ctx, src)
 		if err != nil {
 			return Manifest{}, err
@@ -217,6 +243,38 @@ func Backup(ctx context.Context, file *os.File, about About, sources []Source) (
 		m.Databases = append(m.Databases, s.info)
 		for _, t := range s.info.Tables {
 			m.Rows += t.Rows
+		}
+		if i > 0 {
+			continue
+		}
+		bases, err := s.bases(ctx)
+		if err != nil {
+			return Manifest{}, err
+		}
+		for _, b := range bases {
+			switch {
+			case taken[b.database]:
+				return Manifest{}, fmt.Errorf("the base %s (%s) names the database %s, and the archive gives that name to another database",
+					b.slug, b.id, b.database)
+			case !b.there:
+				return Manifest{}, fmt.Errorf("the base %s (%s) names the database %s, and the server does not have it", b.slug, b.id,
+					b.database)
+			}
+			own, err := InDatabase(src.URL, b.database)
+			if err != nil {
+				return Manifest{}, fmt.Errorf("the base %s: %w", b.slug, err)
+			}
+			s, err := openSnapshot(ctx, Source{Name: b.database, URL: own})
+			if err != nil {
+				return Manifest{}, fmt.Errorf("the base %s: %w", b.slug, err)
+			}
+			snaps = append(snaps, s)
+			s.info.Base = true
+			taken[b.database] = true
+			m.Databases = append(m.Databases, s.info)
+			for _, t := range s.info.Tables {
+				m.Rows += t.Rows
+			}
 		}
 	}
 	out := &archiveOut{file: file, h: sha256.New()}
@@ -335,6 +393,40 @@ func (s *snapshot) readCatalog(ctx context.Context) error {
 		s.copies = append(s.copies, `COPY `+q+` TO STDOUT (FORMAT BINARY)`)
 	}
 	return s.readSequences(ctx, schema)
+}
+
+// bases reads, in the home's own snapshot, every base whose row names a database of its own — in the registry's
+// order, by slug — and whether the server has each one. What is read here is what the archive holds: no second
+// reading, of the home or of the server, stands between. A home whose ledger stops before the column's migration
+// has no base outside it.
+func (s *snapshot) bases(ctx context.Context) ([]baseRow, error) {
+	if !hasBaseColumn(s.info.Ledger) {
+		return nil, nil
+	}
+	rows, err := s.tx.QueryContext(ctx, `SELECT b.id, b.slug, b.database, EXISTS (SELECT 1 FROM pg_database d WHERE d.datname = b.database)
+		FROM bundles b WHERE b.database IS NOT NULL ORDER BY b.slug`)
+	if err != nil {
+		return nil, fmt.Errorf("the registry: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	var out []baseRow
+	for rows.Next() {
+		var b baseRow
+		if err := rows.Scan(&b.id, &b.slug, &b.database, &b.there); err != nil {
+			return nil, fmt.Errorf("the registry: %w", mapErr(err))
+		}
+		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("the registry: %w", mapErr(err))
+	}
+	return out, nil
+}
+
+// hasBaseColumn says whether a ledger holds the migration that gave the registry its column naming a base's
+// database: a home whose ledger stops before it has no base outside it.
+func hasBaseColumn(ledger []LedgerRow) bool {
+	return slices.ContainsFunc(ledger, func(r LedgerRow) bool { return r.Version == baseDatabaseVersion })
 }
 
 // readSequences reads the state of every sequence of the schema: the identity columns' counters, which a copy of a
