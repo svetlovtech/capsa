@@ -441,10 +441,28 @@ database of its own: its `bundle.create`, which the feed never shows — the
 feed's kinds do not move — and its `bundle.delete`, a row of the home's feed,
 answered to a call that names no base, for one naming the deleted base finds
 none. The base's concepts' changes are rows of its own database's feed: no
-read of the feed reaches them, the base named or not. The counts
-of what waits and the worker's passes stay on the home's: the indexing, the
-relink and the near passes do not see a base outside the home. `capsa doctor`
-and `capsa ready` ask the home alone.
+read of the feed reaches them, the base named or not. A base's database is
+brought to the head of the migrations at its next open, by the first request
+that names it — not at the server's start, as the home is — and no bound is
+set on the connections a store's pool opens, the home's as a base's. `capsa
+doctor` and `capsa ready` ask the home alone.
+
+**The worker's passes go through every database.** A pass reads the registry
+once, in the home, and runs on the home's store, then on the store of every
+base that has a database — one after another, never together, each held while
+the pass runs on it and let go after. The pending chunks are embedded in the
+database they wait in; the near edges, the normalised words, the links at a
+start, the ranks at a start and the leases that ran out are made or released
+in each; a task whose lease ran out is read and written through the store of
+its base, never the home's. A cursor of the near pass is one database's: a
+page of one moves no other's. The counts of what waits — `PendingChunks`,
+`StaleEmbeddings`, `IndexingTotals`, `WordsWaiting`, `NearWaiting` — are one
+read a database and the sum, and a bundle's row carries its own numbers.
+`capsa index` runs the same methods, so it spans with them. A database that
+cannot be opened is named in the log — its base's slug, never more — and the
+pass goes on; an error of a pass on a database ends it with what the databases
+before it did. With the setting off a pass asks the home's store alone, and
+the registry is not read.
 
 ### The one write
 
