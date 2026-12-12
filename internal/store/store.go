@@ -85,7 +85,11 @@ type Store interface {
 	CountNearWaiting(ctx context.Context) (int64, error)
 	ChangeTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []ChangeTick, cut bool, err error)
 	QueryTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []QueryTick, cut bool, err error)
-	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, opts ...SendOption) error
+	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, lowConfidence *bool, opts ...SendOption) error
+	// QueryMisses is the list of what the agents asked and did not find over the window that starts at from, in
+	// the given bundles — none given, every bundle — after a cursor (the zero one: from the first row), at most
+	// limit rows: the empty lines first, then the most asked, the newest asked, by the query.
+	QueryMisses(ctx context.Context, from time.Time, bundleIDs []string, after *QueryMissCursor, limit int) (*QueryMisses, error)
 	RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, error)
 	QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error)
 	QueryByID(ctx context.Context, id int64) (QueryLogEntry, error)

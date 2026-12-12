@@ -219,8 +219,12 @@ func (b *baseStore) BundleDatabases(_ context.Context, ids []string, after strin
 
 func (b *baseStore) HasDatabase(context.Context, string) (bool, error) { return true, nil }
 
-func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, ...store.SendOption) error {
+func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *bool, ...store.SendOption) error {
 	return nil
+}
+
+func (b *baseStore) QueryMisses(context.Context, time.Time, []string, *store.QueryMissCursor, int) (*store.QueryMisses, error) {
+	return &store.QueryMisses{Rows: []store.QueryMiss{}}, nil
 }
 
 // connectionSlots are the connections PostgreSQL has, as a test of the registry counts them: a store made takes one
