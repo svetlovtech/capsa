@@ -699,7 +699,11 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
 // default — sorted in place. The prefix and the type are the address's: a
 // link that names one (a folder's or a type's row on Hygiene) opens the
 // catalogue filtered, and typing writes the address.
-function Catalogue({ slug, current, refreshKey }) {
+// The catalogue is the frame of the screen: the bar above the two panes — the
+// base's name with the way back, and the filters in one row — the list in the
+// pane at the left, and the document beside it. children is the document, or
+// a function of the rows the listing read.
+function Catalogue({ slug, current, refreshKey, head, children }) {
   const [typed, setTyped] = useState(() => queryParam('prefix'))
   const [prefix, setPrefixState] = useState(() => queryParam('prefix'))
   const [type, setTypeState] = useState(() => queryParam('type'))
@@ -755,43 +759,49 @@ function Catalogue({ slug, current, refreshKey }) {
     walker.drawn({ kind: 'catalogue', slug, items: rows.map((c) => ({ bundle: slug, path: c.path })) })
   }, [slug, order])
   return (
-    <nav className="catalogue" aria-label="Catalogue">
-      <form
-        className="filters"
-        onSubmit={(event) => {
-          event.preventDefault()
-          setPrefix(typed.trim())
-        }}
-      >
-        <div className="field">
-          <label htmlFor="cat-prefix">Prefix</label>
-          <input id="cat-prefix" className="mono" type="search" value={typed} placeholder="howto/" onChange={(e) => setTyped(e.target.value)} />
-        </div>
-        <div className="field">
-          <label htmlFor="cat-type">Type</label>
-          <select id="cat-type" value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="">Every type</option>
-            {types.map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-            {/* An address may name a type the bundle has no concept of. */}
-            {type && !types.includes(type) && <option value={type}>{type}</option>}
-          </select>
-        </div>
-        <div className="field">
-          <label htmlFor="cat-status">Status</label>
-          <select id="cat-status" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">Every status</option>
-            {statuses.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        </div>
-        <label className="check" title="Draft and stable concepts; a task's status is its lifecycle, so no task is current">
-          <input type="checkbox" checked={currentOnly} onChange={(e) => setCurrentOnly(e.target.checked)} />
-          Current only
-        </label>
-      </form>
+    <div className="catalogue-frame">
+      <div className="cat-bar">
+        {head}
+        <form
+          className="filters cat-filters"
+          onSubmit={(event) => {
+            event.preventDefault()
+            setPrefix(typed.trim())
+          }}
+        >
+          <div className="field">
+            <label htmlFor="cat-prefix">Prefix</label>
+            <input id="cat-prefix" className="mono" type="search" value={typed} placeholder="howto/" onChange={(e) => setTyped(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="cat-type">Type</label>
+            <select id="cat-type" value={type} onChange={(e) => setType(e.target.value)}>
+              <option value="">Every type</option>
+              {types.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+              {/* An address may name a type the bundle has no concept of. */}
+              {type && !types.includes(type) && <option value={type}>{type}</option>}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="cat-status">Status</label>
+            <select id="cat-status" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">Every status</option>
+              {statuses.map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+          <label className="check" title="Draft and stable concepts; a task's status is its lifecycle, so no task is current">
+            <input type="checkbox" checked={currentOnly} onChange={(e) => setCurrentOnly(e.target.checked)} />
+            Current only
+          </label>
+        </form>
+      </div>
+      <Panes
+        aside={
+          <nav className="catalogue" aria-label="Catalogue">
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
       {!q.error && !q.data && <Loading what="the catalogue" />}
       {q.data && rows.length === 0 && (
@@ -842,14 +852,18 @@ function Catalogue({ slug, current, refreshKey }) {
             <tbody>
               {rows.map((c) => (
                 <tr key={c.path} className={c.path === current ? 'is-current' : undefined}>
-                  <td onClick={walker.openedBy({ kind: 'catalogue', slug, back: null })}>
-                    <Link to={browseTo(slug, c.path)} aria-current={c.path === current ? 'page' : undefined}>
-                      {c.title || c.path.split('/').pop()}
-                    </Link>
-                    <span className="cat-path mono">{c.path}</span>
-                  </td>
-                  <td>
-                    <Chip status={c.status} type={c.type} />
+                  {/* Path and Status in one cell: the title, its chip at the
+                      row's right, and the path under both (browse.css). */}
+                  <td colSpan={2} onClick={walker.openedBy({ kind: 'catalogue', slug, back: null })}>
+                    <div className="cat-cell">
+                      <Link to={browseTo(slug, c.path)} aria-current={c.path === current ? 'page' : undefined} title={c.title || undefined}>
+                        {c.title || c.path.split('/').pop()}
+                      </Link>
+                      <Chip status={c.status} type={c.type} />
+                      <span className="cat-path mono" title={c.path}>
+                        {c.path}
+                      </span>
+                    </div>
                   </td>
                   <td>{c.type || '—'}</td>
                   <td className="num">{c.version}</td>
@@ -859,12 +873,17 @@ function Catalogue({ slug, current, refreshKey }) {
           </table>
         </div>
       )}
-    </nav>
+          </nav>
+        }
+      >
+        {typeof children === 'function' ? children(read) : children}
+      </Panes>
+    </div>
   )
 }
 
-// Bundle is one bundle: the catalogue and a concept beside it, under the
-// screen's h1. A write the screen made reaches the catalogue through
+// Bundle is one bundle: the bar, then the catalogue and a concept beside it,
+// under the screen's h1. A write the screen made reaches the catalogue through
 // refreshKey, and its line is kept here: a new concept changes the route.
 function Bundle({ slug, path, me }) {
   const navigate = useContext(NavContext)
@@ -930,22 +949,24 @@ function Bundle({ slug, path, me }) {
         )}
       </div>
     )
+  const head = (
+    <div className="cat-head">
+      <p className="cat-back">
+        <Link to="/browse">All bundles</Link>
+      </p>
+      <h2 className="cat-title mono">{slug}</h2>
+    </div>
+  )
   return (
     <View title="Browse">
       <ScreenSwitch screens={MEMORY_SCREENS} />
-      <Panes
-        aside={
-          <>
-            <p className="cat-back">
-              <Link to="/browse">All bundles</Link>
-            </p>
-            <h2 className="cat-title mono">{slug}</h2>
-            {given && <Catalogue slug={slug} current={path} refreshKey={refreshKey} />}
-          </>
-        }
-      >
-        {main}
-      </Panes>
+      {given && <Catalogue slug={slug} current={path} refreshKey={refreshKey} head={head}>{main}</Catalogue>}
+      {!given && (
+        <div className="catalogue-frame">
+          <div className="cat-bar">{head}</div>
+          <Panes aside={null}>{main}</Panes>
+        </div>
+      )}
     </View>
   )
 }

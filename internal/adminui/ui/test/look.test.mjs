@@ -125,3 +125,31 @@ test('a member below owner reads a base in the order of every screen — the hea
   assert.match(page.slice(0, catalogue), /\{given && \(\s*<>\s*$/m)
   assert.match(page, /<Link to="\/base">All bases<\/Link>/)
 })
+
+test('the catalogue reads at its width: the filters are a row above the two panes, a row is a title, its chip at the right and its path on one line, and the document keeps its column', () => {
+  const css = source('browse.css')
+  const page = source('browse.jsx')
+  // The bar — the base's name and the filters — stands before the two panes.
+  const bar = page.indexOf('<div className="cat-bar">')
+  const panes = page.indexOf('<Panes', bar)
+  assert.ok(bar >= 0 && panes > bar, 'the bar, then the panes')
+  assert.ok(page.indexOf('className="filters cat-filters"', bar) < panes, 'the filters are in the bar')
+  assert.match(page, /className="filters cat-filters"[^>]*onSubmit/, 'the filters stay a form: Enter applies the prefix')
+  // Path and Status share the first cell: the chip is never a column a narrow pane hides.
+  assert.match(page, /<td colSpan=\{2\}[^>]*>\s*<div className="cat-cell">\s*<Link[^>]*>[\s\S]*?<Chip status=\{c\.status\} type=\{c\.type\} \/>\s*<span className="cat-path mono"/)
+  const first = rule(css, '.catalogue-table td:first-child')
+  assert.match(first, /min-width: calc\(36ch \+ 2 \* var\(--cell-pad\)\)/, 'the first cell holds thirty-six characters of the mono')
+  assert.match(first, /font-family: var\(--font-mono\)/)
+  assert.match(rule(css, '.catalogue-table .cat-cell > a'), /font-family: var\(--font-body\)[\s\S]*font-size: 1rem/, 'a title is in the sans at the root size')
+  assert.match(rule(css, '.catalogue-table .cat-path'), /font-size: var\(--text-base\)[\s\S]*white-space: nowrap/, 'a path is in the mono, on one line')
+  assert.match(rule(css, '.catalogue-table .cat-cell > .chip'), /justify-self: end/, 'the chip at the row\u2019s right')
+  assert.match(rule(css, '.cat-cell'), /line-height: 1\.3/, 'the two lines make a row of 41px')
+  // Version goes first, then Type: the last two cells, in the head and in a row alike.
+  assert.match(css, /@container \(width < [\d.]+rem\) \{\s*\.catalogue-table tr > :last-child \{\s*display: none/)
+  assert.match(css, /@container \(width < [\d.]+rem\) \{\s*\.catalogue-table tr > :nth-last-child\(2\) \{\s*display: none/)
+  // The list takes its width from the page's left margin: the document's column is as it was.
+  assert.match(css, /\.catalogue-frame \.panes \{[^}]*margin-left: calc\(-1 \* var\(--cat-out\)\)/)
+  assert.match(css, /grid-template-columns:\s*minmax\(min\(22rem, 30vw\), calc\(25% \+ 0\.75 \* var\(--cat-out\) - 0\.25 \* var\(--space-5\)\)\)\s*minmax\(0, 1fr\)/)
+  // «Current only»: the box beside its label, as the rule of the checkbox says everywhere.
+  assert.match(rule(css, '.catalogue-frame .filters .check'), /display: inline-flex/)
+})

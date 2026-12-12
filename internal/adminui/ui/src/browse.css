@@ -38,16 +38,78 @@
 
 /* ---------- the catalogue ---------- */
 
+/* The frame of a bundle: the bar above the two panes, then the list and the
+   document. The bar is the base's name with the way back, and the filters in
+   one row; where the width is short the row wraps. The address stays the
+   filter (browse.jsx). */
+.cat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+}
+
+.cat-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
 .cat-back {
-  margin: 0 0 var(--space-1);
+  margin: 0;
   font-size: var(--text-sm);
 }
 
 .cat-title {
-  margin: 0 0 var(--space-3);
+  margin: 0;
   font-family: var(--font-mono);
   font-size: var(--text-md);
   overflow-wrap: anywhere;
+}
+
+.catalogue-frame .cat-filters {
+  flex: 1 1 22rem;
+  align-items: center;
+  margin: 0;
+}
+
+/* A filter is its name beside its control: the row stays one control high. */
+.catalogue-frame .cat-filters .field {
+  grid-template-columns: auto minmax(7rem, 1fr);
+  align-items: center;
+  max-width: 16rem;
+  margin: 0;
+}
+
+.catalogue-frame .cat-filters .field input {
+  min-height: 32px;
+}
+
+/* «Current only»: its box beside its label. */
+.catalogue-frame .filters .check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+/* The two panes under the bar. The list takes its width from the margin the
+   page keeps at its left — the main's side padding, `--cat-out`: the document's
+   column stays what it was at every width (its share of the row), and the list
+   has its own share and the padding. The list is never under 22rem while the
+   window is wide; under 30vw of it, it gives back what the document needs. */
+@media (min-width: 961px) {
+  .catalogue-frame .panes {
+    --cat-out: clamp(20px, 3vw, 54px);
+    margin-left: calc(-1 * var(--cat-out));
+    grid-template-columns:
+      minmax(min(22rem, 30vw), calc(25% + 0.75 * var(--cat-out) - 0.25 * var(--space-5)))
+      minmax(0, 1fr);
+  }
+}
+
+.catalogue-frame .pane-side {
+  padding: var(--space-4);
 }
 
 .catalogue {
@@ -55,65 +117,91 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
-}
-
-/* The filters stack in the narrow pane: a column of labelled controls. */
-.catalogue .filters {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-3);
-  margin-bottom: 0;
-}
-
-.catalogue .filters .field {
-  margin: 0;
-}
-
-.catalogue-table th,
-.catalogue-table td {
-  vertical-align: top;
-}
-
-.catalogue-table td:first-child {
-  min-width: 9.5rem;
-}
-
-/* The table fits its pane: a column the pane cannot hold whole is not shown —
-   Version under 27.1rem, Type under 21.9rem — and under 16.6rem the title
-   column gives its width to the chip. The order is Path, Status, Type,
-   Version, so what a row is and its chip are never the ones hidden. The
-   bounds are the table's least widths with a margin for another platform's
-   fonts (measured: 364, 295 and 223px at the console's 14px root). */
-.catalogue {
   container-type: inline-size;
 }
 
-@container (width < 27.1rem) {
+/* The table fits its pane: a column the pane cannot hold whole is not shown —
+   Version, then Type — and what a row is, its chip and its path are never the
+   ones hidden. The bounds are the table's least widths with a margin for
+   another platform's fonts, in rem of the console's 14px root. */
+@container (width < 27rem) {
   .catalogue-table tr > :last-child {
     display: none;
   }
 }
 
-@container (width < 21.9rem) {
-  .catalogue-table tr > :nth-child(3) {
+@container (width < 22.6rem) {
+  .catalogue-table tr > :nth-last-child(2) {
     display: none;
   }
 }
 
-@container (width < 16.6rem) {
+/* Under 21rem the pane cannot hold the path whole: the cell gives its width
+   back and the path is cut with an ellipsis. */
+@container (width < 21rem) {
   .catalogue-table td:first-child {
     min-width: 7rem;
   }
 }
 
+/* A row is a title in the sans with its chip at the row's right, and its path
+   under them on one line: the first cell holds Path and Status together (it
+   spans the two columns of the head), so the chip is never a column a narrow
+   pane hides. The first cell is never narrower than thirty-six characters of
+   the mono — a path of that length stays on one line; a longer one is cut with
+   an ellipsis, the whole of it in its title. */
+.catalogue-table th,
+.catalogue-table td {
+  vertical-align: top;
+}
+
+.catalogue-table td {
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+}
+
+.catalogue-table td:first-child {
+  min-width: calc(36ch + 2 * var(--cell-pad));
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+}
+
+/* Two lines: the title and the chip, then the path under both. A row is 41px. */
+.cat-cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'title chip'
+    'path path';
+  column-gap: var(--space-2);
+  line-height: 1.3;
+}
+
+/* A title stops at two lines; the whole one is in its title. */
+.catalogue-table .cat-cell > a {
+  grid-area: title;
+  display: -webkit-box;
+  overflow: hidden;
+  font-family: var(--font-body);
+  font-size: 1rem;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.catalogue-table .cat-cell > .chip {
+  grid-area: chip;
+  justify-self: end;
+  font-family: var(--font-body);
+}
+
 .catalogue-table .cat-path {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--text-xs);
+  grid-area: path;
+  margin-top: 1px;
   color: var(--color-muted);
-  /* A path breaks between its segments, never inside one. */
-  overflow-wrap: normal;
-  word-break: normal;
+  font-size: var(--text-base);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .catalogue-table .is-current > td {
