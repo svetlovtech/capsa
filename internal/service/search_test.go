@@ -191,6 +191,33 @@ func TestDiversify(t *testing.T) {
 	}
 }
 
+// A limit that is not a count is no panic: a negative one was the capacity of make — a panic, not
+// an answer — and a zero one answers nothing before anything is made. A limit over the hits'
+// length keeps every hit, and a long document is still cut to its first chunk among the first
+// diversityWindow hits.
+func TestDiversifyTakesALimitThatIsNotACount(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		hits  []store.Hit
+		limit int
+	}{
+		{"a negative limit over hits", conceptHits(1, 2, 3), -1},
+		{"a large negative limit over hits", conceptHits(1, 2, 3), -1_000_000_000},
+		{"a negative limit over nothing", nil, -1},
+		{"a zero limit over hits", conceptHits(1, 2, 3), 0},
+		{"a zero limit over nothing", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []store.Hit
+			require.NotPanics(t, func() { got = diversify(tc.hits, tc.limit) })
+			assert.Empty(t, got)
+		})
+	}
+	hits := conceptHits(1, 2, 3, 4, 5)
+	assert.Equal(t, []int64{1, 2, 3, 4, 5}, idsOf(diversify(hits, len(hits)+1)), "a limit over the hits' length keeps every hit")
+	assert.Equal(t, []int64{1}, idsOf(diversify(conceptHits(1, 1, 1, 1, 1), 8)), "a long document is still cut to one chunk")
+}
+
 // Each database counts its ids from its own sequence, so the first concept of every base is id 1. A key of a
 // search's state carries the base: two such concepts are two among the reranker's candidates, under the diversity
 // rule, in the query log's hit keys and in the counts of a show, and a vector leg's cosine is read by it.
