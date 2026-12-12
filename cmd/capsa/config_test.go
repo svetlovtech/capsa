@@ -80,6 +80,7 @@ func configured(t *testing.T) markers {
 		envInstructionsFile:                  instructions,
 		"CAPSA_MCP_MAX_RESULT_BYTES":         "4096",
 		envTools:                             "memory,tasks",
+		"CAPSA_UPDATE_CHECK":                 "on",
 	} {
 		t.Setenv(k, v)
 	}
