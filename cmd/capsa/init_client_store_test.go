@@ -102,11 +102,13 @@ func TestPutClaudeToken(t *testing.T) {
 	assert.Equal(t, "{\n  \"model\": \"opus\",\n  \"env\": {\n    \"CAPSA_TOKEN\": \""+testToken+"\"\n  }\n}", stubFile(t, path))
 	assertOwnerOnly(t, path)
 
-	// Not strict JSON: said with the path and what the file is not, the file as it stood, nothing left
-	// beside it.
+	// Not strict JSON: said with the path as the file resolves — on Windows the long form of a short one
+	// — and what the file is not, the file as it stood, nothing left beside it.
 	require.NoError(t, os.WriteFile(path, []byte("{\n  // my own\n}"), 0o644))
-	err := putClaudeToken(path, testToken)
-	require.ErrorContains(t, err, path+": not strict JSON: invalid character '/'")
+	shown, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
+	err = putClaudeToken(path, testToken)
+	require.ErrorContains(t, err, shown+": not strict JSON: invalid character '/'")
 	assert.Equal(t, "{\n  // my own\n}", stubFile(t, path))
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
