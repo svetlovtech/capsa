@@ -54,7 +54,7 @@ A person at a terminal: `capsa init` alone asks the way (the database, the port,
 - [ ] An existing instance: `capsa init --database <the superuser's address, given once>` — capsa writes the
   `shared_preload_libraries` line for the server's next start, makes the role `capsa` with a generated password
   and its database, creates vector and pg_textsearch in it, and brings the schema. The superuser's address is
-  kept nowhere; the env file takes the role's connection string.
+  kept nowhere; the env file takes the role's connection string. An UPGRADE to this version: the migration `0017` creates `pg_trgm` itself where the role `capsa` owns its database — every one `capsa init` made; where it does not, an administrator runs `CREATE EXTENSION pg_trgm;` in it BEFORE the upgrade ([docs/postgresql.md](../../docs/postgresql.md) §1).
 - [ ] On that instance PROPOSE `pg_stat_statements` and `auto_explain` — where the time goes, as the image's server has them: the first on, the second loaded and off;
   `capsa init` installs neither. On a yes, three settings by `ALTER SYSTEM SET` — the way `capsa init` wrote the line, and a value it wrote stands over `postgresql.conf` (a managed platform: the provider's console):
   `shared_preload_libraries = pg_textsearch, pg_stat_statements, auto_explain` (and any library the line already names) — the names unquoted: `ALTER SYSTEM` keeps a quoted list as one name, and the server then refuses to start —

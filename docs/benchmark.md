@@ -56,6 +56,35 @@ Paired question by question (`capsa eval compare`): at five, 42 questions found 
 
 **The pass's cost.** A base made by the rule before is made again by the worker of `capsa serve` or by `capsa index`: the words of 5,758 chunks were made in 6.96 s wall — the command whole, with its `ANALYZE`, on a host that ran other lanes — 827 chunks a second. Until a chunk is made again, it is searched as it was.
 
+## When the words find nothing, the nearest words answer (2026-12-12)
+
+**Made, and kept: a query one letter off a word found no concept, and an empty answer was the whole of it.** Now, when the word search answers no row — in the hybrid, when neither leg does — the chunks nearest to the query by trigram similarity answer in their place, and the answer says so: `fallback: "similar"`. **A word is still matched whole whenever the words find something**: the fallback runs at zero alone, and the reranker is not asked of its order. The measure is `pg_trgm`'s `word_similarity()`, the query against the nearest extent of a chunk over the normalised words, at 0.6 — the engine's default — and at most twenty chunks. `similarity()` of a short query against a whole chunk was measured first and is not the measure: it is small for every chunk — 0.25 for a word one letter off the chunk that carries it — so a threshold on it separates nothing. With `CAPSA_FTS_NORM=0` the fallback answers nothing: it reads the normalised column alone, and no index is built over a chunk's text.
+
+**The set.** From the seventy-five of [the method](#the-method), one word each: the longest term of the question with one letter dropped or doubled — the letter's place fixed by the question's index and the term's place among the question's terms, never the first letter nor the last two, where a stemmer reads a suffix; the rule was written before the measurement. Seventy answerable and five negative. A whole question with every term perturbed still answered on all but three, because the word search ORs the terms: one word, one letter off, is the case.
+
+**The conditions.** Those of [the words through the product](#the-word-search-through-the-product-2026-12-11), on 2026-12-12, on a host that ran other lanes: the private corpus (898 concepts, 5,758 chunks), `capsa eval run --mode fts` with `limit: 50`, no embeddings endpoint, no reranker. Before: the binary of `main`. After: the binary of this change, the corpus imported by it.
+
+| On the seventy-five, one word one letter off | Empty answers | R@1 | R@5 | R@10 | MRR@10 |
+|---|---|---|---|---|---|
+| Before — the word search alone | 69 of 75 | 0 % | 0 % | 0 % | 0 |
+| After — the nearest words answer when no row is found | 6 of 75 | 1.4 % | **7.1 %** | 12.9 % | 0.045 |
+| The same terms spelled right, by the word search | 0 of 75 | 5.7 % | 12.9 % | 14.3 % | 0.082 |
+
+Sixty-four of the seventy answerable questions got an answer where six had one. **The gold is a poor match for one word**: spelled right and searched by the words, the same seventy terms find it within five on 12.9 % — a query of one term finds little at best — and the fallback, one letter off, finds five of the seventy within five where none was found. **Each of the five negatives got an answer**: a word that is in no concept still finds near words in a corpus of this size, and the answer's mark is what tells a guess from a find.
+
+**The constants, named by the measurement.** The rule, written before the sweep: the threshold is the lowest at which no negative gets an answer, and when every one answers a negative, the lowest of those that answer the fewest. **The negatives separated nothing** — every threshold answered all five — and the rule's second clause was written amiss, naming the lower threshold where it meant the stricter; so the threshold was taken by what the sweep shows, with the fallback's limit at a hundred:
+
+| The threshold | Answered, of 75 | Gold within five, of 70 | within ten | within fifty | Rows an answer holds | Search p50 |
+|---|---|---|---|---|---|---|
+| 0.6 | 69 | 5 | 10 | 17 | 27.8 | 186 ms |
+| 0.5 | 75 | 7 | 10 | 19 | 38.1 | 273 ms |
+| 0.4 | 75 | 6 | 10 | 19 | 44.3 | 401 ms |
+| 0.3 | 75 | 6 | 10 | 19 | 47.5 | 607 ms |
+
+At ten the four find the same ten questions, and at five they stand within two of one another; the noise of a second import is one question. **0.6 stays**: the fewest rows, the least time, the same questions. **The limit stays at twenty.** At 0.6 the gold stands within the first twenty on fifteen of the seventy and beyond it on two more among the first fifty, both at the twenty-first place among chunks of one similarity. An answer of the nearest words is 16.0 kB on average (13.9 hits), within the byte budget of 32 kB; an answer of the first fifty is 32.9 kB (27.8 hits), over it. A second key of the order was measured at 0.6 — `similarity()` of the query against the whole chunk, the shorter chunk first — and is not kept: fourteen of the seventy within fifty against seventeen.
+
+**The cost.** The migration builds `chunks_by_trgm`, a GIN index over `text_norm`, at the upgrade in the ledger's transaction, and the writes of `chunks` wait while it builds: 1.77 s on the corpus (5,758 chunks), by the migration's own statement. The index is 6,992 kB when built so, and 10,400 kB after the corpus was imported into an index built empty — beside 14 MB and 10 MB for the two indexes of the words. The query goes through the index (`<%`, a bitmap index scan) and the similarity is computed on the candidates alone: 0.17 ms when no chunk is near, 19 ms for a made-up word with thirty-two chunks at the threshold. Through the product an answer on the set took p50 103 ms and p95 412 ms, against p50 1.5 ms before, when it was empty.
+
 ## The words beside another bundle (2026-12-11)
 
 **Measured, and not built: an index of the words for each bundle.** The word search has one BM25 index, and every bundle's chunks are in it: the weight of a word and the average length of a chunk are the whole index's, so a bundle's hits are ranked beside the chunks of every bundle stored with it. Whether a bundle loses by that was measured through the product on 2026-12-11 — `capsa eval run --mode fts --no-import`, the default limit (50), the 75 questions of the private corpus, no embeddings endpoint, no reranker, `ANALYZE` run by hand before each measured search. **A** is the private corpus alone. **B** is the same corpus with a bundle of another text beside it: RuBQ 2.0's paragraphs ([the method](#the-method)), every third by position, each one OKF document — 18,984 files, 22,336 chunks, 3.9 times the private corpus. Each was asked twice: over every bundle, and with `--restrict`, as a token of the private bundle alone is asked.
