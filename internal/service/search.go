@@ -237,7 +237,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res := s.hitsView(st, start)
 	res.QueryRunes = cutFrom
 	if !q.Unlogged {
-		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+		s.logSearch(ctx, tok, text, filter.BundleID, &st, len(res.Hits), res.LowConfidence, start)
 		s.countShown(ctx, shownBatches(&st, res))
 		s.countSearch(q.Door, st.mode, st.fallbackClass)
 	}
@@ -810,12 +810,15 @@ func (s *Service) hitsView(st searchState, start time.Time) *Result {
 // logSearch writes what ends a search — a row of the query log and the token's `last_used_at` —
 // and neither is awaited: a flush of the write-ahead log on every search cost 78.5 ms p50 against
 // 12.9 (2026-12-05). Nothing reads either back to decide anything.
-func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st searchState, answered int, start time.Time) {
+func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st *searchState, answered int, low bool, start time.Time) {
 	var top *float32
 	if len(st.hits) > 0 {
 		top = &st.hits[0].Score
 	}
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits), store.Unawaited())
+	// The row keeps the search's own signal: low with a result, and never without one. A reader of what
+	// the agents did not find takes a line for weak from this key alone.
+	weak := answered > 0 && low
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits), &weak, store.Unawaited())
 	// The token's last use is the journal's note (TokenUsed): once a minute for a token, never a write a search.
 }
 

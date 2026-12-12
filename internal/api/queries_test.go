@@ -36,7 +36,7 @@ func logsAPI(t *testing.T) (store.Store, *service.Service, http.Handler, string,
 
 func logQuery(t *testing.T, st store.Store, tool, mode, query string) {
 	t.Helper()
-	require.NoError(t, st.QueryLog(t.Context(), "", tool, query, "", mode, 7*time.Millisecond, 3, nil, nil))
+	require.NoError(t, st.QueryLog(t.Context(), "", tool, query, "", mode, 7*time.Millisecond, 3, nil, nil, nil))
 }
 
 func queriesOf(t *testing.T, v any) []string {
