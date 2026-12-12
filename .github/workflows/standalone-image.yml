@@ -30,7 +30,9 @@ name: All-in-one image
 on:
   push:
     branches: [main]
-    # A release's tag: the same legs, and the release's tags on the list.
+    # A release's tag: the same legs, and the release's tags on the list. The
+    # paths below hold a push to main alone: they are not evaluated for a push
+    # of a tag (GitHub's workflow syntax, read on 2026-12-12).
     tags: ["v*"]
     paths:
       - "docker/standalone/Dockerfile"
