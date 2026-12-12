@@ -454,8 +454,8 @@ function DiffPart({ part, open, onToggle }) {
         <p className="state">No line changed in the {part.name.toLowerCase()}.</p>
       ) : (
         <ol className="diff-lines" role="list" aria-label={`${part.name}, line by line`}>
-          // A fold is keyed by its number: opened, it keeps its node, and the
-          // focus a keyboard left on it.
+          {/* A fold is keyed by its number: opened, it keeps its node, and the
+              focus a keyboard left on it. */}
           {rows.map((row, i) =>
             row.kind === 'fold' ? (
               <li key={`f${row.fold}`} className="diff-fold">
