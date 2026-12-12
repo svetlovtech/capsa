@@ -197,9 +197,10 @@ func (r *importRun) leasedPaths(ctx context.Context, stored map[string]store.Sto
 		pathOf[c.ID] = path
 	}
 	live := make(map[string]bool, len(leases))
-	for _, l := range leases {
-		if l.Live {
-			if path, ok := pathOf[l.ConceptID]; ok {
+	for i := range leases {
+		lease := &leases[i]
+		if lease.Live {
+			if path, ok := pathOf[lease.ConceptID]; ok {
 				live[path] = true
 			}
 		}

@@ -28,8 +28,24 @@ var plainName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 func storeState(t *testing.T, db *sql.DB) map[string]int64 {
 	t.Helper()
 	state := map[string]int64{}
+	for _, name := range tableNames(t, db) {
+		require.True(t, plainName.MatchString(name), name)
+		var n int64
+		require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM `+name).Scan(&n))
+		state[name] = n
+	}
+	for name, last := range sequenceValues(t, db) {
+		state["sequence "+name] = last
+	}
+	return state
+}
+
+// tableNames is every table of the public schema, by name.
+func tableNames(t *testing.T, db *sql.DB) []string {
+	t.Helper()
 	rows, err := db.QueryContext(t.Context(), `SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`)
 	require.NoError(t, err)
+	defer rows.Close()
 	var tables []string
 	for rows.Next() {
 		var name string
@@ -37,26 +53,26 @@ func storeState(t *testing.T, db *sql.DB) map[string]int64 {
 		tables = append(tables, name)
 	}
 	require.NoError(t, rows.Err())
-	require.NoError(t, rows.Close())
-	for _, name := range tables {
-		require.True(t, plainName.MatchString(name), name)
-		var n int64
-		require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM `+name).Scan(&n))
-		state[name] = n
-	}
-	rows, err = db.QueryContext(t.Context(), `SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' ORDER BY sequencename`)
+	return tables
+}
+
+// sequenceValues is the last value of every sequence of the public schema that was read from.
+func sequenceValues(t *testing.T, db *sql.DB) map[string]int64 {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), `SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' ORDER BY sequencename`)
 	require.NoError(t, err)
+	defer rows.Close()
+	values := map[string]int64{}
 	for rows.Next() {
 		var name string
 		var last sql.NullInt64
 		require.NoError(t, rows.Scan(&name, &last))
 		if last.Valid {
-			state["sequence "+name] = last.Int64
+			values[name] = last.Int64
 		}
 	}
 	require.NoError(t, rows.Err())
-	require.NoError(t, rows.Close())
-	return state
+	return values
 }
 
 // copyBundle is a bundle directory of the test's own, writable.
@@ -346,7 +362,7 @@ func TestImportDryRunDocumentIsTheImportsShape(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	plan := oneJSONDocument(t, out)
 	// The import's keys are the plan's, less the indexing step's, and two more say it is a plan.
-	var keys []string
+	keys := make([]string, 0, len(plan))
 	for key := range plan {
 		keys = append(keys, key)
 	}
