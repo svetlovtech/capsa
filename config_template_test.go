@@ -149,6 +149,7 @@ func TestARoleThatMayNotLeavesTheTemplateMissing(t *testing.T) {
 	assert.False(t, stands, "the template stays missing")
 	assert.Contains(t, buf.String(), "may not make a database ("+limited+")")
 	assert.Contains(t, buf.String(), store.TemplateStatements)
+	assert.Contains(t, buf.String(), "ALTER ROLE "+limited+" CREATEDB, then "+store.TemplateStatements+" — "+store.TemplateOwnership)
 	assert.NotContains(t, buf.String(), own.Host, "no address in the line")
 	assert.False(t, strings.Contains(buf.String(), p.URL))
 }

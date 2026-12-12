@@ -130,9 +130,12 @@ func TestABaseInItsOwnDatabaseIsRefusedBeforeItIsWritten(t *testing.T) {
 	refused(New(theirs, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}),
 		"refused-right", ErrNoCreatedB, "ALTER ROLE "+limited+" CREATEDB")
 
-	// The template is missing: the three statements are named as they stand.
+	// The template is missing: the three statements are named as they stand, and who runs which — the server lets a
+	// role copy a template it owns.
 	refused(New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}),
 		"refused-template", ErrNoTemplate, store.TemplateStatements)
+	refused(New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}),
+		"refused-template-who", ErrNoTemplate, store.TemplateOwnership)
 }
 
 // With the setting off a base is made in the home, as every base was: its row names no database, and no database is

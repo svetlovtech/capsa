@@ -1110,7 +1110,7 @@ func (c *Config) makeTemplate(ctx context.Context, home store.Store) error {
 		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
 	}
 	if !may {
-		return fmt.Errorf("%w (%s); an administrator runs: %s", errTemplateRefused, role, store.TemplateStatements)
+		return fmt.Errorf("%w (%s); an administrator runs ALTER ROLE %s CREATEDB, then %s — %s", errTemplateRefused, role, role, store.TemplateStatements, store.TemplateOwnership)
 	}
 	if err := home.CreateDatabase(ctx, store.TemplateDatabase, "template0"); err != nil {
 		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)

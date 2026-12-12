@@ -44,6 +44,12 @@ const (
 	// template — it is NOCREATEDB, as capsa init makes it, and the extensions are a superuser's: the first on the
 	// server, the other two in the database the first made. A refusal quotes them as they stand here.
 	TemplateStatements = "CREATE DATABASE capsa_template TEMPLATE template0; CREATE EXTENSION vector; CREATE EXTENSION pg_textsearch;"
+
+	// TemplateOwnership says who runs TemplateStatements: a base's database is copied by the role capsa serves as, and
+	// the server lets a role that is not a superuser copy a template it owns — the first statement is the role's, once
+	// it may create a database, or is run by a superuser and hands the template over; the extensions are a
+	// superuser's, in the database the first made.
+	TemplateOwnership = "the first as the role, which owns the template then and copies it when a base is made; the other two as a superuser, in the database the first made"
 )
 
 // DraftBundle is a bundle that is not stored yet: what the service hands a

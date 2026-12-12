@@ -81,7 +81,7 @@ func (s *Service) mayMakeBase(ctx context.Context) error {
 		return fmt.Errorf("create bundle: %w", err)
 	}
 	if !stands {
-		return fmt.Errorf("%w: capsa serve makes it at its start; an administrator runs %s", ErrNoTemplate, store.TemplateStatements)
+		return fmt.Errorf("%w: capsa serve makes it at its start; an administrator runs %s — %s", ErrNoTemplate, store.TemplateStatements, store.TemplateOwnership)
 	}
 	return nil
 }
