@@ -37,16 +37,16 @@ test('on a phone a user is a card: the narrow rule of the Users table is a media
   // The rule stands under the narrow screen's width alone.
   assert.equal(css.indexOf('@media (max-width: 760px)'), css.lastIndexOf('@media'))
   const narrow = css.slice(css.indexOf('@media'))
-  assert.match(rule(narrow, '  .table.table-users thead'), /clip-path: inset\(50%\)/)
-  assert.match(rule(narrow, '  .table.table-users tr'), /display: grid/)
+  assert.match(rule(narrow, '  .table-users .table thead'), /clip-path: inset\(50%\)/)
+  assert.match(rule(narrow, '  .table-users .table tr'), /display: grid/)
   // The sticky first column — a table cut scrolls — is a column no more.
-  assert.match(rule(narrow, '  .table.table-users td'), /position: static/)
+  assert.match(rule(narrow, '  .table-users .table tbody td'), /position: static/)
   // A card is laid out by its areas: every column has one, in the table's order.
   const areas = ['login', 'role', 'door', 'bases', 'made', 'changes']
-  const grid = rule(narrow, '  .table.table-users tr')
+  const grid = rule(narrow, '  .table-users .table tr')
   for (const area of areas) {
     assert.ok(grid.includes(`'`) && new RegExp(`'[a-z ]*\\b${area}\\b[a-z ]*'`).test(grid), `the row has the area ${area}`)
-    assert.match(rule(narrow, `  .table.table-users td:nth-child(${['login', 'role', 'bases', 'made', 'door', 'changes'].indexOf(area) + 1})`), new RegExp(`grid-area: ${area};`))
+    assert.match(rule(narrow, `  .table-users .table td:nth-child(${['login', 'role', 'bases', 'made', 'door', 'changes'].indexOf(area) + 1})`), new RegExp(`grid-area: ${area};`))
   }
   assert.match(narrow, /content: attr\(data-label\)/)
   // The width is the document's, not a number by eye.

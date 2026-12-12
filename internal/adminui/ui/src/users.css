@@ -10,13 +10,13 @@
    table for a reader of the page, hidden to the eye alone. */
 
 @media (max-width: 760px) {
-  .table.table-users,
-  .table.table-users tbody {
+  .table-users .table,
+  .table-users .table tbody {
     display: block;
   }
 
   /* The head to the eye alone: a screen reader still has each cell's column. */
-  .table.table-users thead {
+  .table-users .table thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -25,7 +25,7 @@
     white-space: nowrap;
   }
 
-  .table.table-users tr {
+  .table-users .table tr {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
@@ -38,13 +38,13 @@
     border-bottom: 1px solid var(--color-border);
   }
 
-  .table.table-users tr:last-child {
+  .table-users .table tr:last-child {
     border-bottom: 0;
   }
 
   /* The sticky first column is a column no more: a cell is a block of the
      card, on the wrapper's own surface. */
-  .table.table-users td {
+  .table-users .table tbody td {
     position: static;
     display: block;
     min-width: 0;
@@ -53,32 +53,32 @@
     background: none;
   }
 
-  .table.table-users td:nth-child(1) {
+  .table-users .table td:nth-child(1) {
     grid-area: login;
   }
 
-  .table.table-users td:nth-child(2) {
+  .table-users .table td:nth-child(2) {
     grid-area: role;
   }
 
-  .table.table-users td:nth-child(3) {
+  .table-users .table td:nth-child(3) {
     grid-area: bases;
   }
 
-  .table.table-users td:nth-child(4) {
+  .table-users .table td:nth-child(4) {
     grid-area: made;
   }
 
-  .table.table-users td:nth-child(5) {
+  .table-users .table td:nth-child(5) {
     grid-area: door;
   }
 
-  .table.table-users td:nth-child(6) {
+  .table-users .table td:nth-child(6) {
     grid-area: changes;
   }
 
   /* The age names what it dates: the column's own word before it. */
-  .table.table-users td:nth-child(4)::before {
+  .table-users .table td:nth-child(4)::before {
     content: attr(data-label);
     margin-right: var(--space-2);
     color: var(--color-muted);
@@ -87,7 +87,7 @@
   }
 
   /* An age is two short words: it stands on one line in a card. */
-  .table.table-users time {
+  .table-users .table time {
     white-space: nowrap;
   }
 }
