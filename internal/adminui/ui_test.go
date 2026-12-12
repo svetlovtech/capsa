@@ -538,12 +538,21 @@ func TestAWriteOfABaseIsAWriters(t *testing.T) {
 	// base asks it — each answers the line — and the console reads the session
 	// again on a 404 as on a 403, so the rail follows a grant taken.
 	assert.Contains(t, sources(t, ".js")["ui/src/api.js"], "(res.status === 403 || res.status === 404) && session")
-	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "board.jsx", "hygiene.jsx"} {
+	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "board.jsx", "hygiene.jsx", "review.jsx"} {
 		assert.Contains(t, all["ui/src/"+name], "notGiven(")
 	}
 	// The screens that name a base in their address ask nothing of one the
 	// session is not given; the Board's line stands on its read's answer.
-	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "hygiene.jsx"} {
+	// The Review's route is of the group `lint`: a grant that names no such
+	// group is not asked either (review.jsx: readable in the list, refused in
+	// the bundle's screen).
+	assert.Contains(t, all["ui/src/review.jsx"], "refused(me, name, 'read', 'lint', 'the review')")
+	assert.Contains(t, all["ui/src/review.jsx"], "hasGroup(me, b.slug, 'lint')")
+	// The list's read is keyed by a string: an array is new at every render, and
+	// the list was read again without end — a lint of every bundle, each time.
+	assert.Contains(t, all["ui/src/review.jsx"], ".map((b) => b.slug).join('\\n')")
+	assert.NotContains(t, all["ui/src/review.jsx"], "readable.includes(")
+	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "hygiene.jsx", "review.jsx"} {
 		assert.Contains(t, all["ui/src/"+name], "levelOn(me, ")
 	}
 }

@@ -319,7 +319,7 @@ func respond(w http.ResponseWriter, v any, err error) {
 // usage route does not answer, ErrInvalidSort a listing by reads asked to be
 // ordered by what is not one of its orders, or sent a cursor of another listing,
 // ErrInvalidJournalKind a page of the journal asked for a kind that is neither a
-// tool's nor a route's; ErrSecrets — an import over HTTP whose archive holds a line that looks like a
+// tool's nor a route's, ErrUnknownReview a review asked for a reason that is none of its; ErrSecrets — an import over HTTP whose archive holds a line that looks like a
 // secret, refused before anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with
 // its stats. ErrEnvAdmin — a hand's change to the administrator the environment names — is 403. The users'
 // refusals: a login, a password, a role, a level or a tool group outside its grammar is 400; a login taken,
@@ -345,7 +345,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
 		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
-		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind),
+		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
 		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug):
 		status = http.StatusBadRequest

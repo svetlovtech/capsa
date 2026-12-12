@@ -65,6 +65,7 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | **lint** | `GET /bundles/{slug}/lint` | `read` | a stored bundle against the OKF rules (`docs/lint.md`) |
 | | `POST /bundles/{slug}/lint/fix` — `{"apply": true}` | `write` | the report and `fixes`; without `apply` a dry run |
 | | `GET /bundles/{slug}/hygiene` | `read` | where the mess of a stored bundle is: the counts of the whole bundle, the same by folder, by type and by writer, the unknown keys most used and the most wanted missing targets — identifiers and counts only (`docs/lint.md`) |
+| | `GET /bundles/{slug}/review` (`?reason=`, `?limit=`, `?cursor=`) | `read` | a page of the bundle's review, as `memory_health` answers it with `review`: `total`, `by_reason`, `candidates` — a path, a type, a status, a version and each reason's rule with its figures (`age_days`, a figure and never a verdict; `findings` from two on) — and `next_cursor` when more follow; 50 a page by default and at most 100; identifiers and figures only ([`docs/mcp.md`](mcp.md) §6) |
 | **tasks** | `GET /bundles/{slug}/tasks` (`?status=`, `?prefix=`, `?limit=`, `?cursor=`) | `read` | `{tasks, next_cursor}` |
 | | `POST /bundles/{slug}/tasks` — the `task_create` arguments (`title`, `body`, `path`, `depends_on`) | `write` | `bundle`, `path`, `title`, `status`, `version`; **201** |
 | | `POST /bundles/{slug}/tasks/claim` — `{"path", "holder"}` | `write` | `{task: {…, holder, lease_expires_at}}`; 409 under another token's live lease |

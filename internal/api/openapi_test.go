@@ -160,8 +160,8 @@ func TestRouteTable(t *testing.T) {
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	require.Equal(t, 28, v1, "the lines of /api/v1")
-	require.Len(t, ids, 28, "an operation id a line")
+	require.Equal(t, 29, v1, "the lines of /api/v1")
+	require.Len(t, ids, 29, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.
