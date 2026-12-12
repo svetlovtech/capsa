@@ -4,13 +4,13 @@ A reference for a change to the console. `ui/src/styles.css` is this file's
 projection; where they differ, this file wins. The landing page has its own
 [site/DESIGN.md](../../site/DESIGN.md).
 
-The console is a React application with eleven screens behind a login: six
+The console is a React application with twelve screens behind a login: seven
 sections in the rail, a section of two screens (System) or three (Memory, Activity)
 carrying a switcher between them.
 
 ## The direction
 
-- A screen is a user's task. The rail names six tasks, not the API's listings.
+- A screen is a user's task. The rail names seven tasks, not the API's listings.
 - The first screen, Today, answers before a section is chosen.
 - A listing two screens showed has one home.
 - A figure that is wrong is said once, with its remedy.
@@ -51,6 +51,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay | who changed what, when; what the agents asked; is the memory alive; how does the memory work | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log |
 | System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles` |
+| API | `/api` — API | what a route of the HTTP API takes and answers; send a call | `/api/openapi.json`, the document as the server answers it; the call goes to `/api/admin` with the session |
 
 The rail, 220px wide at 960px and more:
 
@@ -70,7 +71,7 @@ change of route closes it.
 
 **The palette** opens over any screen: Ctrl+K (⌘K on a Mac), which also closes it,
 `/` where no text control has the focus, or «Find…» in the rail and in the narrow
-menu. One field over the six sections, the screens and every bundle's
+menu. One field over the seven sections, the screens and every bundle's
 concepts, whatever their status; under two characters the screens alone, then at
 most five screens, three bundles and eight concepts, the best match of a path, a
 name, a title or a description first and on a tie a current concept. A query is
@@ -788,7 +789,7 @@ pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation.
 
 The look is #122's — the owner chose it over the one the console had
 ([its pull request](https://github.com/svetlovtech/capsa/pull/122)); what was taken
-is the table below. What the console is stays: the six sections and their eleven
+is the table below. What the console is stays: the seven sections and their twelve
 screens, every route, the login by password, the two themes, the narrow screen.
 
 | taken from #122 | not taken |
