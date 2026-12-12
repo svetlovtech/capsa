@@ -48,7 +48,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 |---|---|---|---|
 | Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users | is it healthy; a token; a bundle; who signs in as what | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users` |
@@ -81,7 +81,7 @@ when a newer release is out, that line says so and is the way to State, and
 nothing else of the release is on every page. Under 760px the foot draws no
 line: the news stands in the top bar's row, and the rail stays one row. The
 switcher stands under a screen's lede and marks the route's
-own: **Catalogue · Map · Hygiene · Bases**, **The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. The
+own: **Catalogue · Map · Hygiene · Bases · Review**, **The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. The
 route is the URL; a render moves the focus to the view's heading; an unknown route
 offers the way home. Under 960px the two panes stack. Under 760px the rail is one
 control in the bar's one row, «Menu · <the current section>», opening the sections
@@ -200,7 +200,7 @@ task's chip is its lifecycle in words — `open`, `in progress`, `done`, `failed
 and a task opened from the board finds its row selected.
 ```
 Memory
-Catalogue · Map · Hygiene · Bases
+Catalogue · Map · Hygiene · Bases · Review
 All bundles                         │ print-run
 Prefix [howto/        ]             │ First print run
 Type   [Every type   ▾]             │ A sample project decision …
@@ -247,6 +247,21 @@ read once and paged on the page, fifty rows a page, errors first. The safe fixes
 are one button behind the dialog, `POST /api/admin/bundles/{slug}/lint/fix` with
 `apply`; no other fix is made here, and the screen describes no rule (`capsa
 lint --rules` does).
+
+**Memory — Review** (`/review`, `/review/<slug>`). What is stale, doubled or
+broken. `/review` is one row a bundle the session is answered the review of —
+the slug, its candidates and the six counts. `/review/<slug>`: the six reasons
+of the review as figures, each a filter (`?reason=<one>`: the URL is the
+filter), over the candidates, twenty a page and more by the cursor the route
+answers; every path is a way to the concept in the catalogue, and under it a
+line a reason — the rule, its name and its figures. `age_days` is «last written
+N days ago»: a figure, never a verdict. Nothing is edited here; the line edits
+and the safe fixes stay on Hygiene, and the screen says so. The answer of
+`GET /api/admin/bundles/{slug}/review` is identifiers and figures alone — no
+title, no description and no line of a body. A screen of its own, and not a
+block on Hygiene: Hygiene reads the lint once and cuts its pages on the page,
+and the review's pages are the server's, by a cursor under a filter of six; on
+a phone Hygiene's tables are cards already.
 
 **Memory — Bases** (`/base`, `/base/<slug>`). An owner's hand on a base, and an
 administrator's. `/base` is one row a base the session owns — the slug, the title,
@@ -625,7 +640,7 @@ loading and the failure states, the two panes), `switcher.jsx` (a section's scre
 and the switcher), `palette.jsx` with `locator.js`, `app.jsx` (the session and the
 shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
 `search.jsx`, `browse.jsx` with `reader.jsx` (the catalogue, the reader and the
-editor), `map.jsx`, `hygiene.jsx`, `board.jsx`, `logs.jsx`,
+editor), `map.jsx`, `hygiene.jsx`, `review.jsx`, `board.jsx`, `logs.jsx`,
 `pulse.jsx`, `state.jsx`, `tokens.jsx`. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces; a screen whose own pieces outgrow
 it has a stylesheet beside it.
