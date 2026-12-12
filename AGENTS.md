@@ -65,7 +65,7 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      thirty seconds a process with it on does not find, by the word search, a
      chunk a process with it off has written — then through its text until a
      pass has made its words; an answer that a chunk waits stands until this
-     process asks again, and a process with no worker (`capsa mcp`) reads the
+     process asks again, and a process with no worker reads the
      text until it restarts, losing no hit. `0` is the word search over the
      text: no stemming, no prefix, a word matched whole, the heading not matched.
      **Its recall through the product on PostgreSQL is 60.0 % R@5 and MRR@10 0.427

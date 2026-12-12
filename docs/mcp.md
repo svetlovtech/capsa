@@ -364,7 +364,7 @@ database is.
 | --- | --- |
 | The entry | What `capsa init` writes for a client chosen: the binary by its path, `CAPSA_SERVER_URL` the address of this machine's server, `CAPSA_TOKEN` the token. The token is in neither the command line nor a client's file: set it in the client's environment, so every process the client spawns can read it. |
 | The streams | Only the protocol reaches stdout; diagnostics go to stderr. |
-| Who is calling | `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` from the environment: identifiers of at most 100 characters, unset meaning unknown; not settings — `capsa serve` never reads them. |
+| Who is calling | The bridge reads no identifier from its environment and sends no header of its own: `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` name nobody on this path. What the transport leaves empty, the parameters of `task_claim` fill ([docs/tasks.md](tasks.md)); unset means unknown. |
 | What passes | Every request and notification of the client goes to the server as the revision in force says (§1) — the metadata headers are drawn from the body's `_meta`, `method` and `params` — and every response and notification of the server reaches stdout as it came: no tool is re-described and no answer is re-marshalled. The byte budget (§4), `structuredContent` and `isError` are the server's. A client that opens with the legacy `initialize` handshake is carried the same way. |
 | Requests | Carried as they come, not one behind another; stdout has one writer. |
 | Cancellation | `notifications/cancelled` for a call in flight closes that call's HTTP stream, and a response that comes for the cancelled id is not written. |
