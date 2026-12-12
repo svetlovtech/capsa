@@ -2,8 +2,10 @@ package capsa
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,6 +28,61 @@ func ownDatabase(t *testing.T, p *testdb.PG, b *store.Bundle) *sql.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+// registryCounter is the home's store counting how many times the registry is read by its databases — the read a
+// pass over every base's database makes, and one no pass makes with the setting off.
+type registryCounter struct {
+	store.Store
+	reads atomic.Int64
+}
+
+func (c *registryCounter) BundleDatabases(ctx context.Context, ids []string, after string, limit int) ([]store.BundleDatabase, string, error) {
+	c.reads.Add(1)
+	return c.Store.BundleDatabases(ctx, ids, after, limit)
+}
+
+// With the setting off no pass asks a second database: every pass runs on the home's store alone and the registry is
+// never read by its databases — the passes and the counts of today, whole.
+func TestWithTheSettingOffNoPassAsksASecondDatabase(t *testing.T) {
+	p := doorDatabase(t)
+	off := doorConfig(p.URL)
+	// The endpoint's address is never asked: the provider is injected, and the address only sets the vectors' width.
+	off.EmbeddingsBaseURL, off.FTSNorm = "http://127.0.0.1:1/v1", true
+	home, _, _, err := off.NewStore(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = home.Close() })
+	counted := &registryCounter{Store: home}
+	svc, err := off.NewService(counted, embed.NewFake(store.VectorDim), slog.Default())
+	require.NoError(t, err)
+	ctx := t.Context()
+	_, err = svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "kb", service.ImportOptions{})
+	require.NoError(t, err)
+
+	for name, pass := range map[string]func() error{
+		"PendingChunks":       func() error { _, err := svc.PendingChunks(ctx); return err },
+		"StaleEmbeddings":     func() error { _, err := svc.StaleEmbeddings(ctx); return err },
+		"IndexingTotals":      func() error { _, _, err := svc.IndexingTotals(ctx); return err },
+		"IndexingRows":        func() error { _, err := svc.IndexingRows(ctx); return err },
+		"NearWaiting":         func() error { _, err := svc.NearWaiting(ctx); return err },
+		"Stats":               func() error { _, err := svc.Stats(ctx); return err },
+		"NormalisedWordsPass": func() error { _, err := svc.NormalisedWordsPass(ctx, 256); return err },
+		"IndexPass":           func() error { _, err := svc.IndexPass(ctx, 256); return err },
+		"NearPassAll":         func() error { _, err := svc.NearPassAll(ctx, 4); return err },
+		"NearPassEvery":       func() error { _, err := svc.NearPassEvery(ctx, service.NearCursors{}, 4); return err },
+		"RelinkAll":           func() error { _, _, err := svc.RelinkAll(ctx); return err },
+		"FillTaskRanks":       func() error { _, err := svc.FillTaskRanks(ctx); return err },
+		"ReleaseExpiredTasks": func() error { _, err := svc.ReleaseExpiredTasks(ctx); return err },
+	} {
+		require.NoError(t, pass(), name)
+	}
+	assert.Zero(t, counted.reads.Load(), "the registry is never read by its databases")
+	pending, err := svc.PendingChunks(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, pending, "the home's chunks are embedded by the pass, as they always were")
+	waiting, err := svc.NearWaiting(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, waiting)
 }
 
 // With the setting on, the worker's passes and the counts of what waits reach every database: a concept written in
