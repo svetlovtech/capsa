@@ -66,11 +66,12 @@ function written(days) {
 // loadReviews reads the list: the session's bundles, then the first candidate of each one's review —
 // one request a bundle, for its counts (Hygiene's list reads a bundle's summary the same way). A
 // bundle whose review is not found is left out, as the API leaves a bundle out of a read; another
-// failure is the row's own.
+// failure is the row's own. readable names the bundles whose review the session is answered — a line a
+// slug, null for every one of the list.
 async function loadReviews(readable) {
   const list = await api.get('/api/admin/bundles')
   const rows = await Promise.all(
-    (Array.isArray(list) ? list : []).filter((b) => readable === null || readable.includes(b.slug)).map(async (b) => {
+    (Array.isArray(list) ? list : []).filter((b) => readable === null || readable.split('\n').includes(b.slug)).map(async (b) => {
       try {
         return { slug: b.slug, r: await api.get(reviewUrl(b.slug, ALL, null)) }
       } catch (err) {
@@ -151,7 +152,9 @@ function BundleRow({ row }) {
 // the list, with who gives the group.
 function ReviewBundles({ me }) {
   const mine = Array.isArray(me?.bases) ? me.bases : []
-  const readable = mine.length === 0 ? null : mine.filter((b) => hasGroup(me, b.slug, 'lint')).map((b) => b.slug)
+  // readable is a string and never an array: an array is new at every render, and the list would be
+  // read again — a lint of every bundle — without end (seen in a browser as a member).
+  const readable = mine.length === 0 ? null : mine.filter((b) => hasGroup(me, b.slug, 'lint')).map((b) => b.slug).join('\n')
   const left = mine.filter((b) => !hasGroup(me, b.slug, 'lint'))
   const q = useRows(readable)
   return (
@@ -308,19 +311,22 @@ function ReviewBundle({ slug, reason, onPick }) {
   // opened is its first page — a cursor belongs to the reason it was answered for.
   const [pages, setPages] = useState(() => ({ reason, cursors: [null], at: 0 }))
   const mine = pages.reason === reason ? pages : { cursors: [null], at: 0 }
-  const [data, setData] = useState(null)
+  // answer is the page read, with the reason and the cursor it was asked for: a page turned to
+  // never draws the rows of the one before under its own number, for a frame.
+  const [answer, setAnswer] = useState({ of: null, data: null })
   const [at, setAt] = useState(null)
   const [error, setError] = useState(null)
   const [tick, setTick] = useState(0)
   const cursor = mine.cursors[mine.at] ?? null
+  const of = JSON.stringify([reason, cursor])
   useEffect(() => {
     let live = true
-    setData(null)
+    setAnswer({ of, data: null })
     setError(null)
     api.get(reviewUrl(slug, reason, cursor)).then(
       (d) => {
         if (!live) return
-        setData(d)
+        setAnswer({ of, data: d })
         setAt(Date.now())
       },
       (e) => live && setError(e),
@@ -328,7 +334,8 @@ function ReviewBundle({ slug, reason, onPick }) {
     return () => {
       live = false
     }
-  }, [slug, reason, cursor, tick])
+  }, [slug, of, tick])
+  const data = answer.of === of ? answer.data : null
   // keep: a page turned back to asks a cursor that was answered; next: the one the route just answered.
   const keep = (to) => setPages({ reason, cursors: mine.cursors, at: to })
   const next = () => setPages({ reason, cursors: [...mine.cursors.slice(0, mine.at + 1), data?.next_cursor], at: mine.at + 1 })

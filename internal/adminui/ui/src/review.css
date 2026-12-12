@@ -7,6 +7,16 @@
   font-size: var(--text-sm);
 }
 
+/* A way back and a candidate's path are targets on their own line: each is at least 24px high —
+   measured in headless Chromium at 1440 and at 390, 2026-12-12: 15 and 19 — and the padding
+   is taken back by the margin, so the line's place is the text's. */
+.rev-back a,
+.rev-path {
+  display: inline-block;
+  margin: calc(-1 * var(--space-1)) 0;
+  padding: var(--space-1) 0;
+}
+
 /* The age of the read and the way to read again, on one row — Hygiene's toolbar. */
 .rev-toolbar {
   display: flex;
@@ -119,9 +129,6 @@
   overflow-wrap: anywhere;
 }
 
-.rev-path {
-  font-weight: 600;
-}
 
 .rev-meta {
   margin: var(--space-1) 0 0;

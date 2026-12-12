@@ -548,6 +548,10 @@ func TestAWriteOfABaseIsAWriters(t *testing.T) {
 	// the bundle's screen).
 	assert.Contains(t, all["ui/src/review.jsx"], "refused(me, name, 'read', 'lint', 'the review')")
 	assert.Contains(t, all["ui/src/review.jsx"], "hasGroup(me, b.slug, 'lint')")
+	// The list's read is keyed by a string: an array is new at every render, and
+	// the list was read again without end — a lint of every bundle, each time.
+	assert.Contains(t, all["ui/src/review.jsx"], ".map((b) => b.slug).join('\\n')")
+	assert.NotContains(t, all["ui/src/review.jsx"], "readable.includes(")
 	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "hygiene.jsx", "review.jsx"} {
 		assert.Contains(t, all["ui/src/"+name], "levelOn(me, ")
 	}
