@@ -15,6 +15,7 @@
 //   API is a text node.
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
 import { Link, NavContext } from './router.jsx'
 import { browseTo } from './reader.jsx'
@@ -361,7 +362,7 @@ function QueryLog({ refresh = 0 }) {
 // the reason under the pointer. Each figure carries the age of its read; the
 // screen's Refresh reads them again. A day of the timeline opens Pulse on
 // that day.
-function Figures({ refresh }) {
+function Figures({ refresh, admin }) {
   const [data, setData] = useState(null)
   const [at, setAt] = useState(null)
   const [error, setError] = useState(null)
@@ -369,7 +370,7 @@ function Figures({ refresh }) {
   const navigate = useContext(NavContext)
   useEffect(() => {
     let live = true
-    loadPulse(DAYS).then(
+    loadPulse(DAYS, { listings: admin }).then(
       (d) => {
         if (!live) return
         setData(d)
@@ -380,7 +381,7 @@ function Figures({ refresh }) {
     return () => {
       live = false
     }
-  }, [refresh, again])
+  }, [refresh, again, admin])
   if (error) return <Failure error={error} onRetry={() => setAgain(again + 1)} />
   if (!data) return <Loading what={`the figures of the last ${DAYS} days`} />
   const { pulse, byServer, listingError } = data
@@ -399,7 +400,11 @@ function Figures({ refresh }) {
       <h2 id="logs-head-title">The last {DAYS} days</h2>
       {byServer && (
         <p className="state">
-          Counted by capsa{listingError ? ` — the rows need an unrestricted admin token (capsa answered ${listingError.status}).` : ' — a listing is cut at its page.'}
+          Counted by capsa{!admin
+            ? ' — over the bases you are given.'
+            : listingError
+              ? ` — the rows are an administrator’s to read (capsa answered ${listingError.status}).`
+              : ' — a listing is cut at its page.'}
         </p>
       )}
       <dl className="figures">
@@ -427,7 +432,9 @@ function Figures({ refresh }) {
   )
 }
 
-export default function LogsScreen() {
+export default function LogsScreen({ me }) {
+  // The audit log and the query log are the installation's: an administrator's to read. A user is asked neither — the feed, the figures over their bases and the boards are what their session is answered.
+  const admin = isAdmin(me)
   // The feed: rows newest first; cursor is where a poll resumes.
   const [rows, setRows] = useState(null)
   const [bundles, setBundles] = useState([])
@@ -445,7 +452,7 @@ export default function LogsScreen() {
   // resumes (0 before the first row).
   const [auditRows, setAuditRows] = useState(null)
   const [auditError, setAuditError] = useState(null)
-  const [auditOff, setAuditOff] = useState(false)
+  const [auditOff, setAuditOff] = useState(!admin)
   const auditNext = useRef(0)
   // auditGen names the last audit read started; auditPending says its page
   // said more rows wait.
@@ -492,7 +499,7 @@ export default function LogsScreen() {
     setError(null)
     setPollError(null)
     setPollOff(false)
-    readAudit(true)
+    if (admin) readAudit(true)
     api
       .get('/api/admin/bundles')
       .then((list) => alive && setBundles(Array.isArray(list) ? list : []))
@@ -569,7 +576,7 @@ export default function LogsScreen() {
           {icon('refresh')}Refresh
         </button>
       </div>
-      <Figures refresh={revision} />
+      <Figures refresh={revision} admin={admin} />
 
       <section className="logs-section" aria-labelledby="feed-title">
         <h2 id="feed-title">Changes</h2>
@@ -637,8 +644,14 @@ export default function LogsScreen() {
 
       <section className="logs-section" aria-labelledby="queries-title">
         <h2 id="queries-title">What was asked</h2>
-        <p className="help">The query log’s one home — it left Search. «Run again» opens Search with the query run in the leg, and with the reranker, the row was logged with.</p>
-        <QueryLog refresh={revision} />
+        {admin ? (
+          <>
+            <p className="help">The query log’s one home — it left Search. «Run again» opens Search with the query run in the leg, and with the reranker, the row was logged with.</p>
+            <QueryLog refresh={revision} />
+          </>
+        ) : (
+          <p className="state">The query log is the whole installation&apos;s: a user is not answered it. What the agents changed is in the feed above.</p>
+        )}
       </section>
 
       <section className="logs-section" aria-labelledby="audit-title">

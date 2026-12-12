@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin, isScreen, landsOn, roleInWords, screensOf, sectionsFor } from './access.js'
 import { icon } from './icons.jsx'
-import { Link } from './router.jsx'
+import { Link, NavContext, replaceRoute } from './router.jsx'
 import { Dialog, Failure, View } from './ui.jsx'
 import Home from './home.jsx'
 import SearchScreen from './search.jsx'
@@ -15,6 +16,8 @@ import ReplayScreen from './replay.jsx'
 import LogsScreen from './logs.jsx'
 import JournalScreen from './journal.jsx'
 import TokensScreen from './tokens.jsx'
+import UsersScreen from './users.jsx'
+import BasesScreen from './base.jsx'
 import ApiScreen from './api.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 import { Palette } from './palette.jsx'
@@ -22,7 +25,7 @@ import { BarNews, FootRelease, useRelease } from './release.jsx'
 
 // The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
-// stood. A section of four screens (Activity), three (Memory) or two (System)
+// stood. A section of four screens (Activity and Memory) or three (System)
 // keeps every route as it was: the first is the
 // section's own, the others stand beside it in `screens`, the rail marks the
 // section on any of them, and the screen's switcher names them (switcher.jsx).
@@ -39,6 +42,10 @@ import { BarNews, FootRelease, useRelease } from './release.jsx'
 // it the control is not drawn and the rail shows the list. Escape closes the
 // list and returns the focus to the control; a choice closes it, and the focus
 // goes to the screen's heading. The control's aria-expanded says the state.
+//
+// The rail is drawn by the session's role (access.js): an administrator sees
+// every section, a user the sections in which they work and never the
+// Administration. The shell is given /me's answer as `me`.
 const SECTIONS = [
   { path: '/', label: 'Today', glyph: 'today', task: 'What happened since I was here.' },
   { path: '/search', label: 'Search', glyph: 'search', task: 'Is the search any good for Y; what the agent gets.' },
@@ -69,21 +76,24 @@ const GROUPS = [
   { label: 'Administration', paths: ['/state', '/api'] },
 ]
 
-// screensOf is a section's screens: its own route alone, or those of its switcher.
-const screensOf = (section) => section.screens || [{ path: section.path }]
+// sectionOf is the section a route belongs to, among the session's sections:
+// the section's own screen, a screen beside it (/map and /hygiene are
+// Memory's), or a route under any. The nav marks the same.
+function sectionOf(route, sections) {
+  return sections.find((section) => screensOf(section).some((screen) => isScreen(route, screen.path)))
+}
+
+// railGroups is the rail's groups with the session's sections in each, in the
+// order of the navigation; a group left with none is not drawn — a user's rail
+// has no Administration (access.js).
+function railGroups(sections) {
+  return GROUPS.map((group) => ({ label: group.label, items: sections.filter((s) => group.paths.includes(s.path)) })).filter(
+    (group) => group.items.length > 0,
+  )
+}
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/api': ApiScreen }
-
-// isScreen says whether a route is a screen's own or runs under it (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>).
-const isScreen = (route, path) => route === path || route.startsWith(path + '/')
-
-// sectionOf is the section a route belongs to: the section's own screen, a
-// screen beside it (/map and /hygiene are Memory's), or a route under any.
-// The nav marks the same.
-function sectionOf(route) {
-  return SECTIONS.find((section) => screensOf(section).some((screen) => isScreen(route, screen.path)))
-}
+const SCREENS = { '/search': SearchScreen, '/base': BasesScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/api': ApiScreen }
 
 function NotFound({ route }) {
   return (
@@ -98,7 +108,13 @@ function NotFound({ route }) {
   )
 }
 
-export function Shell({ login, onSignOut, route }) {
+// Shell is the console around a screen, for the session `me` — /me's answer:
+// the login, the role and the bases. The rail is drawn by the role (access.js):
+// an administrator sees every section, a user the sections in which they work.
+// A route a session is not shown is taken to their first screen, and the
+// address gives way to it — Back does not return to what was refused.
+export function Shell({ me, onSignOut, route }) {
+  const navigate = useContext(NavContext)
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState(null)
   // menuOpen: the narrow screen's list of sections, opened by its one control.
@@ -110,12 +126,23 @@ export function Shell({ login, onSignOut, route }) {
   // is not drawn then.
   const [palette, setPalette] = useState(false)
   const backToMenu = useRef(null)
-  const section = sectionOf(route)
-  // The release check is read once a shell's mount and given to State, which
-  // asks a check through it: the foot says what that check read.
-  const release = useRelease()
+  // The session's sections, and the route the console draws for them: their
+  // own, or — for a route of a section they are not shown — their first screen.
+  const sections = useMemo(() => sectionsFor(me, SECTIONS, GROUPS), [me])
+  const shown = landsOn(route, me, SECTIONS, GROUPS)
+  useEffect(() => {
+    if (shown === route) return
+    replaceRoute(shown)
+    // navigate is the router's, made again at every render of the application.
+    navigate(shown)
+  }, [route, shown])
+  const section = sectionOf(shown, sections)
+  // The release check is the installation's: read for an administrator alone
+  // (release.jsx); State asks a check through it, and the foot says what that
+  // check read.
+  const release = useRelease(isAdmin(me))
   // The screen is the route's own: /map and /hygiene are Memory's, beside its first.
-  const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
+  const screen = section && screensOf(section).find((s) => isScreen(shown, s.path))
   // The top bar names the screen only where the section has more than one.
   const crumb = screen && screensOf(section).length > 1 ? screen.label : null
   const Screen = screen && SCREENS[screen.path]
@@ -203,11 +230,11 @@ export function Shell({ login, onSignOut, route }) {
   }
 
   let content
-  if (route === '/') content = <Home sections={SECTIONS} />
-  else if (Screen) content = <Screen route={route} release={release} />
-  else content = <NotFound key="not-found" route={route} />
+  if (shown === '/') content = <Home sections={sections} me={me} />
+  else if (Screen) content = <Screen route={shown} release={release} me={me} />
+  else content = <NotFound key="not-found" route={shown} />
 
-  const current = (sectionOf(route) || {}).path
+  const current = (sectionOf(shown, sections) || {}).path
   return (
     <div className="shell">
       <aside className={menuOpen ? 'rail menu-open' : 'rail'}>
@@ -228,11 +255,11 @@ export function Shell({ login, onSignOut, route }) {
           </button>
         </div>
         <nav id="sections" className="rail-nav" aria-label="Sections" onKeyDown={escape} onClick={chose}>
-          {GROUPS.map((group) => (
+          {railGroups(sections).map((group) => (
             <div className="nav-group" key={group.label}>
               <p>{group.label}</p>
               <ul className="nav">
-                {SECTIONS.filter((s) => group.paths.includes(s.path)).map((s) => (
+                {group.items.map((s) => (
                   <li key={s.path}>
                     <Link to={s.path} aria-current={s.path === current ? 'page' : undefined}>
                       {icon(s.glyph)}
@@ -256,7 +283,7 @@ export function Shell({ login, onSignOut, route }) {
         </nav>
         <div className="rail-foot">
           <p className="who">
-            Signed in as <span className="who-login">{login}</span>
+            Signed in as <span className="who-login">{me.login}</span> · {roleInWords(me)}
             <FootRelease release={release} />
           </p>
           <button
@@ -290,7 +317,7 @@ export function Shell({ login, onSignOut, route }) {
           {content}
         </main>
       </div>
-      {palette && <Palette sections={SECTIONS} onClose={() => setPalette(false)} />}
+      {palette && <Palette sections={sections} onClose={() => setPalette(false)} />}
       {asking && (
         <Dialog
           title="End the session?"

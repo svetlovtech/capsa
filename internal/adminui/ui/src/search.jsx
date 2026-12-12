@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
 import { BASE, Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
@@ -128,7 +129,8 @@ function Leg({ leg, state, onMore, onOpen }) {
   )
 }
 
-export default function SearchScreen() {
+export default function SearchScreen({ me }) {
+  const admin = isAdmin(me)
   // The way back from a hit finds the screen as it was (shown above); any
   // other mount is a new one.
   const [back] = useState(() => walker.returning('/search'))
@@ -145,16 +147,22 @@ export default function SearchScreen() {
   useEffect(() => {
     if (last) return
     let live = true
-    // /status says which legs the server can run; a restricted admin token
-    // may not read it, and the playground then offers both legs.
-    api
-      .get('/api/admin/status')
-      .then((s) => {
-        if (!live) return
-        setServer(s)
-        if (!s.embeddings) setLegs(['word'])
-      })
-      .catch(() => live && setServer({}))
+    // /status says which legs the server can run — the installation's
+    // configuration, an administrator's to read. A user is not answered it,
+    // and the playground then offers both legs, as to a restricted admin
+    // token: a leg without its provider says so at its answer.
+    if (admin) {
+      api
+        .get('/api/admin/status')
+        .then((s) => {
+          if (!live) return
+          setServer(s)
+          if (!s.embeddings) setLegs(['word'])
+        })
+        .catch(() => live && setServer({}))
+    } else {
+      setServer({})
+    }
     api
       .get('/api/admin/bundles')
       .then((list) => live && setBundles(Array.isArray(list) ? list : []))
@@ -178,6 +186,8 @@ export default function SearchScreen() {
   const replay = useRef(0)
   const replayID = useRef(null)
   const [replayError, setReplayError] = useState(null)
+  // denied: a row was asked of a session that is not answered the query log.
+  const [denied, setDenied] = useState(false)
 
   async function run(query, chosen = legs, withRerank = rerank) {
     replay.current += 1
@@ -219,6 +229,11 @@ export default function SearchScreen() {
   // other — so it says what ran, and the next search sends the same. The
   // fragment leaves the address. A search of the user's own while the row is
   async function lookup(id) {
+    // The query log is the installation's: a user's session is not answered it.
+    if (!admin) {
+      setDenied(true)
+      return
+    }
     const mine = ++replay.current
     setReplayError(null)
     try {
@@ -309,6 +324,7 @@ export default function SearchScreen() {
         </div>
       </form>
       {replayError && <Failure error={replayError} onRetry={() => lookup(replayID.current)} />}
+      {denied && <p className="muted">The query log is the whole installation's: a user is not answered it, so a search is not run again from a row of it.</p>}
       <div className="legs">
         {LEGS.filter((leg) => legs.includes(leg.id)).map((leg) => (
           <Leg key={leg.id} leg={leg} state={answers[leg.id] || {}} onMore={again} onOpen={fromHits} />
