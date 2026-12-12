@@ -177,6 +177,9 @@ type tokenLine struct {
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	// UserID and UserLogin name the account a token is made for; both are absent on the installation's.
+	UserID    string `json:"user_id,omitempty"`
+	UserLogin string `json:"user_login,omitempty"`
 }
 
 // allBundles is what an unrestricted token's `bundles` says in the listing.
@@ -189,6 +192,7 @@ func tokenLines(tokens []store.Token) []tokenLine {
 		line := tokenLine{
 			Name: t.DisplayName(), ID: t.ID, Scopes: t.Scopes, Bundles: t.BundleIDs, ToolGroups: t.ToolGroups,
 			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt, ExpiresAt: t.ExpiresAt,
+			UserID: t.UserID, UserLogin: t.UserLogin,
 		}
 		if t.AllBundles {
 			line.Bundles = allBundles

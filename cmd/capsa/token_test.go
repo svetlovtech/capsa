@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // What the tests of `capsa token create` share: flags, clients, addresses.
@@ -130,6 +131,20 @@ func TestTokenCommands(t *testing.T) {
 	assert.Contains(t, rows[2], keyRevokedAt, "the revoked one")
 	assert.Equal(t, []any{"core", "tasks"}, rows[1]["tool_groups"])
 	assert.NotContains(t, rows[0], "tool_groups", "the installation's groups: absent")
+}
+
+// A token made for an account is listed under its account — the id and the login — and the installation's
+// token under none: both are absent from its line. No part of a secret is on a line.
+func TestTokenLinesNameTheAccount(t *testing.T) {
+	lines := tokenLines([]store.Token{
+		{Name: "adas", UserID: "u-ada", UserLogin: "ada"},
+		{Name: "installation"},
+	})
+	assert.Equal(t, "u-ada", lines[0].UserID)
+	assert.Equal(t, "ada", lines[0].UserLogin, "the account, by its login")
+	raw, err := json.Marshal(lines[1])
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "user_", "the installation's token is bound to no account")
 }
 
 // mustJSONArray reads a list printed by printJSON.
