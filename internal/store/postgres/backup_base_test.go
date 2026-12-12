@@ -326,45 +326,167 @@ func templateAtHead(t *testing.T, p *testdb.PG, home Source, name string) {
 	require.NoError(t, st.Close())
 }
 
-// A role that may not make a database, and a server without the template: the restore is refused with what is
-// missing and the statement an administrator runs, before anything is written — no database is made, and the home
-// holds no table.
+// A role that may not make a database: the restore is refused with what is missing and the statement an
+// administrator runs, before anything is written — no database is made, and the home holds no table.
 func TestARestoreRefusesToMakeWhatTheRoleMayNot(t *testing.T) {
 	const role = "pgdb_restore_limited"
-	t.Run("the role has no CREATEDB", func(t *testing.T) {
-		path, _, names := archiveWithBases(t)
+	path, _, names := archiveWithBases(t)
+	livePG := emptyWithExtensions(t)
+	live := home(livePG)
+	templateAtHead(t, livePG, live, store.TemplateDatabase)
+	db := livePG.DB(t)
+	_, err := db.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER NOCREATEDB`)
+	require.NoError(t, err)
+	t.Cleanup(func() { dropRole(t, db, role) })
+
+	_, err = restoreOfOpt(t, path, RestoreOptions{PerBase: true}, Source{Name: HomeName, URL: asRole(t, live.URL, role)})
+	require.ErrorIs(t, err, ErrNoCreatedB)
+	assert.Contains(t, err.Error(), "ALTER ROLE "+role+" CREATEDB")
+	stands, err := hasDatabase(t.Context(), db, names[0])
+	require.NoError(t, err)
+	assert.False(t, stands, "nothing was made")
+	untouched(t, live)
+}
+
+// A fresh installation with no template, and the role a superuser's: the restore stands the template as a start
+// does — from template0, the two extensions, brought to the head by one open — before it makes a base's database
+// of it. The template is left at the head with both extensions, so a base made after the restore stands.
+func TestARestoreStandsAMissingTemplate(t *testing.T) {
+	path, m, names := archiveWithBases(t)
+	livePG := emptyWithExtensions(t)
+	live := home(livePG)
+	t.Cleanup(func() {
+		_, _ = livePG.DB(t).ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.TemplateDatabase+`" WITH (FORCE)`)
+	})
+
+	restored, err := restoreOfOpt(t, path, RestoreOptions{PerBase: true, Width: uint(about.Width)}, live)
+	require.NoError(t, err)
+	assert.Equal(t, m, restored)
+	everyTableWhereTheArchiveHadIt(t, live, &m)
+
+	template, err := Open(mustInDatabase(t, live.URL, store.TemplateDatabase))
+	require.NoError(t, err)
+	require.NoError(t, Require(t.Context(), template), "both extensions")
+	var rows int
+	require.NoError(t, template.QueryRowContext(t.Context(), `SELECT count(*) FROM schema_migrations`).Scan(&rows))
+	assert.Equal(t, len(m.Databases[0].Ledger), rows, "the template is at the head, as the home it was restored with")
+	// No session holds the template when a copy is made of it: the server refuses one.
+	require.NoError(t, template.Close())
+
+	// A base made after the restore, as capsa makes one: a copy of the template, opened as every base is.
+	const after = "capsa_after_restore"
+	require.NoError(t, createDatabase(t.Context(), livePG.DB(t), after, store.TemplateDatabase))
+	t.Cleanup(func() { _ = dropDatabase(context.Background(), livePG.DB(t), after) })
+	made, err := NewDim(t.Context(), mustOpenDB(t, mustInDatabase(t, live.URL, after)), uint(about.Width))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = made.Close() })
+	_, err = made.StoreBundle(t.Context(), store.DraftBundle("after", "after", "", "1", nil), nil)
+	require.NoError(t, err)
+	assert.NotContains(t, names, after)
+}
+
+// A role with CREATEDB and no superuser's right, as capsa serves as where an administrator handed the template
+// over — it is the role's, and the role brought it to the head —: the restore stands as the superuser's does, the
+// home's schema made by the role in a home the administrator granted it. With no template the role may not stand
+// one — the two extensions are a superuser's — and the archive is refused with the statements, nothing made.
+func TestARestoreAsARoleWithCreatedbStandsOnAHandedTemplate(t *testing.T) {
+	const role = "pgdb_restore_maker"
+	t.Run("the template handed over", func(t *testing.T) {
+		path, m, names := archiveWithBases(t)
 		livePG := emptyWithExtensions(t)
 		live := home(livePG)
-		templateAtHead(t, livePG, live, store.TemplateDatabase)
 		db := livePG.DB(t)
-		_, err := db.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER NOCREATEDB`)
+		_, err := db.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER CREATEDB NOCREATEROLE`)
 		require.NoError(t, err)
-		t.Cleanup(func() { dropRole(t, db, role) })
-		u, err := url.Parse(live.URL)
-		require.NoError(t, err)
-		u.User = url.User(role)
-
-		_, err = restoreOfOpt(t, path, RestoreOptions{PerBase: true}, Source{Name: HomeName, URL: u.String()})
-		require.ErrorIs(t, err, ErrNoCreatedB)
-		assert.Contains(t, err.Error(), "ALTER ROLE "+role+" CREATEDB")
-		stands, err := hasDatabase(t.Context(), db, names[0])
-		require.NoError(t, err)
-		assert.False(t, stands, "nothing was made")
+		// What the role needs in a home it does not own: the schema, and the database itself — the ledger makes a
+		// trusted extension (pg_trgm), and a trusted one is made by a role with CREATE on the database.
+		var homeName string
+		require.NoError(t, db.QueryRowContext(t.Context(), `SELECT current_database()`).Scan(&homeName))
+		for _, grant := range []string{
+			`GRANT USAGE ON SCHEMA public TO "` + role + `"`,
+			`GRANT CREATE ON SCHEMA public TO "` + role + `"`,
+			`GRANT CREATE ON DATABASE "` + homeName + `" TO "` + role + `"`,
+		} {
+			_, err = db.ExecContext(t.Context(), grant)
+			require.NoError(t, err)
+		}
+		// The role is dropped after what it owns and was granted: the bases' databases and the template, then its
+		// grants in the home — and the schema it made there —, then the role.
+		t.Cleanup(func() {
+			ctx := context.Background()
+			for _, name := range append(slices.Clone(names), store.TemplateDatabase) {
+				_, _ = db.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+			}
+			dropRole(t, db, role)
+		})
+		own := asRole(t, live.URL, role)
+		handed(t, livePG, own, store.TemplateDatabase)
 		untouched(t, live)
+
+		restored, err := restoreOfOpt(t, path, RestoreOptions{PerBase: true, Width: uint(about.Width)}, Source{Name: HomeName, URL: own})
+		require.NoError(t, err)
+		assert.Equal(t, m, restored)
+		everyTableWhereTheArchiveHadIt(t, live, &m)
 	})
 	t.Run("no template", func(t *testing.T) {
 		path, _, names := archiveWithBases(t)
 		livePG := emptyWithExtensions(t)
 		live := home(livePG)
+		db := livePG.DB(t)
+		_, err := db.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER CREATEDB NOCREATEROLE`)
+		require.NoError(t, err)
+		t.Cleanup(func() { dropRole(t, db, role) })
+		own := asRole(t, live.URL, role)
 
-		_, err := restoreOfOpt(t, path, RestoreOptions{PerBase: true}, live)
+		_, err = restoreOfOpt(t, path, RestoreOptions{PerBase: true}, Source{Name: HomeName, URL: own})
 		require.ErrorIs(t, err, ErrNoTemplate)
 		assert.Contains(t, err.Error(), store.TemplateStatements)
-		stands, err := hasDatabase(t.Context(), livePG.DB(t), names[0])
-		require.NoError(t, err)
-		assert.False(t, stands, "nothing was made")
+		assert.NotContains(t, err.Error(), live.URL, "no address is in the error")
+		for _, name := range append(slices.Clone(names), store.TemplateDatabase) {
+			stands, err := hasDatabase(t.Context(), db, name)
+			require.NoError(t, err)
+			assert.False(t, stands, "%s: nothing stands", name)
+		}
 		untouched(t, live)
 	})
+}
+
+// asRole is the server's address as the role given.
+func asRole(t *testing.T, dsn, role string) string {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	u.User = url.User(role)
+	return u.String()
+}
+
+// handed is a template an administrator made — from template0, with the two extensions — and handed over to the
+// role: the role owns it, and brings it to the head itself, so the tables of a base's copy are its own to drop.
+func handed(t *testing.T, p *testdb.PG, own string, name string) {
+	t.Helper()
+	db := p.DB(t)
+	_, err := db.ExecContext(t.Context(), `CREATE DATABASE "`+name+`" TEMPLATE template0`)
+	require.NoError(t, err)
+	require.NoError(t, CreateExtensions(t.Context(), mustInDatabase(t, p.URL, name)))
+	u, err := url.Parse(own)
+	require.NoError(t, err)
+	role := u.User.Username()
+	_, err = db.ExecContext(t.Context(), `ALTER DATABASE "`+name+`" OWNER TO "`+role+`"`)
+	require.NoError(t, err)
+	template, err := Open(mustInDatabase(t, own, name))
+	require.NoError(t, err)
+	st, err := NewDim(t.Context(), template, uint(about.Width))
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+	require.NoError(t, template.Close())
+}
+
+// mustOpenDB opens a pool on the address, and closes it at the test's end.
+func mustOpenDB(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+	db, err := Open(dsn)
+	require.NoError(t, err)
+	return db
 }
 
 // restoreOfOpt is restoreOf under the options given.

@@ -25,8 +25,9 @@ var (
 	// ErrNoCreatedB: the role may not make a database (CREATEDB) that a restore has to make for a base of the archive,
 	// and the archive is refused with nothing written. The error names the grant an administrator runs.
 	ErrNoCreatedB = errors.New("the role may not make a database")
-	// ErrNoTemplate: the template a base's database is made from is missing, and the archive is refused with nothing
-	// written. The error names the statements an administrator runs.
+	// ErrNoTemplate: the template a base's database is made from is missing and the role may not stand it — a start
+	// makes it from template0 and the two extensions, which are a superuser's —, and the archive is refused with
+	// nothing written. The error names the statements an administrator runs.
 	ErrNoTemplate = errors.New("the template database is missing")
 	// The audit row of a restore names the command and its own action.
 	restoreActor  = "cli:restore"
@@ -46,6 +47,9 @@ type RestoreOptions struct {
 	// PerBase is CAPSA_DATABASE_PER_BASE. With it off an archive that holds a base's own database is refused, naming
 	// the database: the server reads every base from the home, and the base would stand there empty.
 	PerBase bool
+	// Width is the vectors' width, the configured model's: the template a restore stands when it is missing is
+	// opened once at it, as a start opens every database, and its index of the vector search is built at it.
+	Width uint
 }
 
 // Restore loads the archive in file into the databases the configuration names — one for each database of the
@@ -138,7 +142,7 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 			return Manifest{}, fmt.Errorf("%s: %w", a.Manifest.Databases[i].Name, err)
 		}
 	}
-	made, err := makeLacking(ctx, home, homeDB, lacking)
+	made, err := makeLacking(ctx, home, homeDB, lacking, opt)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -200,9 +204,10 @@ func lackingOf(ctx context.Context, homeDB *sql.DB, databases []DatabaseBackup) 
 // the template — a copy of its files, the two extensions with them — and emptied of the tables the copy holds, for
 // a restore goes into an empty database and makes the schema from the archive's ledger. The role is asked first
 // what the making needs, CREATEDB and then the template: each that is missing is the refusal that names what an
-// administrator runs, as the making of a base refuses. What was made is taken back when the making fails half-way,
-// and a take-back that fails is answered beside the cause. It names the databases it made.
-func makeLacking(ctx context.Context, home Source, homeDB *sql.DB, lacking []string) (made []string, err error) {
+// administrator runs, as the making of a base refuses. A template that is missing is stood first, as a start
+// stands it, by a role that may. What was made is taken back when the making fails half-way, and a take-back
+// that fails is answered beside the cause. It names the databases it made, the template it stood among them.
+func makeLacking(ctx context.Context, home Source, homeDB *sql.DB, lacking []string, opt RestoreOptions) (made []string, err error) {
 	if len(lacking) == 0 {
 		return nil, nil
 	}
@@ -229,8 +234,10 @@ func makeLacking(ctx context.Context, home Source, homeDB *sql.DB, lacking []str
 		return nil, fmt.Errorf("%s: %w", store.TemplateDatabase, err)
 	}
 	if !templateStands {
-		return nil, fmt.Errorf("%w: capsa serve makes it at its start; an administrator runs %s — %s", ErrNoTemplate,
-			store.TemplateStatements, store.TemplateOwnership)
+		if err := standTemplate(ctx, home, homeDB, opt.Width); err != nil {
+			return nil, err
+		}
+		made = append(made, store.TemplateDatabase)
 	}
 	for _, name := range lacking {
 		if err := createDatabase(ctx, homeDB, name, store.TemplateDatabase); err != nil {
@@ -246,6 +253,45 @@ func makeLacking(ctx context.Context, home Source, homeDB *sql.DB, lacking []str
 		}
 	}
 	return made, nil
+}
+
+// standTemplate stands the template a restore found missing as a start stands it: made from template0, with the
+// two extensions, and opened once at the width given — which brings it to the head of the migrations — and closed
+// before a copy is made of it, for the server refuses a copy from a template another session holds. A role that
+// may not reads ErrNoTemplate with the statements an administrator runs and the cause beside them; what was made
+// of the template is dropped, since a copy of it would carry no extension.
+func standTemplate(ctx context.Context, home Source, homeDB *sql.DB, width uint) error {
+	refusal := func(cause error) error {
+		return errors.Join(fmt.Errorf("%w: the role may not stand it; an administrator runs %s — %s", ErrNoTemplate,
+			store.TemplateStatements, store.TemplateOwnership), cause)
+	}
+	if err := createDatabase(ctx, homeDB, store.TemplateDatabase, "template0"); err != nil {
+		return refusal(fmt.Errorf("it was not made: %w", err))
+	}
+	dsn, err := InDatabase(home.URL, store.TemplateDatabase)
+	if err == nil {
+		err = CreateExtensions(ctx, dsn)
+	}
+	if err == nil {
+		var db *sql.DB
+		if db, err = Open(dsn); err == nil {
+			var st *Store
+			st, err = NewDim(ctx, db, width)
+			if st == nil {
+				_ = db.Close()
+			} else {
+				err = errors.Join(err, st.Close())
+			}
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	what := refusal(fmt.Errorf("what was made of it fell short: %w", err))
+	if dropErr := dropDatabase(context.WithoutCancel(ctx), homeDB, store.TemplateDatabase); dropErr != nil {
+		return errors.Join(what, fmt.Errorf("the template %s it made stands: %w", store.TemplateDatabase, dropErr))
+	}
+	return what
 }
 
 // databasesOf is the names of the databases of the home's server.
