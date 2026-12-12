@@ -116,7 +116,7 @@ the version into the entry's `version` and into the tag of the package's
 version in the identifier alone, the registry refuses the field, and neither
 the schema nor `mcp-publisher validate` catches it. `scripts/server-json.py`
 refuses the field on every CI run (the `registry-entry` job); the stamp
-removes it. The entry describes the stdio server (`capsa mcp`,
+removes it. The entry describes the bridge (`capsa mcp`,
 [`docs/mcp.md`](mcp.md) §7); the image's entry is `serve`.
 
 A release whose registry job failed is published by a dispatch once its cause

@@ -1835,7 +1835,7 @@ func TestDeprecateChanged(t *testing.T) {
 	assert.EqualValues(t, 2, d[keyVersion])
 }
 
-// The stdio server is the same tools with one fixed token, over the transport a local client speaks.
+// The server with one fixed token is the same tools, over a transport a local client speaks.
 func TestServeTransport(t *testing.T) {
 	f := newFixture(t)
 	f.put(t, opsBundle, "hosts/contabo-main", conceptFile)

@@ -177,10 +177,13 @@ itself, so a chunk is findable by its words from the moment it is written.
   and `write` and no `admin` reaches nothing of `/api/admin`, so an automation
   is given that token, never the admin one. `docs/api/openapi.yaml` is generated
   from the handlers' own types (`TestOpenAPIDocument`).
-- **`capsa mcp` (stdio) acts as one token, read from `CAPSA_TOKEN`**: a stdio
-  server has no request to carry a bearer, and it refuses to start without one
-  (exit 2). The variable is read by every child process the client launches:
-  give a stdio server the least token that suffices, never the admin token. The
+- **`capsa mcp` acts as one token, read from `CAPSA_TOKEN`**: it is the bridge
+  of a server, it sends the token as the bearer on every request, and it
+  refuses to start without one (exit 2). The variable is read by every child
+  process the client launches: give the bridge the least token that suffices,
+  never the admin token. `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE`
+  of the bridge's environment go to the server as headers — the client's own
+  word about who is working, shown beside a lease and trusted for no right. The
   entry `capsa token create --transport stdio` prints — the one `capsa init`
   writes for a client it finds — is the bridge's: it carries the token itself
   and `CAPSA_SERVER_URL`, the server's address, and names no env file, so no

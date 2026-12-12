@@ -642,8 +642,8 @@ func orderTools(order []string) gomcp.Middleware {
 	}
 }
 
-// sdkLog is the logger the SDK gets: warnings and above, minus "server run cancelled" — on
-// `capsa mcp` a signal or a client that closed its stream, a clean stop and not an error.
+// sdkLog is the logger the SDK gets: warnings and above, minus "server run cancelled" — the end
+// of a transport's run, a clean stop and not an error.
 type sdkLog struct{ inner slog.Handler }
 
 func (l sdkLog) Enabled(_ context.Context, level slog.Level) bool { return level >= slog.LevelWarn }

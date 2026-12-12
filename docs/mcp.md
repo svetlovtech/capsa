@@ -347,10 +347,14 @@ tidies a draft.
 (newline-delimited JSON-RPC), carried to the `/mcp` of the server
 `CAPSA_SERVER_URL` names, every call as the token in `CAPSA_TOKEN`. It is for
 a client that runs a command; a client that reaches a URL needs nothing of
-capsa on its machine. Without `CAPSA_SERVER_URL` — set in the process's
-environment or in an env file, which is read first — it is a usage error
-(exit 2): a database named alone or nothing at all alike; with
-`CAPSA_DATABASE_URL` named too it refuses (exit 2), one door at a time. A token that is not active
+capsa on its machine. The server is named by the first source that has it: the process's
+environment, else the env file. Without `CAPSA_SERVER_URL` anywhere it is a
+usage error (exit 2): a database named alone or nothing at all alike. The
+environment's server makes the bridge the environment's — its token beside it,
+no file overriding the two — and a database the home's env file names is then
+no second door: that file is the server's own configuration on this machine.
+With `CAPSA_DATABASE_URL` named too — by the environment, or by a file that
+wins over it — it refuses (exit 2), one door at a time. A token that is not active
 is a failure (exit 1) that does not echo it. The commands that open the
 database (`capsa serve`, `doctor`, `token`, `import`, …) run where the
 database is.
@@ -365,7 +369,7 @@ database is.
 | --- | --- |
 | The entry | What `capsa init` writes for a client chosen, and `capsa token create --client … --transport stdio` prints: the binary by its path, `CAPSA_SERVER_URL` the address of this machine's server, `CAPSA_TOKEN` the token, and `CAPSA_DATABASE_URL` empty — it stands over the home's env file, which names the database, while a file named by `ENV_FILE`, or a `.env` in the client's working directory, wins over the entry: run the client where neither names the database. No env file is named. The token is in neither the command line nor a client's file: set it in the client's environment, so every process the client spawns can read it. Claude Code alone, when `capsa init` applies its entry, is the exception: the token is in the `env` of that client's settings file, mode 0600, and nothing is left to set. |
 | The streams | Only the protocol reaches stdout; diagnostics go to stderr. |
-| Who is calling | The bridge reads no identifier from its environment and sends no header of its own: `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` name nobody on this path. What the transport leaves empty, the parameters of `task_claim` fill ([docs/tasks.md](tasks.md)); unset means unknown. |
+| Who is calling | The bridge sends who is working as a remote client's three headers: `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` of its environment go as `X-Capsa-Session`, `X-Capsa-Harness` and `X-Capsa-Machine` on every request — the client's own word about itself, shown beside a lease and trusted for no right. A variable that is absent or blank sends no header; a value a header cannot carry is not sent, and stderr says so once. What the transport leaves empty, the parameters of `task_claim` fill ([docs/tasks.md](tasks.md)); unset means unknown. |
 | What passes | Every request and notification of the client goes to the server as the revision in force says (§1) — the metadata headers are drawn from the body's `_meta`, `method` and `params` — and every response and notification of the server reaches stdout as it came: no tool is re-described and no answer is re-marshalled. The byte budget (§4), `structuredContent` and `isError` are the server's. A client that opens with the legacy `initialize` handshake is carried the same way. |
 | Requests | Carried as they come, not one behind another; stdout has one writer. |
 | Cancellation | `notifications/cancelled` for a call in flight closes that call's HTTP stream, and a response that comes for the cancelled id is not written. |
