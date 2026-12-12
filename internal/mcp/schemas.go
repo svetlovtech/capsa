@@ -142,7 +142,7 @@ const healthSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string", "description": "The bundle's slug; absent: one line of figures a bundle, for every bundle this token may read"},
-    "review": {"type": "string", "enum": ["stale", "shared_title", "superseded_loop", "links_to_deprecated", "island", "dangling_link", "all"]},
+    "review": {"type": "string", "enum": ["stale", "shared_title", "superseded_loop", "links_to_deprecated", "island", "dangling_link", "all"], "description": "A bundle's review: the candidates of one reason, or all for every reason; needs bundle"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Candidates per page, 1 to 100; default 50"},
     "cursor": {"type": "string", "description": "The last page's next_cursor; absent: from the start"}
   },
