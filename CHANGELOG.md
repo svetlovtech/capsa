@@ -215,6 +215,7 @@ bundle's vectors and a revoked token's name that is free again.
   Notes screen (the queue), one in the browser and two in the reader, one on a search's hit, one on the pulse's table.
   Nothing changes on a screen.
 - **cli** — `capsa import --prune` deletes more than a tenth of a bundle only with `--yes`: without it the files are stored, nothing is deleted and the command exits 1 naming the paths.
+- **ci** — the coverage profile instruments every package (`-coverpkg=./...` on CI's `Test` step and `make test-race`, which `make cover` and the gate share): a package's statements count as covered when any test executes them, the store's suite included, and `make coverage-gate` and CI read the whole tree's total against a 70 % floor.
 
 ### Fixed
 
