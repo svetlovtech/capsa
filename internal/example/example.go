@@ -173,7 +173,7 @@ func makeDirs(root, dir string) ([]string, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			missing = append(missing, d)
 		default:
-			return nil, err
+			return nil, fmt.Errorf("the directory %s: %w", d, err)
 		}
 		if d == root || d == filepath.Dir(d) {
 			break
@@ -186,7 +186,7 @@ func makeDirs(root, dir string) ([]string, error) {
 			if errors.Is(err, fs.ErrExist) {
 				continue
 			}
-			return mine, err
+			return mine, fmt.Errorf("make the directory %s: %w", d, err)
 		}
 		mine = append(mine, d)
 	}
