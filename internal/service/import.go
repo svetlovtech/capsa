@@ -171,7 +171,7 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 
 // ImportBundleWith is ImportBundle under its options: an excluded file has no finding and counts as excluded.
 func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string, opts ImportOptions) (*ImportStats, error) {
-	if !validSlug(slug) {
+	if !ValidSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
 	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: opts.Exclude})
