@@ -40,7 +40,7 @@ func TestImportRelinkAndExportLeaveTheRows(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, readRows(t, repo, ids...), "an import's write leaves the rows")
 
-	_, err = svc.relinkBundleWith(t.Context(), "kb", okf.Manifest{})
+	_, err = svc.relinkBundleWith(t.Context(), svc.repo, "kb", okf.Manifest{})
 	require.NoError(t, err)
 	assert.Equal(t, before, readRows(t, repo, ids...), "a relink's write leaves the rows")
 }

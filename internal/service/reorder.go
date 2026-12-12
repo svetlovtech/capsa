@@ -39,11 +39,11 @@ const rankStep = 10_000
 // the count. The reorder is one guarded set of the property under the lease
 // rule: another token's lease refuses it with ErrLeaseHeld. No version, no content.
 func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*ReorderResult, error) {
-	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, b, conceptPath)
+	c, err := s.task(ctx, repo, b, conceptPath)
 	if err != nil {
 		return nil, err
 	}
@@ -57,14 +57,14 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 	extra := map[string]any{}
 	if in.Rank == nil {
 		before := NormalizePath(*in.Before)
-		target, renumbered, extra, err = s.rankBefore(ctx, b, c.Status, before, c.Path)
+		target, renumbered, extra, err = s.rankBefore(ctx, repo, b, c.Status, before, c.Path)
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		target = *in.Rank
 	}
-	if err := s.setTaskRank(ctx, tok, b, c, target, extra); err != nil {
+	if err := s.setTaskRank(ctx, repo, tok, b, c, target, extra); err != nil {
 		return nil, err
 	}
 	return &ReorderResult{Rank: target, Renumbered: renumbered}, nil
@@ -74,9 +74,9 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 // of its status, with how many tasks that renumbered and what the reorder's
 // audit row says of it: the task it goes before always, the count only when
 // the column was renumbered.
-func (s *Service) rankBefore(ctx context.Context, b *store.Bundle, status, before, path string) (target int64, renumbered int, extra map[string]any, err error) {
+func (s *Service) rankBefore(ctx context.Context, repo store.Store, b *store.Bundle, status, before, path string) (target int64, renumbered int, extra map[string]any, err error) {
 	extra = map[string]any{"before": before}
-	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Statuses: []string{status}})
+	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Statuses: []string{status}})
 	if err != nil {
 		return 0, 0, nil, wrap("list the column", err)
 	}
@@ -92,7 +92,7 @@ func (s *Service) rankBefore(ctx context.Context, b *store.Bundle, status, befor
 	target, ok := rankBetween(prev, col[i].Rank)
 	if !ok {
 		// The column is spread by rankStep in the order it has.
-		renumbered, err = s.renumberColumn(ctx, col)
+		renumbered, err = s.renumberColumn(ctx, repo, col)
 		if err != nil {
 			return 0, 0, nil, err
 		}
@@ -115,19 +115,19 @@ func rankBetween(prev, next *int64) (target int64, ok bool) {
 }
 
 // renumberColumn spreads a column by rankStep in its own order and returns how many ranks it changed.
-func (s *Service) renumberColumn(ctx context.Context, col []store.TypedConcept) (int, error) {
+func (s *Service) renumberColumn(ctx context.Context, repo store.Store, col []store.TypedConcept) (int, error) {
 	moves := make([]store.TaskRank, len(col))
 	for j := range col {
 		moves[j] = store.TaskRank{ID: col[j].ID, Path: col[j].Path, Was: col[j].Rank, Becomes: int64(j+1) * rankStep}
 	}
-	n, err := s.repo.RenumberTaskRanks(ctx, moves)
+	n, err := repo.RenumberTaskRanks(ctx, moves)
 	return n, wrap("renumber the column", err)
 }
 
 // setTaskRank writes a task's rank with the reorder's audit row: another
 // token's lease refuses the write and the refusal names the holder.
-func (s *Service) setTaskRank(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, target int64, extra map[string]any) error {
-	err := s.repo.SetTaskRank(ctx, c.ID, target, tok.ID, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Extra: extra}, b, c.Path)
+func (s *Service) setTaskRank(ctx context.Context, repo store.Store, tok *store.Token, b *store.Bundle, c *store.Concept, target int64, extra map[string]any) error {
+	err := repo.SetTaskRank(ctx, c.ID, target, tok.ID, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Extra: extra}, b, c.Path)
 	if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
 		return fmt.Errorf("%w: %s is held by %s until %s; the holder reorders freely, and the task is free once the lease runs out",
 			store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))

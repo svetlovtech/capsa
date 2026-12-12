@@ -64,6 +64,8 @@ var configSettings = []setting{
 		note: "the PostgreSQL database capsa opens: a connection string in the URL form"},
 	{name: "CAPSA_DATABASES", value: databasesOf, dsnList: true, scope: shared,
 		note: "the other databases of the installation, name=address apart by commas, each address a PostgreSQL connection string in the URL form; the database CAPSA_DATABASE_URL names is the home"},
+	{name: "CAPSA_DATABASE_PER_BASE", value: func(c *capsa.Config) string { return onOrOff(c.DatabasePerBase) }, scope: shared,
+		note: "whether a base made from now on lives in a database of its own in the instance; off by default"},
 	{name: "CAPSA_SERVER_URL", value: func(c *capsa.Config) string { return c.ServerURL }, scope: shared,
 		note: "the capsa server this binary is the client of: set alone, `capsa mcp` carries stdio to its /mcp and no database is opened"},
 	{name: "CAPSA_ADMIN_LOGIN", value: func(c *capsa.Config) string { return c.AdminLogin }, scope: shared,

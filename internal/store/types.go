@@ -66,6 +66,11 @@ type Bundle struct {
 	Settings  json.RawMessage `json:"settings"`
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
+	// Database is the database of its own the base lives in, in the instance of the home. Empty: the base lives in
+	// the home database, as every base does whose row has no name. A name is read from the registry, never made
+	// from a slug at a request (store.DatabaseName makes the one a base is given at its making). No answer carries
+	// it: a transport names a base by its slug and its id.
+	Database string `json:"-"`
 }
 
 // BundleWithCount is a bundle with its counts: the concepts under it and the

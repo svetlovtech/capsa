@@ -121,6 +121,9 @@ func (s *Server) Start(ctx context.Context, st store.Store, logger *slog.Logger)
 	if err := s.cfg.Validate(); err != nil {
 		return fmt.Errorf("capsa: configuration: %w", err)
 	}
+	// The template a base's own database is made from stands at the head before the first base is made; nothing
+	// here fails the start.
+	s.cfg.EnsureTemplate(ctx, st, logger)
 	provider, _, err := s.embeddings(logger)
 	if err != nil {
 		return err
@@ -404,6 +407,18 @@ func (s *Server) Handler() http.Handler {
 	return s.counted(s.mux)
 }
 
+// CloseBaseStores closes the stores of the bases in a database of their own: the server's end, before the home is
+// closed. The home is the caller's that opened it.
+func (s *Server) CloseBaseStores() error {
+	if s.svc == nil {
+		return nil
+	}
+	if err := s.svc.CloseBaseStores(); err != nil {
+		return fmt.Errorf("the stores of the bases: %w", err)
+	}
+	return nil
+}
+
 // RunWorker does the server's periodic work every IndexInterval until ctx is
 // done: the janitors always, the normalised words of the chunks that wait for
 // them, the pending chunks and the near edges when there is a provider, and
@@ -423,6 +438,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
 		s.expireSessions(ctx)
+		s.svc.CloseIdleBaseStores()
 		s.foldQueryLog(ctx)
 		s.pruneQueryLog(ctx)
 		s.pruneJournal(ctx)

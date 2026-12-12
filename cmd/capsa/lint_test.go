@@ -338,6 +338,7 @@ func readFixture(t *testing.T, root, p string) string {
 
 // --slug lints a stored bundle through the service: a dry run changes nothing, --yes stores new versions.
 func TestLintStoredBundle(t *testing.T) {
+	clearSettings(t)
 	t.Setenv(envDatabaseURL, scratch(t))
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
@@ -406,6 +407,7 @@ func hygieneRoot(t *testing.T) string {
 // `--slug` answers the hygiene after the verdict: a block in the text format,
 // a "hygiene" key in JSON, nothing for SARIF or under --fix, and no title, description or key's value.
 func TestLintStoredHygiene(t *testing.T) {
+	clearSettings(t)
 	t.Setenv(envDatabaseURL, scratch(t))
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))

@@ -827,10 +827,10 @@ func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), writer, f.slug, plain.Path, "")
 	require.NoError(t, err)
-	svc.undoClaim(t.Context(), f.id(t, plain.Path), plain.Path, &store.Token{ID: "not-a-uuid"})
+	svc.undoClaim(t.Context(), f.repo, f.id(t, plain.Path), plain.Path, &store.Token{ID: "not-a-uuid"})
 	_, has = f.lease(t, plain.Path)
 	assert.True(t, has, "the lease is still there")
-	svc.undoClaim(t.Context(), f.id(t, plain.Path), plain.Path, writer)
+	svc.undoClaim(t.Context(), f.repo, f.id(t, plain.Path), plain.Path, writer)
 	_, has = f.lease(t, plain.Path)
 	assert.False(t, has, "released by the token that holds it")
 }

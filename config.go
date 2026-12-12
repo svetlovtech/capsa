@@ -126,6 +126,11 @@ type Config struct {
 	// credentials. The home — the database CAPSA_DATABASE_URL names, which holds the installation — is not among
 	// them; nil when none is named.
 	Databases []Database
+	// DatabasePerBase is whether a base made from now on lives in a database of its own in the instance of the home
+	// (CAPSA_DATABASE_PER_BASE, off by default). The home — the database CAPSA_DATABASE_URL names — keeps the
+	// installation: the accounts, the tokens and the registry of bases, whose row names the base's database. Off,
+	// nothing changes on any path: a base lives in the home, as every base did before the setting stood.
+	DatabasePerBase bool
 	// AdminLogin is the login of the first administrator (CAPSA_ADMIN_LOGIN): the login the start's
 	// assertion works on, "admin" when the setting names none. AdminPassword decides whether the
 	// account is named at all.
@@ -609,10 +614,19 @@ func (c *Config) readUpdateCheck() error {
 	return nil
 }
 
-// readDatabases reads the table of named databases — name=address, apart by commas. Unset or empty: no other
-// database. A refusal names the setting and the name, never an address: one may carry a password.
+// envDatabasePerBase names the switch of a base's database of its own: on or off, off by default.
+const envDatabasePerBase = "CAPSA_DATABASE_PER_BASE"
+
+// readDatabases reads the table of named databases — name=address, apart by commas — and whether a base made from
+// now on lives in a database of its own. Unset or empty: no other database, and every base in the home. A refusal
+// names the setting and the name, never an address: one may carry a password.
 func (c *Config) readDatabases() error {
 	c.Databases = nil
+	perBase, err := switchEnv(envDatabasePerBase, false)
+	if err != nil {
+		return err
+	}
+	c.DatabasePerBase = perBase
 	raw := strings.TrimSpace(os.Getenv(envDatabases))
 	if raw == "" {
 		return nil
@@ -1011,8 +1025,8 @@ const reachTimeout = 30 * time.Second
 // the next one goes on from what was committed.
 const startTimeout = 2 * time.Minute
 
-// NewStore is how every process reaches the database. It opens the one CAPSA_DATABASE_URL names, asks of it what
-// a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
+// NewStore is how every process reaches the home database. It opens the one CAPSA_DATABASE_URL names, asks of it
+// what a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
 // brings it to the schema this binary carries (the ledger) and the index of the vector search at the configured
 // width, and answers the store on it, as a store.Store. Beside the store it answers what the start already read
 // of the database (the facts) and how its ledger is read live (ReadLedger), for the status view; a caller that
@@ -1020,23 +1034,31 @@ const startTimeout = 2 * time.Minute
 // the setting's name, and no error carries the address: the server's message is left at the store, and its code
 // alone stands in its place.
 func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, ReadLedger, error) {
-	db, err := postgres.OpenWithNotices(c.DatabaseURL)
+	return c.openDatabase(ctx, c.DatabaseURL, envDatabaseURL)
+}
+
+// openDatabase is the sequence every database of an installation runs at its open — reach, the ledger, the index
+// of the vector search at the configured width — on the database a connection string names: the home, which
+// NewStore opens, and the template a base is made from and a base's own. named is how an error names the database
+// — the setting's name for the home, a database's name for another — and never the address.
+func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Store, postgres.Facts, ReadLedger, error) {
+	db, err := postgres.OpenWithNotices(dsn)
 	if err != nil {
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", envDatabaseURL, err)
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", named, err)
 	}
 	// A Config built by hand may carry a unit in any case: the build is given the server's spelling.
 	buildMem, _ := indexBuildMem(c.IndexBuildMem)
 	st, facts, err := openStore(ctx, db, c.VectorWidth(), postgres.Options{IndexBuildMem: buildMem})
 	if err != nil {
 		_ = db.Close()
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, doorWord(err))
 	}
 	// The normalisation is read by a write and by a search alike: set here, before the first statement.
 	st.SetNormalisedWords(c.FTSNorm)
 	schema, err := postgres.Schema()
 	if err != nil {
 		_ = st.Close()
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, err)
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, err)
 	}
 	// The ledger read live on the pool the store serves from: what the next start would apply.
 	read := func(ctx context.Context) ([]int, []int, error) {
@@ -1047,6 +1069,78 @@ func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, Rea
 		return state.Applied, state.Pending, nil
 	}
 	return st, facts, read, nil
+}
+
+// errTemplateRefused: the role capsa serves as may not make the template database.
+var errTemplateRefused = errors.New("the role may not make a database")
+
+// EnsureTemplate stands the template database — the one a base's own is made from — at the head of the migrations when
+// a base may live in a database of its own (CAPSA_DATABASE_PER_BASE); with the setting off nothing is asked. Missing, it is
+// made from template0 with both extensions, as capsa init makes them, by a role that may; one that may not — NOCREATEDB, as
+// capsa init makes it — leaves it missing, and the making of a base is refused then with store.TemplateStatements. Whatever
+// stands is opened once, as every database of an installation is, and closed at once: the server refuses a copy from a
+// template another session holds. Nothing here fails a start: what could not be done is one line with no address, and a
+// template made half-way is dropped.
+func (c *Config) EnsureTemplate(ctx context.Context, home store.Store, logger *slog.Logger) {
+	if !c.DatabasePerBase {
+		return
+	}
+	if err := c.standTemplate(ctx, home); err != nil {
+		logger.Warn("capsa: the template database stands not at the head of the migrations; a base is refused its making until it does",
+			"template", store.TemplateDatabase, "error", err)
+	}
+}
+
+// standTemplate is EnsureTemplate's work: its error says what stood in the way and never an address.
+func (c *Config) standTemplate(ctx context.Context, home store.Store) error {
+	stands, err := home.HasDatabase(ctx, store.TemplateDatabase)
+	if err != nil {
+		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	}
+	if !stands {
+		if err := c.makeTemplate(ctx, home); err != nil {
+			return err
+		}
+	}
+	dsn, err := postgres.InDatabase(c.DatabaseURL, store.TemplateDatabase)
+	if err != nil {
+		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	}
+	st, _, _, err := c.openDatabase(ctx, dsn, store.TemplateDatabase)
+	if err != nil {
+		return err
+	}
+	if err := st.Close(); err != nil {
+		return fmt.Errorf("close the template %s: %w", store.TemplateDatabase, err)
+	}
+	return nil
+}
+
+// makeTemplate makes the template from template0, with both extensions. What was made when the extensions failed is
+// dropped, best-effort, and both are named.
+func (c *Config) makeTemplate(ctx context.Context, home store.Store) error {
+	role, may, err := home.CreateDatabaseRight(ctx)
+	if err != nil {
+		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	}
+	if !may {
+		return fmt.Errorf("%w (%s); an administrator runs ALTER ROLE %s CREATEDB, then %s — %s", errTemplateRefused, role, role, store.TemplateStatements, store.TemplateOwnership)
+	}
+	if err := home.CreateDatabase(ctx, store.TemplateDatabase, "template0"); err != nil {
+		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	}
+	dsn, err := postgres.InDatabase(c.DatabaseURL, store.TemplateDatabase)
+	if err == nil {
+		err = postgres.CreateExtensions(ctx, dsn)
+	}
+	if err == nil {
+		return nil
+	}
+	what := fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
+	if dropErr := home.DropDatabase(ctx, store.TemplateDatabase); dropErr != nil {
+		return errors.Join(what, fmt.Errorf("its drop after that: %w", dropErr))
+	}
+	return what
 }
 
 // ReadLedger reads the schema ledger of the database the door opened: the versions applied, and the ones this
@@ -1205,11 +1299,23 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
+		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()
 	}
 	return service.New(st, provider, logger, svcCfg), nil
+}
+
+// openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with
+// the database's name in the path, and the sequence of every open. Its error names the database, never the address.
+func (c *Config) openBaseDatabase(ctx context.Context, database string) (store.Store, error) {
+	dsn, err := postgres.InDatabase(c.DatabaseURL, database)
+	if err != nil {
+		return nil, fmt.Errorf("the database %s: %w", database, err)
+	}
+	st, _, _, err := c.openDatabase(ctx, dsn, database)
+	return st, err
 }
 
 // NewProvider builds the embeddings provider: nil (no vector search) when no
