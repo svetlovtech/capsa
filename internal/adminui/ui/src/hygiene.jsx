@@ -165,16 +165,18 @@ function BundleRow({ row }) {
       <td className="hyg-key">
         <Link to={to}>{row.slug}</Link>
       </td>
-      <td className="num">{count(h.concepts)}</td>
+      <td className="num" data-label="Concepts">
+        {count(h.concepts)}
+      </td>
       {clean(h) ? (
         <td colSpan={BESIDE}>Nothing to clean</td>
       ) : (
         <>
-          {SIGNALS.map(([key]) => (
-            <Signal key={key} n={h[key]} />
+          {SIGNALS.map(([key, name]) => (
+            <Signal key={key} n={h[key]} name={name} />
           ))}
-          {LINT.map(([key]) => (
-            <Signal key={key} n={h[key]} />
+          {LINT.map(([key, name]) => (
+            <Signal key={key} n={h[key]} name={name} />
           ))}
         </>
       )}
@@ -197,7 +199,7 @@ function HygieneBundles() {
       {q.data && q.data.length > 0 && (
         <>
           <Toolbar at={q.at} onRefresh={q.reload} />
-          <div className="table-wrap">
+          <div className="table-wrap hyg-cards">
             <table className="table">
               <thead>
                 <tr>
@@ -244,10 +246,11 @@ function Toolbar({ at, onRefresh }) {
 }
 
 // Signal is a count in a table: the digit, muted when it is zero — the colour
-// is not the meaning, the digit is.
-function Signal({ n }) {
+// is not the meaning, the digit is. The cell carries its column's name: on a
+// phone a row is a card and the name stands over the digit (hygiene.css).
+function Signal({ n, name }) {
   return (
-    <td className="num">
+    <td className="num" data-label={name}>
       <span className={n ? undefined : 'hyg-zero'}>{count(n)}</span>
     </td>
   )
@@ -255,9 +258,9 @@ function Signal({ n }) {
 
 // Count is a row's count of one signal beside its share of the row's
 // concepts: a folder of 176 concepts with 156 islands reads its 89 %.
-function Count({ n, of }) {
+function Count({ n, of, name }) {
   return (
-    <td className="num hyg-pair">
+    <td className="num hyg-pair" data-label={name}>
       <span className={n ? undefined : 'hyg-zero'}>{count(n)}</span>
       {n > 0 && of > 0 && <span className="hyg-share">{Math.round((100 * n) / of)} %</span>}
     </td>
@@ -276,7 +279,7 @@ function GroupTable({ title, noun, rows, link }) {
       {!rows?.length ? (
         <p className="state">Nothing to clean.</p>
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap hyg-cards">
           <table className="table">
             <thead>
               <tr>
@@ -295,9 +298,11 @@ function GroupTable({ title, noun, rows, link }) {
                 return (
                   <tr key={r.key}>
                     <td className="hyg-key">{to ? <Link to={to}>{r.key === ROOT ? '(root)' : r.key}</Link> : r.key}</td>
-                    <td className="num">{count(r.concepts)}</td>
-                    {GROUPS.map(([key]) => (
-                      <Count key={key} n={r[key]} of={r.concepts} />
+                    <td className="num" data-label="Concepts">
+                      {count(r.concepts)}
+                    </td>
+                    {GROUPS.map(([key, name]) => (
+                      <Count key={key} n={r[key]} of={r.concepts} name={name} />
                     ))}
                   </tr>
                 )
@@ -481,7 +486,7 @@ function Findings({ slug, report, onFixed, mayWrite }) {
               </select>
             </label>
           </div>
-          <div className="table-wrap">
+          <div className="table-wrap hyg-cards">
             <table className="table">
               <thead>
                 <tr>
@@ -496,12 +501,24 @@ function Findings({ slug, report, onFixed, mayWrite }) {
               <tbody>
                 {rows.map((f, i) => (
                   <tr key={i}>
-                    <td className="hyg-sev">{f.severity}</td>
-                    <td className="mono hyg-rule">{f.rule}</td>
-                    <td className="hyg-key">{f.path ? <Link to={`${catalogue}/${encPath(f.path)}`}>{f.path}</Link> : '(the bundle)'}</td>
-                    <td className="num">{f.line || '—'}</td>
-                    <td className="hyg-msg">{f.message}</td>
-                    <td className="hyg-fix">{f.fix || '—'}</td>
+                    <td className="hyg-sev" data-label="Severity">
+                      {f.severity}
+                    </td>
+                    <td className="mono hyg-rule" data-label="Rule">
+                      {f.rule}
+                    </td>
+                    <td className="hyg-key" data-label="Path">
+                      {f.path ? <Link to={`${catalogue}/${encPath(f.path)}`}>{f.path}</Link> : '(the bundle)'}
+                    </td>
+                    <td className="num" data-label="Line">
+                      {f.line || '—'}
+                    </td>
+                    <td className="hyg-msg" data-label="Message">
+                      {f.message}
+                    </td>
+                    <td className="hyg-fix" data-label="Fix">
+                      {f.fix || '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>
