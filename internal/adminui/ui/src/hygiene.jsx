@@ -378,6 +378,12 @@ function Summary({ slug, h, at, onRefresh }) {
               What {count(h.dangling_links)} links point at and nobody has written yet{h.missing_targets ? ' — the most wanted are below' : ''}.
             </p>
           </Figure>
+          <Figure term="Supersession loops" value={count(h.supersession_loops)} at={at}>
+            <p>Deprecated concepts whose chain of successors closes on itself and reaches no current concept — each concept of a loop is counted.</p>
+          </Figure>
+          <Figure term="Links to the deprecated" value={count(h.links_to_deprecated)} at={at}>
+            <p>Links and mapped fields of current concepts that point at a deprecated one: an edge that still stands, counted a finding each.</p>
+          </Figure>
         </dl>
         <p className="hyg-lint">
           The lint: {count(h.errors)} {h.errors === 1 ? 'error' : 'errors'}, {count(h.warnings)} {h.warnings === 1 ? 'warning' : 'warnings'}, {count(h.infos)} {h.infos === 1 ? 'info' : 'infos'} — the findings are below, a way to each concept; the same report is read at{' '}
