@@ -380,12 +380,24 @@ ASKED='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.mode
 : > "$SMOKE_TMP/bridge.out"
 coproc BRIDGE { timeout 60 env CAPSA_DATABASE_URL='' CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN="$AGENT_TOKEN" \
     "$CAPSA_BIN" mcp 2> "$SMOKE_TMP/bridge.err"; }
+# The pid is saved at once: the shell forgets BRIDGE_PID once it has reaped the
+# coprocess, and the end of the stream may end it first. A coprocess that is
+# already gone leaves nothing to wait for, and the answer is the refusal below.
+BRIDGE_PROC="${BRIDGE_PID:-}"
 # The stream's write end, by its descriptor: a name without brackets, for shellcheck's parser too.
 BRIDGE_WRITE="${BRIDGE[1]}"
 printf '%s\n' "$ASKED" >&"$BRIDGE_WRITE"
 if read -r -t 60 ANSWER <&"${BRIDGE[0]}"; then printf '%s\n' "$ANSWER" > "$SMOKE_TMP/bridge.out"; fi
 exec {BRIDGE_WRITE}>&-
-wait "$BRIDGE_PID" || { cat "$SMOKE_TMP/bridge.err" >&2; die "the bridge did not end with success at the end of stdin"; }
+BRIDGE_STATUS=1 # a coprocess already gone: nothing is waited for
+if [ -n "$BRIDGE_PROC" ]; then
+  BRIDGE_STATUS=0
+  wait "$BRIDGE_PROC" || BRIDGE_STATUS=$?
+fi
+if [ "$BRIDGE_STATUS" -ne 0 ]; then
+  cat "$SMOKE_TMP/bridge.err" >&2
+  die "the bridge did not end with success at the end of stdin"
+fi
 jq -e '.jsonrpc == "2.0" and .id == 1 and (.result.tools | map(.name) | index("memory_search") != null)' \
   < "$SMOKE_TMP/bridge.out" >/dev/null \
   || { cat "$SMOKE_TMP/bridge.err" "$SMOKE_TMP/bridge.out" >&2; die "the bridge did not answer tools/list with the door's catalog"; }
