@@ -120,7 +120,8 @@ byte budget. Nothing is hosted but the database. The console: `capsa user add`
 makes a user, `POST /api/admin/login` answers a session in an `HttpOnly` cookie
 that **the admin API alone** reads (`/mcp` never reads a cookie; a test pins
 it), and the console, its files and the routes of the login answer a loopback
-peer under a loopback name in `Host` alone (404 from any other).
+peer under a loopback name in `Host` alone (404 from any other); `GET /metrics`,
+the counts of the process as Prometheus reads them, answers the same peer alone.
 
 Request flow: agent → `internal/bearer` (token → scope; the session's cookie on
 the admin API) → `internal/mcp` or `internal/api` (handlers, no logic) →
