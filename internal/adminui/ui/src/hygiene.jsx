@@ -15,6 +15,7 @@
 // a link target of the concept. Every string of the API is a text node.
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import { holds, levelOn, notGiven } from './access.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Alert, Dialog, Failure, Figure, Loading, View, When } from './ui.jsx'
@@ -422,8 +423,9 @@ function ruleOptions(findings) {
 // button of the safe fixes, a filter by rule and FINDINGS_PAGE rows a page,
 // cut on the page from the one read. A row's path opens the concept in the
 // catalogue. No other fix is made from here: a finding without one is a way
-// to its concept and nothing more.
-function Findings({ slug, report, onFixed }) {
+// to its concept and nothing more. The safe fixes are a write: offered to a
+// session that holds `write` on the bundle, never asked of another.
+function Findings({ slug, report, onFixed, mayWrite }) {
   const catalogue = `/browse/${enc(slug)}`
   const [rule, setRule] = useState('')
   const [page, setPage] = useState(0)
@@ -440,12 +442,18 @@ function Findings({ slug, report, onFixed }) {
     <section className="hyg-section hyg-findings" aria-labelledby="hyg-findings-title">
       <div className="hyg-toolbar">
         <h2 id="hyg-findings-title">The findings</h2>
-        {fixable > 0 && (
+        {fixable > 0 && mayWrite && (
           <button type="button" className="btn btn-primary" onClick={() => setAsking(true)}>
             {fixable} {fixable === 1 ? 'finding carries' : 'findings carry'} a fix — apply {fixable === 1 ? 'it' : 'them'}
           </button>
         )}
       </div>
+      {fixable > 0 && !mayWrite && (
+        <p className="state">
+          {fixable} {fixable === 1 ? 'finding carries' : 'findings carry'} a fix. The safe fixes are applied by a member who may write in this bundle, or by an
+          administrator.
+        </p>
+      )}
       {findings.length === 0 ? (
         <p className="state">Nothing to clean.</p>
       ) : (
@@ -608,7 +616,7 @@ function Fixed({ slug, fixed }) {
 // both again. A bundle the token may not read is not found, as every read:
 // the API's detail says so — once, the hygiene's: the findings' read is
 // told only beside a hygiene that was read.
-function HygieneBundle({ slug }) {
+function HygieneBundle({ slug, mayWrite }) {
   const q = useFetch(`${apiBase(slug)}/hygiene`)
   const lint = useFetch(`${apiBase(slug)}/lint`)
   const [fixed, setFixed] = useState(null)
@@ -633,15 +641,27 @@ function HygieneBundle({ slug }) {
       {q.data && <Summary slug={slug} h={q.data} at={q.at} onRefresh={refreshBoth} />}
       {q.data && lint.error && <Failure error={lint.error} onRetry={lint.reload} />}
       {q.data && !lint.error && !lint.data && <Loading what="the lint of the bundle" />}
-      {q.data && lint.data && <Findings slug={slug} report={lint.data} onFixed={applied} />}
+      {q.data && lint.data && <Findings slug={slug} report={lint.data} onFixed={applied} mayWrite={mayWrite} />}
     </View>
   )
 }
 
 // Hygiene is the screen: the bundles, then one bundle's.
-export default function Hygiene({ route }) {
+export default function Hygiene({ route, me }) {
   const rest = route.slice('/hygiene'.length).replace(/^\//, '')
   const slug = rest ? rest.split('/')[0] : ''
   if (!slug) return <HygieneBundles />
-  return <HygieneBundle key={slug} slug={decodeURIComponent(slug)} />
+  const name = decodeURIComponent(slug)
+  // A base the session is not given is never asked: the line says so, with
+  // the way back (docs/roles.md).
+  if (levelOn(me, name) === null)
+    return (
+      <View title={`Hygiene · ${name}`}>
+        <ScreenSwitch screens={MEMORY_SCREENS} />
+        <p className="state" role="status">
+          {notGiven(name)} <Link to="/hygiene">All bundles</Link>.
+        </p>
+      </View>
+    )
+  return <HygieneBundle key={slug} slug={name} mayWrite={holds(me, name, 'write')} />
 }

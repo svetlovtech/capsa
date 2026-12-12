@@ -320,7 +320,9 @@ export default function StateScreen({ release }) {
       {!rows && !rowsError && <Loading what="the indexing by bundle" />}
       {rowsError && <Failure error={rowsError} onRetry={() => setRefresh(refresh + 1)} />}
       {rows && rowList.length === 0 && (
-        <p className="state">No bundle yet. <Link to="/browse">Browse</Link> makes one.</p>
+        <p className="state">
+          No bundle yet. <Link to="/tokens">New bundle</Link> makes the first.
+        </p>
       )}
       {rowList.length > 0 && (
         <p className="help">From the rows, updated {fresh(rows)}: asked on a mount and on a refresh, for the listing walks every chunk.</p>

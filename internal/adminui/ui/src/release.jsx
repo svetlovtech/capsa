@@ -11,8 +11,10 @@ import { Figure, When } from './ui.jsx'
 
 // useRelease is the one reader of the check. The shell holds it and gives it
 // to State, so a check asked there moves the foot too. It reads once a mount
-// and again on `read`; `check` asks one now and reads its answer back.
-export function useRelease() {
+// and again on `read`; `check` asks one now and reads its answer back. The
+// check is the installation's: without `admin` — a user's session — the two
+// routes are never asked, and the running version alone is read.
+export function useRelease(admin = true) {
   // answer: { data, at, error }. data is the route's answer or, when the
   // route said nothing, the running version alone, as `health`, read from
   // /healthz — to a session restricted to its bundles the route is refused
@@ -27,6 +29,18 @@ export function useRelease() {
 
   const read = useCallback(async () => {
     const at = Date.now()
+    // The version, whoever is signed in: /healthz answers every peer.
+    const health = async () => ({ current: (await api.get('/healthz')).version, state: 'health' })
+    if (!admin) {
+      let data = null
+      try {
+        data = await health()
+      } catch {
+        // Nothing answered: the foot says no version.
+      }
+      setAnswer({ data, at, error: null })
+      return
+    }
     let data = null
     let error = null
     try {
@@ -35,13 +49,13 @@ export function useRelease() {
       // The version is always said: when the route answers nothing, /healthz names it.
       error = err.status === 403 ? null : err
       try {
-        data = { current: (await api.get('/healthz')).version, state: 'health' }
+        data = await health()
       } catch {
         // Neither answered: the foot says no version, and the clause names the route's status.
       }
     }
     setAnswer({ data, at, error })
-  }, [])
+  }, [admin])
 
   useEffect(() => {
     read()
@@ -53,8 +67,9 @@ export function useRelease() {
     return () => clearTimeout(timer)
   }, [held])
 
+  // A check asked on a session that may not: nothing is sent, and the line stands.
   const check = useCallback(async () => {
-    if (busy || (held && Date.now() < held.until)) return
+    if (!admin || busy || (held && Date.now() < held.until)) return
     setBusy(true)
     // Whatever comes, the line is a status from the ask on: a live region is
     // read when it changes, not when it appears.
@@ -70,7 +85,7 @@ export function useRelease() {
       else await read()
     }
     setBusy(false)
-  }, [busy, held, read])
+  }, [admin, busy, held, read])
 
   return { ...answer, held, busy, asked, read, check }
 }

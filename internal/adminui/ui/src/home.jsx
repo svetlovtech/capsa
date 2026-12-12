@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin, memberStatus } from './access.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { targetOf } from './logs.jsx'
@@ -15,18 +16,22 @@ import './home.css'
 // each answers.
 //
 // Nothing here is computed from a sample and nothing is stored: the figures
-// are /status's, the rows are the newest the routes answer, read on a mount
-// and on a refresh.
+// are /status's for an administrator and their bases' counts for a user — the
+// installation's route is never asked of a session it would refuse — the rows
+// are the newest the routes answer, read on a mount and on a refresh.
 const CHANGES = 8
 
 const enc = encodeURIComponent
 const count = (n) => n.toLocaleString()
 
 // useGet reads one route: the answer, its error, when it came; `again` re-reads.
+// No url — a route the session is not answered — is never asked: the answer
+// stays empty and no error comes of it.
 function useGet(url) {
   const [state, setState] = useState({ data: null, error: null, at: 0 })
   const [tick, setTick] = useState(0)
   useEffect(() => {
+    if (!url) return undefined
     let live = true
     api.get(url).then(
       (d) => live && setState({ data: d, error: null, at: Date.now() }),
@@ -65,7 +70,11 @@ function IndexStack() {
 }
 
 // Health is one sentence: capsa answering, the search's legs, the chunks with
-// a vector, the open tasks — each a way to the screen that says more.
+// a vector, the open tasks — each a way to the screen that says more. For a
+// user the sentence names what their session is answered: their bases' chunks,
+// the search and the tasks. The search's legs and the chunks to make again are
+// the installation's figures — /status is an administrator's route — and are
+// not asked for; System is not their screen, so nothing leads there.
 function Health({ live, status }) {
   if (live.error) return <Failure error={live.error} onRetry={live.again} />
   if (!live.data || (status.data === null && !status.error)) return <p className="today-health">Asking capsa…</p>
@@ -75,6 +84,18 @@ function Health({ live, status }) {
       <span className="today-ok">capsa is answering.</span>{' '}
       {status.error ? (
         <Failure error={status.error} onRetry={status.again} />
+      ) : s.member ? (
+        <>
+          <Link to="/search">Search</Link>
+          {s.chunks_total > 0 && (
+            <>
+              {' · '}
+              {count(s.chunks_indexed)} of {count(s.chunks_total)} chunks with a vector
+            </>
+          )}
+          {' · '}
+          <Link to="/board">the tasks</Link>
+        </>
       ) : (
         <>
           Search <Link to="/search">{s.embeddings ? 'by meaning and by words' : 'by words alone — no embeddings provider'}</Link>
@@ -114,9 +135,12 @@ function Index({ live, status }) {
           {count(indexed)} of {count(total)} chunks indexed
         </p>
         {total > 0 && <progress value={indexed} max={total} aria-label="Indexed chunks" />}
-        <Link to="/state" className="text-action">
-          Inspect indexing{icon('arrow')}
-        </Link>
+        {/* The indexing is inspected on System — an administrator's screen. */}
+        {!status.data?.member && (
+          <Link to="/state" className="text-action">
+            Inspect indexing{icon('arrow')}
+          </Link>
+        )}
       </div>
       <IndexStack />
     </section>
@@ -151,7 +175,7 @@ function Totals({ rows }) {
   )
 }
 
-function Bundles({ rows }) {
+function Bundles({ rows, admin }) {
   return (
     <section className="panel" aria-labelledby="today-bundles">
       <header className="panel-head">
@@ -161,7 +185,14 @@ function Bundles({ rows }) {
         </Link>
       </header>
       {rows.length === 0 ? (
-        <p className="panel-empty">No bundle yet: an import makes one.</p>
+        // A base is made on Tokens, by an administrator: a user is not led to that form.
+        admin ? (
+          <p className="panel-empty">
+            No bundle yet. <Link to="/tokens">New bundle</Link> makes the first.
+          </p>
+        ) : (
+          <p className="panel-empty">No base is given to you yet: an administrator makes one, or an owner of one gives it.</p>
+        )
       ) : (
         <div className="table-wrap">
           <table className="table">
@@ -323,7 +354,7 @@ function Task({ slug, card }) {
 // order — at most eight rows, each a way to its bundle's board. The heading
 // line counts the columns over the bundles that answered. A bundle whose
 // read failed is named in one line; the others stand.
-function OpenWork() {
+function OpenWork({ admin }) {
   const q = useOpenWork()
   // listed: the bundles' listing answered; until then the card says it reads.
   const listed = Array.isArray(q.bundles)
@@ -348,7 +379,17 @@ function OpenWork() {
       <div className="panel-body">
         {q.error && <Failure error={q.error} onRetry={q.again} />}
         {!q.error && !listed && <p className="muted">Reading…</p>}
-        {listed && list.length === 0 && <p className="muted">No bundle yet: an import makes one.</p>}
+        {listed && list.length === 0 && (
+          <p className="muted">
+            {admin ? (
+              <>
+                No bundle yet. <Link to="/tokens">New bundle</Link> makes the first.
+              </>
+            ) : (
+              'No base is given to you yet: an administrator makes one, or an owner of one gives it.'
+            )}
+          </p>
+        )}
         {read.length > 0 && countsLine(totals) && (
           <p className="today-counts">
             <span className="num">{count(totals.inProgress)}</span> in progress · <span className="num">{count(totals.open)}</span> open
@@ -416,11 +457,15 @@ function Sections({ sections }) {
   )
 }
 
-export default function Home({ sections }) {
+export default function Home({ sections, me }) {
   const live = useGet('/healthz')
+  const admin = isAdmin(me)
   // `rows=1` walks every chunk, so it is asked on a mount and on a refresh
-  // alone, never on a poll.
-  const status = useGet('/api/admin/status?rows=1')
+  // alone, never on a poll. /status is the installation's: an administrator's
+  // route alone — a user's Today asks their bases and nothing more.
+  const whole = useGet(admin ? '/api/admin/status?rows=1' : null)
+  const own = useGet(admin ? null : '/api/admin/bundles')
+  const status = admin ? whole : { data: memberStatus(own.data), error: own.error, again: own.again }
   const rows = status.data?.bundles || []
   return (
     <View title="Today">
@@ -429,11 +474,11 @@ export default function Home({ sections }) {
         <Totals rows={rows} />
       </div>
       <div className="today">
-        <Bundles rows={rows} />
+        <Bundles rows={rows} admin={admin} />
         <Changes />
       </div>
       <div className="today today-wide">
-        <OpenWork />
+        <OpenWork admin={admin} />
       </div>
       <div className="today">
         <Sections sections={sections.filter((section) => section.path !== '/')} />

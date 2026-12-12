@@ -435,6 +435,155 @@ func TestReactSourcesTalkToTheAdminRoutes(t *testing.T) {
 	assert.NotContains(t, apiSource, `fetch("http`)
 }
 
+// TestTheUsersScreenAsksItsRoutesAlone: the Users screen asks the installation's
+// users and the list of the bundles, and no other route; a password is typed
+// unseen and never travels in an address.
+func TestTheUsersScreenAsksItsRoutesAlone(t *testing.T) {
+	text := sources(t, ".jsx")["ui/src/users.jsx"]
+	require.NotEmpty(t, text)
+	for _, part := range strings.Split(text, "/api/admin")[1:] {
+		call := part
+		if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+			call = call[:i]
+		}
+		switch {
+		case call == "/users", call == "/bundles", strings.HasPrefix(call, "/users/"):
+		default:
+			t.Errorf("the Users screen asks %q", "/api/admin"+call)
+		}
+	}
+	assert.Equal(t, 2, strings.Count(text, `type="password"`))
+	assert.Equal(t, 2, strings.Count(text, `autoComplete="new-password"`))
+	assert.NotContains(t, text, "/password?")
+	assert.NotContains(t, text, "?password")
+	// A grant is shown and sent with the tool groups it names — the command
+	// line's string — and `memory`, never refused at the door, is not untied.
+	assert.Contains(t, text, "{grantString(grant)}")
+	assert.Equal(t, 1, strings.Count(text, "disabled={group === 'memory'}"))
+}
+
+// TestTheBaseScreenAsksItsRoutesAlone: the screen of a base asks an owner's lines — the members, the record,
+// the deletion under the slug typed again, the tokens of the base — and the token route for a member of it,
+// and nothing else. The forms do what the bounds do: each reads the rule of base-data.js before its request,
+// a base not given is never asked, and no token is revoked there (docs/roles.md, «Giving a level»).
+func TestTheBaseScreenAsksItsRoutesAlone(t *testing.T) {
+	text := sources(t, ".jsx")["ui/src/base.jsx"]
+	require.NotEmpty(t, text)
+	for _, part := range strings.Split(text, "/api/admin")[1:] {
+		call := part
+		if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+			call = call[:i]
+		}
+		switch call {
+		case "/bundles", "/bundles/", "/tokens":
+		default:
+			t.Errorf("the screen of a base asks %q", "/api/admin"+call)
+		}
+	}
+	for _, needle := range []string{
+		"addProblem(me, form.login, form.level)",
+		"grantProblem(me, known, form.level)",
+		"grantProblem(me, member, level)",
+		"removeProblem(me, member) === null",
+		"tokenProblem(member, form)",
+		"deletion(me, slug, typed)",
+		"ownedBases(me, q.data)",
+		"levelOn(me, name) === null",
+		"refused(me, name, 'owner'",
+	} {
+		assert.Contains(t, text, needle)
+	}
+	// An owner's hand reaches no grant at owner, and no token is made for one.
+	assert.Equal(t, 1, strings.Count(text, "isAdmin(me) || member.level !== 'owner'"))
+	assert.Contains(t, text, "membersToToken(list)")
+	// No token is revoked on this screen, none is made with a scope of its own, and the slug typed again
+	// travels in the address alone.
+	assert.NotContains(t, text, "/tokens/${")
+	assert.NotContains(t, text, "'admin'")
+	assert.NotContains(t, text, "type=\"password\"")
+	assert.NotContains(t, text, "?confirm=")
+}
+
+// TestAWriteOfABaseIsAWriters: the Board and the reader write into a base by a
+// writer's hand alone — the session's level and the grant's tool group are read
+// before a request is made (access.js: mayUse at write), a card the session may
+// not write is not draggable and has no menu, a reader's editor is not opened,
+// and a base the session is not given is never asked (docs/roles.md).
+func TestAWriteOfABaseIsAWriters(t *testing.T) {
+	all := sources(t, ".jsx")
+	board := all["ui/src/board.jsx"]
+	for _, needle := range []string{
+		"mayUse(me, slug, 'write', 'tasks')",
+		"mayUse(me, card.bundle, 'write', 'tasks')",
+		"draggable={writable}",
+		"{writable && (",
+		"{writers.length > 0 && (",
+	} {
+		assert.Contains(t, board, needle)
+	}
+	// No card of the board is dragged by a session that may not write in its
+	// bundle: the attribute is bound to the rule, never named bare.
+	assert.NotRegexp(t, regexp.MustCompile(`\sdraggable[\s>]`), board)
+	reader := all["ui/src/browse.jsx"]
+	for _, needle := range []string{
+		"mayUse(me, slug, 'write', 'memory')",
+		"levelOn(me, slug) !== null",
+		"{may && (",
+		"{may && one.data.version !== view.version && (",
+		"{given && <Catalogue",
+	} {
+		assert.Contains(t, reader, needle)
+	}
+	// A base the session is not given is 404 at the server: no screen naming a
+	// base asks it — each answers the line — and the console reads the session
+	// again on a 404 as on a 403, so the rail follows a grant taken.
+	assert.Contains(t, sources(t, ".js")["ui/src/api.js"], "(res.status === 403 || res.status === 404) && session")
+	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "board.jsx", "hygiene.jsx"} {
+		assert.Contains(t, all["ui/src/"+name], "notGiven(")
+	}
+	// The screens that name a base in their address ask nothing of one the
+	// session is not given; the Board's line stands on its read's answer.
+	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "hygiene.jsx"} {
+		assert.Contains(t, all["ui/src/"+name], "levelOn(me, ")
+	}
+}
+
+// TestEveryNameOfAccessIsImported: a source that uses a name of access.js imports it — or declares its own
+// of that name. The build refuses nothing here: an undeclared name stays a global in the bundle, and the
+// render that reaches it throws — the catalogue of a bundle read mayUse without importing it, an
+// administrator's with it, and no test saw it until every screen was rendered by four sessions.
+func TestEveryNameOfAccessIsImported(t *testing.T) {
+	all := sources(t, ".jsx")
+	exported := regexp.MustCompile(`(?m)^export (?:function|const) ([A-Za-z]+)\b`).FindAllStringSubmatch(sources(t, ".js")["ui/src/access.js"], -1)
+	require.NotEmpty(t, exported)
+	clause := regexp.MustCompile(`import\s*\{([^}]*)\}\s*from\s*'./access.js'`)
+	comment := regexp.MustCompile(`(?m)//.*$`)
+	for name, text := range all {
+		code := comment.ReplaceAllString(text, "")
+		bound := map[string]bool{}
+		for _, m := range clause.FindAllStringSubmatch(text, -1) {
+			for part := range strings.SplitSeq(m[1], ",") {
+				bound[strings.TrimSpace(part)] = true
+			}
+		}
+		for _, m := range exported {
+			own := regexp.MustCompile(`(?m)^(?:export )?(?:function|const|let)\s+` + m[1] + `\b`).MatchString(text)
+			if own {
+				continue
+			}
+			// A function is a call; a constant is its upper-case word alone — a lower-case
+			// name of the prose (`given`, `holds`) is no use of it.
+			use := `\b` + m[1] + `\b`
+			if m[1] != strings.ToUpper(m[1]) {
+				use = `\b` + m[1] + `\(`
+			}
+			if regexp.MustCompile(use).MatchString(code) {
+				assert.True(t, bound[m[1]], name+" uses "+m[1]+" without importing it from access.js")
+			}
+		}
+	}
+}
+
 // TestNoSourceShadowsAGlobal: a top-level function is its module's own name,
 // so under a `function Map` every `new Map(…)` of the file builds the screen,
 // not the collection — the map crashed on its first render until its screen
@@ -657,5 +806,37 @@ func TestTheReleaseLinkIsGuarded(t *testing.T) {
 	assert.Contains(t, line, "'/api/admin/update/check'")
 	for name, text := range sources(t, ".jsx") {
 		assert.NotContains(t, text, "api.github.com", name)
+	}
+}
+
+// TestEveryMemberCalledOnApiExists: a call `api.name(` in the sources names a
+// member of the api object of api.js. The build refuses nothing here: the
+// screen of a base called api.sessionChanged — a named export, and no member
+// — inside a dialog's try, so the throw was caught after the dialog closed,
+// the session was not read again and the news of the deletion never came; no
+// gate saw it until every dialog of Bases was sent to a server.
+func TestEveryMemberCalledOnApiExists(t *testing.T) {
+	api := sources(t, ".js")["ui/src/api.js"]
+	object := regexp.MustCompile(`(?s)export const api = \{(.*?)\n\}`).FindStringSubmatch(api)
+	require.NotNil(t, object, "the api object of api.js")
+	key := regexp.MustCompile(`^\s*([A-Za-z]+)\s*:`)
+	members := map[string]bool{}
+	for line := range strings.SplitSeq(object[1], "\n") {
+		if m := key.FindStringSubmatch(line); m != nil {
+			members[m[1]] = true
+		}
+	}
+	require.NotEmpty(t, members)
+	call := regexp.MustCompile(`\bapi\.([A-Za-z]+)\(`)
+	comment := regexp.MustCompile(`(?m)//.*$`)
+	for _, ext := range []string{".jsx", ".js"} {
+		for name, text := range sources(t, ext) {
+			if strings.HasSuffix(name, "/api.js") {
+				continue
+			}
+			for _, m := range call.FindAllStringSubmatch(comment.ReplaceAllString(text, ""), -1) {
+				assert.True(t, members[m[1]], name+" calls api."+m[1]+", which is no member of the api object of api.js")
+			}
+		}
 	}
 }
