@@ -7,6 +7,7 @@
 ### Fixed
 
 - **cli** — `capsa init` with Compose looks at its two ports before anything is written: a port another server holds on the loopback (a PostgreSQL of the host's own on 5432, most often) is a usage error — one line naming the port and `--database-port` or `--http-port` — and the home is left as it was: no env file, no compose file, no container. A container of the home's own may hold a port, as on a rerun
+- **cli** — where no embeddings endpoint is set, the end of `capsa init` names the way to search by meaning under `next:` — two settings of the env file, and `capsa index` after it — and the document of `capsa example` says the same in one line (`embeddings`)
 
 ## [0.6.0] - 2026-12-12
 

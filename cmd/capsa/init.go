@@ -1309,8 +1309,7 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	}
 	switch doc.Embeddings {
 	case "none":
-		_, _ = fmt.Fprintf(w, "embeddings: none set — search is by words alone until CAPSA_EMBEDDINGS_BASE_URL, CAPSA_EMBEDDINGS_MODEL "+
-			"(and CAPSA_EMBEDDINGS_API_KEY, for a hosted one) are in the env file; then %scapsa index\n", prefix)
+		_, _ = fmt.Fprintln(w, "embeddings: none set — search is by words alone; the next steps say how an endpoint is added")
 	case "local":
 		_, _ = fmt.Fprintf(w, "embeddings: the local model of the %s profile, for the server in the container — a CLI on this host embeds with it "+
 			"once CAPSA_EMBEDDINGS_BASE_URL=http://%s:8081/v1 is in the env file\n", initLocalProfile, loopbackHost)
@@ -1339,6 +1338,12 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintln(w, initBundlesNote)
 	}
 	_, _ = fmt.Fprintf(w, "next: %scapsa doctor\n", prefix)
+	if doc.Embeddings == "none" {
+		// The way to an endpoint and the command after it: a setting goes to the env file, never to a flag.
+		_, _ = fmt.Fprintf(w, "      %s and %s in the env file (%s too, for a hosted one) — search by meaning is off until then\n",
+			initKeyEmbedURL, initKeyEmbedModel, initKeyEmbedKey)
+		_, _ = fmt.Fprintf(w, "      then %scapsa index — it embeds every pending chunk\n", prefix)
+	}
 	initPersonEnd(w, doc)
 }
 

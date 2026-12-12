@@ -69,7 +69,7 @@ func TestExampleWritesTheSmokeBundle(t *testing.T) {
 	assert.Empty(t, out.stderr)
 	var doc exampleDoc
 	require.NoError(t, json.Unmarshal([]byte(out.stdout), &doc))
-	assert.Equal(t, exampleDoc{Dir: dir, Files: len(want), Next: "capsa init --docker --bundle " + shQuote(dir) + " --slug kb"}, doc) // quoted as a shell reads it: a runner's temp path holds a ~
+	assert.Equal(t, exampleDoc{Dir: dir, Files: len(want), Next: "capsa init --docker --bundle " + shQuote(dir) + " --slug kb", Embeddings: exampleNoEmbeddings}, doc) // quoted as a shell reads it: a runner's temp path holds a ~
 	require.Equal(t, want, filesOf(t, dir), "what was written is testdata/smoke")
 
 	bundle, err := okf.ScanBundle(dir)
@@ -171,12 +171,15 @@ func TestExampleNamesTheNextCommand(t *testing.T) {
 		// homeFile says the default home's env file names the database, as `capsa init` leaves it.
 		homeFile bool
 		next     string
+		// embeddings is the line about the embeddings: said where no endpoint is named, empty where one is.
+		embeddings string
 	}{
-		{"a database named by the environment", [][2]string{{envDatabaseURL, aDatabase}}, false, anImport},
-		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport},
-		{"a database named by the default home's env file", nil, true, anImport},
-		{"a database beside a server", [][2]string{{envDatabaseURL, aDatabase}, {serverEnv, aServer}}, false, anImport},
-		{"no door, as on a machine that has no capsa yet", nil, false, setup},
+		{"a database named by the environment", [][2]string{{envDatabaseURL, aDatabase}}, false, anImport, exampleNoEmbeddings},
+		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport, exampleNoEmbeddings},
+		{"a database named by the default home's env file", nil, true, anImport, exampleNoEmbeddings},
+		{"a database beside a server", [][2]string{{envDatabaseURL, aDatabase}, {serverEnv, aServer}}, false, anImport, exampleNoEmbeddings},
+		{"no door, as on a machine that has no capsa yet", nil, false, setup, exampleNoEmbeddings},
+		{"an embeddings endpoint named by the environment", [][2]string{{initKeyEmbedURL, "http://127.0.0.1:1/v1"}}, false, setup, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -202,6 +205,7 @@ func TestExampleNamesTheNextCommand(t *testing.T) {
 			assert.Equal(t, dir, doc.Dir)
 			assert.Equal(t, 4, doc.Files)
 			assert.Equal(t, fmt.Sprintf(tt.next, shQuote(dir)), doc.Next)
+			assert.Equal(t, tt.embeddings, doc.Embeddings, "the way to an endpoint is said where none is named, in one line")
 			assert.DirExists(t, dir, "the bundle is written whatever the settings say")
 		})
 	}

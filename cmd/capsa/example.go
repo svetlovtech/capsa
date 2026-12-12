@@ -27,7 +27,8 @@ pipeline, deploys — the files the smoke test imports.
 --dir names the directory. It is made when it is not there; one that holds anything is refused
 (exit 1) and nothing is written: no file is written over, and there is no --yes. The document names
 the next command: ` + "`capsa import` where the settings name a database, `capsa init --docker` where they name none. " +
-			"No database and no server is needed here.",
+			"No database and no server is needed here. Where the settings name no embeddings endpoint, the document says\n" +
+			"in one line how search by meaning is added: two settings of the env file, and `capsa index` after.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			// A wrong invocation is answered before anything is read; the bundle needs no configuration.
@@ -41,7 +42,8 @@ the next command: ` + "`capsa import` where the settings name a database, `capsa
 			if err != nil {
 				return exampleRefusal(dir, err)
 			}
-			printJSON(exampleDoc{Dir: dir, Files: n, Next: exampleNext(dir)})
+			next, embeddings := examplePlan(dir)
+			printJSON(exampleDoc{Dir: dir, Files: n, Next: next, Embeddings: embeddings})
 			return nil
 		},
 	}
@@ -61,20 +63,31 @@ func exampleRefusal(dir string, err error) error {
 	return fmt.Errorf("write the bundle under --dir %s: %w", dir, err)
 }
 
-// exampleNext is the command that stores what was written. The door is read as every command reads the settings — the env
-// files in their order, then the environment. `capsa import` opens the database,
+// examplePlan is the document's part after the write: the command that stores the bundle, and the line about
+// the embeddings where the settings name no endpoint. The door is read as every command reads the settings —
+// the env files in their order, then the environment. `capsa import` opens the database,
 // as every command that stores does: it is the next one where one is named, and
 // where a server alone is named it walks that server from this machine with
 // CAPSA_TOKEN — the same command, and no note. Where no door is named the way in
 // is the setup in one command. A configuration that does not load is not this
 // command's to report: the next one loads it again and names what is wrong.
-func exampleNext(dir string) string {
+func examplePlan(dir string) (next, embeddings string) {
 	cfg, _, _ := capsa.LoadConfigFrom(os.Getenv("ENV_FILE"))
-	if cfg.DatabaseURL != "" || cfg.ServerURL != "" {
-		return exampleImport(dir)
+	next = exampleImport(dir)
+	if cfg.DatabaseURL == "" && cfg.ServerURL == "" {
+		next = "capsa init --docker --bundle " + shQuote(dir) + " --slug " + exampleSlug
 	}
-	return "capsa init --docker --bundle " + shQuote(dir) + " --slug " + exampleSlug
+	if cfg.EmbeddingsBaseURL == "" {
+		embeddings = exampleNoEmbeddings
+	}
+	return next, embeddings
 }
+
+// exampleNoEmbeddings is said beside `next` when the settings name no embeddings endpoint, in one line as
+// `capsa init`'s next steps say it: the way to one — two settings of the env file, a key never on a flag —
+// and the command after it.
+const exampleNoEmbeddings = "none set — search is by words alone until " + initKeyEmbedURL + " and " + initKeyEmbedModel +
+	" (" + initKeyEmbedKey + " too, for a hosted one) are in the env file; then capsa index embeds every pending chunk"
 
 func exampleImport(dir string) string {
 	return "capsa import --dir " + shQuote(dir) + " --slug " + exampleSlug
@@ -86,4 +99,7 @@ type exampleDoc struct {
 	Dir   string `json:"dir"`
 	Files int    `json:"files"`
 	Next  string `json:"next"`
+	// Embeddings is said where the settings name no endpoint: search is by words alone until two settings are in
+	// the env file, and `capsa index` after.
+	Embeddings string `json:"embeddings,omitempty"`
 }

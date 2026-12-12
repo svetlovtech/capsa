@@ -360,6 +360,7 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	assert.Equal(t, exitFail, code, "the server never answers: the wait ends the command, the file standing")
 	assert.NotEmpty(t, doc.Backup)
 	assert.Equal(t, "set", doc.Embeddings, "the endpoint that stood in the file alone is the home's still")
+	assert.NotContains(t, out.stderr, "search by meaning is off until then", "the way to an endpoint is said when none is set")
 	got, err := os.ReadFile(doc.Backup)
 	require.NoError(t, err)
 	assert.Equal(t, old, string(got))
@@ -803,6 +804,11 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	assert.False(t, doc.LoginKept)
 	assert.Len(t, doc.Password, initPasswordLength, "no terminal: generated, and shown once")
 	assert.Equal(t, "none", doc.Embeddings)
+	// No endpoint: `next:` carries the way to one — two settings of the env file, a key among them on no flag —
+	// and the command after it.
+	assert.Contains(t, out.stderr, "next: ENV_FILE="+shQuote(filepath.Join(home, initEnvName))+" capsa doctor\n"+
+		"      "+initKeyEmbedURL+" and "+initKeyEmbedModel+" in the env file ("+initKeyEmbedKey+" too, for a hosted one) — search by meaning is off until then\n"+
+		"      then ENV_FILE="+shQuote(filepath.Join(home, initEnvName))+" capsa index — it embeds every pending chunk\n")
 	require.Len(t, doc.Tokens, 2)
 	assert.Equal(t, initAdminToken, doc.Tokens[0].Name)
 	assert.Equal(t, []string{"admin"}, doc.Tokens[0].Scopes)
