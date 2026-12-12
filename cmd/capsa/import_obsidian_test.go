@@ -93,6 +93,13 @@ func TestImportFromObsidian(t *testing.T) {
 	assert.Contains(t, captured.stderr+captured.stdout, "--from knows obsidian alone")
 	assert.NotContains(t, strings.ToLower(captured.stderr+captured.stdout), "connect", "no database was asked")
 
+	// The dry run reads a directory as it stands and converts no vault: the two flags are refused
+	// together, before any configuration is read.
+	code, captured = runArgs(t, "import", flagDir, "x", flagSlug, "x", "--from", "obsidian", "--dry-run")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, captured.stderr+captured.stdout, "--dry-run reads a directory as it stands")
+	assert.NotContains(t, strings.ToLower(captured.stderr+captured.stdout), "connect", "no database was asked")
+
 	// Against a server the flag is refused before any request — never dropped, which would store the
 	// vault as it is read: the conversion runs where the database is.
 	s := newTRServer(t, nil)
