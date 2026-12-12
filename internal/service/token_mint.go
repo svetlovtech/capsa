@@ -27,8 +27,9 @@ type MintRequest struct {
 // MintToken makes a token under the ruling:
 //   - anyone for themselves, a session's, within their own rights;
 //   - an owner for a member of their base at read or at write: the token is restricted to the bases named,
-//     each one the minter owns, and never admin; a member who is an owner on one of them is refused, as
-//     equal powers are;
+//     each one the minter owns, and never admin — nor made for an administrator's account; a member who is
+//     an owner on one of them is refused, as equal powers are, and no tool group the owner lacks is given,
+//     named or not;
 //   - an administrator — a session's, the command line (minter nil) or a bearer of the admin scope — for
 //     any account but another administrator, and for the installation when none is named.
 //
@@ -69,10 +70,14 @@ func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor st
 		return "", nil, err
 	}
 	self := minter != nil && acc.ID == minter.UserID
+	resolved := false
 	if !self {
-		if err := mintForAnother(minter, acc, ids, tools); err != nil {
+		// For another, the token's tool groups are settled by who makes it: an owner gives none they lack.
+		limit, settled, err := mintForAnother(minter, acc, ids, tools)
+		if err != nil {
 			return "", nil, err
 		}
+		tools, resolved = limit, settled
 	}
 	// An administrator's account gives all, as the installation's token does. Any other is asked to hold
 	// each base, scope and tool group the token names — over the bases named, or all its own when none is.
@@ -83,6 +88,15 @@ func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor st
 		}
 		if len(view) < len(ids) {
 			return "", nil, fmt.Errorf("%w: the account %s holds no grant on a base the token names", ErrForbidden, acc.Login)
+		}
+		if len(view) == 0 {
+			// No base in view: the cut of a request would refuse the token at every door, so none is made.
+			return "", nil, fmt.Errorf("%w: the account %s holds no base", ErrForbidden, acc.Login)
+		}
+		if resolved && tools != nil {
+			// An owner's token for a member that names no group of its own: its list is what the owner holds
+			// on the bases named, met with what the member holds there — never above either.
+			tools = groupsMet(tools, groupsShared(view))
 		}
 		if err := rightsHeld(acc.Login, view, scopes, tools); err != nil {
 			return "", nil, err
@@ -115,36 +129,50 @@ func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor st
 
 // mintForAnother asks who may make a token for another account: an administrator for any but another
 // administrator — equal powers — and an owner for a member of their base, on the bases named and each one
-// owned, where the member is at read or at write and not an owner, and with no tool group the owner lacks.
-func mintForAnother(minter *store.Session, acc *store.User, ids, tools []string) error {
+// owned, where the member is at read or at write and not an owner, and no administrator — an owner's token
+// is never above what the owner holds. It answers the token's tool groups and whether they were resolved:
+// named, they stand as named, each one held by the owner on every base named; named none, what the owner's
+// grants on the bases named share — so the token is never given a group the owner lacks — or no list, where
+// those grants limit nothing.
+func mintForAnother(minter *store.Session, acc *store.User, ids, tools []string) ([]string, bool, error) {
 	if minter == nil || minter.Role == store.RoleAdmin {
 		if acc.Role == store.RoleAdmin {
-			return fmt.Errorf("%w: an administrator makes no token for another administrator", ErrForbidden)
+			return nil, false, fmt.Errorf("%w: an administrator makes no token for another administrator", ErrForbidden)
 		}
-		return nil
+		return tools, false, nil
+	}
+	if acc.Role == store.RoleAdmin {
+		return nil, false, fmt.Errorf("%w: an administrator's account gives all, and no token for it is made by an owner", ErrForbidden)
 	}
 	if len(ids) == 0 {
-		return fmt.Errorf("%w: an owner names the base a token for a member is made for", ErrForbidden)
+		return nil, false, fmt.Errorf("%w: an owner names the base a token for a member is made for", ErrForbidden)
 	}
+	owned := make([]store.Grant, 0, len(ids))
 	for _, id := range ids {
 		i := slices.IndexFunc(minter.Grants, func(g store.Grant) bool { return g.ID == id })
 		if i < 0 {
-			return fmt.Errorf("%w: a base the token names", ErrNoBundle) // not given: as an unknown one is
+			return nil, false, fmt.Errorf("%w: a base the token names", ErrNoBundle) // not given: as an unknown one is
 		}
 		if minter.Grants[i].Level != store.LevelOwner {
-			return fmt.Errorf("%w: only an owner of a base makes a token for a member of it", ErrForbidden)
+			return nil, false, fmt.Errorf("%w: only an owner of a base makes a token for a member of it", ErrForbidden)
 		}
 		own := minter.Grants[i]
 		if levelOn(acc, id) == store.LevelOwner {
-			return fmt.Errorf("%w: %s is an owner on a base the token names, and no token is made for an equal", ErrForbidden, acc.Login)
+			return nil, false, fmt.Errorf("%w: %s is an owner on a base the token names, and no token is made for an equal", ErrForbidden, acc.Login)
 		}
 		for _, name := range tools {
 			if len(own.Groups) > 0 && !holdsGroup(own.Groups, name) {
-				return fmt.Errorf("%w: the owner holds no base named with the tool group %q", ErrForbidden, name)
+				return nil, false, fmt.Errorf("%w: the owner holds no base named with the tool group %q", ErrForbidden, name)
 			}
 		}
+		owned = append(owned, own)
 	}
-	return nil
+	if len(tools) > 0 {
+		return tools, false, nil
+	}
+	// No tool group named: with no list the token would take the member's groups on each request, and the
+	// owner may lack one. The owner's groups on the bases named are the token's list.
+	return groupsShared(owned), true, nil
 }
 
 // levelOn is the account's level on a base they hold, and "" where they hold none.

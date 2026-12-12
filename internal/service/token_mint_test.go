@@ -31,6 +31,11 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 	require.NoError(t, err)
 	kim, err := repo.CreateUserAs(ctx, "kim", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelOwner}}, nil)
 	require.NoError(t, err)
+	solo, err := svc.CreateBundle(ctx, "admin", "solo", "", "")
+	require.NoError(t, err)
+	_, err = repo.CreateUserAs(ctx, "nomad", "held", store.RoleUser, []store.Grant{{ID: solo.ID, Level: store.LevelRead}}, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.DeleteBundle(ctx, "admin", "solo")) // the cascade takes the account's last base
 	root, err := repo.CreateUserAs(ctx, "root", "held", store.RoleAdmin, nil, nil)
 	require.NoError(t, err)
 	_, err = repo.CreateUserAs(ctx, "root2", "held", store.RoleAdmin, nil, nil)
@@ -66,6 +71,9 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 		{"a base the minter holds below owner is refused, and is no unknown base to them", sess(ada), MintRequest{For: "bob", Name: "x", Bundles: []string{"ops"}, Scopes: read}, ErrForbidden, ""},
 		{"an owner for another owner: an equal", sess(oli), MintRequest{For: kim.Login, Name: "x", Bundles: []string{"ops"}, Scopes: read}, ErrForbidden, ""},
 		{"an owner gives no tool group the member holds and the owner does not", sess(oli), MintRequest{For: "ada", Name: "x", Bundles: []string{"ops"}, Scopes: read, Tools: []string{"lint"}}, ErrForbidden, ""},
+		{"an owner makes no token for an administrator's account", sess(oli), MintRequest{For: "root", Name: "x", Bundles: []string{"ops"}, Scopes: []string{store.ScopeAdmin}}, ErrForbidden, ""},
+		{"a base named twice is named once", sess(ada), MintRequest{Name: "x", Bundles: []string{"ops", "ops"}, Scopes: readWrite, Tools: []string{"tasks"}}, nil, "ada"},
+		{"an account that holds no base: a token for it would be refused at every door", sess(root), MintRequest{For: "nomad", Name: "x", Scopes: read}, ErrForbidden, ""},
 		{"an administrator gives no scope the account does not hold", sess(root), MintRequest{For: "bob", Name: "x", Scopes: readWrite}, ErrForbidden, ""},
 		{"an administrator for a member", sess(root), MintRequest{For: "bob", Name: "by-root", Scopes: read}, nil, "bob"},
 		{"the command line for a member, by the same rule", nil, MintRequest{For: "bob", Name: "by-cli", Scopes: read}, nil, "bob"},
@@ -99,6 +107,37 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An owner's token for a member names no group the owner lacks, named or not. With no group named, its list
+// is what the owner holds on the base met with what the member holds there: a member who holds a group the
+// owner lacks is given what both hold, never that one.
+func TestAnOwnersTokenForAMemberIsGivenNoGroupTheOwnerLacks(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	ops, err := svc.CreateBundle(ctx, "admin", "ops", "", "")
+	require.NoError(t, err)
+	oli, err := repo.CreateUserAs(ctx, "oli", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelOwner, Groups: []string{"lint"}}}, nil)
+	require.NoError(t, err)
+	_, err = repo.CreateUserAs(ctx, "ada", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelWrite, Groups: []string{"tasks", "lint"}}}, nil)
+	require.NoError(t, err)
+	_, err = repo.CreateUserAs(ctx, "bob", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelWrite, Groups: []string{"tasks"}}}, nil)
+	require.NoError(t, err)
+	minter := &store.Session{UserID: oli.ID, UserLogin: oli.Login, Role: oli.Role, Grants: oli.Bundles}
+
+	plain, tok, err := svc.MintToken(ctx, minter, "test", &MintRequest{For: "ada", Name: "for-ada", Bundles: []string{"ops"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"core", "lint", "memory"}, tok.ToolGroups, "the owner's groups on the base, met with the member's")
+	got, err := svc.Authenticate(ctx, plain)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"core", "lint", "memory"}, got.ToolGroups, "and read as stored at each request")
+
+	_, _, err = svc.MintToken(ctx, minter, "test", &MintRequest{For: "ada", Name: "named", Bundles: []string{"ops"}, Tools: []string{"tasks"}})
+	require.ErrorIs(t, err, ErrForbidden, "named, a group the owner lacks is refused")
+
+	_, tok, err = svc.MintToken(ctx, minter, "test", &MintRequest{For: "bob", Name: "for-bob", Bundles: []string{"ops"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"core", "memory"}, tok.ToolGroups, "a member who holds what the owner lacks is given what both hold")
 }
 
 // Who revokes: an account its own tokens, nobody another's but an administrator, and the installation's an

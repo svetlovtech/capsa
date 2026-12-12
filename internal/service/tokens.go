@@ -245,6 +245,9 @@ func (s *Service) tokenBundles(ctx context.Context, bundles []string) ([]string,
 			return nil, err
 		}
 		ids = append(ids, b.ID)
+		if slices.Contains(ids[:len(ids)-1], b.ID) {
+			ids = ids[:len(ids)-1] // a base named twice is named once
+		}
 	}
 	return ids, nil
 }
