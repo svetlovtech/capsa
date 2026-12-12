@@ -51,10 +51,28 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
-| System | `/state` — State; `/tokens` — Tokens | is it healthy; a token; a bundle | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles` |
+| System | `/state` — State; `/tokens` — Tokens; `/users` — Users | is it healthy; a token; a bundle; who signs in as what | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users` |
 | API | `/api` — API | what a route of the HTTP API takes and answers; send a call | `/api/openapi.json`, the document as the server answers it; the call goes to `/api/admin` with the session |
 
-The rail, 220px wide at 960px and more:
+**The rail by role.** `/api/admin/me` says who is signed in — the login, the
+role and the bases with their levels — and the rail is drawn from that answer
+(`ui/src/access.js`, pure functions tried by `npm test`). An administrator's rail
+is every section. A user's is the sections in which they work — Today, Search,
+Memory, Tasks, Activity — and never the Administration: its group is not drawn,
+and a route of it (`/state`, `/tokens`, `/users`, `/api`) lands them on their
+first screen, the address giving way to it. The foot names the role in words.
+
+**The lines of a user.** A screen asks only what the session is answered, and
+where it leaves something out it says so in one line of the muted ink, never as
+a failure: the installation's routes (`/status`, the audit log, the query log,
+the update check) are an administrator's. A write is offered where the grant is
+at `write` or at `owner` and gives the screen's tool group; a reader's card on
+the Board is read alone — no menu, no drag, no arrow — and the board says in a
+line who does the write. The forms refuse what the matrix refuses before they
+ask the server ([docs/roles.md](../docs/roles.md)). A base the session is not
+given is never asked: its page is the line with the way back, and a 403 or a 404
+reads the session again, so the rail follows a grant that moved. The empty
+states lead an administrator to «New bundle» and tell a user who gives a base.
 
 The rail, 220px wide at 960px and more: the brand, the sections with the current
 one marked (`aria-current`), who is signed in and Sign out at the foot, which asks
@@ -63,7 +81,7 @@ when a newer release is out, that line says so and is the way to State, and
 nothing else of the release is on every page. Under 760px the foot draws no
 line: the news stands in the top bar's row, and the rail stays one row. The
 switcher stands under a screen's lede and marks the route's
-own: **Catalogue · Map · Hygiene**, **The feed · Pulse · Replay · Journal**, **State · Tokens**. The
+own: **Catalogue · Map · Hygiene**, **The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. The
 route is the URL; a render moves the focus to the view's heading; an unknown route
 offers the way home. Under 960px the two panes stack. Under 760px the rail is one
 control in the bar's one row, «Menu · <the current section>», opening the sections
@@ -419,6 +437,35 @@ Name [          ]                        │ Type the slug to  │
 ( ) custom                               │ 3 concepts, 6 chu… │
 the scopes as checkboxes     [Mint]      │          [Delete]  │
                                          └───────────────────┘
+```
+
+**System — Users** (`/users`). An administrator's alone. One table — the
+installation's users — and, for each row, the changes: the login, the role, the
+bases as chips in the command line's writing (`slug:level`, or
+`slug:level:groups` where the grant names some; «every base» for an
+administrator), when the account was made, the door open or closed. The changes
+are quiet buttons in the row: Password, Role, Bases, Disable or Enable. **New
+user** stands under the table: the login, the password twice, the role, and the
+bases — a row a base of the installation, a checkbox, the level and the tool
+groups («every group», or some of the five untied; `memory` is never untied: it
+is never refused to a grant that holds the base). A base ticked is given at
+`write`, as the command line reads a bare slug. The forms say the server's
+bounds before they ask (`ui/src/users-data.js`): a user is given at least one
+base, the last administrator is never made a user, a login's and a password's
+grammar; a refusal the server answers is its detail as a sentence. The password
+is typed unseen, is sent once in the body and is kept in the state of one
+dialog: the dialog is mounted while it is open, so its fields are emptied when
+it closes. Closing the door asks once and says how many sessions ended.
+
+```
+System
+USERS
+login   role           bases                made    door    changes
+avery   administrator  every base           12 Dec  open    Password Role Bases Disable
+blake   user           atlas:owner          12 Dec  open    Password Role Bases Disable
+                       boreas:read
+casey   user           ops:write:memory,lint 11 Dec  closed Password Role Bases Enable
+[New user]
 ```
 
 **The palette**, the browser's own dialog; behind it the screen stays as it was.
