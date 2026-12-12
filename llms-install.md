@@ -15,7 +15,7 @@ capsa init --docker --bundle <an OKF directory> --slug kb --client opencode --ap
 
 `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the agent's token to the client. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr, and stdout stays the document alone.
 
-The questions cover the database, the embeddings, a reranker, then the clients found (`claude`, `opencode`, `codex`): a yes writes each entry by the client's own command; Claude Code's plugin is asked too.
+The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
 
 Without a directory to import, drop `--bundle` and `--slug`. With a database that exists, `--docker` gives way to `--database URL`. Without Docker and without a database, step 2 of [the setup skill](skills/capsa-setup/SKILL.md) starts one.
 

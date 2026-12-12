@@ -119,9 +119,9 @@ func newInitCmd(c *cli) *cobra.Command {
 			"the way first (the database, then the embeddings and a reranker; on stderr; q ends it) and sets what those\n" +
 			"flags and the settings would set. The setup then offers by name the clients it finds on the PATH (claude,\n" +
 			"opencode, codex) and, for each chosen one, writes the entry by the client's own command when you say so\n" +
-			"-- the bridge's: capsa mcp to this machine's server, no database opened by the client; Claude Code's\n" +
-			"plugin is asked after too. The end, on stderr, says what was made, where it lies and what to say to\n" +
-			"the agent; with a flag, or without a terminal, no question is asked.\n" +
+			"-- the bridge's: capsa mcp to this machine's server, no database opened by the client. Claude Code's\n" +
+			"token goes into the env of its settings, a file mode 0600; its plugin is asked after too. The end, on\n" +
+			"stderr, says what was made, where it lies and what to say to the agent; with a flag, or without a terminal, no question is asked.\n" +
 			"No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
@@ -947,6 +947,13 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 		if err := c.initClient(ctx, in, agentToken, doc); err != nil {
 			return stop("client", err)
 		}
+		if cl.name == "claude-code" && cl.writeNow {
+			// The entry is written: the token it reads goes where the client keeps its environment.
+			storeClaudeToken(cmd.ErrOrStderr(), agentToken, doc)
+		}
+		if cl.writeNow {
+			doc.served = append(doc.served, initClientLabel(cl.name))
+		}
 		doc.Clients = append(doc.Clients, *doc.Client)
 		doc.Client = nil
 		doc.noteClient(initClientLabel(cl.name), cl.writeNow)
@@ -955,6 +962,9 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 	if in.client != "" {
 		if err := c.initClient(ctx, in, agentToken, doc); err != nil {
 			return stop("client", err)
+		}
+		if in.apply {
+			doc.served = append(doc.served, initClientLabel(in.client))
 		}
 		doc.noteClient(initClientLabel(in.client), in.apply)
 	}
@@ -1208,14 +1218,14 @@ func initPersonEnd(w io.Writer, doc *initDoc) {
 	for _, c := range doc.unwritten {
 		_, _ = fmt.Fprintf(w, "left: %s's entry is in the document on stdout (clients) - add it by hand\n", c)
 	}
-	if len(doc.handed)+len(doc.unwritten) == 0 {
+	if len(doc.handed)+len(doc.unwritten)+len(doc.served) == 0 {
 		_, _ = fmt.Fprintf(w, "left: no client has capsa's entry yet - `%s token create --client NAME` prints one with a new token\n", serverName)
 	}
 	_, _ = fmt.Fprintf(w, "say to the agent: %s\n", initAgentSentence)
 }
 
 // initMade is what a run made, in the order it made it: the env file, the server, the login, the tokens, the
-// bundles and the plugin.
+// bundles, the clients' entries and the plugin.
 func initMade(doc *initDoc) []string {
 	envFile := "the home's env file"
 	if doc.Backup != "" {
@@ -1252,6 +1262,12 @@ func initMade(doc *initDoc) []string {
 		if imp.Stats != nil {
 			out = append(out, fmt.Sprintf("the bundle %s (%d concepts new)", imp.Slug, imp.Stats.Created))
 		}
+	}
+	if len(doc.served) > 0 {
+		out = append(out, strings.Join(doc.served, " and ")+"'s entry, written by its own command")
+	}
+	if doc.stored {
+		out = append(out, "Claude Code's CAPSA_TOKEN, in the env of its settings")
 	}
 	if doc.plugin {
 		out = append(out, "capsa's plugin for Claude Code")
@@ -1294,11 +1310,15 @@ type initDoc struct {
 	Imports []initImportView `json:"imports"`
 	Stopped string           `json:"stopped,omitempty"`
 	// handed are the clients whose entry was written by their own command and reads CAPSA_TOKEN from the
-	// client's environment; unwritten, those whose entry is printed in the document, to be added by hand.
-	// plugin says Claude Code's was installed. The document does not carry them: the end on stderr says them.
+	// client's environment; served, those whose entry was written, token and all; unwritten, those whose
+	// entry is printed in the document, to be added by hand. plugin says Claude Code's plugin was
+	// installed; stored, that its settings hold the agent token. The document does not carry them: the
+	// end on stderr says them.
 	handed    []string
+	served    []string
 	unwritten []string
 	plugin    bool
+	stored    bool
 }
 
 // initProviderView is a provider the env file names: its host, and whether a key is set for it.
