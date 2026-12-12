@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,25 +20,32 @@ import (
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
-// Without CAPSA_SERVER_URL `capsa mcp` is a usage error, whatever else is named:
-// it is the bridge of a server, and the answer names the server's setting and the
-// token's, before anything is read.
+// Without CAPSA_SERVER_URL `capsa mcp` is a usage error, whatever else is named: it is the bridge of a
+// server, and the answer names the server's setting and the token's — the same with nothing named at
+// all and with a database named alone.
 func TestMCPCmdNeedsTheServer(t *testing.T) {
-	clearSettings(t)
-	t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
-	code, out := runArgs(t, cmdMCP)
-	assert.Equal(t, exitUsage, code, out.stderr)
-	assert.Contains(t, out.stderr, "CAPSA_SERVER_URL is required")
-	assert.Contains(t, out.stderr, "CAPSA_TOKEN")
-	assert.Contains(t, out.stderr, "bridge of a server")
-	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
-
-	// A database named alone is the same answer: the bridge is the one door.
-	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
-	code, out = runArgs(t, cmdMCP)
-	assert.Equal(t, exitUsage, code, out.stderr)
-	assert.Contains(t, out.stderr, "CAPSA_SERVER_URL is required")
-	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"nothing named", nil},
+		{"a database named alone: the bridge is the one door", map[string]string{envDatabaseURL: "postgres://nobody@127.0.0.1:1/capsa"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearSettings(t)
+			t.Setenv("ENV_FILE", t.TempDir()+"/none.env")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			code, out := runArgs(t, cmdMCP)
+			assert.Equal(t, exitUsage, code, out.stderr)
+			assert.Contains(t, out.stderr, "CAPSA_SERVER_URL is required")
+			assert.Contains(t, out.stderr, "CAPSA_TOKEN")
+			assert.Contains(t, out.stderr, "bridge of a server")
+			assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
+		})
+	}
 }
 
 // The token is asked for after the server is named: without it, a usage error.
@@ -123,22 +131,38 @@ func TestMCPCmdBridgeToTheDoor(t *testing.T) {
 	require.NoError(t, err)
 	outR, outW, err := os.Pipe()
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = inR.Close(); _ = inW.Close(); _ = outR.Close(); _ = outW.Close() })
 	prevIn, prevOut := os.Stdin, os.Stdout
 	os.Stdin, os.Stdout = inR, outW
-	t.Cleanup(func() { os.Stdin, os.Stdout = prevIn, prevOut })
 	prev := os.Args
 	os.Args = []string{"capsa", cmdMCP}
 	t.Cleanup(func() { os.Args = prev })
-
 	done := make(chan int, 1)
 	go func() { done <- run() }()
 
+	// endBridge closes the writer's end and waits for the bridge to end. The cleanup runs it before the
+	// streams go back, on the way out of a failure too: no bridge is left reading a pipe that is gone.
+	var once sync.Once
+	var exit int
+	endBridge := func() int {
+		once.Do(func() {
+			_ = inW.Close()
+			select {
+			case exit = <-done:
+			case <-time.After(30 * time.Second):
+				t.Error("the bridge did not end at the end of stdin")
+			}
+		})
+		return exit
+	}
+	t.Cleanup(func() { _ = endBridge(); os.Stdin, os.Stdout = prevIn, prevOut })
+
 	line := make(chan string, 1)
 	go func() {
-		r := bufio.NewReader(outR)
-		l, err := r.ReadString('\n')
-		require.NoError(t, err)
-		line <- l
+		l, err := bufio.NewReader(outR).ReadString('\n')
+		if err == nil {
+			line <- l
+		}
 	}()
 	asked := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}`
 	_, err = inW.WriteString(asked + "\n")
@@ -153,8 +177,5 @@ func TestMCPCmdBridgeToTheDoor(t *testing.T) {
 		t.Fatal("the bridge did not answer tools/list")
 	}
 	// The writer's end closed: the bridge reads EOF and ends with success.
-	require.NoError(t, inW.Close())
-	assert.Equal(t, exitOK, <-done, "the end of stdin ends the bridge with success")
-	_ = inR.Close()
-	_ = outW.Close()
+	assert.Equal(t, exitOK, endBridge(), "the end of stdin ends the bridge with success")
 }
