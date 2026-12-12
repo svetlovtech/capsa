@@ -162,3 +162,54 @@ func TestWriteTakesBackWhatAFailedWriteLeft(t *testing.T) {
 		})
 	}
 }
+
+// A file another hand wrote while Write worked is not Write's to take back: the exclusive
+// create refuses it, and only what Write itself wrote goes.
+func TestWriteTakesBackOnlyWhatItWrote(t *testing.T) {
+	previous := writeOne
+	t.Cleanup(func() { writeOne = previous })
+	writeOne = func(dir, name string) error {
+		if name == "index.md" {
+			// Another hand: the file stands by the time the exclusive create comes.
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("another hand\n"), fileMode); err != nil {
+				return err
+			}
+		}
+		return previous(dir, name)
+	}
+	dir := filepath.Join(t.TempDir(), "kb")
+
+	n, err := Write(dir)
+
+	assert.Zero(t, n)
+	require.ErrorIs(t, err, fs.ErrExist)
+	body, err := os.ReadFile(filepath.Join(dir, "index.md"))
+	require.NoError(t, err, "the file another hand wrote stands")
+	assert.Equal(t, "another hand\n", string(body))
+}
+
+// A destination named with a separator at its end is one directory to the cleanup as without:
+// a destination that stood is empty again after a failed write, and is not removed.
+func TestWriteKeepsADestinationNamedWithASeparator(t *testing.T) {
+	previous := writeOne
+	t.Cleanup(func() { writeOne = previous })
+	var calls int
+	writeOne = func(dir, name string) error {
+		calls++
+		if calls == 3 {
+			return errors.New("the disk is full")
+		}
+		return previous(dir, name)
+	}
+	sep := string(filepath.Separator)
+	dir := t.TempDir() + sep + "kb" + sep
+	require.NoError(t, os.Mkdir(dir, dirMode))
+
+	n, err := Write(dir)
+
+	assert.Zero(t, n)
+	require.ErrorContains(t, err, "the disk is full")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err, "the destination that stood still stands")
+	assert.Empty(t, entries, "and is empty again")
+}

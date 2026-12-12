@@ -36,8 +36,8 @@ const (
 // answers how many it wrote. A directory that holds anything is refused with
 // ErrNotEmpty and a path that is a file with ErrNotDirectory: nothing is
 // written in either case, and no file is ever written over. A file that cannot
-// be written takes back those written before it, and dir with them when Write
-// made it.
+// be written takes back those written before it — its own files alone, never one another hand wrote
+// while it worked — and dir with them when Write made it.
 func Write(dir string) (int, error) {
 	names, err := fileNames(Bundle)
 	if err != nil {
@@ -47,10 +47,12 @@ func Write(dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	var written []string
 	for _, name := range names {
 		if err := writeOne(dir, name); err != nil {
-			return 0, errors.Join(err, undo(dir, names, made))
+			return 0, errors.Join(err, undo(dir, written, made))
 		}
+		written = append(written, name)
 	}
 	return len(names), nil
 }
@@ -125,18 +127,22 @@ func writeFile(dir, name string) error {
 	return nil
 }
 
-// undo takes back what a failed write left under dir: each file of the bundle
-// by its path, then the directories that hold them, empty now — never a tree,
-// and dir itself only when Write made it. What is not there is no error.
+// undo takes back what a failed write left under dir: each file Write wrote, by
+// its path — one another hand wrote is not among them — then the directories
+// that hold them, empty now — never a tree, and dir itself only when Write made
+// it. The directory is compared cleaned: one named with a separator at its end
+// is the same directory to the cleanup as one without. What is not there is no
+// error.
 func undo(dir string, names []string, made bool) error {
+	root := filepath.Clean(dir)
 	var errs []error
 	var dirs []string
 	for _, name := range names {
-		target := filepath.Join(dir, filepath.FromSlash(name))
+		target := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
-		if d := filepath.Dir(target); d != dir && !slices.Contains(dirs, d) {
+		if d := filepath.Dir(target); d != root && !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)
 		}
 	}
@@ -148,7 +154,7 @@ func undo(dir string, names []string, made bool) error {
 		}
 	}
 	if made {
-		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(root); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}
