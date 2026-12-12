@@ -145,13 +145,18 @@ func (s *Service) importTarget(ctx context.Context, actor, slug, title, descript
 		if err != nil {
 			return nil, false, err
 		}
-		if sameRecord(b, title, description, version, settings) {
-			return b, false, nil
+		written := false
+		if !sameRecord(b, title, description, version, settings) {
+			if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
+				return nil, false, fmt.Errorf("ensure bundle %s: %w", slug, err)
+			}
+			written = true
 		}
-		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
-			return nil, false, fmt.Errorf("ensure bundle %s: %w", slug, err)
+		told, err := s.ownRecord(ctx, b, title, description, version, settings)
+		if err != nil {
+			return nil, false, err
 		}
-		return b, true, nil
+		return b, written || told, nil
 	case !errors.Is(err, ErrNoBundle):
 		return nil, false, err
 	}
@@ -166,6 +171,32 @@ func (s *Service) importTarget(ctx context.Context, actor, slug, title, descript
 	// Made with a row of its own (bundle.create): the import's row says what the import changed, not this.
 	made, err := s.makeOwnBase(ctx, actor, draft)
 	return made, false, err
+}
+
+// ownRecord tells the row of a base in its own database what an import says of the base, when that row says
+// something else. The service reads the home's row alone; the base's own is the database's record of itself, and
+// is kept in step so the two never disagree. The row is read first, so a record both rows already say is not
+// sent, and a refresh that stopped between the two writes is finished at the next import. It says whether
+// something was written. A base of the home has no row of its own: nothing is asked.
+func (s *Service) ownRecord(ctx context.Context, b *store.Bundle, title, description, version string, settings json.RawMessage) (bool, error) {
+	if s.baseStores == nil || b.Database == "" {
+		return false, nil
+	}
+	st, err := s.storeOf(ctx, b)
+	if err != nil {
+		return false, err
+	}
+	own, err := st.GetBundle(ctx, b.Slug)
+	if err != nil {
+		return false, fmt.Errorf("read the record of %s in its database: %w", b.Slug, err)
+	}
+	if sameRecord(own, title, description, version, settings) {
+		return false, nil
+	}
+	if _, err := st.UpsertBundle(ctx, b.Slug, title, description, version, settings, store.Unawaited()); err != nil {
+		return false, fmt.Errorf("refresh the record of %s in its database: %w", b.Slug, err)
+	}
+	return true, nil
 }
 
 // sameRecord says whether a stored bundle already says what an import would write of it. The settings

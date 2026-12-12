@@ -3,11 +3,14 @@ package capsa
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -266,4 +269,99 @@ func TestWithTheSettingOffNoBaseHasADatabase(t *testing.T) {
 	assert.Zero(t, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM bundles WHERE database IS NOT NULL`))
 	assert.Equal(t, 4, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM concepts`))
 	assert.Zero(t, svc.CloseBaseStores())
+}
+
+// With the setting on, a record an import refreshes stands in both rows: the home's, which every read of the
+// service names — the export's index.md among them —, and the base's own in its database, which nothing reads yet:
+// kept in step so the two never disagree. Two imports of one base — the second with another title in index.md —
+// export from a database of its own the bytes the home exports.
+func TestWithTheSettingOnARefreshedRecordStandsInBothRows(t *testing.T) {
+	s := ownBaseOf(t)
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	const title, renamed = `title: "Capsa smoke bundle"`, `title: "Capsa smoke bundle, renamed"`
+	changed := t.TempDir() + "/smoke"
+	require.NoError(t, os.CopyFS(changed, os.DirFS("testdata/smoke")))
+	index, err := os.ReadFile(changed + "/index.md")
+	require.NoError(t, err)
+	require.Contains(t, string(index), title)
+	require.NoError(t, os.WriteFile(changed+"/index.md", []byte(strings.Replace(string(index), title, renamed, 1)), 0o600))
+	plain, err := doorConfig(p.URL).NewService(home, nil, slog.Default())
+	require.NoError(t, err)
+	// The same two imports into a base of its own database and into one of the home's.
+	for _, target := range []struct {
+		svc  *service.Service
+		slug string
+	}{{svc, "own"}, {plain, "inhome"}} {
+		_, err := target.svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", target.slug, service.ImportOptions{})
+		require.NoError(t, err)
+		_, err = target.svc.ImportBundleWith(ctx, "cli:import", changed, target.slug, service.ImportOptions{})
+		require.NoError(t, err)
+	}
+
+	own, inhome := exportedFiles(t, svc, "own"), exportedFiles(t, svc, "inhome")
+	assert.Equal(t, inhome, own)
+	assert.Contains(t, own["index.md"], renamed)
+	b, err := home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+	assert.Equal(t, "Capsa smoke bundle, renamed", b.Title, "the home's row")
+	dsn, err := postgres.InDatabase(p.URL, b.Database)
+	require.NoError(t, err)
+	database, err := postgres.Open(dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	// The row as each database stores it: its id and its data.
+	rowOf := func(db *sql.DB) (id, data string) {
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT id, data::text FROM bundles WHERE slug = 'own'`).Scan(&id, &data))
+		return id, data
+	}
+	homeID, homeData := rowOf(p.DB(t))
+	ownID, ownData := rowOf(database)
+	assert.Equal(t, homeID, ownID, "and the base's own row in its database: the same id")
+	assert.JSONEq(t, homeData, ownData, "and the same data")
+	assert.Zero(t, rowsOf(ctx, t, database, `SELECT count(*) FROM bundles WHERE slug = 'own' AND database IS NOT NULL`))
+}
+
+// With the setting on, the registry's bound and its idle pass hold over real databases: at most sixteen stores are
+// open — a seventeenth base closes the least recently used —, the idle pass closes one and the base's next request
+// opens its database again. A base deleted leaves neither its database nor the grant a console user holds of it.
+func TestWithTheSettingOnSixteenStoresAreOpenAtMostAndTheIdlePassCloses(t *testing.T) {
+	s := ownBaseOf(t)
+	svc, home := s.svc, s.home
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
+	_, err := svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "own", service.ImportOptions{})
+	require.NoError(t, err)
+	b, err := home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+	u, err := svc.AddUserAs(ctx, "root", "reader", "reader's own password", service.RoleUser, []string{"own"})
+	require.NoError(t, err)
+	later := time.Now().Add(12 * time.Minute)
+
+	t.Run("the idle pass closes a store, and the next request opens the database again", func(t *testing.T) {
+		assert.Equal(t, 1, svc.CloseIdleBaseStoresAt(later))
+		v, err := svc.GetConcept(ctx, tok, "own", "concepts/deploys")
+		require.NoError(t, err)
+		assert.NotEmpty(t, v.Content)
+		assert.Zero(t, svc.CloseIdleBaseStoresAt(time.Now()), "just asked for")
+		assert.Equal(t, 1, svc.CloseIdleBaseStoresAt(later))
+	})
+
+	t.Run("a seventeenth base closes a store: sixteen are open at most", func(t *testing.T) {
+		for i := range 16 {
+			_, err := svc.CreateBundle(ctx, "root", fmt.Sprintf("more-%02d", i), "A base", "made for the count")
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 16, svc.CloseIdleBaseStoresAt(later), "seventeen made, sixteen open")
+	})
+
+	t.Run("a base deleted has neither its database nor a console user's grant", func(t *testing.T) {
+		require.NoError(t, svc.DeleteBundle(ctx, "root", "own"))
+		stands, err := home.HasDatabase(ctx, b.Database)
+		require.NoError(t, err)
+		assert.False(t, stands)
+		user, err := home.GetUser(ctx, u.ID)
+		require.NoError(t, err)
+		assert.Empty(t, user.Bundles)
+	})
 }
