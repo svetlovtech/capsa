@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
 
 // `capsa backup` and `capsa restore`: the manifest on stdout and nothing of the address in it, the file and its
@@ -109,6 +112,77 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	code, out = runArgs(t, "export", "--dir", b, "--slug", "smoke")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, treeOf(t, a), treeOf(t, b))
+}
+
+// `capsa backup` and `capsa restore` with a base in a database of its own, the setting on: the archive names the
+// home and the base's database, the base's entry marked; a restore into an empty home makes the base's database
+// from the template; and the export of the base is the same bytes from the source and from what was restored.
+func TestBackupAndRestoreCommandsWithABaseInItsOwnDatabase(t *testing.T) {
+	clearSettings(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	from := extendedDatabase(t)
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
+	t.Setenv(envDatabaseURL, from.URL)
+	admin := from.DB(t)
+	// The template as a start stands it: made with the two extensions, and brought to the head by one open.
+	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE capsa_template TEMPLATE template0`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS capsa_template WITH (FORCE)`) })
+	require.NoError(t, postgres.CreateExtensions(t.Context(), databaseOf(t, from.URL, "capsa_template")))
+	template, err := postgres.Open(databaseOf(t, from.URL, "capsa_template"))
+	require.NoError(t, err)
+	st, err := postgres.New(t.Context(), template)
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+	require.NoError(t, template.Close())
+
+	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+	archive := filepath.Join(t.TempDir(), "capsa.bak")
+	code, out = runArgs(t, "backup", "--out", archive)
+	require.Equal(t, exitOK, code, out.stderr)
+	m := mustJSON(t, out)
+	databases, ok := m["databases"].([]any)
+	require.True(t, ok, "databases: %v", m["databases"])
+	require.Len(t, databases, 2, "the home and the base's database")
+	home, ok := databases[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "home", home["name"])
+	assert.NotContains(t, home, "base")
+	base, ok := databases[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, true, base["base"])
+	name, ok := base["name"].(string)
+	require.True(t, ok)
+	assert.NotEqual(t, "home", name)
+	assert.NotContains(t, out.stdout, "postgres://", "no address is in the manifest")
+
+	// What the source holds, read before its base's database gives its name back to the server.
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	code, out = runArgs(t, "export", "--dir", a, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+	_, err = admin.ExecContext(t.Context(), `DROP DATABASE "`+name+`" WITH (FORCE)`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`) })
+
+	// A fresh installation: an empty home; the base's database is made from the template before anything is loaded.
+	to := extendedDatabase(t)
+	t.Setenv(envDatabaseURL, to.URL)
+	code, out = runArgs(t, "restore", archive)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, m, mustJSON(t, out))
+	code, out = runArgs(t, "export", "--dir", b, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, treeOf(t, a), treeOf(t, b))
+}
+
+// databaseOf is the address of another database on the server of the address given.
+func databaseOf(t *testing.T, dsn, database string) string {
+	t.Helper()
+	other, err := postgres.InDatabase(dsn, database)
+	require.NoError(t, err)
+	return other
 }
 
 // entryNames is the names of a directory's entries, in order.
