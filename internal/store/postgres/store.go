@@ -74,7 +74,7 @@ func NewDimWith(ctx context.Context, db *sql.DB, dim uint, opts Options) (*Store
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleDigit, buildMem: opts.IndexBuildMem}
+	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleStem, buildMem: opts.IndexBuildMem}
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.
 	if err := s.ensureVectorIndex(ctx); err != nil {

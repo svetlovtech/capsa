@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/obsidian"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -48,6 +49,11 @@ type ImportStats struct {
 	SecretsAllowed int `json:"secrets_allowed,omitempty"`
 	// Prune is what the prune did; absent when none was asked for.
 	Prune *PruneOutcome `json:"prune,omitempty"`
+	// Obsidian is what the adapter did; absent without FromObsidian.
+	Obsidian *obsidian.Stats `json:"obsidian,omitempty"`
+	// Notice is one line the command's stderr says beside the document: a vault imported without
+	// --from obsidian. Identifiers and no text of a file.
+	Notice string `json:"notice,omitempty"`
 }
 
 // PruneOutcome is the `prune` of an import's stats. The prune takes back only what an import gave: Of is
@@ -141,6 +147,11 @@ type ImportOptions struct {
 	// sets it: its directory is a private temporary one, gone when the request ends, and the change feed and the
 	// audit log read its rows as an import's — a change of the whole bundle.
 	HideDir bool
+	// From names what the directory is, when it is not an OKF bundle: FromObsidian converts an
+	// Obsidian vault once (importVault); "" is the plain import, which stores nothing converted.
+	From string
+	// notice is the line the document carries (ImportStats.Notice); set by the plain import alone.
+	notice string
 }
 
 // rowDir is what the import's audit rows name: the directory, or nothing when HideDir keeps it out.
@@ -183,6 +194,42 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 
 // ImportBundleWith is ImportBundle under its options: an excluded file has no finding and counts as excluded.
 func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string, opts ImportOptions) (*ImportStats, error) {
+	// An Obsidian vault is converted at this door, once: it takes its own way to the store.
+	if opts.From != "" {
+		return s.importVault(ctx, actor, dir, slug, opts)
+	}
+	src, err := s.readImport(dir, slug, opts)
+	if err != nil {
+		return nil, err
+	}
+	opts.notice = src.notice
+	return s.runImport(ctx, actor, src.bundle, slug, importTitle(src.bundle, slug), src.manifest, opts, src.lint, src.secrets, src.wrapped)
+}
+
+// importTitle is what a bundle is called: what its index.md says, else the slug.
+func importTitle(b *okf.Bundle, slug string) string {
+	if b.Title != "" {
+		return b.Title
+	}
+	return slug
+}
+
+// importSource is what an import reads of its directory before anything else, a write or a plan.
+type importSource struct {
+	bundle   *okf.Bundle
+	manifest *okf.Manifest
+	lint     ImportLint
+	// secrets is how many lines that look like a secret the directory holds.
+	secrets int
+	wrapped map[string][]byte
+	// notice is the line the document of a plain import of a vault carries.
+	notice string
+}
+
+// readImport is the scan, the lint and its gate, and the wrapped files. The gate stands before the first
+// write: the lint is made here, once. The wrapped files are read once, here, so the gate asks of the very
+// bytes that would be stored.
+func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSource, error) {
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
@@ -195,12 +242,15 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	defer func() { _ = src.Close() }()
-	// The gate stands before the first write: the lint is made here, once.
+	// A vault imported without --from is stored as it is read; its document says what it holds.
+	var notice string
+	if holdsVault(src) {
+		notice = vaultNotice
+	}
 	lint, secrets, err := lintDirectory(b, opts.AllowSecrets)
 	if err != nil {
 		return nil, err
 	}
-	// The wrapped files are read once, here, so the gate asks of the very bytes that are stored.
 	wrapped, err := readWrapped(src, b, opts.Wrap)
 	if err != nil {
 		return nil, err
@@ -208,12 +258,7 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	if err := gateWrapped(wrapped, opts.AllowSecrets); err != nil {
 		return nil, err
 	}
-	title := b.Title
-	if title == "" {
-		title = slug
-	}
-	// The manifest is read here, once, before the first write.
-	return s.runImport(ctx, actor, b, slug, title, indexManifest(b), opts, lint, secrets, wrapped)
+	return &importSource{bundle: b, manifest: indexManifest(b), lint: lint, secrets: secrets, wrapped: wrapped, notice: notice}, nil
 }
 
 // importManifest is the mapping an import links its concepts under: what the index.md states, and when it
@@ -257,7 +302,7 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	concepts, sourceHashes := importConcepts(b, wrapped)
 	r := &importRun{
 		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(manifest, bundle),
-		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets},
+		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets, Notice: opts.notice},
 		record: written,
 	}
 	if opts.Prune {
@@ -493,10 +538,19 @@ func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWa
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
+	return waysUnder(ctx, r.s.repo, stored, rows)
+}
+
+// differs says whether a file says something else than its concept stores: what wayOf is asked of, and what
+// the import's write would change.
+func differs(s store.StoredConcept, row *store.Concept) bool { return s.Hash != row.ContentHash }
+
+// waysUnder is ways over the bundle's stored concepts as StoredHashes answers them.
+func waysUnder(ctx context.Context, repo store.Store, stored map[string]store.StoredConcept, rows []*store.Concept) ([]importWay, error) {
 	ways := make([]importWay, len(rows))
 	changed := make([]changedFile, 0, len(rows))
 	for i, row := range rows {
-		if s, ok := stored[row.Path]; ok && s.Hash != row.ContentHash {
+		if s, ok := stored[row.Path]; ok && differs(s, row) {
 			changed = append(changed, changedFile{row: i, id: s.ID, fileHash: row.ContentHash, storedHash: s.Hash})
 		}
 	}
@@ -504,7 +558,7 @@ func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWa
 	for i, c := range changed {
 		ids[i] = c.id
 	}
-	bases, err := r.s.repo.ImportBases(ctx, ids)
+	bases, err := repo.ImportBases(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
@@ -520,14 +574,10 @@ func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWa
 // Each version it makes is marked as an import's: the next import decides by the content of the last.
 // A file whose way is keep or conflict is not sent; yes takes a conflict.
 func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, yes bool) (paths, left []string, err error) {
-	rows := make([]*store.Concept, len(concepts))
+	rows := r.s.importRows(r.bundle.ID, concepts, sourceHashes)
 	paths = make([]string, 0, len(concepts))
-	for i, c := range concepts {
+	for _, c := range concepts {
 		paths = append(paths, c.ID)
-		rows[i] = r.s.conceptRow(r.bundle.ID, c)
-		if h, ok := sourceHashes[c.ID]; ok {
-			rows[i].ContentHash = h
-		}
 	}
 	ways, err := r.ways(ctx, rows)
 	if err != nil {
@@ -582,6 +632,19 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		}
 	}
 	return paths, left, nil
+}
+
+// importRows is what the import makes of the directory's concepts: a row a concept, under the bundle, a
+// wrapped one with the hash of the file it was made from. The write and the plan read the same rows.
+func (s *Service) importRows(bundleID string, concepts []*okf.Concept, sourceHashes map[string]string) []*store.Concept {
+	rows := make([]*store.Concept, len(concepts))
+	for i, c := range concepts {
+		rows[i] = s.conceptRow(bundleID, c)
+		if h, ok := sourceHashes[c.ID]; ok {
+			rows[i].ContentHash = h
+		}
+	}
+	return rows
 }
 
 // end is the run after its writes: the prune when it was asked for, what follows the stored files, the row
