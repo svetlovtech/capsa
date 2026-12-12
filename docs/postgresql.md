@@ -388,11 +388,15 @@ none.
   database asks the home whether its database still stands.
 
 **A read that names no base.** With the setting on, the service reads the
-registry once, in the home, and asks the store of every database a base the
-caller may read lives in — the home's for a base of the home's —, one database
-after another: never together, since each is a load on one server. The token's
-restriction is the filter's in every database asked: a base outside it is in no
-answer, wherever it lives. A search asks each database for the candidate width,
+registry by its databases — in the home, a page at a time behind a cursor
+(`BundleDatabases`): a row a database, with the first of the caller's bases in
+it, and no count of any base computed. The listing (`ListBundles`) is not the
+discovery's: it counts every base and refuses past ten thousand, and a registry
+of any size is read by its databases. The service asks the store of every
+database a base the caller may read lives in — the home's for a base of the
+home's —, one database after another: never together, since each is a load on
+one server. The token's restriction is the filter's in every database asked: a
+base outside it is in no answer, wherever it lives. A search asks each database for the candidate width,
 never the limit, with the one filter; the lists merge by the score of the mode
 that answered — in `hybrid` each database answers its fused list — and the
 union is cut once into one page. The vectors compare, since one model, one

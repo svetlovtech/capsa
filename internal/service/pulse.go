@@ -114,8 +114,8 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 }
 
 // changeTicks is the feed's ticks of a window, in the token's bundles. With the setting off the home's store alone is
-// asked, as it always was. With it on, the registry is read once and the home is asked beside every database a base
-// the caller may read lives in — the home's rows are the installation's own, a base made and a base deleted, wherever
+// asked, as it always was. With it on, the registry is read by its databases, a page at a time, and the home is asked beside every
+// database a base the caller may read lives in — the home's rows are the installation's own, a base made and a base deleted, wherever
 // its bases live —, one after another — the token's restriction is each statement's filter —, and the lists merge by
 // time, newest first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows,
 // as one database's walk is: a window that holds more is counted on its newest rows — and the merged set keeps the

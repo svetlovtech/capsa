@@ -338,41 +338,52 @@ func (d everyBase) release() {
 	}
 }
 
-// storesOfEveryBase is the databases of a read that names no base, with the setting on. The registry is read once,
-// in the home, and every base the caller may read asks for the store of its database — the home's for a base that
-// lives there —, each database once, in the registry's order. A base the caller may not read asks for none, whatever
-// database it lives in. A database that cannot be opened is left out: the read goes on without that base, and the
-// log names it. No base of the caller's is in the registry: the home's store alone, asked as it always was. The read
-// names itself for that line.
+// databasesPage is how many databases one page of the discovery asks the registry for (BundleDatabases).
+const databasesPage = 100
+
+// storesOfEveryBase is the databases of a read that names no base, with the setting on. The registry is read by its
+// databases — in the home, a page at a time behind a cursor, and never through the listing, which computes a count
+// of every base and refuses past its bound —, and every row, a base of the caller's in a database, asks for the
+// store of its database: the home's for a base that lives there. Each database is asked for once, whatever bases of
+// the caller's live in it. A base the caller may not read asks for none, whatever database it lives in. A database
+// that cannot be opened is left out: the read goes on without that base, and the log names it. No base of the
+// caller's is in the registry: the home's store alone, asked as it always was. The read names itself for that line.
 func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token, read string) (everyBase, error) {
-	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
-	if err != nil {
-		return everyBase{}, fmt.Errorf("list bundles: %w", err)
-	}
 	dbs := everyBase{}
 	asked := map[string]bool{}
-	for i := range rows {
-		b := &rows[i].Bundle
-		if !tok.AllowsBundle(b.ID) {
-			continue
-		}
-		repo, done, err := s.holdStore(ctx, b)
-		if errors.Is(err, ErrBaseDatabase) {
-			s.logger.Warn("capsa: the database of a base cannot be opened, the read over every base goes on without it", "read", read, "base", b.Slug)
-			continue
-		}
+	for after := ""; ; {
+		rows, next, err := s.repo.BundleDatabases(ctx, tok.BundleIDs, after, databasesPage)
 		if err != nil {
 			dbs.release()
-			return everyBase{}, err
+			return everyBase{}, fmt.Errorf("the registry by its databases: %w", err)
 		}
-		if asked[b.Database] {
-			done()
-			continue
+		for i := range rows {
+			b := &rows[i].Bundle
+			if !tok.AllowsBundle(b.ID) {
+				continue
+			}
+			repo, done, err := s.holdStore(ctx, b)
+			if errors.Is(err, ErrBaseDatabase) {
+				s.logger.Warn("capsa: the database of a base cannot be opened, the read over every base goes on without it", "read", read, "base", b.Slug)
+				continue
+			}
+			if err != nil {
+				dbs.release()
+				return everyBase{}, err
+			}
+			if asked[b.Database] {
+				done()
+				continue
+			}
+			asked[b.Database] = true
+			dbs.repos = append(dbs.repos, repo)
+			dbs.holds = append(dbs.holds, done)
+			dbs.home = dbs.home || b.Database == ""
 		}
-		asked[b.Database] = true
-		dbs.repos = append(dbs.repos, repo)
-		dbs.holds = append(dbs.holds, done)
-		dbs.home = dbs.home || b.Database == ""
+		if next == "" {
+			break
+		}
+		after = next
 	}
 	if len(dbs.repos) == 0 {
 		return homeAlone(s.repo), nil

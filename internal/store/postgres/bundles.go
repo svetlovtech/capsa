@@ -193,6 +193,47 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	return list, nil
 }
 
+// BundleDatabases reads the registry by its databases: the first base by slug of each, among the bundles named —
+// nil or none named is every base's —, by name from the cursor, a page at a time: the home's row is the first and
+// comes with the empty cursor, which is the beginning. One row more than the page is asked for: the name answered
+// is that row's, and the page that follows begins there; empty, no row does. No count is computed, and maxListing
+// is not this read's bound — a registry of any size is read, a page at a time.
+func (s *Store) BundleDatabases(ctx context.Context, bundleIDs []string, after string, limit int) ([]store.BundleDatabase, string, error) {
+	const op = "bundle databases"
+	if limit <= 0 {
+		return []store.BundleDatabase{}, "", nil
+	}
+	// A nil list reaches the server as NULL, and cardinality(NULL) is NULL: the empty list is every base's, as none named is.
+	if bundleIDs == nil {
+		bundleIDs = []string{}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ON (COALESCE(database, '')) `+bundleColumns+` FROM bundles
+		WHERE (cardinality($1::text[]) = 0 OR id = ANY($1::text[])) AND ($2 = '' OR COALESCE(database, '') >= $2)
+		ORDER BY COALESCE(database, ''), slug
+		LIMIT $3`, bundleIDs, after, limit+1)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]store.BundleDatabase, 0, limit)
+	for rows.Next() {
+		b, err := scanBundle(rows.Scan)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s: %w", op, err)
+		}
+		out = append(out, store.BundleDatabase{Database: b.Database, Bundle: *b})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if len(out) <= limit {
+		return out, "", nil
+	}
+	// One row more than the page stood: it is where the page that follows begins.
+	next := out[limit].Database
+	return out[:limit], next, nil
+}
+
 // DeleteBundle removes a bundle with everything that hangs under it — its concepts with their chunks, versions,
 // links and notes — and records its row in the same transaction: a row that cannot be written takes the deletion
 // back with it. An unknown slug is ErrNotFound; the audit rows and the tags outlive the bundle.

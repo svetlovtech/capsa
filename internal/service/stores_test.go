@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -99,8 +101,8 @@ func TestTheRegistryKeepsSixteenStoresAndClosesTheLeastRecentlyUsed(t *testing.T
 
 // baseStore stands for a database in the tests of a read over several databases: a search in it answers one hit of
 // its bundle, an ask after its close fails, and what was asked of it is counted — the counts of a show, the feed's
-// walk with the bundles it was narrowed to, the closes. The home's lists the registry, takes the query log and says
-// of a database that it stands.
+// walk with the bundles it was narrowed to, the closes. The home's answers the registry — by its databases and as
+// the listing —, takes the query log and says of a database that it stands.
 type baseStore struct {
 	store.Store
 	bundle    string
@@ -111,7 +113,9 @@ type baseStore struct {
 	asksAfter atomic.Int64
 	grown     atomic.Int64
 	walks     atomic.Int64
-	narrowed  []string // the bundles the feed's walk was last narrowed to
+	reads     atomic.Int64 // the registry read by its databases
+	listings  atomic.Int64 // the registry read as the listing, with a count of every base
+	narrowed  []string     // the bundles the feed's walk was last narrowed to
 	// onAsk and onCount run where the store is asked and where the counts of a show grow in it: a test reads the
 	// registry there.
 	onAsk, onCount func()
@@ -166,8 +170,42 @@ func (b *baseStore) Close() error {
 	return nil
 }
 
+// ListBundles is the registry's listing, with a count of every base: bounded in the store's, and read by no
+// discovery.
 func (b *baseStore) ListBundles(context.Context, string) ([]store.BundleWithCount, error) {
+	b.listings.Add(1)
 	return b.rows, nil
+}
+
+// fakeDatabasesPage is how many rows the fake's BundleDatabases answers, however wide a page is asked for: a read
+// follows one cursor by another where the store's own page would answer every row at once.
+const fakeDatabasesPage = 3
+
+// BundleDatabases is the registry read by its databases as the store answers it: a row a database with the first of
+// the caller's bases by slug, by name from the cursor, and the name the page that follows begins at.
+func (b *baseStore) BundleDatabases(_ context.Context, ids []string, after string, _ int) ([]store.BundleDatabase, string, error) {
+	b.reads.Add(1)
+	first := map[string]store.Bundle{}
+	for i := range b.rows {
+		row := &b.rows[i]
+		if len(ids) > 0 && !slices.Contains(ids, row.ID) {
+			continue
+		}
+		if seen, is := first[row.Database]; !is || row.Slug < seen.Slug {
+			first[row.Database] = row.Bundle
+		}
+	}
+	names := slices.Sorted(maps.Keys(first))
+	from, _ := slices.BinarySearch(names, after)
+	to := min(from+fakeDatabasesPage, len(names))
+	out := make([]store.BundleDatabase, 0, to-from)
+	for _, name := range names[from:to] {
+		out = append(out, store.BundleDatabase{Database: name, Bundle: first[name]})
+	}
+	if to == len(names) {
+		return out, "", nil
+	}
+	return out, names[to], nil
 }
 
 func (b *baseStore) HasDatabase(context.Context, string) (bool, error) { return true, nil }
@@ -335,6 +373,50 @@ func TestASearchOverEveryBaseHoldsItsStoresToItsLastUse(t *testing.T) {
 	for name, b := range f.made {
 		assert.EqualValues(t, 1, b.closes.Load(), "%s", name)
 	}
+}
+
+// A read that names no base discovers its databases through the registry's own read, a page at a time behind a
+// cursor — never through the listing, which computes a count of every base and refuses past its bound. More
+// databases than a page answers are each asked once, two bases in one database ask it once, and the search and the
+// pulse read so alike: the listing is not read at all. A token restricted to some bases has its bases alone name the
+// databases, and no other is opened.
+func TestDiscoveryReadsTheRegistryByItsDatabasesNeverTheListing(t *testing.T) {
+	const database = "b_shared_da1b528"
+	rows := []store.Bundle{
+		{ID: "id-00", Slug: "base-00", Database: "b_00_da1b528"},
+		{ID: "id-01", Slug: "base-01", Database: "b_01_da1b528"},
+		{ID: "id-02", Slug: "base-02", Database: "b_02_da1b528"},
+		{ID: "id-03", Slug: "base-03", Database: "b_03_da1b528"},
+		{ID: "id-04", Slug: "base-04", Database: "b_04_da1b528"},
+		{ID: "id-b", Slug: "base-b", Database: database},
+		{ID: "id-a", Slug: "base-a", Database: database},
+		{ID: "id-home", Slug: "in-home"},
+	}
+	const pages = 3 // the home's row and six databases: three rows, three, one
+	everyone := &store.Token{ID: "tok", Name: "root", Scopes: []string{store.ScopeRead}}
+	f := everyBaseOf(t, rows...)
+
+	res, err := f.svc.Search(t.Context(), everyone, &Query{Text: "one", Limit: 20})
+	require.NoError(t, err)
+	assert.Len(t, res.Hits, 7, "a hit of each of the six databases and of the home")
+	assert.EqualValues(t, pages, f.home.reads.Load(), "the registry read page by page, to the end of its cursors")
+	require.Len(t, f.made, 6, "each database opened once: the two bases of one ask it once")
+	assert.Zero(t, f.home.listings.Load(), "the listing is not read")
+
+	_, err = f.svc.ChangesByDay(t.Context(), everyone, 1, time.Now())
+	require.NoError(t, err)
+	assert.EqualValues(t, 2*pages, f.home.reads.Load(), "the pulse discovers its databases by the same read")
+	assert.Zero(t, f.home.listings.Load())
+
+	narrow := &store.Token{ID: "tok-narrow", Name: "narrow", Scopes: []string{store.ScopeRead}, BundleIDs: []string{"id-b", "id-04"}}
+	n := everyBaseOf(t, rows...)
+	_, err = n.svc.Search(t.Context(), narrow, &Query{Text: "one", Limit: 20})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, n.home.reads.Load(), "the caller's bases are two rows: one page")
+	require.Len(t, n.made, 2, "the two databases the caller's bases live in, and no other")
+	assert.Contains(t, n.made, database)
+	assert.Contains(t, n.made, "b_04_da1b528")
+	assert.Zero(t, n.home.listings.Load())
 }
 
 // The pulse asks the home once beside the databases of the caller's bases: the home's feed holds the installation's

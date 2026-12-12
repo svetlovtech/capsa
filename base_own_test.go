@@ -434,7 +434,8 @@ func TestWithTheSettingOnAPlanMakesNoBaseAndReadsABaseFromItsDatabase(t *testing
 	assert.Equal(t, 1, rowsOf(ctx, t, p.DB(t), bases), "the base's database alone stands")
 }
 
-// registrySpy is the home's store with a count of the reads of the registry (ListBundles).
+// registrySpy is the home's store with a count of the reads of the registry: the listing (ListBundles) and the read
+// by its databases (BundleDatabases), which a read that names no base discovers by.
 type registrySpy struct {
 	store.Store
 	lists int
@@ -444,6 +445,12 @@ type registrySpy struct {
 func (r *registrySpy) ListBundles(ctx context.Context, model string) ([]store.BundleWithCount, error) {
 	r.lists++
 	return r.Store.ListBundles(ctx, model)
+}
+
+// BundleDatabases is the registry's read by its databases, counted as a read of the registry.
+func (r *registrySpy) BundleDatabases(ctx context.Context, bundleIDs []string, after string, limit int) ([]store.BundleDatabase, string, error) {
+	r.lists++
+	return r.Store.BundleDatabases(ctx, bundleIDs, after, limit)
 }
 
 // With the setting on, a search that names no base asks the home and the database of every base the caller may
