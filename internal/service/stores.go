@@ -22,7 +22,7 @@ type OpenDatabase func(ctx context.Context, database string) (store.Store, error
 
 const (
 	// maxOpenBaseStores is how many bases in a database of their own hold a store at once: the least recently used is
-	// closed when one more is needed, and opened again at its next request.
+	// closed before one more is opened, and opened again at its next request.
 	maxOpenBaseStores = 16
 	// maxHeldStores is how many stores one request holds at once over several databases — a search or a pulse that
 	// names no base: the databases are asked in batches of eight, a batch's holds let go before the next is taken.
@@ -66,6 +66,8 @@ func (p *baseStores) get(ctx context.Context, b *store.Bundle, open OpenDatabase
 // request gets and the hold on it are set in the one locked region that finds the store in the registry or puts it
 // there. Another request may close a store while this one asks the home of it or opens it — both without the lock —
 // but not between the store this one answers and its hold: one closed meanwhile is opened again, and that one is held.
+// At the registry's bound a store no request holds is closed before one is opened (makeRoom), never after it alone:
+// the open needs what the closing frees.
 func (p *baseStores) take(ctx context.Context, b *store.Bundle, open OpenDatabase, held bool) (*openStore, error) {
 	p.mu.Lock()
 	o, is := p.open[b.Database]
@@ -73,6 +75,7 @@ func (p *baseStores) take(ctx context.Context, b *store.Bundle, open OpenDatabas
 	if is && !p.dropped(ctx, o, b.Database) && p.reused(o, b.Database, held) {
 		return o, nil
 	}
+	p.makeRoom()
 	st, err := open(ctx, b.Database)
 	if err != nil {
 		return nil, baseDatabaseError(b, err)
@@ -85,6 +88,7 @@ func (p *baseStores) take(ctx context.Context, b *store.Bundle, open OpenDatabas
 		p.markUsed(o, b.Database, held)
 		return o, nil
 	}
+	// Another request may have filled the registry while this one opened.
 	if len(p.order) >= maxOpenBaseStores {
 		p.closeFront()
 	}
@@ -95,6 +99,19 @@ func (p *baseStores) take(ctx context.Context, b *store.Bundle, open OpenDatabas
 	p.open[b.Database] = o
 	p.order = append(p.order, b.Database)
 	return o, nil
+}
+
+// makeRoom closes the least recently used store no request holds when the registry is at its bound — before the next
+// store is opened, so the open sees the connections the closing freed. Opened first, a store can fail with none
+// freed: every connection of PostgreSQL is held by the pools that stand open, and the base's database is left out of
+// a read over every base. A store a request holds is never the one let go; when every one open is held nothing is
+// closed, and the caller's store opens beyond the bound, as it does after its open.
+func (p *baseStores) makeRoom() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.order) >= maxOpenBaseStores {
+		p.closeFront()
+	}
 }
 
 // reused marks the store of a database the most recently used while it is still the one open, and holds it when

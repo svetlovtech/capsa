@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func baseIn(slug, database string) *store.Bundle {
 }
 
 // The registry answers a base's store by its database's name — opened once and kept — and the least recently used
-// is closed when a seventeenth is needed; one asked for again is not the one closed.
+// is closed before a seventeenth is opened; one asked for again is not the one closed.
 func TestTheRegistryKeepsSixteenStoresAndClosesTheLeastRecentlyUsed(t *testing.T) {
 	r := newRegistry()
 	ctx := t.Context()
@@ -117,9 +118,10 @@ type baseStore struct {
 	listings  atomic.Int64 // the registry read as the listing, with a count of every base
 	narrowed  []string     // the bundles the feed's walk was last narrowed to
 	// onAsk and onCount run where the store is asked and where the counts of a show grow in it: a test reads the
-	// registry there.
+	// registry there. onClose runs where the store is closed.
 	onAsk, onCount func()
 	onWalk         func()
+	onClose        func()
 }
 
 func (b *baseStore) SearchVector(context.Context, []float32, *store.Filter, int) ([]store.Hit, error) {
@@ -171,6 +173,9 @@ func (b *baseStore) ChangeTicks(_ context.Context, _ time.Time, bundleIDs []stri
 func (b *baseStore) Close() error {
 	b.closed.Store(true)
 	b.closes.Add(1)
+	if b.onClose != nil {
+		b.onClose()
+	}
 	return nil
 }
 
@@ -218,6 +223,32 @@ func (b *baseStore) QueryLog(context.Context, string, string, string, string, st
 	return nil
 }
 
+// connectionSlots are the connections PostgreSQL has, as a test of the registry counts them: a store made takes one
+// and gives it back at its close, and an open that finds none left fails, as the server's does when every connection
+// is held by the pools that stand open.
+type connectionSlots struct {
+	mu   sync.Mutex
+	free int
+}
+
+// take takes a slot for a store being opened, and says whether one was left.
+func (c *connectionSlots) take() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.free == 0 {
+		return false
+	}
+	c.free--
+	return true
+}
+
+// give gives a slot back: a store was closed.
+func (c *connectionSlots) give() {
+	c.mu.Lock()
+	c.free++
+	c.mu.Unlock()
+}
+
 // everyBaseFixture is a service with the setting on over a home that lists the bases given. The opener answers
 // new(database) — a bare store unless the test says — and nothing for a database in broken; every store made is
 // kept in all, and by its database's name in made — the last one made for it.
@@ -228,6 +259,10 @@ type everyBaseFixture struct {
 	all    []*baseStore
 	new    func(database string) *baseStore
 	broken map[string]bool
+	// slots, when set, is how many stores stand open at once: the opener takes one for a store it makes, the store
+	// gives it back at its close, and an open that finds none left fails. refused counts those.
+	slots   *connectionSlots
+	refused atomic.Int64
 }
 
 func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
@@ -240,9 +275,16 @@ func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
 		if f.broken[database] {
 			return nil, errors.New("the database is gone")
 		}
+		if f.slots != nil && !f.slots.take() {
+			f.refused.Add(1)
+			return nil, errors.New("the server has no connection left")
+		}
 		b := &baseStore{bundle: "base-of-" + database}
 		if f.new != nil {
 			b = f.new(database)
+		}
+		if f.slots != nil {
+			b.onClose = f.slots.give
 		}
 		f.made[database] = b
 		f.all = append(f.all, b)
@@ -409,6 +451,36 @@ func TestAReadOverEveryBaseHoldsEightStoresAtOnce(t *testing.T) {
 	}
 	assert.EqualValues(t, n, grown, "the counts of a show grew once in each database, over every store made for it")
 	assert.EqualValues(t, n, walked, "and its feed was walked once")
+}
+
+// A read that names no base lets a store go before it opens the next. The registry keeps sixteen and a read may ask
+// more; with PostgreSQL's connections all taken by the stores that stand open — sixteen here, one to a store —, a
+// seventeenth opened before the least recently used is closed finds none and fails, and its database is left out of
+// the search and of the pulse. Closed first, the open takes what the closing gave back: over seventeen databases
+// every one is asked, no open is refused, no ask reaches a closed store, and no hold stands at the end.
+func TestAReadOverEveryBaseLetsAStoreGoBeforeTheNextIsOpened(t *testing.T) {
+	n := maxOpenBaseStores + 1
+	rows := make([]store.Bundle, n)
+	for i := range rows {
+		rows[i] = store.Bundle{ID: fmt.Sprintf("id-%d", i), Slug: fmt.Sprintf("base-%d", i), Database: fmt.Sprintf("b_%02d_da1b528", i)}
+	}
+	f := everyBaseOf(t, rows...)
+	f.slots = &connectionSlots{free: maxOpenBaseStores}
+	tok := &store.Token{ID: "tok", Name: "root", Scopes: []string{store.ScopeRead}}
+
+	res, err := f.svc.Search(t.Context(), tok, &Query{Text: "one", Limit: 50})
+	require.NoError(t, err)
+	assert.Len(t, res.Hits, n, "a hit of every database: none is left out")
+	_, err = f.svc.ChangesByDay(t.Context(), tok, 1, time.Now())
+	require.NoError(t, err)
+	assert.Zero(t, f.refused.Load(), "no open found every slot taken")
+	var walked int64
+	for _, b := range f.all {
+		assert.Zero(t, b.asksAfter.Load(), "no ask reached a closed store")
+		walked += b.walks.Load()
+	}
+	assert.EqualValues(t, n, walked, "the feed of every database was walked: none is left out")
+	assert.Zero(t, f.heldNow(), "no hold stands when the reads are over")
 }
 
 // A read that names no base discovers its databases through the registry's own read, a page at a time behind a
