@@ -284,6 +284,49 @@ func TestMigrateBaseMovesABaseIntoItsOwnDatabase(t *testing.T) {
 // A move that fails after its database was made takes the database back and leaves the home as it was; a database
 // that stands registered for no base is dropped before the move and the answer says so; one a base is registered
 // in is never dropped.
+// A base whose rows hold the home's head — an installation of one base, or the base written last — moves under one
+// number still: the home writes its row before it forgets the old ones, so it takes the number the base's database
+// wrote, and a cursor at the home's head before the move answers the row in both feeds.
+func TestAMoveWhoseRowsHoldTheHomesHeadWritesOneNumberInBothLogs(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	for _, q := range []string{
+		`DELETE FROM audit_log WHERE seq = 950`,
+		`UPDATE audit_log SET seq = 902 WHERE seq = 900`,
+	} {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+
+	moved, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, audit)
+	require.NoError(t, err)
+	assert.Equal(t, int64(903), moved.Head, "one past the base's greatest row, which is the home's head")
+
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	there := auditRowsOf(t, ddb, "b1")
+	require.Len(t, there, 2)
+	assert.Equal(t, int64(902), there[0].seq, "the base's row keeps its number in its database")
+	home_ := auditRowsOf(t, db, "b1")
+	require.Len(t, home_, 1, "the home keeps of the base's log the move's row alone")
+	assert.Equal(t, int64(903), home_[0].seq)
+	assert.Equal(t, home_, there[1:], "the move's row is the same in both logs, under one number")
+
+	base, err := open(ctx, name)
+	require.NoError(t, err)
+	for _, st := range []store.Store{s, base} {
+		page, head, err := st.Changes(ctx, 902, 10, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(903), head)
+		if assert.Len(t, page, 1) {
+			assert.Equal(t, "bundle.migrate", page[0].Kind)
+			assert.Equal(t, int64(903), page[0].Cursor)
+		}
+	}
+}
+
 func TestMigrateBaseTakesBackWhatItMade(t *testing.T) {
 	s, db, dsn, name, open := migrateFixture(t)
 	ctx := t.Context()

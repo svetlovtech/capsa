@@ -464,17 +464,20 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 
 	// The home forgets: the base's concepts with all that hangs under them, and the audit rows that moved — every
 	// one below the move's number, which are the ones the copy read. The base's own row stays: the registry's.
+	// The move's row is written before the old ones are forgotten: auditRow takes one past the greatest number
+	// standing, and the base's rows are often the home's head — once they are gone the row would take a lower
+	// number than the one the base's database wrote.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM concepts WHERE bundle_id = $1`, b.ID); err != nil {
 		return fmt.Errorf("the home forgets the base: %w", mapErr(err))
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM audit_log WHERE bundle_id = $1 AND seq < $2`, b.ID, head); err != nil {
-		return fmt.Errorf("the home forgets the base's audit rows: %w", mapErr(err))
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE bundles SET database = $2 WHERE id = $1`, b.ID, name); err != nil {
 		return fmt.Errorf("the registry names the database: %w", mapErr(err))
 	}
 	if err := auditRow(ctx, tx, audit, &store.Bundle{ID: b.ID, Slug: b.Slug}, b.Slug, detail); err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM audit_log WHERE bundle_id = $1 AND seq < $2`, b.ID, head); err != nil {
+		return fmt.Errorf("the home forgets the base's audit rows: %w", mapErr(err))
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("the commit of the home: %w", mapErr(err))
