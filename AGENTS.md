@@ -51,8 +51,8 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      under `simple`**: every chunk is in its index from its write (no vector, no
      backfill), the terms ORed. **The normalised words are on by default**
      (`CAPSA_FTS_NORM`): a chunk's heading and text are stored normalised — lower
-     case, `ё` → `е`, a Russian word reduced to its stem by the product's own
-     stemmer, which stems Russian alone, and a Latin identifier cut at its case
+     case, `ё` → `е`, a Russian or an English word reduced to its stem by the
+     product's own stemmers, and a Latin identifier cut at its case
      boundaries and where a digit meets a letter (`memoryList` is `memory list`)
      — under an index of their own, and `store.SearchFTS` asks of it with a query
      made the same way. **While a chunk of the database waits for its column —
@@ -68,9 +68,10 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      process asks again, and a process with no worker (`capsa mcp`) reads the
      text until it restarts, losing no hit. `0` is the word search over the
      text: no stemming, no prefix, a word matched whole, the heading not matched.
-     **Its recall through the product on PostgreSQL is 60.0 % R@5 and MRR@10 0.420
-     under the default, and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0`** — 75
-     questions, 2026-12-11 ([the benchmark](docs/benchmark.md)).
+     **Its recall through the product on PostgreSQL is 60.0 % R@5 and MRR@10 0.427
+     under the default (2026-12-12), and 52.9 % and 0.375 with
+     `CAPSA_FTS_NORM=0` (2026-12-11)** — 75
+     questions ([the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
      `status` field, dependencies in `x-capsa-depends-on`, a lease on every
      claim). A task's status is outside `draft | stable | deprecated`, so it is
@@ -119,7 +120,8 @@ byte budget. Nothing is hosted but the database. The console: `capsa user add`
 makes a user, `POST /api/admin/login` answers a session in an `HttpOnly` cookie
 that **the admin API alone** reads (`/mcp` never reads a cookie; a test pins
 it), and the console, its files and the routes of the login answer a loopback
-peer under a loopback name in `Host` alone (404 from any other).
+peer under a loopback name in `Host` alone (404 from any other); `GET /metrics`,
+the counts of the process as Prometheus reads them, answers the same peer alone.
 
 Request flow: agent → `internal/bearer` (token → scope; the session's cookie on
 the admin API) → `internal/mcp` or `internal/api` (handlers, no logic) →
@@ -173,7 +175,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif`, `--rules`, `--exclude PATTERN`, `--strict`, `--fix` with `--yes`. A lint that is not a fix prints the bundle's hygiene (`okf.HygieneOf`). | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change. The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
 | `cmd/capsa/config.go` | `capsa config`: `show` (secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]`, `check`. The shared keys live once in `configSettings`; a database's key is a pattern there, and `settingsOf` makes its row at run for each database named. | Usage errors through `usagef` first. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_DATABASE_URL` is masked wherever capsa quotes it. |
 | `internal/api/` | Admin REST handlers under `/api/admin`, the HTTP API for automations under `/api/v1` (`v1.go`: the routes and the index; `openapi.go`: [docs/api.md](docs/api.md)), the login's three routes (`login.go`: `POST /login`, `POST /logout`, `GET /me`). One file per resource — `bundles.go`, `concepts.go`, `search.go`, `status.go`, `usage.go` (`GET /api/admin/usage`: the providers' use over the days asked — whole-installation data, 403 to a bundle-restricted token), `update.go`, `tokens.go`, `lint.go`, `hygiene.go`, `tasks.go`, `transfer.go` (a bundle's import and export as a tar archive in gzip: `POST …/import` unpacks the body into a private temporary directory and runs the local import; `GET …/export` streams it) — mounted by `admin.go` (`Register`, `wholeInstallation`, `existingBundle`); `keys.go` holds the repeated strings. | Routes only; logic in `service`. The document is generated and never edited (`TestOpenAPIDocument`). The login's routes are outside the bearer, mounted through `bearer.MountLoopbackOnly` (`loopback.go`), and the login is under the origin check too. |
-| `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)` and `WrapAdmin` (`gate.go`); `LoopbackOnly`, `MountLoopbackOnly`, `LoopbackRoutes` (the six loopback-only routes, each with a method-less twin of its pattern), `RefusalLog` (`loopback.go`), `SetSessionCookie`, `Peer`, `LoopbackHost`, `LoopbackName` (`gate.go`). | MCP and admin API both go through it; never authenticate elsewhere. `/mcp` keeps `Wrap` and reads no cookie (`internal/mcp/cookie_test.go`). A session's cookie is admitted on the admin API alone, from the console's own origin and from loopback (the TCP peer — never a header). A bearer is exempt from the origin check; a session carries the `admin` scope alone and no bundle restriction. A refusal is one line a minute for each kind, by the peer and by the name, at `warn`: the peer's address and the route's name. The loopback-only routes answer a loopback peer under a loopback name in `Host` alone (`LoopbackHost`): another name gets the mux's own 404. |
+| `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)` and `WrapAdmin` (`gate.go`); `LoopbackOnly`, `MountLoopbackOnly`, `LoopbackRoutes` (the seven loopback-only routes, each with a method-less twin of its pattern), `RefusalLog` (`loopback.go`), `SetSessionCookie`, `Peer`, `LoopbackHost`, `LoopbackName` (`gate.go`). | MCP and admin API both go through it; never authenticate elsewhere. `/mcp` keeps `Wrap` and reads no cookie (`internal/mcp/cookie_test.go`). A session's cookie is admitted on the admin API alone, from the console's own origin and from loopback (the TCP peer — never a header). A bearer is exempt from the origin check; a session carries the `admin` scope alone and no bundle restriction. A refusal is one line a minute for each kind, by the peer and by the name, at `warn`: the peer's address and the route's name. The loopback-only routes answer a loopback peer under a loopback name in `Host` alone (`LoopbackHost`): another name gets the mux's own 404. |
 | `internal/embed/` | `Provider` (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, three attempts on what can change), `cache.go` (`NewCached`: the query vectors, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror), `NewFake(dim)` for tests; every HTTP exchange is reported to the meter once it has returned (`OpenAIConfig.Report`). | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses. |
 | `internal/feedsignal/` | The change feed's wake: `New()`, `(*Signal).Ping()`, `(*Signal).Wake()`. | A leaf: the repository pings it after a write (`repo.SetWake`) and the event streams' reader waits on it. A wake says that something changed and never what — the rows are read from the feed. A nil `Signal` is nobody's: `Ping` does nothing, `Wake` never yields. |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
@@ -193,9 +195,10 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/store/tasks.go`, `task_*.go`, `internal/store/postgres/task_*.go` | The lease is four properties of a `Task` concept: `ClaimTask` (one guarded request), `RenewTaskLease`, `ReleaseTaskLease`, `ClaimNextReadyTask`, `ListHeldTasks`, `ExpireTaskLeases`, the rank, the notes. | The server's clock decides when a lease has run out. A zombie task (in progress, no lease) is returned to every replica that reads it, and only the expected-version write lets one land. |
 | `internal/store/postgres/` | The store on PostgreSQL — the one implementation of `store.Store`. `New` applies the ledger (`Load`, `Apply` — the table `schema_migrations`, every migration in one transaction with its row) and the migrations in `migrations/` (`0001` holds every table). The families: bundles, concepts and their versions and chunks, the two searches and the word normalisation, the links, the literal lines, the near edges, tasks and their leases, the audit and the feed, the query log, the usage, the tokens, the users — and the one write is one transaction, `auditRow` (`audit_write.go`) the one function that writes a row of the feed, called last by every write that carries one. The contract: [docs/postgresql.md](docs/postgresql.md). | The driver is `github.com/jackc/pgx/v5` through `database/sql`. `Apply` refuses a ledger that stands ahead of the binary and an applied migration whose file changed; a migration that fails leaves nothing of itself. A server's message never leaves the package: every error is the package's own, made by the SQLSTATE (`errors.go`). |
 | `internal/store/storetest/` | The store's suite: black-box tests over `store.Store`, one function by family (`Core`, `CoreAudit`, …), each in a file of its own and run from an implementation's test file with a `Factory` that gives an empty store. | A test seeds through the interface alone and asserts through its answers alone. Never `t.Parallel()`. A family lifts its tests here as they are, and calls its function in a test file beside the store. |
-| `Dockerfile.db` | The database image `ghcr.io/svetlovtech/capsa-db`: PostgreSQL 17 with pgvector and pg_textsearch, and their NOTICE inside; for linux/amd64 and linux/arm64, each built on its own runner. | CI builds it from the tree for the tests; `.github/workflows/db-image.yml` pushes it when the file, the NOTICE or the workflow changes on `main` ([docs/postgresql.md](docs/postgresql.md) §1). |
+| `Dockerfile.db` | The database image `ghcr.io/svetlovtech/capsa-pg` (its name before, `ghcr.io/svetlovtech/capsa-db`, is its alias until a release says it is gone): PostgreSQL 17 with pgvector and pg_textsearch, and their NOTICE inside; for linux/amd64 and linux/arm64, each built on its own runner. | CI builds it from the tree for the tests; `.github/workflows/db-image.yml` pushes it when the file, the NOTICE or the workflow changes on `main` ([docs/postgresql.md](docs/postgresql.md) §1). |
 | `internal/adminui/` | The admin console at `/admin/`: a React application — the sources in `ui/`, the committed bundle in `static/` (what the binary embeds). The design notes are `internal/adminui/DESIGN.md`. | The page is built with `npm run build` in `ui/` (Vite; Node v22): it writes `static/` and the hash of `ui/` beside it, and a test fails on a bundle that does not match its sources. The CSP: no inline script, no inline style (React's styles go through the CSSOM, never a `style` attribute), no CDN, no source map; API strings are text nodes. |
-| `server.go` | `Server`: the routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/api/v1`, `/admin/`, `/` — 302 to the console from loopback), the relink pass at start, the worker (the lease janitor always; chunks and a page of near edges when there is an embeddings provider), and the change feed's wake (`repo.SetWake`, the MCP server's `Options.Wake`) and the meter bound to the repository (`wire`).  The release check runs from `RunWorker` on a schedule of its own (`internal/updatecheck`); `wire` builds it. |
+| `internal/metrics/` | The counts of one process, written as Prometheus reads them — the text format by hand, no client library: `Registry` (`Counters`, `Histograms`, `Gauge` over `Label{Name, Values}`), `Default()` (one a process), `Body()` / `Handler()`, `ContentType`, `MaxBody` (1 MiB). | A label takes a fixed set of values written in the code — a route's pattern, a tool's name, a search's mode, a class — never a value of a request: `With` answers nil for one no label declared and counts it in `capsa_metrics_undeclared_total`. `GET /metrics` answers it to a loopback peer alone, through `bearer.MountLoopbackOnly`. |
+| `server.go` | `Server`: the routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/api/v1`, `/admin/`, `/` — 302 to the console from loopback, `/metrics` — the process's counts, loopback alone), every request counted (`counted`, `measured`), the relink pass at start, the worker (the lease janitor always; chunks and a page of near edges when there is an embeddings provider), and the change feed's wake (`repo.SetWake`, the MCP server's `Options.Wake`) and the meter bound to the repository (`wire`).  The release check runs from `RunWorker` on a schedule of its own (`internal/updatecheck`); `wire` builds it. |
 | `okf/` | **Public** package: the OKF v0.3 consumer (the bundle scan with `ScanBundleOptions.Exclude`: a name at any depth, a directory with its tree, no `!`, no `**`), the Task vocabulary, the linter (`lint.go`, `fix.go`), `manifest.go` (`ParseManifest`: capsa's keys in a bundle's `index.md`) and `hygiene.go` (`HygieneOf`, `FactsOf`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
 | `internal/testdb/` | The tests' PostgreSQL (`pg.go`): `NewPG(tb)` gives a test an empty database of its own, dropped when the test ends; `Main(m)` — every package that uses it carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. | One server per test binary: never `t.Parallel()` with it. The server comes from `DATABASE_URL` (adopted), `PG_BIN` (a child process) or `PG_IMAGE` (a container); without one of the three the test skips — a skip is not a pass ([docs/postgresql.md](docs/postgresql.md) §2). |
 | `llms.txt` | The page a web chat reads first, by the convention of llmstxt.org (v2.1, read 2026-12-11): one H1, a blockquote, sections of links — what capsa is and what it is not. The Pages workflow copies it into `site/` at deploy. | Its shape is held and its links are walked by the root package's tests; it carries no digit, so no figure and no release's number can age there; `site/llms.txt` is never committed — the root's is the one copy. |
@@ -314,14 +317,14 @@ the token's restriction stands in the SQL of both searches from the first bound.
 `TestTokenBundleRestrictionHoldsInEverySearchMode` and the default exclusion of
 non-current concepts are not negotiable. The word search names no language:
 pg_textsearch runs under `simple`, and a language's rule never enters the code;
-the normalisation of `CAPSA_FTS_NORM`, on by default — the product's own stemmer,
-which stems Russian alone — is the one exception. Each search is one query; its
+the normalisation of `CAPSA_FTS_NORM`, on by default — the product's own
+stemmers, of Russian and of English — is the one exception. Each search is one query; its
 error carries the SQLSTATE class alone, never the server's message (rule 1).
 Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
 The store on PostgreSQL is measured the same way, and its figures stand in the
 same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 with
-`CAPSA_FTS_NORM=0`, and 60.0 % and 0.420 under the default (2026-12-11); no
+`CAPSA_FTS_NORM=0`, and 60.0 % and 0.427 under the default (2026-12-12); no
 figure of the vector search stands there yet. A
 number is written only after it is measured, with its day and its conditions,
 and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
@@ -339,7 +342,7 @@ skill.
 and exits non-zero on one it does not recognise or on a `NOTICE` file not
 reproduced under `docs/licenses/notices/<module>/` (`docs/licenses/README.md`);
 the release ships a generated `THIRD-PARTY.md`. A licence it has never seen gets
-a signature in the script. The database image's tag (`ghcr.io/svetlovtech/capsa-db`)
+a signature in the script. The database image's tag (`ghcr.io/svetlovtech/capsa-pg`)
 is the container's line (17): when it moves, the engine's version in the
 person-facing texts (the
 README, CONTRIBUTING, the env template, the Dockerfile's comment, `server.json`,
@@ -458,7 +461,8 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   database whose storage has fsync off. A server that does not answer, and an
   index that exists with another definition, are failures: `ready: false`.
 - With `CAPSA_FTS_NORM=0` a word is matched whole: no prefix, no stemming
-  (`backend` finds `backend_runet_ip`). Under the default a Russian word is
+  (`backend` finds `backend_runet_ip`). Under the default a Russian word or an
+  English word is
   found by its stem, in any case or form, and an identifier is cut at its
   boundaries — a lower-case letter before an upper-case one, a digit beside a
   letter — so `memoryList` is found by `list` and `bge3` by `3`. A

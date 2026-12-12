@@ -104,6 +104,7 @@ var matrixOf = map[string]string{
 	"GET /queries/{id}":                         theInstallation,
 	"GET /changes":                              theUnion,
 	"GET /audit":                                theInstallation,
+	"GET /journal":                              theInstallation,
 	"PATCH /bundles/{slug}/concepts/{path...}":  aBaseAtWrite,
 	"DELETE /bundles/{slug}/concepts/{path...}": aBaseAtWrite,
 }
@@ -188,7 +189,7 @@ func TestTheMatrixOfRights(t *testing.T) {
 		routes[i].h = stub
 	}
 	mux := http.NewServeMux()
-	mountTable(mux, routes, h.gates)
+	mountTable(mux, routes, h.gates, nil)
 
 	asked := map[string]bool{}
 	for i := range routes {
@@ -296,7 +297,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 		routes[i].h = stub
 	}
 	mux := http.NewServeMux()
-	mountTable(mux, routes, h.gates)
+	mountTable(mux, routes, h.gates, nil)
 	ask := func(method, path, cookie, token string) (int, string) {
 		req := from(t, method, path, "")
 		if cookie != "" {

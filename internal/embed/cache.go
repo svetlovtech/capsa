@@ -71,6 +71,9 @@ func (c *Cached) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 		missing = append(missing, i)
 		missingTexts = append(missingTexts, text)
 	}
+	if len(missing) == 0 {
+		requests.With(outcomeCached).Inc()
+	}
 	if len(missing) > 0 {
 		vecs, err := c.p.Embed(ctx, missingTexts, kind)
 		if err != nil {
@@ -120,8 +123,10 @@ func (c *Cached) remember(key [sha256.Size]byte, v []float32) {
 }
 
 func (c *Cached) count(hit bool) {
+	cacheLookups.With().Inc()
 	if hit {
 		c.hits.Add(1)
+		cacheHits.With().Inc()
 	} else {
 		c.misses.Add(1)
 	}

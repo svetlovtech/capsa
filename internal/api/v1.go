@@ -72,6 +72,10 @@ type route struct {
 	// included: its scope for a session's cookie is none, and the handler asks the service who may do
 	// what. A bearer is held to the admin scope, as on every route of the admin API.
 	anySession bool
+	// notJournaled: the route's own call is no row of the journal — the journal's read.
+	notJournaled bool
+	// bundleQuery: the route reads a bundle's slug from its query, and the journal keeps that slug alone.
+	bundleQuery bool
 }
 
 // forAnySession is a line of the admin API alone that a session of every account reaches (anySession).
@@ -95,6 +99,18 @@ func (rt *route) sessionScope() string {
 // adminOnly is a line of the admin API alone, of the memory group unless of says otherwise.
 func adminOnly(method, pattern string, h http.HandlerFunc) route {
 	return route{method: method, pattern: pattern, h: h, admin: true, group: mcp.GroupMemory}
+}
+
+// unjournaled is the line whose own call the journal does not keep.
+func (rt route) unjournaled() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
+	rt.notJournaled = true
+	return rt
+}
+
+// namesBundle is the line that reads `bundle` from its query: its row of the journal names that slug.
+func (rt route) namesBundle() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
+	rt.bundleQuery = true
+	return rt
 }
 
 // both is a line mounted on both APIs: /api/admin behind the admin scope, /api/v1 behind scope, with
@@ -154,12 +170,12 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/bundles/{slug}/lease/{path...}", h.getLease),
 		adminOnly("GET", "/bundles/{slug}/graph", h.bundleGraph),
 		adminOnly("GET", "/pulse", h.pulse),
-		adminOnly("GET", "/search", h.search),
+		adminOnly("GET", "/search", h.search).namesBundle(),
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
 			query: []queryDoc{{"q", typeString, queryDescription()}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "hybrid (the default: both searches, fused by reciprocal rank), vector or word; empty is the default"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
 				{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
 				{paramCreatedAfter, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused"}, {paramCreatedBefore, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused"},
-				{paramUpdatedAfter, typeString, "the same two shapes: last changed in the store at or after it; any other value is refused"}, {paramUpdatedBefore, typeString, "the same two shapes: last changed in the store at or before it; any other value is refused"}}}),
+				{paramUpdatedAfter, typeString, "the same two shapes: last changed in the store at or after it; any other value is refused"}, {paramUpdatedBefore, typeString, "the same two shapes: last changed in the store at or before it; any other value is refused"}}}).namesBundle(),
 		adminOnly("GET", "/status", h.status),
 		adminOnly("GET", "/usage", h.usage),
 		// The release check: what the last check read, and one asked now.
@@ -202,8 +218,9 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/queries", h.queries),
 		adminOnly("GET", "/queries/{id}", h.query),
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
-			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}),
+			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}).namesBundle(),
 		adminOnly("GET", "/audit", h.audit),
+		adminOnly("GET", "/journal", h.journal).unjournaled(),
 		// The two writes MCP has and the admin API has not: /api/v1 alone, their bodies the memory tools'
 		// inputs without the bundle.
 		v1Only("PATCH", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.editConcept, &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts,
@@ -263,7 +280,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
 	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
-			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the pulse, the link graph, the board, the reorder, creating and deleting a bundle"}}
+			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the journal, the pulse, the link graph, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {
 		if !rt.v1 && !rt.planned {
 			continue

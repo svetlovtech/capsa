@@ -32,7 +32,7 @@
 #   SMOKE_DATABASE_URL=postgres://capsa:pw@127.0.0.1:5432/capsa?sslmode=disable \
 #     CAPSA_BIN=/tmp/capsa scripts/smoke.sh
 #
-# Server: without SMOKE_DATABASE_URL a throwaway ghcr.io/svetlovtech/capsa-db
+# Server: without SMOKE_DATABASE_URL a throwaway ghcr.io/svetlovtech/capsa-pg
 # container — pinned by its digest, as docker-compose.yml pins it — is started
 # on a random loopback port and removed on exit. The preload line goes on the
 # server's command, and the first start's init script creates both extensions:
@@ -58,7 +58,7 @@ CAPSA_BIN="${CAPSA_BIN:-$ROOT/bin/capsa}"
 case "$CAPSA_BIN" in /*) ;; *) CAPSA_BIN="$PWD/$CAPSA_BIN" ;; esac
 FIXTURE="$ROOT/testdata/smoke"
 # The digest as docker-compose.yml pins it: one image everywhere.
-DB_IMAGE="${SMOKE_DATABASE_IMAGE:-ghcr.io/svetlovtech/capsa-db@sha256:4d33dbef33730499f5f5cb8e953dd4dc8a1ba4d1b80d1062effcffb09608db23}"
+DB_IMAGE="${SMOKE_DATABASE_IMAGE:-ghcr.io/svetlovtech/capsa-pg@sha256:c1b6c601b1d5aa64476d9f9f439f26125406e117710986ec35f267a2dbab3add}"
 DB_USER="${SMOKE_DATABASE_USER:-capsa}"
 DB_NAME="${SMOKE_DATABASE_NAME:-capsa}"
 QUERY="${SMOKE_QUERY:-beacon}"
@@ -337,6 +337,15 @@ log "search: $(jq -c '{mode, hits: (.hits | map(.path))}' <<<"$RESULT")"
 status="$(mcp "" tools/call '{"name":"memory_search","arguments":{"query":"x","bundle":"smoke"}}')" \
   || die "the request to $BASE/mcp failed"
 [ "$status" = 401 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "a request without a token got HTTP $status, want 401"; }
+
+# /metrics answers the counts of the process as Prometheus reads them: on loopback alone, with no token.
+status="$(curl -sS --max-time 20 -o "$SMOKE_TMP/metrics.body" -w '%{http_code}' "$BASE/metrics")" \
+  || die "the request to $BASE/metrics failed"
+[ "$status" = 200 ] || { cat "$SMOKE_TMP/metrics.body" >&2; die "/metrics answered HTTP $status, want 200"; }
+first="$(head -n 1 "$SMOKE_TMP/metrics.body")"
+[ "$first" = "# HELP capsa_go_goroutines Number of goroutines that currently exist." ] \
+  || { head -n 3 "$SMOKE_TMP/metrics.body" >&2; die "/metrics did not begin with the goroutines' HELP"; }
+log "metrics: $first"
 log "no token: HTTP 401"
 
 # A token made for an account is never above it. A member writes in the bundle

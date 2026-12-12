@@ -9,10 +9,10 @@ and is looked up again before it moves.
 
 ## 1. The image
 
-`Dockerfile.db` builds `ghcr.io/svetlovtech/capsa-db`: the official image of
-PostgreSQL 17 with pgvector and pg_textsearch, both packages of PostgreSQL's
-own repository (PGDG), which the base already carries. Nothing of capsa is in
-it and it holds no key.
+`Dockerfile.db` builds `ghcr.io/svetlovtech/capsa-pg` — `ghcr.io/svetlovtech/capsa-db`
+is its alias: the official image of PostgreSQL 17 with pgvector and
+pg_textsearch, both packages of PostgreSQL's own repository (PGDG), which the
+base already carries. Nothing of capsa is in it and it holds no key.
 
 | What | Version | Package, looked up on 2026-12-10 |
 | --- | --- | --- |
@@ -66,8 +66,8 @@ it and it holds no key.
 To build it from the tree and run it:
 
 ```bash
-docker build -f Dockerfile.db -t capsa-db:local .
-docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
+docker build -f Dockerfile.db -t capsa-pg:local .
+docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-pg:local \
   postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain \
   -c pg_stat_statements.track_utility=off -c auto_explain.log_parameter_max_length=0 \
   -c auto_explain.log_min_duration=-1
@@ -168,7 +168,7 @@ and stopped by `testdb.Main`, so a package keeps one `TestMain`. Never
 | --- | --- | --- |
 | `DATABASE_URL` | One adopted, in the URL form `postgres://host:port/database`. Every test makes a database on it and drops it, under `internal/testlock`. | A superuser's role; pgvector and pg_textsearch installed; pg_textsearch in `shared_preload_libraries`. |
 | `PG_BIN` | A server of one's own as a child process: `initdb`, then `postgres`. | `initdb` beside the binary, and the two extensions and the modules `pg_stat_statements` and `auto_explain` installed where the server finds them. |
-| `PG_IMAGE` | One container per test binary, of the image it names; unset, `ghcr.io/svetlovtech/capsa-db:17`. | Docker. |
+| `PG_IMAGE` | One container per test binary, of the image it names; unset, `ghcr.io/svetlovtech/capsa-pg:17`. | Docker. |
 
 The variables are read in that order: the first that is set decides. A server
 the package starts asks no password, listens on loopback and carries the three libraries and the guard on its
@@ -861,6 +861,40 @@ so the deltas of one key are summed before it is sent.
 LIMIT $2`. `$1` is the day before `since`, and a day is UTC's. The primary key
 `(day, role, kind, model, host)` serves it: the newest day first, and inside a
 day by role, kind, model and host.
+
+#### The journal
+
+A call of an MCP tool and a call of a route of `/api/v1` or `/api/admin` is
+one row of `journal` (`0013_journal.sql`): `seq` an identity — the page's
+cursor; `at`; `token_id`, the row's id and never a value; `actor`, the token's
+name as the audit log carries it; `kind`, `tool` or `api` under a check; `name`,
+a tool's name, or the method and the route's pattern with a space between;
+`bundle`, the slug the call names, NULL when it names none; `status` — a tool's
+`answered`, `is_error` or `refused`, a route's three digits; and `ms`. It
+records use, not knowledge: no counter grows, no audit row is written and no
+feed carries it. No column can hold what a call carried — an argument, a query,
+a body, a concept's path or a token's value: the recorder of each door makes a
+row of identifiers it names itself, and reads one argument, the `bundle` — of a
+tool whose schema defines it, of a route that reads it from its query — and
+keeps it only when it is a slug by the one grammar; a value that is not one is
+a client's text, and the path's `{slug}` is read the same way.
+
+| Method | The statement | The index it reads |
+| --- | --- | --- |
+| `Journal` | `INSERT INTO journal …` | none |
+| `JournalPage` | `WHERE seq > $1`, the kind, the token and the bundle when named, `ORDER BY seq LIMIT $n`, and the head's `seq`, in one statement | `journal_pkey`; `journal_of_token`, `journal_of_bundle` under a filter |
+| `PruneJournal` | `DELETE … WHERE seq IN (SELECT seq … WHERE at < $1 ORDER BY at LIMIT $2)` | `journal_by_at` |
+
+The row is written after the call's work is done, outside the call's own
+transaction, on a wait of two seconds: a store that is slow or refuses takes
+nothing from the answer, and the row is lost — the gap a lost row leaves in
+`seq` is read by nothing. A page is read from the newest number backwards only
+by its cursor: `since` absent is a baseline at the head, and the rows come
+oldest first. The worker deletes the rows older than
+`CAPSA_JOURNAL_RETENTION_DAYS`, pages of a thousand, as it prunes the query
+log — ten pages a pass, and a pass that stops at that cap with a page still
+full runs again on the worker's next pass; the hour between two passes begins
+once no expired row stands.
 
 ## 8. The users
 
