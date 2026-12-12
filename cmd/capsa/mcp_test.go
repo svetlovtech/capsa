@@ -141,7 +141,7 @@ func TestMCPCmdBridgeToTheDoor(t *testing.T) {
 		line <- l
 	}()
 	asked := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}`
-	_, err = inW.Write([]byte(asked + "\n"))
+	_, err = inW.WriteString(asked + "\n")
 	require.NoError(t, err)
 
 	select {
