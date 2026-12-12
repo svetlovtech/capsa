@@ -156,7 +156,7 @@ golangci-lint run ./...                     # the CI gate (.golangci.yml; from t
 golangci-lint fmt ./...                     # gofmt + goimports
 make smoke                                  # end-to-end: build, doctor, serve, import, MCP search, export
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no server, exit 0
-go run ./cmd/capsa lint --rules              # the registry: 54 ids with their severity
+go run ./cmd/capsa lint --rules              # the registry: 56 ids with their severity
 CAPSA_SERVER_URL=http://127.0.0.1:8116 CAPSA_TOKEN=sk-capsa-… go run ./cmd/capsa mcp   # the bridge: stdio carried to that server's /mcp, as that token
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence
 ```

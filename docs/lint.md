@@ -81,6 +81,7 @@ each edit is kept only when the result parses and holds the intended value.
 | `OKF-W021` | warning | §4.1, §11.2 | tags is a scalar, not a YAML list: it reads as one tag and is never split at commas. |  |
 | `OKF-W022` | warning | §5.1 | Two sources entries share an id, so a footnote cannot tell them apart. |  |
 | `OKF-W023` | warning | §10.3 | An Attested Computation has neither a computation path nor a fenced block in its Computation section. |  |
+| `OKF-W024` | warning | §5.4 | `superseded_by` names the concept itself, or a chain of `superseded_by` that closes on itself: a consumer that follows it finds no replacement. The finding is on each deprecated concept whose chain reaches a loop — a concept that only leads into the loop, and is no member of it, among them — and names the chain from there. A chain that ends in a current concept is no finding. |  |
 | `OKF-I001` | info | §4.1 | No title: capsa shows the filename. | `title` from the first heading, else the filename |
 | `OKF-I002` | info | §4.1 | No description: search snippets and index entries have nothing to show. | `description` from the first prose line |
 | `OKF-I003` | info | §5.2, §5.3 | No generated: the concept is unverified by construction. |  |
@@ -95,8 +96,9 @@ each edit is kept only when the result parses and holds the intended value.
 | `OKF-I012` | info | §4.2 | The body has no heading. |  |
 | `OKF-I013` | info | §12, §12.1 | The bundle declares no okf_version, or one before 0.3: capsa reads it with the v0.3 rules and applies no earlier-version fallback. |  |
 | `OKF-I014` | info | §3.2 | A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_store refuses it. |  |
+| `OKF-I015` | info | §5.4, §6.4 | A current concept's body link or mapped field points at a deprecated concept: the edge stands, and a reader is sent to what was replaced. The finding is on the current concept and names the target's path; a deprecated concept's own links are no findings. |  |
 | `CAPSA-W002` | warning | capsa: Task | A Task status is not one of open, in_progress, done, failed, cancelled. |  |
-| `CAPSA-W003` | warning | capsa: Task | x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task. |  |
+| `CAPSA-W003` | warning | capsa: Task | `x-capsa-depends-on` names a concept that is missing from the bundle, one that is not a Task, or a Task that is deprecated. A deprecated Task is never `done`, so its dependent stays out of the queue while the dependency stands; a dependency the bundle does not hold makes no edge, and the queue does not wait for it. |  |
 | `CAPSA-W004` | warning | capsa: Task | A Task's x-capsa-rank is not an integer. |  |
 | `CAPSA-W005` | warning | §4.1 | A top-level frontmatter key is neither in OKF v0.3's vocabulary nor x-prefixed: capsa keeps it as written and never reads it. |  |
 | `CAPSA-W006` | warning | capsa: hygiene | The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts. |  |
@@ -108,7 +110,7 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-I017` | info | capsa: hygiene | Two current concepts share a title once case and whitespace are normalised. |  |
 | `CAPSA-I018` | info | capsa: hygiene | A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import. |  |
 
-54 rules: 5 errors, 31 warnings, 18 infos. `capsa lint --rules` prints the same
+56 rules: 5 errors, 32 warnings, 19 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
@@ -132,6 +134,8 @@ counts.
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
 | `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each. |
 | `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is neither `x-capsa-links` nor `x-capsa-write`. |
+| `OKF-W024` | A deprecated concept whose `superseded_by` reaches no current concept — itself, or a chain that closes on itself. It counts under `supersession_loops`: one finding on each deprecated concept whose chain reaches a loop, a concept that only leads into the loop among them — one concept leading into a loop of two counts three. |
+| `OKF-I015` | A current concept's link or mapped field that resolves to a deprecated one. It counts under `links_to_deprecated`, one finding on the current concept. |
 
 `LintReport.MissingTargets` counts each link target that is not in the bundle,
 with how many links point at it, the most wanted first. An absent list means
@@ -155,7 +159,7 @@ A bundle the linter calls clean can still be a mess. Both doors answer where,
 in one block printed after the verdict:
 
 ```
-Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.
+Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.
 unknown keys most used: owner (2 concepts), priority (1 concept)
 1 link target nobody wrote; the most wanted: run/gone.md (1 reference)
 by folder (concepts, islands, unknown_keys, giants, one_word_titles, no_description):
@@ -172,11 +176,15 @@ by writer (concepts, islands, unknown_keys, giants, one_word_titles, no_descript
 One count a signal: the findings of `CAPSA-I015` (islands), `CAPSA-W005`
 (unknown keys — the keys most used, ten at a time), `CAPSA-W006` (giants),
 `CAPSA-I016` (one-word titles), `CAPSA-I017` (shared titles), `OKF-I002` (no
-description), `OKF-I003` (unverified), `OKF-I005` (stale), `OKF-I007` and
-`CAPSA-W009` (dangling links). The same counts come by folder (the first segment of the
+description), `OKF-I003` (unverified), `OKF-I005` (stale), `OKF-W024`
+(supersession loops), `OKF-I015` (links to a deprecated concept), `OKF-I007`
+and `CAPSA-W009` (dangling links). Of these, islands, unknown keys, giants,
+one-word titles and no description come by folder (the first segment of the
 path), by type and by writer (`generated.by`), ten rows at a time, the most
 first; a row carries its concepts, so a reader sees which folder's concepts
-are mostly islands.
+are mostly islands. The other counts — shared titles, unverified, stale,
+`supersession_loops`, `links_to_deprecated` and dangling links — are the
+summary's alone: a grouped row has no field for them.
 
 Counts and identifiers alone leave the service — a folder, a type, a key's
 name and a writer, never a body, a title or a description:
@@ -189,7 +197,8 @@ name and a writer, never a body, a title or a description:
 `okf.LintContent` is the check before a `memory_store`. The rules of the file
 run, and the rules that need the neighbours do not: a broken link, a path
 field that names a missing concept, Task dependencies, the index, the version,
-an island, a shared title, the missing targets.
+an island, a shared title, a supersession loop, a link to a deprecated concept,
+the missing targets.
 
 ## Service
 
@@ -240,6 +249,9 @@ the OKF repository).
 | `OKF-I007` | An info: §6.1 calls a broken link "knowledge that nobody has written yet", and `--strict` must not fail a bundle for planning ahead. |
 | `OKF-W020` | A warning: §4 says producers SHOULD quote what looks like a number, and `0.10` reads as `0.1` in every YAML reader. |
 | `OKF-I014` | An info: a `.md` file without frontmatter is what §3.2 allows; `OKF-W001` is for a file with frontmatter and no `type`. |
+| `OKF-W024` | A warning: §5.4 says a consumer SHOULD follow `superseded_by` and give the replacement concept, and a loop gives none. The bundle stays conformant, so it is no error. |
+| `OKF-I015` | An info: a deprecated concept is kept for links and history (§5.4) and the edge stands (§6.4); nothing is violated. |
+| `CAPSA-W003`, a deprecated dependency | A warning: the claim takes a task whose dependencies are all done, and a deprecated one never is, so the dependent waits until the dependency is done or rewritten ([tasks.md](tasks.md) §1). |
 | `OKF-W021`, `OKF-W022` | In because a consumer silently reads them wrong: one tag named `deploy, ansible`, a footnote that cannot tell two sources apart. |
 | The hygiene rules | Warnings and infos, never errors: an unknown key is conformant (§11.2), and the spec is silent on the rest. `CAPSA-W005` is a warning because §4.1 has a SHOULD; `CAPSA-W006` because a reader meets a giant in parts; `CAPSA-W009` because the edge a bundle's manifest promises is not made. |
 
