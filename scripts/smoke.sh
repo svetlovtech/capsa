@@ -372,16 +372,20 @@ log "export over HTTP: identical to the export of the database, a non-empty dire
 # ---------------------------------------------------------------------------
 step 9 "capsa mcp as the bridge: stdio carried to /mcp"
 # One request over the bridge's stdin, the way a client of the revision sends
-# it; the answer's catalog is the door's, and the end of stdin ends the
-# command with success.
+# it. The stream stays open until the answer is read: the end of stdin ends the
+# bridge, and a call in flight is dropped with it. Then the end of stdin ends
+# the command with success.
 ASKED='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"smoke","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
-if printf '%s\n' "$ASKED" | timeout 60 env CAPSA_DATABASE_URL='' CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN="$AGENT_TOKEN" \
-    "$CAPSA_BIN" mcp > "$SMOKE_TMP/bridge.out" 2> "$SMOKE_TMP/bridge.err"; then :; else
-  cat "$SMOKE_TMP/bridge.err" >&2; die "the bridge did not end with success at the end of stdin"
-fi
+: > "$SMOKE_TMP/bridge.out"
+coproc BRIDGE { timeout 60 env CAPSA_DATABASE_URL='' CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN="$AGENT_TOKEN" \
+    "$CAPSA_BIN" mcp 2> "$SMOKE_TMP/bridge.err"; }
+printf '%s\n' "$ASKED" >&"${BRIDGE[1]}"
+if read -r -t 60 ANSWER <&"${BRIDGE[0]}"; then printf '%s\n' "$ANSWER" > "$SMOKE_TMP/bridge.out"; fi
+exec {BRIDGE[1]}>&-
+wait "$BRIDGE_PID" || { cat "$SMOKE_TMP/bridge.err" >&2; die "the bridge did not end with success at the end of stdin"; }
 jq -e '.jsonrpc == "2.0" and .id == 1 and (.result.tools | map(.name) | index("memory_search") != null)' \
   < "$SMOKE_TMP/bridge.out" >/dev/null \
-  || { cat "$SMOKE_TMP/bridge.out" >&2; die "the bridge did not answer tools/list with the door's catalog"; }
+  || { cat "$SMOKE_TMP/bridge.err" "$SMOKE_TMP/bridge.out" >&2; die "the bridge did not answer tools/list with the door's catalog"; }
 log "bridge: tools/list answered with the door's catalog, stdin's end ended it with success"
 # A token the server refuses: the ping of the start fails — exit 1, the
 # setting named, the token never echoed.
