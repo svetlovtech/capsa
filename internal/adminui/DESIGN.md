@@ -109,9 +109,9 @@ five times is five of them behind one row, and the sentence reads true beside
 the hook's. The words are the way to read what the search answered: Search
 opens with them in its field and runs them there — the words travel in the
 page's memory, never in the address. «Every one» goes to the whole list, whose
-one home is Search. The card stands beside the changes, third in the first
-row of the page; a session is answered the bases it is given, and a failure
-of the read is the card's own line.
+one home is Search. On Today the card stands third in the first row, beside
+the changes, in sight at 1440×900 without a scroll; a session is answered
+the bases it is given, and a failure of the read is the card's own line.
 
 **The login.** A labelled login and password form with a password visibility
 control and help for the first administrator. The wide layout places the brand
