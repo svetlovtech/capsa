@@ -22,17 +22,18 @@ a live session of theirs.
 
 A token carries scopes — `read`, `write`, `admin` — and, optionally, a restriction to some bases. A scope
 does not imply another: `write` is not `read`, and `admin` alone opens no route of `/api/v1`, whose lines
-are behind `read` or `write`.
+are behind `read` or `write`. The lines of the console alone are on `/api/admin`, behind `read` or `write`
+and on `/api/v1` never; a token reaches them with the scope the line names — and with `admin`, as every
+route of `/api/admin`.
 
 A session's cookie becomes a token at every request, and it is the request's own:
 
 - **On a route naming a base** (`{slug}` in its path) it is the member's level on that base: `read` at
   `read`; `read` and `write` at `write` and at `owner`; over that base alone. A base the member is not
   given is 404, as an unknown one. A level below the route's need is 403, naming the scope.
-- **On a route naming no base** (`GET /api/admin/bundles`, `GET /api/admin/changes`) it is the union of
-  the grants: `read` always, `write` when some grant is at `write` or `owner`, over the granted bases
-  alone. The admin API's search (`GET /api/admin/search`) is the admin's alone: a member's search is
-  **not built**.
+- **On a route naming no base** (`GET /api/admin/bundles`, `GET /api/admin/changes`, the search and the
+  pulse of `/api/admin`) it is the union of the grants: `read` always, `write` when some grant is at
+  `write` or `owner`, over the granted bases alone: the answer names the granted bases and no other.
 - **An admin's session** is a token with `admin` over every base, whatever the route names.
 
 The session is read at every request, so a level given, taken or moved is seen at the next one, with no new
@@ -44,24 +45,25 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 |---|---|---|---|
 | See every base | yes | the bases they are given, each with their level | a token restricted to some bases: those alone |
 | Make a base · delete a base | yes · yes | no (403) · no: 403 on a base they are given, 404 on another | `admin` · `admin` |
-| Users: make one, disable and enable, the role, a new password, the bases and their levels | not built on a route: the command line (`capsa user …`), which holds no token of its own | no | — |
-| Make an admin, demote one (never the last) | the command line (`capsa user role`) | no | — |
+| Users: make one, disable and enable, the role, a new password, the bases and their levels | yes: the six routes under `/api/admin/users` — the command line's calls over HTTP, with the same refusals and the same audit rows | no (403) | `admin` |
+| Make an admin, demote one (never the last) | `PUT /api/admin/users/{login}/role`, or `capsa user role` | no (403) | `admin` |
 | Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
 | Status, stats, usage, the query log, the audit log, the journal, the update check | yes | no (403) | `admin` |
-| A search (`/api/admin/search`), the pulse | yes | **not built** (403) | `admin` |
-| The console | every screen | the screens are an admin's as yet: **not built** for a member | — |
+| A search (`/api/admin/search`), the pulse | yes | yes: over the bases they are given | `read`, or `admin` |
+| The console | every screen | the routes answer them, at their level; the screens are an admin's as yet: **not built** for a member | — |
 
 ## A base
 
 | Action on a base | An admin's session | A session at `owner` | A session at `write` | A session at `read` | A token |
 |---|---|---|---|---|---|
 | Concepts, versions and chunks; the lint report; hygiene; tasks; the task's journal; the change feed of the base; the base exported as an archive | yes | yes | yes | yes | `read` |
-| Search inside the base | yes (`GET /api/admin/search`) | **not built** (403) | **not built** (403) | **not built** (403) | `GET /api/v1/search`: `read`; `GET /api/admin/search`: `admin` |
+| Search inside the base | yes (`GET /api/v1/search`, `GET /api/admin/search`) | yes: over the bases they are given | yes: over the bases they are given | yes: over the bases they are given | `read`; on `/api/admin/search` also `admin` |
 | Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes; a base imported from an archive | yes | yes | yes | no (403, naming `write`) | `write` |
-| A lease, the map of a base, the board, the move, the form and the edit of a task, the reorder | yes | no (403) | no (403) | no (403) | `admin` |
-| List the members and their levels | the command line (`capsa user list`) | **not built** | — | — | — |
-| Add a member, remove one, change a level | the command line (`capsa user bundles`); a base may stand with no owner: it is the installation's | **not built** | no | no | — |
+| A lease, the map of a base, the board, the form of a task | yes | yes | yes | yes | `read`, or `admin` |
+| The move, the edit and the reorder of a task | yes | yes | yes | no (403, naming `write`) | `write`, or `admin` |
+| List the members and their levels | `GET /api/admin/users`, or `capsa user list` | **not built** | — | — |
+| Add a member, remove one, change a level | `PUT /api/admin/users/{login}/bundles` or `capsa user bundles`; a base may stand with no owner: it is the installation's | **not built** | no | no | — |
 | A token for a member of the base (`read` or `write`, restricted to it): make | yes — `POST /api/admin/tokens` with `for`, or `capsa token create --for` | yes: for a member at `read` or at `write`, never another owner | no (403) | no (403) | — |
 | A token of the installation restricted to the base | yes (`capsa token create --bundles`) | no | no | no | — |
 | The base's title and description | **not built** on a route | **not built** | no | no | — |
@@ -125,12 +127,16 @@ cookie is answered on the admin API:
 
 | Class | The sessions | The routes |
 |---|---|---|
-| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the query log, the audit log, the journal, the admin API's search, the pulse |
-| The installation, on a base | the admin alone; a base not given is 404 | deleting a base, a lease, the map, the board, the move, the form and the edit, the reorder |
-| A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal, an export of the base |
-| A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes, an import of a base |
-| The union | every member given a base | `GET /bundles`, `GET /changes` |
+| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the query log, the audit log, the journal, the users' six routes |
+| The installation, on a base | the admin alone; a base not given is 404 | deleting a base |
+| A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
+| A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes, an import of a base; the console's: the move, the edit and the reorder of a task |
+| The union | every member given a base | `GET /bundles`, `GET /changes`; the console's: `GET /search`, `GET /pulse` |
 | A token route | every session, a reader's included; one whose grants are gone is closed out (401). What the session may do there is the service's to rule | `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` |
+
+The console's lines in the three rows are on `/api/admin` alone, behind `read` or `write`; the others of those
+rows are on both APIs. A bearer is held on them to the scope the line names — or to `admin` — and its bundle
+restriction is the handler's: a base it was not given is 404, as an unknown one.
 
 A route added to the table with no line in the test fails it: the route is ruled here the day it is added.
 The two rows on a token for an account are asked cell by cell through the route with the session of each
@@ -138,7 +144,9 @@ account, in the same file.
 
 ## Giving a level
 
-An admin gives and takes any level — today from the command line, which audits under `cli:user`:
+An admin gives and takes any level — from `PUT /api/admin/users/{login}/bundles`, which audits under the
+caller (`admin:user:<login>` for a session, `admin:<token name>` for a bearer), or from the command line,
+which audits under `cli:user`:
 
 ```bash
 capsa user add --login NAME --role user --bundles ops:write,docs:read   # a bare slug is at write

@@ -11,4 +11,7 @@ const (
 	keyVersion     = "version"
 	keyDescription = "description"
 	keyName        = "name"
+	keyLogin       = "login"
+	keyRole        = "role"
+	keyBundles     = "bundles"
 )
