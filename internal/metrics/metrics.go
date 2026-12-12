@@ -63,7 +63,8 @@ func NewRegistry() *Registry {
 		_, resident := processUsage()
 		return resident
 	})
-	r.Gauge("capsa_process_cpu_seconds_total", "Total user and system CPU time spent in seconds.", func() float64 {
+	// A counter by what the OS counted so far: read at the scrape, for it is the OS that keeps it.
+	r.read("capsa_process_cpu_seconds_total", "Total user and system CPU time spent in seconds.", kindCounter, func() float64 {
 		cpu, _ := processUsage()
 		return cpu
 	})

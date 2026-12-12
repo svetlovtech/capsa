@@ -215,6 +215,11 @@ func TestTheProcessSeriesAreTheOS(t *testing.T) {
 	assert.Greater(t, samples["capsa_go_goroutines"].value, 0.0)
 	assert.GreaterOrEqual(t, samples["capsa_process_cpu_seconds_total"].value, 0.0)
 	assert.Greater(t, samples["capsa_process_resident_memory_bytes"].value, 0.0)
+	_, help, typ := parseBody(t, string(NewRegistry().Body()))
+	assert.Equal(t, "counter", typ["capsa_process_cpu_seconds_total"])
+	assert.Equal(t, "gauge", typ["capsa_process_resident_memory_bytes"])
+	assert.Equal(t, "gauge", typ["capsa_go_goroutines"])
+	assert.Equal(t, "Total user and system CPU time spent in seconds.", help["capsa_process_cpu_seconds_total"])
 }
 
 // Series move from many goroutines while a body is read: every move is counted, and a body is whole.
