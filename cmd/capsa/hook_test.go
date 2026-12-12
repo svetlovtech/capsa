@@ -104,6 +104,7 @@ func TestHookSessionStartPrintsTheBrief(t *testing.T) {
 	assert.Contains(t, got[0], "token agent")
 	assert.Contains(t, out.stdout, slugSmoke+"/")
 	assert.NotContains(t, out.stdout, plain)
+	assert.NotContains(t, out.stdout, "unanswered", "no search of the window found nothing: the brief says nothing of it")
 
 	code, out = runArgs(t, cmdHook, cmdHookSession, flagBundle, slugSmoke, flagFormat, "json")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -112,6 +113,39 @@ func TestHookSessionStartPrintsTheBrief(t *testing.T) {
 	assert.Equal(t, "agent", token["name"])
 	assert.NotEmpty(t, doc["changes"])
 	assert.NotContains(t, out.stdout, plain)
+	assert.NotContains(t, doc, "unanswered", "nothing and no error when the count is zero")
+}
+
+// TestUnansweredTextIsOneLine: the counts of the window and the first words of the list, each cut where it is
+// too long for a line.
+func TestUnansweredTextIsOneLine(t *testing.T) {
+	long := strings.Repeat("я", unansweredWord+10)
+	got := unansweredText(&service.UnansweredBrief{Days: 7, Searches: 12, Empty: 2, Weak: 1, Rows: []service.QueryMissView{
+		{Query: "deploys", Times: 4}, {Query: long, Times: 1},
+	}})
+	assert.Equal(t, "unanswered, last 7 days: 3 of 12 searches (2 found nothing, 1 weakly); deploys ×4; "+strings.Repeat("я", unansweredWord)+"… ×1", got)
+	assert.Equal(t, "unanswered, last 1 day: 1 of 1 searches (1 found nothing, 0 weakly)",
+		unansweredText(&service.UnansweredBrief{Days: 1, Searches: 1, Empty: 1}))
+	assert.Equal(t, "short", cutWord("short"))
+}
+
+// TestResumeTextWithTheUnansweredFitsItsLines: the line of the unanswered searches is one of the forty, before
+// what was not read and the skill's.
+func TestResumeTextWithTheUnansweredFitsItsLines(t *testing.T) {
+	now := time.Date(2026, 12, 9, 6, 0, 0, 0, time.UTC)
+	at := now.Add(-3 * time.Hour)
+	b := &service.ResumeBrief{Token: service.ResumeToken{Name: "agent"}, Unread: []string{"tasks: no bundle named"},
+		Unanswered: &service.UnansweredBrief{Days: 7, Searches: 12, Empty: 2, Weak: 1, Rows: []service.QueryMissView{{Query: "deploys", Times: 4}}}}
+	for i := range 40 {
+		b.Tasks = append(b.Tasks, service.ResumeTask{Path: fmt.Sprintf("tasks/%02d", i), Status: "open", ChangedAt: &at})
+		b.Changes = append(b.Changes, store.Change{At: at, Kind: "concept.put", Bundle: "kb", Path: fmt.Sprintf("concepts/%02d", i)})
+	}
+
+	got := strings.Split(strings.TrimSuffix(resumeText(b, service.MaxResumeLimit, now), "\n"), "\n")
+	assert.LessOrEqual(t, len(got), hookLines)
+	assert.Equal(t, "unanswered, last 7 days: 3 of 12 searches (2 found nothing, 1 weakly); deploys ×4", got[len(got)-3])
+	assert.Equal(t, "not read: tasks: no bundle named", got[len(got)-2])
+	assert.Equal(t, hookResumeLine, got[len(got)-1])
 }
 
 // A brief read at the largest limit still fits its lines: the two lists share what the others

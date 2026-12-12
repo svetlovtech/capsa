@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -140,4 +141,45 @@ func TestResumeLeavesTheOtherPartsWhole(t *testing.T) {
 	assert.NotEmpty(t, b.Changes)
 	assert.Len(t, b.Unread, 1)
 	assert.Contains(t, b.Unread[0], "tasks: ")
+}
+
+// TestResumeNamesTheUnanswered: a search of the window that found nothing or weakly is in the brief with its words
+// and the counts; a window without one says nothing, and a token that may not search is answered nothing.
+func TestResumeNamesTheUnanswered(t *testing.T) {
+	f := newServiceFixture(t)
+	reader := seedResume(t, f.svc)
+
+	quiet := f.svc.Resume(t.Context(), reader, "kb", 10)
+	assert.Nil(t, quiet.Unanswered, "every search of the window found something")
+	assert.Empty(t, quiet.Unread)
+
+	weak := true
+	for range 3 {
+		require.NoError(t, f.repo.QueryLog(t.Context(), "", "memory_search", "deploys", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+	}
+	require.NoError(t, f.repo.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, &weak))
+
+	b := f.svc.Resume(t.Context(), reader, "kb", 10)
+	require.NotNil(t, b.Unanswered)
+	assert.Equal(t, 7, b.Unanswered.Days)
+	assert.Equal(t, 4, b.Unanswered.Searches)
+	assert.Equal(t, 1, b.Unanswered.Empty)
+	assert.Equal(t, 1, b.Unanswered.Weak)
+	require.Len(t, b.Unanswered.Rows, 2)
+	assert.Equal(t, "deploys", b.Unanswered.Rows[0].Query)
+	assert.Equal(t, 3, b.Unanswered.Rows[0].Times)
+	assert.Empty(t, b.Unread)
+
+	// the words alone: no token's id, no hit, no latency
+	raw, err := json.Marshal(b)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"unanswered":{"days":7,"searches":4,"empty":1,"weak":1,"rows":[`)
+	part, err := json.Marshal(b.Unanswered)
+	require.NoError(t, err)
+	for _, kept := range []string{"token_id", "latency", "hits"} {
+		assert.NotContains(t, string(part), kept)
+	}
+
+	writer := token(t, f.svc, store.ScopeWrite)
+	assert.Nil(t, f.svc.Resume(t.Context(), writer, "kb", 10).Unanswered, "a token without read may not search")
 }

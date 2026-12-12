@@ -78,11 +78,13 @@ func newHookSessionStartCmd(c *cli) *cobra.Command {
 	in := hookSessionInput{format: "text"}
 	cmd := &cobra.Command{
 		Use:   cmdHookSession,
-		Short: "Print where the work stood: the token, the open and the held tasks, the last changes",
+		Short: "Print where the work stood: the token, the open and the held tasks, the last changes, and the searches of the last seven days that found nothing",
 		Long: "capsa hook session-start prints a brief as the token in CAPSA_TOKEN — the open and the held tasks of\n" +
-			"the bundle named and the last changes of the token's reach —\n" +
-			"identifiers and times alone. It reads, writes nothing and calls no model. It fails open: without a\n" +
-			"server, without a token, on any error it prints what it could read, says why on stderr and exits 0.",
+			"the bundle named and the last changes of the token's reach, identifiers and times alone — and what\n" +
+			"the agents asked in the last seven days and did not find: the searches that found nothing or weakly,\n" +
+			"with their words, for the agent to store what is missing. It reads, writes nothing and calls no model.\n" +
+			"It fails open: without a server, without a token, on any error it prints what it could read, says why\n" +
+			"on stderr and exits 0.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -188,6 +190,9 @@ func resumeText(b *service.ResumeBrief, limit int, now time.Time) string {
 	if len(b.Unread) > 0 {
 		fixed++
 	}
+	if b.Unanswered != nil {
+		fixed++
+	}
 	perList := min(limit, (hookLines-fixed)/2)
 
 	var w strings.Builder
@@ -220,6 +225,9 @@ func resumeText(b *service.ResumeBrief, limit int, now time.Time) string {
 		}
 		return fmt.Sprintf("%s  %s  %s/%s", strings.TrimSpace(age(&c.At, now)), c.Kind, c.Bundle, c.Path) + by
 	})
+	if b.Unanswered != nil {
+		line("%s", unansweredText(b.Unanswered))
+	}
 	if len(b.Unread) > 0 {
 		line("not read: %s", strings.Join(b.Unread, "; "))
 	}
@@ -237,6 +245,33 @@ func list(w *strings.Builder, name string, n, shown int, row func(i int) string)
 	for i := range min(n, shown) {
 		fmt.Fprintf(w, "  %s\n", row(i))
 	}
+}
+
+// unansweredWord bounds a word of the line: the rest of a long search is read on the route, not here.
+const unansweredWord = 80
+
+// unansweredText is the line of what the agents asked and did not find: the counts of the window and the first
+// words of the list, each with how often it was asked, each cut at unansweredWord characters.
+func unansweredText(u *service.UnansweredBrief) string {
+	var w strings.Builder
+	noun := "days"
+	if u.Days == 1 {
+		noun = "day"
+	}
+	fmt.Fprintf(&w, "unanswered, last %d %s: %d of %d searches (%d found nothing, %d weakly)", u.Days, noun, u.Empty+u.Weak, u.Searches, u.Empty, u.Weak)
+	for i := range u.Rows {
+		fmt.Fprintf(&w, "; %s ×%d", cutWord(u.Rows[i].Query), u.Rows[i].Times)
+	}
+	return w.String()
+}
+
+// cutWord is a word of the line, at most unansweredWord characters and an ellipsis where it was cut.
+func cutWord(word string) string {
+	runes := []rune(word)
+	if len(runes) <= unansweredWord {
+		return word
+	}
+	return string(runes[:unansweredWord]) + "…"
 }
 
 // age is when something happened, with how long ago it was; nothing for a time the brief lacks.
