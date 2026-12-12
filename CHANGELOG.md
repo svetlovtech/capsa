@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
+A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.
+
 ### Added
 
 - **api** — an owner of a base manages it on lines of `/api/admin` — the console's own, on `/api/v1` never: `GET /bundles/{slug}/members`, `PUT` and `DELETE /bundles/{slug}/members/{login}` (one grant in one write, at `read` or at `write`: `owner` is an administrator's to give, and no owner's grant is moved or taken off by an owner's hand), `PATCH /bundles/{slug}` (the title and the description; the slug never changes), `DELETE /bundles/{slug}` under `?confirm=<slug>` (400 without it) and `GET /bundles/{slug}/tokens` (the live tokens restricted to it alone; an owner revokes nobody's token). `GET /journal` answers a session the rows it may read — its own calls and every row of a base it owns — and a bearer every row by `admin` alone. A member below `owner` is 403 on the six, a session given nothing of the base is 404; the audit rows are `member.set`, `member.remove`, `bundle.update` and `bundle.delete`.
@@ -467,7 +471,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.6.0
 [0.5.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.2
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1
 [0.5.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.0
