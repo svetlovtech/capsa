@@ -538,10 +538,11 @@ Every screen has each of the five.
 | a control | the sans at 13px in a 4px radius; one primary a view; the loud red on a destructive confirm alone |
 | prose | the sans at 14px/1.65, a 72ch measure |
 
-A section of a screen stands the 32px of the scale from the one before it,
-whatever ends that one. A line of help or an action row that ends a section keeps
-that space under it (`styles.css`, `.view > section > .help:last-child`): a heading
-never stands against a button.
+A section of a screen stands `--space-6` — 28px at the console's 14px root, the
+same width on Hygiene, Journal and Logs — from the one before it, whatever ends
+that one. A line of help or an action row that ends a section keeps that space
+under it (`styles.css`, `.view > section > .help:last-child`): a heading never
+stands against a button.
 
 Above the fold — 900px high at 1440 — a screen answers its task without a scroll:
 Today in its hero and its totals, Search in its form and first hits, System in its
