@@ -55,8 +55,16 @@ urlencode() {
 # own, built from the three variables — the superuser's, because the server
 # needs CREATEDB — and PostgreSQL is on the loopback of the container. The
 # port is the operator's to publish: a wildcard bind, since a loopback bind
-# answers nobody through a published port. `capsa ready` probes the loopback
-# and refuses a wildcard, so the port's address is given to it.
+# the port's address is given to it. A wildcard bind is probed on the loopback;
+# any other address as written — a server on `[::1]` alone is not on
+# 127.0.0.1 — and `capsa ready` refuses one that is not loopback.
+probe_host() {
+	case "$CAPSA_HTTP_ADDR" in
+	':'* | 0.0.0.0:* | \[::\]:*) printf '127.0.0.1' ;;
+	*) printf '%s' "${CAPSA_HTTP_ADDR%:*}" ;;
+	esac
+}
+
 defaults() {
 	: "${CAPSA_HTTP_ADDR:=0.0.0.0:8116}"
 	export CAPSA_HTTP_ADDR
@@ -64,7 +72,7 @@ defaults() {
 		CAPSA_DATABASE_URL="postgres://$(urlencode "$POSTGRES_USER"):$(urlencode "$POSTGRES_PASSWORD")@127.0.0.1:${PGPORT:-5432}/$(urlencode "$POSTGRES_DB")"
 		export CAPSA_DATABASE_URL
 	fi
-	: "${READINESS_ADDR:=http://127.0.0.1:${CAPSA_HTTP_ADDR##*:}/readyz}"
+	: "${READINESS_ADDR:=http://$(probe_host):${CAPSA_HTTP_ADDR##*:}/readyz}"
 	export READINESS_ADDR
 }
 
@@ -86,9 +94,19 @@ stop_server() {
 	[ -n "$cap_pid" ] || return 0
 	alive "$cap_pid" || return 0
 	kill -TERM "$cap_pid" 2> /dev/null || :
-	for ((i = 0; i < SERVER_BOUND; i++)); do
+	reap_server
+}
+
+# Waits for the server, its stop already asked, as long as SERVER_BOUND, and
+# kills it when the bound runs out: the stop of PostgreSQL behind it never
+# waits without end. `wait` is not what waits: a signal that comes for this
+# shell ends a `wait` with 128 and the signal's number while the server
+# lives, which is not its end. It is asked for the code once the server is
+# gone, and answers at once.
+reap_server() {
+	for ((i = 0; i < SERVER_BOUND * 4; i++)); do
 		alive "$cap_pid" || return 0
-		sleep 1
+		sleep 0.25
 	done
 	say "the server did not stop in ${SERVER_BOUND} seconds"
 	kill -KILL "$cap_pid" 2> /dev/null || :
@@ -149,9 +167,21 @@ main() {
 		return 1
 	fi
 
+	# A stop that came while they were made is answered here: the server is
+	# never started, and 0 is the code of a stop.
+	if [ "$stopping" = 1 ]; then
+		say "stopped before the server ran"
+		return 0
+	fi
+
 	defaults
 	"$CAPSA" serve &
 	cap_pid=$!
+	# A stop that came between the test above and this line found no server
+	# to signal: it is forwarded, or the loop below would wait without end.
+	if [ "$stopping" = 1 ]; then
+		kill -TERM "$cap_pid" 2> /dev/null || :
+	fi
 
 	# The loop ends when one of the two is gone. A stop asked: the server ends
 	# first and its code is the container's. Otherwise, whichever ended, the
@@ -159,6 +189,7 @@ main() {
 	local code=0
 	while alive "$pg_pid" && alive "$cap_pid"; do
 		if [ "$stopping" = 1 ]; then
+			reap_server
 			{ wait "$cap_pid"; } 2> /dev/null && code=0 || code=$?
 			break
 		fi
