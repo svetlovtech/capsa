@@ -332,6 +332,20 @@ A day is given where the decision has one. The tables behind the comparisons are
 | 2026-12-11 | An `llms.txt` at the root is the first page a web chat reads: what capsa is, its documents by section, and what capsa is not (the convention of llmstxt.org, v2.1, read 2026-12-11) | A web chat's first answer should be capsa's own words; a store's facts drift when everything else is read before them | Leaving the repository without one: a web chat answers from whatever a crawler cached last |
 | 2026-12-12 | A PDF, a scan or an image is read outside capsa: no OCR engine and no text extraction of its own | Extraction differs from one production to the next — a scanned invoice, a slide deck and a photographed whiteboard are each their own problem — so one built in would serve few and make capsa heavier, and retrieval no better. A tool of the operator's writes Markdown and comes in through `capsa import`, `memory_store` or the HTTP API (§6) | An OCR engine of capsa's own |
 
+**Why the BM25 is pg_textsearch's.** Both extensions capsa needs, pgvector and
+pg_textsearch, are under the PostgreSQL Licence — the database's own, a
+permissive one: the image ships them and asks only that their notice travel
+with it ([licenses/README.md](licenses/README.md)). The other BM25 of
+PostgreSQL, ParadeDB's `pg_search`, is under AGPL-3.0, a copyleft licence: an
+image that carries it is a work under that licence too, and a service that
+offers a changed version of it owes its users its source; ParadeDB sells a
+commercial licence beside it (the repository's `LICENSE`, looked up on
+2026-12-12). It was measured before it was left, on the seventy-five, on a
+stand ([the benchmark](benchmark.md)): `pg_search` found 57.1 % R@5 and MRR@10
+0.395; pg_textsearch through the product finds 52.9 % and 0.375 under `simple`
+and 60.0 % and 0.427 as the default stands since 2026-12-12. Engines of one
+quality, three questions of seventy apart: the licence chose.
+
 2026-12-09: a bundle's manifest is the frontmatter of its root `index.md`, under capsa's prefix
 (`x-capsa-links`, `x-capsa-write`). It stands there because that file is the bundle's reserved entry
 (OKF §3.1) and a bundle travels as files: what stands in another place does not go with it. An
