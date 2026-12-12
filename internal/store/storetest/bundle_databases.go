@@ -22,28 +22,29 @@ func BundleDatabases(t *testing.T, newStore Factory) {
 	)
 	seed := func(t *testing.T, r store.Store) {
 		t.Helper()
-		for _, b := range []store.Bundle{
+		bases := []store.Bundle{
 			{Slug: "zeta-in-home"},
 			{Slug: "beta", Database: one},
 			{Slug: "alpha", Database: one},
 			{Slug: "gamma", Database: two},
-		} {
-			b.ID = "id-" + b.Slug
-			_, err := r.StoreBundle(t.Context(), &b, nil)
+		}
+		for i := range bases {
+			bases[i].ID = "id-" + bases[i].Slug
+			_, err := r.StoreBundle(t.Context(), &bases[i], nil)
 			require.NoError(t, err)
 		}
 	}
 	slugs := func(rows []store.BundleDatabase) []string {
 		out := make([]string, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, r.Bundle.Slug)
+		for i := range rows {
+			out = append(out, rows[i].Bundle.Slug)
 		}
 		return out
 	}
 	databases := func(rows []store.BundleDatabase) []string {
 		out := make([]string, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, r.Database)
+		for i := range rows {
+			out = append(out, rows[i].Database)
 		}
 		return out
 	}
@@ -57,9 +58,9 @@ func BundleDatabases(t *testing.T, newStore Factory) {
 		assert.Equal(t, every, slugs(rows), "one row a database: beta gives way to alpha, the first by slug")
 		assert.Equal(t, []string{"", one, two}, databases(rows), "by name, the home's row the first")
 		assert.Empty(t, next, "no row stands after the page")
-		for _, row := range rows {
-			assert.Equal(t, row.Bundle.Database, row.Database, "the row's base names the row's database")
-			assert.Equal(t, "id-"+row.Bundle.Slug, row.Bundle.ID, "the base is the registry's row, read whole")
+		for i := range rows {
+			assert.Equal(t, rows[i].Bundle.Database, rows[i].Database, "the row's base names the row's database")
+			assert.Equal(t, "id-"+rows[i].Bundle.Slug, rows[i].Bundle.ID, "the base is the registry's row, read whole")
 		}
 	})
 
