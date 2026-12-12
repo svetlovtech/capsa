@@ -1,6 +1,8 @@
 package storetest
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,7 +20,7 @@ func MemberGrants(t *testing.T, newStore Factory) {
 
 	t.Run("a give and a change move one grant and leave the others", func(t *testing.T) {
 		r := newStore(t)
-		beta, gamma, ops := seedBundle(t, r, "beta"), seedBundle(t, r, "gamma"), seedBundle(t, r, "ops")
+		beta, gamma, ops := baseOf(ctx, t, r, "beta"), baseOf(ctx, t, r, "gamma"), baseOf(ctx, t, r, "ops")
 		ada, err := r.CreateUserAs(ctx, "ada", hashOfAda, store.RoleUser, grantsOf(ops.ID, beta.ID), nil)
 		require.NoError(t, err)
 		audit := &store.AuditRow{Actor: "user:owner", Action: "member.grant", Extra: map[string]any{"login": "ada"}}
@@ -56,7 +58,7 @@ func MemberGrants(t *testing.T, newStore Factory) {
 
 	t.Run("an owner's hand touches no grant at owner; an administrator's does", func(t *testing.T) {
 		r := newStore(t)
-		ops := seedBundle(t, r, "ops")
+		ops := baseOf(ctx, t, r, "ops")
 		ada, err := r.CreateUserAs(ctx, "ada", hashOfAda, store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelOwner}}, nil)
 		require.NoError(t, err)
 		rows := func() int {
@@ -81,7 +83,7 @@ func MemberGrants(t *testing.T, newStore Factory) {
 
 	t.Run("a member keeps at least one base, and the last grant of an admin goes", func(t *testing.T) {
 		r := newStore(t)
-		ops := seedBundle(t, r, "ops")
+		ops := baseOf(ctx, t, r, "ops")
 		ada, err := r.CreateUserAs(ctx, "ada", hashOfAda, store.RoleUser, grantsOf(ops.ID), nil)
 		require.NoError(t, err)
 		bob, err := r.CreateUserAs(ctx, "bob", hashOfBob, store.RoleAdmin, grantsOf(ops.ID), nil)
@@ -102,7 +104,7 @@ func MemberGrants(t *testing.T, newStore Factory) {
 
 	t.Run("an unknown user is not found, and a base not stored gets no row", func(t *testing.T) {
 		r := newStore(t)
-		ops := seedBundle(t, r, "ops")
+		ops := baseOf(ctx, t, r, "ops")
 		ada, err := r.CreateUserAs(ctx, "ada", hashOfAda, store.RoleUser, grantsOf(ops.ID), nil)
 		require.NoError(t, err)
 		assert.ErrorIs(t, r.SetUserBundleGrant(ctx, "nobody", store.Grant{ID: ops.ID, Level: store.LevelRead}, store.OwnersHand, nil), store.ErrNotFound)
@@ -115,7 +117,7 @@ func MemberGrants(t *testing.T, newStore Factory) {
 
 	t.Run("the grants of one base are listed in login order, each with its level and its groups", func(t *testing.T) {
 		r := newStore(t)
-		ops := seedBundle(t, r, "ops")
+		ops := baseOf(ctx, t, r, "ops")
 		cyr, err := r.CreateUserAs(ctx, "cyr", hashOfBob, store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelRead, Groups: []string{"lint"}}}, nil)
 		require.NoError(t, err)
 		ada, err := r.CreateUserAs(ctx, "ada", hashOfAda, store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelOwner}}, nil)
@@ -136,4 +138,12 @@ func MemberGrants(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Empty(t, none)
 	})
+}
+
+// baseOf stores one base for the suite's cases, through the context they hold: each case asks with its own.
+func baseOf(ctx context.Context, t *testing.T, r store.Store, slug string) *store.Bundle {
+	t.Helper()
+	b, err := r.UpsertBundle(ctx, slug, slug, "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	return b
 }

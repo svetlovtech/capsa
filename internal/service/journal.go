@@ -52,8 +52,8 @@ func (s *Service) Journal(ctx context.Context, e store.JournalEntry) { //nolint:
 // JournalLost is how many rows of the journal this process could not write.
 func (s *Service) JournalLost() int64 { return s.journalLost.Load() }
 
-// journalPage reads one page through a filter and sets where the next one starts.
-func (s *Service) journalPage(ctx context.Context, since *int64, limit int, f store.JournalFilter) (*JournalPage, error) {
+// journalPageIn reads one page through a filter and sets where the next one starts.
+func (s *Service) journalPageIn(ctx context.Context, since *int64, limit int, f *store.JournalFilter) (*JournalPage, error) {
 	limit = feedLimit(limit)
 	if since == nil {
 		_, head, _, err := s.repo.JournalPageIn(ctx, 0, 0, f)
@@ -86,7 +86,7 @@ func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, 
 	if kind != "" && kind != store.JournalTool && kind != store.JournalAPI {
 		return nil, ErrInvalidJournalKind
 	}
-	return s.journalPage(ctx, since, limit, store.JournalFilter{Kind: kind, TokenID: tokenID, Bundle: bundle})
+	return s.journalPageIn(ctx, since, limit, &store.JournalFilter{Kind: kind, TokenID: tokenID, Bundle: bundle})
 }
 
 // JournalPageOf is the journal as a session reads it: the rows of the account's own calls — of its sessions and
@@ -112,7 +112,7 @@ func (s *Service) JournalPageOf(ctx context.Context, sess *store.Session, since 
 	if !given {
 		return nil, fmt.Errorf("%w: %s", ErrNoBundle, bundle)
 	}
-	return s.journalPage(ctx, since, limit, f)
+	return s.journalPageIn(ctx, since, limit, &f)
 }
 
 // PruneJournal deletes the journal's rows older than before — pages of store.JournalPrunePage while one

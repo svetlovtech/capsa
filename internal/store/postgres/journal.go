@@ -48,13 +48,13 @@ const accountRowsSQL = `(token_id IN (SELECT id FROM sessions WHERE user_id = $%
 // when this one is the last. has_more says a row stands after this page. A limit of zero or less is no rows,
 // and the head still.
 func (s *Store) JournalPage(ctx context.Context, since int64, limit int, kind, tokenID, bundle string) (rows []store.JournalEntry, head int64, hasMore bool, err error) {
-	return s.JournalPageIn(ctx, since, limit, store.JournalFilter{Kind: kind, TokenID: tokenID, Bundle: bundle})
+	return s.JournalPageIn(ctx, since, limit, &store.JournalFilter{Kind: kind, TokenID: tokenID, Bundle: bundle})
 }
 
 // JournalPageIn is JournalPage narrowed besides by the filter's account and bases: the rows of the account's own
 // calls and every row of the bases named, ORed — and the page's own filters, kind, token and bundle, ANDed over
 // them. A filter left empty narrows nothing, and the statement is the page's one.
-func (s *Store) JournalPageIn(ctx context.Context, since int64, limit int, f store.JournalFilter) (rows []store.JournalEntry, head int64, hasMore bool, err error) {
+func (s *Store) JournalPageIn(ctx context.Context, since int64, limit int, f *store.JournalFilter) (rows []store.JournalEntry, head int64, hasMore bool, err error) {
 	conds, args := []string{"seq > $1"}, []any{max(since, 0)}
 	for _, equal := range []struct{ column, value string }{{"kind", f.Kind}, {"token_id", f.TokenID}, {"bundle", f.Bundle}} {
 		if equal.value != "" {

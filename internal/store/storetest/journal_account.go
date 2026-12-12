@@ -41,7 +41,7 @@ func JournalOfAnAccount(t *testing.T, newStore Factory) {
 
 	page := func(f store.JournalFilter) []store.JournalEntry {
 		t.Helper()
-		rows, _, _, err := r.JournalPageIn(ctx, 0, 100, f)
+		rows, _, _, err := r.JournalPageIn(ctx, 0, 100, &f)
 		require.NoError(t, err)
 		return rows
 	}
@@ -52,11 +52,11 @@ func JournalOfAnAccount(t *testing.T, newStore Factory) {
 		require.Len(t, rows, 4)
 		var onBeta int
 		seen := map[string]bool{}
-		for _, e := range rows {
-			if e.Bundle == "beta" {
+		for i := range rows {
+			if rows[i].Bundle == "beta" {
 				onBeta++
 			}
-			seen[e.TokenID] = true
+			seen[rows[i].TokenID] = true
 		}
 		assert.Zero(t, onBeta, "a row of another base is not the owner's")
 		assert.Equal(t, map[string]bool{own.ID: true, first.ID: true, second.ID: true, "stranger": true}, seen,
@@ -66,8 +66,8 @@ func JournalOfAnAccount(t *testing.T, newStore Factory) {
 	t.Run("a member sees the calls of their account alone: its sessions and the tokens made for it", func(t *testing.T) {
 		rows := page(store.JournalFilter{Account: bob.ID})
 		require.Len(t, rows, 4)
-		for _, e := range rows {
-			assert.Contains(t, []string{first.ID, second.ID, tool.ID}, e.TokenID)
+		for i := range rows {
+			assert.Contains(t, []string{first.ID, second.ID, tool.ID}, rows[i].TokenID)
 		}
 		narrowed := page(store.JournalFilter{Account: bob.ID, Bundle: "beta"})
 		require.Len(t, narrowed, 1)

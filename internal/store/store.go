@@ -88,7 +88,7 @@ type Store interface {
 	JournalPage(ctx context.Context, since int64, limit int, kind, tokenID, bundle string) (rows []JournalEntry, head int64, hasMore bool, err error)
 	// JournalPageIn is JournalPage narrowed besides by a JournalFilter — the calls of one account and of the bases
 	// named, a session's own rows and the rows of the bases it owns — in the one statement.
-	JournalPageIn(ctx context.Context, since int64, limit int, f JournalFilter) (rows []JournalEntry, head int64, hasMore bool, err error)
+	JournalPageIn(ctx context.Context, since int64, limit int, f *JournalFilter) (rows []JournalEntry, head int64, hasMore bool, err error)
 	PruneJournal(ctx context.Context, before time.Time, limit int) (int, error)
 	RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error)
 	CountLinks(ctx context.Context, bundleID string) (int, error)
