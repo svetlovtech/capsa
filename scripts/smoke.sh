@@ -325,7 +325,7 @@ step 8 "import and export through the server's /api/v1"
 # The same commands against the running server: its address and the agent's
 # token, and no database in their environment. The pending chunks are the
 # server's worker's — nothing is embedded here — so --index stays as it is.
-client() { CAPSA_DATABASE_URL= CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN="$AGENT_TOKEN" "$CAPSA_BIN" "$@"; }
+client() { CAPSA_DATABASE_URL='' CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN="$AGENT_TOKEN" "$CAPSA_BIN" "$@"; }
 out="$(client import --dir "$FIXTURE" --slug smoke)" || die "import over HTTP failed"
 jq -e --argjson n 3 '.concepts == $n and .created == 0 and .complete == true and .indexing == "server"' <<<"$out" >/dev/null \
   || { printf '%s\n' "$out" >&2; die "import over HTTP did not answer the import's document for the 3 stored concepts"; }
