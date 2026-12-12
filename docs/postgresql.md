@@ -440,9 +440,26 @@ none.
   that commit leaves the home as it was and drops the database that was made;
   one that could not be dropped is dropped by the next move, for no registry
   row names it. A write of the base that waited for a move — a concept's
-  write, a list, a task's claim, the renewal or the release of its lease —
-  is made again in the database the registry names, and nothing lands in the
-  home.
+  write, a list, a task's note, its claim, the renewal or the release of its
+  lease, its rank, a count of a concept's reads, a relink — answers
+  `ErrMoved`, and nothing lands in the home: the write is made again in the
+  database the registry names, and a count or a relink is skipped.
+- **The guard of a write.** In the home every write of a base's rows holds the
+  base's row in the registry in share mode for its transaction, so a move waits
+  for every write in flight — its rows are in the copy — and a write that
+  waits for a move reads the row as the move left it. In a base's own database
+  the same statement finds the base's own row and holds that: no connection of
+  the home's pool is taken, for a base that names a database is never moved
+  again.
+- **The window of a move.** A pass of the worker over every base at once — a
+  chunk's vector, the near edges, the normalised words, the ranks, the leases
+  that ran out — that is in flight while a base moves loses what it wrote
+  into the home for that base, and its next pass closes the loss in the base's
+  database: a chunk left pending is embedded there and a lease that ran out is
+  released there. A count of a concept's reads in the window is lost, as a
+  failed flush of the counts is. `capsa migrate-bases` is run while no import
+  is in flight; the import is guarded concept by concept, so nothing is lost
+  either way.
 - **A database dropped by hand.** Every path of the base answers 503 naming the
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.
