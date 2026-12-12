@@ -3,12 +3,17 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -90,6 +95,188 @@ func TestTheRegistryKeepsSixteenStoresAndClosesTheLeastRecentlyUsed(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, maxOpenBaseStores+2, r.opens)
 	assert.NotSame(t, r.made["b_b_da1b528"], again)
+}
+
+// baseStore stands for a database in the tests of a read over several databases: a search in it answers one hit of
+// its bundle, an ask after its close fails, and what was asked of it is counted — the counts of a show, the feed's
+// walk with the bundles it was narrowed to, the closes. The home's lists the registry, takes the query log and says
+// of a database that it stands.
+type baseStore struct {
+	store.Store
+	bundle    string
+	rows      []store.BundleWithCount
+	ticks     []store.ChangeTick
+	closed    atomic.Bool
+	closes    atomic.Int64
+	asksAfter atomic.Int64
+	grown     atomic.Int64
+	walks     atomic.Int64
+	narrowed  []string // the bundles the feed's walk was last narrowed to
+}
+
+func (b *baseStore) SearchVector(context.Context, []float32, *store.Filter, int) ([]store.Hit, error) {
+	return b.leg(0.5)
+}
+
+func (b *baseStore) SearchFTS(context.Context, string, *store.Filter, int) ([]store.Hit, error) {
+	return b.leg(1)
+}
+
+func (b *baseStore) leg(score float32) ([]store.Hit, error) {
+	if b.closed.Load() {
+		b.asksAfter.Add(1)
+		return nil, errors.New("the store is closed")
+	}
+	return []store.Hit{{BundleID: b.bundle, ConceptID: 1, Path: "one", Score: score}}, nil
+}
+
+func (b *baseStore) GrowReads(context.Context, []store.ReadDelta, ...store.SendOption) error {
+	b.grown.Add(1)
+	return nil
+}
+
+func (b *baseStore) ChangeTicks(_ context.Context, _ time.Time, bundleIDs []string, _ int) ([]store.ChangeTick, bool, error) {
+	b.walks.Add(1)
+	b.narrowed = bundleIDs
+	return b.ticks, false, nil
+}
+
+func (b *baseStore) Close() error {
+	b.closed.Store(true)
+	b.closes.Add(1)
+	return nil
+}
+
+func (b *baseStore) ListBundles(context.Context, string) ([]store.BundleWithCount, error) {
+	return b.rows, nil
+}
+
+func (b *baseStore) HasDatabase(context.Context, string) (bool, error) { return true, nil }
+
+func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, ...store.SendOption) error {
+	return nil
+}
+
+// everyBaseFixture is a service with the setting on over a home that lists the bases given. The opener answers
+// new(database) — a bare store unless the test says — and nothing for a database in broken; every store made is
+// kept by its database's name.
+type everyBaseFixture struct {
+	svc    *Service
+	home   *baseStore
+	made   map[string]*baseStore
+	new    func(database string) *baseStore
+	broken map[string]bool
+}
+
+func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
+	t.Helper()
+	f := &everyBaseFixture{home: &baseStore{}, made: map[string]*baseStore{}, broken: map[string]bool{}}
+	for i := range rows {
+		f.home.rows = append(f.home.rows, store.BundleWithCount{Bundle: rows[i]})
+	}
+	open := func(_ context.Context, database string) (store.Store, error) {
+		if f.broken[database] {
+			return nil, errors.New("the database is gone")
+		}
+		b := &baseStore{bundle: "base-of-" + database}
+		if f.new != nil {
+			b = f.new(database)
+		}
+		f.made[database] = b
+		return b, nil
+	}
+	f.svc = New(f.home, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
+	t.Cleanup(func() { _ = f.svc.CloseBaseStores() })
+	return f
+}
+
+// A search that names no base holds the store of every database it asks to its last use, the counts of a show: over
+// more databases than the registry keeps open, none is closed under the read, and no ask reaches a closed store. The
+// holds are let go when the search is over: the idle pass then closes them all.
+func TestASearchOverEveryBaseHoldsItsStoresToItsLastUse(t *testing.T) {
+	n := maxOpenBaseStores + 1
+	rows := make([]store.Bundle, n)
+	for i := range rows {
+		rows[i] = store.Bundle{ID: fmt.Sprintf("id-%d", i), Slug: fmt.Sprintf("base-%d", i), Database: fmt.Sprintf("b_%02d_da1b528", i)}
+	}
+	f := everyBaseOf(t, rows...)
+	tok := &store.Token{ID: "tok", Name: "root", Scopes: []string{store.ScopeRead}}
+
+	res, err := f.svc.Search(t.Context(), tok, &Query{Text: "one", Limit: 50})
+	require.NoError(t, err, "one database more than the registry keeps open")
+	assert.Len(t, res.Hits, n, "a hit of every database")
+	require.Len(t, f.made, n, "each database opened once: none was closed and opened again under the search")
+	for name, b := range f.made {
+		assert.Zero(t, b.closes.Load(), "%s: not closed under the search", name)
+		assert.Zero(t, b.asksAfter.Load(), "%s: no ask reached a closed store", name)
+		assert.EqualValues(t, 1, b.grown.Load(), "%s: the counts of its show grew in it", name)
+	}
+	assert.Len(t, f.svc.baseStores.order, n, "every store open is held: none gives way to the next")
+
+	after := time.Now().Add(baseStoreIdle + time.Minute)
+	assert.Equal(t, n, f.svc.CloseIdleBaseStoresAt(after), "the holds are let go: the idle pass closes them all")
+	for name, b := range f.made {
+		assert.EqualValues(t, 1, b.closes.Load(), "%s", name)
+	}
+}
+
+// The pulse asks the home once beside the databases of the caller's bases: the home's feed holds the installation's
+// own rows — a base deleted — wherever its bases live. A base of the caller's in the home makes the home no second
+// ask, a token's restriction is every walk's, and a database that cannot be opened leaves the home's ticks.
+func TestThePulseAsksTheHomeOnceBesideTheDatabasesOfTheBases(t *testing.T) {
+	now := time.Now()
+	tick := func(kind string) store.ChangeTick { return store.ChangeTick{At: now, Kind: kind, Actor: "root"} }
+	own := store.Bundle{ID: "id-own", Slug: "own", Database: "b_own_da1b528"}
+	other := store.Bundle{ID: "id-other", Slug: "other", Database: "b_other_da1b528"}
+	inHome := store.Bundle{ID: "id-home", Slug: "inhome"}
+	everyone := &store.Token{ID: "tok", Name: "root", Scopes: []string{store.ScopeRead}}
+	total := func(svc *Service, tok *store.Token) int {
+		t.Helper()
+		days, err := svc.ChangesByDay(t.Context(), tok, 1, now)
+		require.NoError(t, err)
+		require.Len(t, days.Days, 1)
+		return days.Days[0].Total
+	}
+
+	// No base of the caller's lives in the home: it is asked once beside the two databases.
+	f := everyBaseOf(t, own, other)
+	f.new = func(database string) *baseStore {
+		b := &baseStore{bundle: database}
+		if database == own.Database {
+			b.ticks = []store.ChangeTick{tick("concept.put")}
+		}
+		return b
+	}
+	f.home.ticks = []store.ChangeTick{tick("bundle.delete")}
+	assert.Equal(t, 2, total(f.svc, everyone), "the deletion the home recorded and the write in a base's database")
+	assert.EqualValues(t, 1, f.home.walks.Load(), "the home's walk, once")
+	assert.EqualValues(t, 1, f.made[own.Database].walks.Load())
+	assert.EqualValues(t, 1, f.made[other.Database].walks.Load())
+
+	// A token restricted to one base: its restriction is every walk's, and the other base's database is not asked.
+	narrow := &store.Token{ID: "tok-narrow", Name: "narrow", Scopes: []string{store.ScopeRead}, BundleIDs: []string{own.ID}}
+	assert.Equal(t, 2, total(f.svc, narrow))
+	assert.Equal(t, []string{own.ID}, f.home.narrowed, "the home's walk is narrowed to the token's base")
+	assert.Equal(t, []string{own.ID}, f.made[own.Database].narrowed)
+	assert.EqualValues(t, 1, f.made[other.Database].walks.Load(), "a base outside the token's list asks for none")
+
+	// A base of the caller's in the home: the home is among the databases already, and is not asked twice.
+	f = everyBaseOf(t, inHome, own)
+	f.new = func(database string) *baseStore {
+		return &baseStore{bundle: database, ticks: []store.ChangeTick{tick("concept.put")}}
+	}
+	f.home.ticks = []store.ChangeTick{tick("concept.put"), tick("bundle.delete")}
+	assert.Equal(t, 3, total(f.svc, everyone))
+	assert.EqualValues(t, 1, f.home.walks.Load(), "the home's walk, once")
+
+	// A database that cannot be opened is left out, and the home's ticks stand.
+	f = everyBaseOf(t, own, other)
+	f.broken[own.Database] = true
+	f.new = func(database string) *baseStore {
+		return &baseStore{bundle: database, ticks: []store.ChangeTick{tick("concept.put")}}
+	}
+	f.home.ticks = []store.ChangeTick{tick("bundle.delete")}
+	assert.Equal(t, 2, total(f.svc, everyone), "the deletion in the home and the write in the database that opens")
 }
 
 // A store no request asked for in ten minutes is closed by the idle pass, and the others stay; the end closeCount all.

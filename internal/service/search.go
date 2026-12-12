@@ -219,11 +219,13 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		return nil, err
 	}
 	limit := s.answerLimit(q.Limit)
-	filter, repos, err := s.searchDatabases(ctx, tok, q)
+	filter, dbs, err := s.searchDatabases(ctx, tok, q)
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.searchEvery(ctx, repos, text, &filter, q, limit)
+	// The databases' stores stand to the last use of the search — the counts of a show.
+	defer dbs.release()
+	st, err := s.searchEvery(ctx, dbs.repos, text, &filter, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -281,74 +283,100 @@ func cutToRunes(s string, n int) string {
 // another. A token restricted to some bundles searches only those, whether or not the request names a bundle: the
 // restriction belongs to the filter — BundleIDs is the token's in every database asked —, never to a branch that
 // resolves a bundle name.
-func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Query) (store.Filter, []store.Store, error) {
+func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Query) (store.Filter, everyBase, error) {
 	filter := store.Filter{
 		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
 		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
 		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore, Where: q.Where,
 	}
 	if !q.Stale.Valid() {
-		return filter, nil, ErrInvalidStale
+		return filter, everyBase{}, ErrInvalidStale
 	}
 	if q.Bundle == "" {
 		// With the setting off every base is the home's: the search reads the home's, as it always did.
 		if s.baseStores == nil {
-			return filter, []store.Store{s.repo}, nil
+			return filter, homeAlone(s.repo), nil
 		}
-		repos, err := s.storesOfEveryBase(ctx, tok, "search")
-		return filter, repos, err
+		dbs, err := s.storesOfEveryBase(ctx, tok, "search")
+		return filter, dbs, err
 	}
 	b, err := s.bundle(ctx, q.Bundle)
 	if err != nil {
-		return filter, nil, err
+		return filter, everyBase{}, err
 	}
 	if err := visible(tok, b); err != nil {
-		return filter, nil, err
+		return filter, everyBase{}, err
 	}
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
-		return filter, nil, err
+		return filter, everyBase{}, err
 	}
 	filter.BundleID = b.ID
-	return filter, []store.Store{repo}, nil
+	return filter, everyBase{repos: []store.Store{repo}}, nil
 }
 
-// storesOfEveryBase is the stores of a search that names no base, with the setting on. The registry is read once, in
-// the home, and every base the caller may read asks for the store of its database — the home's for a base that lives
-// there —, each database once, in the registry's order. A base the caller may not read asks for none, whatever
-// database it lives in. A database that cannot be opened is left out: the search answers without that base, and the
+// everyBase is the databases a read that names no base asks, each once. home says the home's is among them: a base
+// of the caller's lives there, or none is in the registry. The stores but the home's are held from the read's first
+// use to its last — release lets the holds go, on every exit —: the registry keeps sixteen open, and a read over
+// more databases would lose its first store to its last before the first was asked.
+type everyBase struct {
+	repos []store.Store
+	home  bool
+	holds []func()
+}
+
+// homeAlone is the databases of a read that asks the home's store alone.
+func homeAlone(home store.Store) everyBase {
+	return everyBase{repos: []store.Store{home}, home: true}
+}
+
+// release lets go of the holds that keep the stores open: the read is over.
+func (d everyBase) release() {
+	for _, done := range d.holds {
+		done()
+	}
+}
+
+// storesOfEveryBase is the databases of a read that names no base, with the setting on. The registry is read once,
+// in the home, and every base the caller may read asks for the store of its database — the home's for a base that
+// lives there —, each database once, in the registry's order. A base the caller may not read asks for none, whatever
+// database it lives in. A database that cannot be opened is left out: the read goes on without that base, and the
 // log names it. No base of the caller's is in the registry: the home's store alone, asked as it always was. The read
 // names itself for that line.
-func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token, read string) ([]store.Store, error) {
+func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token, read string) (everyBase, error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
-		return nil, fmt.Errorf("list bundles: %w", err)
+		return everyBase{}, fmt.Errorf("list bundles: %w", err)
 	}
-	var repos []store.Store
+	dbs := everyBase{}
 	asked := map[string]bool{}
 	for i := range rows {
 		b := &rows[i].Bundle
 		if !tok.AllowsBundle(b.ID) {
 			continue
 		}
-		repo, err := s.storeOf(ctx, b)
+		repo, done, err := s.holdStore(ctx, b)
 		if errors.Is(err, ErrBaseDatabase) {
 			s.logger.Warn("capsa: the database of a base cannot be opened, the read over every base goes on without it", "read", read, "base", b.Slug)
 			continue
 		}
 		if err != nil {
-			return nil, err
+			dbs.release()
+			return everyBase{}, err
 		}
 		if asked[b.Database] {
+			done()
 			continue
 		}
 		asked[b.Database] = true
-		repos = append(repos, repo)
+		dbs.repos = append(dbs.repos, repo)
+		dbs.holds = append(dbs.holds, done)
+		dbs.home = dbs.home || b.Database == ""
 	}
-	if len(repos) == 0 {
-		repos = append(repos, s.repo)
+	if len(dbs.repos) == 0 {
+		return homeAlone(s.repo), nil
 	}
-	return repos, nil
+	return dbs, nil
 }
 
 // searchEvery is the search over the databases asked, one after another — never together: each is a load on one

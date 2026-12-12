@@ -114,18 +114,23 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 }
 
 // changeTicks is the feed's ticks of a window, in the token's bundles. With the setting off the home's store alone is
-// asked, as it always was. With it on, the registry is read once and every database a base the caller may read lives
-// in is asked, one after another — the token's restriction is each statement's filter —, and the lists merge by time,
-// newest first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows, as one
-// database's walk is: a window that holds more is counted on its newest rows. A database that cannot be opened is left
-// out and named in the log (storesOfEveryBase); a walk that fails ends the read with its error, as the home's does.
+// asked, as it always was. With it on, the registry is read once and the home is asked beside every database a base
+// the caller may read lives in — the home's rows are the installation's own, a base made and a base deleted, wherever
+// its bases live —, one after another — the token's restriction is each statement's filter —, and the lists merge by
+// time, newest first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows,
+// as one database's walk is: a window that holds more is counted on its newest rows. A database that cannot be opened
+// is left out and named in the log (storesOfEveryBase); a walk that fails ends the read with its error, as the home's does.
 func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs []string, since time.Time) ([]store.ChangeTick, bool, error) {
 	repos := []store.Store{s.repo}
 	if s.baseStores != nil {
-		var err error
-		repos, err = s.storesOfEveryBase(ctx, tok, "pulse")
+		dbs, err := s.storesOfEveryBase(ctx, tok, "pulse")
 		if err != nil {
 			return nil, false, err
+		}
+		defer dbs.release()
+		repos = dbs.repos
+		if !dbs.home {
+			repos = append([]store.Store{s.repo}, repos...)
 		}
 	}
 	ticks, cut, err := repos[0].ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
