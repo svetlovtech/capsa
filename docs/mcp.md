@@ -122,7 +122,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 | `memory_search` | Every chunk text is shortened first, to the same number of bytes, each ending with ` …(+N bytes)`. When the hits' metadata does not fit, hits go from the end and `hits_dropped` says how many. |
 | `memory_list`, `task_list` | A page is cut to the budget and the cursor follows the last row kept. |
 | `okf_lint` | A cut report says `truncated: true` and `findings_total`; when the `missing_targets` alone are over the budget, the least wanted go. |
-| `memory_health` | The rows are fitted to the budget and the figures never go: `truncated: true` and `rest_in`. With `review` the page loses candidates after the rows, and the cursor follows the last one kept; under a budget that holds no candidate beside the figures the call is an error naming the budget. |
+| `memory_health` | The rows are fitted to the budget and the figures never go: `truncated: true` and `rest_in`, measured with the rows that stay. With `review` the page loses candidates after the rows — each shorter page by the size of the answer it encodes, its cursor with it — and the cursor follows the last one kept. Under a budget that holds no candidate beside the figures the call is an error naming the budget, as under one that holds the figures alone not. |
 | `memory_store` | A list's answer over the budget loses `near` first, from the last item that has one (`fallback_reason: "cut by the byte budget"`, `related` empty); under a budget no list of that size fits, the items go from the end and `truncated: true`. Every item is stored: `memory_get` names the version of one the answer does not. |
 
 ## 5. Pagination
@@ -132,7 +132,7 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 | `memory_list` | Opaque and stable: it names the last path a page returned and carries the listing's filters; a cursor sent with another bundle or filter is refused. Not signed: the token's bundle restriction is applied on every call. | 100 by default, at most 500 |
 | `task_list` | The same | 50 by default, at most 200 |
 | `memory_changes` | Not opaque: `since` and `next_cursor` are the audit log's row id — `0` the beginning, absent a baseline at the head (§6a) | 100 by default, at most 500 |
-| `memory_health` | A review's page: opaque, `memory_list`'s — it carries the bundle and the reason it was answered for, and one sent with another is refused. | 50 by default, at most 100 |
+| `memory_health` | A review's page: opaque, `memory_list`'s — it carries the bundle and the reason it was answered for, and one sent with another is refused, as one this server did not issue is; each cause ends with what to do next. | 50 by default, at most 100 |
 
 A default `memory_list` page of more than 50 rows (neither `limit` nor
 `fields`) is slim: `path`, `type`, `title`, `status` and `version` a row, and
@@ -253,7 +253,11 @@ numerous last.
 
 `review` naming one reason keeps the candidates that carry it, in the order of
 `all`; `total` is how many the review asked for and `by_reason` a count a
-reason, of the bundle. A candidate is identifiers and figures alone — no
+reason, of the bundle. The order's path is the path as the answer returns
+it — the cursor compares it. A candidate's `version` and `age_days` are read
+with the content that was linted: a concept written between the lint and
+that read is left out of the page, and the next review, after the write,
+answers it. A candidate is identifiers and figures alone — no
 title, no description, no line of a body. `figures.age_days` is the days since
 the concept's last write: a number to sort and compare by, with no period and
 no threshold behind it. A review is a list and never a verdict
