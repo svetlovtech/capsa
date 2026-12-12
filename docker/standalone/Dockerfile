@@ -43,9 +43,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # Runtime: the database's image. Its ENTRYPOINT (the PostgreSQL image's own)
 # and its CMD are the entrypoint's to call, not the container's.
 #
-# The OCI labels describe the image. The workflow computes the same labels
-# with docker/metadata-action and passes them to the build, which wins over
-# the defaults here; a plain `docker build` gets these.
+# The OCI labels describe the image. The workflow passes the version alone
+# (the commit it builds); a plain `docker build` gets these, with `dev`.
 # ---------------------------------------------------------------------------
 FROM ghcr.io/svetlovtech/capsa-pg@sha256:c1b6c601b1d5aa64476d9f9f439f26125406e117710986ec35f267a2dbab3add
 
