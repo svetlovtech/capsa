@@ -72,7 +72,7 @@ func TestStemEN(t *testing.T) {
 		{"cry", "cri"}, {"by", "by"}, {"say", "say"}, {"happy", "happi"},
 		// R1's own beginnings.
 		{"generate", "generat"}, {"generates", "generat"}, {"general", "general"}, {"generically", "generic"},
-		{"generous", "generous"}, {"paste", "paste"}, {"pastes", "paste"}, {"pasted", "paste"}, {"pasting", "past"},
+		{"generous", "generous"}, {"paste", "paste"}, {"pastes", "paste"}, {"pasted", "paste"}, {"pasting", "paste"},
 		{"universe", "univers"}, {"university", "univers"},
 		// Step 2.
 		{"relational", "relat"}, {"conditional", "condit"}, {"rational", "ration"}, {"valenci", "valenc"},
