@@ -89,6 +89,33 @@ func TestMCPCmdOneDoorAtATime(t *testing.T) {
 	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
 }
 
+// The entry of capsa init and of `token create` carries the database empty, and both run beside the home's
+// env file, which names it: the empty value of the process stands over that file — it is read with what
+// the environment holds — and the bridge starts. A file named by ENV_FILE, or a .env in the client's
+// working directory, wins over the entry: its database is the other door, and the refusal stands.
+func TestMCPCmdTheDatabaseLeftEmptyByTheEntry(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("ENV_FILE", "")
+	t.Chdir(t.TempDir()) // no .env here
+	homeWithEnvFile(t, "CAPSA_DATABASE_URL=postgres://nobody@127.0.0.1:1/capsa\n")
+	t.Setenv(serverEnv, "http://"+closedPort(t))
+	t.Setenv(tokenEnv, "mem_not_a_token")
+	t.Setenv(envDatabaseURL, "")
+	code, out := runArgs(t, cmdMCP)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "CAPSA_SERVER_URL", "the bridge started: the server not reached")
+	assert.NotContains(t, out.stderr, "both set", "and the home's file did not name the other door")
+	assert.Empty(t, out.stdout, "nothing reaches stdout but the protocol")
+
+	named := filepath.Join(t.TempDir(), "client.env")
+	require.NoError(t, os.WriteFile(named, []byte("CAPSA_DATABASE_URL=postgres://nobody@127.0.0.1:1/capsa\n"), 0o600))
+	t.Setenv("ENV_FILE", named)
+	code, out = runArgs(t, cmdMCP)
+	assert.Equal(t, exitUsage, code, out.stderr)
+	assert.Contains(t, out.stderr, "CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set", "a named file wins over the entry")
+	assert.Empty(t, out.stdout)
+}
+
 // A server alone: `capsa mcp` is the bridge — a server not reached is a failure that names the
 // setting, never the token — and a command that opens the database names the remedy.
 func TestMCPCmdServerAlone(t *testing.T) {
