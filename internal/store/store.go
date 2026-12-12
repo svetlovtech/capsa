@@ -108,6 +108,9 @@ type Store interface {
 	// the account it is made for as it stands there (Token.Account; nil on the installation's token).
 	GetTokenByHash(ctx context.Context, hash string) (*Token, error)
 	GetTokenByName(ctx context.Context, name string) (*Token, error)
+	// GetToken is one token by its id as its row stands — its own columns, the account it is made for among
+	// them — and no grant: a right is cut by the service at each request, never read here.
+	GetToken(ctx context.Context, id string) (*Token, error)
 	ListTokens(ctx context.Context) ([]Token, error)
 	RevokeToken(ctx context.Context, id string, audit *AuditRow) error
 	ReleaseTokenName(ctx context.Context, id string) (bool, error)

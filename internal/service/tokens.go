@@ -328,9 +328,28 @@ func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
 	return tokens, wrap("list tokens", err)
 }
 
-// RevokeToken revokes a token. The name it held is free from here on.
+// RevokeToken revokes a token as an administrator — the command line's, a bearer of the admin scope —
+// to whom every token's revoke is open. The name it held is free from here on.
 func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
-	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke"}))
+	return s.RevokeTokenAs(ctx, nil, actor, id)
+}
+
+// RevokeTokenAs revokes a token as the session the request came with: an account revokes its own tokens, and
+// nobody revokes another's but an administrator — minter nil is one. The installation's tokens are an
+// administrator's alone to revoke. The audit row carries the account's id, never a value.
+func (s *Service) RevokeTokenAs(ctx context.Context, minter *store.Session, actor, id string) error {
+	tok, err := s.repo.GetToken(ctx, id)
+	if err != nil {
+		return wrap("revoke token", err)
+	}
+	if minter != nil && minter.Role != store.RoleAdmin && tok.UserID != minter.UserID {
+		return fmt.Errorf("%w: the token is another account's, and an administrator's alone to revoke", ErrForbidden)
+	}
+	var extra map[string]any
+	if tok.UserID != "" {
+		extra = map[string]any{"user_id": tok.UserID}
+	}
+	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke", Extra: extra}))
 }
 
 // RevokeTokenByName revokes the live token with that name. A name a token was revoked under is a

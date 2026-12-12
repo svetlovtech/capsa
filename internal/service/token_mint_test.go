@@ -97,3 +97,42 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 		})
 	}
 }
+
+// Who revokes: an account its own tokens, nobody another's but an administrator, and the installation's an
+// administrator's alone. A refusal writes nothing: the token it named stands.
+func TestWhoRevokesAToken(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	ops, err := svc.CreateBundle(ctx, "admin", "ops", "", "")
+	require.NoError(t, err)
+	ada, err := repo.CreateUserAs(ctx, "ada", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelRead}}, nil)
+	require.NoError(t, err)
+	bob, err := repo.CreateUserAs(ctx, "bob", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelRead}}, nil)
+	require.NoError(t, err)
+	root, err := repo.CreateUserAs(ctx, "root", "held", store.RoleAdmin, nil, nil)
+	require.NoError(t, err)
+	sess := func(u *store.User) *store.Session {
+		return &store.Session{UserID: u.ID, UserLogin: u.Login, Role: u.Role, Grants: u.Bundles}
+	}
+	mint := func(minter *store.Session, name string) (id, plain string) {
+		plain, tok, err := svc.MintToken(ctx, minter, "test", &MintRequest{Name: name})
+		require.NoError(t, err)
+		return tok.ID, plain
+	}
+	adas, adasPlain := mint(sess(ada), "adas")
+	bobs, bobsPlain := mint(sess(bob), "bobs")
+	installation, _ := mint(nil, "installation")
+
+	require.NoError(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", adas), "an account revokes its own")
+	_, err = svc.Authenticate(ctx, adasPlain)
+	require.ErrorIs(t, err, ErrForbidden, "revoked: refused as a revoked one is")
+	require.ErrorIs(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", bobs), ErrForbidden, "another account's")
+	require.ErrorIs(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", installation), ErrForbidden, "the installation's")
+	live, err := svc.Authenticate(ctx, bobsPlain)
+	require.NoError(t, err, "a refusal leaves the token standing")
+	assert.Equal(t, "bob", live.UserLogin)
+
+	require.NoError(t, svc.RevokeTokenAs(ctx, sess(root), "admin:user:root", bobs), "an administrator revokes another's")
+	require.NoError(t, svc.RevokeToken(ctx, "cli:token", installation), "the command line is an administrator's")
+	require.ErrorIs(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", "no-such-id"), store.ErrNotFound)
+}
