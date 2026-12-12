@@ -264,8 +264,6 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 // single write takes again — a concept that moved on under an unchecked write, a cycle of locks the server
 // broke — is taken by the whole list or not at all; a checked write that conflicts is the list's answer. A
 // base the request itself makes is made by the request, once: a refused list leaves no empty base behind.
-//
-//nolint:gocritic // hugeParam: the list's WriteOptions travel as the single write's do
 func (s *Store) UpsertConceptsIn(ctx context.Context, ws []store.ConceptWrite, b *store.Bundle, actor string) (res []store.UpsertConceptResult, refused int, err error) {
 	draft := b.CreatedAt.IsZero()
 	texts, audited := make([]string, len(ws)), false
@@ -282,7 +280,6 @@ func (s *Store) UpsertConceptsIn(ctx context.Context, ws []store.ConceptWrite, b
 			s.wakeFeed()
 		}
 	}
-	refused = -1
 	var moved, read int
 	var last error
 	for range writeRounds {

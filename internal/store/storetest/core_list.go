@@ -21,6 +21,7 @@ func listWrite(c *store.Concept, expected int) store.ConceptWrite {
 
 // WriteList is the family of a list of concepts stored in one transaction.
 func WriteList(t *testing.T, newStore Factory) {
+	t.Helper()
 	t.Run("a list lands whole, a row of the audit log each", func(t *testing.T) { aListLandsWhole(t, newStore) })
 	t.Run("one item refused refuses the list", func(t *testing.T) { aRefusedItemRefusesTheList(t, newStore) })
 	t.Run("a list makes its base once, and a refused one leaves none", func(t *testing.T) { aListMakesItsBaseOnce(t, newStore) })

@@ -39,7 +39,7 @@ var ErrPathTwice = errors.New("capsa: a path named twice in the list")
 // checked nothing is read and decided again, as a single write is. The policy stands before anything is
 // prepared: a token without the scope, or a base it may not write, stores nothing.
 func (s *Service) PutConcepts(ctx context.Context, tok *store.Token, slug string, list []ConceptWrite) ([]*ConceptView, error) {
-	views, _, err := s.putConcepts(ctx, tok, slug, list)
+	views, _, err := s.putList(ctx, tok, slug, list)
 	return views, err
 }
 
@@ -52,8 +52,8 @@ type listItem struct {
 	row, stored *store.Concept
 }
 
-// putConcepts is PutConcepts with the bundle as stored beside the views.
-func (s *Service) putConcepts(ctx context.Context, tok *store.Token, slug string, list []ConceptWrite) ([]*ConceptView, *store.Bundle, error) {
+// putList is PutConcepts with the bundle as stored beside the views.
+func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, list []ConceptWrite) ([]*ConceptView, *store.Bundle, error) {
 	if err := mayWrite(tok); err != nil {
 		return nil, nil, err
 	}
