@@ -27,9 +27,11 @@ func TestShownDeltasCountAConceptOnceAtItsFirstPlaceByItsLeg(t *testing.T) {
 		{ConceptID: 7, Ord: 1}, {ConceptID: 20}, {ConceptID: 9, Ord: 0}, {ConceptID: 11}, {ConceptID: 24},
 		{ConceptID: 7, Ord: 0}, {ConceptID: 9, Ord: 2}, {ConceptID: 25}, {ConceptID: 26}, {ConceptID: 27},
 	}}
-	st.vecScore = map[[2]int64]float32{{7, 1}: 0.9, {11}: 0.8, {26}: 0.7}
+	st.vecScore = map[hitKey]float32{{concept: 7, ord: 1}: 0.9, {concept: 11}: 0.8, {concept: 26}: 0.7}
 	res := svc.hitsView(st, time.Now())
 	require.Len(t, res.Hits, 10)
+	batches := shownBatches(&st, res)
+	require.Len(t, batches, 1, "one database answered")
 
 	assert.Equal(t, []store.ReadDelta{
 		{ConceptID: 7, ShownVector: 1, ShownW: 1000},
@@ -40,7 +42,7 @@ func TestShownDeltasCountAConceptOnceAtItsFirstPlaceByItsLeg(t *testing.T) {
 		{ConceptID: 25, ShownWord: 1, ShownW: shownWeight(8)},
 		{ConceptID: 26, ShownVector: 1, ShownW: shownWeight(9)},
 		{ConceptID: 27, ShownWord: 1, ShownW: 289},
-	}, shownDeltas(&st, res), "a concept twice in one answer is one delta, at its first place")
+	}, batches[0].deltas, "a concept twice in one answer is one delta, at its first place")
 }
 
 // readRows answers the rows of the concepts named, by their id.

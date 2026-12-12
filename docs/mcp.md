@@ -84,18 +84,18 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 18 148 | 18 148 |
-| `all` | `write` | 15 | 29 769 | 29 769 |
-| `all` | `all` | 15 | 29 769 | 29 769 |
-| `memory` | `read` | 5 | 11 931 | 11 931 |
-| `memory` | `write` | 8 | 17 262 | 17 262 |
-| `memory` | `all` | 8 | 17 262 | 17 262 |
-| `memory+lint` | `read` | 7 | 16 559 | 16 559 |
-| `memory+lint` | `write` | 10 | 21 890 | 21 890 |
-| `memory+lint` | `all` | 10 | 21 890 | 21 890 |
-| `memory+tasks` | `read` | 6 | 13 520 | 13 520 |
-| `memory+tasks` | `write` | 13 | 25 141 | 25 141 |
-| `memory+tasks` | `all` | 13 | 25 141 | 25 141 |
+| `all` | `read` | 8 | 18 173 | 18 173 |
+| `all` | `write` | 15 | 29 794 | 29 794 |
+| `all` | `all` | 15 | 29 794 | 29 794 |
+| `memory` | `read` | 5 | 11 956 | 11 956 |
+| `memory` | `write` | 8 | 17 287 | 17 287 |
+| `memory` | `all` | 8 | 17 287 | 17 287 |
+| `memory+lint` | `read` | 7 | 16 584 | 16 584 |
+| `memory+lint` | `write` | 10 | 21 915 | 21 915 |
+| `memory+lint` | `all` | 10 | 21 915 | 21 915 |
+| `memory+tasks` | `read` | 6 | 13 545 | 13 545 |
+| `memory+tasks` | `write` | 13 | 25 166 | 25 166 |
+| `memory+tasks` | `all` | 13 | 25 166 | 25 166 |
 | `core` | `read` | 3 | 7 471 | 7 471 |
 | `core` | `write` | 5 | 11 954 | 11 954 |
 | `core` | `all` | 5 | 11 954 | 11 954 |
@@ -198,7 +198,7 @@ filter is the scan's end.
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`; or `items` (1–16 of `{path, content, expected_version}`) — a call gives one shape or the other | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`; a list answers `{bundle, stored[…], truncated?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). `items` stores up to 16 concepts in ONE request, all or nothing: each item under its own `expected_version` as the single write is, a path named twice refused, and one refused item — a version conflict, a lease another token holds on a Task, an invalid path, a file that is not OKF, a base the token may not write — stores none of them. `stored` holds an item's answer as the single write gives it; one whose content is unchanged says `changed: false`, whatever its neighbours did. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
 | `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, expires_at, version, catalog_hash}` — `expires_at` is there when the token has a life, and absent when it lives until it is revoked; `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
-| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone, oldest first — `memory_changes(bundle: "ops", path: "runbooks/restore", since: 0)`; a path the bundle does not hold is an empty page; an import's or a deletion's row names no path and is not among them) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`. Identifiers and versions only, never content; never assume an order within one write. The row of an import is a change like any other: a run that changed nothing writes none. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). |
+| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone, oldest first — `memory_changes(bundle: "ops", path: "runbooks/restore", since: 0)`; a path the bundle does not hold is an empty page; an import's or a deletion's row names no path and is not among them) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`. Identifiers and versions only, never content; never assume an order within one write. The row of an import is a change like any other: a run that changed nothing writes none. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). The feed is the home database's, and its kinds are those listed: a base in a database of its own has its concepts' changes in that database's own feed, which this tool never reads — the base named in `bundle` or not, so an empty page is not «nothing changed» there. Of such a base the home's audit log (`GET /api/admin/audit`) holds the making, which is never a row of the feed, and the feed holds one `bundle.delete` row, answered to a call that names no `bundle`; a call naming the deleted base answers that it is unknown ([postgresql.md](postgresql.md) §4). |
 | `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor`, `path_prefix`, `stale`, `created_after`, `created_before` (all as `memory_search` takes them) | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?, filtered?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,literal`. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there. `section` is a heading's text (`Parent > Child` when the text appears twice). `append` adds a new section at the end of the body; `delete` takes the subsections with it; `rename` keeps the text. Refused: an operation without its `content` or with another, and a `type: Task`. |
 
@@ -215,6 +215,18 @@ import's, a relink pass's, a task's claim, an export, a listing, the lint. What 
 for, `unshown` what was never in an answer, `unopened` what was shown and never opened, `last_read` ascending the least read
 lately. A hit of `memory_search` carries none of it and no search reads the counts: they change no order, and nothing is deleted,
 deprecated or rewritten by a count.
+
+**A search over several bases.** When bases live in databases of their own (`CAPSA_DATABASE_PER_BASE`, [postgresql.md](postgresql.md) §4), a
+`memory_search` that names no `bundle` asks every base the token may read, one database after another: the token's restriction holds in every
+database asked, each is asked for the candidate width with the one filter, and the lists merge into one page, cut once — by the cosine in
+`vector`, by the BM25 score in `fts`, by the fused score in `hybrid`, where each database answers its own fused list. `score` puts a hit of one
+database beside a hit of another by the number its mode gives, and BM25's figure is each database's own: honest only where their statistics are
+alike. A hit says its base by its slug, and `memory_get` of it names that base. The nearest words answer in a database whose legs found no
+row, as in one database; they stand in the page while no database found a row, and the page keeps `fallback: "similar"` — a hit found
+anywhere sends them back to nothing. The databases are asked in batches: eight stores held at once, no more, a batch let go before the
+next, and at the registry's bound a store no request holds is closed before the next database is opened. A base whose database still
+cannot be opened is left out of the answer and named in the server's log. The query log takes one row for the search, in the home database. With the setting off every base is the home's,
+and nothing changes.
 
 ### Lint
 
@@ -270,7 +282,7 @@ most 256`.
 
 | Way | What it is |
 | --- | --- |
-| The feed | `memory_changes` since a cursor (§6): identifiers and versions, so a client fetches the changed concepts by path and compares the version. `0` is the beginning; an absent `since` is a baseline at the head. |
+| The feed | `memory_changes` since a cursor (§6): identifiers and versions, so a client fetches the changed concepts by path and compares the version. `0` is the beginning; an absent `since` is a baseline at the head. The home database's: with bases in databases of their own, the changes of a base in its own database are in no page, the base named or not (§6). A base deleted is unknown to a call naming it; its `bundle.delete` row stands in the home's feed and answers a call naming no `bundle`, the base's database its own or not. |
 | The Events extension | `events/poll` reads the same feed by page; `events/stream` has each change sent as a frame while the stream is open: below. |
 | An automation | In OpenCode, a Code Mode script on an interval, with no model: it keeps `state` between runs and `send.prompt` steers the session only when something changed. In its code a tool's answer is an object already parsed and its `isError` is thrown. |
 | Resources | Not built (§9): a resource would give less than `memory_get`. |
