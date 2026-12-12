@@ -236,7 +236,6 @@ func TestTokenCreateClientUsage(t *testing.T) {
 		{"a url on stdio", []string{flagClient, clientOpencode, flagTransport, transportStdio, flagURL, urlMCPLoopback}, "--url is for --transport http"},
 		{"claude desktop over http", []string{flagClient, "claude-desktop", flagTransport, "http"}, "runs stdio servers"},
 		{"a url that is not http(s)", []string{flagClient, clientOpencode, flagURL, "ftp://h/mcp"}, "--url must be an http(s) URL"},
-		{"stdio without an env file", []string{flagClient, clientOpencode, flagTransport, transportStdio}, "capsa config export --out FILE"},
 		{"apply without a client", []string{flagApply}, "--apply goes with --client"},
 		{"apply with a client without a command", []string{flagApply, flagClient, clientCursor}, "--apply takes a client whose own command adds the entry: opencode, claude-code, codex"},
 	}
@@ -334,8 +333,9 @@ func TestTokenCreateClientHTTP(t *testing.T) {
 	}
 }
 
-// Over stdio the entry runs the capsa of this machine and names the env file in use by
-// absolute path; one that sets CAPSA_TOKEN is refused before a token is minted.
+// Over stdio the entry is the bridge's: the capsa of this machine, carried to this machine's server — the
+// address CAPSA_HTTP_ADDR names — as the token. It names no env file and carries the database empty,
+// whatever file is in use: no path and no secret of the configuration reaches it.
 func TestTokenCreateClientStdio(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
@@ -343,21 +343,23 @@ func TestTokenCreateClientStdio(t *testing.T) {
 	envFile := filepath.Join(t.TempDir(), "capsa.env")
 	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_DATABASE_URL="+url+"\nCAPSA_EMBEDDINGS_API_KEY="+key+"\nCAPSA_LOG_LEVEL=debug\n"), 0o600))
 	t.Setenv("ENV_FILE", envFile)
+	t.Setenv(envHTTPAddr, addrLoopback8116)
+	const server = "http://127.0.0.1:8116"
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	env := map[string]any{"ENV_FILE": envFile, tokenEnv: ""}
+	env := map[string]any{serverEnv: server, tokenEnv: "", databaseEnv: ""}
 	want := map[string]func(t *testing.T, cc map[string]any, token string){
 		clientOpencode: func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
 			env[tokenEnv] = token
 			assert.Equal(t, map[string]any{keyType: "local", keyCommand: []any{exe, cmdMCP}, "environment": env}, cc["entry"])
-			assert.Equal(t, fmt.Sprintf("opencode mcp add capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc[keyCommand])
+			assert.Equal(t, fmt.Sprintf("opencode mcp add capsa --env CAPSA_SERVER_URL=%s --env CAPSA_TOKEN=%s --env CAPSA_DATABASE_URL= -- %s mcp", server, token, exe), cc[keyCommand])
 		},
 		"claude-code": func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
 			env[tokenEnv] = token
 			assert.Equal(t, map[string]any{keyType: transportStdio, keyCommand: exe, keyArgs: []any{cmdMCP}, exportEnv: env}, cc["entry"])
-			assert.Equal(t, fmt.Sprintf("claude mcp add --transport stdio capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc[keyCommand])
+			assert.Equal(t, fmt.Sprintf("claude mcp add --transport stdio capsa --env CAPSA_SERVER_URL=%s --env CAPSA_TOKEN=%s --env CAPSA_DATABASE_URL= -- %s mcp", server, token, exe), cc[keyCommand])
 		},
 		"claude-desktop": func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
@@ -373,8 +375,8 @@ func TestTokenCreateClientStdio(t *testing.T) {
 		"codex": func(t *testing.T, cc map[string]any, token string) {
 			t.Helper()
 			assert.NotContains(t, cc, "entry")
-			assert.Equal(t, fmt.Sprintf("codex mcp add capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc[keyCommand])
-			assert.Equal(t, fmt.Sprintf("[mcp_servers.capsa]\ncommand = %q\nargs = [\"mcp\"]\n\n[mcp_servers.capsa.env]\nENV_FILE = %q\nCAPSA_TOKEN = %q\n", exe, envFile, token), cc["toml"])
+			assert.Equal(t, fmt.Sprintf("codex mcp add capsa --env CAPSA_SERVER_URL=%s --env CAPSA_TOKEN=%s --env CAPSA_DATABASE_URL= -- %s mcp", server, token, exe), cc[keyCommand])
+			assert.Equal(t, fmt.Sprintf("[mcp_servers.capsa]\ncommand = %q\nargs = [\"mcp\"]\n\n[mcp_servers.capsa.env]\nCAPSA_SERVER_URL = %q\nCAPSA_TOKEN = %q\nCAPSA_DATABASE_URL = \"\"\n", exe, server, token), cc["toml"])
 		},
 	}
 	require.Len(t, want, len(clients), "every client has its assertion")
@@ -388,8 +390,11 @@ func TestTokenCreateClientStdio(t *testing.T) {
 			token, _ := got[cmdToken].(string)
 			assert.Equal(t, transportStdio, cc["transport"])
 			assert.Equal(t, cl.place, cc["file"])
-			assert.Contains(t, cc["note"], "ENV_FILE", "the entry says what it depends on")
-			assert.Contains(t, asJSON(t, cc), token)
+			assert.Contains(t, cc["note"], "the entry runs `capsa mcp` as the bridge", "the entry says what it is")
+			assert.Contains(t, cc["note"], "no second door", "and what it depends on")
+			shapes := asJSON(t, map[string]any{"entry": cc["entry"], keyCommand: cc[keyCommand], "toml": cc["toml"]})
+			assert.NotContains(t, shapes, "ENV_FILE", "the bridge reads no env file through the entry")
+			assert.NotContains(t, shapes, url, "no database reaches the entry: the client's binary opens none")
 			assert.NotContains(t, asJSON(t, cc), key, "a secret of the configuration is printed into an export file only")
 			assert.NotContains(t, stderr, key)
 			assert.NotContains(t, stderr, warnListensOn, "a process is not an address")
@@ -397,19 +402,10 @@ func TestTokenCreateClientStdio(t *testing.T) {
 		})
 	}
 
-	// The file wins over the environment: one that sets CAPSA_TOKEN is refused.
-	withToken := filepath.Join(t.TempDir(), "with-token.env")
-	require.NoError(t, os.WriteFile(withToken, []byte("CAPSA_DATABASE_URL="+url+"\nexport CAPSA_TOKEN=mem_someoneelses\n"), 0o600))
-	t.Setenv("ENV_FILE", withToken)
-	code, out := runArgs(t, cmdToken, cmdTokenCreate, flagName, "x", flagClient, clientOpencode, flagTransport, transportStdio)
-	assert.Equal(t, exitFail, code)
-	assert.Contains(t, out.stderr, "sets CAPSA_TOKEN")
-	assert.Empty(t, out.stdout)
-	clearSettings(t) // the refused run loaded that file into the environment
-	t.Setenv(envDatabaseURL, url)
-	code, out = runArgs(t, "stats")
-	require.Equal(t, exitOK, code, out.stderr)
-	assert.EqualValues(t, len(clients), mustJSON(t, out)["tokens"], "nothing was minted for the refused entry")
+	// A wildcard bind is reached on the loopback: the entry names the address of this machine's server.
+	t.Setenv(envHTTPAddr, addrWildcard8116)
+	_, cc, _ := clientEntryOf(t, "stdio-wildcard", flagClient, clientOpencode, flagTransport, transportStdio)
+	assert.Contains(t, cc[keyCommand], "--env CAPSA_SERVER_URL="+server+" ")
 }
 
 func TestShQuote(t *testing.T) {
@@ -458,50 +454,6 @@ func TestMCPAddress(t *testing.T) {
 	}
 }
 
-// The env file of a stdio entry is the one in use, by absolute path.
-func TestStdioEnvFile(t *testing.T) {
-	clearSettings(t)
-	dir := t.TempDir()
-	t.Chdir(dir)
-	_, err := stdioEnvFile()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "capsa config export --out FILE")
-
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("CAPSA_LOG_LEVEL=debug\n"), 0o600))
-	path, err := stdioEnvFile()
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(dir, ".env"), path, "the default file, by absolute path")
-
-	other := filepath.Join(dir, "other.env")
-	require.NoError(t, os.WriteFile(other, []byte("CAPSA_LOG_LEVEL=debug\n# CAPSA_TOKEN=mem_commented\n"), 0o600))
-	t.Setenv("ENV_FILE", other)
-	path, err = stdioEnvFile()
-	require.NoError(t, err)
-	assert.Equal(t, other, path)
-	sets, err := envFileSetsToken(other)
-	require.NoError(t, err)
-	assert.False(t, sets, "a comment is not a setting")
-	for _, line := range []string{"CAPSA_TOKEN=mem_x\n", "export CAPSA_TOKEN=mem_x\n", "CAPSA_TOKEN: mem_x\n"} {
-		require.NoError(t, os.WriteFile(other, []byte(line), 0o600))
-		sets, err := envFileSetsToken(other)
-		require.NoError(t, err)
-		assert.True(t, sets, "%q sets the token", line)
-	}
-
-	t.Setenv("ENV_FILE", filepath.Join(dir, "missing.env"))
-	_, err = stdioEnvFile()
-	require.Error(t, err, "a file that is not there cannot be pointed at")
-
-	// Only the default home's file stands: no path — the server reads it by itself — and a CAPSA_TOKEN
-	// of that file is not looked at, since the environment wins over it.
-	t.Setenv("ENV_FILE", "")
-	t.Chdir(t.TempDir()) // no .env here
-	homeWithEnvFile(t, "CAPSA_LOG_LEVEL=debug\nCAPSA_TOKEN=mem_someoneelses\n")
-	path, err = stdioEnvFile()
-	require.NoError(t, err)
-	assert.Empty(t, path)
-}
-
 // homeWithEnvFile makes the default home a directory of the test's own with an env file in it, until the
 // test ends; it answers the home. Never the host's.
 func homeWithEnvFile(t *testing.T, text string) string {
@@ -513,24 +465,4 @@ func homeWithEnvFile(t *testing.T, text string) string {
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
 	require.NoError(t, os.WriteFile(file, []byte(text), 0o600))
 	return file
-}
-
-// Only the default home's env file in use: the stdio entry carries no ENV_FILE — the server reads that
-// file by itself — and the CAPSA_TOKEN the entry passes is what the server runs as.
-func TestTokenCreateClientStdioOnTheDefaultHome(t *testing.T) {
-	clearSettings(t)
-	url := scratch(t)
-	t.Setenv(tokenEnv, "") // a value of the file does not outlive the test
-	t.Chdir(t.TempDir())   // no .env here
-	homeWithEnvFile(t, "CAPSA_DATABASE_URL="+url+"\nCAPSA_TOKEN=mem_someoneelses\n")
-	exe, err := os.Executable()
-	require.NoError(t, err)
-	got, cc, stderr := clientEntryOf(t, "stdio-home", flagClient, clientOpencode, flagTransport, transportStdio)
-	token, _ := got[cmdToken].(string)
-	require.NotEmpty(t, token)
-	assert.NotEqual(t, "mem_someoneelses", token)
-	assert.Equal(t, map[string]any{keyType: "local", keyCommand: []any{exe, cmdMCP}, "environment": map[string]any{tokenEnv: token}}, cc["entry"], "no ENV_FILE in the entry")
-	assert.Equal(t, fmt.Sprintf("opencode mcp add capsa --env CAPSA_TOKEN=%s -- %s mcp", token, exe), cc[keyCommand])
-	assert.Contains(t, cc["note"], "the entry carries no ENV_FILE")
-	assert.NotContains(t, stderr, "mem_someoneelses")
 }

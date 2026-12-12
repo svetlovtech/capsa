@@ -23,24 +23,34 @@ type ctxKey int
 // A token store that fails answers 503, not "invalid token": the latter made agents re-issue perfectly good tokens.
 func Wrap(svc *service.Service, scope string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		if !strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-			writeError(w, http.StatusUnauthorized, "Missing or invalid Authorization header")
-			return
-		}
-		tok, err := svc.Authenticate(r.Context(), strings.TrimSpace(auth[len("Bearer "):]))
-		switch {
-		case err == nil:
-		case errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrForbidden):
-			writeError(w, http.StatusForbidden, "Invalid or inactive bearer token")
-			return
-		default:
-			slog.Warn("capsa: token store unavailable", "error", err)
-			writeError(w, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
+		tok, ok := authenticate(svc, w, r)
+		if !ok {
 			return
 		}
 		serve(w, r, tok, scope, next)
 	})
+}
+
+// authenticate reads the bearer token of r. False is a refusal already written: 401 without a bearer header,
+// 403 for a token that is unknown or inactive, 503 for a store that fails.
+func authenticate(svc *service.Service, w http.ResponseWriter, r *http.Request) (*store.Token, bool) {
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(strings.ToLower(auth), "bearer ") {
+		writeError(w, http.StatusUnauthorized, "Missing or invalid Authorization header")
+		return nil, false
+	}
+	tok, err := svc.Authenticate(r.Context(), strings.TrimSpace(auth[len("Bearer "):]))
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrForbidden):
+		writeError(w, http.StatusForbidden, "Invalid or inactive bearer token")
+		return nil, false
+	default:
+		slog.Warn("capsa: token store unavailable", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
+		return nil, false
+	}
+	return tok, true
 }
 
 // serve is the scope check of Wrap and of the session's gate; the token goes into the request's context, as From reads it.

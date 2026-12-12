@@ -257,8 +257,8 @@ func (m *Meter) Flush(ctx context.Context) error {
 	return nil
 }
 
-// Close is the last flush, under FlushTimeout, after the runner has ended: a command's end, a stdio server's, a
-// server's shutdown. What it cannot send is lost, and is the same one log line.
+// Close is the last flush, under FlushTimeout, after the runner has ended: a command's end, the
+// bridge's, a server's shutdown. What it cannot send is lost, and is the same one log line.
 func (m *Meter) Close(ctx context.Context) error {
 	if m == nil {
 		return nil
