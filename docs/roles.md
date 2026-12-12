@@ -86,18 +86,22 @@ Who makes a token for whom:
   naming their own login one bound to the administrator's account.
 - **For another** is `for`, the login of the account, in the body of that route — or `--for` on
   `capsa token create`, which is an administrator's and makes the installation's token without it. An
-  administrator makes no token for another administrator: equal powers. An owner's token for a member is
-  restricted to the bases named, each one the owner owns, and carries `read` or `write`, never `admin`; a
-  member who is an owner on one of them is refused.
+  administrator makes no token for another administrator: equal powers, and an owner makes none for an
+  administrator's account. An owner's token for a member is restricted to the bases named, each one the
+  owner owns, and carries `read` or `write`, never `admin`, with no tool group the owner lacks — those
+  named, or the owner's groups on the bases named where none is; a member who is an owner on one of them
+  is refused.
 - **Within the account's rights, before anything is written.** A scope, a base or a tool group the account
-  does not hold is 403. `write` is held only where every base the token names is at `write` or `owner`, for a
+  does not hold is 403, and an account that holds no base has no token made for it. `write` is held only
+  where every base the token names is at `write` or `owner`, for a
   token's scopes reach each base it names; a tool group only where every grant in view gives it. A base that
   is no bundle, or that the maker is not given, is 404, as an unknown one.
 
 **The rights as read now.** At each request the token's scopes, its bases and its tool groups are cut to what
 the account holds at that request, in the one read that finds the token: the bases are those of its grants —
 the token's own among them, or all of the account's when it names none; `write` stands only where every base
-in view is at `write` or `owner`; `admin` is cut always; the tool groups are what the grants in view all give.
+in view is at `write` or `owner`; `admin` is cut always; the tool groups are what the grants in view all
+give — a grant narrowed to `core` gives no `memory`, so the token is left with `core` and what else they share.
 So **a member removed from a base loses it through every token on the very next request**: a token that named
 that base alone is refused as an inactive one; one that named others answers the base lost as an unknown one.
 A token of a disabled account is refused as a revoked one. `memory_whoami` answers the rights as read now and
