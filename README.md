@@ -59,6 +59,12 @@ docker compose exec capsa /capsa token create --name guide-agent --scopes read,w
 
 Then run the `claude mcp add` command printed in `client_config.command` and ask your assistant something the guide holds.
 
+| To explore | Start here |
+| --- | --- |
+| What an agent can find | [How search works](#how-a-search-answers), [the benchmark](docs/benchmark.md) |
+| What an agent can change | [MCP tool reference](docs/mcp.md), [tasks](docs/tasks.md) |
+| What you run | [Install options](#get-it), [configuration](#configuration), [the security model](SECURITY.md) |
+
 ## Get it
 
 The current release is on [`releases/latest`](https://github.com/svetlovtech/capsa/releases/latest). To pin one, name its tag where a command takes `@latest`, `:latest` or the install script, which reads the page itself. From one release to the next the binary or the image is replaced and nothing else: a missing index is built at every start. [docs/releases.md](docs/releases.md) says what a release contains; [the changelog](CHANGELOG.md) says what changed.
