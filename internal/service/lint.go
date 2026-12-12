@@ -102,6 +102,8 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		if err != nil {
 			return nil, fixed[:wrote], err
 		}
+		// The bundle changed, and its lint stands no more: the lint below is made again, under the new number.
+		s.lints.drop(b.ID)
 	}
 	report, err := s.LintBundle(ctx, tok, slug, okf.LintOptions{})
 	if err != nil {
