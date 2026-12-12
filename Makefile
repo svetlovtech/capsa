@@ -13,7 +13,7 @@ VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo d
 LDFLAGS    := -ldflags "-s -w -X main.version=$(VERSION) -X github.com/svetlovtech/capsa.Version=$(VERSION)"
 GOLANGCI   := golangci-lint
 # Coverage floor of `make coverage-gate`, the same as CI.
-COVERAGE_MIN := 65
+COVERAGE_MIN := 70
 
 # Test and smoke settings pass through to the tools: `make test PG_BIN=…`.
 export DATABASE_URL PG_BIN PG_IMAGE
@@ -36,7 +36,7 @@ test:
 ## test-race: the CI gate — race detector, shuffled order, no cache
 test-race:
 	@test -n "$(DATABASE_URL)$(PG_BIN)$(PG_IMAGE)" || echo "No store server is set (DATABASE_URL, PG_BIN or PG_IMAGE): the tests that need a server will skip themselves" >&2
-	$(GO) test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+	$(GO) test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
 
 ## coverage-gate: the CI gate in one target — test-race, then fail below $(COVERAGE_MIN)%
 coverage-gate: test-race
