@@ -32,11 +32,12 @@ const fieldType = "type"
 const fieldVersion = "version"
 
 // changesTool is memory_changes: the feed of what changed, for a client that caches and
-// refetches exactly what moved.
+// refetches exactly what moved. The feed is one database's — its cursor is a counter's, and a counter is one
+// database's —: a base named is read in its own database, and with none named the home's bases alone answer.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
 	Description: "To refetch what moved, list what changed since a cursor — or since_time, a time — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
-		"Identifiers only, never content; nothing is pushed. path: one concept's rows.",
+		"Identifiers only, never content; nothing is pushed. path: one concept's rows. Without bundle: the home's bases alone.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }
