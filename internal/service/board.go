@@ -137,11 +137,15 @@ func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, 
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{})
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{})
 	if err != nil {
 		return nil, wrap("board tasks", err)
 	}
-	return s.boardOf(ctx, b, rows, boardLimit(limit))
+	return s.boardOf(ctx, repo, b, rows, boardLimit(limit))
 }
 
 // boardLimit is how many cards a lane shows: the default page for 0 or a negative number, never more than the largest page.
@@ -168,12 +172,12 @@ type boardTask struct {
 // boardOf is the board of a bundle's tasks from its listing. The reads are the bundle's leases,
 // the dependencies of the open and the in-progress tasks (whose lane depends on them) and the
 // journals of the cards shown.
-func (s *Service) boardOf(ctx context.Context, b *store.Bundle, rows []store.TypedConcept, limit int) (*TaskBoard, error) {
-	leases, err := s.repo.ListTaskLeases(ctx, b.ID)
+func (s *Service) boardOf(ctx context.Context, repo store.Store, b *store.Bundle, rows []store.TypedConcept, limit int) (*TaskBoard, error) {
+	leases, err := repo.ListTaskLeases(ctx, b.ID)
 	if err != nil {
 		return nil, wrap("list task leases", err)
 	}
-	deps, err := s.activeDependencies(ctx, rows)
+	deps, err := s.activeDependencies(ctx, repo, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +196,7 @@ func (s *Service) boardOf(ctx context.Context, b *store.Bundle, rows []store.Typ
 		}
 		shown = append(shown, group...)
 	}
-	counts, last, err := s.taskNotes(ctx, taskIDs(shown), true)
+	counts, last, err := s.taskNotes(ctx, repo, taskIDs(shown), true)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +207,7 @@ func (s *Service) boardOf(ctx context.Context, b *store.Bundle, rows []store.Typ
 
 // activeDependencies reads the dependencies of the open and the in-progress tasks, a page of ids
 // a request: the lane of a closed task depends on nothing.
-func (s *Service) activeDependencies(ctx context.Context, rows []store.TypedConcept) ([]store.DependencyEdge, error) {
+func (s *Service) activeDependencies(ctx context.Context, repo store.Store, rows []store.TypedConcept) ([]store.DependencyEdge, error) {
 	var active []store.TypedConcept
 	for i := range rows {
 		if status := okf.TaskStatusOf(rows[i].Status); status == okf.TaskOpen || status == okf.TaskInProgress {
@@ -212,7 +216,7 @@ func (s *Service) activeDependencies(ctx context.Context, rows []store.TypedConc
 	}
 	var deps []store.DependencyEdge
 	for ids := range slices.Chunk(conceptIDs(active), maxTaskPage) {
-		part, err := s.repo.ListDependsOn(ctx, ids)
+		part, err := repo.ListDependsOn(ctx, ids)
 		if err != nil {
 			return nil, wrap("list dependencies", err)
 		}
@@ -412,11 +416,11 @@ type MoveInput struct {
 // its own version and audit row; → cancelled is cancel. Every rule of the
 // transition holds: only the holder completes, fails or releases.
 func (s *Service) MoveTask(ctx context.Context, tok *store.Token, slug string, in MoveInput) (*ConceptView, error) {
-	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, b, in.Path)
+	c, err := s.task(ctx, repo, b, in.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -501,11 +505,15 @@ func (s *Service) TaskForm(ctx context.Context, tok *store.Token, slug, conceptP
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, b, conceptPath)
+	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return nil, err
 	}
-	deps, err := s.repo.ListDependsOn(ctx, []int64{c.ID})
+	c, err := s.task(ctx, repo, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	deps, err := repo.ListDependsOn(ctx, []int64{c.ID})
 	if err != nil {
 		return nil, wrap("list dependencies", err)
 	}
@@ -541,13 +549,13 @@ type TaskEdit struct {
 // conditional on that version, so a claim between the read and the write cannot be undone. Without an
 // expected version the conflict is the round's alone and the edit is made again; with one it is the caller's.
 func (s *Service) EditTask(ctx context.Context, tok *store.Token, slug string, in TaskEdit) (*ConceptView, error) {
-	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
 	var v *ConceptView
 	for range writeAttempts {
-		if v, err = s.editRound(ctx, tok, b, in); !errors.Is(err, ErrVersionConflict) || in.ExpectedVersion != nil {
+		if v, err = s.editRound(ctx, tok, repo, b, in); !errors.Is(err, ErrVersionConflict) || in.ExpectedVersion != nil {
 			return v, err
 		}
 		// An unchecked edit that met another: read again, edit again.
@@ -556,12 +564,12 @@ func (s *Service) EditTask(ctx context.Context, tok *store.Token, slug string, i
 }
 
 // editRound is one round of the editor's save: the task as it stands with the fields given set on it.
-func (s *Service) editRound(ctx context.Context, tok *store.Token, b *store.Bundle, in TaskEdit) (*ConceptView, error) {
-	c, err := s.task(ctx, b, in.Path)
+func (s *Service) editRound(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, in TaskEdit) (*ConceptView, error) {
+	c, err := s.task(ctx, repo, b, in.Path)
 	if err != nil {
 		return nil, err
 	}
-	deps, err := s.checkTaskEdit(ctx, b, c.Path, in)
+	deps, err := s.checkTaskEdit(ctx, repo, b, c.Path, in)
 	if err != nil {
 		return nil, err
 	}
@@ -579,7 +587,7 @@ func (s *Service) editRound(ctx context.Context, tok *store.Token, b *store.Bund
 	}
 	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content, append(orExpected(expected, c.Version), auditAs("concept.edit", taskEditDetail(in, deps, fields)), inBundle(b), justRead(c))...)
 	if errors.Is(err, store.ErrLeaseHeld) {
-		return nil, s.leaseTaken(ctx, c, tok)
+		return nil, s.leaseTaken(ctx, repo, c, tok)
 	}
 	if v != nil {
 		v.Changed = changed
@@ -590,7 +598,7 @@ func (s *Service) editRound(ctx context.Context, tok *store.Token, b *store.Bund
 // checkTaskEdit refuses an edit the editor cannot save — a title given blank — and answers the
 // dependencies it names: nil when the edit leaves them; when it replaces them, the list normalized,
 // every one an existing task of the bundle.
-func (s *Service) checkTaskEdit(ctx context.Context, b *store.Bundle, path string, in TaskEdit) ([]string, error) {
+func (s *Service) checkTaskEdit(ctx context.Context, repo store.Store, b *store.Bundle, path string, in TaskEdit) ([]string, error) {
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		return nil, fmt.Errorf("%w: a task needs a title", ErrInvalidTask)
 	}
@@ -601,7 +609,7 @@ func (s *Service) checkTaskEdit(ctx context.Context, b *store.Bundle, path strin
 	if err != nil {
 		return nil, err
 	}
-	if err := s.dependenciesExist(ctx, b.ID, deps); err != nil {
+	if err := s.dependenciesExist(ctx, repo, b.ID, deps); err != nil {
 		return nil, err
 	}
 	return deps, nil
