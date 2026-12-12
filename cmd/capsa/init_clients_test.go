@@ -170,8 +170,16 @@ func TestInitSetupHandsCapsaToTheClients(t *testing.T) {
 		require.Equal(t, exitOK, code, out.stderr)
 		assert.Equal(t, initModeDocker, doc.Server.Mode)
 		assert.NotContains(t, out.stderr, doc.Tokens[1].Token, "a token is on stderr never")
-		return doc, out.stderr, stubFile(t, argsFile), httpPort
+		args := "" // empty when the client's command did not run
+		if _, err := os.Stat(argsFile); err == nil {
+			args = stubFile(t, argsFile)
+		}
+		return doc, out.stderr, args, httpPort
 	}
+	// Claude Code's settings are the test's own — under CLAUDE_CONFIG_DIR, never a client's on this machine.
+	claudeDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	settings := filepath.Join(claudeDir, "settings.json")
 
 	// Compose, no embeddings, no reranker; OpenCode chosen and written now.
 	doc, stderr, args, httpPort := run(t, "opencode", "1\n\n\n2\ny\n", "0")
@@ -186,22 +194,47 @@ func TestInitSetupHandsCapsaToTheClients(t *testing.T) {
 	assert.NotContains(t, stderr, "plugin:", "claude is not on the PATH: the plugin is not asked of")
 	// The end in a person's words: what was made, where, the line the entry leaves, and the sentence.
 	assert.Contains(t, stderr, "made: the home's env file; capsa's server, started by Docker Compose; the console's login "+doc.Login+
-		" (its password in the document, shown once); the tokens admin and agent (in the document, shown once)\n"+
+		" (its password in the document, shown once); the tokens admin and agent (in the document, shown once); "+
+		"OpenCode's entry, written by its own command\n"+
 		"where: "+doc.Home+"\n"+
 		"left: OpenCode's entry reads CAPSA_TOKEN from its environment - set it once to the agent token, "+
 		"in the document on stdout (tokens), before the client runs\n"+
 		"say to the agent: \"Search your capsa memory before you answer, and store in it what is worth keeping.\"\n")
 	assert.Equal(t, 1, strings.Count(stderr, "left: OpenCode"), "the client's own command ran once")
+	assert.NoFileExists(t, settings, "OpenCode has no store the setup writes: no settings file is made")
 
-	// Claude Code chosen and written now, and the plugin asked for: the plugin's commands ran last.
+	// Claude Code chosen and written now, and the plugin asked for: the plugin's commands ran last, and
+	// the agent token went into the env of Claude Code's settings — its other keys as they were written,
+	// the file the owner's alone — so the entry leaves nothing to set.
+	require.NoError(t, os.WriteFile(settings, []byte("{\n  \"model\": \"opus\"\n}"), 0o644))
 	doc, stderr, args, _ = run(t, "claude", "1\n\n\n1\ny\n"+"y\n", "0")
 	require.Len(t, doc.Clients, 1)
 	assert.Equal(t, "claude-code", doc.Clients[0].Client)
 	assert.Equal(t, "plugin\ninstall\ncapsa@capsa\n", args)
+	assert.Equal(t, "{\n  \"model\": \"opus\",\n  \"env\": {\n    \"CAPSA_TOKEN\": \""+doc.Tokens[1].Token+"\"\n  }\n}", stubFile(t, settings))
+	assertOwnerOnly(t, settings)
 	assert.Contains(t, stderr, "plugin: capsa's plugin is installed for Claude Code (capsa@capsa)\n")
-	assert.Contains(t, stderr, "the tokens admin and agent (in the document, shown once); capsa's plugin for Claude Code\n")
-	assert.Contains(t, stderr, "left: Claude Code's entry reads CAPSA_TOKEN from its environment")
-	assert.Equal(t, 1, strings.Count(stderr, "left: Claude Code"), "the client's command ran once")
+	assert.Contains(t, stderr, "the tokens admin and agent (in the document, shown once); Claude Code's entry, written by its own command; "+
+		"Claude Code's CAPSA_TOKEN, in the env of its settings; capsa's plugin for Claude Code\n")
+	assert.NotContains(t, stderr, "left:", "the entry is written and its token set: nothing is left")
+	require.NotNil(t, doc.Applied)
+	assert.Empty(t, doc.Applied.Env)
+	assert.Equal(t, "CAPSA_TOKEN is in Claude Code's settings, for every session: "+settings, doc.Applied.Note)
+
+	// A settings file that is not strict JSON: said with its path, the file left as it stood, and the
+	// line the entry leaves stands.
+	require.NoError(t, os.WriteFile(settings, []byte("{\n  // my own\n}"), 0o644))
+	_, stderr, _, _ = run(t, "claude", "1\n\n\n1\ny\ny\n", "0")
+	assert.Contains(t, stderr, "claude-code: CAPSA_TOKEN is not in Claude Code's settings ("+settings+": invalid character '/'")
+	assert.Equal(t, "{\n  // my own\n}", stubFile(t, settings))
+	assert.Equal(t, 1, strings.Count(stderr, "left: Claude Code's entry reads CAPSA_TOKEN"), "the client's command ran once")
+
+	// Chosen, and not written now: no file of the client is touched, and the entry is printed.
+	other := filepath.Join(t.TempDir(), "claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", other)
+	_, stderr, _, _ = run(t, "claude", "1\n\n\n1\nn\nn\n", "0")
+	assert.Contains(t, stderr, "left: Claude Code's entry is in the document on stdout (clients) - add it by hand\n")
+	assert.NoFileExists(t, filepath.Join(other, "settings.json"), "the entry was not written: no store is written")
 
 	// No client, the plugin asked for, and its command fails: said with its exit status, and the run ends well.
 	doc, stderr, args, _ = run(t, "claude", "1\n\n\n\ny\n", "4")
@@ -244,4 +277,12 @@ func TestInitPersonEnd(t *testing.T) {
 	assert.Equal(t, []string{"Codex"}, doc.unwritten)
 	assert.Equal(t, "OpenCode", initClientLabel("opencode"))
 	assert.Equal(t, "cursor", initClientLabel("cursor"))
+
+	// A client whose token the setup put in its store is among what was made, and leaves nothing: the
+	// line that says no client has an entry is not said then.
+	out.Reset()
+	initPersonEnd(&out, &initDoc{Home: "/home/me/capsa", served: []string{"Claude Code"}, stored: true})
+	assert.Equal(t, "made: the home's env file; Claude Code's entry, written by its own command; Claude Code's CAPSA_TOKEN, "+
+		"in the env of its settings\nwhere: /home/me/capsa\n"+
+		"say to the agent: \"Search your capsa memory before you answer, and store in it what is worth keeping.\"\n", out.String())
 }
