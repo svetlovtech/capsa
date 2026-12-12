@@ -41,9 +41,12 @@ const (
 	NormRuleWhole NormRule = 1 + iota
 	// NormRuleCase cuts an identifier at its case boundaries: memoryList, HTTPServer, 404Error.
 	NormRuleCase
-	// NormRuleDigit is NormRuleCase, and a digit beside a letter is a boundary too: bge3, E4021. It is the store's
-	// rule: every normalised word is made by it, and a base made by another rule is made again by the pass.
+	// NormRuleDigit is NormRuleCase, and a digit beside a letter is a boundary too: bge3, E4021.
 	NormRuleDigit
+	// NormRuleStem is NormRuleDigit, and an English word is reduced to its stem by stemEN, as a Russian one is by
+	// stemRU. It is the store's rule: every normalised word is made by it, and a base made by another rule is made
+	// again by the pass.
+	NormRuleStem
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
@@ -71,7 +74,7 @@ func normWordsBy(text string, rule NormRule) string {
 			if b.Len() > 0 {
 				b.WriteByte(' ')
 			}
-			b.WriteString(normTerm(run[start:next]))
+			b.WriteString(normTerm(run[start:next], rule))
 			start = next
 		}
 		text = text[end:]
@@ -82,8 +85,8 @@ func normWordsBy(text string, rule NormRule) string {
 // termEnd is the length of the first term of a run of term runes: the whole run when the rule cuts nothing in
 // it. A cut is before an upper-case letter that follows a lower-case letter or a digit, before the last
 // capital of a run of capitals that two lower-case letters follow at least — a run of capitals stays one term,
-// at the end of a word and before the one letter of a plural (APIs) — and, under normRuleDigit, where a digit
-// and a letter meet. The first letter is never cut.
+// at the end of a word and before the one letter of a plural (APIs) — and, from NormRuleDigit on, where a
+// digit and a letter meet. The first letter is never cut.
 func termEnd(part string, rule NormRule) int {
 	if rule == NormRuleWhole {
 		return len(part)
@@ -111,15 +114,19 @@ func isCut(rule NormRule, before, prev, r, next, next2 rune) bool {
 		return true // memoryList, 404Error
 	case unicode.IsUpper(r) && unicode.IsUpper(prev) && before != 0 && unicode.IsLower(next) && unicode.IsLower(next2):
 		return true // HTTPServer, JSONParser: the last capital of a run begins a word
-	case rule == NormRuleDigit && unicode.IsDigit(r) != unicode.IsDigit(prev):
+	case rule >= NormRuleDigit && unicode.IsDigit(r) != unicode.IsDigit(prev):
 		return true // bge3, E4021
 	}
 	return false
 }
 
-// normTerm normalises one term.
-func normTerm(term string) string {
+// normTerm normalises one term under the rule the words are made by. An English word goes through stemEN under
+// NormRuleStem alone: the bases made under the rules before it were made without it, and are made again.
+func normTerm(term string, rule NormRule) string {
 	t := strings.ToLower(term)
+	if rule == NormRuleStem && stemENReady(t) {
+		return stemEN(t)
+	}
 	cyrillic := true
 	for _, r := range t {
 		if !unicode.Is(unicode.Cyrillic, r) {

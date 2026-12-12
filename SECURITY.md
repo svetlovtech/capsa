@@ -272,8 +272,13 @@ the name. Every sentence of this section is held by a test, in
 - **Revocation.** A logout deletes the session, with its audit row, and clears
   the cookie; `capsa user disable` deletes every session of the user in the same
   call; a session that ran out, or one of a disabled user, is refused at the
-  gate with the cookie cleared. **A password change ends no session**: `capsa
-  user disable` is what ends sessions.
+  gate with the cookie cleared. **A password changed ends every session of the
+  user**: `capsa user passwd` writes the new hash and deletes the sessions in one
+  transaction, so a password changed for fear of a leak closes what the old one
+  opened. `--keep-sessions` keeps them, for a rotation by a script. The audit row
+  of the change carries how many sessions ended and whether they were kept —
+  never a password, never a hash. No route changes a password: the command line
+  is the door.
 - **The sign-in is throttled.** The fifth failed login of one login name, or of
   one peer, inside a minute is 429 for the rest of the minute, the right
   password included. The count is in the memory of one process, so replicas

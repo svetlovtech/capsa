@@ -121,7 +121,9 @@ type Store interface {
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)
-	SetUserPassword(ctx context.Context, id, passwordHash string, audit *AuditRow) error
+	// SetUserPassword replaces a user's password and ends the user's sessions — in one transaction, under
+	// one audit row — unless keepSessions is set. It answers how many sessions ended.
+	SetUserPassword(ctx context.Context, id, passwordHash string, keepSessions bool, audit *AuditRow) (int, error)
 	SetUserDisabled(ctx context.Context, id string, disabled bool, audit *AuditRow) error
 	CreateSession(ctx context.Context, userID, hash string, ttl time.Duration, audit *AuditRow) (*Session, error)
 	GetSession(ctx context.Context, hash string) (*Session, error)

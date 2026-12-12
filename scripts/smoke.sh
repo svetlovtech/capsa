@@ -13,13 +13,18 @@
 #   3. `serve` starts and `capsa ready` answers (words only: no embeddings)
 #   4. tokens are minted (admin, agent — the agent's with a life of 30 days);
 #      a wrong --expires is a usage error, and mints nothing
-#   5. testdata/smoke is imported as the bundle "smoke"; its chunks stay pending
+#   5. a dry run names the concepts an import would create and writes nothing;
+#      testdata/smoke is then imported as the bundle "smoke", as the dry run
+#      said, and its chunks stay pending
 #   6. memory_search finds a fixture concept through /mcp, and a request
 #      without a token is refused with 401
 #   7. `export` writes the concept files back byte for byte, and refuses a
 #      directory that is not empty without `--yes`
-#   8. a revoked token is refused (403) and `stats` reflects the run
-#   9. the server, the container and the temp dir are removed on exit
+#   8. `import` and `export` against the running server (`CAPSA_SERVER_URL`,
+#      no database) carry the bundle: the export over HTTP is the export of
+#      the database, file for file
+#   9. a revoked token is refused (403) and `stats` reflects the run
+#  10. the server, the container and the temp dir are removed on exit
 #
 # Usage:
 #   CAPSA_BIN=./bin/capsa scripts/smoke.sh
@@ -37,6 +42,8 @@
 # it, so the bundles and the token names it holds before the run must not
 # collide with this run's ("smoke", "admin", "agent").
 #
+# A client of the server names it alone (step 8): CAPSA_DATABASE_URL empty
+# stands over what an env file would set, as the token does over the agent's.
 # Needs: bash, curl, jq, and docker unless SMOKE_DATABASE_URL is set.
 
 set -euo pipefail
@@ -267,12 +274,25 @@ log "tokens: admin (admin), agent (read,write, a life of 30 days)"
 # 5. Import
 # ---------------------------------------------------------------------------
 step 5 "import $FIXTURE as the bundle smoke"
+# The dry run first: it names the concepts the import would create and writes
+# nothing, and exits 1 because something would change.
+if out="$("$CAPSA_BIN" import --dir "$FIXTURE" --slug smoke --dry-run)"; then
+  die "the dry run exited 0 although the import would change something"
+fi
+jq -e --argjson n 3 '.dry_run == true and .created == $n and (.paths.created.paths | length) == $n' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "the dry run did not name the 3 concepts the import would create"; }
+log "dry run: $(jq -c '{dry_run, created}' <<<"$out")"
+planned="$(jq '.created' <<<"$out")"
+
 # --index=false: with no embeddings endpoint the chunks stay pending; asking
 # for the embedding step here would only fail.
 out="$("$CAPSA_BIN" import --dir "$FIXTURE" --slug smoke --index=false)" || die "import failed"
-jq -e --argjson n 3 '.concepts == $n and .pending_chunks > 0 and .complete == true' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "import did not store 3 concepts with pending chunks"; }
+jq -e --argjson n 3 --argjson p "$planned" '.concepts == $n and .created == $p and .pending_chunks > 0 and .complete == true' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "import did not store the 3 concepts the dry run named, with pending chunks"; }
 log "imported: $(jq -c '{concepts, created, edges, pending_chunks}' <<<"$out")"
+# The same directory again: the dry run finds nothing to change and exits 0.
+"$CAPSA_BIN" import --dir "$FIXTURE" --slug smoke --dry-run >/dev/null \
+  || die "the dry run of a stored bundle did not exit 0 as nothing would change"
 
 # ---------------------------------------------------------------------------
 # 6. Search over MCP
@@ -332,9 +352,31 @@ fi
 "$CAPSA_BIN" export --slug smoke --dir "$SMOKE_TMP/export" --yes >/dev/null || die "export --yes failed"
 
 # ---------------------------------------------------------------------------
-# 8. Revoke and stats
+# 8. Import and export over HTTP
 # ---------------------------------------------------------------------------
-step 8 "token revoke, stats"
+step 8 "import and export through the server's /api/v1"
+# The same commands against the running server: its address and the agent's
+# token, and no database in their environment. The pending chunks are the
+# server's worker's — nothing is embedded here — so --index stays as it is.
+client() { CAPSA_DATABASE_URL='' CAPSA_SERVER_URL="$BASE" CAPSA_TOKEN="$AGENT_TOKEN" "$CAPSA_BIN" "$@"; }
+out="$(client import --dir "$FIXTURE" --slug smoke)" || die "import over HTTP failed"
+jq -e --argjson n 3 '.concepts == $n and .created == 0 and .complete == true and .indexing == "server"' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "import over HTTP did not answer the import's document for the 3 stored concepts"; }
+log "import over HTTP: $(jq -c '{concepts, created, indexing}' <<<"$out")"
+client export --slug smoke --dir "$SMOKE_TMP/export-http" >/dev/null || die "export over HTTP failed"
+# The export of the database's door and the server's are the same files,
+# index.md among them.
+diff -r "$SMOKE_TMP/export" "$SMOKE_TMP/export-http" || die "the export over HTTP differs from the export of the database"
+# The directory rule is the command's own, asked before any request.
+if client export --slug smoke --dir "$SMOKE_TMP/export-http" >/dev/null 2>&1; then
+  die "export over HTTP into a non-empty directory must be refused without --yes"
+fi
+log "export over HTTP: identical to the export of the database, a non-empty directory refused"
+
+# ---------------------------------------------------------------------------
+# 9. Revoke and stats
+# ---------------------------------------------------------------------------
+step 9 "token revoke, stats"
 "$CAPSA_BIN" token revoke --name agent >/dev/null || die "token revoke failed"
 status="$(mcp "$AGENT_TOKEN" tools/call '{"name":"memory_search","arguments":{"query":"x","bundle":"smoke"}}')" \
   || die "the request to $BASE/mcp failed"
@@ -352,6 +394,6 @@ jq -e '
 log "stats: $(jq -c '{tokens, bundles: (.bundles | map({slug, concepts, pending_chunks}))}' <<<"$out")"
 
 # ---------------------------------------------------------------------------
-# 9. Cleanup runs in the EXIT trap.
+# 10. Cleanup runs in the EXIT trap.
 # ---------------------------------------------------------------------------
 log "OK: the smoke test passed"

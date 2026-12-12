@@ -52,8 +52,8 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | --- | --- | --- | --- |
 | **search** | `GET /search` (`?q=` — over 8,192 characters it is searched as its first 8,192, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`, `?path_prefix=`, `?stale=`, `?created_after=`, `?created_before=`) | `read` | the `memory_search` answer itself: `mode` (`vector`, or `fts` when the words answered), `hits`, `low_confidence`, `fallback_reason`, `query_runes` (the query's length when it was over the bound and was cut) — none of the console's explanation |
 | **bundles** | `GET /bundles` | `read` | the bundles the token may see, with `concepts`, `chunks`, `indexed`, `pending_chunks` |
-| | `POST /bundles/{slug}/import` — `application/gzip`: a tar archive of the bundle directory (`?prune=`, `?wrap=`, `?yes=`, `?allow-secrets=`, `?exclude=` — it repeats) | `write` | the import's counts, as `capsa import` prints them: `concepts`, `created`, `updated`, `removed`, `edges`, `complete`, `lint`, …; **200** also when a prune waits for `yes` (`prune.needs_yes`, `prune.would_delete`): the files are stored, nothing was deleted — [below](#a-bundle-in-and-out) |
-| | `GET /bundles/{slug}/export` (`?since=`) | `read` | `application/gzip`: the same bundle as a tar archive, streamed — `.capsa/export.json` first, then the files as `capsa export` writes them — [below](#a-bundle-in-and-out) |
+| | `POST /bundles/{slug}/import` — `application/gzip`: a tar archive of the bundle directory (`?prune=`, `?wrap=`, `?yes=`, `?allow-secrets=`, `?exclude=` — it repeats) | `write` | the import's counts, as `capsa import` prints them: `concepts`, `created`, `updated`, `removed`, `edges`, `complete`, `lint`, …; **200** also when a prune waits for `yes` (`prune.needs_yes`, `prune.would_delete`): the files are stored, nothing was deleted. `capsa import` with `CAPSA_SERVER_URL` set sends this, its flags in the query — [below](#a-bundle-in-and-out) |
+| | `GET /bundles/{slug}/export` (`?since=`) | `read` | `application/gzip`: the same bundle as a tar archive, streamed — `.capsa/export.json` first, then the files as `capsa export` writes them. `capsa export` with `CAPSA_SERVER_URL` set reads this — [below](#a-bundle-in-and-out) |
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`; asked by reads — `?sort=use|opened|shown|last_read|path`, `?order=`, `?unopened=true`, `?unshown=true`, `?limit=`, `?cursor=` — each row carries `reads` and a cut page `next_cursor`; a cursor of another listing is 400) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors`, `reads` — each GET is one opening |
 | | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
@@ -241,5 +241,8 @@ The first entry, `.capsa/export.json`, is `{"since": …, "cursor": …, "whole"
   bundle (`whole: true`, after an import) — and `index.md`.
 - `removed` — the paths of the concepts a delete took away since that cursor, whose files a
   directory would lose; none in a whole export.
+
+`capsa import` and `capsa export` are clients of the two operations: with `CAPSA_SERVER_URL` set and no database, the commands carry a bundle through them with the same flags and print the same document — the import streams the directory as the archive (a symbolic link refuses it before anything is sent) and its document says `indexing: "server"`; the export unpacks the archive into the directory as the local export writes it, and `--since` is `?since=`. The vectors sidecar is not carried in either direction.
+
 
 The temporary directory of an import, and how it is protected, is [`SECURITY.md`](../SECURITY.md).
