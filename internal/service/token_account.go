@@ -12,8 +12,10 @@ import (
 // cutToAccount cuts a token to what its account holds at this request. The account is nil for the
 // installation's token; an administrator gives all: nothing is cut for either. Any other account gives
 // what its grants give — the scopes of their levels, over their bases, with their tool groups:
-//   - the scopes: the token's own among read, and write where a grant is at write or at owner. admin is
-//     never among them.
+//   - the scopes: the token's own among read, and write where every grant in view is at write or at
+//     owner. A token's scopes reach each base it names, so the least level in view is the token's: write
+//     on one base and read on another leaves a token naming both at read — one that must write names
+//     the base alone. admin is never among them.
 //   - the bases: the token's own that the account holds, or every base of the account when the token
 //     names none.
 //   - the tool groups: the token's own met with what the grants in view share (groupsShared).
@@ -38,10 +40,11 @@ func cutToAccount(tok *store.Token) bool {
 	}
 	scopes := []string{store.ScopeRead}
 	ids := make([]string, 0, len(inView))
-	write := false
+	// write stands while every base in view is at write or at owner: the least level in view is the token's.
+	write := true
 	for _, g := range inView {
 		ids = append(ids, g.ID)
-		write = write || g.Level != store.LevelRead
+		write = write && g.Level != store.LevelRead
 	}
 	if write {
 		scopes = append(scopes, store.ScopeWrite)

@@ -41,7 +41,7 @@ func TestWhoamiAnswersTheRightsAsReadNow(t *testing.T) {
 
 	who := f.served(t, srv, "adas").must(toolMemoryWhoami, `{}`)
 	assert.Equal(t, "ada", who["user_login"], "the token names its account by its login")
-	assert.Equal(t, []any{store.ScopeRead, store.ScopeWrite}, who["scopes"], "admin is never a member's")
+	assert.Equal(t, []any{"read"}, who["scopes"], "admin is never a member's, and write is cut: the least level of the bases in view is the token's")
 	assert.Equal(t, false, who["all_bundles"])
 	assert.Equal(t, []any{"docs", "ops"}, who["bundles"], "a token naming no base takes the account's")
 	assert.Equal(t, []any{GroupMemory}, who["tool_groups"], "the grants share no group: memory alone is left")
