@@ -25,6 +25,12 @@ type Store interface {
 	GetBundle(ctx context.Context, slug string) (*Bundle, error)
 	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
 	DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error
+	// A database of the instance, from the home's own pool: whether the role may make one (and its name, for
+	// the grant), whether one stands, and a database made from a template or dropped.
+	CreateDatabaseRight(ctx context.Context) (role string, may bool, err error)
+	HasDatabase(ctx context.Context, name string) (bool, error)
+	CreateDatabase(ctx context.Context, name, template string) error
+	DropDatabase(ctx context.Context, name string) error
 	CountPendingChunks(ctx context.Context, bundleID, model string) (int, error)
 	CountChunks(ctx context.Context) (int64, error)
 	CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error)
