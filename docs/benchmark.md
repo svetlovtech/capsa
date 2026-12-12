@@ -108,6 +108,17 @@ A alone stands within one question of the two rows above: each state was importe
 
 **A latency finding, and no loss.** With `--restrict` the plan is the ordered scan of the same index with the bundle as a filter on its rows: it walks past the other bundle's chunks. The statement's median was 172–176 ms with the restriction and 111–131 ms over every bundle (161–171 ms with A alone), on a host shared with other work; the 600 plans of the measured searches were that one, and none sorted.
 
+## The other BM25 of PostgreSQL, on a stand (2026-12-10)
+
+**Measured before it was left: ParadeDB's `pg_search`.** Not through the product: a spike's own loader put the same 5,758 chunks into one table of PostgreSQL 17 with `pg_search` 0.28.0 (the image `paradedb/paradedb:0.28.0-pg17`, `shared_buffers` 512 MB), and one scorer read the store's own order, the first 20 chunks, at the level of files. The seventy-five of [the method](#the-method), on a host of 4 cores and 7.75 GiB:
+
+| The word search, on the stand | R@1 | R@5 | R@10 | MRR@10 | A query, warm p50 |
+|---|---|---|---|---|---|
+| ParadeDB `pg_search` 0.28.0, its BM25 | 28.6 % | 57.1 % | 62.9 % | 0.395 | 6.8 ms |
+| `tsvector` under `russian`, the terms ORed, `ts_rank_cd` | 10.0 % | 27.1 % | 45.7 % | 0.187 | 91 ms |
+
+pg_textsearch through the product is the table of [the words through the product](#the-word-search-through-the-product-2026-12-11): 52.9 % and 0.375 under `simple` — three questions of seventy fewer than `pg_search` — and 60.0 % and 0.427 as the default stands since 2026-12-12, with capsa's normaliser and its stemmers before the engine. The stand's query had neither, so its row says what each engine's own ranking finds, never what a product built on `pg_search` would. The licence decided between them ([design.md](design.md), §7): `pg_textsearch` is under the PostgreSQL Licence and `pg_search` under AGPL-3.0. A warm query is a pass after a first one; the cold first pass is not a figure here.
+
 ## A provider's price
 
 A model's price is its provider's, whatever the store. The hosted router's list, USD per 1M input tokens, read on 2026-12-05 and on 2026-12-07: `qwen3-embedding-8b` 0.01, `pplx-embed-v2` 0.02. With a local endpoint it is 0.

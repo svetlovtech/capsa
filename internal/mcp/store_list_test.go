@@ -277,9 +277,10 @@ func TestStoreListRefusalStoresNothing(t *testing.T) {
 		"a file that is not OKF": {
 			listArgs(t, listItem{"list/other", noteFile("Other", "Would have been made."), nil}, listItem{"list/bad", "---\ntitle: no type\n---\n", nil}),
 			"Error: memory_store: item 2 of 2 (list/bad): capsa: not a concept: frontmatter needs a non-empty `type`"},
-		"seventeen items":               {listArgs(t, seventeen...), "maxItems"},
-		"items beside path and content": {`{"bundle":"notes","path":"list/both","content":"x","items":[{"path":"list/beside","content":"x"}]}`, "then/properties/path"},
-		"items beside content":          {`{"bundle":"notes","content":"x","items":[{"path":"list/beside","content":"x"}]}`, "then/properties/content"},
+		"seventeen items": {listArgs(t, seventeen...), "maxItems"},
+		// A field beside `items` is asked alone: with two the validator names either, by its walk's order.
+		"items beside path":    {`{"bundle":"notes","path":"list/both","items":[{"path":"list/beside","content":"x"}]}`, "then/properties/path"},
+		"items beside content": {`{"bundle":"notes","content":"x","items":[{"path":"list/beside","content":"x"}]}`, "then/properties/content"},
 	} {
 		text := e.fails(putTool.Name, c.args)
 		if strings.HasPrefix(c.text, "Error:") {

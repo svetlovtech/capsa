@@ -233,7 +233,7 @@ func callerOf(r *http.Request) service.Caller {
 // bundle's data when the admin token is restricted to some bundles.
 func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
 	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
-		httpx.WriteError(w, http.StatusForbidden, "this admin token is restricted to specific bundles; statistics, logs, tokens and bundle creation need an unrestricted admin token")
+		httpx.WriteError(w, http.StatusForbidden, "this admin token is restricted to specific bundles; statistics, logs, tokens, the users and bundle creation need an unrestricted admin token")
 		return false
 	}
 	return true
