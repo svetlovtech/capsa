@@ -140,6 +140,10 @@ func (s *Store) pruneCandidates(ctx context.Context, bundleID string, paths []st
 // meanwhile.
 func (s *Store) pruneOne(ctx context.Context, bundleID, slug string, c pruneCandidate, audit *store.AuditRow) (deleted, kept int64, err error) {
 	err = s.transact(ctx, func(tx *sql.Tx) error {
+		// The write's side of a base's move: a base moved since the candidates were read refuses the prune.
+		if err := holdBase(ctx, tx, bundleID); err != nil {
+			return fmt.Errorf("%s: %w", pruneOp, err)
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM concepts WHERE id = $1 AND version = $2
 			AND (lease_token IS NULL OR lease_until <= now())`, c.id, c.version)
 		if err != nil {

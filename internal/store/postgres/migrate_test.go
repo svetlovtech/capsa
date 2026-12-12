@@ -389,6 +389,10 @@ func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, left["concepts"], "the home holds the base's concepts as they stood")
 
+	// A task's note is a write of the base's rows too: refused the same, before the lane is asked.
+	_, err = s.AddTaskNote(ctx, 7, "tok", "a note", store.AuditRow{Actor: "agent", Action: "task.note"}, b, "x")
+	assert.ErrorIs(t, err, store.ErrMoved)
+
 	// A base whose row is gone is refused as unknown, before anything is written.
 	_, err = s.UpsertConceptIn(ctx, fresh, &store.Bundle{ID: "nobody", Slug: "nobody", CreatedAt: time.Now()}, "agent", store.WriteOptions{})
 	assert.ErrorIs(t, err, store.ErrNotFound)
