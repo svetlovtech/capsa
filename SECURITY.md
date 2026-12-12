@@ -181,10 +181,12 @@ itself, so a chunk is findable by its words from the moment it is written.
   server has no request to carry a bearer, and it refuses to start without one
   (exit 2). The variable is read by every child process the client launches:
   give a stdio server the least token that suffices, never the admin token. The
-  entry `capsa token create --transport stdio` prints hands the configuration
-  over by reference — an `ENV_FILE` naming the env file `capsa config export`
-  writes (mode `0600`, never committed) — so the token and the API keys never
-  enter a client's file.
+  entry `capsa token create --transport stdio` prints — the one `capsa init`
+  writes for a client it finds — is the bridge's: it carries the token itself
+  and `CAPSA_SERVER_URL`, the server's address, and names no env file, so no
+  API key and no database address of the configuration enter a client's file.
+  The token does: put `https` in front of `/mcp`, or reach the server through
+  a tunnel's loopback address, so plain `http` never carries it.
 - **Nothing reaches a client outside its own request or stream, and no answer is
   larger than the byte budget.** The server sends no notification of its own
   over a session and exposes no MCP resources; an event stream is a

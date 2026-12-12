@@ -358,12 +358,12 @@ database is.
 ```json
 {"mcp": {"servers": {"capsa": {"type": "local",
   "command": ["/usr/local/bin/capsa", "mcp"],
-  "environment": {"CAPSA_SERVER_URL": "https://capsa.example.com", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"}}}}}
+  "environment": {"CAPSA_SERVER_URL": "https://capsa.example.com", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}", "CAPSA_DATABASE_URL": ""}}}}}
 ```
 
 | Rule | |
 | --- | --- |
-| The entry | What `capsa init` writes for a client chosen: the binary by its path, `CAPSA_SERVER_URL` the address of this machine's server, `CAPSA_TOKEN` the token. The token is in neither the command line nor a client's file: set it in the client's environment, so every process the client spawns can read it. Claude Code alone, when `capsa init` applies its entry, is the exception: the token is in the `env` of that client's settings file, mode 0600, and nothing is left to set. |
+| The entry | What `capsa init` writes for a client chosen, and `capsa token create --client … --transport stdio` prints: the binary by its path, `CAPSA_SERVER_URL` the address of this machine's server, `CAPSA_TOKEN` the token, and `CAPSA_DATABASE_URL` empty — it stands over the home's env file, which names the database, while a file named by `ENV_FILE`, or a `.env` in the client's working directory, wins over the entry: run the client where neither names the database. No env file is named. The token is in neither the command line nor a client's file: set it in the client's environment, so every process the client spawns can read it. Claude Code alone, when `capsa init` applies its entry, is the exception: the token is in the `env` of that client's settings file, mode 0600, and nothing is left to set. |
 | The streams | Only the protocol reaches stdout; diagnostics go to stderr. |
 | Who is calling | The bridge reads no identifier from its environment and sends no header of its own: `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` name nobody on this path. What the transport leaves empty, the parameters of `task_claim` fill ([docs/tasks.md](tasks.md)); unset means unknown. |
 | What passes | Every request and notification of the client goes to the server as the revision in force says (§1) — the metadata headers are drawn from the body's `_meta`, `method` and `params` — and every response and notification of the server reaches stdout as it came: no tool is re-described and no answer is re-marshalled. The byte budget (§4), `structuredContent` and `isError` are the server's. A client that opens with the legacy `initialize` handshake is carried the same way. |

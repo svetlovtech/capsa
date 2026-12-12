@@ -158,7 +158,7 @@ OpenCode keeps its servers under `mcp.servers`:
 
 `oauth: false` because capsa takes a static bearer token, not an OAuth flow; `{env:CAPSA_TOKEN}` because OpenCode does not expand `$CAPSA_TOKEN`. Then, in the agent's words: *search the memory before you guess.* The tools answer JSON.
 
-A client can also run the server as a process: `capsa mcp` is the bridge — the stdio binding on the client's streams, carried to the `/mcp` of the server `CAPSA_SERVER_URL` names, every call as the one token in `CAPSA_TOKEN`. The command opens no database: where the database is, the server runs ([docs/mcp.md](docs/mcp.md) §7). `capsa init` writes the entry for a client it finds; by hand, OpenCode's local form:
+A client can also run the server as a process: `capsa mcp` is the bridge — the stdio binding on the client's streams, carried to the `/mcp` of the server `CAPSA_SERVER_URL` names, every call as the one token in `CAPSA_TOKEN`. The command opens no database: where the database is, the server runs ([docs/mcp.md](docs/mcp.md) §7). `capsa init` writes the entry for a client it finds, and `capsa token create --client <name> --transport stdio` prints it; by hand, OpenCode's local form:
 
 ```json
 {
@@ -167,7 +167,7 @@ A client can also run the server as a process: `capsa mcp` is the bridge — the
       "capsa": {
         "type": "local",
         "command": ["/usr/local/bin/capsa", "mcp"],
-        "environment": { "CAPSA_SERVER_URL": "http://127.0.0.1:8116", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}" }
+        "environment": { "CAPSA_SERVER_URL": "http://127.0.0.1:8116", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}", "CAPSA_DATABASE_URL": "" }
       }
     }
   }
