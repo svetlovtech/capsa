@@ -16,7 +16,7 @@ capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 
 `capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. At a terminal, `capsa init` with neither flag asks a person the way first, on stderr.
 
-All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:17` — the database and capsa in one container: no binary and no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; this page's commands run in it through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
+All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary and no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; this page's commands run in it through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
 
 The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
 
