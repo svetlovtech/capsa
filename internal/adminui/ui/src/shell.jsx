@@ -11,6 +11,7 @@ import StateScreen from './state.jsx'
 import BoardScreen from './board.jsx'
 import MapScreen from './map.jsx'
 import HygieneScreen from './hygiene.jsx'
+import ReviewScreen from './review.jsx'
 import PulseScreen from './pulse.jsx'
 import ReplayScreen from './replay.jsx'
 import LogsScreen from './logs.jsx'
@@ -93,7 +94,7 @@ function railGroups(sections) {
 }
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/base': BasesScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/api': ApiScreen }
+const SCREENS = { '/search': SearchScreen, '/base': BasesScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/review': ReviewScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/api': ApiScreen }
 
 function NotFound({ route }) {
   return (
@@ -141,7 +142,7 @@ export function Shell({ me, onSignOut, route }) {
   // (release.jsx); State asks a check through it, and the foot says what that
   // check read.
   const release = useRelease(isAdmin(me))
-  // The screen is the route's own: /map and /hygiene are Memory's, beside its first.
+  // The screen is the route's own: /map, /hygiene and /review are Memory's, beside its first.
   const screen = section && screensOf(section).find((s) => isScreen(shown, s.path))
   // The top bar names the screen only where the section has more than one.
   const crumb = screen && screensOf(section).length > 1 ? screen.label : null

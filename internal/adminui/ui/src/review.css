@@ -1,0 +1,145 @@
+/* Memory, Review: the six reasons as figures that filter the page, the candidates under them and
+   the two ways by the cursor. The list of bundles is a table that is a card on a phone — the rule
+   of hygiene.css (`hyg-cards`). */
+
+.rev-back {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+
+/* The age of the read and the way to read again, on one row — Hygiene's toolbar. */
+.rev-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-3);
+}
+
+.rev-head > .rev-toolbar > h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.rev-section {
+  margin-top: var(--space-6);
+}
+
+.rev-section > .state {
+  margin: 0;
+}
+
+/* The reasons: a strip of the figures' kind (styles.css, `.figures` — a raised card, a rule over
+   each figure), six at most, each one a button. The strip is the filter: the figure picked is
+   pressed — the accent's ground, its name in the accent's ink and underlined — so the choice is
+   read by more than the colour. The ground rounds inside the card's rule. */
+.rev-reasons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0 var(--space-6);
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+  list-style: none;
+}
+
+.rev-reason {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: var(--space-3) var(--space-2);
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rev-reason:hover {
+  background: var(--color-surface);
+}
+
+.rev-reason[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+}
+
+.rev-reason[aria-pressed='true'] .rev-reason-name {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rev-reason-value {
+  display: block;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A zero is muted: the digit is the meaning, the colour is not. */
+.rev-zero {
+  color: var(--color-muted);
+}
+
+.rev-reason-name {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.rev-reason-what {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--color-muted);
+}
+
+/* A candidate is a row of a list: its path in the code's font, its three facts muted, and a line
+   a reason. A path and a rule's id break anywhere — the list is never wider than the page. */
+.rev-list {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--color-border);
+  list-style: none;
+}
+
+.rev-candidate {
+  min-width: 0;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.rev-path {
+  font-weight: 600;
+}
+
+.rev-meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.rev-why {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  list-style: none;
+}
+
+/* The page's two ways on one line, under the list (Hygiene's pager). */
+.rev-pager {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+}
