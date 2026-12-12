@@ -109,7 +109,7 @@ func parseList(list []ConceptWrite) ([]*listItem, error) {
 		}
 		it.p = NormalizePath(list[i].Path)
 		if first, twice := seen[it.p]; twice {
-			return nil, &ItemError{Index: i, Path: it.p, Err: fmt.Errorf("%w: also item %d", ErrPathTwice, first)}
+			return nil, &ItemError{Index: i, Path: it.p, Err: fmt.Errorf("%w: also item %d", ErrPathTwice, first+1)}
 		}
 		seen[it.p] = i
 		c, err := parse(it.p, list[i].Content)
