@@ -459,6 +459,14 @@ code {
   color: var(--color-muted);
 }
 
+/* A line of help that ends a section of a view — where a screen keeps its
+   action row — leaves a section's width under it: the space the sections of
+   Hygiene, Journal and Logs stand apart by, whatever ends the one before. The
+   heading of the section after it never stands against a button. */
+.view > section > .help:last-child {
+  margin-bottom: var(--space-6);
+}
+
 .muted {
   color: var(--color-muted);
 }

@@ -780,8 +780,9 @@ function HandOfBase({ me, slug, row, list, tokens, offered, onDialog }) {
 }
 
 // Bases is the screen: the bases the session owns, then one base's. A base
-// the session is not given is never asked; below `owner` the line says who
-// the hand is.
+// the session is not given is never asked; below `owner` the sentence says
+// who the hand is, and — the base being the session's to read — the page
+// offers the way onward: its catalogue, which is what a reader came for.
 export default function Bases({ route, me }) {
   const navigate = useContext(NavContext)
   const [note, setNote] = useState(null)
@@ -789,13 +790,23 @@ export default function Bases({ route, me }) {
   const slug = rest ? rest.split('/')[0] : ''
   if (!slug) return <BaseList me={me} note={note} />
   const name = decodeURIComponent(slug)
+  const given = levelOn(me, name) !== null
   const line = levelOn(me, name) === null ? notGiven(name) : refused(me, name, 'owner', 'memory', 'the members, the record and the tokens of a base', 'an owner’s and an administrator’s')
   if (line)
     return (
       <View title={`Bases · ${name}`}>
+        {/* The order of every screen: the heading, its sentence, the switcher. */}
+        <p className="lede" role="status">
+          {line}
+        </p>
         <ScreenSwitch screens={MEMORY_SCREENS} />
-        <p className="state" role="status">
-          {line} <Link to="/base">All bases</Link>.
+        <p className="state">
+          {given && (
+            <>
+              <Link to={`/browse/${enc(name)}`}>The catalogue of {name}</Link> has its concepts.{' '}
+            </>
+          )}
+          <Link to="/base">All bases</Link>.
         </p>
       </View>
     )

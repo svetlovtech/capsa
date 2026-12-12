@@ -157,3 +157,96 @@
 .hyg-paths {
   overflow-wrap: anywhere;
 }
+
+/* The tables of Hygiene under 760px (hygiene.jsx): a row is a card, not a row.
+   Seven and eight columns do not fit a phone — measured in headless Chromium
+   at 390, 2026-12-12: the list was cut by 223px inside a wrapper of 356 and
+   the tables by folder, by type and by writer by 277px each, the findings by
+   193px; every count past the third was out of sight. The narrow screen keeps
+   a table's first column and scrolls the rest inside the wrapper; here the
+   rest is the page's whole meaning, so a row is laid out as a card: the key —
+   a bundle, a folder, a type, a writer — is its title, and every count under
+   it is a figure of the strip's kind, the column's name over its digit. The
+   cells flow in rows of three at 390 and wrap at the width they need. A cell
+   carries its column's name (`data-label`, hygiene.jsx); the head stays in
+   the table for a reader of the page, hidden to the eye alone. */
+
+@media (max-width: 760px) {
+  .hyg-cards .table,
+  .hyg-cards .table tbody {
+    display: block;
+  }
+
+  .hyg-cards .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .hyg-cards .table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 6rem), 1fr));
+    gap: var(--space-3) var(--space-2);
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .hyg-cards .table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  /* The sticky first column is a column no more, and a cell's least width —
+     a table's floor — is none in a card: the card's width is the cell's. */
+  .hyg-cards .table tbody td {
+    position: static;
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+
+  /* The key is the card's title, on a line of its own; a cell that spans the
+     columns — a bundle with nothing to clean, a summary that failed — says
+     one thing and takes the width. Neither names a column. */
+  .hyg-cards .table td:first-child,
+  .hyg-cards .table td[colspan] {
+    grid-column: 1 / -1;
+  }
+
+  /* The column's name stands over its value, in the head's own ink, size and
+     font — a cell of the code's font does not give it to its name. */
+  .hyg-cards .table td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: var(--space-1);
+    color: var(--color-muted);
+    font-family: var(--font-body);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+
+  .hyg-cards .table td:first-child::before,
+  .hyg-cards .table td[colspan]::before {
+    content: none;
+  }
+
+  /* A finding has no key for a title: its three short facts — the severity,
+     the rule, the line — share the card's first row, and its path, its
+     message and its fix take the width under them. */
+  .hyg-findings .hyg-cards .table td:first-child {
+    grid-column: auto;
+  }
+
+  .hyg-findings .hyg-cards .table td:first-child::before {
+    content: attr(data-label);
+  }
+
+  .hyg-findings .hyg-cards .table td:nth-child(n + 4) {
+    grid-column: 1 / -1;
+  }
+}
