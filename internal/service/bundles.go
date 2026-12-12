@@ -123,54 +123,64 @@ func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 // importTarget is the bundle an import writes into: a stored one — whose metadata the import
 // refreshes when the directory says something else, one request of its own — or a draft that the first
 // concept it stores creates — in a database of its own, made before the first request, when the setting is on. The
-// answer carries the stored id, and says whether the record was written: the bundle changed then. The refresh goes Unawaited: the sequence's one awaited write is
-// the audit row that ends it (store/doc.go). A record that already says what the import would write
-// is not sent.
+// answer carries the stored id, and says whether a record was written: the bundle changed then. The refresh goes
+// Unawaited: the sequence's one awaited write is the audit row that ends it (store/doc.go). A record that already
+// says what the import would write is not sent — in the home, and in the database of a base of its own.
 //
 // manifest is what the imported index.md states; nil is a file that stated none readably (CAPSA-W008),
 // and a stored bundle then keeps the manifest it had. The defaults take the bundle's away: the store
 // says what the last import's file said.
 func (s *Service) importTarget(ctx context.Context, actor, slug, title, description, version string, manifest *okf.Manifest) (*store.Bundle, bool, error) {
+	b, settings, written, err := s.importRecord(ctx, slug, title, description, version, manifest)
+	if err != nil {
+		return nil, false, err
+	}
+	if fresh(b) {
+		if s.baseStores == nil {
+			return b, false, nil
+		}
+		// Made with a row of its own (bundle.create): the import's row says what the import changed, not this.
+		made, err := s.makeOwnBase(ctx, actor, b)
+		return made, false, err
+	}
+	if written {
+		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
+			return nil, false, fmt.Errorf("ensure bundle %s: %w", slug, err)
+		}
+	}
+	told, err := s.ownRecord(ctx, b, title, description, version, settings)
+	if err != nil {
+		return nil, false, err
+	}
+	return b, written || told, nil
+}
+
+// importRecord is importTarget's read: the bundle an import stores into — as stored, or a draft when none
+// is — with the settings it keeps there, and whether its own record would be written, which sameRecord
+// says of the title, the description, the version and the manifest. Nothing is written here, and no base
+// is made: a draft stands for a base the import would create, and a plan (import_dry.go) makes no database.
+func (s *Service) importRecord(ctx context.Context, slug, title, description, version string, manifest *okf.Manifest) (b *store.Bundle, settings json.RawMessage, written bool, err error) {
 	if version == "" {
 		version = "0.3"
 	}
-	b, err := s.bundle(ctx, slug)
+	b, err = s.bundle(ctx, slug)
 	switch {
 	case err == nil:
 		kept := manifestOf(b)
 		if manifest != nil {
 			kept = storedManifest(manifest)
 		}
-		settings, err := withManifest(s.bundleSettings(), kept)
-		if err != nil {
-			return nil, false, err
+		if settings, err = withManifest(s.bundleSettings(), kept); err != nil {
+			return nil, nil, false, err
 		}
-		written := false
-		if !sameRecord(b, title, description, version, settings) {
-			if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
-				return nil, false, fmt.Errorf("ensure bundle %s: %w", slug, err)
-			}
-			written = true
-		}
-		told, err := s.ownRecord(ctx, b, title, description, version, settings)
-		if err != nil {
-			return nil, false, err
-		}
-		return b, written || told, nil
+		return b, settings, !sameRecord(b, title, description, version, settings), nil
 	case !errors.Is(err, ErrNoBundle):
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	settings, err := withManifest(s.bundleSettings(), storedManifest(manifest))
-	if err != nil {
-		return nil, false, err
+	if settings, err = withManifest(s.bundleSettings(), storedManifest(manifest)); err != nil {
+		return nil, nil, false, err
 	}
-	draft := store.DraftBundle(slug, title, description, version, settings)
-	if s.baseStores == nil {
-		return draft, false, nil
-	}
-	// Made with a row of its own (bundle.create): the import's row says what the import changed, not this.
-	made, err := s.makeOwnBase(ctx, actor, draft)
-	return made, false, err
+	return store.DraftBundle(slug, title, description, version, settings), settings, false, nil
 }
 
 // ownRecord tells the row of a base in its own database what an import says of the base, when that row says
