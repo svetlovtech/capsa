@@ -17,7 +17,7 @@ import { build } from 'vite'
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Every login and slug below is invented for the test.
-const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/board', '/board/notes', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/api', '/nope']
+const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/board', '/board/notes', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/api', '/nope']
 const SESSIONS = [
   ['an administrator', { login: 'ada', role: 'admin' }],
   ['an owner', { login: 'mia', role: 'user', bases: [{ slug: 'notes', level: 'owner' }] }],

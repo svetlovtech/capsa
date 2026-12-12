@@ -89,7 +89,7 @@ function Leg({ leg, state, onMore, onOpen }) {
       <h2 id={`leg-${leg.id}`}>{leg.label}</h2>
       {state.status === 'failed' && <Failure error={state.error} />}
       {state.status === 'loading' && <Loading what={`the ${leg.label.toLowerCase()} search`} />}
-      {!state.status && <p className="state">Not run yet — type the words an agent sent and press Search.</p>}
+      {!state.status && <p className="state">Results will appear here after you search.</p>}
       {res && (
         <>
           <p className="leg-head">
@@ -203,7 +203,7 @@ export default function SearchScreen({ me }) {
   // user's own, and a row's own for a row of the list under the hits — never
   // the picker's state read by this closure, which is a render behind.
   async function run(query, chosen = legs, withRerank = rerank, base = bundle) {
-    replay.current += 1
+    const request = ++replay.current
     const params = new URLSearchParams({ q: query, limit: String(limit) })
     // Default sends no rerank: the switch of each leg that answers decides.
     if (withRerank === 'on' || withRerank === 'off') params.set('rerank', withRerank)
@@ -213,8 +213,10 @@ export default function SearchScreen({ me }) {
       chosen.map(async (id) => {
         try {
           const result = await api.get(`/api/admin/search?${params}&mode=${id}`)
+          if (request !== replay.current) return
           setAnswers((a) => ({ ...a, [id]: { status: 'done', result } }))
         } catch (err) {
+          if (request !== replay.current) return
           setAnswers((a) => ({ ...a, [id]: { status: 'failed', error: err } }))
         }
       }),
@@ -296,8 +298,8 @@ export default function SearchScreen({ me }) {
   }, [])
 
   return (
-    <View title="Search">
-      <p className="lede">Run the query an agent sent and read each hit: its score, the leg that placed it, the latency.</p>
+    <View title="Search memory">
+      <p className="lede">Find notes across your bundles. Compare word and vector results side by side.</p>
       <form className="playground" onSubmit={submit}>
         <div className="field">
           <label htmlFor="query">Query</label>
@@ -306,11 +308,11 @@ export default function SearchScreen({ me }) {
             value={text}
             onChange={(e) => setText(e.target.value)}
             autoComplete="off"
-            placeholder="The words an agent sent"
+            placeholder="Search for a decision, topic or phrase"
           />
         </div>
         <fieldset className="fields">
-          <legend>Legs — side by side, never merged</legend>
+          <legend>Search methods</legend>
           {LEGS.map((leg) => (
             <label key={leg.id} className="check">
               <input
@@ -348,8 +350,8 @@ export default function SearchScreen({ me }) {
             </select>
           </label>
           <BundlePicker value={bundle} onChange={setBundle} bundles={bundles} />
-          <button type="submit" className="btn btn-primary">
-            Search
+          <button type="submit" className="btn btn-primary" disabled={!text.trim() || !legs.length}>
+            {icon('search')}Search
           </button>
         </div>
       </form>

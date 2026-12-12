@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, memberStatus } from './access.js'
+import { Weave } from './weave.jsx'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import Misses from './misses.jsx'
@@ -9,18 +10,9 @@ import { PAGE, countsLine, leftOut, rowsOf, totalsOf, workOf } from './open-work
 import { Failure, View, When } from './ui.jsx'
 import './home.css'
 
-// Today — the first screen. The owner's case is a person who works through
-// agents and comes back weeks later: the page answers, before any section is
-// chosen, is it healthy, what the agents changed, which task is open and who
-// holds it — each row a way into the screen that holds the whole of it. Beside
-// the changes stands what the agents asked and did not find: the memory's
-// gaps, each a way to read the answer. Then the bundles, and the five sections
-// after Today — this page is the sixth — with the task each answers.
-//
-// Nothing here is computed from a sample and nothing is stored: the figures
-// are /status's for an administrator and their bases' counts for a user — the
-// installation's route is never asked of a session it would refuse — the rows
-// are the newest the routes answer, read on a mount and on a refresh.
+// All reads happen on mount or manual refresh. The board reads can fail independently.
+// Beside the changes stands what the agents asked and did not find: the memory's
+// gaps, each a way to read the answer.
 const CHANGES = 8
 
 const enc = encodeURIComponent
@@ -46,223 +38,120 @@ function useGet(url) {
   return { ...state, again: () => setTick((n) => n + 1) }
 }
 
-// A stack of index sheets: the hero card's artwork. It is decoration and
-// says nothing about how far the indexing is — the figure beside it does.
-function IndexStack() {
-  return (
-    <svg className="index-stack" aria-hidden="true" focusable="false" viewBox="0 0 300 230">
-      <g fill="none" stroke="currentColor" opacity=".19" strokeDasharray="2 6">
-        <path d="m2 136 178-103 116 67M4 168 184 64l114 65M23 197l175-101 99 57M34 84l199 116M65 66l198 114M96 48l197 115" />
-      </g>
-      {[0, 1, 2, 3].map((i) => (
-        <g key={i} transform={`translate(0 ${-i * 19})`} strokeLinejoin="round">
-          <path className="sheet-edge" d="m36 145 118 67 113-66v-6L150 80 36 139z" />
-          <path className={i === 3 ? 'sheet-cover' : 'sheet'} d="m36 139 114-66 117 67-113 66z" />
-          {i === 3 && (
-            <g className="sheet-print">
-              <path d="m64 137 53-31m-44 36 53-31m-43 36 29-17" />
-              <path d="m164 167 18-10m-14 13 18-10m-14 12 18-10" />
-              <path d="m137 90 12-7 99 56-12 7z" />
-            </g>
-          )}
-        </g>
-      ))}
-    </svg>
-  )
-}
-
-// Health is one sentence: capsa answering, the search's legs, the chunks with
-// a vector, the open tasks — each a way to the screen that says more. For a
-// user the sentence names what their session is answered: their bases' chunks,
-// the search and the tasks. The search's legs and the chunks to make again are
-// the installation's figures — /status is an administrator's route — and are
-// not asked for; System is not their screen, so nothing leads there.
-function Health({ live, status }) {
-  if (live.error) return <Failure error={live.error} onRetry={live.again} />
-  if (!live.data || (status.data === null && !status.error)) return <p className="today-health">Asking capsa…</p>
+// Show totals only after the appropriate route for this session answers.
+// An unavailable index and an empty one have different remedies.
+function Overview({ status, live, rows }) {
   const s = status.data
-  return (
-    <p className="today-health">
-      <span className="today-ok">capsa is answering.</span>{' '}
-      {status.error ? (
-        <Failure error={status.error} onRetry={status.again} />
-      ) : s.member ? (
-        <>
-          <Link to="/search">Search</Link>
-          {s.chunks_total > 0 && (
-            <>
-              {' · '}
-              {count(s.chunks_indexed)} of {count(s.chunks_total)} chunks with a vector
-            </>
-          )}
-          {' · '}
-          <Link to="/board">the tasks</Link>
-        </>
-      ) : (
-        <>
-          Search <Link to="/search">{s.embeddings ? 'by meaning and by words' : 'by words alone — no embeddings provider'}</Link>
-          {' · '}
-          <Link to="/state" className={s.chunks_total > 0 && s.chunks_indexed < s.chunks_total ? 'today-warn' : ''}>
-            {count(s.chunks_indexed)} of {count(s.chunks_total)} chunks with a vector
-          </Link>
-          {s.stale_embeddings > 0 && (
-            <>
-              {' · '}
-              <Link to="/state" className="today-warn">
-                {count(s.stale_embeddings)} to make again
-              </Link>
-            </>
-          )}
-          {' · '}
-          <Link to="/board">the tasks</Link>
-        </>
-      )}
-    </p>
-  )
-}
-
-// Index is the hero card: the share of the chunks with a vector of the
-// configured identity, the health sentence as its lede, and the way to System.
-function Index({ live, status }) {
-  const total = status.data?.chunks_total ?? 0
-  const indexed = status.data?.chunks_indexed ?? 0
-  const percent = total > 0 ? Math.round((100 * indexed) / total) : null
-  return (
-    <section className="panel index" aria-labelledby="today-index">
-      <div className="index-info">
-        <h2 id="today-index">{icon('stack')}Knowledge index</h2>
-        <Health live={live} status={status} />
-        <p className="coverage">{percent === null ? 'Empty' : `${percent}%`}</p>
-        <p>
-          {count(indexed)} of {count(total)} chunks indexed
-        </p>
-        {total > 0 && <progress value={indexed} max={total} aria-label="Indexed chunks" />}
-        {/* The indexing is inspected on System — an administrator's screen. */}
-        {!status.data?.member && (
-          <Link to="/state" className="text-action">
-            Inspect indexing{icon('arrow')}
-          </Link>
-        )}
-      </div>
-      <IndexStack />
-    </section>
-  )
-}
-
-function Totals({ rows }) {
   const concepts = rows.reduce((n, row) => n + row.concepts, 0)
-  const metrics = [
-    ['folder', 'Bundles', rows.length, '/browse'],
-    ['stack', 'Concepts', concepts, '/browse'],
-  ]
+  const total = s?.chunks_total ?? 0
+  const indexed = s?.chunks_indexed ?? 0
+  const pct = total ? Math.round(100 * indexed / total) : null
   return (
-    <section className="panel" aria-labelledby="today-totals">
-      <header className="panel-head">
-        <h2 id="today-totals">Totals</h2>
-      </header>
-      <dl className="today-totals">
-        {metrics.map(([glyph, label, value, to]) => (
-          <div key={label}>
-            <dt>
-              <Link to={to}>
-                {icon(glyph)}
-                {label}
-              </Link>
-            </dt>
-            <dd className="num">{count(value)}</dd>
+    <>
+      {live.error && <Failure error={live.error} onRetry={live.again} />}
+      {status.error && <Failure error={status.error} onRetry={status.again} />}
+      {s && (
+        <section className="overview" aria-label="Workspace summary">
+          <Weave />
+          <dl>
+            <div>
+              <dt><Link to="/browse">{icon('folder')}Bundles</Link></dt>
+              <dd>{count(rows.length)}</dd>
+            </div>
+            <div>
+              <dt><Link to="/browse">{icon('stack')}Concepts</Link></dt>
+              <dd>{count(concepts)}</dd>
+            </div>
+            <div>
+              <dt>{icon('activity')}Indexed chunks</dt>
+              <dd>{count(indexed)} <small>of {count(total)}</small></dd>
+              {pct !== null && <div className="fraction">
+                <progress value={indexed} max={total} aria-label="Indexed chunks" />{pct}%
+              </div>}
+            </div>
+          </dl>
+          <div className="service-line">
+            {live.data && <span className="online">{icon('check')}Server online</span>}
+            <Link to="/search">{s.member ? 'Search memory' : s.embeddings ? 'Word and vector search' : 'Word search only'}</Link>
+            {!s.member && <Link to="/state">{s.stale_embeddings > 0 ? count(s.stale_embeddings) + ' stale embeddings' : 'System status'}{icon('arrow')}</Link>}
           </div>
-        ))}
-      </dl>
-    </section>
+        </section>
+      )}
+    </>
   )
 }
 
 function Bundles({ rows, admin }) {
+  const [all, setAll] = useState(false)
   return (
     <section className="panel" aria-labelledby="today-bundles">
       <header className="panel-head">
-        <h2 id="today-bundles">Bundles</h2>
-        <Link to="/browse" className="text-action">
-          The catalogue{icon('arrow')}
-        </Link>
+        <h2 id="today-bundles">Knowledge bundles</h2>
+        <Link to="/map" className="text-action">Galaxy{icon('arrow')}</Link>
+        <Link to="/browse" className="text-action">Catalogue{icon('arrow')}</Link>
       </header>
       {rows.length === 0 ? (
-        // A base is made on Tokens, by an administrator: a user is not led to that form.
-        admin ? (
-          <p className="panel-empty">
-            No bundle yet. <Link to="/tokens">New bundle</Link> makes the first.
-          </p>
-        ) : (
-          <p className="panel-empty">No base is given to you yet: an administrator makes one, or an owner of one gives it.</p>
-        )
+        <p className="panel-empty">
+          {admin ? <Link to="/tokens">Create your first bundle</Link> : 'Ask an owner or administrator to give you access to a base.'}
+        </p>
       ) : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col" className="num">
-                  Concepts
-                </th>
-                <th scope="col" className="num">
-                  Indexed chunks
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.slug}>
-                  <td>
-                    <Link to={`/browse/${enc(row.slug)}`} className="bundle">
-                      {icon('folder')}
-                      {row.slug}
-                    </Link>
-                  </td>
-                  <td className="num">{count(row.concepts)}</td>
-                  <td className="num">
-                    {count(row.indexed)} <span className="muted">/ {count(row.chunks)}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="bundle-list">
+          {(all ? rows : rows.slice(0, 5)).map((row) => (
+            <li key={row.slug}>
+              <Link to={`/browse/${enc(row.slug)}`}>
+                <span className="folder-art">{icon('folder')}</span>
+                <span className="bundle-name">{row.title || row.slug}
+                  <small>{row.title ? row.slug + ' · ' : ''}{count(row.concepts)} {row.concepts === 1 ? 'concept' : 'concepts'}</small>
+                </span>
+                <span className="bundle-index">{count(row.indexed)} / {count(row.chunks)}<small>indexed</small></span>
+                {icon('arrow')}
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
+      {rows.length > 5 && <button type="button" className="btn btn-quiet show-all" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? 'Show fewer' : 'Show all ' + count(rows.length) + ' bundles'}
+      </button>}
     </section>
   )
 }
 
 function Changes() {
+  const [all, setAll] = useState(false)
   const q = useGet(`/api/admin/changes?newest&limit=${CHANGES}`)
   return (
     <section className="panel" aria-labelledby="today-changes">
       <header className="panel-head">
-        <h2 id="today-changes">What the agents changed</h2>
+        <h2 id="today-changes">Recent changes</h2>
         <Link to="/logs" className="text-action">
-          Every change{icon('arrow')}
+          View activity{icon('arrow')}
         </Link>
       </header>
       <div className="panel-body">
         {q.error && <Failure error={q.error} onRetry={q.again} />}
         {!q.error && !q.data && <p className="muted">Reading…</p>}
-        {q.data && q.data.changes.length === 0 && <p className="muted">Nothing yet: the first write is a row here.</p>}
+        {q.data && q.data.changes.length === 0 && <p className="muted">Changes will appear here when someone saves a note.</p>}
         {q.data && q.data.changes.length > 0 && (
           <ol className="today-rows">
-            {q.data.changes.map((c) => {
+            {(all ? q.data.changes : q.data.changes.slice(0, 5)).map((c) => {
               const to = targetOf(c)
               return (
                 <li key={c.cursor}>
-                  <When at={c.at} className="num" />
-                  <span className="mono">{c.actor || '—'}</span>
+                  <span className="event-icon">{icon(c.kind.startsWith('task.') ? 'tasks' : c.kind.startsWith('bundle.') ? 'folder' : 'api')}</span>
                   <span className="today-what">
-                    <span className="mono">{c.kind}</span>
-                    {to ? <Link to={to}>{c.path || c.bundle}</Link> : <span className="mono">{c.path || c.bundle}</span>}
+                    {to ? <Link to={to}>{c.path || c.bundle}</Link> : <strong>{c.path || c.bundle || c.kind}</strong>}
+                    <small>{c.actor || 'System'} · {c.kind}</small>
                   </span>
+                  <When at={c.at} />
                 </li>
               )
             })}
           </ol>
         )}
+        {q.data?.changes.length > 5 && <button className="btn btn-quiet show-all" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Show fewer' : 'Show all ' + count(q.data.changes.length) + ' recent changes'}
+        </button>}
       </div>
     </section>
   )
@@ -343,7 +232,7 @@ function Task({ slug, card }) {
             <span className="today-slug">{slug}</span> · {card.path}
           </span>
         </span>
-        <span className="today-state">
+        <span className={card.ready ? 'today-state ready' : 'today-state'}>
           <State card={card} />
         </span>
       </Link>
@@ -373,9 +262,9 @@ function OpenWork({ admin }) {
   return (
     <section className="panel" aria-labelledby="today-work">
       <header className="panel-head">
-        <h2 id="today-work">The open work</h2>
+        <h2 id="today-work">Open tasks</h2>
         <Link to="/board" className="text-action">
-          Every board{icon('arrow')}
+          Task board{icon('arrow')}
         </Link>
       </header>
       <div className="panel-body">
@@ -385,10 +274,10 @@ function OpenWork({ admin }) {
           <p className="muted">
             {admin ? (
               <>
-                No bundle yet. <Link to="/tokens">New bundle</Link> makes the first.
+                Tasks belong to a bundle. <Link to="/tokens">Create a bundle</Link> to get started.
               </>
             ) : (
-              'No base is given to you yet: an administrator makes one, or an owner of one gives it.'
+              'No boards available yet.'
             )}
           </p>
         )}
@@ -426,7 +315,7 @@ function OpenWork({ admin }) {
         {pending && <p className="muted">Reading the boards…</p>}
         {quiet && (
           <p className="muted">
-            No task is open. A task is made on <Link to="/board">a bundle&apos;s board</Link>.
+            All caught up. <Link to="/board">Open the task board</Link>.
           </p>
         )}
         {failed.length > 0 && (
@@ -441,25 +330,34 @@ function OpenWork({ admin }) {
 
 function Sections({ sections }) {
   return (
-    <section className="panel" aria-labelledby="today-sections">
-      <header className="panel-head">
-        <h2 id="today-sections">The sections</h2>
-      </header>
-      <div className="panel-body">
-        <ul className="contents">
-          {sections.map((section) => (
-            <li key={section.path}>
-              <Link to={section.path}>{section.label}</Link>
-              <span>{section.task}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
+    <details className="workspace-guide">
+      <summary>Workspace guide</summary>
+      <ul className="contents">
+        {sections.map((section) => (
+          <li key={section.path}>
+            <Link to={section.path}>{section.label}</Link>
+            <span>{section.task}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
 export default function Home({ sections, me }) {
+  const [refresh, setRefresh] = useState(0)
+  return (
+    <View title="Workspace overview">
+      <div className="today-head">
+        <span>{new Date().toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+        <button className="btn" type="button" onClick={() => setRefresh(n => n + 1)}>{icon('refresh')}Refresh</button>
+      </div>
+      <Snapshot key={refresh} sections={sections} me={me} />
+    </View>
+  )
+}
+
+function Snapshot({ sections, me }) {
   const live = useGet('/healthz')
   const admin = isAdmin(me)
   // `rows=1` walks every chunk, so it is asked on a mount and on a refresh
@@ -470,12 +368,10 @@ export default function Home({ sections, me }) {
   const status = admin ? whole : { data: memberStatus(own.data), error: own.error, again: own.again }
   const rows = status.data?.bundles || []
   return (
-    <View title="Today">
-      <div className="today today-top">
-        <Index live={live} status={status} />
-        <Totals rows={rows} />
-      </div>
-      <div className="today">
+    <>
+      <Overview status={status} live={live} rows={rows} />
+      <div className="today today-trio">
+        {status.data ? <Bundles rows={rows} admin={admin} /> : <p className="muted" role="status">{status.error ? 'Bundle totals unavailable' : 'Loading bundles…'}</p>}
         <Changes />
         <Misses
           heading="What the agents asked and did not find"
@@ -492,10 +388,7 @@ export default function Home({ sections, me }) {
       <div className="today today-wide">
         <OpenWork admin={admin} />
       </div>
-      <div className="today">
-        <Bundles rows={rows} admin={admin} />
-        <Sections sections={sections.filter((section) => section.path !== '/')} />
-      </div>
-    </View>
+      <Sections sections={sections.filter((section) => section.path !== '/')} />
+    </>
   )
 }

@@ -697,8 +697,7 @@ export default function TokensScreen() {
   return (
     <View title="Tokens">
       <p className="lede">
-        Bearer tokens for agents: the plaintext is shown once, at its minting. The bundles with what each holds. Nothing of a token stays in this
-        browser.
+        Issue or revoke agent tokens and manage bundles. Copy each new token when it appears. You can only see it once.
       </p>
       <ScreenSwitch screens={SYSTEM_SCREENS} />
       <div className="state-actions">
