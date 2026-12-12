@@ -147,6 +147,7 @@
   display: inline-block;
   max-width: 100%;
   overflow-x: auto;
+  white-space: nowrap;
   text-decoration: inherit;
   vertical-align: bottom;
 }
