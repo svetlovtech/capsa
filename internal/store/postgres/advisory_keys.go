@@ -7,8 +7,8 @@ package postgres
 // How a key is chosen: a row of the table, with the next number of its family. The ledger's lock is a number of its
 // own; every other lock takes the next of the family beside it. The code reads a row through keyOf, by the name the
 // row declares. TestAdvisoryLockKeysAreApart refuses two rows on one number, a number outside its family's range, a
-// row no source uses, and a key declared in another form, whatever the form: an identifier ending in Lock that is
-// no row's name.
+// row whose key no lock operation takes, and a key declared in another form, whatever the form: an identifier
+// ending in Lock that is no row's name.
 
 // lockFamily is a family of keys: the range a number of it is taken from.
 type lockFamily struct {

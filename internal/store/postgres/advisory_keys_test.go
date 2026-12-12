@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,9 +18,11 @@ import (
 // vector's write at the home waited for a move, a dry run's alike.
 //
 // What fails here: two rows on one number; a number outside its family's range, the two families apart from each
-// other; a row no source uses; and a key declared in another form, whatever the form — an identifier ending in Lock
-// that is no row's name. The identifiers are read from the package's sources, a file of tests apart, whatever
-// declared them: a constant, a variable, a conversion.
+// other; a row whose key no lock operation takes — its declaration is no use: a lock operation is a call that
+// carries the statement of an advisory lock, or a call of a function of the package whose body holds one; and a
+// key declared in another form, whatever the form — an identifier ending in Lock that is no row's name. The
+// identifiers are read from the package's sources, a file of tests apart, whatever declared them: a constant, a
+// variable, a conversion.
 func TestAdvisoryLockKeysAreApart(t *testing.T) {
 	// The table: one name and one number to a lock, each inside its family.
 	require.True(t, ledgerKeys.hi < storeKeys.lo, "the ledger's number is no member of the family beside it")
@@ -36,18 +39,23 @@ func TestAdvisoryLockKeysAreApart(t *testing.T) {
 		}
 	}
 
-	// The sources: every identifier ending in Lock is a row's name, and every row's name is used.
+	// The sources: every identifier ending in Lock is a row's name, and every row's key is taken by a lock operation.
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
-	used := map[string]bool{}
+	var sources []*ast.File
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		parsed, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
 		require.NoError(t, err)
-		ast.Inspect(parsed, func(n ast.Node) bool {
+		sources = append(sources, parsed)
+	}
+	operations := lockFunctions(sources)
+	used := map[string]bool{}
+	for _, file := range sources {
+		ast.Inspect(file, func(n ast.Node) bool {
 			ident, ok := n.(*ast.Ident)
 			if !ok || !strings.HasSuffix(ident.Name, "Lock") {
 				return true
@@ -55,12 +63,76 @@ func TestAdvisoryLockKeysAreApart(t *testing.T) {
 			if !byName[ident.Name] {
 				t.Errorf("%s ends in Lock and is no row of lockKeys: a key declared in another form", ident.Name)
 			}
-			used[ident.Name] = true
 			return true
 		})
+		maps.Copy(used, keysTaken(file, operations))
 	}
 	for _, row := range lockKeys {
-		assert.True(t, used[row.name], "%s is a row, and no source takes it", row.name)
+		assert.True(t, used[row.name], "%s is a row of lockKeys, and no lock operation takes its key: the row's declaration is no use", row.name)
 		assert.Equal(t, row.key, keyOf(row.name), "the code reads the row's number")
 	}
+}
+
+// lockFunctions answers the functions of the sources whose body carries the statement of an advisory lock, by name:
+// a key handed to one of them is taken.
+func lockFunctions(sources []*ast.File) map[string]bool {
+	names := map[string]bool{}
+	for _, file := range sources {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			holds := false
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok && carriesLock(call) {
+					holds = true
+				}
+				return !holds
+			})
+			if holds {
+				names[fn.Name.Name] = true
+			}
+		}
+	}
+	return names
+}
+
+// keysTaken answers the identifiers handed to the lock operations of a node: a call that carries the statement
+// of an advisory lock, or calls by name a function that holds one.
+func keysTaken(node ast.Node, operations map[string]bool) map[string]bool {
+	taken := map[string]bool{}
+	ast.Inspect(node, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		var callee string
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			callee = fun.Name
+		case *ast.SelectorExpr:
+			callee = fun.Sel.Name
+		}
+		if !carriesLock(call) && !operations[callee] {
+			return true
+		}
+		for _, arg := range call.Args {
+			if ident, ok := arg.(*ast.Ident); ok {
+				taken[ident.Name] = true
+			}
+		}
+		return true
+	})
+	return taken
+}
+
+// carriesLock says whether a call carries the statement of an advisory lock: a string literal naming one.
+func carriesLock(call *ast.CallExpr) bool {
+	for _, arg := range call.Args {
+		if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING && strings.Contains(lit.Value, "advisory") {
+			return true
+		}
+	}
+	return false
 }
