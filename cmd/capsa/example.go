@@ -64,21 +64,16 @@ func exampleRefusal(dir string, err error) error {
 
 // exampleNext is the command that stores what was written, and a note where it
 // needs one. The door is read as every command reads the settings — the env
-// files in their order, then the environment. `capsa import` opens the
-// database, as every command that stores does: it is the next one where one is
-// named. A machine that reaches a server alone has no command that stores a
-// directory — `capsa mcp` alone is that server's client — so the import stands,
-// with where it runs. Where no door is named the way in is the setup in one
-// command. A configuration that does not load is not this command's to report:
-// the next one loads it again and names what is wrong.
+// files in their order, then the environment. `capsa import` opens the database,
+// as every command that stores does: it is the next one where one is named, and
+// where a server alone is named it walks that server from this machine with
+// CAPSA_TOKEN — the same command, and no note. Where no door is named the way in
+// is the setup in one command. A configuration that does not load is not this
+// command's to report: the next one loads it again and names what is wrong.
 func exampleNext(dir string) (next, note string) {
 	cfg, _, _ := capsa.LoadConfigFrom(os.Getenv("ENV_FILE"))
-	if cfg.DatabaseURL != "" {
+	if cfg.DatabaseURL != "" || cfg.ServerURL != "" {
 		return exampleImport(dir), ""
-	}
-	if cfg.ServerURL != "" {
-		return exampleImport(dir), "run it where the database is: this machine reaches a server alone (" +
-			serverEnv + "), and from here capsa mcp alone is that server's client"
 	}
 	return "capsa init --docker --bundle " + shQuote(dir) + " --slug " + exampleSlug, ""
 }

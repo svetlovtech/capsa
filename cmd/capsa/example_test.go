@@ -174,7 +174,7 @@ func TestExampleNamesTheNextCommand(t *testing.T) {
 		note     string
 	}{
 		{"a database named by the environment", [][2]string{{envDatabaseURL, aDatabase}}, false, anImport, ""},
-		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport, "run it where the database is"},
+		{"a server alone", [][2]string{{serverEnv, aServer}}, false, anImport, ""},
 		{"a database named by the default home's env file", nil, true, anImport, ""},
 		{"a database beside a server", [][2]string{{envDatabaseURL, aDatabase}, {serverEnv, aServer}}, false, anImport, ""},
 		{"no door, as on a machine that has no capsa yet", nil, false, setup, ""},

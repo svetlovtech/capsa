@@ -44,7 +44,7 @@ capsa example --dir ~/kb
 capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa init` makes the console's login and two tokens (`admin` and `agent`, shown once), imports the directory and hands the agent's token to the client — `opencode` above; [the other clients](#connect-an-mcp-client) take the same flags. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning. Ask your assistant something the example holds. To save a new decision, ask it to store it. Notes live as Markdown files in your own database.
+`capsa init` makes the console's login and two tokens (`admin` and `agent`, shown once), imports the directory and hands the agent's token to the client — `opencode` above; [the other clients](#connect-an-mcp-client) take the same flags. Word search works immediately; an [embeddings endpoint](#embeddings) adds search by meaning. OpenCode reads the token from its environment: set `CAPSA_TOKEN` to the agent's token before you ask. Ask your assistant something the example holds. To save a new decision, ask it to store it. Notes live as Markdown files in your own database.
 
 From the sources the way is a clone: the same two services, and the [weekend field guide](site/example/), a larger example bundle. The compose file reads the database's password, `CAPSA_DATABASE_PASSWORD`, from the shell's environment or the clone's `.env` and refuses to start without it.
 
