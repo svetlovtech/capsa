@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Failure, When } from './ui.jsx'
+import { handOff, joined, missUrl } from './misses-data.js'
 import './misses.css'
 
 // What the agents asked and did not find: the searches of the query log whose
@@ -12,44 +13,11 @@ import './misses.css'
 // decides nothing here: empty is the row's `results` at zero and weak is the
 // search's own `low_confidence` on the row — never a threshold of the page's.
 // The words are content: they reach Search through the page's memory alone —
-// never an address, a link or a history row.
+// never an address, a link or a history row. What is not drawing — the pages
+// joined in one list, a row's ask — is in `misses-data.js`, where a test
+// reaches it.
 
 const enc = encodeURIComponent
-
-// The windows of Search's block: seven days, as the card and the hook read
-// them, and thirty.
-export const MISS_DAYS = [7, 30]
-
-// missUrl is the list's one read: the window, the page's bound and the cursor.
-export function missUrl(days, limit, cursor) {
-  const params = new URLSearchParams({ days: String(days), limit: String(limit) })
-  if (cursor) params.set('cursor', cursor)
-  return `/api/admin/queries/misses?${params}`
-}
-
-// legsOf is where the playground runs a row's words again: the leg the search
-// was logged in — the log names the word search `fts` — and both legs for any
-// other mode, the hybrid's among them.
-export function legsOf(mode) {
-  const leg = String(mode || '').split('+')[0]
-  if (leg === 'fts' || leg === 'word') return ['word']
-  if (leg === 'vector') return ['vector']
-  return ['vector', 'word']
-}
-
-// The way from Today's card to Search: the words wait in the page's memory
-// until the screen mounts and takes them.
-let waiting = null
-
-export function handOff(row) {
-  waiting = { text: row.query, legs: legsOf(row.mode), bundle: row.bundle || '' }
-}
-
-export function takeAsk() {
-  const ask = waiting
-  waiting = null
-  return ask
-}
 
 // outcome is what the newest ask answered, in the row's own terms.
 function outcome(row) {
@@ -82,13 +50,15 @@ function MissRow({ row, onAsk }) {
         </span>
       )}
       <span className="miss-meta">
-        {row.bundle ? (
-          <>
-            <Link to={`/browse/${enc(row.bundle)}`} className="miss-bundle">
-              {icon('folder')}
-              {row.bundle}
-            </Link>
-          </>
+        {row.bundle_gone ? (
+          // The base was deleted after the search was logged: the row is of
+          // that base — not of every base — and there is no catalogue to go to.
+          <span className="miss-bundle">a deleted base</span>
+        ) : row.bundle ? (
+          <Link to={`/browse/${enc(row.bundle)}`} className="miss-bundle">
+            {icon('folder')}
+            {row.bundle}
+          </Link>
         ) : (
           <span className="miss-bundle">every base</span>
         )}
@@ -124,7 +94,7 @@ export function MissList({ data, onAsk }) {
       </p>
       <ol className="misses">
         {data.rows.map((row) => (
-          <MissRow key={[row.query, row.tool, row.mode, row.bundle].join('\u0000')} row={row} onAsk={onAsk} />
+          <MissRow key={[row.query, row.tool, row.mode, row.bundle_gone ? '!' : '', row.bundle].join('\u0000')} row={row} onAsk={onAsk} />
         ))}
       </ol>
     </>
@@ -152,8 +122,9 @@ export default function Misses({ days = 7, limit = 20, heading, id, foot, head, 
       live = false
     }
   }, [days, limit, asked])
-  // The first page carries the window's counts; the rows are every page's.
-  const data = pages.length > 0 ? { ...pages[0], rows: pages.flatMap((p) => p.rows) } : null
+  // The first page carries the window's counts; the rows are every page's; the
+  // continuation is the last page's.
+  const data = joined(pages)
   return (
     <section className="panel" aria-labelledby={id}>
       <header className="panel-head">

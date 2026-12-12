@@ -137,8 +137,9 @@ person — the loop an agent cannot close alone: the searches of the last seven
 days whose newest ask found nothing (`results` at zero) or found weakly — the
 search's own `low_confidence` on the row, never a threshold of the page's — the
 empty first, at most five, from `GET /api/admin/queries/misses`. A row: the
-words, the base as a way to its catalogue, «asked N times», what was found and
-how long ago. The line above the rows says the searches of the window and how
+words, the base as a way to its catalogue — «a deleted base» for one that is
+gone, which is no way anywhere and is never read as every base —, «asked N
+times», what was found and how long ago. The line above the rows says the searches of the window and how
 many of them are on the list: the counts are of searches, so a wording asked
 five times is five of them behind one row, and the sentence reads true beside
 the hook's. The words are the way to read what the search answered: Search
@@ -200,9 +201,12 @@ Under the hits stands the one home of **what they asked and did not find**
 (`ui/src/misses.jsx`): the list of Today's card whole, twenty rows and more by
 the cursor, in a window of seven days or thirty — two quiet choices. A row's
 words run on the screen at once, in the leg the search was logged with and in
-its base; its base is a way to the catalogue. The block is asked when the
-screen opens, beside the screen's own reads; a failure of the block is its own
-line and the screen stands.
+its own base — the picker shows the row's —; its base is a way to the catalogue.
+The block is asked when the screen opens, beside the screen's own reads; «More»
+carries the continuation of the page the list ends with, so no page is read
+twice and the last one ends the control; the counts stay the first page's, and
+every page is read in the window the first page fixed. A failure of the block is
+its own line and the screen stands.
 
 ```
 Search
@@ -703,7 +707,8 @@ shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
 `search.jsx`, `browse.jsx` with `reader.jsx` (the catalogue, the reader and the
 editor) and `diff.js` (the line diff of two texts, drawn by the compare of the
 versions), `map.jsx`, `hygiene.jsx`, `board.jsx`, `logs.jsx`, `misses.jsx` (what the agents
-asked and did not find: a card on Today, the whole list on Search),
+asked and did not find: a card on Today, the whole list on Search) with
+`misses-data.js` (its pages joined in one list, and a row's ask),
 `pulse.jsx`, `state.jsx`, `tokens.jsx`. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces; a screen whose own pieces outgrow
 it has a stylesheet beside it.

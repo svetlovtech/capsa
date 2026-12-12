@@ -6,7 +6,8 @@ import { BASE, Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 import { defaultChoice } from './status-lines.js'
-import Misses, { MISS_DAYS, legsOf, takeAsk } from './misses.jsx'
+import Misses from './misses.jsx'
+import { MISS_DAYS, askOf, takeAsk } from './misses-data.js'
 import * as walker from './walker.js'
 
 // The search playground: the query an agent sent, run leg by leg — the
@@ -198,12 +199,15 @@ export default function SearchScreen({ me }) {
   // denied: a row was asked of a session that is not answered the query log.
   const [denied, setDenied] = useState(false)
 
-  async function run(query, chosen = legs, withRerank = rerank) {
+  // base is the base the search is of: the picker's for a search of the
+  // user's own, and a row's own for a row of the list under the hits — never
+  // the picker's state read by this closure, which is a render behind.
+  async function run(query, chosen = legs, withRerank = rerank, base = bundle) {
     replay.current += 1
     const params = new URLSearchParams({ q: query, limit: String(limit) })
     // Default sends no rerank: the switch of each leg that answers decides.
     if (withRerank === 'on' || withRerank === 'off') params.set('rerank', withRerank)
-    if (bundle) params.set('bundle', bundle)
+    if (base) params.set('bundle', base)
     setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading' }])))
     await Promise.all(
       chosen.map(async (id) => {
@@ -264,13 +268,16 @@ export default function SearchScreen({ me }) {
   }, [])
 
   // A row of the block under the hits: its words run here, in the legs its
-  // search was logged with and in its base.
+  // search was logged with and in its own base — the picker then shows the
+  // row's base. The ask carries the base to `run` itself: the picker's state
+  // set here is a render away, and a row of a base other than the picker's
+  // would be searched in the picker's.
   function askRow(row) {
-    const chosen = legsOf(row.mode)
+    const { text, legs: chosen, bundle: base } = askOf(row)
     setLegs(chosen)
-    setBundle(row.bundle || '')
-    setText(row.query)
-    run(row.query, chosen)
+    setBundle(base)
+    setText(text)
+    run(text, chosen, rerank, base)
   }
 
   // The effect runs once, with the first render's lookup: the ref keeps the

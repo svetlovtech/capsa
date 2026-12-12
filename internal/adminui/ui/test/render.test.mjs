@@ -101,6 +101,11 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(rows, /<span>asked <span class="num">4<\/span> times<\/span><span class="miss-outcome">found nothing<\/span>/)
   assert.match(rows, /<span class="miss-bundle">every base<\/span>/)
   assert.match(rows, /<span>asked <span class="num">1<\/span> time<\/span><span class="miss-outcome">a weak answer · 3 hits<\/span>/)
+  // A base deleted after the search was logged is said so: the row is not of
+  // every base, and it is no way to a catalogue.
+  const gone = misses({ ...window, empty: 0, weak: 0, words: 1, rows: [{ query: 'roll back', bundle_gone: true, mode: 'fts', times: 1, results: 0, last_at: '2026-01-07T09:00:00Z' }] })
+  assert.match(gone, /<span class="miss-bundle">a deleted base<\/span>/)
+  assert.doesNotMatch(gone, /every base|href="\/admin\/browse\//)
   // Nothing of the page's own — a comment, a note of the code — is a row's text.
   assert.doesNotMatch(rows, /\/\//)
   // A row keeps no token's id, no hit and no latency: none is in the list.
