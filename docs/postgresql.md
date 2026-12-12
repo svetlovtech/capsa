@@ -439,8 +439,9 @@ none.
   base's; the base's own row stays in it as the registry's. A failure before
   that commit leaves the home as it was and drops the database that was made;
   one that could not be dropped is dropped by the next move, for no registry
-  row names it. A write of the base that waited for a move is refused by name
-  and writes nothing: sent again, it lands in the base's database.
+  row names it. A write of the base that waited for a move — a concept's
+  write, a list — is read and written again in the database the registry
+  names, and nothing lands in the home.
 - **A database dropped by hand.** Every path of the base answers 503 naming the
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.
