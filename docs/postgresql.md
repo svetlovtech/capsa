@@ -1054,9 +1054,8 @@ audit row: an edge is not knowledge.
 | `NearOf` | the concept by `id`; its edges by `src_id` and `embedding_model` | the primary key of `near_edges` |
 | `CountNearWaiting` | `near_queued` is set | `concepts_waiting_for_near` |
 
-Here a mean is a vector like any
-other and `pgvector` compares it: one statement is the search, the ranking and
-the write.
+A mean is a vector like any other and `pgvector` compares it: the second
+statement is the search, the ranking and the write.
 
 - `NearOf` is one statement: the concept, the edges the identity made and their
   targets that are still current, the nearest first and at most the limit.
