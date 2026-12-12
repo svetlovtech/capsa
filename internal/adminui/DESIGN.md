@@ -584,7 +584,14 @@ do not fit scrolls inside its wrapper. The price is named: Tokens' columns sum t
 Users is not cut: under 760px a user is a card (`users.css`) — the login and the
 role with the door, the bases as chips, when the account was made, and the actions
 as a row — for its last column is every action, and a cut put them out of reach
-(measured in headless Chromium at 390, 2026-12-12).
+(measured in headless Chromium at 390, 2026-12-12). The five wide tables of
+Hygiene are cards too (`hygiene.css`): the list was cut by 223px at 390, the
+tables by folder, by type and by writer by 277px each and the
+findings by 193px, where the wrapper is 356 (measured the same day). A bundle, a
+folder, a type or a writer is the title of its card and every count under it is
+named by its column; a finding is its severity, its rule and its line on one
+row, then its path, its message and its fix. Its two-column tables — a key and
+how many — stay tables.
 
 ### Time
 
