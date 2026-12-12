@@ -1,0 +1,93 @@
+/* The Users screen under 760px (users.jsx): a user is a card, not a row. The
+   table's six columns do not fit a phone — measured in headless Chromium at
+   390, 2026-12-12: the Changes column was cut at the card's edge and its
+   buttons were out of reach, and the age broke a word a line. The narrow
+   screen keeps a table's first column and scrolls the rest inside the
+   wrapper; here the rest is every action, so a row is laid out as a card:
+   the login and the role on the head line with the door, the bases as chips,
+   when the account was made, and the actions as a row that wraps. A cell
+   carries its column's name (`data-label`, users.jsx); the head stays in the
+   table for a reader of the page, hidden to the eye alone. */
+
+@media (max-width: 760px) {
+  .table.table-users,
+  .table.table-users tbody {
+    display: block;
+  }
+
+  /* The head to the eye alone: a screen reader still has each cell's column. */
+  .table.table-users thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table.table-users tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'login role door'
+      'bases bases bases'
+      'made made made'
+      'changes changes changes';
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .table.table-users tr:last-child {
+    border-bottom: 0;
+  }
+
+  /* The sticky first column is a column no more: a cell is a block of the
+     card, on the wrapper's own surface. */
+  .table.table-users td {
+    position: static;
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .table.table-users td:nth-child(1) {
+    grid-area: login;
+  }
+
+  .table.table-users td:nth-child(2) {
+    grid-area: role;
+  }
+
+  .table.table-users td:nth-child(3) {
+    grid-area: bases;
+  }
+
+  .table.table-users td:nth-child(4) {
+    grid-area: made;
+  }
+
+  .table.table-users td:nth-child(5) {
+    grid-area: door;
+  }
+
+  .table.table-users td:nth-child(6) {
+    grid-area: changes;
+  }
+
+  /* The age names what it dates: the column's own word before it. */
+  .table.table-users td:nth-child(4)::before {
+    content: attr(data-label);
+    margin-right: var(--space-2);
+    color: var(--color-muted);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+
+  /* An age is two short words: it stands on one line in a card. */
+  .table.table-users time {
+    white-space: nowrap;
+  }
+}

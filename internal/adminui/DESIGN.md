@@ -263,7 +263,10 @@ here. The deletion asks for the slug to be typed again — an owner's hand must,
 administrator's may leave it empty. A member below `owner` on a base is told in a
 line whose hand it is, a base not given is never asked, and a 409 of a member who
 would be left with no base is the server's detail as a sentence. The switcher's
-fourth name is in the rail for every member: a reader's page is the line.
+fourth name is in the rail for every member: a member below `owner` reads the page
+in the order of every screen — the heading, the sentence of whose hand it is, the
+switcher — and under it the way onward, the base's catalogue; a base not given is
+the sentence and the way back.
 
 **Tasks** (`/board`, `/board/<slug>`). The Board answers what is moving, what is next
 and what needs a person. The server names the lane of every card and the page draws it:
@@ -535,6 +538,11 @@ Every screen has each of the five.
 | a control | the sans at 13px in a 4px radius; one primary a view; the loud red on a destructive confirm alone |
 | prose | the sans at 14px/1.65, a 72ch measure |
 
+A section of a screen stands the 32px of the scale from the one before it,
+whatever ends that one. A line of help or an action row that ends a section keeps
+that space under it (`styles.css`, `.view > section > .help:last-child`): a heading
+never stands against a button.
+
 Above the fold — 900px high at 1440 — a screen answers its task without a scroll:
 Today in its hero and its totals, Search in its form and first hits, System in its
 sentence and figures, Tasks in the first card of
@@ -571,7 +579,11 @@ wins over it); a path's is twelve (`logs.css`, `.table td.logs-path`); the line 
 a token's tool groups is 7rem (`tokens.css`, `.cell-note`). A table whose columns
 do not fit scrolls inside its wrapper. The price is named: Tokens' columns sum to
 617px at 820, where the wrapper is 544, so its table is cut there by 73px
-(measured in headless Chromium at 390, 360 and 820, 2026-12-07).
+(measured in headless Chromium at 390, 360 and 820, 2026-12-07). The table of
+Users is not cut: under 760px a user is a card (`users.css`) — the login and the
+role with the door, the bases as chips, when the account was made, and the actions
+as a row — for its last column is every action, and a cut put them out of reach
+(measured in headless Chromium at 390, 2026-12-12).
 
 ### Time
 
