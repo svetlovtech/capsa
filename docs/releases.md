@@ -56,9 +56,9 @@ file.
 - **A pull request** builds each leg, proves it and pushes nothing.
 
 The all-in-one image is not in the registry job's `needs`: an entry of the
-server's is not held back by it. Until a release has published `latest` under
-this name, the install commands here and in the README name `17`; `v0.6.0` is
-the first release to publish it, and they move to `latest` once it has.
+server's is not held back by it. A release publishes `latest` under this
+name — `v0.6.0` was the first that did — and the install commands here and
+in the README name `latest`.
 
 ## The two names, and the two they had first
 
@@ -103,7 +103,7 @@ laptop, a demonstration and a branch's tests — and what it holds is
 | Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | Scoop reads `capsa.json` from this repository; amd64 and arm64; the `.zip` from the release works without Scoop |
 | macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | a cask installed from a URL is not upgraded by `brew upgrade`: re-run the command; the binary is not signed with an Apple Developer ID, and the cask clears the quarantine flag |
 | Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa-server:X.Y.Z` | `docker compose up` of the compose file alone is the first setup, with `CAPSA_DATABASE_PASSWORD` in the environment or the `.env` beside it: the file refuses to start without it |
-| Anywhere with Docker, all in one | `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:17` | The database and capsa in one container, the cluster on the volume; the two passwords are the operator's. The console answers on the host's network alone (`--network host`; `PGPORT` when the host has a PostgreSQL on `5432`) |
+| Anywhere with Docker, all in one | `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` | The database and capsa in one container, the cluster on the volume; the two passwords are the operator's. The console answers on the host's network alone (`--network host`; `PGPORT` when the host has a PostgreSQL on `5432`) |
 | From source | `go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z` | Go 1.27 |
 
 ## Not built, and what it takes

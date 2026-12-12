@@ -126,6 +126,22 @@ test('a member below owner reads a base in the order of every screen — the hea
   assert.match(page, /<Link to="\/base">All bases<\/Link>/)
 })
 
+test('a fold of the diff keeps its node when it opens: its key is its number, and its button says whether it is open', () => {
+  const jsx = source('browse.jsx')
+  const part = jsx.slice(jsx.indexOf('function DiffPart('), jsx.indexOf('function DiffLine('))
+  assert.match(part, /<li key=\{`f\$\{row\.fold\}`\} className="diff-fold">/)
+  assert.match(part, /aria-expanded=\{open\.has\(key\(row\.fold\)\)\}/)
+  // The sign is drawn and the word is the line's name: never the colour alone.
+  const line = jsx.slice(jsx.indexOf('function DiffLine('), jsx.indexOf('function Versions('))
+  assert.match(line, /'aria-label': `\$\{word\} line \$\{line\.n\}: \$\{line\.text\}`/)
+  assert.match(line, /aria-hidden="true"/)
+  // The versions are compared by the two routes that exist: no other is asked.
+  const versions = jsx.slice(jsx.indexOf('function Versions('), jsx.indexOf('// Facts are'))
+  assert.match(versions, /\/versions\/\$\{encPath\(view\.path\)\}/)
+  assert.equal((versions.match(/\/version\/\$\{/g) || []).length, 2)
+  assert.match(versions, /\{may && one\.data\.version !== view\.version && \(/)
+})
+
 test('the catalogue reads at its width: the filters are a row above the two panes, a row is a title, its chip at the right and its path on one line, and the document keeps its column', () => {
   const css = source('browse.css')
   const page = source('browse.jsx')

@@ -6,7 +6,7 @@
   color: var(--color-muted);
   margin: -4px 0 18px;
 }
-.today-head .btn { margin-top: -24px; border-color: var(--color-border); box-shadow: var(--elevation); font-size: var(--text-sm) }
+.today-head .btn { margin-top: -24px; border-color: var(--color-border); box-shadow: var(--elevation); font-size: var(--type-body) }
 .overview {
   position: relative;
   isolation: isolate;
@@ -32,19 +32,19 @@
 .overview a:hover { text-decoration: underline }
 .overview dd {
   margin: 6px 0 0;
-  font-size: clamp(2rem, 3.2vw, 3.25rem);
+  font-size: var(--type-total);
   font-weight: 560;
   letter-spacing: -.035em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.overview dd small { color: var(--poster-muted); font-size: 1.1rem; letter-spacing: normal; font-weight: 460 }
-.fraction { margin-top: 8px; font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--poster-muted) }
+.overview dd small { color: var(--poster-muted); font-size: var(--type-card); letter-spacing: normal; font-weight: 460 }
+.fraction { margin-top: 8px; font-size: var(--type-label); font-variant-numeric: tabular-nums; color: var(--poster-muted) }
 .fraction progress { width: 114px; height: 5px; accent-color: var(--signal); appearance: none; background: var(--poster-track); border: none; border-radius: 6px; overflow: hidden }
 .fraction progress::-webkit-progress-bar { background: var(--poster-track) }
 .fraction progress::-webkit-progress-value { background: var(--signal) }
 .fraction progress::-moz-progress-bar { background: var(--signal) }
-.service-line { flex-wrap: wrap; gap: 10px 24px; width: 75%; margin-top: 21px; font-size: var(--text-sm); color: var(--poster-muted) }
+.service-line { flex-wrap: wrap; gap: 10px 24px; width: 75%; margin-top: 21px; font-size: var(--type-body); color: var(--poster-muted) }
 .service-line a:last-child { color: var(--signal-soft) }
 .online { color: var(--positive); font-weight: 580 }
 .today { display: grid; grid-template-columns: minmax(0,1.13fr) minmax(0,1fr); gap: 20px; align-items: start; margin-top: 20px }
@@ -58,12 +58,12 @@
 .today-what, .today-task-name, .today-state { min-width: 0; overflow-wrap: anywhere }
 .today-what a, .today-what strong { color: var(--color-fg); text-decoration: none; font-weight: 590 }
 .today-what a:hover { text-decoration: underline; color: var(--color-accent) }
-.today-rows .when { color: var(--color-muted); font: var(--text-sm) var(--font-body) }
+.today-rows .when { color: var(--color-muted); font: var(--type-body) var(--font-body) }
 .show-all.btn { margin: 6px 12px; color: var(--color-accent) }
 .today-task { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 15px 22px; text-decoration: none; color: var(--color-fg) }
 .today-task-title, .today-task-path { display: block }
 .today-task-title { font-weight: 610 }
-.today-task-path, .today-state, .today-counts { font-size: var(--text-sm); color: var(--color-muted) }
+.today-task-path, .today-state, .today-counts { font-size: var(--type-body); color: var(--color-muted) }
 .today-state { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; justify-content: end }
 .today-state.ready .today-held { color: var(--color-success); background: var(--color-success-soft) }
 .today-held { color: var(--color-fg); background: var(--color-surface); border-radius: 6px; padding: 3px 8px; font-weight: 570 }
@@ -81,11 +81,11 @@
   .overview dl, .service-line { width: 100% }
 }
 @media (max-width: 760px) {
-  .today-head { margin: 1px 0 16px; font-size: var(--text-sm) }
+  .today-head { margin: 1px 0 16px; font-size: var(--type-body) }
   .today-head .btn { margin-top: -20px; min-height: 42px }
   .overview { padding: 20px }
   .overview dl { column-gap: 36px }
-  .overview dt { font-size: var(--text-sm) }
+  .overview dt { font-size: var(--type-body) }
   .overview .weave { width: 65%; right: -32%; opacity: .2 }
   .service-line { gap: 10px 16px }
   .today-rows li { padding: 13px 15px; gap: 9px }
@@ -96,7 +96,7 @@
   .overview dl { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 22px 12px }
   .overview dl > div:last-child { grid-column: 1 / -1 }
   .overview .weave { top: 43%; right: -34%; width: 82%; opacity: .5 }
-  .overview dd { font-size: 1.9rem }
+  .overview dd { font-size: var(--type-figure) }
   .service-line { width: fit-content; gap: 8px 16px; background: var(--poster); border-radius: 6px; position: relative }
   .today-head { margin-top: 6px }
   .today-head .btn { margin-top: 0 }
