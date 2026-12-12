@@ -22,6 +22,12 @@ var (
 	// ErrNotEmpty: the target of a restore holds a table of its own. A restore goes into an empty database alone, and
 	// nothing is written.
 	ErrNotEmpty = errors.New("the database is not empty")
+	// ErrNoCreatedB: the role may not make a database (CREATEDB) that a restore has to make for a base of the archive,
+	// and the archive is refused with nothing written. The error names the grant an administrator runs.
+	ErrNoCreatedB = errors.New("the role may not make a database")
+	// ErrNoTemplate: the template a base's database is made from is missing, and the archive is refused with nothing
+	// written. The error names the statements an administrator runs.
+	ErrNoTemplate = errors.New("the template database is missing")
 	// The audit row of a restore names the command and its own action.
 	restoreActor  = "cli:restore"
 	restoreAction = "backup.restore"
@@ -89,28 +95,76 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 			_ = db.Close()
 		}
 	}()
-	migs := make([][]Migration, 0, len(a.Manifest.Databases))
-	for _, d := range a.Manifest.Databases {
-		src, err := targetOf(&d, byName, targets[0], opt)
+	home := targets[0]
+	srcs := make([]Source, 0, len(a.Manifest.Databases))
+	for i := range a.Manifest.Databases {
+		src, err := targetOf(&a.Manifest.Databases[i], byName, home, opt)
 		if err != nil {
 			return Manifest{}, err
 		}
-		held, err := heldMigrations(&d, known)
+		srcs = append(srcs, src)
+	}
+	homeDB, err := Open(home.URL)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%s: %w", home.Name, err)
+	}
+	opened = append(opened, homeDB)
+	// Every ledger is held against this capsa's migrations first: nothing of the archive is replayable or nothing is.
+	migs := make([][]Migration, 0, len(a.Manifest.Databases))
+	for i := range a.Manifest.Databases {
+		held, err := heldMigrations(&a.Manifest.Databases[i], known)
 		if err != nil {
-			return Manifest{}, fmt.Errorf("%s: %w", d.Name, err)
+			return Manifest{}, fmt.Errorf("%s: %w", a.Manifest.Databases[i].Name, err)
 		}
 		migs = append(migs, held)
-		db, err := Open(src.URL)
+	}
+	lacking, err := lackingOf(ctx, homeDB, a.Manifest.Databases)
+	if err != nil {
+		return Manifest{}, err
+	}
+	pools := make([]*sql.DB, len(a.Manifest.Databases))
+	// Every database that stands is read to be empty before anything is made.
+	for i := range a.Manifest.Databases {
+		if slices.Contains(lacking, a.Manifest.Databases[i].Name) {
+			continue
+		}
+		db, err := Open(srcs[i].URL)
 		if err != nil {
-			return Manifest{}, fmt.Errorf("%s: %w", d.Name, err)
+			return Manifest{}, fmt.Errorf("%s: %w", a.Manifest.Databases[i].Name, err)
 		}
 		opened = append(opened, db)
+		pools[i] = db
 		if err := requireEmpty(ctx, db); err != nil {
-			return Manifest{}, fmt.Errorf("%s: %w", d.Name, err)
+			return Manifest{}, fmt.Errorf("%s: %w", a.Manifest.Databases[i].Name, err)
+		}
+	}
+	made, err := makeLacking(ctx, home, homeDB, lacking)
+	if err != nil {
+		return Manifest{}, err
+	}
+	loaded := false
+	defer func() {
+		// A run that fails takes back the databases it made: the server is as it found it.
+		if !loaded {
+			for _, name := range made {
+				_ = dropDatabase(context.WithoutCancel(ctx), homeDB, name)
+			}
+		}
+	}()
+	for _, name := range lacking {
+		i := slices.IndexFunc(a.Manifest.Databases, func(d DatabaseBackup) bool { return d.Name == name })
+		db, err := Open(srcs[i].URL)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("%s: %w", name, err)
+		}
+		opened = append(opened, db)
+		pools[i] = db
+		if err := requireEmpty(ctx, db); err != nil {
+			return Manifest{}, fmt.Errorf("%s: %w", name, err)
 		}
 	}
 	for i, d := range a.Manifest.Databases {
-		err := restoreDatabase(ctx, file, opened[i], &d, a.Bytes[i], a.Sequences[i], migs[i], a.Manifest.SHA256)
+		err := restoreDatabase(ctx, file, pools[i], &d, a.Bytes[i], a.Sequences[i], migs[i], a.Manifest.SHA256)
 		switch {
 		case err == nil:
 		case i == 0:
@@ -120,7 +174,131 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 				strings.Join(namesOf(a.Manifest.Databases[:i]), ", "))
 		}
 	}
+	loaded = true
 	return a.Manifest, nil
+}
+
+// lackingOf is every base's database of the archive that the home's server does not have, in the archive's order.
+func lackingOf(ctx context.Context, homeDB *sql.DB, databases []DatabaseBackup) ([]string, error) {
+	var bases []string
+	for _, d := range databases {
+		if d.Base {
+			bases = append(bases, d.Name)
+		}
+	}
+	if len(bases) == 0 {
+		return nil, nil
+	}
+	stands, err := databasesOf(ctx, homeDB)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(bases, func(name string) bool { return stands[name] }), nil
+}
+
+// makeLacking makes, before anything is loaded, every base's database the home's server lacks (lackingOf): from
+// the template — a copy of its files, the two extensions with them — and emptied of the tables the copy holds, for
+// a restore goes into an empty database and makes the schema from the archive's ledger. The role is asked first
+// what the making needs, CREATEDB and then the template: each that is missing is the refusal that names what an
+// administrator runs, as the making of a base refuses. What was made is taken back when the making fails half-way,
+// and a take-back that fails is answered beside the cause. It names the databases it made.
+func makeLacking(ctx context.Context, home Source, homeDB *sql.DB, lacking []string) (made []string, err error) {
+	if len(lacking) == 0 {
+		return nil, nil
+	}
+	takeBack := func(what error) error {
+		var left []string
+		for _, name := range made {
+			if dropErr := dropDatabase(context.WithoutCancel(ctx), homeDB, name); dropErr != nil {
+				what = errors.Join(what, fmt.Errorf("the database %s it made stands: %w", name, dropErr))
+				left = append(left, name)
+			}
+		}
+		made = left
+		return what
+	}
+	role, may, err := createDatabaseRight(ctx, homeDB)
+	if err != nil {
+		return nil, err
+	}
+	if !may {
+		return nil, fmt.Errorf("%w: the role %s; an administrator runs ALTER ROLE %s CREATEDB", ErrNoCreatedB, role, role)
+	}
+	templateStands, err := hasDatabase(ctx, homeDB, store.TemplateDatabase)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", store.TemplateDatabase, err)
+	}
+	if !templateStands {
+		return nil, fmt.Errorf("%w: capsa serve makes it at its start; an administrator runs %s — %s", ErrNoTemplate,
+			store.TemplateStatements, store.TemplateOwnership)
+	}
+	for _, name := range lacking {
+		if err := createDatabase(ctx, homeDB, name, store.TemplateDatabase); err != nil {
+			return made, takeBack(fmt.Errorf("the database %s of a base: %w", name, err))
+		}
+		made = append(made, name)
+		dsn, err := InDatabase(home.URL, name)
+		if err == nil {
+			err = emptyTheCopy(ctx, dsn)
+		}
+		if err != nil {
+			return made, takeBack(fmt.Errorf("the database %s of a base: %w", name, err))
+		}
+	}
+	return made, nil
+}
+
+// databasesOf is the names of the databases of the home's server.
+func databasesOf(ctx context.Context, q querier) (map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT datname FROM pg_database`)
+	if err != nil {
+		return nil, fmt.Errorf("the server's databases: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]bool, 16)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("the server's databases: %w", mapErr(err))
+		}
+		out[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("the server's databases: %w", mapErr(err))
+	}
+	return out, nil
+}
+
+// emptyTheCopy drops from a database made from the template every table it holds that no extension owns: the copy
+// carried the schema at the template's head, and the archive's ledger makes the schema anew. What an extension
+// made, and the server's own, stands.
+func emptyTheCopy(ctx context.Context, dsn string) error {
+	db, err := Open(dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = conn.Close() }()
+	rels, err := relations(ctx, conn)
+	if err != nil {
+		return err
+	}
+	for _, r := range rels {
+		if r.extension || slices.Contains(systemSchemas, r.schema) {
+			continue
+		}
+		if r.kind != "r" || r.partition {
+			return fmt.Errorf("the copy of the template holds %s.%s, which is not an ordinary table", r.schema, r.name)
+		}
+		if _, err := conn.ExecContext(ctx, `DROP TABLE `+pgx.Identifier{r.schema, r.name}.Sanitize()+` CASCADE`); err != nil {
+			return fmt.Errorf("the table %s of the copy: %w", r.name, mapErr(err))
+		}
+	}
+	return emptyTarget(ctx, conn)
 }
 
 // targetOf is where a database of the archive is restored: one the configuration names is today's target, by its

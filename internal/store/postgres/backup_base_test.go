@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -244,18 +245,10 @@ func emptyAround(t *testing.T, live Source, names ...string) {
 	}
 }
 
-// A base's database that stands — on the home's server, under the archive's name, empty with the two extensions —
-// is a target as the home is: the home is loaded first and each base after it, and every table stands where the
-// archive had it, the registry naming the bases.
-func TestARestoreBringsEveryBaseBackWhereTheArchiveHadIt(t *testing.T) {
-	path, m, names := archiveWithBases(t)
-	live := home(emptyWithExtensions(t))
-	emptyAround(t, live, names...)
-
-	restored, err := restoreOfOpt(t, path, RestoreOptions{PerBase: true}, live)
-	require.NoError(t, err)
-	assert.Equal(t, m, restored)
-
+// everyTableWhereTheArchiveHadIt reads each database of a restored archive — the home, and each base's on the
+// home's server — and holds its tables, its one audit row of the restore and the registry against the manifest.
+func everyTableWhereTheArchiveHadIt(t *testing.T, live Source, m *Manifest) {
+	t.Helper()
 	for i, d := range m.Databases {
 		src := Source{Name: d.Name, URL: live.URL}
 		if d.Base {
@@ -276,10 +269,102 @@ func TestARestoreBringsEveryBaseBackWhereTheArchiveHadIt(t *testing.T) {
 		require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_log WHERE action = 'backup.restore'`).Scan(&rows))
 		assert.Equal(t, int64(1), rows, "%s: one audit row of the restore", d.Name)
 		if !d.Base {
-			require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM bundles WHERE database IS NOT NULL`).Scan(&rows))
+			require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM bundles WHERE database IS not NULL`).Scan(&rows))
 			assert.Equal(t, int64(2), rows, "the registry of the home names the two bases")
 		}
 	}
+}
+
+// A base's database that stands — on the home's server, under the archive's name, empty with the two extensions —
+// is a target as the home is: the home is loaded first and each base after it, and every table stands where the
+// archive had it.
+func TestARestoreBringsEveryBaseBackWhereTheArchiveHadIt(t *testing.T) {
+	path, m, names := archiveWithBases(t)
+	live := home(emptyWithExtensions(t))
+	emptyAround(t, live, names...)
+
+	restored, err := restoreOfOpt(t, path, RestoreOptions{PerBase: true}, live)
+	require.NoError(t, err)
+	assert.Equal(t, m, restored)
+	everyTableWhereTheArchiveHadIt(t, live, &m)
+}
+
+// A fresh installation — an empty home with the two extensions and no base's database — and a template at the head:
+// the restore makes each base's database from it, empty with the two extensions, before anything is loaded, and
+// leaves the template as it stood.
+func TestARestoreMakesABaseDatabaseTheServerLacks(t *testing.T) {
+	path, m, names := archiveWithBases(t)
+	livePG := emptyWithExtensions(t)
+	live := home(livePG)
+	templateAtHead(t, livePG, live, store.TemplateDatabase)
+	for _, name := range names {
+		t.Cleanup(func() {
+			_, _ = livePG.DB(t).ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+		})
+	}
+
+	restored, err := restoreOfOpt(t, path, RestoreOptions{PerBase: true}, live)
+	require.NoError(t, err)
+	assert.Equal(t, m, restored)
+	everyTableWhereTheArchiveHadIt(t, live, &m)
+	for _, name := range names {
+		stands, err := hasDatabase(t.Context(), livePG.DB(t), name)
+		require.NoError(t, err)
+		assert.True(t, stands, "%s was made", name)
+	}
+}
+
+// templateAtHead leaves a template as a start does: made from template0 with the two extensions, and brought to
+// the head of the migrations by one open. It is dropped whatever the test ends with.
+func templateAtHead(t *testing.T, p *testdb.PG, home Source, name string) {
+	t.Helper()
+	templateOf(t, p, p.DB(t), name)
+	db, err := Open(mustInDatabase(t, home.URL, name))
+	require.NoError(t, err)
+	st, err := NewDim(t.Context(), db, uint(about.Width))
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+}
+
+// A role that may not make a database, and a server without the template: the restore is refused with what is
+// missing and the statement an administrator runs, before anything is written — no database is made, and the home
+// holds no table.
+func TestARestoreRefusesToMakeWhatTheRoleMayNot(t *testing.T) {
+	const role = "pgdb_restore_limited"
+	t.Run("the role has no CREATEDB", func(t *testing.T) {
+		path, _, names := archiveWithBases(t)
+		livePG := emptyWithExtensions(t)
+		live := home(livePG)
+		templateAtHead(t, livePG, live, store.TemplateDatabase)
+		db := livePG.DB(t)
+		_, err := db.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER NOCREATEDB`)
+		require.NoError(t, err)
+		t.Cleanup(func() { dropRole(t, db, role) })
+		u, err := url.Parse(live.URL)
+		require.NoError(t, err)
+		u.User = url.User(role)
+
+		_, err = restoreOfOpt(t, path, RestoreOptions{PerBase: true}, Source{Name: HomeName, URL: u.String()})
+		require.ErrorIs(t, err, ErrNoCreatedB)
+		assert.Contains(t, err.Error(), "ALTER ROLE "+role+" CREATEDB")
+		stands, err := hasDatabase(t.Context(), db, names[0])
+		require.NoError(t, err)
+		assert.False(t, stands, "nothing was made")
+		untouched(t, live)
+	})
+	t.Run("no template", func(t *testing.T) {
+		path, _, names := archiveWithBases(t)
+		livePG := emptyWithExtensions(t)
+		live := home(livePG)
+
+		_, err := restoreOfOpt(t, path, RestoreOptions{PerBase: true}, live)
+		require.ErrorIs(t, err, ErrNoTemplate)
+		assert.Contains(t, err.Error(), store.TemplateStatements)
+		stands, err := hasDatabase(t.Context(), livePG.DB(t), names[0])
+		require.NoError(t, err)
+		assert.False(t, stands, "nothing was made")
+		untouched(t, live)
+	})
 }
 
 // restoreOfOpt is restoreOf under the options given.
