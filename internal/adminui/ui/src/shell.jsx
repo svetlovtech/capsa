@@ -37,8 +37,7 @@ import { BarNews, FootRelease, useRelease } from './release.jsx'
 // screen where the switcher has more than one, and the instance's address at
 // the right.
 //
-// Under 760px the rail is one control (styles.css): «Menu · <the current
-// section>» in the bar's one row, opening these as a list under it; over
+// Under 760px the rail is one control (styles.css): «Menu» in the bar's one row, opening these as a list under it; over
 // it the control is not drawn and the rail shows the list. Escape closes the
 // list and returns the focus to the control; a choice closes it, and the focus
 // goes to the screen's heading. The control's aria-expanded says the state.
@@ -48,25 +47,25 @@ import { BarNews, FootRelease, useRelease } from './release.jsx'
 // Administration. The shell is given /me's answer as `me`.
 const SECTIONS = [
   { path: '/', label: 'Today', glyph: 'today', task: 'What happened since I was here.' },
-  { path: '/search', label: 'Search', glyph: 'search', task: 'Is the search any good for Y; what the agent gets.' },
+  { path: '/search', label: 'Search', glyph: 'search', task: 'Compare word and vector matches and inspect results.' },
   {
     path: '/browse',
     label: 'Memory',
     glyph: 'stack',
     screens: MEMORY_SCREENS,
-    task: 'What is in it — find a concept, read it, fix it; a bundle at a glance.',
+    task: 'Browse bundles, edit notes and explore connections.',
   },
-  { path: '/board', label: 'Tasks', glyph: 'tasks', task: 'Who holds which task, until when; what is blocked by what.' },
+  { path: '/board', label: 'Tasks', glyph: 'tasks', task: 'Check ownership, dependencies and deadlines.' },
   {
     path: '/logs',
     label: 'Activity',
     glyph: 'activity',
     screens: ACTIVITY_SCREENS,
-    task: 'Who changed what, when; what the agents asked; is the memory alive.',
+    task: 'Review changes and replay searches.',
   },
-  { path: '/state', label: 'System', glyph: 'system', screens: SYSTEM_SCREENS, task: 'Is it healthy; a token; a bundle.' },
+  { path: '/state', label: 'System', glyph: 'system', screens: SYSTEM_SCREENS, task: 'Check indexing, manage access and issue tokens.' },
   // API is the reference of the HTTP API — the document as the server answers it (api.jsx).
-  { path: '/api', label: 'API', glyph: 'api', task: 'What a route of the HTTP API takes and answers; send a call.' },
+  { path: '/api', label: 'API', glyph: 'api', task: 'Read endpoint documentation and test requests.' },
 ]
 
 // GROUPS is the rail's three groups, in the order of the navigation.
@@ -120,12 +119,7 @@ export function Shell({ me, onSignOut, route }) {
   // menuOpen: the narrow screen's list of sections, opened by its one control.
   const [menuOpen, setMenuOpen] = useState(false)
   const menuControl = useRef(null)
-  // palette: the palette's dialog, opened by its shortcuts or by «Find…»
-  // (palette.jsx). backToMenu: the narrow menu's control, which takes the
-  // focus back when the palette it opened closes — the item that opened it
-  // is not drawn then.
   const [palette, setPalette] = useState(false)
-  const backToMenu = useRef(null)
   // The session's sections, and the route the console draws for them: their
   // own, or — for a route of a section they are not shown — their first screen.
   const sections = useMemo(() => sectionsFor(me, SECTIONS, GROUPS), [me])
@@ -175,11 +169,6 @@ export function Shell({ me, onSignOut, route }) {
     return () => window.removeEventListener('keydown', key)
   }, [])
 
-  useEffect(() => {
-    if (palette || !backToMenu.current) return
-    backToMenu.current.focus()
-    backToMenu.current = null
-  }, [palette])
 
   // escape closes the list from a link in it, and the focus returns to the
   // control — the browser's own for a menu.
@@ -199,13 +188,6 @@ export function Shell({ me, onSignOut, route }) {
     requestAnimationFrame(() => {
       if (document.activeElement === document.body) document.getElementById('view-title')?.focus()
     })
-  }
-
-  // «Find…» in the narrow menu's list: the list closes and the palette opens.
-  function findFromMenu() {
-    setMenuOpen(false)
-    backToMenu.current = menuControl.current
-    setPalette(true)
   }
 
   // The question closes on the answer of a sign-out that failed, said in the
@@ -241,7 +223,7 @@ export function Shell({ me, onSignOut, route }) {
         <div className="rail-brand">
           <p className="brand">
             <span className="brand-mark">{icon('caps')}</span>
-            capsa<span className="wordmark-sub">admin</span>
+            capsa
           </p>
           <button
             type="button"
@@ -251,7 +233,7 @@ export function Shell({ me, onSignOut, route }) {
             ref={menuControl}
             onClick={() => setMenuOpen((open) => !open)}
           >
-            {section ? `Menu · ${section.label}` : 'Menu'}
+            {icon('menu')}Menu
           </button>
         </div>
         <nav id="sections" className="rail-nav" aria-label="Sections" onKeyDown={escape} onClick={chose}>
@@ -270,22 +252,13 @@ export function Shell({ me, onSignOut, route }) {
               </ul>
             </div>
           ))}
-          <ul className="nav">
-            <li className="rail-find-menu">
-              <button type="button" className="btn btn-quiet" onClick={findFromMenu}>
-                Find…
-              </button>
-            </li>
-          </ul>
-          <button type="button" className="btn btn-quiet rail-find" onClick={() => setPalette(true)}>
-            Find…<kbd className="kbd">Ctrl K</kbd>
-          </button>
         </nav>
         <div className="rail-foot">
-          <p className="who">
-            Signed in as <span className="who-login">{me.login}</span> · {roleInWords(me)}
-            <FootRelease release={release} />
-          </p>
+          <div className="who">
+            <span className="monogram" aria-hidden="true">{me.login.slice(0, 1).toUpperCase()}</span>
+            <span><strong className="who-login">{me.login}</strong>{roleInWords(me)}</span>
+          </div>
+          <div className="build-id"><FootRelease release={release} /></div>
           <button
             type="button"
             className="btn btn-quiet"
@@ -310,7 +283,13 @@ export function Shell({ me, onSignOut, route }) {
             )}
           </p>
           <BarNews release={release} />
-          <p className="instance">{window.location.host}</p>
+          <p className="instance">{icon('system')}{window.location.host}</p>
+          <button type="button" className="btn quick-find" aria-label="Find a concept or screen" onClick={() => {
+            setMenuOpen(false)
+            setPalette(true)
+          }}>
+            {icon('search')}Find<span> a note or screen</span><kbd className="kbd">Ctrl K</kbd>
+          </button>
         </header>
         <main id="main" className="main" tabIndex={-1}>
           {error && <Failure error={error} />}
@@ -334,7 +313,7 @@ export function Shell({ me, onSignOut, route }) {
             </>
           }
         >
-          <p>The cookie of this browser is cleared. The agents' tokens are not touched.</p>
+          <p>This signs you out in this browser. Your agents stay connected.</p>
         </Dialog>
       )}
     </div>

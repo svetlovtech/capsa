@@ -1,31 +1,19 @@
 # capsa admin: the console's design
 
-A reference for a change to the console. `ui/src/styles.css` is this file's
-projection; where they differ, this file wins. The landing page has its own
-[site/DESIGN.md](../../site/DESIGN.md).
-
-The console is a React application with fifteen screens behind a login: seven
-sections in the rail, a section of three screens (System and Memory) or four
-(Activity) carrying a switcher between them.
+The console ships with the binary. Its seven role-aware sections share a
+navigation shell, controls and colour tokens. The [landing page](../../site/DESIGN.md)
+uses the same mark and typeface.
 
 ## The direction
 
-- A screen is a user's task. The rail names seven tasks, not the API's listings.
-- The first screen, Today, answers before a section is chosen.
-- A listing two screens showed has one home.
-- A figure that is wrong is said once, with its remedy.
-- Every stamp is an age; the stamp itself is in its title.
-- The owner's case is a person who works through agents and comes back weeks later.
-- Three users: the owner (is it healthy, what is in it, who changed it), the
-  developer of agents (why the search returned this), the operator (what waits,
-  who holds what).
-- Words: archival, precise, calm. *capsa* is Latin for a scroll-case.
-- A data tool, not a brochure: cards with a border and one radius on a warm neutral
-  ground, an indigo accent, the system sans for text and monospace for data. No
-  gradient on a surface; one shadow, under the dialog.
-- Two signature moves: the finding-aid viewer (a bundle as two panes, the catalogue
-  and the document) and the hit's margin on Search — a figure in tabular type,
-  never a coloured bar or a pulsing dot.
+Members should be able to find a note, see who last worked on it and pick up a
+task directly from the workspace. Give administrators a quick way to see the state
+of the index and reach the details of a problem. Keep the most frequent actions
+within reach on a phone.
+
+The open rings of the capsa mark recur in the sign-in illustration and the
+overview. Both use a decorative SVG. The rest of the interface gives that space
+to paths, titles, changes and controls.
 
 ## The tasks
 
@@ -74,23 +62,17 @@ given is never asked: its page is the line with the way back, and a 403 or a 404
 reads the session again, so the rail follows a grant that moved. The empty
 states lead an administrator to «New bundle» and tell a user who gives a base.
 
-The rail, 220px wide at 960px and more: the brand, the sections with the current
-one marked (`aria-current`), who is signed in and Sign out at the foot, which asks
-once in the dialog. The foot's line names the running version beside the login;
-when a newer release is out, that line says so and is the way to State, and
-nothing else of the release is on every page. Under 760px the foot draws no
-line: the news stands in the top bar's row, and the rail stays one row. The
-switcher stands under a screen's lede and marks the route's
-own: **Catalogue · Map · Hygiene · Bases**, **The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. The
-route is the URL; a render moves the focus to the view's heading; an unknown route
-offers the way home. Under 960px the two panes stack. Under 760px the rail is one
-control in the bar's one row, «Menu · <the current section>», opening the sections
-as a list under it: Escape closes it and returns the focus to the control, and a
-change of route closes it.
+The rail groups sections by task, marks the current section and keeps the
+account, role, sign-out and release information close together. The top bar
+offers Find on every screen. A switcher below the introduction connects
+sibling routes. A route change moves focus to the view heading. An unknown
+route offers a way home.
+
+Under 760px, Menu opens the sections. Escape returns focus to Menu. Choosing a
+route closes it. Find stays visible when the menu is closed.
 
 **The palette** opens over any screen: Ctrl+K (⌘K on a Mac), which also closes it,
-`/` where no text control has the focus, or «Find…» in the rail and in the narrow
-menu. One field over the seven sections, the screens and every bundle's
+`/` where no text control has the focus, or Find in the top bar. One field over the seven sections, the screens and every bundle's
 concepts, whatever their status; under two characters the screens alone, then at
 most five screens, three bundles and eight concepts, the best match of a path, a
 name, a title or a description first and on a tie a current concept. A query is
@@ -102,58 +84,20 @@ every link does.
 
 ## The screens
 
-A wireframe shows a screen's own content at 1440px; the rail is on every one.
-Capitals are a label, `monospace` a datum, `…` a row cut for the page.
+**Today** (`/`). Workspace overview shows bundle and concept counts,
+indexed chunks, server availability and a direct link to Search. The status of
+the whole installation is available to administrators only. Member totals come
+from the bundles that person can access. Each read can fail independently.
 
-```
-capsa admin                    <the screen>          127.0.0.1:8116
-WORKSPACE    Today ◀ · Search · Memory
-OPERATIONS   Tasks · Activity
-ADMIN        System
-owner · Sign out
-```
+Knowledge bundles and Recent changes show five rows each before expansion.
+A bundle opens its catalogue. Changes link to their subject when available.
+Open work comes from the boards. Refresh requests fresh data. An empty workspace
+offers the administrator a way to create a bundle and tells a member who can
+grant access.
 
-**Today** (`/`). One sentence of health from `/healthz` and `/status` — each figure
-a way to the screen that says more, the one that needs the person in the warning
-ink. The hero's figure is the share of the chunks with a vector of the configured
-identity. Then the newest eight changes; **the open work**, the whole width of its
-row; and the sections. A mount reads, a reload reads again; nothing is polled.
-
-
-The open work is the agent's brief made for a person: the tasks in progress of
-every bundle first, the oldest claim first — who holds each, since when, until
-when — then the open ones in the board's order, «ready» or «blocked by N». At
-most eight rows, each a link to its bundle's board; a bundle with more than the
-card shows says «and K more», the way there too. The heading line is «N in
-progress · M open» over the bundles that answered; with no task anywhere the
-card says «No task is open» and names the Board — no dead end. Nothing is
-claimed here: a claim is the Board's. The card reads `/bundles`, then each
-bundle's board once, as `/board` does; a bundle whose read failed is
-named in one line and the others stand.
-
-```
-Today
-KNOWLEDGE INDEX   80%  [stack]   │ Totals: Bundles 3 · Concepts 412
-capsa is answering. Search by words alone — no embeddings provider; 400 of 500 chunks
-indexed. The index: System            (400 of 500 chunks indexed)
-Bundles   Browse                  │ What the agents changed
-Name · Concepts · Indexed         │ 2 min  agent  task.claim
-guide  230  1,480 / 1,480         │ 2 min  agent  task.done
-paper  182    980 / 1,020         │ … (eight rows)
-The open work                                              Every board
-2 in progress · 5 open
-Write a legend         held by p…          tasks/legend · guide since 22 min
-Check the proofs             ready        tasks/proofs · guide
-Draft the index       blocked by 2        tasks/index · paper
-guide · and 4 more
-The sections: Search · Memory · Tasks · Activity · System
-```
-
-**The login.** A form with two fields and one button; the focus lands on the
-login. The wrong password is one answer, the focus back on the password; four
-failures of one login or one peer inside a minute are throttled with
-`Retry-After`. A session ended from outside the page makes the next request return
-to the form, which keeps the route it came from.
+**The login.** A labelled login and password form with a password visibility
+control and help for the first administrator. The wide layout places the brand
+illustration next to the form. Keep the form in view on a phone.
 
 **Search** (`/search`). The legs — vector and word — are chosen side by side,
 with the limit and the bundle, and a leg without its provider is named and
@@ -272,7 +216,7 @@ opened. A 409 is answered in place with two ways out, each asking once: load the
 stored version, or overwrite anyway. Leaving an edited concept asks through the
 browser's own confirm.
 
-**Memory — the map** (`/map`, `/map/<slug>`): «The views». It is reached from the
+**Memory — Galaxy** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.
 
 **Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`). Where the mess of a bundle
@@ -559,7 +503,7 @@ Every screen has each of the five.
 
 | the screen | empty | long |
 |---|---|---|
-| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board | eight changes, eight tasks |
+| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board | five changes before expansion, up to eight tasks |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle» | a hit's text is the chunk as the agent gets it |
 | Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
@@ -577,16 +521,10 @@ Every screen has each of the five.
 | a control | the sans at 13px in a 4px radius; one primary a view; the loud red on a destructive confirm alone |
 | prose | the sans at 14px/1.65, a 72ch measure |
 
-A section of a screen stands `--space-6` — 28px at the console's 14px root, the
-same width on Hygiene, Journal and Logs — from the one before it, whatever ends
-that one. A line of help or an action row that ends a section keeps that space
-under it (`styles.css`, `.view > section > .help:last-child`): a heading never
-stands against a button.
-
-Above the fold — 900px high at 1440 — a screen answers its task without a scroll:
-Today in its hero and its totals, Search in its form and first hits, System in its
-sentence and figures, Tasks in the first card of
-each column. Nothing decorative stands above a first row.
+Use Source Sans 3 for interface text, with system fallbacks. Keep identifiers
+and paths in monospace. In long lists, keep primary text above its metadata.
+Reserve larger figures for the totals on Today. The catalogue filter matches a
+bundle by title, slug or description and clears without a request.
 
 ### The narrow screen
 
@@ -607,7 +545,8 @@ line added under it — and from 40rem in its pane a line changed is the two on
 one row; «Side by side» stacks under 52rem, as it did.
 
 ```
-≡ capsa   Menu · Tasks         Sign out
+capsa     ≡ Menu               Sign out
+Tasks                             Find
 Board · guide
 [ 5  Ready ][ 3  In progress ][ 2  Needs a look ][ 7  Closed ]
 3 in progress · 5 ready · 2 need a look · 12 closed today
@@ -697,29 +636,15 @@ proxy. Without JavaScript the page is one notice and nothing else.
 
 ## Tokens
 
-The palette and the type; «Density and type» says what each screen spends them on.
+The colour scale, type and spacing live in `ui/src/styles.css`. Shared controls
+and responsive navigation live in `ui/src/workspace.css`. The system colour
+scheme selects light or dark surfaces. The copper accent deepens for text on
+light surfaces and brightens on dark ones. Use text alongside colour for every
+status and keep the focus ring separate from selection.
 
-| role | light | dark |
-|---|---|---|
-| headings and body | the system sans, legible at 13 to 14px: Segoe UI, the system's own on a Mac, Roboto, Arial | the same |
-| data | system mono for slugs, paths, ids, timestamps and figures | the same |
-| type scale | over a 14px root, the tokens of a place in `styles.css` — `--type-view` `clamp(27px, 3vw, 36px)`, `--type-figure` 24px, `--type-card` 15px, `--type-body` 14px, `--type-control` and `--type-note` 13px, `--type-data` and `--type-label` 12px — each the number «Density and type» names; the reader sets its body at 14px/1.65, a 72ch measure | — |
-| spacing | 4px base: 4, 8, 12, 16, 24, 32, 48 | — |
-| radius | 6px for a control, 12px for a card, a pill for chips only | — |
-| shadow | one, under the dialog: `0 15px 50px` at 15 % dark | `0 15px 50px` at 40 % black |
-| background, surface, raised | `oklch(0.974 0.004 286)`, `oklch(0.96 0.007 286)`, white | `oklch(0.209 0.014 292)`, `oklch(0.276 0.02 293)`, `oklch(0.246 0.019 294)` |
-| text, muted | `oklch(0.27 0.039 290)`, `oklch(0.495 0.029 293)` | `oklch(0.954 0.011 308)`, `oklch(0.766 0.028 302)` |
-| border, strong border | `oklch(0.901 0.014 291)`; `oklch(0.633 0.027 296)` — the one line that may be a control's edge, 3:1 or better on every light surface | `oklch(0.351 0.028 296)`; `oklch(0.565 0.025 297)` |
-| accent (indigo) | `oklch(0.448 0.143 288)`, its tint `oklch(0.937 0.028 295)`, on it `oklch(1 0 0)` | `oklch(0.814 0.102 293)`, its tint `oklch(0.333 0.055 297)`, on it `oklch(0.253 0.076 292)` |
-| focus ring | `oklch(0.518 0.161 289)` | `oklch(0.814 0.102 293)` |
-| the poster (the hero card's ground) | `oklch(0.307 0.072 290)`; its inks and its sheets are tokens of their own, the same in both themes | `oklch(0.336 0.068 291)` |
-| danger | `oklch(0.493 0.156 15)`, its tint `oklch(0.949 0.024 1)` | `oklch(0.799 0.12 8)`, its tint `oklch(0.312 0.049 360)` |
-| warning | `oklch(0.491 0.1 67)`, its tint `oklch(0.956 0.029 81)` | `oklch(0.837 0.102 79)`, its tint `oklch(0.332 0.026 74)` |
-| motion | 150ms ease-out (`cubic-bezier(0.23, 1, 0.32, 1)`), opacity and transform only; under `prefers-reduced-motion` the loading line alone | — |
-
-The states always carry a text label; the colour is the second signal, never the
-only one. Dark mode is a designed sibling: elevation by lightness, a lighter and
-less saturated accent, borders lighter than the surface, off-white text.
+Vite bundles the Source Sans 3 file from `site/fonts/`. No font request leaves
+the console origin. The site and console carry copies of the brand mark because
+they deploy separately.
 
 ## The views
 
@@ -738,6 +663,14 @@ mark whose meaning is not written here is not drawn.
 - The data is the admin API's — the top of a ranking, with how many it left out —
   and a node carries identifiers and counters, never a text; no model is called.
   No dependency without a reason; the app ships as one script under a hash.
+
+**Galaxy and Map** (`/map`). Galaxy reads the selected bundle's graph and
+walks linked notes from the busiest hub. The arms keep adjacent notes together
+where possible. The stable layout makes it possible to compare direct links
+with Near while keeping the same note selected. A label and its star open the
+same reader. Fit restores the full view. Use Map for the force-directed layout.
+The dust behind the graph marks no notes. All interactive stars correspond
+to concepts in the response. No demo records enter the application.
 
 **The map** (`/map`, `/map/<slug>`). A bundle as a sky: what is in it, how it is
 connected, where the islands are. One read, `GET /api/admin/bundles/{slug}/graph`:
@@ -917,21 +850,10 @@ compare of the versions on 2026-12-12, 116 checks at 1440, 390, 360 and in
 the dark mode, with the reader's boxes the same to a tenth as `main`'s when the
 compare is closed.
 
-## The look
+## Visual checks
 
-The look is #122's — the owner chose it over the one the console had
-([its pull request](https://github.com/svetlovtech/capsa/pull/122)); what was taken
-is the table below. What the console is stays: the seven sections and their twelve
-screens, every route, the login by password, the two themes, the narrow screen.
-
-| taken from #122 | not taken |
-|---|---|
-| the palette: an indigo accent with its tint, warm neutrals, a poster and its sheets for the hero card; the system sans for the body and the headings; three radii and one shadow | the gate by a pasted token and its session in the page: the login stays by password, with the cookie alone |
-| the shell: the brand mark and the wordmark, a top bar with the breadcrumb and the instance's address, the rail in three groups with an icon each | the «Classic console» link; the navigation by resource — the rail stays by task |
-| the card: a raised surface with a border and the one radius, a `<section>` with its heading and a list or a table in it | `bundles.jsx` and `management.jsx` as screens: their ideas are on the catalogue and on Tokens |
-| Today's cards, modelled on `overview.jsx`: the hero «Knowledge index» with `IndexStack`, the totals, the bundles' table, the newest changes | the sign-in's poster; `useRead` — Today reads with `useGet` |
-
-The rail is the window's height and stays in view while the page scrolls. `Loading`
-is a line whose fill runs end to end, under reduced motion too; nothing else moves
-but the dialog's fade. A screen's own stylesheet keeps what is the screen's alone:
-what the shared pieces of `styles.css` and `ui.jsx` give is not written again there.
+Review the login, a full and an empty workspace, the catalogue filter, Search,
+the task board and the command palette in both colour schemes. Check the
+administrator and member views separately. At a narrow width, inspect the
+navigation, long paths, wrapping actions and visible keyboard focus. Keep
+screenshots for the public page free of real account and bundle data.

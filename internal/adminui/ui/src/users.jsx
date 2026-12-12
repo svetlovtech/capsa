@@ -446,7 +446,7 @@ export default function UsersScreen() {
 
   return (
     <View title="Users">
-      <p className="lede">Who signs in as what, and the bases each is given. The first user is made by the command line; the others are made here.</p>
+      <p className="lede">Manage accounts, roles and access to each knowledge base.</p>
       <ScreenSwitch screens={SYSTEM_SCREENS} />
       {error && error.status !== 403 && (
         <Failure error={error} onRetry={load}>

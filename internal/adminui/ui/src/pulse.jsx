@@ -361,7 +361,7 @@ export default function PulseScreen({ me }) {
   return (
     <View title="Pulse">
       <p className="lede">
-        Is the memory alive — who writes, when, how much — and what do the queries fail to find? The last {days} days by the server&apos;s calendar (UTC).
+        Review changes and searches with no results over the last {days} days (UTC).
       </p>
       <ScreenSwitch screens={ACTIVITY_SCREENS} />
       <div className="state-actions">
