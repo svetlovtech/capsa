@@ -1,8 +1,10 @@
 // Package filetext reads a document's text without a model.
 //
 // One door, Read: a name, a media type and the bytes answer the text as Markdown.
-// TXT and Markdown are read as they are, HTML, DOCX, XLSX and a PDF by a reader
-// of their own, a picture by its header alone. The format is read from the bytes'
+// TXT and Markdown are read as they are; HTML is read in the document's order —
+// headings, paragraphs, lists, code, links, emphasis, quotes and tables, never
+// the head — by golang.org/x/net/html; DOCX, XLSX and a PDF by a reader of their
+// own; a picture by its header alone. The format is read from the bytes'
 // first eight bytes; the media type and the name choose between two readers a
 // mark leaves open — a text is HTML or plain, a zip archive a DOCX or an XLSX —
 // and never overrule the bytes. A format no reader takes is refused by name, the
@@ -148,6 +150,7 @@ type readerEntry struct {
 // the reader. The order is the order of a refusal's list.
 var readers = []readerEntry{
 	{"txt", "txt", readText},
+	{"html", "html", readHTML},
 	{"png", "image", readImage},
 	{"jpeg", "image", readImage},
 	{"gif", "image", readImage},
