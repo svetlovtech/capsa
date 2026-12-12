@@ -10,7 +10,7 @@
 ## Use it from an agent
 
 - [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md): the checklist a coding assistant follows to install capsa and connect a client.
-- [docs/mcp.md](docs/mcp.md): the MCP contract — every tool with its arguments and its errors, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`); on macOS and Windows `capsa mcp` is a bridge to a server (`CAPSA_SERVER_URL`, `CAPSA_TOKEN`) — the server runs on Linux.
+- [docs/mcp.md](docs/mcp.md): the MCP contract — every tool with its arguments and its errors, over Streamable HTTP at `/mcp`; `capsa mcp` is the bridge that carries a client's stdio to a server (`CAPSA_SERVER_URL`, `CAPSA_TOKEN`) — the server runs on Linux, the bridge wherever a client runs.
 - [server.json](server.json): the MCP Registry entry — the image, the stdio transport, the settings the server reads.
 
 ## Run it

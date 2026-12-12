@@ -40,8 +40,11 @@ type asked struct {
 	bearer, version, accept string
 	// hmethod and hname are the Mcp-Method and Mcp-Name headers.
 	hmethod, hname string
-	id             string
-	method, name   string
+	// session, harness and machine are the headers of who is working, each as it came: no values
+	// when no header was sent.
+	session, harness, machine []string
+	id                        string
+	method, name              string
 }
 
 // stand answers as the binding says — a call in JSON with its id echoed, a notification with 202 —
@@ -85,6 +88,7 @@ func (s *stand) serve(w http.ResponseWriter, r *http.Request) {
 	s.had = append(s.had, asked{
 		bearer: r.Header.Get("Authorization"), version: r.Header.Get(versionHeader), accept: r.Header.Get("Accept"),
 		hmethod: r.Header.Get("Mcp-Method"), hname: r.Header.Get("Mcp-Name"),
+		session: r.Header.Values(HeaderSession), harness: r.Header.Values(HeaderHarness), machine: r.Header.Values(HeaderMachine),
 		id: string(msg.ID), method: msg.Method, name: msg.Params.Name,
 	})
 	s.mu.Unlock()
@@ -190,10 +194,16 @@ func start(t *testing.T, st *stand) *session {
 // startWith is the bridge over a pipe against a server's base address, as the token.
 func startWith(t *testing.T, address, token string) *session {
 	t.Helper()
+	return startLogged(t, address, token, nil)
+}
+
+// startLogged is startWith under a logger of the test's: what the bridge says on stderr.
+func startLogged(t *testing.T, address, token string, logger *slog.Logger) *session {
+	t.Helper()
 	pr, pw := io.Pipe()
 	s := &session{t: t, in: pw, out: &sink{}, done: make(chan error, 1)}
 	go func() {
-		s.done <- Bridge(context.Background(), pr, s.out, BridgeOptions{ServerURL: address, Token: token})
+		s.done <- Bridge(context.Background(), pr, s.out, BridgeOptions{ServerURL: address, Token: token, Logger: logger})
 	}()
 	// A test that fails before it ends the bridge leaves it holding a connection of the stand's, and
 	// the stand's own Close would wait on it for good: the bridge ends first.
@@ -283,6 +293,68 @@ func TestBridgeHeadersAndNotification(t *testing.T) {
 	assert.Empty(t, note.hname)
 	require.Len(t, s.out.of(), 1, "a notification is not answered: the call's answer alone is on stdout")
 	require.NoError(t, s.end())
+}
+
+// The bridge carries who is working: CAPSA_SESSION, CAPSA_HARNESS and CAPSA_MACHINE of its
+// environment are the three headers on every request, the ping's among them. A variable that is
+// absent or blank sends no header — os.Getenv answers an empty string for both. A value a header
+// cannot carry is not sent, and stderr says so once: the variable's name, never its value.
+func TestBridgeCarriesWhoIsWorking(t *testing.T) {
+	of := func(v string) []string {
+		if v == "" {
+			return nil
+		}
+		return []string{v}
+	}
+	for _, tt := range []struct {
+		name                                  string
+		session, harness, machine             string
+		wantSession, wantHarness, wantMachine string
+		// said names a variable stderr speaks of, a line each.
+		said []string
+	}{
+		{name: "the three named", session: "ses_1", harness: "harness-1", machine: "box-1",
+			wantSession: "ses_1", wantHarness: "harness-1", wantMachine: "box-1"},
+		{name: "none named"},
+		{name: "one named, the others blank", session: "ses_1", harness: "  ", machine: "\t", wantSession: "ses_1"},
+		{name: "the spaces around a value are not the word", session: " ses_1 ", harness: "harness-1", machine: "box-1",
+			wantSession: "ses_1", wantHarness: "harness-1", wantMachine: "box-1"},
+		{name: "a line feed in a value", session: "ses_1\nmore", harness: "harness-1", machine: "box-1",
+			wantHarness: "harness-1", wantMachine: "box-1", said: []string{"CAPSA_SESSION"}},
+		{name: "DEL in a value", session: "ses_1", harness: "harness-1\x7f", machine: "box-1",
+			wantSession: "ses_1", wantMachine: "box-1", said: []string{"CAPSA_HARNESS"}},
+		{name: "two that cannot be carried, said each once", session: "a\x01", harness: "b\x1b", machine: "box-1",
+			wantMachine: "box-1", said: []string{"CAPSA_SESSION", "CAPSA_HARNESS"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("CAPSA_SESSION", tt.session)
+			t.Setenv("CAPSA_HARNESS", tt.harness)
+			t.Setenv("CAPSA_MACHINE", tt.machine)
+			st := newStand(t, nil, 0)
+			var stderr bytes.Buffer
+			s := startLogged(t, st.URL, testBearer, slog.New(slog.NewTextHandler(&stderr, nil)))
+			s.say(modernCall)
+			s.out.await(t, 1)
+			asked := st.await(t, 2)
+			require.Len(t, asked, 2, "the ping and the call")
+			for _, a := range asked {
+				assert.Equal(t, of(tt.wantSession), a.session)
+				assert.Equal(t, of(tt.wantHarness), a.harness)
+				assert.Equal(t, of(tt.wantMachine), a.machine)
+			}
+			require.NoError(t, s.end())
+			if len(tt.said) == 0 {
+				assert.Empty(t, stderr.String(), "nothing is said of a value that is sent, nor of none")
+				return
+			}
+			lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+			require.Len(t, lines, len(tt.said), stderr.String())
+			for i, variable := range tt.said {
+				assert.Contains(t, lines[i], variable)
+			}
+			assert.NotContains(t, stderr.String(), "more")
+		})
+	}
 }
 
 // A legacy client — one that opens with initialize — is carried and answered byte for byte.

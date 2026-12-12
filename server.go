@@ -181,7 +181,7 @@ func (s *Server) embeddings(logger *slog.Logger) (embed.Provider, uint, error) {
 }
 
 // wire builds the service over the store, and the routes. The service is the
-// same construction as the CLI's: `capsa serve` and `capsa mcp` search alike.
+// same construction as the CLI's: the commands that open the database search alike.
 func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logger) error {
 	s.cfg.Meter.Bind(st)
 	svc, err := s.cfg.NewService(st, provider, logger)

@@ -568,7 +568,7 @@ func TestInitOnTheDefaultHomeNeedsNoEnvFile(t *testing.T) {
 }
 
 // assertInitEntryIsTheBridges pins a stdio entry of capsa init: its environment holds the server's address
-// and the agent's token, and no ENV_FILE.
+// and the agent's token, no ENV_FILE, and the database empty.
 func assertInitEntryIsTheBridges(t *testing.T, doc *initDoc, server string) {
 	t.Helper()
 	require.NotNil(t, doc.Client)
@@ -576,8 +576,10 @@ func assertInitEntryIsTheBridges(t *testing.T, doc *initDoc, server string) {
 	require.NoError(t, err)
 	assert.Contains(t, string(entry), doc.Tokens[1].Token, "the agent's token is handed over all the same")
 	assert.Contains(t, string(entry), `"CAPSA_SERVER_URL":"`+server+`","CAPSA_TOKEN":"`+doc.Tokens[1].Token+`"`, "the environment is the bridge's two variables")
+	assert.Contains(t, string(entry), `"CAPSA_DATABASE_URL":""`, "and the database, left empty: the home's env file names it")
 	assert.NotContains(t, string(entry), "ENV_FILE")
 	assert.Contains(t, doc.Client.Command, "--env CAPSA_SERVER_URL="+server)
+	assert.Contains(t, doc.Client.Command, "--env CAPSA_DATABASE_URL= ")
 	assert.Contains(t, doc.Client.Command, "--env CAPSA_TOKEN="+doc.Tokens[1].Token)
 	assert.NotContains(t, doc.Client.Command, "ENV_FILE")
 	assert.Contains(t, doc.Client.Note, "the entry runs `capsa mcp` as the bridge")

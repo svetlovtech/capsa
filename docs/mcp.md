@@ -343,45 +343,36 @@ tidies a draft.
 | No task tool | An agent whose catalog has none asks the operator and writes nothing to files. |
 | `capsa import` | A way in once, for files that exist already; never where a session's memory goes. |
 
-## 7. stdio: `capsa mcp`
+## 7. stdio: the bridge `capsa mcp`
 
-`capsa mcp` runs the same tools over stdin and stdout (newline-delimited
-JSON-RPC), every call as one token from `CAPSA_TOKEN`: without it a usage
-error (exit 2); with a value that is not an active token, a failure (exit 1)
-that does not echo it.
-
-```json
-{"mcp": {"servers": {"capsa": {"type": "local",
-  "command": ["/usr/local/bin/capsa", "mcp"],
-  "environment": {"ENV_FILE": "/etc/capsa/capsa.env", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"}}}}}
-```
-
-| Rule | |
-| --- | --- |
-| The entry | What `capsa token create --client <name> --transport stdio` prints: the configuration by reference (`ENV_FILE` names the env file `capsa config export` writes), so no secret of it enters a client's file. Without an env file in use it is a usage error (exit 2). |
-| The streams | Only the protocol reaches stdout; diagnostics go to stderr. |
-| Who is calling | `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` from the environment: identifiers of at most 100 characters, unset meaning unknown; not settings — `capsa serve` never reads them. |
-
-### The bridge
-
-On a machine that reaches a server and holds no database — every Windows and
-macOS machine, where the server does not run — `capsa mcp` is a bridge: the
-stdio binding on its own streams, carried to the `/mcp` of the server
+`capsa mcp` is the bridge of a server: the stdio binding on its own streams
+(newline-delimited JSON-RPC), carried to the `/mcp` of the server
 `CAPSA_SERVER_URL` names, every call as the token in `CAPSA_TOKEN`. It is for
 a client that runs a command; a client that reaches a URL needs nothing of
-capsa on its machine. The database's address is required only when no server
-is named; with both named `capsa mcp` refuses (exit 2) — one door at a time.
-The commands that open the database (`capsa serve`, `doctor`, `token`,
-`import`, …) run where the database is.
+capsa on its machine. The server is named by the first source that has it: the process's
+environment, else the env file. Without `CAPSA_SERVER_URL` anywhere it is a
+usage error (exit 2): a database named alone or nothing at all alike. The
+environment's server makes the bridge the environment's — its token beside it,
+no file overriding the two — and a database that an env file names is then
+no second door: a file is the server's own configuration on this machine.
+With `CAPSA_DATABASE_URL` named by the environment too it refuses (exit 2), one
+door at a time; so does a server that a file alone names with a database beside
+it, in the same file or in the environment. A token that is not active
+is a failure (exit 1) that does not echo it. The commands that open the
+database (`capsa serve`, `doctor`, `token`, `import`, …) run where the
+database is.
 
 ```json
 {"mcp": {"servers": {"capsa": {"type": "local",
   "command": ["/usr/local/bin/capsa", "mcp"],
-  "environment": {"CAPSA_SERVER_URL": "https://capsa.example.com", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"}}}}}
+  "environment": {"CAPSA_SERVER_URL": "https://capsa.example.com", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}", "CAPSA_DATABASE_URL": ""}}}}}
 ```
 
 | Rule | |
 | --- | --- |
+| The entry | What `capsa init` writes for a client chosen, and `capsa token create --client … --transport stdio` prints: the binary by its path, `CAPSA_SERVER_URL` the address of this machine's server, `CAPSA_TOKEN` the token, and `CAPSA_DATABASE_URL` empty — it stands over the home's env file, which names the database, and a database that any env file names is no second door: the client may run anywhere. No env file is named. The token is in neither the command line nor a client's file: set it in the client's environment, so every process the client spawns can read it. Claude Code alone, when `capsa init` applies its entry, is the exception: the token is in the `env` of that client's settings file, mode 0600, and nothing is left to set. |
+| The streams | Only the protocol reaches stdout; diagnostics go to stderr. |
+| Who is calling | The bridge sends who is working as a remote client's three headers: `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE` of its environment go as `X-Capsa-Session`, `X-Capsa-Harness` and `X-Capsa-Machine` on every request — the client's own word about itself, shown beside a lease and trusted for no right. A variable that is absent or blank sends no header; a value a header cannot carry is not sent, and stderr says so once. What the transport leaves empty, the parameters of `task_claim` fill ([docs/tasks.md](tasks.md)); unset means unknown. |
 | What passes | Every request and notification of the client goes to the server as the revision in force says (§1) — the metadata headers are drawn from the body's `_meta`, `method` and `params` — and every response and notification of the server reaches stdout as it came: no tool is re-described and no answer is re-marshalled. The byte budget (§4), `structuredContent` and `isError` are the server's. A client that opens with the legacy `initialize` handshake is carried the same way. |
 | Requests | Carried as they come, not one behind another; stdout has one writer. |
 | Cancellation | `notifications/cancelled` for a call in flight closes that call's HTTP stream, and a response that comes for the cancelled id is not written. |
@@ -397,7 +388,7 @@ The commands that open the database (`capsa serve`, `doctor`, `token`,
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | The byte budget of an answer (§4). At least 1 024. |
 | `CAPSA_TOOLS` | *(empty: every group but `literal`)* | The tool groups exposed (§3). |
 | `CAPSA_TOKEN` | — | Only for `capsa mcp`: the token every call is made with (§7). |
-| `CAPSA_SERVER_URL` | *(empty)* | When set, this binary is a client of that server — `http://127.0.0.1:8116`, `https://capsa.example.com`: a scheme, a host and a port at most; no path, no query, no user information — and `capsa mcp` is its bridge (§7). The database's address is required only when no server is named. |
+| `CAPSA_SERVER_URL` | *(empty)* | When set, this binary is a client of that server — `http://127.0.0.1:8116`, `https://capsa.example.com`: a scheme, a host and a port at most; no path, no query, no user information. `capsa mcp` needs it: it is the bridge (§7). `capsa import` and `capsa export` walk through the server's `/api/v1` when it is set, and open the database when it is not; with both named, the three commands refuse. |
 
 ## 9. What is not built
 
