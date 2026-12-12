@@ -478,20 +478,21 @@ func TestADatabaseOfThePlannedNameIsDroppedOnlyWithTheMarkOfThisBase(t *testing.
 	assert.Equal(t, before, after)
 }
 
-// waitForAWaiter blocks until a session of this database waits on a lock: the write the test sent against a row it
-// holds has reached that row. It fails the test when none waits in time.
-func waitForAWaiter(t *testing.T, db *sql.DB) {
+// waitForWaiters blocks until n sessions of this database each wait on a lock: the writes the test sent against a
+// row it holds have every one reached that row — a single write and a list alike. It fails the test when they do
+// not in time.
+func waitForWaiters(t *testing.T, db *sql.DB, n int) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var waiting int
-		err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+		err := db.QueryRowContext(t.Context(), `SELECT count(DISTINCT l.pid) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 			WHERE NOT l.granted AND a.datname = current_database()`).Scan(&waiting)
 		require.NoError(t, err)
-		if waiting > 0 {
+		if waiting >= n {
 			return
 		}
-		require.True(t, time.Now().Before(deadline), "no session waited on the row")
+		require.True(t, time.Now().Before(deadline), "the sessions never waited on the row")
 		time.Sleep(20 * time.Millisecond)
 	}
 }
@@ -524,7 +525,7 @@ func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
 		_, _, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: other, Options: store.WriteOptions{}}}, b, "agent")
 		done <- err
 	}()
-	waitForAWaiter(t, db)
+	waitForWaiters(t, db, 2)
 	var there int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE bundle_id = 'b1' AND path IN ('new', 'other')`).Scan(&there))
 	assert.Zero(t, there, "nothing is written while the writes wait")
@@ -583,7 +584,7 @@ func TestAMoveWaitsForAWriteThatBeganBeforeItAndCarriesIt(t *testing.T) {
 		_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, audit)
 		done <- err
 	}()
-	waitForAWaiter(t, db)
+	waitForWaiters(t, db, 1)
 	// The move waits at the registry's row, and nothing else is in its hands: no table is held under SHARE, which
 	// the write's insert would wait for while the move waited for the write's share.
 	var waiter int
@@ -638,7 +639,7 @@ func TestACountAndARelinkThatWaitedForABaseMoveAnswerMoved(t *testing.T) {
 		_, _, err := s.RelinkTo(ctx, src, nil)
 		done <- err
 	}()
-	waitForAWaiter(t, db)
+	waitForWaiters(t, db, 2)
 	var counts, links int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM concept_reads), (SELECT count(*) FROM links)`).Scan(&counts, &links))
 	assert.Zero(t, counts, "no count is written while it waits")
@@ -752,7 +753,7 @@ func TestAWriteInABasesOwnDatabaseHoldsNoConnectionOfTheHome(t *testing.T) {
 		_, err := dst.UpsertConceptIn(ctx, fresh, &store.Bundle{ID: "b1", Slug: "one"}, "agent", store.WriteOptions{})
 		done <- err
 	}()
-	waitForAWaiter(t, own)
+	waitForWaiters(t, own, 1)
 	assert.Zero(t, db.Stats().InUse, "the home's pool holds no connection for the write's guard")
 	require.NoError(t, held.Rollback())
 	require.NoError(t, <-done)
