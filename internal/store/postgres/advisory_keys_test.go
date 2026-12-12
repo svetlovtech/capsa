@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -13,21 +12,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Every advisory lock of the store has a key of its own: two locks on one key are one lock, and what each was to
-// keep apart stands behind the other — a run that moves bases took the adoption's, and a vector's write at the home
-// waited for a move, a dry run's alike.
+// Every advisory lock of the store takes its key from one table, lockKeys: two locks on one key are one lock,
+// and what each was to keep apart stands behind the other — a run that moves bases took the adoption's, and a
+// vector's write at the home waited for a move, a dry run's alike.
 //
-// How a key is chosen: the next number of the family, 5211037700 and up — the audit's is the first, an adoption's
-// the second, the moves' the third — beside the ledger's own. A lock is declared a constant whose name ends in Lock,
-// and the taken keys are the ones this test reads from the package's sources: one declared apart from here is seen
-// all the same, and names is where it is counted.
+// What fails here: two rows on one number; a number outside its family's range, the two families apart from each
+// other; a row no source uses; and a key declared in another form, whatever the form — an identifier ending in Lock
+// that is no row's name. The identifiers are read from the package's sources, a file of tests apart, whatever
+// declared them: a constant, a variable, a conversion.
 func TestAdvisoryLockKeysAreApart(t *testing.T) {
+	// The table: one name and one number to a lock, each inside its family.
+	require.True(t, ledgerKeys.hi < storeKeys.lo, "the ledger's number is no member of the family beside it")
+	byNumber, byName := map[int64]string{}, map[string]bool{}
+	for _, row := range lockKeys {
+		if other, taken := byNumber[row.key]; taken {
+			t.Errorf("%s takes the key of %s: %d", row.name, other, row.key)
+		}
+		byNumber[row.key] = row.name
+		byName[row.name] = true
+		assert.NotEmpty(t, row.holds, "%s says what it keeps apart", row.name)
+		if row.key < row.family.lo || row.key > row.family.hi {
+			t.Errorf("%s takes %d, outside the range of its family, the %s's", row.name, row.key, row.family.name)
+		}
+	}
+
+	// The sources: every identifier ending in Lock is a row's name, and every row's name is used.
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
-	names := []string{"ledgerLock", "auditLock", "adoptLock", "movesLock"}
-	byNumber := map[int64]string{}
-	found := map[string]bool{}
+	used := map[string]bool{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -35,27 +48,19 @@ func TestAdvisoryLockKeysAreApart(t *testing.T) {
 		parsed, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
 		require.NoError(t, err)
 		ast.Inspect(parsed, func(n ast.Node) bool {
-			spec, ok := n.(*ast.ValueSpec)
-			if !ok || len(spec.Names) != 1 || len(spec.Values) != 1 || !strings.HasSuffix(spec.Names[0].Name, "Lock") {
+			ident, ok := n.(*ast.Ident)
+			if !ok || !strings.HasSuffix(ident.Name, "Lock") {
 				return true
 			}
-			lit, ok := spec.Values[0].(*ast.BasicLit)
-			if !ok || lit.Kind != token.INT {
-				return true
+			if !byName[ident.Name] {
+				t.Errorf("%s ends in Lock and is no row of lockKeys: a key declared in another form", ident.Name)
 			}
-			number, err := strconv.ParseInt(lit.Value, 10, 64)
-			require.NoError(t, err)
-			declared := spec.Names[0].Name
-			if other, taken := byNumber[number]; taken {
-				t.Errorf("%s takes the key of %s: %d", declared, other, number)
-			}
-			byNumber[number] = declared
-			found[declared] = true
+			used[ident.Name] = true
 			return true
 		})
 	}
-	for _, name := range names {
-		assert.True(t, found[name], "%s is declared, and with a number written whole", name)
+	for _, row := range lockKeys {
+		assert.True(t, used[row.name], "%s is a row, and no source takes it", row.name)
+		assert.Equal(t, row.key, keyOf(row.name), "the code reads the row's number")
 	}
-	assert.Len(t, byNumber, len(names), "every lock is among the names this test lists")
 }

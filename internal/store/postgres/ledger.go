@@ -18,9 +18,6 @@ import (
 	"time"
 )
 
-// ledgerLock is the number of the advisory lock every Apply takes: the processes that apply a schema wait for one another.
-const ledgerLock int64 = 52110377
-
 // unlockTimeout bounds the release of the lock, which runs with a context of its own: a call that was cancelled must not keep the lock.
 const unlockTimeout = 30 * time.Second
 
