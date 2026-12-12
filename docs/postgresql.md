@@ -302,7 +302,8 @@ none.
   store: a read, a write, a search of the base, its tasks, its lint, its graph,
   its import and its export. The home's row is the record of a base: an import
   that refreshes it tells the base's own row in its database, so the two never
-  disagree.
+  disagree. A plan of its import (`capsa import --dry-run`) reads the same
+  store, writes nothing and makes no base.
 - **The audit.** `bundle.create` and `bundle.delete` stand in the home, their
   detail naming the database. The other rows of a base — its concepts', its
   import's, its lint's — stand in its own database.
