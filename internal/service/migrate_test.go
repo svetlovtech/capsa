@@ -788,6 +788,138 @@ func TestAClaimUndoneAfterItsBaseMovedLeavesNoLeaseInTheBasesDatabase(t *testing
 	assert.Equal(t, okf.TaskInProgress, claimed.Status)
 }
 
+// moveBeforeQueue is the home's store of the queue's claim, with the seam armed on it: the move is committed before
+// the statement is sent to the home. It names, for the test, what the home's store answered.
+type moveBeforeQueue struct {
+	store.Store
+	armed    atomic.Bool
+	moved    func() error
+	answered error
+}
+
+func (m *moveBeforeQueue) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
+	if m.armed.CompareAndSwap(true, false) {
+		m.moved()
+	}
+	got, ok, err := m.Store.ClaimNextReadyTaskIn(ctx, b, prefix, tokenID, who, lease, opts...)
+	m.answered = err
+	return got, ok, err
+}
+
+// A transition of a task in the window of a move — the move commits after the service chose the home's store and
+// before the store's own statement — and what each leaves. A claim by its path finds no row to take in the home and
+// is refused as claimed; a completion reads no lease in the home and is refused as not claimed: each answer is wrong
+// for the one request and nothing is written, and the next request is served from the base's database. The queue's
+// claim holds the base's row, which names a database then: the store answers ErrMoved and the claim is made again
+// there at once. None leaves a lease live or a status unwritten past the caller's retry.
+func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	afterRead := &moveAfterRead{Store: home}
+	beforeQueue := &moveBeforeQueue{Store: afterRead}
+	svc := New(beforeQueue, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	worker := token(t, svc, store.ScopeWrite)
+	cases := []struct {
+		name       string
+		slug       string
+		claimed    bool                     // the task is claimed before the move
+		move       func(moved func() error) // arms the seam
+		transition func(ctx context.Context, slug string) error
+		want       error // the answer of the request in the window; nil when it lands
+		named      bool  // the home's store named the move
+		after      func(t *testing.T, ctx context.Context, slug string)
+	}{
+		{name: "a claim by its path", slug: "window-by-path",
+			move: func(moved func() error) { afterRead.armed.Store(true); afterRead.moved = moved },
+			transition: func(ctx context.Context, slug string) error {
+				_, err := svc.ClaimTask(ctx, worker, slug, "tasks/one", "")
+				return err
+			},
+			want: ErrTaskClaimed,
+			after: func(t *testing.T, ctx context.Context, slug string) {
+				// No lease was taken; the next claim lands in the base's database.
+				b, repo := storeOfMoved(t, svc, slug)
+				leases, err := repo.ListTaskLeases(ctx, b.ID)
+				require.NoError(t, err)
+				assert.Empty(t, leases, "nothing is held")
+				claimed, err := svc.ClaimTask(ctx, worker, slug, "tasks/one", "")
+				require.NoError(t, err)
+				assert.Equal(t, okf.TaskInProgress, claimed.Status)
+			}},
+		{name: "the queue's claim", slug: "window-queue", named: true,
+			move: func(moved func() error) { beforeQueue.armed.Store(true); beforeQueue.moved = moved },
+			transition: func(ctx context.Context, slug string) error {
+				claimed, err := svc.ClaimNextTask(ctx, worker, slug, "", "")
+				if err == nil {
+					assert.Equal(t, "tasks/one", claimed.Path, "claimed in the base's database at once")
+				}
+				return err
+			},
+			after: func(t *testing.T, ctx context.Context, slug string) {
+				// The task is held there: the queue answers nothing ready.
+				claimed, err := svc.ClaimNextTask(ctx, worker, slug, "", "")
+				require.NoError(t, err)
+				assert.Nil(t, claimed, "nothing else is ready")
+			}},
+		{name: "a completion", slug: "window-close", claimed: true,
+			move: func(moved func() error) { afterRead.armed.Store(true); afterRead.moved = moved },
+			transition: func(ctx context.Context, slug string) error {
+				_, err := svc.CompleteTask(ctx, worker, slug, "tasks/one", "")
+				return err
+			},
+			want: ErrTaskNotClaimed,
+			after: func(t *testing.T, ctx context.Context, slug string) {
+				// Nothing was written in the window: the task is in progress still, under the lease the move took.
+				b, repo := storeOfMoved(t, svc, slug)
+				c, err := repo.GetConcept(ctx, b.ID, "tasks/one")
+				require.NoError(t, err)
+				assert.Equal(t, okf.TaskInProgress, c.Status)
+				leases, err := repo.ListTaskLeases(ctx, b.ID)
+				require.NoError(t, err)
+				assert.Len(t, leases, 1, "the lease is where the move took it")
+				_, err = svc.CompleteTask(ctx, worker, slug, "tasks/one", "")
+				require.NoError(t, err, "the next request completes in the base's database")
+				leases, err = repo.ListTaskLeases(ctx, b.ID)
+				require.NoError(t, err)
+				assert.Empty(t, leases, "and the lease is gone there")
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			b, err := older.CreateBundle(ctx, "agent", tc.slug, "", "")
+			require.NoError(t, err)
+			dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+			_, err = svc.TaskCreate(ctx, worker, tc.slug, TaskInput{Path: "tasks/one", Title: "one", Body: "do one"})
+			require.NoError(t, err)
+			if tc.claimed {
+				_, err = svc.ClaimTask(ctx, worker, tc.slug, "tasks/one", "")
+				require.NoError(t, err)
+			}
+
+			// The seam: the move is committed in the window.
+			tc.move(func() error {
+				_, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{tc.slug}, true)
+				return err
+			})
+			err = tc.transition(ctx, tc.slug)
+			if tc.want == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, tc.want, "the answer in the window, once")
+			}
+			if tc.named {
+				require.ErrorIs(t, beforeQueue.answered, store.ErrMoved, "the home's store named the move at the registry's row")
+			}
+			assert.Zero(t, homeConcepts(t, home, tc.slug), "the move stands: nothing of the base is left in the home")
+			tc.after(t, ctx, tc.slug)
+		})
+	}
+}
+
 // movedDuringPass is a store of the registry's two bases for the relink pass, with no server under it: a method it
 // does not name was never asked. The first was moved into a database of its own before the pass reached it, so the
 // home's store answers ErrMoved for it; it names the bundles the pass asked, in its order.
