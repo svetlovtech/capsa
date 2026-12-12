@@ -379,9 +379,15 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	fsys := mustSchema(t)
 	all, err := Load(fsys)
 	require.NoError(t, err)
+	// The older ledger stops before the last file that makes a table: the open applies that file and every one
+	// after it. A cut by a number of files would ask of two that add a column alone a table neither makes.
+	cut := len(all) - 1
+	for cut > 0 && len(tableNames(createTable, all[cut].sql)) == 0 {
+		cut--
+	}
 	older := fstest.MapFS{}
-	kept := make([]Migration, 0, len(all)-2)
-	for _, m := range all[:len(all)-2] {
+	kept := make([]Migration, 0, cut)
+	for _, m := range all[:cut] {
 		f, err := fsys.Open(fmt.Sprintf("%04d_%s.sql", m.Version, m.Name))
 		require.NoError(t, err)
 		body, err := io.ReadAll(f)
