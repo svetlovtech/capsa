@@ -140,7 +140,7 @@ services:
   capsa:
     # The image the release publishes, not a build: the tag is the release's
     # (the header), and CAPSA_IMAGE_TAG names another.
-    image: ghcr.io/svetlovtech/capsa-server:${CAPSA_IMAGE_TAG:-0.5.2}
+    image: ghcr.io/svetlovtech/capsa-server:${CAPSA_IMAGE_TAG:-0.6.0}
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
