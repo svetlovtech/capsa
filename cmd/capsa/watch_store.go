@@ -154,8 +154,8 @@ func (w *watch) readFeed(ctx context.Context, since int64) (head int64, named bo
 			q.Set(keySince, strconv.FormatInt(cursor, 10))
 		}
 		var page feed
-		if err = w.getJSON(ctx, "/api/v1/changes", q, &page); err != nil {
-			return 0, false, err
+		if read := w.getJSON(ctx, "/api/v1/changes", q, &page); read != nil {
+			return 0, false, read
 		}
 		if len(page.Changes) > 0 {
 			named = true
@@ -283,16 +283,16 @@ func (w *watch) write(name string, data []byte) error {
 	dir := filepath.Dir(name)
 	if dir != "." {
 		if err := rt.MkdirAll(dir, 0o700); err != nil {
-			return err
+			return fmt.Errorf("making the directory %s: %w", dir, err)
 		}
 	}
 	tmp := filepath.ToSlash(path.Join(dir, watchTempPrefix+filepath.Base(name)+watchTemp))
 	if err := rt.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err // one of a run cut while it wrote
+		return fmt.Errorf("removing %s, left by a run cut while it wrote: %w", tmp, err)
 	}
 	f, err := rt.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, archiveMode)
 	if err != nil {
-		return err
+		return fmt.Errorf("making %s: %w", tmp, err)
 	}
 	if _, err = f.Write(data); err == nil {
 		err = f.Close()
@@ -304,8 +304,9 @@ func (w *watch) write(name string, data []byte) error {
 	}
 	if err != nil {
 		_ = rt.Remove(tmp)
+		return fmt.Errorf("writing %s: %w", name, err)
 	}
-	return err
+	return nil
 }
 
 // trash takes a file of the folder to .trash/ under its own path — or under the first name that is free
@@ -317,25 +318,20 @@ func (w *watch) trash(name string) error {
 	}
 	defer func() { _ = rt.Close() }()
 	to := path.Join(watchTrash, name)
-	for i := 1; ; i++ {
-		free, err := pathFree(rt, to)
-		if err != nil {
-			return err
-		}
-		if free {
-			break
-		}
+	for i := 1; !pathFree(rt, to); i++ {
 		to = fmt.Sprintf("%s/%s.%d%s", watchTrash, strings.TrimSuffix(name, ".md"), i, ".md")
 	}
 	if err := rt.MkdirAll(path.Dir(to), 0o700); err != nil {
-		return err
+		return fmt.Errorf("making %s: %w", path.Dir(to), err)
 	}
-	return rt.Rename(name, to)
+	if err := rt.Rename(name, to); err != nil {
+		return fmt.Errorf("moving %s to %s: %w", name, to, err)
+	}
+	return nil
 }
 
-// pathFree says whether nothing stands at name under the root. An error that is not a missing path is
-// the caller's to answer.
-func pathFree(rt *os.Root, name string) (bool, error) {
+// pathFree says whether nothing stands at name under the root — a name that cannot be asked is not free.
+func pathFree(rt *os.Root, name string) bool {
 	_, err := rt.Stat(name)
-	return errors.Is(err, fs.ErrNotExist), nil
+	return errors.Is(err, fs.ErrNotExist)
 }

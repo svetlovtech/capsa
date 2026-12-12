@@ -201,7 +201,7 @@ func walkFolder(dir string) (snapshot, error) {
 
 // sumOf is the SHA-256 of a file's bytes and how many there are, read through the root — a link swapped in
 // under the walk cannot lead outside the folder — and whether they could be read.
-func sumOf(rt *os.Root, rel string) (string, int64, bool) {
+func sumOf(rt *os.Root, rel string) (sum string, size int64, ok bool) {
 	f, err := rt.Open(rel)
 	if err != nil {
 		return "", 0, false

@@ -595,16 +595,20 @@ func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
 		after, afterVault [][]string
 	}{
 		{name: "a file gone", under: func(t *testing.T, st *watchStand) {
+			t.Helper()
 			st.put(t, map[string]string{"notes/b.md": ""})
 		}, moved: "notes/b.md", then: []string{"a.md"}},
 		{name: "a file changed", under: func(t *testing.T, st *watchStand) {
+			t.Helper()
 			st.put(t, map[string]string{"notes/b.md": "---\ntype: Document\n---\n# B\n\nOther bytes.\n"})
 		}, moved: "notes/b.md", then: []string{"a.md", "notes/b.md"}},
 		{name: "a file new", under: func(t *testing.T, st *watchStand) {
+			t.Helper()
 			st.put(t, map[string]string{"new.md": "# New\n"})
 		}, after: [][]string{{"a.md", "notes/b.md"}, {"a.md", "new.md", "notes/b.md"}},
 			afterVault: [][]string{{"a.md", "new.md", "notes/b.md"}, {"a.md", "new.md", "notes/b.md"}}},
 		{name: "a file new in a subdirectory", under: func(t *testing.T, st *watchStand) {
+			t.Helper()
 			st.put(t, map[string]string{"notes/new.md": "# New\n"})
 		}, after: [][]string{{"a.md", "notes/b.md"}, {"a.md", "notes/b.md", "notes/new.md"}},
 			afterVault: [][]string{{"a.md", "notes/b.md", "notes/new.md"}, {"a.md", "notes/b.md", "notes/new.md"}}},
