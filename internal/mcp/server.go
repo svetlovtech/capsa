@@ -1,7 +1,7 @@
-// Package mcp is capsa's MCP server: the same tools over Streamable HTTP at
-// /mcp and over stdio (`capsa mcp`). One SDK server per scope set: a token's
-// tools/list holds only the tools its scopes allow, in a fixed order.
-// docs/mcp.md is the contract.
+// Package mcp is capsa's MCP server: the tools over Streamable HTTP at /mcp,
+// and the bridge (`capsa mcp`) that carries a client's stdio to it. One SDK
+// server per scope set: a token's tools/list holds only the tools its scopes
+// allow, in a fixed order. docs/mcp.md is the contract.
 package mcp
 
 import (
@@ -123,11 +123,9 @@ type Server struct {
 	opts    Options
 	groups  groups
 	schemas *gomcp.SchemaCache
-	// fixed is the token every call is made with (stdio); nil over HTTP.
+	// fixed is the token every call is made with when Serve runs the tools over a transport of
+	// its own; nil over HTTP, where each request carries its own.
 	fixed *store.Token
-	// env is the caller the environment named when Serve ran (stdio); the zero value over HTTP,
-	// where a request's headers name it.
-	env service.Caller
 
 	// heartbeat is the interval a stream is granted without a suggestion, and
 	// the reader's own tick; frameDeadline bounds the writing of one frame.
@@ -195,18 +193,13 @@ func (s *Server) Handler() http.Handler {
 	return bearer.Wrap(s.svc, "", gate)
 }
 
-// ServeStdio runs the same tools over stdio until the client closes the stream or ctx ends;
-// every call is made as tok.
-func (s *Server) ServeStdio(ctx context.Context, tok *store.Token) error {
-	return s.Serve(ctx, tok, &gomcp.StdioTransport{})
-}
-
-// Serve runs the tools over t as tok until the stream ends or ctx does.
+// Serve runs the tools over t as tok until the stream ends or ctx does: a
+// transport of the caller's own, in a process. A client far away is reached
+// by /mcp, and `capsa mcp` carries a stdio client there.
 func (s *Server) Serve(ctx context.Context, tok *store.Token, t gomcp.Transport) error {
 	sdk := s.serverFor(tok)
 	s.mu.Lock()
 	s.fixed = tok
-	s.env = envCaller()
 	s.mu.Unlock()
 	if err := sdk.Run(ctx, t); err != nil && !errors.Is(err, context.Canceled) {
 		return fmt.Errorf("mcp over %T: %w", t, err)
@@ -649,8 +642,8 @@ func orderTools(order []string) gomcp.Middleware {
 	}
 }
 
-// sdkLog is the logger the SDK gets: warnings and above, minus "server run cancelled" — on
-// `capsa mcp` a signal or a client that closed its stream, a clean stop and not an error.
+// sdkLog is the logger the SDK gets: warnings and above, minus "server run cancelled" — the end
+// of a transport's run, a clean stop and not an error.
 type sdkLog struct{ inner slog.Handler }
 
 func (l sdkLog) Enabled(_ context.Context, level slog.Level) bool { return level >= slog.LevelWarn }

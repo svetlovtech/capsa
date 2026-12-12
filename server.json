@@ -38,6 +38,24 @@
           "isRequired": true,
           "isSecret": true,
           "format": "string"
+        },
+        {
+          "name": "CAPSA_SESSION",
+          "description": "Optional, empty for none: a name for the session at work, sent to the server as X-Capsa-Session and shown beside a task's lease. It is the client's own word and grants no right.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "CAPSA_HARNESS",
+          "description": "Optional, empty for none: the name of the harness at work, sent to the server as X-Capsa-Harness and shown beside a task's lease. It is the client's own word and grants no right.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "CAPSA_MACHINE",
+          "description": "Optional, empty for none: a name for the machine the bridge runs on, sent to the server as X-Capsa-Machine and shown beside a task's lease. It is the client's own word and grants no right.",
+          "isRequired": false,
+          "format": "string"
         }
       ]
     }
