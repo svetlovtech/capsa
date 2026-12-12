@@ -1,0 +1,273 @@
+package service
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
+)
+
+// The plan picks from the registry's listing, in its order: every base when nothing is named; the named ones in the
+// registry's order, a repeat once; an unknown slug is refused, the first as given.
+func TestBasesNamedPicksInTheRegistryOrder(t *testing.T) {
+	rows := []store.BundleWithCount{
+		{ID: "b1", Slug: "alpha"},
+		{ID: "b2", Slug: "beta"},
+		{ID: "b3", Slug: "gamma"},
+	}
+	cases := []struct {
+		name    string
+		slugs   []string
+		want    []string
+		unknown string
+	}{
+		{name: "every base, in the registry's order", want: []string{"alpha", "beta", "gamma"}},
+		{name: "the named, in the registry's order", slugs: []string{"gamma", "alpha"}, want: []string{"alpha", "gamma"}},
+		{name: "a repeat is asked for once", slugs: []string{"beta", "beta"}, want: []string{"beta"}},
+		{name: "an unknown slug, the first as given", slugs: []string{"nowhere", "alpha", "nothing"}, unknown: "nowhere"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := basesNamed(rows, tc.slugs)
+			if tc.unknown != "" {
+				require.ErrorIs(t, err, ErrNoBundle)
+				assert.Contains(t, err.Error(), tc.unknown)
+				return
+			}
+			require.NoError(t, err)
+			slugs := make([]string, 0, len(got))
+			for _, b := range got {
+				slugs = append(slugs, b.Slug)
+			}
+			assert.Equal(t, tc.want, slugs)
+		})
+	}
+}
+
+// With the setting off the move is refused before anything is read — the service has no store, so a read would not
+// answer — and the refusal names the setting. With the setting on and no opener of a base's database, nothing is
+// read either.
+func TestMigrateBasesIsRefusedWhileTheSettingIsOff(t *testing.T) {
+	svc := &Service{cfg: Config{}}
+	_, err := svc.MigrateBases(t.Context(), "cli:migrate-bases", nil, false)
+	require.ErrorIs(t, err, ErrPerBaseOff)
+	assert.Contains(t, err.Error(), "CAPSA_DATABASE_PER_BASE")
+
+	svc = &Service{cfg: Config{DatabasePerBase: true}}
+	_, err = svc.MigrateBases(t.Context(), "cli:migrate-bases", nil, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no opener")
+}
+
+// noteOf is a concept of a base of an older installation.
+func noteOf(slug, path string) string {
+	return "---\ntype: Note\n---\n# " + slug + " " + path + "\n\nA note of the home.\n"
+}
+
+// exportOf is the OKF export of a base: every file's bytes by its relative name.
+func exportOf(t *testing.T, svc *Service, slug string) map[string]string {
+	t.Helper()
+	dir := t.TempDir()
+	_, err := svc.ExportBundle(t.Context(), slug, dir, false)
+	require.NoError(t, err)
+	out := map[string]string{}
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		out[rel] = string(raw)
+		return nil
+	}))
+	require.NotEmpty(t, out)
+	return out
+}
+
+// homeConcepts is how many concepts of a base the home holds.
+func homeConcepts(t *testing.T, home store.Store, slug string) int {
+	t.Helper()
+	contents, err := home.ListConceptContents(t.Context(), slug)
+	require.NoError(t, err)
+	return len(contents)
+}
+
+// An older installation holds its bases in the home. The dry run answers the plan — a base, its rows by table, the
+// database it would take — and writes nothing; the applied run moves each base into a database of its own, and the
+// OKF export is the same bytes before and after. A base named by its slug moves alone; one that has a database is
+// named and left, and a second run moves nothing. A write after the move lands in the base's database.
+func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	slugs := []string{"older-a", "older-b"}
+	older := New(home, nil, logger, Config{})
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	for _, slug := range slugs {
+		_, err := older.CreateBundle(ctx, "agent", slug, "Older "+slug, "d")
+		require.NoError(t, err)
+		for _, path := range []string{"notes/one", "notes/two"} {
+			_, _, err := older.PutConcept(ctx, writer, slug, path, noteOf(slug, path))
+			require.NoError(t, err)
+		}
+	}
+	before := map[string]map[string]string{}
+	for _, slug := range slugs {
+		before[slug] = exportOf(t, older, slug)
+	}
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() {
+		_ = svc.CloseBaseStores()
+		for _, slug := range slugs {
+			b, err := home.GetBundle(context.Background(), slug)
+			if err == nil && b.Database != "" {
+				_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+b.Database+`" WITH (FORCE)`)
+			}
+		}
+	})
+	const actor = "cli:migrate-bases"
+
+	// The dry run: the plan of both bases, in the registry's order, and nothing written.
+	plan, err := svc.MigrateBases(ctx, actor, nil, false)
+	require.NoError(t, err)
+	assert.False(t, plan.Apply)
+	assert.True(t, plan.Complete)
+	assert.Zero(t, plan.Moved)
+	require.Len(t, plan.Bases, len(slugs))
+	for i, slug := range slugs {
+		b := &plan.Bases[i]
+		assert.Equal(t, slug, b.Bundle)
+		assert.Equal(t, MovePlanned, b.State)
+		assert.Equal(t, int64(2), b.Rows["concepts"], "the rows by table are the home's")
+		assert.Positive(t, b.Rows["chunks"])
+		assert.Positive(t, b.Rows["audit_log"])
+		assert.Zero(t, b.Head, "a plan has no number yet")
+		stands, err := home.HasDatabase(ctx, b.Database)
+		require.NoError(t, err)
+		assert.False(t, stands, "a dry run makes no database")
+	}
+	// An unknown slug moves nothing, and no database stands after it.
+	_, err = svc.MigrateBases(ctx, actor, []string{slugs[0], "nowhere"}, true)
+	require.ErrorIs(t, err, ErrNoBundle)
+	assert.Equal(t, 2, homeConcepts(t, home, slugs[0]), "the base named before the unknown slug is not moved")
+
+	// One base by name.
+	named, err := svc.MigrateBases(ctx, actor, slugs[1:], true)
+	require.NoError(t, err)
+	require.True(t, named.Complete)
+	assert.Equal(t, 1, named.Moved)
+	require.Len(t, named.Bases, 1)
+	assert.Equal(t, MoveDone, named.Bases[0].State)
+	assert.Equal(t, int64(2), named.Bases[0].Rows["concepts"])
+	assert.Positive(t, named.Bases[0].Head, "the move's row has a number above the home's rows")
+	assert.Equal(t, before[slugs[1]], exportOf(t, svc, slugs[1]), "the export is the same bytes after the move")
+	assert.Zero(t, homeConcepts(t, home, slugs[1]), "the home forgot the base")
+	audit := mustAudit(t, home, baseMigrateAction, slugs[1])
+	assert.Equal(t, actor, audit.Actor)
+	assert.Contains(t, string(audit.Detail), `"database": `+strconv.Quote(named.Bases[0].Database))
+
+	// The dry run names the base that has a database and plans the other; the applied run moves one and leaves one.
+	plan, err = svc.MigrateBases(ctx, actor, nil, false)
+	require.NoError(t, err)
+	require.Len(t, plan.Bases, 2)
+	assert.Equal(t, MovePlanned, plan.Bases[0].State)
+	assert.Equal(t, MoveHas, plan.Bases[1].State)
+	assert.Equal(t, named.Bases[0].Database, plan.Bases[1].Database, "a base that has a database is named by it")
+	rest, err := svc.MigrateBases(ctx, actor, nil, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, rest.Moved)
+	assert.Equal(t, MoveDone, rest.Bases[0].State)
+	assert.Equal(t, MoveHas, rest.Bases[1].State)
+
+	// A second run over everything moves nothing.
+	again, err := svc.MigrateBases(ctx, actor, nil, true)
+	require.NoError(t, err)
+	assert.True(t, again.Complete)
+	assert.Zero(t, again.Moved)
+	for _, b := range again.Bases {
+		assert.Equal(t, MoveHas, b.State)
+		assert.NotEmpty(t, b.Database)
+	}
+	for _, slug := range slugs {
+		assert.Equal(t, before[slug], exportOf(t, svc, slug), "the export is the same bytes after the move")
+		assert.Zero(t, homeConcepts(t, home, slug), "the home holds none of its concepts")
+	}
+
+	// A write after the move lands in the base's database, and a read answers from it.
+	view, _, err := svc.PutConcept(ctx, writer, slugs[0], "notes/after", noteOf(slugs[0], "after"))
+	require.NoError(t, err)
+	require.NotNil(t, view)
+	assert.Zero(t, homeConcepts(t, home, slugs[0]))
+	read, err := svc.GetConcept(ctx, &store.Token{Scopes: []string{store.ScopeRead}}, slugs[0], "notes/after")
+	require.NoError(t, err, "the concept written after the move is answered from the base's database")
+	assert.Equal(t, view.Version, read.Version)
+}
+
+// A role without CREATEDB moves nothing: refused before the first move, naming the grant an administrator runs. The
+// dry run answers its plan all the same, for it asks no right.
+func TestMigrateBasesIsRefusedByARoleWithoutCREATEDB(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, err := older.CreateBundle(ctx, "agent", "older", "", "")
+	require.NoError(t, err)
+	_, _, err = older.PutConcept(ctx, writer, "older", "notes/one", noteOf("older", "one"))
+	require.NoError(t, err)
+
+	// The role logs in with no password: the server of the tests trusts every local role.
+	const limited = "capsa_migrate_limited"
+	_, err = db.ExecContext(ctx, `CREATE ROLE "capsa_migrate_limited" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`)
+	require.NoError(t, err)
+	for _, grant := range []string{
+		`GRANT ALL ON ALL TABLES IN SCHEMA public TO "capsa_migrate_limited"`,
+		`GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "capsa_migrate_limited"`,
+		`GRANT USAGE ON SCHEMA public TO "capsa_migrate_limited"`,
+	} {
+		_, err = db.ExecContext(ctx, grant)
+		require.NoError(t, err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP OWNED BY "capsa_migrate_limited"`)
+		_, _ = db.ExecContext(context.Background(), `DROP ROLE "capsa_migrate_limited"`)
+	})
+	asRole, err := url.Parse(dsn)
+	require.NoError(t, err)
+	asRole.User = url.User(limited)
+	theirs := teststore.StoreOnDSN(t, asRole.String())
+	svc := New(theirs, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: asRole.String()})
+
+	plan, err := svc.MigrateBases(ctx, "cli:migrate-bases", nil, false)
+	require.NoError(t, err, "the dry run asks no right")
+	require.Len(t, plan.Bases, 1)
+
+	moved, err := svc.MigrateBases(ctx, "cli:migrate-bases", nil, true)
+	require.ErrorIs(t, err, ErrNoCreatedB)
+	assert.Contains(t, err.Error(), "ALTER ROLE "+limited+" CREATEDB")
+	require.NotNil(t, moved, "the document of the stopped run answers how far it went")
+	assert.True(t, moved.Complete, "nothing moved: nothing stands half-way")
+	assert.Zero(t, moved.Moved)
+	assert.Empty(t, moved.Bases)
+	b, err := home.GetBundle(ctx, "older")
+	require.NoError(t, err)
+	assert.Empty(t, b.Database, "the registry names no database")
+	assert.Equal(t, 1, homeConcepts(t, home, "older"))
+}

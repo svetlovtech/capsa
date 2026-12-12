@@ -82,40 +82,40 @@ func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string
 		return nil, err
 	}
 	out := &BasesMigration{Apply: apply, Complete: true, Bases: make([]BaseMove, 0, len(home))}
+	if !apply {
+		return out, s.planBases(ctx, home, out)
+	}
+	return out, s.moveBases(ctx, actor, home, out)
+}
+
+// planBases is the dry run: one pass in the registry's order, nothing written. A base that has a database is named
+// and left; another would move into the database the registry's rule gives, with the rows the home holds by table.
+func (s *Service) planBases(ctx context.Context, home []store.Bundle, out *BasesMigration) error {
 	for i := range home {
 		b := &home[i]
 		if b.Database != "" {
 			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: b.Database})
+			continue
 		}
-	}
-	if !apply {
-		for i := range home {
-			b := &home[i]
-			if b.Database != "" {
-				continue
-			}
-			counts, err := s.repo.CountBaseRows(ctx, b.ID)
-			if err != nil {
-				return nil, fmt.Errorf("count the rows of the base %s: %w", b.Slug, err)
-			}
-			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MovePlanned, Database: store.DatabaseName(b.ID, b.Slug), Rows: counts})
+		counts, err := s.repo.CountBaseRows(ctx, b.ID)
+		if err != nil {
+			return fmt.Errorf("count the rows of the base %s: %w", b.Slug, err)
 		}
-		return out, nil
+		out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MovePlanned, Database: store.DatabaseName(b.ID, b.Slug), Rows: counts})
 	}
-	if err := s.moveBases(ctx, actor, home, out); err != nil {
-		return out, err
-	}
-	return out, nil
+	return nil
 }
 
-// moveBases is the applied run: the role's right is asked once, before the first base that would move; then each
-// base of the home is moved, one at a time. A base that names a database is named and left — before the run and
-// when another process moved it meanwhile (the store's ErrMoved). The first failure stops the run.
+// moveBases is the applied run: one pass in the registry's order, one base at a time. A base that has a database is
+// named and left. The role's right is asked once, before the first base that would move; a base that names a
+// database meanwhile — another process moved it — is left as one that has one (the store's ErrMoved). The first
+// failure stops the run: the bases after it are not asked.
 func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bundle, out *BasesMigration) error {
 	asked := false
 	for i := range home {
 		b := &home[i]
 		if b.Database != "" {
+			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: b.Database})
 			continue
 		}
 		if !asked {
@@ -126,10 +126,8 @@ func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bund
 		}
 		moved, err := s.repo.MigrateBase(ctx, b, s.cfg.HomeURL, store.OpenDatabase(s.cfg.OpenDatabase), store.AuditRow{Actor: actor, Action: baseMigrateAction})
 		if errors.Is(err, store.ErrMoved) {
-			// The registry named a database between the listing and the move: another process moved the base.
-			current, readErr := s.bundle(ctx, b.Slug)
 			database := ""
-			if readErr == nil {
+			if current, readErr := s.bundle(ctx, b.Slug); readErr == nil {
 				database = current.Database
 			}
 			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: database})
