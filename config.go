@@ -965,8 +965,8 @@ const reachTimeout = 30 * time.Second
 // the next one goes on from what was committed.
 const startTimeout = 2 * time.Minute
 
-// NewStore is how every process reaches the database. It opens the one CAPSA_DATABASE_URL names, asks of it what
-// a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
+// NewStore is how every process reaches the home database. It opens the one CAPSA_DATABASE_URL names, asks of it
+// what a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
 // brings it to the schema this binary carries (the ledger) and the index of the vector search at the configured
 // width, and answers the store on it, as a store.Store. Beside the store it answers what the start already read
 // of the database (the facts) and how its ledger is read live (ReadLedger), for the status view; a caller that
@@ -974,23 +974,31 @@ const startTimeout = 2 * time.Minute
 // the setting's name, and no error carries the address: the server's message is left at the store, and its code
 // alone stands in its place.
 func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, ReadLedger, error) {
-	db, err := postgres.OpenWithNotices(c.DatabaseURL)
+	return c.openDatabase(ctx, c.DatabaseURL, envDatabaseURL)
+}
+
+// openDatabase is the sequence every database of an installation runs at its open — reach, the ledger, the index
+// of the vector search at the configured width — on the database a connection string names: the home, which
+// NewStore opens, and the template a base is made from and a base's own. named is how an error names the database
+// — the setting's name for the home, a database's name for another — and never the address.
+func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Store, postgres.Facts, ReadLedger, error) {
+	db, err := postgres.OpenWithNotices(dsn)
 	if err != nil {
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", envDatabaseURL, err)
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", named, err)
 	}
 	// A Config built by hand may carry a unit in any case: the build is given the server's spelling.
 	buildMem, _ := indexBuildMem(c.IndexBuildMem)
 	st, facts, err := openStore(ctx, db, c.VectorWidth(), postgres.Options{IndexBuildMem: buildMem})
 	if err != nil {
 		_ = db.Close()
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, doorWord(err))
 	}
 	// The normalisation is read by a write and by a search alike: set here, before the first statement.
 	st.SetNormalisedWords(c.FTSNorm)
 	schema, err := postgres.Schema()
 	if err != nil {
 		_ = st.Close()
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, err)
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, err)
 	}
 	// The ledger read live on the pool the store serves from: what the next start would apply.
 	read := func(ctx context.Context) ([]int, []int, error) {
