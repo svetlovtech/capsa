@@ -142,7 +142,7 @@ func (s *Server) lintConcept(ctx context.Context, tok *store.Token, in lintInput
 		return nil
 	}
 	if _, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path); err != nil {
-		return fail("okf_lint", err)
+		return s.notFoundFailure(ctx, "okf_lint", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
 	}
 	onlyPath(&out.LintReport, in.Path)
 	return nil

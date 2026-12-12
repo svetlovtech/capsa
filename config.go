@@ -1221,6 +1221,17 @@ func toSchemaWith(ctx context.Context, db *sql.DB, width uint, opts postgres.Opt
 	return st, nil
 }
 
+// databaseAbsent tells an error of a database's open that says the database is not on the server — dropped by hand —
+// or that the server did not answer in its time: two of the classes doorWord words for a person. The rest refuses a
+// start, as the home's does.
+func databaseAbsent(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	refused, ok := errors.AsType[*postgres.Error](err)
+	return ok && (refused.SQLState == "3D000" || refused.SQLState == "unknown")
+}
+
 // doorWord is the server's refusal in a person's words where a start meets the class: what to look at, never
 // what the server said. The error is wrapped, so its class is still told apart. A call that ran out of time
 // wraps the context's error alone: the driver's says where it dialled — the role, the database, the address.

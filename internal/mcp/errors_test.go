@@ -31,9 +31,9 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 		by                     *endpoint
 	}{
 		{"a name for a path", toolMemoryGet, `{"bundle":"ops","path":"Beacon"}`,
-			"Error: memory_get: not found: ops/Beacon; " + paths, reader},
+			"Error: memory_get: not found: ops/Beacon; nearest: notes/beacon (0.54) — " + paths, reader},
 		{"a wrong path form", toolMemoryGet, `{"bundle":"ops","path":" Notes/Beacon.md "}`,
-			"Error: memory_get: not found: ops/Notes/Beacon; " + paths, reader},
+			"Error: memory_get: not found: ops/Notes/Beacon; nearest: notes/beacon (1.00) — " + paths, reader},
 		{"an edit of a missing path", toolMemoryEdit, `{"bundle":"ops","path":"notes/ghost","section":"X","content":"x"}`,
 			"Error: memory_edit: not found: ops/notes/ghost; " + paths, writer},
 		{"a deprecate of a missing path", toolMemoryDeprecate, `{"bundle":"ops","path":"notes/ghost"}`,
