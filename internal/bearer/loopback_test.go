@@ -177,9 +177,9 @@ func TestLoopbackHost(t *testing.T) {
 	}
 }
 
-// The list is the six routes the console is reached by: the three of its login, its two patterns and the root.
-// A seventh changes this count and walks with the tests above.
-func TestLoopbackRoutesAreTheConsolesSix(t *testing.T) {
+// The list is the seven routes that answer loopback alone: the three of the console's login, its two patterns,
+// the root and the metrics. Another changes this count and walks with the tests above.
+func TestLoopbackRoutesAreTheConsolesSeven(t *testing.T) {
 	assert.Equal(t, []LoopbackRoute{
 		{http.MethodPost, "/api/admin/login", "the login"},
 		{http.MethodPost, "/api/admin/logout", "the logout"},
@@ -187,6 +187,7 @@ func TestLoopbackRoutesAreTheConsolesSix(t *testing.T) {
 		{http.MethodGet, "/admin", "the console"},
 		{http.MethodGet, "/admin/", "the console's files"},
 		{http.MethodGet, "/", "the root"},
+		{http.MethodGet, "/metrics", "the metrics"},
 	}, LoopbackRoutes())
 }
 

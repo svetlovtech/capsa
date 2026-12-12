@@ -44,7 +44,11 @@ func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bund
 	if err != nil {
 		return nil, err
 	}
-	s.releaseQuietly(ctx, c, tok)
+	reason := releaseFailed
+	if status == okf.TaskDone {
+		reason = releaseCompleted
+	}
+	s.releaseQuietly(ctx, c, tok, reason)
 	return v, nil
 }
 
@@ -75,7 +79,7 @@ func (s *Service) CancelTask(ctx context.Context, tok *store.Token, slug, concep
 		return nil, err
 	}
 	if mine {
-		s.releaseQuietly(ctx, c, tok)
+		s.releaseQuietly(ctx, c, tok, releaseReleased)
 	}
 	return v, nil
 }
