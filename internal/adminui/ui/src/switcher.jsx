@@ -11,7 +11,7 @@ import './switcher.css'
 // (shell.jsx reads these). No path moved: a bookmark of any opens its section.
 export const MEMORY_SCREENS = [
   { path: '/browse', label: 'Catalogue' },
-  { path: '/map', label: 'Map' },
+  { path: '/map', label: 'Galaxy' },
   { path: '/hygiene', label: 'Hygiene' },
   { path: '/base', label: 'Bases' },
 ]

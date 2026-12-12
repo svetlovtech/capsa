@@ -936,7 +936,7 @@ function BoardHead({ me }) {
   }
   return (
     <View title="Board">
-      <p className="lede">What is moving, what is next and what needs a person — every bundle at once.</p>
+      <p className="lede">Track work across bundles. Open a task to view its dependencies, owner and next steps.</p>
       {error && <Failure error={error} onRetry={() => setTick((n) => n + 1)} />}
       {bundles && rows.length === 0 && (
         <p className="state">
