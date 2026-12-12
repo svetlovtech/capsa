@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -28,7 +29,8 @@ type TrustedProxies struct {
 // ParseTrustedProxies reads the list: IPv4 and IPv6 addresses and CIDR ranges apart by commas, the spaces around
 // an entry ignored. Unset or empty trusts nobody. An entry that is neither is refused by name, and a hostname is
 // neither: a name would be resolved at every request. An IPv4 address in IPv6's dress (::ffff:127.0.0.1) is the
-// IPv4 address it carries, and a range written so is a range of IPv4.
+// IPv4 address it carries, and a range written so is a range of IPv4. The error names the entry alone: the
+// setting is named by the one that reads it.
 func ParseTrustedProxies(raw string) (TrustedProxies, error) {
 	var p TrustedProxies
 	for entry := range strings.SplitSeq(raw, ",") {
@@ -38,7 +40,7 @@ func ParseTrustedProxies(raw string) (TrustedProxies, error) {
 		}
 		one, ok := trustedRange(entry)
 		if !ok {
-			return TrustedProxies{}, fmt.Errorf("%s: %q is neither an IP address nor a CIDR range", EnvTrustedProxies, entry)
+			return TrustedProxies{}, fmt.Errorf("%q is neither an IP address nor a CIDR range", entry)
 		}
 		p.ranges = append(p.ranges, one)
 	}
@@ -120,8 +122,7 @@ func ClientAddr(r *http.Request, trusted TrustedProxies) string {
 		return peer
 	}
 	lines := r.Header.Values(forwardedFor)
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := lines[i]
+	for _, line := range slices.Backward(lines) {
 		for {
 			cut := strings.LastIndexByte(line, ',')
 			addr, ok := trustedAddr(strings.TrimSpace(line[cut+1:]))

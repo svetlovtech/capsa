@@ -654,7 +654,7 @@ func (c *Config) readUpdateCheck() error {
 func (c *Config) readTrustedProxies() error {
 	trusted, err := bearer.ParseTrustedProxies(os.Getenv(bearer.EnvTrustedProxies))
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", bearer.EnvTrustedProxies, err)
 	}
 	c.TrustedProxies = trusted
 	return nil

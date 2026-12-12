@@ -31,7 +31,7 @@ func TestParseTrustedProxies(t *testing.T) {
 		"::ffff:10.0.0.0/80", "127.0.0.1:8116", "http://127.0.0.1", "10.0.0.1 10.0.0.2"} {
 		got, err := ParseTrustedProxies("127.0.0.1, " + entry)
 		require.Error(t, err, entry)
-		assert.Equal(t, `CAPSA_TRUSTED_PROXIES: "`+entry+`" is neither an IP address nor a CIDR range`, err.Error(), entry)
+		assert.Equal(t, `"`+entry+`" is neither an IP address nor a CIDR range`, err.Error(), entry)
 		assert.Empty(t, got.String(), "a refused list is nobody's")
 	}
 }
