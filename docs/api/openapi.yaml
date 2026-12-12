@@ -2618,7 +2618,7 @@ paths:
           in: query
           required: false
           description: >-
-            where the last page stopped, next_cursor's value; one of another window is refused
+            where the last page stopped, next_cursor's value; one of another window is refused, and it lives a day
           schema:
             type: string
         - name: bundle
@@ -2641,6 +2641,8 @@ paths:
                   days:
                     type: integer
                   from:
+                    type: string
+                  until:
                     type: string
                   since:
                     type:
@@ -2665,6 +2667,8 @@ paths:
                           type: string
                         bundle:
                           type: string
+                        bundle_gone:
+                          type: boolean
                         tool:
                           type: string
                         mode:
@@ -2689,7 +2693,7 @@ paths:
                     type: string
         default:
           description: >-
-            An error with {"detail": …}: 400 an invalid argument or body, a days outside 1 to 31, a cursor this route did not make or one of another window, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+            An error with {"detail": …}: 400 an invalid argument or body, a days outside 1 to 31, a cursor this route did not make, one of another window or one older than a day, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
           content:
             application/json:
               schema:

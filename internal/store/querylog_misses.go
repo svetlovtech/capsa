@@ -47,7 +47,8 @@ func (m *QueryMiss) Cursor() QueryMissCursor {
 	}
 }
 
-// QueryMisses is one read of the list: the counts of the window and one page of its rows, oldest place last.
+// QueryMisses is one read of the list over the window [from, until): the counts of the window and one page of
+// its rows, oldest place last. A row at until or later is in neither.
 // Searches is every logged search of the window, found or not; Empty and Weak are the searches behind the
 // lines of the list — how often each was asked, summed — by their newest ask, so that Empty + Weak is at most
 // Searches whatever page is read; Words is the count of the list's lines in the window, a page's or not.

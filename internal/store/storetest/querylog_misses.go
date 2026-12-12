@@ -27,9 +27,15 @@ func missesWords(out *store.QueryMisses) []string {
 	return words
 }
 
+// window is a window that holds every row a test has logged by then: from a day ago until an hour ahead.
+func window() (from, until time.Time) {
+	ahead := time.Now().Add(time.Hour)
+	return ahead.Add(-25 * time.Hour), ahead
+}
+
 // QueryMisses is the list of what the agents asked and did not find: what is on it and in what order, what the
-// window and a restricted caller's reach keep out, what a fold and a prune change, and the cursor between two
-// pages.
+// window and a restricted caller's reach keep out, what a fold and a prune change, the end the first page's
+// read fixes, and the cursor between two pages.
 func QueryMisses(t *testing.T, newStore Factory) {
 	t.Helper()
 	seed := func(t *testing.T) store.Store {
@@ -49,10 +55,10 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		ask(t, r, "every", "", 0, new(false))
 		return r
 	}
-	from := time.Now().Add(-24 * time.Hour)
+	from, until := window()
 
 	t.Run("the empty lines first, then the most asked, then the weak", func(t *testing.T) {
-		out, err := seed(t).QueryMisses(t.Context(), from, nil, nil, 20)
+		out, err := seed(t).QueryMisses(t.Context(), from, until, nil, nil, 20)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"rollback", "deploys", "every", "foreign", "secrets"}, missesWords(out))
 		assert.Equal(t, 12, out.Searches, "every logged search of the window, found or not")
@@ -77,7 +83,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 	})
 
 	t.Run("a line is read by its newest ask", func(t *testing.T) {
-		out, err := seed(t).QueryMisses(t.Context(), from, nil, nil, 20)
+		out, err := seed(t).QueryMisses(t.Context(), from, until, nil, nil, 20)
 		require.NoError(t, err)
 		// tokens found nothing once and something later, backups found, olds was logged before the signal was
 		// kept and is neither weak nor not weak.
@@ -87,7 +93,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		// A line logged without the signal is on the list by an empty ask alone, and carries no key.
 		r := newStore(t)
 		ask(t, r, "older", "a", 0, nil)
-		out, err = r.QueryMisses(t.Context(), from, nil, nil, 20)
+		out, err = r.QueryMisses(t.Context(), from, until, nil, nil, 20)
 		require.NoError(t, err)
 		require.Len(t, out.Rows, 1)
 		assert.Nil(t, out.Rows[0].LowConfidence)
@@ -100,21 +106,21 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		// Two asks a millisecond apart at least, so that their times never tie: the pause only ever grows.
 		time.Sleep(2 * time.Millisecond)
 		ask(t, r, "zeta", "a", 0, new(false))
-		out, err := r.QueryMisses(t.Context(), from, nil, nil, 20)
+		out, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"zeta", "alpha"}, missesWords(out))
 	})
 
 	t.Run("a restricted caller sees its bases alone", func(t *testing.T) {
 		r := seed(t)
-		out, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 20)
+		out, err := r.QueryMisses(t.Context(), from, until, []string{"a"}, nil, 20)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"rollback", "deploys", "secrets"}, missesWords(out))
 		assert.Equal(t, 10, out.Searches)
 		assert.Equal(t, 5, out.Empty)
 		assert.Equal(t, 1, out.Weak)
 		assert.Equal(t, 3, out.Words)
-		out, err = r.QueryMisses(t.Context(), from, []string{"b"}, nil, 20)
+		out, err = r.QueryMisses(t.Context(), from, until, []string{"b"}, nil, 20)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"foreign"}, missesWords(out))
 		assert.Equal(t, []int{1, 1, 0, 1}, []int{out.Searches, out.Empty, out.Weak, out.Words})
@@ -122,7 +128,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 
 	t.Run("the window keeps out what was asked before it", func(t *testing.T) {
 		r := seed(t)
-		out, err := r.QueryMisses(t.Context(), time.Now().Add(time.Hour), nil, nil, 20)
+		out, err := r.QueryMisses(t.Context(), until, until.Add(time.Hour), nil, nil, 20)
 		require.NoError(t, err)
 		assert.Empty(t, out.Rows)
 		assert.Equal(t, []int{0, 0, 0, 0}, []int{out.Searches, out.Empty, out.Weak, out.Words})
@@ -131,31 +137,54 @@ func QueryMisses(t *testing.T, newStore Factory) {
 
 	t.Run("a page goes on after its cursor", func(t *testing.T) {
 		r := seed(t)
-		first, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 2)
+		first, err := r.QueryMisses(t.Context(), from, until, []string{"a"}, nil, 2)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"rollback", "deploys"}, missesWords(first))
 		assert.True(t, first.More)
 		next := first.Rows[len(first.Rows)-1].Cursor()
-		second, err := r.QueryMisses(t.Context(), from, []string{"a"}, &next, 2)
+		second, err := r.QueryMisses(t.Context(), from, until, []string{"a"}, &next, 2)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"secrets"}, missesWords(second))
 		assert.False(t, second.More)
 		assert.Equal(t, []int{10, 5, 1, 3}, []int{first.Searches, first.Empty, first.Weak, first.Words}, "the counts of a page are the window's")
 		assert.Equal(t, [4]int{first.Searches, first.Empty, first.Weak, first.Words}, [4]int{second.Searches, second.Empty, second.Weak, second.Words},
 			"the sums are the same from page to page")
-		none, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 0)
+		none, err := r.QueryMisses(t.Context(), from, until, []string{"a"}, nil, 0)
 		require.NoError(t, err)
 		assert.Empty(t, none.Rows)
 	})
 
+	t.Run("the window ends where the first page's read fixed it", func(t *testing.T) {
+		// The service takes the window's end once, at the first page's read — the read's instant rounded up
+		// to the log's millisecond — and reads every page after over the same [from, until): a search logged
+		// between two pages is on neither page nor in their counts.
+		r := newStore(t)
+		ask(t, r, "one", "a", 0, new(false))
+		until := time.Now().Truncate(time.Millisecond).Add(time.Millisecond)
+		from := until.Add(-24 * time.Hour)
+		first, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
+		require.NoError(t, err)
+		ask(t, r, "one", "a", 0, new(false))
+		ask(t, r, "two", "a", 0, new(false))
+		again, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, first, again, "the page and the counts are the first read's")
+		require.Len(t, again.Rows, 1)
+		assert.Equal(t, 1, again.Rows[0].Times)
+		fresh, err := r.QueryMisses(t.Context(), from, time.Now().Add(time.Hour), nil, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, []int{3, 3, 0, 2}, []int{fresh.Searches, fresh.Empty, fresh.Weak, fresh.Words}, "a read of a new window holds them")
+		assert.Equal(t, 2, fresh.Rows[0].Times)
+	})
+
 	t.Run("a fold between two reads changes no answer", func(t *testing.T) {
 		r := seed(t)
-		before, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 20)
+		before, err := r.QueryMisses(t.Context(), from, until, []string{"a"}, nil, 20)
 		require.NoError(t, err)
 		folded, err := r.FoldQueryLog(t.Context(), 1000, time.Now().Add(time.Hour))
 		require.NoError(t, err)
 		require.Equal(t, 12, folded)
-		after, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 20)
+		after, err := r.QueryMisses(t.Context(), from, until, []string{"a"}, nil, 20)
 		require.NoError(t, err)
 		assert.Equal(t, before, after)
 	})
@@ -169,7 +198,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		ask(t, r, "second", "a", 0, new(false))
 		time.Sleep(2 * time.Millisecond)
 		ask(t, r, "third", "a", 0, new(false))
-		before, err := r.QueryMisses(t.Context(), from, nil, nil, 20)
+		before, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
 		require.NoError(t, err)
 		require.NotNil(t, before.Since)
 		assert.Equal(t, []int{3, 3, 0, 3}, []int{before.Searches, before.Empty, before.Weak, before.Words})
@@ -180,7 +209,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		gone, err := r.PruneQueryLog(t.Context(), later, 100)
 		require.NoError(t, err)
 		require.Equal(t, 1, gone)
-		after, err := r.QueryMisses(t.Context(), from, nil, nil, 20)
+		after, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
 		require.NoError(t, err)
 		require.NotNil(t, after.Since)
 		assert.True(t, after.Since.After(*before.Since), "the oldest row the window holds is a newer one: %s then %s", before.Since, after.Since)
@@ -199,7 +228,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 			ask(t, r, "secrets", "a", 2, new(true))
 		}
 		ask(t, r, "backups", "a", 4, new(false))
-		out, err := r.QueryMisses(t.Context(), from, nil, nil, 1)
+		out, err := r.QueryMisses(t.Context(), from, until, nil, nil, 1)
 		require.NoError(t, err)
 		assert.Equal(t, []int{8, 5, 2, 2}, []int{out.Searches, out.Empty, out.Weak, out.Words}, "a page of one row, the counts of the window")
 		require.Len(t, out.Rows, 1)
@@ -209,7 +238,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 	})
 
 	t.Run("a row carries the words and the counts alone", func(t *testing.T) {
-		out, err := seed(t).QueryMisses(t.Context(), from, []string{"a"}, nil, 20)
+		out, err := seed(t).QueryMisses(t.Context(), from, until, []string{"a"}, nil, 20)
 		require.NoError(t, err)
 		raw, err := json.Marshal(out.Rows[2])
 		require.NoError(t, err)

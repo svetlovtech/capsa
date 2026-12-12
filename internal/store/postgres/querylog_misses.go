@@ -11,8 +11,13 @@ import (
 
 // What the agents asked and did not find: one statement over the rows of a window of the query log.
 
-// queryMissesSQL is that statement. asked reads of a row what the list is made of — the time bounds it, by
-// the index of at, and the bundle filter stands in the statement — and never the token, a hit or the latency.
+// queryMissesSQL is that statement. asked reads of a row what the list is made of — the window bounds it on
+// both ends, by the index of at, and the bundle filter stands in the statement — and never the token, a hit or
+// the latency. The first page's read fixes the end: every page after is read over the same [from, until), so a
+// search logged between two pages is on neither and in no count of theirs. What is left is a row whose instant
+// is older than until and lands after the first page's read: one logged in the read's own millisecond, one whose
+// insert committed after the read, one under a server's clock behind the process's. It is on a page after, and
+// in that page's counts.
 // lines is the same words asked to one tool in one mode of one base, with what the newest ask answered. A
 // line is a miss when its newest ask found nothing or found weakly, by the search's own signal. counted is
 // the window whole: the searches and its oldest row — empty and weak are the searches behind the list's
@@ -23,7 +28,7 @@ const queryMissesSQL = `WITH asked AS (
 		COALESCE((data->>'results')::integer, 0) AS results,
 		(data->>'top_score')::real AS top,
 		(data->>'low_confidence')::boolean AS low
-	FROM query_log WHERE at >= $1%s
+	FROM query_log WHERE at >= $1 AND at < $2%s
 ), lines AS (
 	SELECT query, tool, mode, bundle_id, count(*)::integer AS times, min(at) AS first_at, max(at) AS last_at,
 		(array_agg(results ORDER BY at DESC, id DESC))[1] AS results,
@@ -58,8 +63,8 @@ const queryMissesAfter = ` WHERE (results = 0) < $%d
 
 // queryMissesStatement is the statement with its parameters: the window, the bundles when any are given, the
 // cursor when the page continues one, and the bound.
-func queryMissesStatement(from time.Time, bundleIDs []string, after *store.QueryMissCursor, limit int) (statement string, args []any) {
-	args = []any{from}
+func queryMissesStatement(from, until time.Time, bundleIDs []string, after *store.QueryMissCursor, limit int) (statement string, args []any) {
+	args = []any{from, until}
 	ofBundles := ""
 	if len(bundleIDs) > 0 {
 		args = append(args, bundleIDs)
@@ -75,15 +80,15 @@ func queryMissesStatement(from time.Time, bundleIDs []string, after *store.Query
 	return fmt.Sprintf(queryMissesSQL, ofBundles, afterCursor, len(args)), args
 }
 
-// QueryMisses is the list of what the agents asked and did not find from the window's start: one statement,
-// the empty lines first, then the most asked, the newest asked, by the query. The bundle restriction is the
-// statement's filter — none given, every row — and the counts are of the same rows, of the window and never
-// of the page. A limit of zero or less is no rows and no counts.
-func (s *Store) QueryMisses(ctx context.Context, from time.Time, bundleIDs []string, after *store.QueryMissCursor, limit int) (*store.QueryMisses, error) {
+// QueryMisses is the list of what the agents asked and did not find over the window [from, until): one
+// statement, the empty lines first, then the most asked, the newest asked, by the query. The bundle
+// restriction is the statement's filter — none given, every row — and the counts are of the same rows, of the
+// window and never of the page. A limit of zero or less is no rows and no counts.
+func (s *Store) QueryMisses(ctx context.Context, from, until time.Time, bundleIDs []string, after *store.QueryMissCursor, limit int) (*store.QueryMisses, error) {
 	if limit <= 0 {
 		return &store.QueryMisses{Rows: []store.QueryMiss{}}, nil
 	}
-	statement, args := queryMissesStatement(from, bundleIDs, after, limit+1)
+	statement, args := queryMissesStatement(from, until, bundleIDs, after, limit+1)
 	rows, err := s.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query misses: %w", mapErr(err))

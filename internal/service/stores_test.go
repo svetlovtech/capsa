@@ -223,7 +223,7 @@ func (b *baseStore) QueryLog(context.Context, string, string, string, string, st
 	return nil
 }
 
-func (b *baseStore) QueryMisses(context.Context, time.Time, []string, *store.QueryMissCursor, int) (*store.QueryMisses, error) {
+func (b *baseStore) QueryMisses(context.Context, time.Time, time.Time, []string, *store.QueryMissCursor, int) (*store.QueryMisses, error) {
 	return &store.QueryMisses{Rows: []store.QueryMiss{}}, nil
 }
 
