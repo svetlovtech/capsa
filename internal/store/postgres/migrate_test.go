@@ -1,0 +1,109 @@
+package postgres
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A base's rows — in every table that holds them, with the ids and the numbers they had — are carried into another
+// database as they stood, and nothing of another base's goes with them. The home is only read: its transaction is
+// rolled back at the end and it still holds every row.
+func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
+	s, db, dsn := openedURL(t)
+	ctx := t.Context()
+	pg := emptyWithExtensions(t)
+	templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+	const name = "b_copybase"
+	require.NoError(t, s.CreateDatabase(ctx, name, store.TemplateDatabase))
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.TemplateDatabase+`" WITH (FORCE)`)
+	})
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	other, err := New(ctx, ddb)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = other.Close() })
+
+	// Two bases in the home: the first moves, with a task's note, a link, a near edge and a read; the second stays.
+	for _, q := range []string{
+		`INSERT INTO bundles (id, slug, data, created_at, updated_at) VALUES ('b1', 'one', '{}'::jsonb, now(), now())`,
+		`INSERT INTO bundles (id, slug, data, created_at, updated_at) VALUES ('b2', 'two', '{}'::jsonb, now(), now())`,
+		`INSERT INTO concepts (id, bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+			OVERRIDING SYSTEM VALUE VALUES
+			(7, 'b1', 'x', 'one/x', 'Concept', 'stable', 3, 'h', '{}'::jsonb, now(), now()),
+			(8, 'b1', 'y', 'one/y', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now()),
+			(9, 'b2', 'z', 'two/z', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now())`,
+		`INSERT INTO chunks (concept_id, ord, text, embedding, embedding_model, pending, data)
+			VALUES (7, 0, 'words of a chunk', '[1,2,3]', 'fake', false, '{}'::jsonb)`,
+		`INSERT INTO versions (concept_id, version, actor, imported, data, created_at)
+			VALUES (7, 3, 'cli:test', false, '{}'::jsonb, now()), (8, 1, 'cli:test', false, '{}'::jsonb, now())`,
+		`INSERT INTO tags (id, name) OVERRIDING SYSTEM VALUE VALUES (11, 't'), (12, 'u')`,
+		`INSERT INTO concept_tags (concept_id, tag_id, position) VALUES (7, 11, 0), (9, 12, 0)`,
+		`INSERT INTO links (src_id, kind, dst_id) VALUES (7, 'link', 8)`,
+		`INSERT INTO near_edges (src_id, dst_id, score, embedding_model) VALUES (7, 8, 0.5, 'fake')`,
+		`INSERT INTO task_notes (id, concept_id, at, data) OVERRIDING SYSTEM VALUE VALUES (21, 7, now(), '{}'::jsonb)`,
+		`INSERT INTO concept_reads (concept_id, shown_vector) VALUES (7, 5)`,
+		`INSERT INTO audit_log (seq, action, bundle_id, path, data)
+			VALUES (900, 'concept.put', 'b1', 'one/x', '{}'::jsonb), (901, 'concept.put', 'b2', 'two/z', '{}'::jsonb)`,
+	} {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }() // the copy only reads the home
+	dconn, err := ddb.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { _ = dconn.Close() }()
+	dtx, err := dconn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	got, err := copyBase(ctx, conn, tx, "b1", dconn)
+	require.NoError(t, err)
+	require.NoError(t, dtx.Commit())
+
+	before, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	after, err := baseRowCounts(ctx, ddb, "b1")
+	require.NoError(t, err)
+	assert.Len(t, before, len(baseTables), "every table that holds a base's rows is counted")
+	assert.Equal(t, map[string]int64{"bundles": 1, "concepts": 2, "chunks": 1, "versions": 2, "tags": 1, "concept_tags": 1,
+		"links": 1, "near_edges": 1, "task_notes": 1, "concept_reads": 1, "audit_log": 1}, before)
+	assert.Equal(t, before, got, "the copy answers what it wrote")
+	assert.Equal(t, before, after, "the other database holds what the home holds")
+
+	var (
+		id, note, tag, seq int64
+		embedding          string
+	)
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT id FROM concepts WHERE key = 'one/x'`).Scan(&id))
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT id FROM task_notes`).Scan(&note))
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT id FROM tags`).Scan(&tag))
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT seq FROM audit_log`).Scan(&seq))
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT embedding::text FROM chunks`).Scan(&embedding))
+	assert.EqualValues(t, 7, id, "a concept keeps its id")
+	assert.EqualValues(t, 21, note, "a note keeps its id")
+	assert.EqualValues(t, 11, tag, "a tag keeps its id")
+	assert.EqualValues(t, 900, seq, "an audit row keeps its number")
+	assert.Equal(t, "[1,2,3]", embedding, "a vector is carried as it was")
+
+	// The other base's rows are not there, and the home still holds them all.
+	there := map[string]int64{"concepts": 2, "tags": 1, "audit_log": 1}
+	still := map[string]int64{"concepts": 3, "tags": 2, "audit_log": 2}
+	for table := range there {
+		var n int64
+		require.NoError(t, ddb.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n))
+		assert.Equal(t, there[table], n, table+" in the other database")
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n))
+		assert.Equal(t, still[table], n, table+" in the home")
+	}
+}
