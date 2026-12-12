@@ -43,6 +43,7 @@ var contentTypes = map[string]string{
 	".map":   "application/json; charset=utf-8",
 	".txt":   "text/plain; charset=utf-8",
 	".ico":   "image/x-icon",
+	".webp":  "image/webp",
 	".woff2": "font/woff2",
 }
 
