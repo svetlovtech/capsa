@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"testing"
@@ -245,6 +246,31 @@ func TestMigrateBaseMovesABaseIntoItsOwnDatabase(t *testing.T) {
 		auditRowsOf(t, db, ""), "the row of no base stays in the home")
 	assert.Equal(t, movedRow{seq: 900, at: true, bundle: sql.Null[string]{V: "b1", Valid: true}, action: "concept.put", path: "one/x",
 		changed: true, data: "{}"}, auditRowsOf(t, ddb, "b1")[0], "the base's own row keeps its number")
+
+	// The move is a change of the feed: a cursor held before it — at the home's head — answers the move's row in the
+	// home's feed and in the base's database's, at the number the home's row took, with no path; and in the base's
+	// database a row written after the move stands above it, so the same cursor goes on from the move and never
+	// answers what the base wrote before it.
+	base, err := open(ctx, name)
+	require.NoError(t, err)
+	for _, st := range []store.Store{s, base} {
+		page, head, err := st.Changes(ctx, 950, 10, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(951), head)
+		if assert.Len(t, page, 1) {
+			assert.Equal(t, store.Change{Cursor: 951, At: page[0].At, Kind: "bundle.migrate", Actor: "cli:migrate", Bundle: "one"}, page[0])
+		}
+	}
+	page, _, err := base.Changes(ctx, 951, 10, nil)
+	require.NoError(t, err)
+	assert.Empty(t, page, "nothing of the base stands above the move yet")
+	require.NoError(t, base.Audit(ctx, "", "cli:x", "concept.put", "b1", "one/y", json.RawMessage(`{}`)))
+	page, head, err := base.Changes(ctx, 951, 10, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(952), head)
+	if assert.Len(t, page, 1) {
+		assert.Equal(t, int64(952), page[0].Cursor)
+	}
 
 	// A base that names a database is left: the second move is refused and the database stands.
 	_, err = s.MigrateBase(ctx, b, dsn, open, audit)
