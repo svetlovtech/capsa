@@ -205,11 +205,11 @@ func newEntrypointStand(t *testing.T, bash string, shortBound bool) *entrypointS
 
 // replaced makes one seam in the copy: the tree's text must stand exactly
 // once, or the test fails — a seam that moved is not found, never passed by.
-func replaced(t *testing.T, script *string, old, new string) {
+func replaced(t *testing.T, script *string, old, instead string) {
 	t.Helper()
 	require.Equal(t, 1, strings.Count(*script, old),
 		"%s no longer carries the line this test makes its seam on (%q): the test reads the tree's script, and moves with it", entrypointPath, old)
-	*script = strings.Replace(*script, old, new, 1)
+	*script = strings.Replace(*script, old, instead, 1)
 }
 
 func (s *entrypointStand) touch(names ...string) {
