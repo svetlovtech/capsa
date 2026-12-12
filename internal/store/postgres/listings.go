@@ -203,20 +203,21 @@ func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q stor
 func (s *Store) ListConceptContents(ctx context.Context, slug string) ([]store.ConceptContent, error) {
 	var out []store.ConceptContent
 	err := s.listBundle(ctx, slug, "", "", "", nil, nil, 0,
-		`c.id, c.path, COALESCE(c.data->>'content', ''), c.rank`,
+		`c.id, c.path, COALESCE(c.data->>'content', ''), c.rank, c.version, c.updated_at`,
 		func(rows *sql.Rows) (string, error) {
 			var (
 				v    store.ConceptContent
 				rank sql.NullInt64
 				key  string
 			)
-			if err := rows.Scan(&v.ID, &v.Path, &v.Content, &rank, &key); err != nil {
+			if err := rows.Scan(&v.ID, &v.Path, &v.Content, &rank, &v.Version, &v.UpdatedAt, &key); err != nil {
 				return "", mapErr(err)
 			}
 			if rank.Valid {
 				r := rank.Int64
 				v.Rank = &r
 			}
+			v.UpdatedAt = utc(v.UpdatedAt)
 			out = append(out, v)
 			return key, nil
 		}, func() int { return len(out) })

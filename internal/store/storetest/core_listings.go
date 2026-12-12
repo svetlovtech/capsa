@@ -269,6 +269,9 @@ func listConceptContents(t *testing.T, newStore Factory) {
 		}
 		return out
 	}(), "every type and every status, in path order")
-	assert.Equal(t, store.ConceptContent{ID: a, Path: "a", Content: "---\ntype: Note\n---\na\n"}, files[0], "the whole file, as stored")
+	assert.Equal(t, store.ConceptContent{ID: a, Path: "a", Content: "---\ntype: Note\n---\na\n", Version: 1},
+		store.ConceptContent{ID: files[0].ID, Path: files[0].Path, Content: files[0].Content, Version: files[0].Version},
+		"the whole file, as stored")
+	assert.False(t, files[0].UpdatedAt.IsZero(), "and its version and its last write, as the listing reads them")
 	assert.Equal(t, "---\ntype: Task\n---\nt\n", files[3].Content)
 }

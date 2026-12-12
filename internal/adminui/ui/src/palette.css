@@ -14,16 +14,6 @@
   color: var(--color-muted);
 }
 
-/* The rail's way to the palette without a keyboard. Under 760px the rail's
-   list carries it instead: the one control opens the list, «Find…» is in it. */
-.rail-find {
-  justify-content: space-between;
-}
-
-.rail-find-menu {
-  display: none;
-}
-
 /* The dialog: wider than a question's, as a list needs the width. */
 .palette {
   width: min(640px, calc(100% - 32px));

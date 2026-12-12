@@ -189,7 +189,7 @@ function HygieneBundles() {
   const q = useRows()
   return (
     <View title="Hygiene">
-      <p className="lede">Where the mess of a bundle is — by folder, by type and by writer — one row a bundle.</p>
+      <p className="lede">Find bundles with missing links, stale notes or other issues.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
       {!q.error && !q.data && <Loading what="the bundles' hygiene" />}
@@ -377,6 +377,12 @@ function Summary({ slug, h, at, onRefresh }) {
             <p>
               What {count(h.dangling_links)} links point at and nobody has written yet{h.missing_targets ? ' — the most wanted are below' : ''}.
             </p>
+          </Figure>
+          <Figure term="Supersession loops" value={count(h.supersession_loops)} at={at}>
+            <p>Deprecated concepts whose chain of successors closes on itself and reaches no current concept — each concept of a loop is counted.</p>
+          </Figure>
+          <Figure term="Links to the deprecated" value={count(h.links_to_deprecated)} at={at}>
+            <p>Links and mapped fields of current concepts that point at a deprecated one: an edge that still stands, counted a finding each.</p>
           </Figure>
         </dl>
         <p className="hyg-lint">
@@ -647,7 +653,7 @@ function HygieneBundle({ slug, mayWrite }) {
   }
   return (
     <View title={`Hygiene · ${slug}`}>
-      <p className="lede">Where the mess of this bundle is — the counts, by folder, by type and by writer, then the lint&apos;s findings.</p>
+      <p className="lede">Review issues by folder, type and author, then inspect the lint results.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="hyg-back">
         <Link to="/hygiene">All bundles</Link>

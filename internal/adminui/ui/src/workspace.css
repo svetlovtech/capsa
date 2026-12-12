@@ -1,0 +1,113 @@
+/* Shared navigation, catalogue and control states. */
+html { scrollbar-color: var(--color-border-strong) var(--color-bg); caret-color: var(--color-accent) }
+a, button { touch-action: manipulation }
+button, select, summary { cursor: pointer }
+button:disabled { cursor: not-allowed }
+:where(input, textarea)::placeholder { color: var(--color-muted); opacity: 1 }
+:where(.panel, .dialog, .card, .leg, .playground) { box-shadow: var(--elevation) }
+.btn:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px }
+.btn-danger:not(:disabled):hover { background: var(--color-danger); text-decoration: underline }
+:where(.nav a, .bundle-list a, .today-task, .screen-switch a) { transition: background-color var(--duration), color var(--duration) }
+.nav a[aria-current="page"] .icon { stroke-width: 1.8 }
+.location { font-size: var(--type-card); margin-right: auto }
+.instance { gap: 8px }
+.quick-find.btn {
+  min-width: 0;
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  background: var(--color-bg);
+  padding: 6px 10px;
+  font-size: var(--type-body);
+  gap: 8px;
+}
+.quick-find span { margin-left: -.34em }
+.quick-find .kbd { margin-left: 22px; background: var(--color-raised); border-color: var(--color-border); white-space: nowrap }
+.rail-foot { padding: 18px 22px }
+.who { font-size: var(--type-body) }
+.who .who-login { display: block; font-size: var(--type-card); font-family: var(--font-body) }
+.monogram, .folder-art, .event-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border-radius: 10px;
+}
+.monogram { border-radius: 50%; font-size: var(--type-card); font-weight: 650 }
+.build-id { grid-row: 3; font-size: var(--type-label) }
+.build-id .who-sep { display: none }
+.rail-foot .btn { justify-self: start; padding-inline: 6px; font-size: var(--type-body) }
+.rail-foot .btn:hover { color: var(--color-danger) }
+.rail-foot .btn, .rail-menu.btn { min-height: 42px }
+.view-title { text-wrap: pretty }
+.view > .lede { max-width: 75ch; line-height: 1.45 }
+.panel-head { padding: 18px 22px }
+.panel-head h2 { font-size: var(--type-card) }
+.catalogue-list .field { font-weight: 600; max-width: 32rem }
+.catalogue-list input { font-weight: 420; min-width: 0 }
+.catalogue-list .bundle-list:empty { display: none }
+.bundle-list { padding: 0; list-style: none; margin: 0 }
+.bundle-list a {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 14px;
+  align-items: center;
+  padding: 15px 21px;
+  text-decoration: none;
+  color: var(--color-fg);
+}
+.bundle-list li + li, .today-work li + li { border-top: 1px solid var(--color-border) }
+.bundle-list a:hover, .today-task:hover { background: var(--color-surface) }
+.bundle-list a:focus-visible, .today-task:focus-visible { outline-offset: -3px }
+.folder-art .icon { width: 21px; height: 21px; fill: var(--color-accent-soft) }
+.bundle-list a > .icon { color: var(--color-muted) }
+.bundle-name { font-weight: 610; overflow-wrap: anywhere; line-height: 1.35 }
+.bundle-index { text-align: right; font-size: var(--type-body); font-weight: 580; font-variant-numeric: tabular-nums }
+.bundle-list small, .today-what small { display: block; font-size: var(--type-body); font-weight: 420; color: var(--color-muted); margin-top: 2px }
+.playground #query { min-height: 50px; font-size: var(--type-card) }
+.playground .field { max-width: none }
+.playground .fields { gap: 12px; margin-block: 22px }
+.playground .fields .check { min-height: 40px; padding: 5px 14px 5px 8px; cursor: pointer; border: 1px solid var(--color-border); border-radius: var(--radius-sm) }
+.playground .check:has(:checked) { background: var(--color-accent-soft); color: var(--color-accent); border-color: var(--color-accent) }
+.playground .check .help { margin: 0 }
+.fields-row .btn-primary { margin-left: auto; padding-inline: 26px }
+.fields-row label, .fields-row select { min-width: 0; max-width: 100% }
+.leg h2 { letter-spacing: -.02em }
+.card .card-title { font-weight: 620 }
+.lane .lane-head { font-size: var(--type-card); align-items: center; padding-bottom: 10px }
+.lane-head .lane-count { background: var(--color-raised); min-width: 25px; border-radius: var(--radius-sm); text-align: center; padding: 2px 5px }
+@media (min-width: 761px) {
+  .who { display: grid; grid-template-columns: 38px 1fr; align-items: center; gap: 10px }
+  .main { padding-top: clamp(26px, 2.4vw, 38px) }
+}
+@media (max-width: 1040px) {
+  .quick-find span { display: none }
+  .quick-find .kbd { margin-left: 4px }
+}
+@media (max-width: 760px) {
+  .instance, .quick-find .kbd { display: none }
+  .topbar { gap: 8px }
+  .location { gap: 5px }
+  .rail-foot { padding: 0 12px 0 0 }
+  .rail-brand { padding-inline: 14px 0 }
+  .rail-brand .brand { font-size: var(--brand-small); gap: 5px }
+  .brand-mark .icon { width: 30px; height: 30px }
+  .rail .rail-menu { padding: 5px 8px; font-size: var(--type-body) }
+  .rail .nav a { min-height: 44px }
+  .panel-head { padding: 15px 16px; gap: 5px 10px }
+  .bundle-list a { padding: 14px; gap: 10px }
+  .bundle-list a > .icon { display: none }
+  .bundle-list a { grid-template-columns: auto minmax(0, 1fr) auto }
+  .playground .fields { min-inline-size: 0 }
+  .fields-row .btn-primary { justify-content: center; min-height: 44px; width: 100% }
+  .fields-row label:not(.rerank) { flex-wrap: wrap }
+  .dialog .btn { min-height: 44px }
+}
+@media (max-width: 380px) {
+  .rail-foot .btn .icon { display: none }
+  .rail-brand .brand { font-size: var(--brand-small) }
+  .location { font-size: var(--type-body) }
+  .panel-head h2 { font-size: var(--type-card) }
+  .folder-art { width: 30px; height: 32px }
+}

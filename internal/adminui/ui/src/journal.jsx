@@ -214,7 +214,7 @@ export default function JournalScreen() {
 
   return (
     <View title="Journal">
-      <p className="lede">Who called which tool and route, with which token, and what answered — one row a call, identifiers alone. What the accounts changed is <Link to="/logs">the feed&apos;s</Link> audit rows.</p>
+      <p className="lede">Inspect calls by tool, route, token and response. Account changes appear in the <Link to="/logs">audit log</Link>.</p>
       <ScreenSwitch screens={ACTIVITY_SCREENS} />
       <div className="state-actions">
         <button type="button" className="btn btn-quiet" onClick={() => setRevision(revision + 1)}>

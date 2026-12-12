@@ -103,61 +103,19 @@ type Review struct {
 }
 
 // ReviewHygiene answers the hygiene and the review of a stored bundle from one lint — the one Hygiene
-// makes — and one read of each candidate after it (reviewRows). review names a reason of the review,
-// or all: the candidates are then those that carry it, in the order of all. A bundle the token may not
-// read answers ErrNoBundle, like an unknown one. Nothing is written.
+// answers, made once between two of the bundle's writes — and the versions that listing answered with the
+// content it linted. review names a reason of the review, or all: the candidates are then those that
+// carry it, in the order of all. A bundle the token may not read answers ErrNoBundle, like an unknown
+// one. Nothing is written.
 func (s *Service) ReviewHygiene(ctx context.Context, tok *store.Token, slug, review string) (*Hygiene, *Review, error) {
 	if !KnownReview(review) {
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownReview, review)
 	}
-	b, scan, report, err := s.lintStored(ctx, tok, slug)
+	snap, err := s.lintSnapshotOf(ctx, tok, slug)
 	if err != nil {
 		return nil, nil, err
 	}
-	repo, err := s.storeOf(ctx, b)
-	if err != nil {
-		return nil, nil, err
-	}
-	rows, err := reviewRows(ctx, repo, b, &report.LintReport, scan.Concepts)
-	if err != nil {
-		return nil, nil, fmt.Errorf("review bundle %s: %w", slug, err)
-	}
-	h := &Hygiene{HygieneSummary: *okf.HygieneOf(b.Slug, &report.LintReport, okf.FactsOf(scan.Concepts))}
-	return h, reviewOf(&report.LintReport, scan.Concepts, rows, review, s.now()), nil
-}
-
-// reviewRows reads the row of every candidate — its version and its last write — in one read with
-// its content, after the lint. The lint read the bundle's files and a listing answers their versions
-// in another: between the two a write can repair a concept, and a finding of the version before would
-// stand labelled with the version after. A candidate's row is the concept as it stands when it is
-// read again. One whose content is no longer the one that was linted moved after the lint and is left
-// out of this page — the next review, after the write, answers it; one that is gone is none.
-func reviewRows(ctx context.Context, repo store.Store, b *store.Bundle, rep *okf.LintReport, concepts []*okf.Concept) ([]store.ConceptSummary, error) {
-	found := make(map[string]bool)
-	for _, f := range rep.Findings {
-		if ReviewPlace(f.Rule) >= 0 {
-			found[strings.TrimSuffix(f.Path, ".md")] = true
-		}
-	}
-	rows := make([]store.ConceptSummary, 0, len(found))
-	for _, c := range concepts {
-		if !found[c.ID] {
-			continue
-		}
-		cur, err := repo.GetConceptOf(ctx, b, c.ID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			continue
-		case err != nil:
-			return nil, fmt.Errorf("read candidate %s: %w", c.ID, err)
-		}
-		// The linter's file is the stored one without its byte order mark (okf.ParseConcept).
-		if strings.TrimPrefix(cur.Content, "\ufeff") != c.Content {
-			continue
-		}
-		rows = append(rows, store.ConceptSummary{Path: c.ID, Type: c.Type, Status: c.Status, Version: cur.Version, UpdatedAt: cur.UpdatedAt})
-	}
-	return rows, nil
+	return snap.lintHygiene(), reviewOf(&snap.report.LintReport, snap.concepts, snap.rows, review, s.now()), nil
 }
 
 // reviewOf ranks the candidates of a lint report. concepts are the bundle's as the read that was linted

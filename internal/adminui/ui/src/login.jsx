@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { icon } from './icons.jsx'
 import { api } from './api.js'
 import { Alert, View } from './ui.jsx'
 
@@ -15,6 +16,7 @@ function wordsFor(error) {
 export function Login({ onSignedIn }) {
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [show, setShow] = useState(false)
   const password = useRef(null)
 
   async function submit(event) {
@@ -36,7 +38,7 @@ export function Login({ onSignedIn }) {
 
   return (
     <View title="Sign in" focus={false}>
-      <p className="lede">The console of this capsa instance. The session lives in a cookie of this browser and this origin; nothing else is kept here.</p>
+      <p className="lede">Open your workspace on <strong>{window.location.host}</strong>.</p>
       <form className="gate-form" onSubmit={submit}>
         {error && (
           <Alert tone="danger">
@@ -49,15 +51,25 @@ export function Login({ onSignedIn }) {
         </div>
         <div className="field">
           <label htmlFor="password">Password</label>
-          <input id="password" name="password" type="password" autoComplete="current-password" required ref={password} />
+          <div className="password-row">
+            <input id="password" name="password" type={show ? 'text' : 'password'} autoComplete="current-password" required ref={password} />
+            <button type="button" className="btn btn-quiet" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow(!show)}>
+              {icon(show ? 'hidden' : 'eye')}
+            </button>
+          </div>
         </div>
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
       <p className="help">
-        A user is made on the host with <code>capsa user add --login NAME</code>.
+        Need access? Ask your administrator to add you.
       </p>
+      <details className="gate-help">
+        <summary>Create your first account</summary>
+        <p>Run this on the capsa host, then sign in here.</p>
+        <code>capsa user add --login NAME</code>
+      </details>
     </View>
   )
 }
