@@ -162,8 +162,12 @@ func QueryMisses(t *testing.T, newStore Factory) {
 
 	t.Run("a prune that took the window's oldest rows moves since", func(t *testing.T) {
 		r := newStore(t)
+		// A logged search's time has the millisecond's resolution: three asked inside one millisecond tie on it,
+		// and a prune that takes one leaves `since` where it stood. Two milliseconds apart, they never tie.
 		ask(t, r, "first", "a", 0, new(false))
+		time.Sleep(2 * time.Millisecond)
 		ask(t, r, "second", "a", 0, new(false))
+		time.Sleep(2 * time.Millisecond)
 		ask(t, r, "third", "a", 0, new(false))
 		before, err := r.QueryMisses(t.Context(), from, nil, nil, 20)
 		require.NoError(t, err)
