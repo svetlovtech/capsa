@@ -4,7 +4,7 @@
 
 .hyg-back {
   margin: 0 0 var(--space-1);
-  font-size: var(--text-sm);
+  font-size: var(--type-control);
 }
 
 /* The age of the read and the way to read again, on one row; under 480 the
@@ -24,7 +24,6 @@
 
 .hyg-head > h2 {
   margin: 0;
-  font-size: var(--text-lg);
 }
 
 /* The head's toolbar sits under its title, over the figures. */
@@ -42,7 +41,6 @@
 
 .hyg-section > h2 {
   margin: 0 0 var(--space-3);
-  font-size: var(--text-lg);
 }
 
 .hyg-section > .state {
@@ -80,7 +78,7 @@
 .hyg-share {
   margin-left: var(--space-2);
   color: var(--color-muted);
-  font-size: var(--text-xs);
+  font-size: var(--type-data);
 }
 
 .hyg-zero {
@@ -95,7 +93,8 @@
 .hyg-lint {
   margin: 0;
   max-width: 72ch;
-  font-size: var(--text-sm);
+  font-size: var(--type-body);
+  line-height: 1.65;
   color: var(--color-muted);
   overflow-wrap: anywhere;
 }
@@ -112,7 +111,6 @@
 
 .hyg-findings > .hyg-toolbar > h2 {
   margin: 0;
-  font-size: var(--text-lg);
 }
 
 /* The filter's select is whole on a narrow page — the board's own rule. */
@@ -218,15 +216,16 @@
     grid-column: 1 / -1;
   }
 
-  /* The column's name stands over its value, in the head's own ink, size and
-     font — a cell of the code's font does not give it to its name. */
+  /* The column's name stands over its value: in the muted ink, in the sans and
+     at a label's size — the room a card has is not a head's row, and a cell of
+     the code's font does not give it to its name. */
   .hyg-cards .table td::before {
     content: attr(data-label);
     display: block;
     margin-bottom: var(--space-1);
     color: var(--color-muted);
     font-family: var(--font-body);
-    font-size: var(--text-xs);
+    font-size: var(--type-label);
     font-weight: 600;
   }
 
