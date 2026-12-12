@@ -300,5 +300,9 @@ func (s *Service) releaseMoved(ctx context.Context, b *store.Bundle, conceptID i
 	if err != nil {
 		return false, err
 	}
-	return repo.ReleaseTaskLease(ctx, b.ID, conceptID, tok.ID)
+	gone, err := repo.ReleaseTaskLease(ctx, b.ID, conceptID, tok.ID)
+	if err != nil {
+		return false, fmt.Errorf("release the lease in the base's database: %w", err)
+	}
+	return gone, nil
 }

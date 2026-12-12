@@ -610,13 +610,13 @@ func TestARenewalWhoseBaseMovedAfterTheTasksReadIsMadeInTheBasesDatabase(t *test
 }
 
 // storeOfMoved is the base's row as the registry stands now, and the store of the database it names.
-func storeOfMoved(t *testing.T, svc *Service, slug string) (*store.Bundle, store.Store) {
-	t.Helper()
-	current, err := svc.bundle(t.Context(), slug)
-	require.NoError(t, err)
-	repo, err := svc.storeOf(t.Context(), current)
-	require.NoError(t, err)
-	return current, repo
+func storeOfMoved(ctx context.Context, svc *Service, slug string) (*store.Bundle, store.Store, error) {
+	current, err := svc.bundle(ctx, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	repo, err := svc.storeOf(ctx, current)
+	return current, repo, err
 }
 
 // moveAfterLease is the home's store of a transition that ends in a lease's release — a release of its own, a
@@ -700,7 +700,8 @@ func TestALeaseIsReleasedInTheBasesDatabaseWhenItsBaseMovedAfterTheTasksRead(t *
 			assert.Zero(t, homeConcepts(t, home, tc.slug))
 
 			// The status is the transition's and the lease is gone, in the base's database.
-			_, repo := storeOfMoved(t, svc, tc.slug)
+			_, repo, err := storeOfMoved(ctx, svc, tc.slug)
+			require.NoError(t, err)
 			leases, err := repo.ListTaskLeases(ctx, b.ID)
 			require.NoError(t, err)
 			assert.Empty(t, leases, "the lease is gone from the base's database")
@@ -776,7 +777,8 @@ func TestAClaimUndoneAfterItsBaseMovedLeavesNoLeaseInTheBasesDatabase(t *testing
 	assert.Zero(t, homeConcepts(t, home, slug))
 
 	// The task stands open in the base's database, and no lease holds it.
-	_, repo := storeOfMoved(t, svc, slug)
+	_, repo, err := storeOfMoved(ctx, svc, slug)
+	require.NoError(t, err)
 	leases, err := repo.ListTaskLeases(ctx, b.ID)
 	require.NoError(t, err)
 	assert.Empty(t, leases, "the lease of the undone claim is gone from the base's database")
@@ -840,8 +842,10 @@ func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
 			},
 			want: ErrTaskClaimed,
 			after: func(t *testing.T, ctx context.Context, slug string) {
+				t.Helper()
 				// No lease was taken; the next claim lands in the base's database.
-				b, repo := storeOfMoved(t, svc, slug)
+				b, repo, err := storeOfMoved(ctx, svc, slug)
+				require.NoError(t, err)
 				leases, err := repo.ListTaskLeases(ctx, b.ID)
 				require.NoError(t, err)
 				assert.Empty(t, leases, "nothing is held")
@@ -859,6 +863,7 @@ func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
 				return err
 			},
 			after: func(t *testing.T, ctx context.Context, slug string) {
+				t.Helper()
 				// The task is held there: the queue answers nothing ready.
 				claimed, err := svc.ClaimNextTask(ctx, worker, slug, "", "")
 				require.NoError(t, err)
@@ -872,8 +877,10 @@ func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
 			},
 			want: ErrTaskNotClaimed,
 			after: func(t *testing.T, ctx context.Context, slug string) {
+				t.Helper()
 				// Nothing was written in the window: the task is in progress still, under the lease the move took.
-				b, repo := storeOfMoved(t, svc, slug)
+				b, repo, err := storeOfMoved(ctx, svc, slug)
+				require.NoError(t, err)
 				c, err := repo.GetConcept(ctx, b.ID, "tasks/one")
 				require.NoError(t, err)
 				assert.Equal(t, okf.TaskInProgress, c.Status)
@@ -973,7 +980,8 @@ func TestTheJanitorsPassAfterABaseMovedWritesTheTaskBackOnItsNextPass(t *testing
 	assert.Zero(t, released, "the task was gone from the home before the janitor wrote it back")
 
 	// In the base's database the task is in progress and free.
-	_, repo := storeOfMoved(t, svc, slug)
+	_, repo, err := storeOfMoved(ctx, svc, slug)
+	require.NoError(t, err)
 	c, err := repo.GetConcept(ctx, b.ID, "tasks/one")
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskInProgress, c.Status)
