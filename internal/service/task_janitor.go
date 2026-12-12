@@ -30,6 +30,7 @@ func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 		}
 		if ok {
 			released++
+			countsOf().releases.With(releaseExpired).Inc()
 		}
 	}
 	return released, nil

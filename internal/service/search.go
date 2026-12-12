@@ -105,6 +105,9 @@ type Query struct {
 	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
 	// for. No transport sets it.
 	Unlogged bool `json:"-"`
+	// Door is the transport the search came through, for its count: one of DoorMCP, DoorAdmin and DoorAPI — a name of
+	// the code, never of a request. No transport reads it from one.
+	Door string `json:"-"`
 }
 
 // Hit is one result.
@@ -156,8 +159,11 @@ type searchState struct {
 	hits     []store.Hit
 	mode     string
 	fallback string
-	before   map[[2]int64]float32
-	filtered int
+	// fallbackClass is the fallback's class — a value of a fixed set, for the count — while fallback is the
+	// answer's text.
+	fallbackClass string
+	before        map[[2]int64]float32
+	filtered      int
 	// vecScore is the vector leg's cosine by the chunk, the hybrid's alone: low_confidence
 	// reads it, and the view names the leg that placed a hit by it.
 	vecScore map[[2]int64]float32
@@ -188,6 +194,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
 		s.countReads(ctx, repo, shownDeltas(&st, res))
+		s.countSearch(q.Door, st.mode, st.fallbackClass)
 	}
 	return res, nil
 }
@@ -267,7 +274,7 @@ func (s *Service) searchLeg(ctx context.Context, repo store.Store, text string, 
 	switch q.Mode {
 	case ModeWord:
 		// The caller asked for the words: not a fallback, so no reason is named.
-		return s.wordLeg(ctx, repo, text, filter, q, limit, "")
+		return s.wordLeg(ctx, repo, text, filter, q, limit, "", "")
 	case ModeVector:
 		return s.vectorLeg(ctx, repo, text, filter, q, limit)
 	default:
@@ -276,11 +283,11 @@ func (s *Service) searchLeg(ctx context.Context, repo store.Store, text string, 
 }
 
 // wordLeg runs the word search and names its mode. The word search ranks no vector: a chunk
-// waiting for one is still found by its words. reason is the fall already known, "" when the
-// caller asked for the words.
-func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, reason string) (searchState, error) {
+// waiting for one is still found by its words. reason is the fall already known — its text, and its class for
+// the count — "" when the caller asked for the words.
+func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, reason, class string) (searchState, error) {
 	var st searchState
-	st.mode, st.fallback = modeFTS, reason
+	st.mode, st.fallback, st.fallbackClass = modeFTS, reason, class
 	filter.EmbeddingModel = ""
 	hits, err := repo.SearchFTS(ctx, text, filter, s.candidateWidth(modeFTS, q, limit))
 	st.hits = hits
@@ -293,7 +300,7 @@ func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, fi
 func (s *Service) vectorLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
 	if s.embed == nil {
 		// No provider is configured: the word search index has every chunk (it is there from the chunk's write).
-		return s.wordLeg(ctx, repo, text, filter, q, limit, "no embedding provider configured")
+		return s.wordLeg(ctx, repo, text, filter, q, limit, "no embedding provider configured", fallbackNoProvider)
 	}
 	hits, err := s.vectorHits(ctx, repo, text, filter, q, limit)
 	if err == nil {
@@ -306,7 +313,7 @@ func (s *Service) vectorLeg(ctx context.Context, repo store.Store, text string, 
 	}
 	reason := "embedding provider failed: " + shortErr(err)
 	s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
-	return s.wordLeg(ctx, repo, text, filter, q, limit, reason)
+	return s.wordLeg(ctx, repo, text, filter, q, limit, reason, fallbackProviderFailed)
 }
 
 // providerError is the embeddings provider's failure to make the query's vector: the one failure of the
@@ -338,7 +345,7 @@ func (s *Service) vectorHits(ctx context.Context, repo store.Store, text string,
 // alone: nothing new fails.
 func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
 	if s.embed == nil {
-		return s.wordLeg(ctx, repo, text, filter, q, limit, "no embedding provider configured")
+		return s.wordLeg(ctx, repo, text, filter, q, limit, "no embedding provider configured", fallbackNoProvider)
 	}
 	var (
 		vh, wh        []store.Hit
@@ -361,17 +368,17 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 	case vecErr != nil && woErr != nil:
 		return searchState{}, errors.Join(vecErr, woErr)
 	case vecErr != nil:
-		reason := "vector search failed: " + shortErr(vecErr)
+		reason, class := "vector search failed: "+shortErr(vecErr), fallbackVectorFailed
 		if _, ok := errors.AsType[providerError](vecErr); ok {
 			// The provider failed, not the store: the reason names the provider, as it always did.
-			reason = "embedding provider failed: " + shortErr(vecErr)
+			reason, class = "embedding provider failed: "+shortErr(vecErr), fallbackProviderFailed
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", vecErr)
 		}
-		return searchState{mode: modeFTS, hits: wh, fallback: reason}, nil
+		return searchState{mode: modeFTS, hits: wh, fallback: reason, fallbackClass: class}, nil
 	case woErr != nil:
 		// The words failed alone: the vectors' order answers as the vector mode's does, and
 		// the reason says which leg did not.
-		return searchState{mode: ModeVector, hits: vh, fallback: "word search failed: " + shortErr(woErr)}, nil //nolint:nilerr // one leg failing leaves the other to answer
+		return searchState{mode: ModeVector, hits: vh, fallback: "word search failed: " + shortErr(woErr), fallbackClass: fallbackWordFailed}, nil //nolint:nilerr // one leg failing leaves the other to answer
 	}
 	fused, scores := FuseRRF(vh, wh, func(h *store.Hit) [2]int64 { return [2]int64{h.ConceptID, int64(h.Ord)} })
 	for i := range fused {
@@ -398,7 +405,7 @@ func (s *Service) rerankStage(ctx context.Context, text string, st *searchState,
 	}
 	reranked, err := s.rerank(ctx, text, st.hits, limit)
 	if err != nil {
-		st.fallback = "reranker failed: " + shortErr(err)
+		st.fallback, st.fallbackClass = "reranker failed: "+shortErr(err), fallbackRerankerFailed
 		s.logger.Warn("capsa: reranker failed, keeping the search order", "error", err)
 		return
 	}

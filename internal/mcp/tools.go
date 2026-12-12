@@ -548,7 +548,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 		return res, out, nil
 	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
-		Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
+		Door: service.DoorMCP, Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
 		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
 		Where: in.Where,
