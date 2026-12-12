@@ -259,6 +259,9 @@ func errorStatus(err error) int {
 		errors.Is(err, store.ErrLeaseHeld),
 		errors.Is(err, service.ErrVersionConflict):
 		status = http.StatusConflict
+	case errors.Is(err, service.ErrBaseDatabase):
+		// A base in a database of its own whose database cannot be opened: the base's row stands.
+		status = http.StatusServiceUnavailable
 	}
 	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
 		status = http.StatusConflict

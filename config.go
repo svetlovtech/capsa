@@ -1237,7 +1237,19 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
+		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase,
 	}), nil
+}
+
+// openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with
+// the database's name in the path, and the sequence of every open. Its error names the database, never the address.
+func (c *Config) openBaseDatabase(ctx context.Context, database string) (store.Store, error) {
+	dsn, err := postgres.InDatabase(c.DatabaseURL, database)
+	if err != nil {
+		return nil, fmt.Errorf("the database %s: %w", database, err)
+	}
+	st, _, _, err := c.openDatabase(ctx, dsn, database)
+	return st, err
 }
 
 // NewProvider builds the embeddings provider: nil (no vector search) when no

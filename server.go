@@ -88,7 +88,7 @@ func NewServer(cfg *Config, provider embed.Provider) *Server {
 // Start wires the server over the store the door opened: the provider, the service and the routes. The
 // database was asked what a start needs and brought to the schema before it ran (Config.NewStore); the
 // store is closed by the caller that opened it.
-func (s *Server) Start(_ context.Context, st store.Store, logger *slog.Logger) error {
+func (s *Server) Start(ctx context.Context, st store.Store, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -228,6 +228,18 @@ func (s *Server) Handler() http.Handler {
 	return s.mux
 }
 
+// CloseBaseStores closes the stores of the bases in a database of their own: the server's end, before the home is
+// closed. The home is the caller's that opened it.
+func (s *Server) CloseBaseStores() error {
+	if s.svc == nil {
+		return nil
+	}
+	if err := s.svc.CloseBaseStores(); err != nil {
+		return fmt.Errorf("the stores of the bases: %w", err)
+	}
+	return nil
+}
+
 // RunWorker does the server's periodic work every IndexInterval until ctx is
 // done: the janitors always, the normalised words of the chunks that wait for
 // them, the pending chunks and the near edges when there is a provider, and
@@ -247,6 +259,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
 		s.expireSessions(ctx)
+		s.svc.CloseIdleBaseStores()
 		s.foldQueryLog(ctx)
 		s.pruneQueryLog(ctx)
 		if first {
