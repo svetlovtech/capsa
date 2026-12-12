@@ -170,7 +170,7 @@ func TestLintFormats(t *testing.T) {
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
 	assert.Equal(t, buildVersion(), driver.Version)
-	require.Len(t, driver.Rules, 54)
+	require.Len(t, driver.Rules, 56)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
 	assert.Equal(t, severityError, driver.Rules[0].DefaultConfiguration.Level)
 	require.Len(t, log.Runs[0].Results, 19)
@@ -276,13 +276,13 @@ func TestLintRulesFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Regexp(t, `(?m)^OKF-E001 +error +§4, §11\.1 +The frontmatter block has no closing`, out)
 	assert.Contains(t, out, "CAPSA-W003 ")
-	assert.Equal(t, 54, strings.Count(out, "\n"))
+	assert.Equal(t, 56, strings.Count(out, "\n"))
 
 	out, err = cliRun(t, cmdLint, "--rules", flagFormat, "json")
 	require.NoError(t, err)
 	var rules []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &rules))
-	require.Len(t, rules, 54)
+	require.Len(t, rules, 56)
 	assert.Equal(t, "OKF-W006", rules[10]["ID"])
 }
 
@@ -421,7 +421,7 @@ func TestLintStoredHygiene(t *testing.T) {
 	require.NotEqual(t, -1, i, "the verdict line comes before the block")
 	block := out[i:]
 	assert.Contains(t, block, "Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, "+
-		"shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.\n")
+		"shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.\n")
 	assert.Contains(t, block, "unknown keys most used: owner (2 concepts), priority (1 concept)\n")
 	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference)\n")
 	assert.Equal(t, 1, strings.Count(out, "nobody wrote"), "the line is in the block, not printed twice")
@@ -496,7 +496,7 @@ func TestLintDirectoryHygiene(t *testing.T) {
 	last := block[strings.LastIndex(strings.TrimSuffix(block, "\n"), "\n")+1:]
 	assert.True(t, strings.HasPrefix(last, "  agent:a "), "the block ends with the writer table")
 	assert.Contains(t, block, "Hygiene of "+root+": 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, "+
-		"shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.\n")
+		"shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.\n")
 	assert.Contains(t, block, "unknown keys most used: owner (2 concepts), priority (1 concept)\n")
 	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference)\n")
 	assert.Equal(t, 1, strings.Count(out, "nobody wrote"), "the line is in the block, not printed twice")
