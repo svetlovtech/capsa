@@ -68,13 +68,48 @@ func TestAUserWithNoRoleRecordedIsAnAdmin(t *testing.T) {
 	read, err := r.GetSession(ctx, made.Hash)
 	require.NoError(t, err)
 	assert.Equal(t, store.RoleAdmin, read.Role)
-	assert.Empty(t, read.BundleIDs, "no grant: every bundle, as an admin's")
+	assert.Empty(t, read.Grants, "no grant: every bundle, as an admin's")
 
 	// The check names the two: nothing else is written, on a make or on a change.
 	_, err = db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at, role) VALUES ('u2', 'bob', 'held', now(), 'owner')`)
 	assert.Error(t, err, "a role outside the two is not made")
 	_, err = db.ExecContext(ctx, `UPDATE users SET role = 'root' WHERE id = 'u1'`)
 	assert.Error(t, err, "and is not set")
+}
+
+// A grant made as the ninth migration made one — with no column for a level — is at write after the upgrade:
+// the column's default is the absence of the property, and nobody loses what the grant gave. The user's row and
+// the user's session answer it with the slug, and a level outside the three is refused where it is named.
+func TestAGrantWithNoLevelRecordedIsAtWrite(t *testing.T) {
+	r, pg := usersStore(t)
+	ctx := t.Context()
+	db := pg.DB(t)
+	_, err := db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at, role) VALUES ('u1', 'ada', 'held', now(), 'user')`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
+		VALUES ('b1', 'ops', '{}'::jsonb, now(), now()), ('b2', 'docs', '{}'::jsonb, now(), now())`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id) VALUES ('u1', 'b1')`)
+	require.NoError(t, err)
+
+	want := []store.Grant{{ID: "b1", Slug: "ops", Level: store.LevelWrite}}
+	got, err := r.GetUser(ctx, "u1")
+	require.NoError(t, err)
+	assert.Equal(t, want, got.Bundles, "a grant with no level recorded is at write")
+	made, err := r.CreateSession(ctx, "u1", sessionHashOf(31), time.Hour, nil)
+	require.NoError(t, err)
+	read, err := r.GetSession(ctx, made.Hash)
+	require.NoError(t, err)
+	assert.Equal(t, want, read.Grants, "the session answers it with the slug and the level")
+
+	// The check names the three: nothing else is written, by a statement or through the store.
+	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id, level) VALUES ('u1', 'b2', 'root')`)
+	assert.Error(t, err, "a level outside the three is not made")
+	_, err = db.ExecContext(ctx, `UPDATE user_bundles SET level = 'root' WHERE user_id = 'u1'`)
+	assert.Error(t, err, "and is not set")
+	assert.Error(t, r.SetUserBundles(ctx, "u1", []store.Grant{{ID: "b1", Level: "root"}}, nil))
+	_, err = r.CreateUserAs(ctx, "bob", hashHeld, store.RoleUser, []store.Grant{{ID: "b1", Level: "root"}}, nil)
+	assert.Error(t, err, "nor made with a user")
 }
 
 // usersStore is the store on an empty database, and the database: a test that holds a connection of its own

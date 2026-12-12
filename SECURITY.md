@@ -50,7 +50,7 @@ What is **not** protected:
 | The search inside the database | The vector index and the BM25 index over the chunks' text are the database's own, made by PostgreSQL from the rows capsa writes — derived copies of every chunk's words and vectors, in the database. They widen nothing a token may see: the token's bundle restriction stands in the SQL of every search. | They are protected as the database is; a dump carries them. The server is PostgreSQL, a program capsa neither links nor ships (its driver pgx is MIT, [docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. |
 | Anyone with a valid token | A token with `read` reads the knowledge through MCP; one with `admin` reads it through the admin API. | Tokens are the access control: the least scope, the least bundles. |
 | The structure | Paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors are stored as written; a concept path such as `incidents/2026-04-churn` says a lot on its own. | The database's protection. |
-| Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. |
+| Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. `capsa mcp` as a bridge sends `CAPSA_TOKEN` to the address `CAPSA_SERVER_URL` names — the two belong together: give the bridge an `https` address, or the loopback address of a tunnel. |
 | The vectors | A vector is a function of the chunk text, and an attacker who has the data can read it back towards that text by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored one. Measured on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only). No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none; capsa's chunks are short — the attacker's easy case. Even without inversion, a vector confirms a guess and lets a dump be sorted by topic. | Treat a stored vector as the text it came from, with the formatting lost. There is no setting that turns this off. |
 | The fingerprints | `content_hash`, a SHA-256 of the whole file, makes an unchanged file a no-op on re-import. It cannot be reversed, but it confirms a guess: with a candidate text you can tell whether it is what a row holds. | The database's protection. |
 
@@ -77,14 +77,14 @@ Structural columns (the filters, the listings and the pages need them):
 | `concepts` | `bundle_id`, `path`, `key`, `type`, `status`, `content_hash`, `near_queued`, timestamps; for a Task only: the seven lease columns (`lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, and who held it) | search filters, listings, version detection, the lease |
 | `chunks` | `embedding`, `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
 | `versions` | `content_hash`, `actor`, `created_at` | history |
-| `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 12 characters), `scopes`, `bundle_ids`, `tool_groups` | authentication and display |
+| `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 16 characters), `scopes`, `bundle_ids`, `tool_groups` | authentication and display |
 | `audit_log` | `action`, `bundle_id`, `path`, `seq`, `at` | the audit trail, and the source of the change feed |
 | `query_log` | `mode`, `latency_ms`, `results`, `top_score`, `at`; `data`: the hit keys (at most eight `slug/path` — the concepts a search answered; identifiers, never a text) | "do the agents use it?" |
 | `usage` | `day`, `role`, `kind`, `model`, `host`, `calls`, `errors`, `texts`, `tokens`, `no_usage` | what the providers were asked, counted a day: a day, names and counts — `host` is hostname and port alone, never the user info of an address |
 | `concept_reads` | `concept_id`, `shown_vector`, `shown_word`, `shown_w`, `opened`, `last_shown_at`, `last_opened_at` | a concept's reads: how many times a search's answer showed it by each leg and at what places, how many times it was opened directly, and when each last happened — counts and stamps, no text; no search reads them |
 | `users` | `login`, `password_hash`, `created_at`, `disabled_at`, `role` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index; `role` is `admin` or `user` |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
-| `user_bundles` | `user_id`, `bundle_id` | the bundles a console user is given: ids alone, no text; a row goes with its user or its bundle |
+| `user_bundles` | `user_id`, `bundle_id`, `level` | the bases a console user is given and the level of each grant (`read`, `write` or `owner`): ids alone, no text; a row goes with its user or its bundle |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
 A concept of `type: Skill` is an ordinary concept, served by nothing.
@@ -99,10 +99,11 @@ itself, so a chunk is findable by its words from the moment it is written.
 
 ## Tokens
 
-- A token is `mem_` followed by 32 base64url characters of `crypto/rand`. It is
-  shown once, at creation (`capsa token create` or `POST /api/admin/tokens`), and
-  never again: the database stores its SHA-256 and its first 12 characters
-  (`prefix`, to recognise a token in a listing).
+- A token is `sk-capsa-` followed by 32 base64url characters of `crypto/rand` (41 characters in
+  all). It is shown once, at creation (`capsa token create` or `POST /api/admin/tokens`), and
+  never again: the database stores its SHA-256 and its first 16 characters
+  (`prefix`, to recognise a token in a listing). A token of the earlier `mem_` shape
+  authenticates as before: a token is read by the hash of its whole value, never by its prefix.
 - Scopes: `read`, `write`, `admin`. `read` is the readers (`memory_search`,
   `memory_get`, `memory_list`, `memory_changes`, `task_list`, and
   the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
@@ -232,15 +233,19 @@ the name. Every sentence of this section is held by a test, in
   console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin`
   whose host is `Host`) from a loopback peer — and there it acts as a token with
   the user's role: an admin's with the `admin` scope and no bundle restriction; a
-  user's with `read` and `write` over the bundles they are given and no `admin`.
-  `/mcp` reads no cookie, and `/api/v1` reads none: it takes a bearer alone.
-- **A user has a role, `admin` or `user`** (`capsa user add --role`,
-  `capsa user role`). A user works in the bundles they are given
-  (`capsa user bundles`): reads and writes there, and a bundle they are not
-  given is 404, as an unknown one; every route of the whole installation —
-  tokens, users, status, logs, the making and the deleting of a bundle — is 403.
-  The grants are read at each request, so one given or taken is seen at the
-  next request. A user is given at least one bundle, and the last admin is never
+  user's with the scopes of their level on the base a route names — `read`, or
+  `read` and `write` — or the union of their grants where it names none, and
+  never `admin`. `/mcp` reads no cookie, and `/api/v1` reads none: it takes a
+  bearer alone.
+- **A user has a role, `admin` or `user`, and a grant on a base carries a
+  level, `read`, `write` or `owner`** (`capsa user add --role`,
+  `capsa user role`, `capsa user bundles`). A user works in the bases they are
+  given, each at their level: a bundle they are not given is 404, as an unknown
+  one; every route of the whole installation — tokens, users, status, logs, the
+  making and the deleting of a bundle — is 403. The matrix — who may do what,
+  and what is not built — is [docs/roles.md](docs/roles.md).
+  The grants are read at each request, so one given, taken or moved is seen at
+  the next request. A user is given at least one bundle, and the last admin is never
   demoted: one statement guards it, so two admins demoting themselves at once
   leave one. A user made before the role was recorded is an admin. A user whose
   last bundle is deleted is closed out: the next request of a live session of

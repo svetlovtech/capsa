@@ -133,7 +133,7 @@ pass.
 
 ```bash
 go build ./... && go vet ./...
-go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages: no server
+go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/ ./internal/mcp/   # the unit packages: no server
 go test -race ./...                         # unit + server tests. testdb starts a PostgreSQL per test binary — from DATABASE_URL, PG_BIN or PG_IMAGE (Docker); without one they skip
 go test -race -count=1 -p 1 ./internal/store/postgres/  # the tests on PostgreSQL: testdb starts a server from DATABASE_URL, PG_BIN or PG_IMAGE; without one they skip (docs/postgresql.md §2)
 go test -race -count=1 -p 1 ./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/   # the store's suite: one of PG_IMAGE, PG_BIN, DATABASE_URL names the server; without one nothing skips, and a skip is not a pass
@@ -144,7 +144,7 @@ golangci-lint fmt ./...                     # gofmt + goimports
 make smoke                                  # end-to-end: build, doctor, serve, import, MCP search, export
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no server, exit 0
 go run ./cmd/capsa lint --rules              # the registry: 54 ids with their severity
-CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as that token
+CAPSA_TOKEN=sk-capsa-… go run ./cmd/capsa mcp      # the same tools over stdio, as that token
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence
 ```
 
@@ -166,7 +166,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 
 | Path | What | Rules |
 |---|---|---|
-| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `user.go` (`user add`, `list`, `passwd`, `disable`, `enable`), `token.go` (`token create`, `list`, `revoke`; a revoke frees the name for the next token, the node keeps it as `called`; `--client` prints a client's entry over `--transport http\|stdio` — opencode, claude-code, codex — and `--apply` runs it), `bundle.go` (`import` with `--exclude` and `--prune`, `export` — `--vectors` adds the sidecar, taken by an import of the same identity —, `index`, `stats`), `init.go` (`init`: the env file first, `0600`; a usage error before anything is written; a failed step leaves what stands), `hook.go` (`hook session-start`, `hook pre-compact` — with `--summary`, the instruction for a compaction summary; both fail open), `mcp.go` (`mcp`: stdio, as the token in `CAPSA_TOKEN`; an entry names an env file through `ENV_FILE`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. JSON on stdout (`printJSON`), diagnostics on stderr. Commands never speak to the database: `c.service()`. `user add`: the password twice from the tty, or `--password-stdin` — never a flag, never an output; no token of its own, the audit actor `cli:user`. `--client`'s shape is looked up anew the day it is written. `cli.load` makes the process's meter (`Config.Meter`), `cli.wire` binds it to the repository and `cli.close` flushes it at the command's end — `capsa mcp`'s too. |
+| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `user.go` (`user add`, `list`, `passwd`, `disable`, `enable`), `token.go` (`token create`, `list`, `revoke`; a revoke frees the name for the next token, the node keeps it as `called`; `--client` prints a client's entry over `--transport http\|stdio` — opencode, claude-code, codex — and `--apply` runs it), `bundle.go` (`import` with `--exclude` and `--prune`, `export` — `--vectors` adds the sidecar, taken by an import of the same identity —, `index`, `stats`), `init.go` (`init`: the env file first, `0600`; a usage error before anything is written; a failed step leaves what stands), `hook.go` (`hook session-start`, `hook pre-compact` — with `--summary`, the instruction for a compaction summary; both fail open), `mcp.go` (`mcp`: stdio, as the token in `CAPSA_TOKEN`; an entry names an env file through `ENV_FILE`; with `CAPSA_SERVER_URL` set and no database it is the bridge to that server's `/mcp` — `internal/mcp/bridge.go`, on the SDK's client transport, every message as it came and one `ping` before stdin is read). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. JSON on stdout (`printJSON`), diagnostics on stderr. Commands never speak to the database: `c.service()`. `user add`: the password twice from the tty, or `--password-stdin` — never a flag, never an output; no token of its own, the audit actor `cli:user`. `--client`'s shape is looked up anew the day it is written. `cli.load` makes the process's meter (`Config.Meter`), `cli.wire` binds it to the repository and `cli.close` flushes it at the command's end — `capsa mcp`'s too. |
 | `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif`, `--rules`, `--exclude PATTERN`, `--strict`, `--fix` with `--yes`. A lint that is not a fix prints the bundle's hygiene (`okf.HygieneOf`). | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change. The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
 | `cmd/capsa/config.go` | `capsa config`: `show` (secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]`, `check`. The shared keys live once in `configSettings`; a database's key is a pattern there, and `settingsOf` makes its row at run for each database named. | Usage errors through `usagef` first. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_DATABASE_URL` is masked wherever capsa quotes it. |
 | `internal/api/` | Admin REST handlers under `/api/admin`, the HTTP API for automations under `/api/v1` (`v1.go`: the routes and the index; `openapi.go`: [docs/api.md](docs/api.md)), the login's three routes (`login.go`: `POST /login`, `POST /logout`, `GET /me`). One file per resource — `bundles.go`, `concepts.go`, `search.go`, `status.go`, `usage.go` (`GET /api/admin/usage`: the providers' use over the days asked — whole-installation data, 403 to a bundle-restricted token), `update.go`, `tokens.go`, `lint.go`, `hygiene.go`, `tasks.go` — mounted by `admin.go` (`Register`, `wholeInstallation`, `existingBundle`); `keys.go` holds the repeated strings. | Routes only; logic in `service`. The document is generated and never edited (`TestOpenAPIDocument`). The login's routes are outside the bearer, mounted through `bearer.MountLoopbackOnly` (`loopback.go`), and the login is under the origin check too. |
@@ -418,8 +418,10 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   with the exit status of `go test` kept,
   never through a pipe: `go test -race -json ./... > suite.json; echo "go test
   exit=$?"; grep -c '"Action":"skip"' suite.json`.
-- `.env` in the working directory wins over the environment (`godotenv.Overload`);
-  `ENV_FILE` names another file.
+- The order of the env files (`capsa.EnvFileOf`): the file `ENV_FILE` names, else `.env` in the working
+  directory — each wins over the environment (`godotenv.Overload`) —, else the default home's
+  (`~/.config/capsa/.env`), over which the environment wins (`godotenv.Load`): a `CAPSA_` setting exported
+  for one command does what it says. A home made with `--home` elsewhere is looked for by no command.
 - `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` unset is what the named model needs
   (Qwen3-Embedding's instruction, none for any other); explicitly empty stays
   empty; a value is sent as written, its last space included. `.env.example`
@@ -488,6 +490,12 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
 - A `verified` event that is added or changed takes `admin`, whatever the path;
   a text that changes under a badge reads as unverified until a person confirms
   it again.
+- With `CAPSA_SERVER_URL` set and no database, `capsa mcp` is the bridge to that
+  server's `/mcp` ([docs/mcp.md](docs/mcp.md) §7): every message as it came, and
+  one `ping` before stdin is read. With a server and a database both named it
+  refuses (exit 2), and a command that opens the database answers as with none
+  named. No flag skips the verification of `https`, and the bridge sets no
+  timeout of its own.
 - `capsa mcp` needs `CAPSA_TOKEN` (exit 2 without it, 1 for an inactive one).
   It carries the service's configuration (`Config.NewService` builds it). The
   token is in the process's environment, which every child process reads: a stdio

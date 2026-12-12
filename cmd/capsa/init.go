@@ -107,8 +107,9 @@ func newInitCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Make a working capsa from nothing: the env file, a server, the console's login, two tokens, an import",
-		Long: "The home is ~/.config/capsa (--home names another): the env file every later capsa command on this\n" +
-			"host is given (ENV_FILE=<home>/.env); with --docker the compose files too, and the database they\n" +
+		Long: "The home is ~/.config/capsa (--home names another): every later capsa command on this host\n" +
+			"reads the home's env file — with no ENV_FILE for the default home, and with ENV_FILE=<home>/.env\n" +
+			"when --home named another; with --docker the compose files too, and the database they\n" +
 			"start — its data on a named volume, or with --data-dir on a directory of yours; with --database URL\n" +
 			"(a postgres:// address) nothing is started, and a systemd user unit is written for capsa serve.\n" +
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
@@ -177,6 +178,9 @@ type initOptions struct {
 	// holds them: a key is among them, and reaches no flag, no output and no log.
 	decided map[string]bool
 	answers []envLine
+	// defaultHome says --home named none: the home is the one whose env file every command reads when
+	// ENV_FILE names no file and no .env stands in the working directory (capsa.DefaultHome).
+	defaultHome bool
 }
 
 // removedFlag is the flag of a store capsa no longer reads, spelled in pieces so no line of this
@@ -256,11 +260,11 @@ func checkPorts(httpPort, databasePort string) error {
 
 func (in *initOptions) homePath() (string, error) {
 	if in.home == "" {
-		dir, err := os.UserHomeDir()
-		if err != nil || dir == "" {
+		dir, err := capsa.DefaultHome()
+		if err != nil {
 			return "", errors.New("the OS names no home directory: pass --home")
 		}
-		in.home = filepath.Join(dir, ".config", serverName)
+		in.home, in.defaultHome = dir, true
 	}
 	abs, err := filepath.Abs(in.home)
 	if err != nil {
@@ -483,11 +487,19 @@ func oldEnv(raw []byte) []envLine {
 	return out
 }
 
-func renderInitEnv(lines []envLine) (string, error) {
+// renderInitEnv is the content of the env file. The header says how every later command reads the
+// file: a default home's with no ENV_FILE named — and the environment wins over it —, another home's
+// when ENV_FILE names it.
+func renderInitEnv(lines []envLine, defaultHome bool) (string, error) {
 	var b strings.Builder
-	b.WriteString("# capsa: written by `capsa init`. The settings of every capsa command on this host\n" +
-		"# (ENV_FILE=<this file>), and — with the compose files beside it — of Compose.\n" +
-		"# The keys here are the ones the environment of capsa init held.\n")
+	b.WriteString("# capsa: written by `capsa init`. The settings of every capsa command on this host")
+	if defaultHome {
+		b.WriteString(": read when ENV_FILE names\n" +
+			"# no file and no .env stands in the working directory, and the environment wins over it.\n")
+	} else {
+		b.WriteString("\n# (ENV_FILE=<this file>), and — with the compose files beside it — of Compose.\n")
+	}
+	b.WriteString("# The keys here are the ones the environment of capsa init held.\n")
 	for _, l := range lines {
 		v, err := envValue(l.key, l.value)
 		if err != nil {
@@ -753,7 +765,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	databaseURL, database, prepareErr := in.resolveDatabase(cmd, mode, parsed)
 	if prepareErr != nil {
 		stopped := initEnv(in, mode, "", os.Environ(), parsed)
-		doc := &initDoc{Home: home, EnvFile: envPath, Embeddings: in.embeddings(stopped),
+		doc := &initDoc{Home: home, EnvFile: envPath, defaultHome: in.defaultHome, Embeddings: in.embeddings(stopped),
 			EmbeddingsProvider: providerView(stopped, initKeyEmbedURL, initKeyEmbedKey),
 			Reranker:           providerView(stopped, initKeyRerankURL, initKeyRerankKey),
 			Server:             initServerView{Mode: mode}, Database: database,
@@ -766,7 +778,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		return fmt.Errorf("init stopped at database: %w", prepareErr)
 	}
 	lines := initEnv(in, mode, databaseURL, os.Environ(), parsed)
-	text, err := renderInitEnv(lines)
+	text, err := renderInitEnv(lines, in.defaultHome)
 	if err != nil {
 		return err
 	}
@@ -782,7 +794,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if in.dataDir != "" {
 		encrypted = diskEncryption(initMountTable, initBlockDir, in.dataDir)
 	}
-	doc := &initDoc{Home: home, EnvFile: envPath, Backup: backup, Embeddings: in.embeddings(lines),
+	doc := &initDoc{Home: home, EnvFile: envPath, defaultHome: in.defaultHome, Backup: backup, Embeddings: in.embeddings(lines),
 		EmbeddingsProvider: providerView(lines, initKeyEmbedURL, initKeyEmbedKey),
 		Reranker:           providerView(lines, initKeyRerankURL, initKeyRerankKey),
 		Server:             initServerView{DataDir: in.dataDir, Encrypted: encrypted},
@@ -992,7 +1004,7 @@ func (c *cli) initClient(ctx context.Context, in *initOptions, agentToken string
 			"`capsa token create --client …` makes one to hand over"}
 		return errors.New("the agent token exists: nothing was handed to the client")
 	}
-	entry, err := planClientEntry(in.client, in.transport, "", c)
+	entry, err := planInitClient(in, doc, c)
 	if err != nil {
 		return err
 	}
@@ -1005,6 +1017,21 @@ func (c *cli) initClient(ctx context.Context, in *initOptions, agentToken string
 	defer stopGuard()
 	doc.Applied, _, err = applyEntry(ctx, entry, agentToken)
 	return err
+}
+
+// planInitClient is the client's entry of `capsa init`. Over HTTP it is `capsa token create`'s. A
+// stdio entry is pointed at the file this run wrote when --home named another: the default home's file
+// every command reads by itself, so its entry carries no ENV_FILE.
+func planInitClient(in *initOptions, doc *initDoc, c *cli) (*clientEntry, error) {
+	if in.transport != transportStdio {
+		return planClientEntry(in.client, in.transport, "", c)
+	}
+	cl, _ := clientByName(in.client)
+	e := &clientEntry{client: cl, transport: transportStdio}
+	if doc.defaultHome {
+		return e.pointedAt("")
+	}
+	return e.pointedAt(doc.EnvFile)
 }
 
 // initPassword is the console's password: read as `user add` reads it at a
@@ -1055,8 +1082,15 @@ func (in *initOptions) embeddings(lines []envLine) string {
 func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	printJSON(doc)
 	w := cmd.ErrOrStderr()
-	env := "ENV_FILE=" + shQuote(doc.EnvFile)
-	_, _ = fmt.Fprintf(w, "home: %s — every later capsa command on this host: %s\n", doc.Home, env)
+	// How a later command is run: the default home's file is read with no ENV_FILE; another home's is named.
+	prefix := "ENV_FILE=" + shQuote(doc.EnvFile) + " "
+	if doc.defaultHome {
+		prefix = ""
+		_, _ = fmt.Fprintf(w, "home: %s — the default home: every later capsa command on this host reads the env file there with no\n"+
+			"  ENV_FILE (a .env in its working directory is read first); a CAPSA_ setting exported for one command wins over it\n", doc.Home)
+	} else {
+		_, _ = fmt.Fprintf(w, "home: %s — every later capsa command on this host: ENV_FILE=%s\n", doc.Home, shQuote(doc.EnvFile))
+	}
 	_, _ = fmt.Fprintf(w, "console: %s — sign in as %s", doc.Server.ConsoleURL, doc.Login)
 	if doc.Server.Mode == initModeDatabase {
 		_, _ = fmt.Fprintf(w, " (once the server runs: systemctl --user link %s && systemctl --user enable --now capsa)", shQuote(doc.Server.Unit))
@@ -1068,7 +1102,7 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	switch doc.Embeddings {
 	case "none":
 		_, _ = fmt.Fprintf(w, "embeddings: none set — search is by words alone until CAPSA_EMBEDDINGS_BASE_URL, CAPSA_EMBEDDINGS_MODEL "+
-			"(and CAPSA_EMBEDDINGS_API_KEY, for a hosted one) are in %s; then %s capsa index\n", initEnvName, env)
+			"(and CAPSA_EMBEDDINGS_API_KEY, for a hosted one) are in the env file; then %scapsa index\n", prefix)
 	case "local":
 		_, _ = fmt.Fprintf(w, "embeddings: the local model of the %s profile, for the server in the container — a CLI on this host embeds with it "+
 			"once CAPSA_EMBEDDINGS_BASE_URL=http://%s:8081/v1 is in the env file\n", initLocalProfile, loopbackHost)
@@ -1090,13 +1124,13 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	}
 	_, _ = fmt.Fprintf(w, "tokens: %s\n", shown)
 	if doc.Stopped != "" {
-		_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands — %s capsa doctor says what is missing\n", doc.Stopped, env)
+		_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands — %scapsa doctor says what is missing\n", doc.Stopped, prefix)
 		return
 	}
 	if madeBundle(doc) {
 		_, _ = fmt.Fprintln(w, initBundlesNote)
 	}
-	_, _ = fmt.Fprintf(w, "next: %s capsa doctor\n", env)
+	_, _ = fmt.Fprintf(w, "next: %scapsa doctor\n", prefix)
 }
 
 // initBundlesNote is said once, by the import that made a bundle: where to
@@ -1111,12 +1145,14 @@ func madeBundle(doc *initDoc) bool {
 
 // initDoc is the document `capsa init` prints; a secret is in it once, at its making.
 type initDoc struct {
-	Home       string            `json:"home"`
-	EnvFile    string            `json:"env_file"`
-	Backup     string            `json:"backup,omitempty"`
-	Server     initServerView    `json:"server"`
-	Database   *initDatabaseView `json:"database,omitempty"`
-	Embeddings string            `json:"embeddings"`
+	Home    string `json:"home"`
+	EnvFile string `json:"env_file"`
+	// defaultHome says the home is the default one, which no command needs ENV_FILE for; the document does not carry it.
+	defaultHome bool
+	Backup      string            `json:"backup,omitempty"`
+	Server      initServerView    `json:"server"`
+	Database    *initDatabaseView `json:"database,omitempty"`
+	Embeddings  string            `json:"embeddings"`
 	// EmbeddingsProvider names the embeddings endpoint the env file names, by its host, when one is set;
 	// Reranker, the reranker. Key says a key is in the env file: the key itself is in no document.
 	EmbeddingsProvider *initProviderView `json:"embeddings_provider,omitempty"`

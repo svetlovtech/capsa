@@ -25,19 +25,24 @@ import (
 const idxUserLogin = "users_by_login"
 
 // userColumns is what every read of a user selects, in scanUser's order: the user's row with its role, and the
-// bundles it is given — id and slug, in slug order — read under the primary key of user_bundles.
-const userColumns = `id, login, password_hash, created_at, disabled_at, role, (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug) ORDER BY b.slug), '[]'::json)
+// bundles it is given — id, slug and the level on each, in slug order — read under the primary key of
+// user_bundles.
+const userColumns = `id, login, password_hash, created_at, disabled_at, role, (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.slug), '[]'::json)
 		FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = users.id)`
 
 // sessionColumns is what a stored session answers, in scanSession's order. A session's data holds the login of
 // its user as it stood when the session was made, so the one read of a session names its token. The two last
-// are the user's grants as they stand where the session is read — the role and the ids of the bundles it is
-// given, and an empty list is none — so a grant given or taken is seen at the next request, with no new login.
-// grantsOfInserted is for the RETURNING of the session's own insert, grantsOfJoined for the read beside its user.
+// are the user's grants as they stand where the session is read — the role and the bundles it is given with
+// the level on each, and an empty list is none — so a grant given, taken or moved to another level is seen at
+// the next request, with no new login. A grant carries the base's slug: a route names its base by it, and the
+// session's token is built from the one read. grantsOfInserted is for the RETURNING of the session's own
+// insert, grantsOfJoined for the read beside its user.
 const (
 	grantsOfInserted = `(SELECT usr.role FROM users usr WHERE usr.id = sessions.user_id),
-		(SELECT COALESCE(json_agg(ub.bundle_id ORDER BY ub.bundle_id), '[]'::json) FROM user_bundles ub WHERE ub.user_id = sessions.user_id)`
-	grantsOfJoined = `u.role, (SELECT COALESCE(json_agg(ub.bundle_id ORDER BY ub.bundle_id), '[]'::json) FROM user_bundles ub WHERE ub.user_id = u.id)`
+		(SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.id), '[]'::json)
+			FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = sessions.user_id)`
+	grantsOfJoined = `u.role, (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'slug', b.slug, 'level', ub.level) ORDER BY b.id), '[]'::json)
+		FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id WHERE ub.user_id = u.id)`
 
 	sessionColumns = `id, user_id, data->>'user_login', hash, created_at, expires_at, last_seen_at, ` + grantsOfInserted
 )
@@ -85,23 +90,23 @@ func scanUser(scan func(dest ...any) error) (*store.User, error) {
 // scanSession decodes one row of sessionColumns: the session as it is stored, its times the database's, in UTC.
 func scanSession(scan func(dest ...any) error) (*store.Session, error) {
 	var (
-		s       store.Session
-		seen    sql.NullTime
-		bundles []byte
+		s      store.Session
+		seen   sql.NullTime
+		grants []byte
 	)
-	if err := scan(&s.ID, &s.UserID, &s.UserLogin, &s.Hash, &s.CreatedAt, &s.ExpiresAt, &seen, &s.Role, &bundles); err != nil {
+	if err := scan(&s.ID, &s.UserID, &s.UserLogin, &s.Hash, &s.CreatedAt, &s.ExpiresAt, &seen, &s.Role, &grants); err != nil {
 		return nil, err
 	}
 	if s.Role == "" {
 		s.Role = store.RoleAdmin // the absence of the property is the admin's
 	}
-	if len(bundles) > 0 {
-		var ids []string
-		if err := json.Unmarshal(bundles, &ids); err != nil {
-			return nil, fmt.Errorf("the bundles of a session's user: %w", err)
+	if len(grants) > 0 {
+		var given []store.Grant
+		if err := json.Unmarshal(grants, &given); err != nil {
+			return nil, fmt.Errorf("the grants of a session's user: %w", err)
 		}
-		if len(ids) > 0 {
-			s.BundleIDs = ids // none is nil, never an empty list: an empty list is every bundle
+		if len(given) > 0 {
+			s.Grants = given // none is nil, never an empty list: an empty list is every bundle
 		}
 	}
 	s.CreatedAt, s.ExpiresAt = utc(s.CreatedAt), utc(s.ExpiresAt)
@@ -128,16 +133,17 @@ func (s *Store) CreateUser(ctx context.Context, login, passwordHash string, audi
 	return s.CreateUserAs(ctx, login, passwordHash, store.RoleAdmin, nil, audit)
 }
 
-// CreateUserAs stores a user with a role and the bundles it is given — one transaction, so no user of role user
-// stands without a bundle (ErrUserNoBundle, refused before anything is written) — and, when audit is given,
-// records its row in the same transaction: the row names the user by its id. Six creators of one login leave one
-// user. The login is read first, and one that is taken is refused with ErrLoginTaken before anything is written;
-// between that read and the write another creator may land, and the login's unique index refuses the loser the
-// same way. passwordHash is held as it is given. A bundle id that is not stored gets no row and no error: the
-// service refuses an unknown slug before it comes here.
-func (s *Store) CreateUserAs(ctx context.Context, login, passwordHash, role string, bundleIDs []string, audit *store.AuditRow) (*store.User, error) {
+// CreateUserAs stores a user with a role and the bases it is given, each with its level — one transaction, so
+// no user of role user stands without a bundle (ErrUserNoBundle, refused before anything is written) — and,
+// when audit is given, records its row in the same transaction: the row names the user by its id. Six creators
+// of one login leave one user. The login is read first, and one that is taken is refused with ErrLoginTaken
+// before anything is written; between that read and the write another creator may land, and the login's unique
+// index refuses the loser the same way. passwordHash is held as it is given. A grant whose bundle is not stored
+// gets no row and no error: the service refuses an unknown slug before it comes here. A grant with no level is
+// written at write, the column's default.
+func (s *Store) CreateUserAs(ctx context.Context, login, passwordHash, role string, grants []store.Grant, audit *store.AuditRow) (*store.User, error) {
 	const op = "create user"
-	if role == store.RoleUser && len(bundleIDs) == 0 {
+	if role == store.RoleUser && len(grants) == 0 {
 		return nil, store.ErrUserNoBundle
 	}
 	if _, err := s.GetUserByLogin(ctx, login); err == nil {
@@ -153,9 +159,11 @@ func (s *Store) CreateUserAs(ctx context.Context, login, passwordHash, role stri
 		if err != nil {
 			return loginTaken(mapErr(err))
 		}
-		if len(bundleIDs) > 0 {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id)
-				SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, id, uniq(bundleIDs)); err != nil {
+		if len(grants) > 0 {
+			ids, levels := grantColumns(grants)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id, level)
+				SELECT $1, g.id, g.level FROM unnest($2::text[], $3::text[]) AS g(id, level) ON CONFLICT DO NOTHING`,
+				id, ids, levels); err != nil {
 				return mapErr(err)
 			}
 		}
@@ -177,15 +185,21 @@ func (s *Store) CreateUserAs(ctx context.Context, login, passwordHash, role stri
 	return made, nil
 }
 
-// uniq answers values without a repeat, in their order.
-func uniq(values []string) []string {
-	out := make([]string, 0, len(values))
-	for _, v := range values {
-		if !slices.Contains(out, v) {
-			out = append(out, v)
+// grantColumns is a list of grants as two arrays a statement reads together: the ids and the levels, a repeat
+// of an id left out (the first stands), write where the grant carries no level — the column's default.
+func grantColumns(grants []store.Grant) (ids, levels []string) {
+	ids, levels = make([]string, 0, len(grants)), make([]string, 0, len(grants))
+	for _, g := range grants {
+		if slices.Contains(ids, g.ID) {
+			continue
 		}
+		level := g.Level
+		if level == "" {
+			level = store.LevelWrite
+		}
+		ids, levels = append(ids, g.ID), append(levels, level)
 	}
-	return out
+	return ids, levels
 }
 
 // setUserRoleSQL changes the role of one user. Two guards stand in the one statement, so two admins demoting
@@ -234,21 +248,26 @@ func (s *Store) SetUserRole(ctx context.Context, id, role string, audit *store.A
 
 // setUserBundlesSQL replaces the grants of one user in one statement: a row outside the list goes, a row of the
 // list that stands not comes in, and the answer is how many moved — the same list again moves nothing, so no
-// audit row is written for it. Its two parts read one snapshot and never meet: a row goes only when it is
-// outside the list and comes in only when it is inside.
+// audit row is written for it. Its parts read one snapshot and never meet: a row goes only when it is outside
+// the list, moves to another level only when it stands inside it, and comes in only when it is missing from it.
 const setUserBundlesSQL = `WITH gone AS (
 		DELETE FROM user_bundles WHERE user_id = $1 AND NOT (bundle_id = ANY($2::text[])) RETURNING 1),
+	moved AS (
+		UPDATE user_bundles ub SET level = g.level FROM unnest($2::text[], $3::text[]) AS g(id, level)
+		WHERE ub.user_id = $1 AND ub.bundle_id = g.id AND ub.level <> g.level RETURNING 1),
 	added AS (
-		INSERT INTO user_bundles (user_id, bundle_id)
-		SELECT $1, id FROM bundles WHERE id = ANY($2::text[]) ON CONFLICT DO NOTHING RETURNING 1)
-	SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM added)`
+		INSERT INTO user_bundles (user_id, bundle_id, level)
+		SELECT $1, b.id, g.level FROM unnest($2::text[], $3::text[]) AS g(id, level) JOIN bundles b ON b.id = g.id
+		ON CONFLICT DO NOTHING RETURNING 1)
+	SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM moved) + (SELECT count(*) FROM added)`
 
-// SetUserBundles replaces the bundles a user is given and, when audit is given, writes its row in the same
-// transaction when something moved; the same list again moves nothing. An unknown id is ErrNotFound, and an id
-// that is no stored bundle gets no row: the service refuses an unknown slug before it comes here. A user of
-// role user keeps at least one — an empty list is refused with ErrUserNoBundle, before anything is written.
-// An admin's list may be emptied: the grants do nothing under admin.
-func (s *Store) SetUserBundles(ctx context.Context, id string, bundleIDs []string, audit *store.AuditRow) error {
+// SetUserBundles replaces the bases a user is given, each with its level, and, when audit is given, writes its
+// row in the same transaction when something moved; the same list with the same levels again moves nothing. An
+// unknown id is ErrNotFound, and a grant whose bundle is not stored gets no row: the service refuses an unknown
+// slug before it comes here. A grant with no level is written at write. A user of role user keeps at least one
+// — an empty list is refused with ErrUserNoBundle, before anything is written. An admin's list may be emptied:
+// the grants do nothing under admin.
+func (s *Store) SetUserBundles(ctx context.Context, id string, grants []store.Grant, audit *store.AuditRow) error {
 	return s.set(ctx, "set user bundles", audit, id, func(q userDB) (bool, error) {
 		var role string
 		err := q.QueryRowContext(ctx, `SELECT role FROM users WHERE id = $1`, id).Scan(&role)
@@ -258,15 +277,15 @@ func (s *Store) SetUserBundles(ctx context.Context, id string, bundleIDs []strin
 		if err != nil {
 			return false, mapErr(err)
 		}
-		ids := uniq(bundleIDs)
+		ids, levels := grantColumns(grants)
 		if role == store.RoleUser && len(ids) == 0 {
 			return false, store.ErrUserNoBundle
 		}
 		if ids == nil {
-			ids = []string{} // an empty list reaches the statement as {}, never as NULL
+			ids, levels = []string{}, []string{} // an empty list reaches the statement as {}, never as NULL
 		}
 		var moved int
-		if err := q.QueryRowContext(ctx, setUserBundlesSQL, id, ids).Scan(&moved); err != nil {
+		if err := q.QueryRowContext(ctx, setUserBundlesSQL, id, ids, levels).Scan(&moved); err != nil {
 			return false, mapErr(err)
 		}
 		return moved > 0, nil
@@ -453,7 +472,8 @@ func (s *Store) CreateSession(ctx context.Context, userID, hash string, ttl time
 // request to the admin API with a cookie. It is judged live on the database's clock where it is read: a
 // session that ran out and an unknown hash are both ErrNotFound. Its user disabled, it is refused in the same
 // statement: ErrUserDisabled — and a user of role user who holds no bundle (the cascade took the last one) is
-// closed out the same way. The session answers its user's role and the ids of its bundles as they stand there.
+// closed out the same way. The session answers its user's role and the user's grants as they stand there, the
+// base's slug and the level on each.
 func (s *Store) GetSession(ctx context.Context, hash string) (*store.Session, error) {
 	const op = "get session"
 	var disabled sql.NullTime
@@ -466,7 +486,7 @@ func (s *Store) GetSession(ctx context.Context, hash string) (*store.Session, er
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	if disabled.Valid || (sess.Role == store.RoleUser && len(sess.BundleIDs) == 0) {
+	if disabled.Valid || (sess.Role == store.RoleUser && len(sess.Grants) == 0) {
 		return nil, store.ErrUserDisabled
 	}
 	return sess, nil

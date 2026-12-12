@@ -64,6 +64,8 @@ var configSettings = []setting{
 		note: "the PostgreSQL database capsa opens: a connection string in the URL form"},
 	{name: "CAPSA_DATABASES", value: databasesOf, dsnList: true, scope: shared,
 		note: "the other databases of the installation, name=address apart by commas, each address a PostgreSQL connection string in the URL form; the database CAPSA_DATABASE_URL names is the home"},
+	{name: "CAPSA_SERVER_URL", value: func(c *capsa.Config) string { return c.ServerURL }, scope: shared,
+		note: "the capsa server this binary is the client of: set alone, `capsa mcp` carries stdio to its /mcp and no database is opened"},
 	{name: "CAPSA_HTTP_ADDR", value: func(c *capsa.Config) string { return c.HTTPAddr }, scope: local},
 	{name: "CAPSA_LOG_LEVEL", value: func(c *capsa.Config) string { return c.LogLevel }, scope: local},
 	{name: "CAPSA_LOG_FORMAT", value: func(c *capsa.Config) string { return c.LogFormat }, scope: local},
@@ -168,7 +170,12 @@ func price(p *float64) string {
 	return strconv.FormatFloat(*p, 'g', -1, 64)
 }
 
-// newConfigShowCmd is `capsa config show`: no server is opened.
+// envFileKey is the row of `capsa config show` that names the env file that was read and the rule that
+// chose it. It is no setting of the server's.
+const envFileKey = "ENV_FILE"
+
+// newConfigShowCmd is `capsa config show`: no server is opened. The last row names the env file the
+// settings were read from, and which wins there: the file or the environment.
 func newConfigShowCmd(c *cli) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -182,6 +189,7 @@ func newConfigShowCmd(c *cli) *cobra.Command {
 				for _, k := range rows {
 					shown[k.name] = shownValue(k, &c.cfg)
 				}
+				shown[envFileKey] = c.envFile.String()
 				printJSON(shown)
 				return nil
 			}
@@ -194,6 +202,7 @@ func newConfigShowCmd(c *cli) *cobra.Command {
 				}
 				p.printf("%s\t%s\n", k.name, value)
 			}
+			p.printf("%s\t%s\n", envFileKey, c.envFile.String())
 			if p.err != nil {
 				return p.err
 			}

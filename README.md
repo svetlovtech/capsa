@@ -72,7 +72,7 @@ The current release is on [`releases/latest`](https://github.com/svetlovtech/cap
 | `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27; `@vX.Y.Z` for the release you read this at) | The binary in `$(go env GOPATH)/bin`; `capsa version` prints the release's number for `@vX.Y.Z`. It needs one PostgreSQL database, named by `CAPSA_DATABASE_URL`; `capsa init --database` prepares an existing instance. |
 | Linux package | `sudo apt install ./capsa_<version>_linux_amd64.deb` — the `.rpm` and the `.apk` likewise, from the release | `/usr/bin/capsa`, the README and `THIRD-PARTY.md` under `/usr/share/doc/capsa`. amd64 and arm64. |
 | Linux, macOS (script) | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` | The archive of the latest release, which the script reads from `releases/latest` itself, checked against `checksums.txt`, installed to `/usr/local/bin` or `~/.local/bin` (`--prefix DIR`, `--version vX.Y.Z`). |
-| Windows, macOS | `scoop bucket add capsa https://github.com/svetlovtech/capsa && scoop install capsa/capsa`; `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | The Scoop manifest and the Homebrew cask are written back to this repository by the release. |
+| Windows, macOS | `scoop bucket add capsa https://github.com/svetlovtech/capsa && scoop install capsa/capsa`; `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | The Scoop manifest and the Homebrew cask are written back to this repository by the release. There the binary is a client of a server, which runs on Linux: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` carries stdio to it ([MCP](#mcp-tools)). |
 | Container image | `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e CAPSA_DATABASE_URL=postgres://… ghcr.io/svetlovtech/capsa:latest` and `docker exec capsa /capsa doctor`, against a database of your own | The distroless image: `:latest`, the tag of its minor series, and `edge` from a push to `main`. Its CLI is `docker exec capsa /capsa <command>`, and the embeddings settings go in as `-e`. The compose file is the way that starts the database too. |
 
 The console answers a loopback peer under a loopback name in `Host` alone, so behind a compose file's published port `/admin/` is 404. The second file puts capsa on the host's network. Put `curl -fsSL -o docker-compose.host.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.host.yml` beside the first, then run `docker compose -f compose.yaml -f docker-compose.host.yml up -d`. Nothing is published: capsa answers on `127.0.0.1:8116` of the host alone.
@@ -84,8 +84,8 @@ From a binary, `capsa init` does the setup in one command ([the CLI reference](#
 ```bash
 # the env file, a server on 127.0.0.1:8116, the console's login, two tokens (shown once), an import, the client's entry
 capsa init --docker --bundle <an OKF directory> --slug kb --client opencode --apply
-# that it works: reached, ready, its indexes built
-ENV_FILE=~/.config/capsa/.env capsa doctor
+# that it works: reached, ready, its indexes built (the default home's env file is read with no ENV_FILE)
+capsa doctor
 ```
 
 The same by hand, each step a command:
@@ -110,10 +110,10 @@ Chunks left pending wait for an embeddings endpoint (`capsa stats` counts them).
 
 ### Connect an MCP client
 
-The URL is `http://127.0.0.1:8116/mcp`, the header `Authorization: Bearer mem_…`. Claude Code:
+The URL is `http://127.0.0.1:8116/mcp`, the header `Authorization: Bearer sk-capsa-…`. Claude Code:
 
 ```bash
-claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer mem_…"
+claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer sk-capsa-…"
 ```
 
 `capsa token create --client NAME` prints the entry with the token in it — `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop` ([the CLI reference](#cli-reference)). Claude Desktop adds a remote server as a connector in its settings, so for it the command prints the local form below. `--apply` runs the client's own command instead — `opencode`, `claude-code`, `codex` — with a reference to `CAPSA_TOKEN` where the token goes. The token is in neither the command line nor the file: set it in the client's environment first. The answer's `applied` says what ran; a client that is not on `PATH` runs nothing. The entry is printed in every case, to be added by hand.
@@ -126,7 +126,7 @@ Cursor, Windsurf, Cline: a JSON entry under `mcpServers`:
     "capsa": {
       "type": "http",
       "url": "http://127.0.0.1:8116/mcp",
-      "headers": { "Authorization": "Bearer mem_…" }
+      "headers": { "Authorization": "Bearer sk-capsa-…" }
     }
   }
 }
@@ -151,7 +151,7 @@ OpenCode keeps its servers under `mcp.servers`:
 
 `oauth: false` because capsa takes a static bearer token, not an OAuth flow; `{env:CAPSA_TOKEN}` because OpenCode does not expand `$CAPSA_TOKEN`. Then, in the agent's words: *search the memory before you guess.* The tools answer JSON.
 
-A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio. Every call is made as the one token in `CAPSA_TOKEN`. It reads the configuration like every command: a `.env`, or the file `ENV_FILE` names. An entry thus carries the configuration by reference and none of its secrets. OpenCode's local form, as `capsa token create --client opencode --transport stdio` prints it:
+A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio. Every call is made as the one token in `CAPSA_TOKEN`. It reads the configuration like every command: the file `ENV_FILE` names, else a `.env` in its working directory, else the default home's (`~/.config/capsa/.env`) — and over that one the environment wins, so the token the entry passes stands. An entry thus carries the configuration by reference and none of its secrets. OpenCode's local form, as `capsa token create --client opencode --transport stdio` prints it:
 
 ```json
 {
@@ -160,7 +160,7 @@ A client on the same host can also run the server as a process: `capsa mcp` spea
       "capsa": {
         "type": "local",
         "command": ["/usr/local/bin/capsa", "mcp"],
-        "environment": { "ENV_FILE": "/home/me/.config/capsa.env", "CAPSA_TOKEN": "mem_…" }
+        "environment": { "ENV_FILE": "/home/me/.config/capsa.env", "CAPSA_TOKEN": "sk-capsa-…" }
       }
     }
   }
@@ -168,6 +168,8 @@ A client on the same host can also run the server as a process: `capsa mcp` spea
 ```
 
 The token is in the process's environment, so every process that client spawns can read it. Give a stdio server the least token that suffices. `{env:CAPSA_TOKEN}` keeps it out of the file: the client expands it there. That entry is the one the MCP Registry publishes ([`server.json`](server.json)).
+
+On macOS and Windows the binary is a client of a server — the server runs on Linux (the images, the packages). There a client that runs a command takes the same stdio entry with `CAPSA_SERVER_URL` (the server's address) and `CAPSA_TOKEN` in the environment of `capsa mcp`: it is the bridge, the stdio binding carried to that server's `/mcp`, every message as it came ([docs/mcp.md](docs/mcp.md) §7). Nothing else of capsa is needed on the machine, and a client that reaches a URL needs nothing of it there. The address and the token belong together: the token is sent to that address, so give the bridge an `https` address — the loopback address of a tunnel is as good.
 
 ### Hooks
 
@@ -330,18 +332,19 @@ A dump of the database (`pg_dump`) is the whole knowledge base. It holds the con
 | The capsa process | Holds the knowledge in memory: anyone who can run code as that user reads it and reaches the server as capsa. |
 | The embeddings provider | Sees the text of every chunk and every query — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host. |
 | A model | Is called by capsa nowhere — not in retrieval, not on a write. |
-| A token | Is the access control: anyone with a valid one reads the knowledge. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists, the first is made with the CLI. |
+| A token | Is the access control: anyone with a valid one reads the knowledge. A token is `sk-capsa-` plus 32 random base64url characters (41 characters in all), shown once and stored as a hash; no default token exists, the first is made with the CLI. A token of the earlier `mem_` shape keeps authenticating. |
 | A scope | `read`, `write` or `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers as an unknown one on every read and on every write (`not found` over MCP, 404 on the HTTP API). The routes of the whole installation answer 403 to a bundle-restricted admin token. Under a restriction the vector scan's bound stands: the filter is behind the index in the plan, so when the tuples nearest the query belong to other bundles a token restricted to a small bundle answers short, or none — the bound counts the tuples the scan visits and is no recall bound under a restriction ([docs/postgresql.md](docs/postgresql.md)). |
 | The console's session | A token's equal on the admin API alone: the `admin` scope, no bundle restriction, loopback alone. |
 | The server | Speaks plain HTTP on loopback and has no TLS of its own, by choice: TLS is what the reverse proxy in front of capsa speaks, so expose it only behind one. JSON bodies are capped at 4 MiB; the rate limiting of the HTTP routes is the proxy's or the gateway's — capsa rate limits the console's login alone. |
 
 ## Configuration
 
-Settings come from the environment with the `CAPSA_` prefix and, when it exists, from a `.env` file in the working directory. The file wins; `ENV_FILE` names another file. Validation is at load: a wrong value is an error at start, not a silent fallback. The table is [`.env.example`](.env.example) with the reasoning; `capsa config show` prints every setting in effect, secrets masked.
+Settings come from the environment with the `CAPSA_` prefix and from an env file, in this order: the one `ENV_FILE` names, else `.env` in the working directory — each, when it stands, wins over the environment —, else the default home's (`~/.config/capsa/.env`, which `capsa init` makes), over which the environment wins: a variable exported for one command does what it says. So no `ENV_FILE` is needed after `capsa init` made the default home; it is for a home made with `--home` elsewhere and for the file of another machine (`capsa config export`). `capsa config show` names the file that was read and its rule. Validation is at load: a wrong value is an error at start, not a silent fallback. The table is [`.env.example`](.env.example) with the reasoning; `capsa config show` prints every setting in effect, secrets masked.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CAPSA_DATABASE_URL` | none (required) | The database: a PostgreSQL connection string in the URL form, `postgres://role:password@host:port/database` — the compose file's database is the local one. When the database is on another host, put `sslmode=verify-full` in the string or tunnel ([docs/hardening.md](docs/hardening.md)). Masked wherever capsa quotes it — the string carries the role's password. |
+| `CAPSA_DATABASE_URL` | none (required unless `CAPSA_SERVER_URL` names a server) | The database: a PostgreSQL connection string in the URL form, `postgres://role:password@host:port/database` — the compose file's database is the local one. When the database is on another host, put `sslmode=verify-full` in the string or tunnel ([docs/hardening.md](docs/hardening.md)). Masked wherever capsa quotes it — the string carries the role's password. |
+| `CAPSA_SERVER_URL` | *(empty)* | When set, this binary is a client of that server — `https://capsa.example.com`: a scheme, a host and a port at most; no path, no query, no user information — and `capsa mcp` is its bridge, the stdio binding carried to the server's `/mcp` as the token in `CAPSA_TOKEN`. On macOS and Windows, where the server does not run. The database's address is required only when no server is named; with both named, `capsa mcp` refuses. |
 | `CAPSA_HTTP_ADDR` | `127.0.0.1:8116` | Where the server listens. Loopback by default: expose it deliberately, behind TLS. |
 | `CAPSA_DATABASES` | *(empty)* | Other databases of the installation: `name=address`, apart by commas (`work=postgres://10.0.0.2/capsa,notes=postgres://notes.internal/capsa`), an address a connection string in the URL form. The database `CAPSA_DATABASE_URL` names is the home — it holds the installation. A name is 1 to 32 of `a-z`, `0-9`, `-` and `_`, never `home`. Unset or empty: no other database. `capsa config check` asks each of them after the home, and `config show` and `config export` carry the table. |
 | `CAPSA_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
@@ -378,7 +381,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
 | `CAPSA_RERANK_USD_PER_MTOK` | *(empty)* | The price the reranker's tokens are counted at, in USD per million — an estimate at the operator's figure, as `CAPSA_EMBEDDINGS_USD_PER_MTOK`. |
 
-Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their database through `DATABASE_URL`, `PG_BIN` or `PG_IMAGE` instead ([development](#development)).
+Three more variables, not server settings: `ENV_FILE` (an env file named in place of `.env` and of the default home's), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests find their database through `DATABASE_URL`, `PG_BIN` or `PG_IMAGE` instead ([development](#development)).
 
 ### Embeddings
 
@@ -409,11 +412,11 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa token create` | `--name`/`-n`, `--scopes`/`-s` (default `read`), `--bundles`/`-b` (slugs; empty = all), `--client`/`-c`, `--transport`/`-t` (`http`, the default; `stdio`), `--url`/`-u`, `--tools`/`-g`, `--apply`/`-a` | Creates a token; the secret is shown once. A name is free again once the token that held it is revoked: the next token may take it, and `id` tells two tokens of one name apart. `--tools` narrows the catalog this token is shown to the groups it names (`core` is the five tools every agent needs), at creation alone: revoke and create again to change them. With `--client` the answer carries the client's entry ([connect an MCP client](#connect-an-mcp-client)); with `--apply` the client's own command adds it. |
 | `capsa token revoke` | `--name`/`-n` | Revokes the token with that name; the name is free again. A token revoked under that name already is a success that writes nothing; a name no token ever had is not found (exit 1). |
 | `capsa token list` | none | Every token, the revoked ones included, newest first, as one JSON array: `name` (what it was called, live or revoked), `id`, `scopes`, `bundles` (the ids, or `all`), `tool_groups`, `created_at`, `last_used_at` and `revoked_at`, the last two absent until they have a value. No hash and no prefix. |
-| `capsa user add` | `--login`/`-l` (required; 1 to 64 bytes of letters, digits, `.`, `_`, `@` and `-`, stored in lowercase), `--role`/`-r` (`admin`, the default: the whole installation; `user`: the bundles they are given, at least one), `--bundles`/`-b` (slugs, apart by commas), `--password-stdin`/`-p` | Makes a user of the console with a role and the bundles they are given. An unknown slug is refused (exit 1) before anything is written. The password (8 to 1024 bytes) is asked twice at a terminal or read from stdin with `-p`; it rides no flag and reaches no output. The server is reached before the password is asked. |
-| `capsa user list` | none | Every user: the login, the role, the slugs of the bundles they are given, and their dates, never a hash. |
+| `capsa user add` | `--login`/`-l` (required; 1 to 64 bytes of letters, digits, `.`, `_`, `@` and `-`, stored in lowercase), `--role`/`-r` (`admin`, the default: the whole installation; `user`: the bundles they are given, at least one), `--bundles`/`-b` (slugs apart by commas, each `slug` or `slug:level` — `read`, `write` or `owner`; a bare slug is at `write`), `--password-stdin`/`-p` | Makes a user of the console with a role and the bases they are given, each at its level. An unknown slug is refused (exit 1) before anything is written. The password (8 to 1024 bytes) is asked twice at a terminal or read from stdin with `-p`; it rides no flag and reaches no output. The server is reached before the password is asked. |
+| `capsa user list` | none | Every user: the login, the role, the bases they are given — each as `slug:level` — and their dates, never a hash. |
 | `capsa user passwd` | `LOGIN`, `--password-stdin`/`-p` | Replaces the password; the user's sessions live on. |
 | `capsa user role` | `LOGIN`, `admin` or `user` | Sets the role. A `user` is made only where a bundle is given, and the last admin is never demoted: both are refused (exit 1) before anything is written. |
-| `capsa user bundles` | `LOGIN`, `a,b` (slugs; the list replaces the user's) | The bundles a user is given. An unknown slug is refused (exit 1) before anything is written; a `user` keeps at least one — an empty list clears an `admin`'s. A live session of theirs sees the change at its next request. |
+| `capsa user bundles` | `LOGIN`, `[a:level,b]` (each a slug or `slug:level`; the list replaces the user's) | Sets the bases a user is given, each at its level; without a list, lists them, each as `slug:level`. A level outside the three is a usage error; an unknown slug is refused (exit 1) before anything is written; a `user` keeps at least one — an empty list clears an `admin`'s. The same list at the same levels writes nothing. A live session of theirs sees the change at its next request. |
 | `capsa user disable` | `LOGIN` | Closes the door to the user; the answer counts the sessions deleted in the same call. |
 | `capsa user enable` | `LOGIN` | Opens it again. |
 | `capsa import` | `--dir`/`-d` and `--slug`/`-s` (required), `--index`/`-i` (default true: embed the chunks left pending, then make the near edges), `--prune`/`-p` (remove the concepts the directory no longer holds when an import gave them), `--wrap`/`-w` (plain markdown becomes concepts with synthesized frontmatter), `--exclude`/`-e PATTERN` (repeatable), `--yes`/`-y`, `--allow-secrets` | Stores a bundle directory, keeping the manifest of its `index.md` (`x-capsa-links`, `x-capsa-write`) in the bundle's settings. A file is stored over what capsa holds only when the last import wrote what capsa holds: a concept changed in capsa stands when its file did not change (`kept`), and when both changed the file is a conflict, left alone and named on stderr, which `--yes` takes. The linter's `errors`, `warnings` and `top_rules` are in the document and never block the import. `--prune` removes what the directory no longer holds when an import gave it; what was written in capsa since stays, counted `kept_native` and named on stderr. Without `--yes` it deletes at most a tenth of what an import gave. Above it the files are stored, nothing is deleted, the document says `prune: {would_delete, of, deleted: 0, needs_yes: true}` and the command exits 1 naming the paths; `--yes` deletes them. `--exclude` beside `--prune` needs `--yes`. A line that looks like a secret refuses the import (exit 1, the value never printed) unless `--allow-secrets`. A `.capsa/vectors.jsonl.gz` in the directory stores its vectors before the indexing step when the configured model, recipe and width made them; `vectors` in the document counts them or says why none was taken. An import that created or updated a concept ends with `ANALYZE` of the tables the searches' plans read, whatever a later step of the command does, and the document says `analyzed`; a role that may not run it is one line on stderr and `analyzed: false`, which changes nothing in the exit status: the exit is the import's own (a prune refused above the line is exit 1 with `analyzed: false` in the document). |
@@ -421,7 +424,7 @@ Every command reads the `CAPSA_*` settings and prints indented JSON on stdout, i
 | `capsa lint` | `--dir`/`-d` or `--slug`/`-s` (one of them), `--format`/`-f` (`text`, the default; `json`; `sarif`), `--rules`/`-r`, `--strict`, `--fix`, `--yes`/`-y`, `--exclude`/`-e PATTERN` (with `--dir`; repeatable) | Checks a directory (no server needed) or a stored bundle against OKF v0.3, the Task model and capsa's hygiene: 54 rules, an error being non-conformance only (`--rules` prints them). `--fix` without `--yes` is a dry run that exits 1 when something would change; the report ends with the bundle's hygiene. [docs/lint.md](docs/lint.md). |
 | `capsa index` | none | Embeds every pending chunk, then makes the near edges of the concepts whose vectors are all made, and prints `{"embedded": M, "near_edges": N}` (`near_edges` when any was made), with `failed: K` when the provider refused some. Exits 1 while any chunk is refused, or without an embeddings endpoint. |
 | `capsa stats` | none | Bundles with their indexing state (`pending_chunks`, `stale_embeddings`, `near_waiting`), query-log aggregates per tool, the token count, and this process's write counters under `resends`. |
-| `capsa mcp` | none; the token from `CAPSA_TOKEN` | The MCP server over stdio: the same tools as `/mcp`, every call made as that token. Exit 2 without it, exit 1 for a token that is not active. Only the protocol reaches stdout. |
+| `capsa mcp` | none; the token from `CAPSA_TOKEN` | The MCP server over stdio: the same tools as `/mcp`, every call made as that token. Exit 2 without it, exit 1 for a token that is not active. Only the protocol reaches stdout. With `CAPSA_SERVER_URL` set and no database it is the bridge to that server — the same stdio carried to its `/mcp`; exit 1 when the server is not reached or refuses the token ([docs/mcp.md](docs/mcp.md) §7). |
 | `capsa hook` | `session-start`: `--bundle`/`-b SLUG`, `--limit`/`-n` (0 to 100; 0 is 10), `--format`/`-f` (`text`, the default; `json`); `pre-compact`: `--summary` | For a host's hook. `session-start` prints where the work stood — the token, the open and the held tasks of the bundle named, the last changes — as at most 40 lines or one JSON document; `pre-compact` prints the line that names the checkpoint skill, or with `--summary` the instruction for a compaction summary. Both exit 0 whatever they meet, 2 on a usage error ([docs/hooks.md](docs/hooks.md)). |
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
 | `capsa config export` | `--out`/`-o`, `--format`/`-f` (`env`, the default; `json`), `--redact`/`-r`, `--force` | The shared settings as one `0600` env file for another machine. The file holds the keys themselves, so without `--redact` `--out` is required. |
@@ -456,7 +459,7 @@ A person signs in with a login and a password, and the admin API answers with a 
 
 The users are made from the command line ([the CLI reference](#cli-reference)), not from the API; `capsa doctor` warns while none exists. The cookie, `capsa_session`, is `HttpOnly`, `SameSite=Strict`, twelve hours absolute. The admin API alone reads it, only from the console's own origin; `/mcp` never reads a cookie. The store holds a hash of the session's token, so nothing stored opens a session. An unknown login answers as a wrong password does. After four failures of one login, or from one peer, inside a minute, the fifth is refused with 429 until the minute has passed. Behind a proxy every browser is one peer to the throttle.
 
-A user has a role. An **admin** sees the whole installation: every bundle, and the routes of the installation — tokens, users, status, logs, the making and the deleting of a bundle. A **user** works in the bundles they are given (`capsa user add --role user --bundles work`, or `capsa user bundles` later): reads and writes there, and no other — a bundle they are not given is 404, as an unknown one — and 403 from every route of the whole installation. Their session is a token with `read` and `write` over those bundles alone. The grants are read at each request: a bundle given or taken is seen at the next request, with no new login. A user made before the role was recorded is an admin; the last admin is never demoted. `GET /api/admin/me` answers the login and the role; the bundles the session may see are `GET /api/admin/bundles`. The console's screens are an admin's as yet: they call routes of a bundle — search, the board, the map — that answer an admin alone, so a `user` who signs in sees them refuse.
+A user has a role, `admin` or `user`, and a grant on a bundle carries a level — `read`, `write` or `owner` (`capsa user add --role user --bundles work:write,docs:read`, or `capsa user bundles` later; a bare slug is at `write`). An **admin** sees the whole installation: every bundle, and the routes of the installation. A **user** works in the bundles they are given, each at their level: a bundle they are not given is 404, as an unknown one, and every route of the whole installation is 403. Their session is a token built at each request with the route's base in view, so a level given, taken or moved is seen at the next request, with no new login. `GET /api/admin/me` answers the login, the role and the bases with their levels; `GET /api/admin/bundles` answers each base with the caller's level. Who may do what — the roles, the tokens beside them, the routes and what is not built — is in [docs/roles.md](docs/roles.md). The console's screens are an admin's as yet.
 
 ## An HTTP API for automations
 
@@ -474,13 +477,13 @@ scripts/thirdparty.sh              # the licences of what the binary bundles; no
 # PG_BIN starts a child process, PG_IMAGE a container (the pinned image, pulled once); without one of the three
 # they skip, and say so — a skip is not a pass
 go test -race -shuffle=on -count=1 ./...
-go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages alone
+go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/ ./internal/mcp/   # the unit packages alone
 PG_IMAGE=ghcr.io/svetlovtech/capsa-db:17 go test -race -count=1 -p 1 ./internal/store/postgres/   # the store's tests on PostgreSQL
 make cover                         # the same with a profile: the coverage of every package and the total
 make smoke                         # end-to-end: build, doctor, serve, import, MCP search, export
 ```
 
-The fourth kind runs over private material and skips without it, on purpose. The packages that need no server — `cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank` and `internal/httpx` — are tested in CI on Windows, macOS and Linux too, built as the release builds them (`cli-platforms` in `ci.yml`; what needs a server, or what cannot stand on that system's filesystem, skips there and is counted, never passed: `scripts/test-counts.py`). Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one database, `internal/store/postgres` the only package that speaks to it. [docs/releases.md](docs/releases.md) is how a release is cut.
+The fourth kind runs over private material and skips without it, on purpose. The packages that need no server — `cmd/capsa`, the root package, `internal/adminui`, `okf`, `internal/embed`, `internal/rerank`, `internal/httpx` and `internal/mcp` — are tested in CI on Windows, macOS and Linux too, built as the release builds them (`cli-platforms` in `ci.yml`; what needs a server, or what cannot stand on that system's filesystem, skips there and is counted, never passed: `scripts/test-counts.py`). Before a change is reported: `golangci-lint fmt`, `golangci-lint run` (0 issues), `go vet`, `go build`. Then the suite with a server configured, the skips counted. These are the gates of AGENTS.md §7, which CI runs too. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions; [AGENTS.md](AGENTS.md) says the same for coding agents. [docs/design.md](docs/design.md) has the architecture and every decision: one process over one database, `internal/store/postgres` the only package that speaks to it. [docs/releases.md](docs/releases.md) is how a release is cut.
 
 ## Roadmap
 

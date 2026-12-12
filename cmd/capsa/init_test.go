@@ -500,11 +500,64 @@ func TestEnvValueIsReadBackAsWritten(t *testing.T) {
 	_, err = envValue("CAPSA_A", "a\nb")
 	require.Error(t, err)
 
-	text, err := renderInitEnv([]envLine{{"CAPSA_A", "word"}, {"CAPSA_B", "a b#c=d$e\"f"}, {"CAPSA_C", ""}, {"CAPSA_D", "CAPSA_B=a b"}})
+	text, err := renderInitEnv([]envLine{{"CAPSA_A", "word"}, {"CAPSA_B", "a b#c=d$e\"f"}, {"CAPSA_C", ""}, {"CAPSA_D", "CAPSA_B=a b"}}, false)
 	require.NoError(t, err)
 	got, err := godotenv.Parse(strings.NewReader(text))
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"CAPSA_A": "word", "CAPSA_B": "a b#c=d$e\"f", "CAPSA_C": "", "CAPSA_D": "CAPSA_B=a b"}, got)
+}
+
+// The header of the env file says how every later command reads it: with no ENV_FILE for the default
+// home, and with ENV_FILE=<this file> for a home --home named.
+func TestRenderInitEnvHeader(t *testing.T) {
+	lines := []envLine{{"CAPSA_A", "word"}}
+	for _, tt := range []struct {
+		defaultHome bool
+		want, not   string
+	}{
+		{true, "read when ENV_FILE names\n# no file and no .env stands in the working directory, and the environment wins over it.", "(ENV_FILE=<this file>)"},
+		{false, "(ENV_FILE=<this file>), and — with the compose files beside it — of Compose.", "environment wins over it"},
+	} {
+		text, err := renderInitEnv(lines, tt.defaultHome)
+		require.NoError(t, err)
+		assert.Contains(t, text, tt.want)
+		assert.NotContains(t, text, tt.not)
+		assert.True(t, strings.HasPrefix(text, "# capsa: written by `capsa init`. The settings of every capsa command on this host"))
+	}
+}
+
+// A home made with no --home is the default one, which no command needs ENV_FILE for: the last message
+// says so, the env file's header too, and a stdio entry carries no ENV_FILE. The home is the test's own.
+func TestInitOnTheDefaultHomeNeedsNoEnvFile(t *testing.T) {
+	clearSettings(t)
+	home := t.TempDir()
+	previous := capsa.SetHomeLookup(func() (string, error) { return home, nil })
+	t.Cleanup(func() { capsa.SetHomeLookup(previous) })
+	useDocker(t, &fakeDocker{})
+	useProbe(t, func(string) error { return nil })
+	port := initDockerReady(t)
+
+	code, out, doc := initRun(t, "init", "--docker", "--database-port", port, "--client", "opencode", "--transport", transportStdio)
+	require.Equal(t, exitOK, code, out.stderr)
+	defaultHome, err := capsa.DefaultHome()
+	require.NoError(t, err)
+	assert.Equal(t, defaultHome, doc.Home)
+	assert.Equal(t, filepath.Join(defaultHome, initEnvName), doc.EnvFile)
+	assert.Contains(t, out.stderr, "home: "+defaultHome+" — the default home: every later capsa command on this host reads the env file there with no")
+	assert.Contains(t, out.stderr, "next: capsa doctor\n")
+	assert.NotContains(t, out.stderr, "ENV_FILE=")
+	raw, err := os.ReadFile(doc.EnvFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "read when ENV_FILE names")
+	assert.NotContains(t, string(raw), "(ENV_FILE=<this file>)")
+	require.NotNil(t, doc.Client)
+	entry, err := json.Marshal(doc.Client.Entry)
+	require.NoError(t, err)
+	assert.NotContains(t, string(entry), "ENV_FILE")
+	assert.Contains(t, string(entry), doc.Tokens[1].Token, "the agent's token is handed over all the same")
+	assert.Contains(t, doc.Client.Command, "--env CAPSA_TOKEN=")
+	assert.NotContains(t, doc.Client.Command, "ENV_FILE")
+	assert.Contains(t, doc.Client.Note, "the entry carries no ENV_FILE")
 }
 
 // The user unit names the env file twice and the binary; a `%` is doubled.
