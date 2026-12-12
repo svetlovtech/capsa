@@ -1520,6 +1520,100 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/review:
+    get:
+      operationId: get-bundles-slug-review
+      summary: >-
+        A page of a stored bundle's review: the concepts to look at first, ranked by reason — identifiers and figures only
+      tags:
+        - lint
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: reason
+          in: query
+          required: false
+          description: >-
+            one reason of the review — stale, shared_title, superseded_loop, links_to_deprecated, island, dangling_link — or all; absent is all
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: 1 to 100; absent is 50
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            where the last page stopped, next_cursor's value; one of another bundle or reason is refused
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            A page of a stored bundle's review: the concepts to look at first, ranked by reason — identifiers and figures only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  by_reason:
+                    type: object
+                  candidates:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        type:
+                          type: string
+                        status:
+                          type: string
+                        version:
+                          type: integer
+                        reasons:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: object
+                            properties:
+                              rule:
+                                type: string
+                              figures:
+                                type: object
+                                properties:
+                                  age_days:
+                                    type: integer
+                                  findings:
+                                    type: integer
+                  next_cursor:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, a reason that is none of the review's, a limit outside 1 to 100, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/tasks:
     get:
       operationId: get-bundles-slug-tasks

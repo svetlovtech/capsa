@@ -613,7 +613,7 @@ function BaseList({ me, note }) {
   const none = (me.bases || []).length === 0
   return (
     <View title="Bases">
-      <p className="lede">The bases you own: who is in them and at what level, their record, the tokens restricted to them.</p>
+      <p className="lede">Manage members, permissions and tokens for the bases you own.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {note && <Alert tone="info">{note}</Alert>}
       {q.error && (
@@ -700,7 +700,7 @@ function BaseRecord({ me, slug, onDeleted, onOpen }) {
 
   return (
     <View title={`Bases · ${slug}`}>
-      <p className="lede">The members of the base and their levels, its record, the tokens restricted to it — an owner’s hand, or an administrator’s.</p>
+      <p className="lede">Review members, change permissions or update this base.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="help">
         <Link to="/base">All bases</Link>

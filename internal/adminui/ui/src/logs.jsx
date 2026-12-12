@@ -569,7 +569,7 @@ export default function LogsScreen({ me }) {
 
   return (
     <View title="Logs">
-      <p className="lede">What changed in the knowledge, who changed it, and what the agents asked — each list one page from its own cursor.</p>
+      <p className="lede">Review edits, audit events and the searches your agents ran.</p>
       <ScreenSwitch screens={ACTIVITY_SCREENS} />
       <div className="state-actions">
         <button type="button" className="btn btn-quiet" onClick={() => setRevision(revision + 1)}>
