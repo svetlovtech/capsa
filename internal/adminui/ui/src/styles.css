@@ -1309,6 +1309,13 @@ code {
   text-align: right;
 }
 
+/* A numeric column's name is a name: `num` on a head lines it up with its
+   figures and gives it no face of its own — the sans at the row's size, like
+   every column's name. */
+.table th.num {
+  font-family: var(--font-body);
+}
+
 /* A cell never narrows below its least width: four of its characters and its
    side padding. A table whose columns fit in their least widths is laid out
    as before; one whose columns do not scrolls inside its wrapper, every

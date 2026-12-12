@@ -57,6 +57,7 @@ test('a row’s mono — code, .mono, .num, .when and the model under a name —
   hasToken('--type-data', '12px')
   for (const selector of ['code', '.mono', '.num', '.usage-sub']) spends(selector, 'font-size', '--type-data')
   assert.match(rule(css, '.table th'), /font-weight: 600;/)
+  assert.match(rule(css, '.table th.num'), /font-family: var\(--font-body\);/)
 })
 
 test('a figure carries the weight the table names and no more: its value has none of its own, its label is in capitals', () => {
