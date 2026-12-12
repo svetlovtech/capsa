@@ -35,6 +35,8 @@ const revision = "2026-07-28"
 type fixture struct {
 	srv *Server
 	svc *service.Service
+	// repo is the store the service holds, for a row a test seeds behind the service's back.
+	repo store.Store
 	// plain is a plaintext token per scope profile, minted by newFixture.
 	plain map[string]string
 	// wake is the change feed's wake: the repository pings it after a write,
@@ -46,7 +48,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	repo := teststore.Store(t)
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	f := &fixture{svc: svc, plain: map[string]string{}, wake: feedsignal.New()}
+	f := &fixture{svc: svc, repo: repo, plain: map[string]string{}, wake: feedsignal.New()}
 	repo.SetWake(f.wake)
 	f.srv = New(svc, Options{Version: testVersion, Wake: f.wake})
 	for name, scopes := range map[string][]string{

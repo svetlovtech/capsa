@@ -120,8 +120,17 @@ type Store interface {
 	CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error)
 	// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt nil is no expiry.
 	CreateTokenWithExpiry(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, expiresAt *time.Time, audit *AuditRow) (*Token, error)
+	// CreateTokenFor is CreateTokenWithExpiry made for an account: userID names it in the row, and the token's
+	// rights are cut to the account's at every read. An empty userID is the installation's token. A userID that
+	// names no account is refused by the row's reference, and nothing is written.
+	CreateTokenFor(ctx context.Context, userID, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, expiresAt *time.Time, audit *AuditRow) (*Token, error)
+	// GetTokenByHash is the one read of a request with a bearer token: the token, and in the same statement
+	// the account it is made for as it stands there (Token.Account; nil on the installation's token).
 	GetTokenByHash(ctx context.Context, hash string) (*Token, error)
 	GetTokenByName(ctx context.Context, name string) (*Token, error)
+	// GetToken is one token by its id as its row stands — its own columns, the account it is made for among
+	// them — and no grant: a right is cut by the service at each request, never read here.
+	GetToken(ctx context.Context, id string) (*Token, error)
 	ListTokens(ctx context.Context) ([]Token, error)
 	RevokeToken(ctx context.Context, id string, audit *AuditRow) error
 	ReleaseTokenName(ctx context.Context, id string) (bool, error)

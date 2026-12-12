@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // What the tests of `capsa token create` share: flags, clients, addresses.
@@ -131,6 +132,61 @@ func TestTokenCommands(t *testing.T) {
 	assert.Contains(t, rows[2], keyRevokedAt, "the revoked one")
 	assert.Equal(t, []any{"core", "tasks"}, rows[1]["tool_groups"])
 	assert.NotContains(t, rows[0], "tool_groups", "the installation's groups: absent")
+}
+
+// A token made for an account is listed under its account — the id and the login — and the installation's
+// token under none: both are absent from its line. No part of a secret is on a line.
+func TestTokenLinesNameTheAccount(t *testing.T) {
+	lines := tokenLines([]store.Token{
+		{Name: "adas", UserID: "u-ada", UserLogin: "ada"},
+		{Name: "installation"},
+	})
+	assert.Equal(t, "u-ada", lines[0].UserID)
+	assert.Equal(t, "ada", lines[0].UserLogin, "the account, by its login")
+	raw, err := json.Marshal(lines[1])
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "user_", "the installation's token is bound to no account")
+}
+
+// `capsa token create --for LOGIN` makes the token for that account, by the administrator's rule: within
+// what the account holds, never admin, never for another administrator. The answer and the listing name the
+// account; a refusal writes nothing.
+func TestTokenCreateForAnAccount(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+	password := "a password long enough\n"
+	for _, who := range [][]string{{"ada", "--bundles", "smoke:read", "--role", "user"}, {"boss"}} {
+		code, out = runArgsStdin(t, password, append([]string{cmdUser, cmdUserAdd, flagLogin, who[0], flagPasswordStdin}, who[1:]...)...)
+		require.Equal(t, exitOK, code, out.stderr)
+	}
+
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "adas", "--for", "ada")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	assert.Equal(t, "ada", got["user_login"], "the answer names the account by its login")
+	assert.Contains(t, got["user_id"], "-", "and by its id")
+	assert.Equal(t, []any{scopeRead}, got["scopes"], "the account holds read alone, and the token asked for read")
+	assert.Nil(t, got["bundles"], "the token names no base: every base the account holds, as it is granted")
+
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "no-write", "--for", "ada", "--scopes", "read,write")
+	assert.Equal(t, exitFail, code, out.stderr, "a scope the account does not hold is refused")
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "no-admin", "--for", "ada", "--scopes", "admin")
+	assert.Equal(t, exitFail, code, out.stderr, "never admin")
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "no-boss", "--for", "boss")
+	assert.Equal(t, exitFail, code, out.stderr, "never for another administrator")
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "nobody", "--for", "nobody")
+	assert.Equal(t, exitFail, code, out.stderr, "an account that is no login")
+
+	code, out = runArgs(t, cmdToken, cmdTokenList)
+	require.Equal(t, exitOK, code, out.stderr)
+	rows := mustJSONArray(t, out)
+	require.Len(t, rows, 1, "the refusals wrote nothing")
+	assert.Equal(t, "ada", rows[0]["user_login"])
+	assert.Equal(t, "adas", rows[0]["name"])
 }
 
 // mustJSONArray reads a list printed by printJSON.
