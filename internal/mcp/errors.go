@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -63,14 +64,77 @@ func fail(tool string, err error) *gomcp.CallToolResult {
 	return res
 }
 
-// notFound words a not-found error the way a wrong call needs: the bundle and the path asked — the path
-// as it was looked up, without .md — and where a path comes from, in hint. A slug and a path only:
-// never content. Any other error is nil, and orFail answers it as it is.
-func notFound(tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
-	if !errors.Is(err, store.ErrNotFound) {
+// The near paths a not-found answer names: how many at most, and the bytes their list may take.
+const (
+	nearestShown = 3
+	nearestBytes = 512
+)
+
+// notFound words a not-found error the way a wrong call needs: the bundle and the path asked — the path as it was
+// looked up, without .md — and where a path comes from, in hint. A path of the bundle near the one asked stands
+// between the two, at most three with their similarity: the way in for a path mistyped. A slug and paths only:
+// never content. Any other error is nil, and orFail answers it as it is. An empty path is none of this.
+func (s *Server) notFound(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
+	if !errors.Is(err, store.ErrNotFound) || rawPath == "" {
 		return nil
 	}
-	return fail(tool, fmt.Errorf("not found: %s/%s; %s", slug, service.NormalizePath(rawPath), hint))
+	path := service.NormalizePath(rawPath)
+	return fail(tool, errors.New(notFoundText(slug, path, s.nearest(ctx, slug, path), hint)))
+}
+
+// notFoundFailure is notFound when the error is a not-found of a path, and the error's own answer for the rest.
+func (s *Server) notFoundFailure(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
+	if res := s.notFound(ctx, tool, slug, rawPath, hint, err); res != nil {
+		return res
+	}
+	return fail(tool, err)
+}
+
+// nearest asks the service for the paths of the bundle near the path. Nothing is answered when the token may not
+// read the bundle — the bundle is as unknown to it as an unknown one, and no path of another bundle is named —
+// and when the read fails: a not-found answer is never made an error by it.
+func (s *Server) nearest(ctx context.Context, slug, path string) []store.NearPath {
+	tok := s.token(ctx)
+	if tok == nil {
+		return nil
+	}
+	near, err := s.svc.NearestPaths(ctx, tok, slug, path, nearestShown)
+	if err != nil {
+		return nil
+	}
+	return near
+}
+
+// notFoundText is the not-found answer: "not found: <bundle>/<path>", then the near paths when the bundle holds
+// one near enough, then the hint. With none near the hint follows a semicolon alone, as the answer stood before
+// the nearest were read.
+func notFoundText(slug, path string, near []store.NearPath, hint string) string {
+	text := fmt.Sprintf("not found: %s/%s", slug, path)
+	if list := nearestList(near); list != "" {
+		return fmt.Sprintf("%s; nearest: %s — %s", text, list, hint)
+	}
+	return text + "; " + hint
+}
+
+// nearestList is the near paths as the answer names them: ", " between them, each with its similarity at two
+// decimals, at most nearestShown. The list is never longer than nearestBytes: the first path that does not fit
+// is left out with the rest — a path is never cut inside.
+func nearestList(near []store.NearPath) string {
+	var b strings.Builder
+	for i, p := range near {
+		if i == nearestShown {
+			break
+		}
+		item := fmt.Sprintf("%s (%.2f)", p.Path, p.Score)
+		if b.Len() > 0 {
+			item = ", " + item
+		}
+		if b.Len()+len(item) > nearestBytes {
+			break
+		}
+		b.WriteString(item)
+	}
+	return b.String()
 }
 
 // orFail is the not-found answer when there is one, else the error's own.
@@ -85,4 +149,20 @@ func orFail(res *gomcp.CallToolResult, tool string, err error) *gomcp.CallToolRe
 // a combination that makes no sense.
 func invalid(tool, format string, args ...any) *gomcp.CallToolResult {
 	return fail(tool, fmt.Errorf(format, args...))
+}
+
+// missingVersion is the not-found answer of a write that expected a version of a path the bundle does not hold: the
+// paths near it, and the way to create the path. Nil for every other refusal — conflict words those — and when no
+// path stands near: the conflict's words are the answer then, as they were.
+func (s *Server) missingVersion(ctx context.Context, in *putInput, err error) *gomcp.CallToolResult {
+	stored, _, ok := service.StoredVersion(err)
+	if !ok || stored != 0 {
+		return nil
+	}
+	path := service.NormalizePath(in.Path)
+	list := nearestList(s.nearest(ctx, in.Bundle, path))
+	if list == "" {
+		return nil
+	}
+	return fail("memory_store", fmt.Errorf("not found: %s/%s; nearest: %s — put without expected_version, or 0, to create it", in.Bundle, path, list))
 }

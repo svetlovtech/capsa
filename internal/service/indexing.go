@@ -10,23 +10,22 @@ import (
 )
 
 // StaleEmbeddings is how many chunks of the whole installation carry a vector the configured model did
-// not make, waiting to be made again by the worker or `capsa index`. Zero without a provider.
+// not make, waiting to be made again by the worker or `capsa index`: one count a database, the home's
+// first, and the sum. Zero without a provider.
 func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
-	n, err := s.repo.CountStaleEmbeddings(ctx, "", s.chunkIdentity())
-	if err != nil {
-		return 0, fmt.Errorf("stale embeddings: %w", err)
-	}
-	return n, nil
+	n, err := sum(ctx, s, "stale_embeddings", func(ctx context.Context, repo store.Store) (int, error) {
+		return repo.CountStaleEmbeddings(ctx, "", s.chunkIdentity())
+	})
+	return n, wrap("stale embeddings", err)
 }
 
 // PendingChunks is how many chunks of every bundle wait for a vector of the configured identity: one count over
-// the chunks, by what they wait for.
+// the chunks of a database, by what they wait for — the home's first, and the sum over every database.
 func (s *Service) PendingChunks(ctx context.Context) (int, error) {
-	n, err := s.repo.CountPendingChunks(ctx, "", s.chunkIdentity())
-	if err != nil {
-		return 0, fmt.Errorf("pending chunks: %w", err)
-	}
-	return n, nil
+	n, err := sum(ctx, s, "pending_chunks", func(ctx context.Context, repo store.Store) (int, error) {
+		return repo.CountPendingChunks(ctx, "", s.chunkIdentity())
+	})
+	return n, wrap("pending chunks", err)
 }
 
 // IndexingRow is one bundle's row of the indexing: its concepts, its chunks, and among them the ones
@@ -55,17 +54,24 @@ func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 }
 
 // IndexingTotals is the totals without the rows: every chunk, and those with a vector of the configured
-// identity among them. Two counts, a request each, and never a counter a write keeps.
+// identity among them. Two counts a database — the home's first, and the sums over every database —, a
+// request each, and never a counter a write keeps.
 func (s *Service) IndexingTotals(ctx context.Context) (indexed, total int64, err error) {
-	total, err = s.repo.CountChunks(ctx)
-	if err != nil {
-		return 0, 0, fmt.Errorf("indexing totals: %w", err)
-	}
-	pending, err := s.repo.CountPendingChunks(ctx, "", s.chunkIdentity())
-	if err != nil {
-		return 0, 0, fmt.Errorf("indexing totals: %w", err)
-	}
-	return total - int64(pending), total, nil
+	var pending int64
+	err = s.walkDatabases(ctx, "indexing_totals", func(ctx context.Context, repo store.Store, _ string) error {
+		n, err := repo.CountChunks(ctx)
+		if err != nil {
+			return fmt.Errorf("indexing totals: %w", err)
+		}
+		p, err := repo.CountPendingChunks(ctx, "", s.chunkIdentity())
+		if err != nil {
+			return fmt.Errorf("indexing totals: %w", err)
+		}
+		total += n
+		pending += int64(p)
+		return nil
+	})
+	return total - pending, total, wrap("indexing totals", err)
 }
 
 // Indexing is the rows with the totals added up off them.
@@ -156,12 +162,12 @@ func (r *IndexResult) add(o IndexResult) {
 	r.FailedPaths = append(r.FailedPaths, o.FailedPaths...)
 }
 
-// IndexPending embeds up to batch chunks that still have no embedding, the first in order — one step
-// of IndexPass. A batch the provider refuses is tried again one chunk at a time, at most indexProbe
-// before the provider is taken for down; a refused chunk stays pending and is counted under Failed.
-// The error is nil unless the attempt ended before the batch was through.
+// IndexPending embeds up to batch chunks of the home's database that still have no embedding, the first
+// in order — one step of IndexPass on one database. A batch the provider refuses is tried again one chunk
+// at a time, at most indexProbe before the provider is taken for down; a refused chunk stays pending and
+// is counted under Failed. The error is nil unless the attempt ended before the batch was through.
 func (s *Service) IndexPending(ctx context.Context, batch int) (IndexResult, error) {
-	step, err := s.indexBatch(ctx, batch, store.ChunkKey{})
+	step, err := s.indexBatch(ctx, s.repo, batch, store.ChunkKey{})
 	return step.result, err
 }
 
@@ -174,29 +180,33 @@ type indexStep struct {
 	last store.ChunkKey
 }
 
-// IndexPass is one pass over the pending chunks: IndexPending batch by batch until the end of them.
-// A chunk the provider refused is still pending behind the pass, and the next pass tries it again. The
-// error is nil unless the pass ended before the end; then the result holds what the pass had done.
+// IndexPass is one pass over the pending chunks of every database — the home's first, then every base
+// that has a database, one after another (walkDatabases): batch by batch until the end of them there, and
+// the vectors are stored in the database the chunks wait in. A chunk's key is its database's own, so the
+// cursor starts again in each. What the pass answers is the sum. A chunk the provider refused is still
+// pending behind the pass, and the next pass tries it again. The error is nil unless the pass ended
+// before the end; then the result holds what the pass had done.
 func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error) {
 	if batch <= 0 {
 		batch = 256
 	}
-	var (
-		total IndexResult
-		after store.ChunkKey
-	)
-	for {
-		step, err := s.indexBatch(ctx, batch, after)
-		total.add(step.result)
-		if step.result.Embedded > 0 {
-			s.logger.Info("capsa: embedded pending chunks", "count", step.result.Embedded)
+	var total IndexResult
+	err := s.walkDatabases(ctx, "index", func(ctx context.Context, repo store.Store, _ string) error {
+		after := store.ChunkKey{}
+		for {
+			step, err := s.indexBatch(ctx, repo, batch, after)
+			total.add(step.result)
+			if step.result.Embedded > 0 {
+				s.logger.Info("capsa: embedded pending chunks", "count", step.result.Embedded)
+			}
+			if err != nil || step.listed < batch {
+				return err
+			}
+			after = step.last
 		}
-		if err != nil || step.listed < batch {
-			s.rememberPass(ctx, total, err)
-			return total, err
-		}
-		after = step.last
-	}
+	})
+	s.rememberPass(ctx, total, err)
+	return total, err
 }
 
 // rememberPass keeps what a finished pass's first failure was — its class, never its message: the
@@ -218,24 +228,38 @@ func (s *Service) ProviderFailure() embed.FailureClass {
 }
 
 // NormalisedWordsPass is one pass over the chunks that have no `text_norm` — written while the word
-// search's normalisation (CAPSA_FTS_NORM) was off — until the end of them; with the setting off it does
-// nothing. It asks first whether a chunk waits, so a pass with nothing to make is one statement, at every
-// tick of the worker and however large the database. Every page's write is awaited: the command that runs
-// the pass may exit right after it, and two processes may each run one — both write the same value.
+// search's normalisation (CAPSA_FTS_NORM) was off — until the end of them, in every database: the home's
+// first, then every base that has a database, one after another (walkDatabases), and what the pass answers
+// is the sum; with the setting off it does nothing. It asks first whether a chunk waits, so a database with
+// nothing to make is one statement, at every tick of the worker and however large the database. Every
+// page's write is awaited: the command that runs the pass may exit right after it, and two processes may
+// each run one — both write the same value.
 func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error) {
 	if !s.cfg.NormalisedWords {
 		return 0, nil
 	}
-	waiting, err := s.repo.CountChunksWithoutNorm(ctx)
-	if err != nil || waiting == 0 {
-		return 0, wrap("count the chunks without normalised words", err)
-	}
 	if page <= 0 {
 		page = 256
 	}
+	total := 0
+	err := s.walkDatabases(ctx, "normalised_words", func(ctx context.Context, repo store.Store, _ string) error {
+		n, err := s.normalisedWordsOf(ctx, repo, page)
+		total += n
+		return err
+	})
+	return total, err
+}
+
+// normalisedWordsOf is the words' pass on one database: the chunks that wait for their normalised words, page by
+// awaited page until the end of them. A database that cannot be opened is left out by the walk.
+func (s *Service) normalisedWordsOf(ctx context.Context, repo store.Store, page int) (int, error) {
+	waiting, err := repo.CountChunksWithoutNorm(ctx)
+	if err != nil || waiting == 0 {
+		return 0, wrap("count the chunks without normalised words", err)
+	}
 	total, after := 0, ""
 	for {
-		made, last, more, err := s.repo.FillTextNorm(ctx, after, page)
+		made, last, more, err := repo.FillTextNorm(ctx, after, page)
 		total += made
 		if err != nil {
 			return total, fmt.Errorf("fill the chunks' normalised words: %w", err)
@@ -248,14 +272,14 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 }
 
 // indexBatch is one step of a pass: the batch of pending chunks after the cursor, in the listing's order.
-func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKey) (indexStep, error) {
+func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, after store.ChunkKey) (indexStep, error) {
 	if s.embed == nil {
 		return indexStep{}, ErrNoEmbeddings
 	}
 	if batch <= 0 {
 		batch = 256
 	}
-	pending, err := s.repo.ListPendingChunksAfter(ctx, batch, s.chunkIdentity(), after)
+	pending, err := repo.ListPendingChunksAfter(ctx, batch, s.chunkIdentity(), after)
 	if err != nil {
 		return indexStep{}, wrap("list pending chunks", err)
 	}
@@ -271,18 +295,18 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 	}
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
-		n, err := s.storeVectors(ctx, pending, vecs)
+		n, err := s.storeVectors(ctx, repo, pending, vecs)
 		step.result.Embedded = n
 		return step, err
 	}
-	err = s.embedAlone(ctx, pending, texts, batchErr, &step)
+	err = s.embedAlone(ctx, repo, pending, texts, batchErr, &step)
 	return step, err
 }
 
 // embedAlone is what a step does with a batch the provider refused: the chunks asked for one at a
 // time, unless the caller's time is over or the batch was one text, tried alone already. A provider
 // that answers stores what it takes, and the rest are refused.
-func (s *Service) embedAlone(ctx context.Context, pending []store.PendingChunk, texts []string, batchErr error, step *indexStep) error {
+func (s *Service) embedAlone(ctx context.Context, repo store.Store, pending []store.PendingChunk, texts []string, batchErr error, step *indexStep) error {
 	if ctx.Err() != nil {
 		// The caller's own time is over: nothing more is tried.
 		return fmt.Errorf("embed pending chunks: %w", ctx.Err())
@@ -297,7 +321,7 @@ func (s *Service) embedAlone(ctx context.Context, pending []store.PendingChunk, 
 		if i >= indexProbe && step.result.Embedded == 0 {
 			return fmt.Errorf("embed pending chunks: %w", batchErr)
 		}
-		if err := s.embedChunk(ctx, &pending[i], texts[i], step); err != nil {
+		if err := s.embedChunk(ctx, repo, &pending[i], texts[i], step); err != nil {
 			return err
 		}
 	}
@@ -310,7 +334,7 @@ func (s *Service) embedAlone(ctx context.Context, pending []store.PendingChunk, 
 
 // embedChunk asks the provider for one chunk alone and stores its vector; a chunk the provider
 // refuses is counted as refused, and the step goes on.
-func (s *Service) embedChunk(ctx context.Context, chunk *store.PendingChunk, text string, step *indexStep) error {
+func (s *Service) embedChunk(ctx context.Context, repo store.Store, chunk *store.PendingChunk, text string, step *indexStep) error {
 	one, err := s.embed.Embed(ctx, []string{text}, embed.Document)
 	if ctx.Err() != nil {
 		return fmt.Errorf("embed pending chunks: %w", ctx.Err())
@@ -319,7 +343,7 @@ func (s *Service) embedChunk(ctx context.Context, chunk *store.PendingChunk, tex
 		step.result.refuse(chunk, err)
 		return nil
 	}
-	n, err := s.storeVectors(ctx, []store.PendingChunk{*chunk}, one)
+	n, err := s.storeVectors(ctx, repo, []store.PendingChunk{*chunk}, one)
 	if err != nil {
 		return err
 	}
@@ -329,7 +353,7 @@ func (s *Service) embedChunk(ctx context.Context, chunk *store.PendingChunk, tex
 
 // storeVectors stores the vectors of the chunks, per concept, under the
 // version its chunks were cut from: the store takes a vector only under that version.
-func (s *Service) storeVectors(ctx context.Context, pending []store.PendingChunk, vecs [][]float32) (int, error) {
+func (s *Service) storeVectors(ctx context.Context, repo store.Store, pending []store.PendingChunk, vecs [][]float32) (int, error) {
 	if len(vecs) != len(pending) {
 		// A provider answers one vector per text or an error; one that answers
 		// less is refused here, not read past its end.
@@ -345,7 +369,7 @@ func (s *Service) storeVectors(ctx context.Context, pending []store.PendingChunk
 	}
 	n := 0
 	for conceptID, ords := range byConcept {
-		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.chunkIdentity(), ords, vecsBy[conceptID])
+		stored, err := repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.chunkIdentity(), ords, vecsBy[conceptID])
 		if err != nil {
 			return n, fmt.Errorf("store embeddings: %w", err)
 		}

@@ -381,8 +381,16 @@ none.
   a long request holds — an import, an export that streams, the sidecar — is
   left alone. A search or a pulse that names no base holds at most eight
   stores at once: the databases are asked in batches of eight, a batch's holds
-  let go before the next is taken. No bound is set on a store's connections:
-  `database/sql`'s default, as the home's.
+  let go before the next is taken.
+- **The connections.** A store's pool opens at most four connections at once,
+  the home's as a base's, the bound set where the pool is opened: a statement
+  beyond it waits for one to end. The ceiling is the server's
+  `max_connections` — 100 in the image — and the pools of one process are the
+  home's and at most sixteen stores of bases: seventeen times four is 68, and
+  the rest is a person's `psql` and another process's. Under the suite's
+  heaviest tests a search and a pass opened three at most in a store of a
+  base; the home's pool opened more than four at once under the tests that
+  race leases, and there the bound queues them.
 - **The routing.** Every method of the service that names a base runs on its
   store: a read, a write, a search of the base, its tasks, its lint, its graph,
   its import and its export. The home's row is the record of a base: an import
@@ -447,10 +455,39 @@ database of its own: its `bundle.create`, which the feed never shows — the
 feed's kinds do not move — and its `bundle.delete`, a row of the home's feed,
 answered to a call that names no base, for one naming the deleted base finds
 none. The base's concepts' changes are rows of its own database's feed: no
-read of the feed reaches them, the base named or not. The counts
-of what waits and the worker's passes stay on the home's: the indexing, the
-relink and the near passes do not see a base outside the home. `capsa doctor`
-and `capsa ready` ask the home alone.
+read of the feed reaches them, the base named or not. No store of a base is
+given the feed's wake, so a write in a base's own database wakes no event
+stream; no store of a base is bound to the meter, so `/metrics` counts the
+home's calls alone. `capsa doctor` and `capsa ready` ask the home alone.
+
+**The worker's passes go through every database.** A pass reads the registry
+once, in the home, and runs on the home's store, then on the store of every
+base that has a database — one after another, never together, each held while
+the pass runs on it and let go after. The pending chunks are embedded in the
+database they wait in; the near edges, the normalised words, the links at a
+start, the ranks at a start and the leases that ran out are made or released
+in each; a task whose lease ran out is read and written through the store of
+its base, never the home's. A cursor of the near pass is one database's: a
+page of one moves no other's. The counts of what waits — `PendingChunks`,
+`StaleEmbeddings`, `IndexingTotals`, `WordsWaiting`, `NearWaiting` — are one
+read a database and the sum, and a bundle's row carries its own numbers.
+The search statistics are made fresh in each at the end of a command that
+changed content. `capsa index` runs the same methods, so it spans with them
+and its figures are the sums. A database that cannot be opened is named in the
+log — its base's slug, never more — and the pass goes on; an error of a pass
+on a database ends it with what the databases before it did. With the setting
+off a pass asks the home's store alone, and the registry is not read.
+
+**The start goes through every database.** After the template stands and the
+service is wired, every base's database of the registry is brought to the head
+as the home was before it — the ledger applied, the index of the vector search
+ensured —, one after another, never together, each opened and closed at once,
+awaited before the server is ready. A database that is not on the server —
+dropped by hand — or does not answer is named in the log and the start goes
+on: a request for its base answers 503, as for any database that cannot be
+opened. Any other refusal — an extension missing, a ledger this binary
+refuses, an index that could not be built — ends the start, naming the
+database, as the home's does. With the setting off nothing is asked.
 
 ### The one write
 

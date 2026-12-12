@@ -4,7 +4,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -65,15 +64,19 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 		WordsWaiting: words, Resends: s.repo.Resends()}, nil
 }
 
-// waitingNormalisedWords is how many chunks wait for their normalised words; with the setting off none does —
-// no search reads the column — and nothing is asked of the database.
+// waitingNormalisedWords is how many chunks wait for their normalised words, in every database — one count a
+// database, the home's first, and the sum; with the setting off none does — no search reads the column — and nothing
+// is asked of a database.
 func (s *Service) waitingNormalisedWords(ctx context.Context) (int64, error) {
 	if !s.cfg.NormalisedWords {
 		return 0, nil
 	}
-	n, err := s.repo.CountChunksWithoutNorm(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("count the chunks without normalised words: %w", err)
-	}
-	return int64(n), nil
+	return sum(ctx, s, "words_waiting", func(ctx context.Context, repo store.Store) (int64, error) {
+		return int64of(repo.CountChunksWithoutNorm(ctx))
+	})
+}
+
+// int64of is a count the store answers as an int, as the sum reads it.
+func int64of(n int, err error) (int64, error) {
+	return int64(n), err
 }

@@ -537,7 +537,7 @@ func TestIndexOnceMakesNearEdges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, waiting, "the edges are made in the tick that embedded the chunks")
 	assert.Contains(t, logs.String(), "capsa: near edges made", "concepts=3")
-	assert.Empty(t, srv.nearAfter, "a short page: the next pass starts from the beginning")
+	assert.Empty(t, srv.near[""], "a short page: the next pass starts from the beginning")
 	v, err := srv.svc.GetConcept(t.Context(), tok, "kb", "a")
 	require.NoError(t, err)
 	edges, pending, err := srv.svc.NearEdges(t.Context(), v)

@@ -723,21 +723,21 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
 	if notBlank(in.Section) {
 		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
-		return v, sec, s.readFailure(in, sec, err)
+		return v, sec, s.readFailure(ctx, in, sec, err)
 	}
 	if in.Version > 0 {
 		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
-		return v, nil, s.readFailure(in, nil, err)
+		return v, nil, s.readFailure(ctx, in, nil, err)
 	}
 	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
-	return v, nil, s.readFailure(in, nil, err)
+	return v, nil, s.readFailure(ctx, in, nil, err)
 }
 
 // readFailure is the answer to a read that gives no file: a concept not there for this token, a
 // version the concept never had, a heading its body does not have — the body's headings are named,
 // as many as the byte budget holds — and a name that addresses several sections. Nil when the read
 // gives a file.
-func (s *Server) readFailure(in *getInput, sec *service.SectionView, err error) *gomcp.CallToolResult {
+func (s *Server) readFailure(ctx context.Context, in *getInput, sec *service.SectionView, err error) *gomcp.CallToolResult {
 	var nv *service.NoVersionError
 	switch {
 	case err == nil && sec != nil && !sec.Found:
@@ -745,7 +745,7 @@ func (s *Server) readFailure(in *getInput, sec *service.SectionView, err error) 
 	case errors.As(err, &nv):
 		return invalid("memory_get", "%s/%s has no version %d; its latest is %d", in.Bundle, service.NormalizePath(in.Path), nv.Asked, nv.Latest)
 	case errors.Is(err, store.ErrNotFound):
-		return fail("memory_get", fmt.Errorf("not found: %s/%s; memory_search or memory_list shows the paths of %s", in.Bundle, service.NormalizePath(in.Path), in.Bundle))
+		return s.notFound(ctx, "memory_get", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
 	case err != nil:
 		return fail("memory_get", err)
 	}
@@ -1007,7 +1007,7 @@ func (s *Server) putOne(ctx context.Context, tok *store.Token, in *putInput) (*g
 	}
 	v, created, err := s.svc.PutConcept(ctx, tok, in.Bundle, in.Path, in.Content, opts...)
 	if err != nil {
-		return fail("memory_store", s.conflict(in.Path, err)), out, nil
+		return orFail(s.missingVersion(ctx, in, err), "memory_store", s.conflict(in.Path, err)), out, nil
 	}
 	out = putOutput{Bundle: v.Bundle, putStored: s.storedOf(ctx, tok, v, created)}
 	return nil, out, nil
@@ -1101,7 +1101,7 @@ func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in dep
 	}
 	v, err := s.svc.DeprecateConcept(ctx, tok, in.Bundle, in.Path, in.SupersededBy, opts...)
 	if err != nil {
-		return orFail(notFound("memory_deprecate", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_deprecate", s.conflict(in.Path, err)), out, nil
+		return orFail(s.notFound(ctx, "memory_deprecate", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_deprecate", s.conflict(in.Path, err)), out, nil
 	}
 	out = deprecateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, SupersededBy: v.SupersededBy, Version: v.Version, Changed: v.Changed}
 	return nil, out, nil
@@ -1125,7 +1125,7 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, &service.Edit{
 		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
 	}, opts...)
-	if res := s.editFailure(&in, err); res != nil {
+	if res := s.editFailure(ctx, &in, err); res != nil {
 		return res, out, nil
 	}
 	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed}
@@ -1178,12 +1178,12 @@ func refuseEditText(in *editInput) *gomcp.CallToolResult {
 
 // editFailure is the answer to an edit the service refused — a task's body, a concept not there for
 // this token, a version conflict in the words the caller needs; nil when the edit was made.
-func (s *Server) editFailure(in *editInput, err error) *gomcp.CallToolResult {
+func (s *Server) editFailure(ctx context.Context, in *editInput, err error) *gomcp.CallToolResult {
 	switch {
 	case errors.Is(err, service.ErrTaskBody):
 		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path)
 	case errors.Is(err, store.ErrNotFound):
-		return notFound("memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
+		return s.notFound(ctx, "memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
 	case err != nil:
 		return fail("memory_edit", s.conflict(in.Path, err))
 	}

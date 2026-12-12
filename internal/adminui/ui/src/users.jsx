@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { GROUPS, LEVELS } from './access.js'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'
+import './users.css'
 import { cleanLogin, everyGroups, goneGrants, grantString, grantsBody, grantsProblem, namedGroups, newUserProblem, passwordProblem, roleProblem, ROLES, sessionsEnded, sentence } from './users-data.js'
 
 // Users — the installation's users, for an administrator alone (docs/roles.md,
@@ -18,6 +19,11 @@ import { cleanLogin, everyGroups, goneGrants, grantString, grantsBody, grantsPro
 // A password is typed unseen, is sent in the body alone and is kept in the
 // state of one dialog: each dialog is mounted while it is open, so its fields
 // are emptied when it closes — nothing reaches a storage, an address or a log.
+
+// COLUMNS names the table's six columns: the head's cells, and the word a cell
+// of the table carries (data-label) — under 760px a row is a card and the age
+// names itself by it (users.css).
+const COLUMNS = { login: 'Login', role: 'Role', bases: 'Bases', made: 'Made', door: 'Door', changes: 'Changes' }
 
 // enterSubmits sends a form by Enter as a form with its own submit button is:
 // the button of these forms stands in the dialog's actions, outside the form.
@@ -452,24 +458,25 @@ export default function UsersScreen() {
       {data && (
         <>
           {note && <Alert tone="info">{note}</Alert>}
-          <div className="table-wrap">
+          <div className="table-wrap table-users">
             <table className="table">
               <thead>
                 <tr>
-                  <th scope="col">Login</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Bases</th>
-                  <th scope="col">Made</th>
-                  <th scope="col">Door</th>
-                  <th scope="col">Changes</th>
+                  {Object.values(COLUMNS).map((name) => (
+                    <th scope="col" key={name}>
+                      {name}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {data.users.map((user) => (
                   <tr key={user.login}>
-                    <td className="mono">{user.login}</td>
-                    <td>{user.role === 'admin' ? 'administrator' : 'user'}</td>
-                    <td>
+                    <td className="mono" data-label={COLUMNS.login}>
+                      {user.login}
+                    </td>
+                    <td data-label={COLUMNS.role}>{user.role === 'admin' ? 'administrator' : 'user'}</td>
+                    <td data-label={COLUMNS.bases}>
                       {user.role === 'admin' ? (
                         <span className="muted">every base</span>
                       ) : (
@@ -482,11 +489,11 @@ export default function UsersScreen() {
                         </span>
                       )}
                     </td>
-                    <td>
+                    <td data-label={COLUMNS.made}>
                       <When at={user.created_at} />
                     </td>
-                    <td>{user.disabled_at ? <span className="chip chip-danger">closed</span> : <span className="chip chip-ok">open</span>}</td>
-                    <td>
+                    <td data-label={COLUMNS.door}>{user.disabled_at ? <span className="chip chip-danger">closed</span> : <span className="chip chip-ok">open</span>}</td>
+                    <td data-label={COLUMNS.changes}>
                       <button type="button" className="btn btn-quiet btn-sm" onClick={() => setDialog({ kind: 'password', user })} aria-label={`The password of ${user.login}`}>
                         Password
                       </button>
