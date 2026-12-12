@@ -397,3 +397,60 @@ func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
 	_, err = s.UpsertConceptIn(ctx, fresh, &store.Bundle{ID: "nobody", Slug: "nobody", CreatedAt: time.Now()}, "agent", store.WriteOptions{})
 	assert.ErrorIs(t, err, store.ErrNotFound)
 }
+
+// A write that began before a move holds its share of the registry's row: the move waits at the row and holds no
+// table meanwhile — so the write ends and is not stood in a cycle — and the write's rows are in the copy, not lost
+// between the read and the home's delete. The waiting is told by the server's locks, never by a sleep.
+func TestAMoveWaitsForAWriteThatBeganBeforeItAndCarriesIt(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+
+	// A write in flight: the guard's share of the row and the concept it wrote, its transaction open.
+	write, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = write.Rollback() })
+	var named *string
+	require.NoError(t, write.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = 'b1' FOR SHARE`).Scan(&named))
+	_, err = write.ExecContext(ctx, `INSERT INTO concepts (id, bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+		OVERRIDING SYSTEM VALUE VALUES (70, 'b1', 'early', 'one/early', 'Concept', 'stable', 1, 'e', '{}'::jsonb, now(), now())`)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, audit)
+		done <- err
+	}()
+	waitForAWaiter(t, db)
+	// The move waits at the registry's row, and nothing else is in its hands: no table is held under SHARE, which
+	// the write's insert would wait for while the move waited for the write's share.
+	var waiter int
+	// A row's waiter holds the tuple's lock while it waits for the holder's transaction.
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT l.pid FROM pg_locks l
+		WHERE l.locktype = 'tuple' AND l.relation = 'bundles'::regclass`).Scan(&waiter))
+	var held int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks l JOIN unnest($1::text[]) n ON l.relation = to_regclass(n)
+		WHERE l.pid = $2 AND l.locktype = 'relation'`, baseTableNames()[1:], waiter).Scan(&held))
+	assert.Zero(t, held, "the move holds no table while it waits at the row")
+	select {
+	case err := <-done:
+		t.Fatalf("the move ended while the write was open: %v", err)
+	default:
+	}
+	require.NoError(t, write.Commit())
+	require.NoError(t, <-done)
+
+	// The write's concept stands in the base's database and in no other place.
+	ddb, err := Open(mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ddb.Close() })
+	there, err := baseRowCounts(ctx, ddb, "b1")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, there["concepts"], "the two of the fixture and the one written in flight")
+	var early int
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE key = 'one/early'`).Scan(&early))
+	assert.Equal(t, 1, early)
+	left, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.Zero(t, left["concepts"], "the home forgot the base's concepts, the written one with them")
+}
