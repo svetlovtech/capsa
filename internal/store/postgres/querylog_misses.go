@@ -16,8 +16,9 @@ import (
 // the latency. The first page's read fixes the end: every page after is read over the same [from, until), so a
 // search logged between two pages is on neither and in no count of theirs. What is left is a row whose instant
 // is older than until and lands after the first page's read: one logged in the read's own millisecond, one whose
-// insert committed after the read, one under a server's clock behind the process's. It is on a page after, and
-// in that page's counts.
+// insert committed after the read, one under a server's clock behind the process's. It is in the counts of every
+// page after; it is on a page after only when its place in the order is past the first page's cursor, for one
+// that lands ahead of it is on no page of that walk — a new walk holds it.
 // lines is the same words asked to one tool in one mode of one base, with what the newest ask answered. A
 // line is a miss when its newest ask found nothing or found weakly, by the search's own signal. counted is
 // the window whole: the searches and its oldest row — empty and weak are the searches behind the list's

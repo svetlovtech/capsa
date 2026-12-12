@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -195,6 +196,78 @@ func TestQueryMissesWindowEndsWithTheFirstPage(t *testing.T) {
 	fresh := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1", admin, ""))
 	assert.Equal(t, missWord{Query: "one", Mode: "fts", Tool: "memory_search", Times: 4}, fresh.Rows[0])
 	assert.Equal(t, [3]int{fresh.Searches, fresh.Empty, fresh.Words}, [3]int{7, 7, 3})
+}
+
+// heldRow is the insert of one logged search, begun and not committed: the test's own transaction, on a
+// connection of its own, for the log's insert follows its search at once and is never held. The row takes its
+// instant at the insert and lands when the transaction commits.
+func heldRow(t *testing.T, db *sql.DB, query string) *sql.Tx {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"query": query, "latency_ms": 1, "results": 0, "low_confidence": false})
+	require.NoError(t, err)
+	held, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Rollback() })
+	_, err = held.ExecContext(t.Context(), `INSERT INTO query_log (at, tool, mode, data) VALUES (clock_timestamp(), $1, $2, $3::jsonb)`,
+		"memory_search", "fts", string(raw))
+	require.NoError(t, err)
+	return held
+}
+
+// TestQueryMissesReadsARowThatCommittedAfterTheFirstPage: a row whose insert began before the first page's read
+// and committed after it is inside the window by its instant. It lands past the first page's cursor: it is on
+// the page after and in that page's counts, and the first page's are what they were.
+func TestQueryMissesReadsARowThatCommittedAfterTheFirstPage(t *testing.T) {
+	st, db, _ := teststore.StoreOnDB(t)
+	_, h, admin := adminOver(t, st)
+	for query, times := range map[string]int{"six": 3, "two": 2} {
+		for range times {
+			require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		}
+	}
+	held := heldRow(t, db, "one")
+
+	first := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1", admin, ""))
+	assert.Equal(t, []string{"six"}, missWords(first.Rows), "a row that did not commit is on no page")
+	assert.Equal(t, [3]int{5, 5, 2}, [3]int{first.Searches, first.Empty, first.Words})
+	require.NotEmpty(t, first.NextCursor)
+	require.NoError(t, held.Commit())
+	newest, err := st.RecentQueries(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, newest, 1)
+	assert.Equal(t, "one", newest[0].Query)
+	assert.True(t, newest[0].CreatedAt.Before(first.Until), "the row's instant is older than the end the first page fixed")
+
+	second := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=5&cursor="+first.NextCursor, admin, ""))
+	assert.Equal(t, []string{"two", "one"}, missWords(second.Rows), "on the page after, by its place in the order")
+	assert.Equal(t, [3]int{6, 6, 3}, [3]int{second.Searches, second.Empty, second.Words}, "and in that page's counts: no snapshot is carried")
+	assert.Equal(t, first.From, second.From)
+	assert.Equal(t, first.Until, second.Until)
+	assert.Empty(t, second.NextCursor)
+}
+
+// TestQueryMissesLeavesToANewWalkARowThatLandsAheadOfTheCursor: the same row as a line that stands ahead of the
+// first page's cursor once it lands — asked once, the newest, under a cursor of a line asked once too — is on
+// no page of that walk, and in the counts of the page after. A new walk holds it, first.
+func TestQueryMissesLeavesToANewWalkARowThatLandsAheadOfTheCursor(t *testing.T) {
+	st, db, _ := teststore.StoreOnDB(t)
+	_, h, admin := adminOver(t, st)
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, new(true)))
+	held := heldRow(t, db, "two")
+
+	first := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1", admin, ""))
+	assert.Equal(t, []string{"one"}, missWords(first.Rows))
+	assert.Equal(t, [3]int{2, 1, 2}, [3]int{first.Searches, first.Empty, first.Words})
+	require.NotEmpty(t, first.NextCursor)
+	require.NoError(t, held.Commit())
+
+	second := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=5&cursor="+first.NextCursor, admin, ""))
+	assert.Equal(t, []string{"secrets"}, missWords(second.Rows), "ahead of the cursor, on no page of this walk")
+	assert.Equal(t, [3]int{3, 2, 3}, [3]int{second.Searches, second.Empty, second.Words}, "and in the counts of the page after")
+	assert.Empty(t, second.NextCursor)
+	fresh := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=5", admin, ""))
+	assert.Equal(t, []string{"two", "one", "secrets"}, missWords(fresh.Rows), "a new walk holds it, first")
 }
 
 // TestQueryMissesOfADeletedBase: a line whose base no longer exists is not a search of every base — the view
