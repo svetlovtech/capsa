@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -411,9 +412,7 @@ func (s *Store) SetUserPassword(ctx context.Context, id, passwordHash string, ke
 			return nil
 		}
 		detail := map[string]any{"sessions_ended": ended, "keep_sessions": keepSessions}
-		for k, v := range audit.Extra {
-			detail[k] = v
-		}
+		maps.Copy(detail, audit.Extra)
 		return auditRow(ctx, tx, *audit, nil, id, detail)
 	})
 	if err != nil {
