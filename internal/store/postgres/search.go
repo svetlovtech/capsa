@@ -152,6 +152,73 @@ func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, lim
 	return hits, nil
 }
 
+// The similar-words fallback: the chunks nearest to the query by trigram similarity, over the normalised words and
+// the filter the two searches share. The threshold and the limit are constants here: a setting is made of neither.
+//
+// The measure is word_similarity(): the similarity of the query to the nearest extent of a chunk, not to the whole
+// chunk. A query is short and a chunk is long, and similarity() of the one against the other is small for every
+// chunk — a word one letter off against the chunk that carries it is 0.25 — so its threshold separates the nearest
+// from the rest by nothing.
+const (
+	similarThreshold = `SET LOCAL pg_trgm.word_similarity_threshold = 0.6`
+	similarLimit     = 20
+)
+
+// SearchSimilar answers the chunks nearest to the text by trigram similarity, most similar first, over the
+// normalised words and the filter the two searches share. It runs when the word search answers no row: a query
+// one letter off a word. The query is made by the normaliser of the column it is read against, and the index the
+// migration 0017 builds over that column answers the <% operator. The normalisation off, the column stands empty
+// and nothing is answered: the fallback reads no chunk's text and no index of it. A chunk that waits for its
+// normalised words is not among the answers. The score is the similarity, 0 to 1.
+func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter) ([]store.Hit, error) {
+	if !s.norm || !hasTerm(text) {
+		return nil, nil
+	}
+	allowed, ok := allowedBundles(f)
+	if !ok {
+		return nil, nil
+	}
+	if s.normErr != nil {
+		return nil, s.normErr
+	}
+	q := &stmt{}
+	query := q.param(s.normWords(text))
+	similarity := `word_similarity(` + query + `, k.text_norm)`
+	q.sql = hitColumns + similarity + hitFrom + ` WHERE ` + query + ` <% k.text_norm`
+	q.filter(f, allowed)
+	q.add(` ORDER BY ` + similarity + ` DESC LIMIT ` + strconv.Itoa(similarLimit))
+	hits, err := s.similarStatement(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	if len(hits) == 0 {
+		return nil, nil
+	}
+	orderWords(hits)
+	return hits, nil
+}
+
+// similarStatement runs the fallback in a transaction of its own, read-only: the threshold holds for its statement
+// alone.
+func (s *Store) similarStatement(ctx context.Context, q *stmt) ([]store.Hit, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("similar words: %w", mapErr(err))
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, similarThreshold); err != nil {
+		return nil, fmt.Errorf("similar words: %w", mapErr(err))
+	}
+	hits, err := q.hits(ctx, tx, "similar words")
+	if err != nil {
+		return nil, err
+	}
+	if len(hits) == 0 {
+		return nil, nil
+	}
+	return hits, mapErr(tx.Commit())
+}
+
 // wordsStatement is the statement of the word search over one column, text or text_norm, through the index over it.
 // The score is the negative BM25, so the best rows come first; a row without the column scores NULL, not zero.
 func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, allowed []string, limit int) *stmt {
