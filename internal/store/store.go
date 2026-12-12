@@ -150,6 +150,19 @@ type Store interface {
 	CreateUserAs(ctx context.Context, login, passwordHash, role string, grants []Grant, audit *AuditRow) (*User, error)
 	SetUserRole(ctx context.Context, id, role string, audit *AuditRow) error
 	SetUserBundles(ctx context.Context, id string, grants []Grant, audit *AuditRow) error
+	// SetUserBundleGrant writes ONE grant of one user — a give or a change on one base — never the user's whole
+	// list: the grant that stands moves to the level and the groups, and one that does not stand comes in. The same
+	// level and the same groups again move nothing and write no row. An owner's hand is refused a grant at owner
+	// (ErrOwnerGrant); an administrator's hand moves it. An unknown user, or a base that is not stored, is
+	// ErrNotFound. The write and its audit row are one transaction.
+	SetUserBundleGrant(ctx context.Context, id string, g Grant, hand Hand, audit *AuditRow) error
+	// RemoveUserBundle takes one base off one user, and nothing when the user is not given the base. A grant at
+	// owner goes by an administrator's hand alone (ErrOwnerGrant), and a user of role user keeps at least one base
+	// (ErrUserNoBundle). An unknown user is ErrNotFound. The write and its audit row are one transaction.
+	RemoveUserBundle(ctx context.Context, id, bundleID string, hand Hand, audit *AuditRow) error
+	// BundleGrants answers the grants on one base — every user given it, with the level and the tool groups — in
+	// login order. A base nobody is given answers an empty list, never a nil one.
+	BundleGrants(ctx context.Context, bundleID string) ([]Member, error)
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)
