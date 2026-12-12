@@ -261,11 +261,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {28780, 3840, 11440, 10760, 1180}, // 28 212 B, ~6 701 tokens at 4.21 B/t, 2026-12-12: the query's cut named in the schema and query_runes in the output (search), memory_list's four inputs of the reads and reads on memory_get's answer, expires_at on memory_whoami's answer; descriptions 3 772, input 11 146, output 10 672, annotations 1 180
-	GroupMemory:      {15890, 2080, 7600, 4920, 595},    // 15 695 B, ~3 728 tokens at 4.21 B/t, 2026-12-12: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer, expires_at on memory_whoami's answer; descriptions 2 013, input 7 418, output 4 809, annotations 595
-	groupsMemoryLint: {20660, 2610, 8360, 7860, 751},    // 20 323 B, ~4 827 tokens at 4.21 B/t, 2026-12-12: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer, expires_at on memory_whoami's answer; descriptions 2 531, input 8 158, output 7 856, annotations 751
-	"memory+tasks":   {24020, 3360, 10680, 7860, 1024},  // 23 584 B, ~5 602 tokens at 4.21 B/t, 2026-12-12: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer, expires_at on memory_whoami's answer — its 40 bytes move the output's ceiling; descriptions 3 254, input 10 406, output 7 625, annotations 1 024
-	GroupCore:        {10660, 1250, 4800, 3580, 376},    // 10 387 B, ~2 467 tokens at 4.21 B/t, 2026-12-12: search and get are the core's — the query's cut and query_runes beside reads on memory_get's answer and expires_at on memory_whoami's answer; descriptions 1 242, input 4 656, output 3 513, annotations 376
+	groupsAll:        {30145, 3840, 12066, 11491, 1180}, // 29 577 B, ~7 025 tokens at 4.21 B/t, 2026-12-12: the query's cut named in the schema and query_runes in the output (search), memory_list's four inputs of the reads and reads on memory_get's answer, expires_at on memory_whoami's answer; memory_store's list beside them: items in its input schema (+626), stored in its output (+731); descriptions 3 780, input 11 772, output 11 403, annotations 1 180
+	GroupMemory:      {17255, 2080, 8226, 5651, 595},    // 17 060 B, ~4 052 tokens at 4.21 B/t, 2026-12-12: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer, expires_at on memory_whoami's answer; memory_store's list beside them: items in its input schema (+626), stored in its output (+731); descriptions 2 021, input 8 044, output 5 540, annotations 595
+	groupsMemoryLint: {22025, 2610, 8986, 8591, 751},    // 21 688 B, ~5 152 tokens at 4.21 B/t, 2026-12-12: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer, expires_at on memory_whoami's answer; memory_store's list beside them: items in its input schema (+626), stored in its output (+731); descriptions 2 539, input 8 784, output 8 587, annotations 751
+	"memory+tasks":   {25385, 3360, 11306, 8591, 1024},  // 24 949 B, ~5 926 tokens at 4.21 B/t, 2026-12-12: the query's cut and query_runes (search), memory_list's four inputs and reads on memory_get's answer, expires_at on memory_whoami's answer — its 40 bytes move the output's ceiling; memory_store's list beside them: items in its input schema (+626), stored in its output (+731); descriptions 3 262, input 11 032, output 8 356, annotations 1 024
+	GroupCore:        {12025, 1250, 5426, 4311, 376},    // 11 752 B, ~2 790 tokens at 4.21 B/t, 2026-12-12: search and get are the core's — the query's cut and query_runes beside reads on memory_get's answer and expires_at on memory_whoami's answer; memory_store's list beside them: items in its input schema (+626), stored in its output (+731) and its description saying the list — 1 250, the ceiling met, so its words were cut; descriptions 1 250, input 5 282, output 4 244, annotations 376
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -392,7 +392,7 @@ func TestParameterRatchet(t *testing.T) {
 		toolMemoryChanges:   {"", ""},
 		toolMemoryWhoami:    {"", ""},
 		toolMemoryEdit:      {hintBundlePath, "bundle path section"},
-		toolMemoryStore:     {hintBundlePath, "bundle path content"},
+		toolMemoryStore:     {"bundle items path", keyBundle}, // a concept, or a list of them: one shape or the other
 		toolMemoryDeprecate: {hintBundlePath, hintBundlePath},
 		toolOKFLint:         {"", ""},
 		toolMemoryHealth:    {"", ""}, // the lint group's read: a bundle named or none
@@ -434,7 +434,7 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 19, undescribed, "the parameters without a description") // 17 + task_note's bundle and path
+	assert.Equal(t, 20, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items
 	assert.Equal(t, 10, withBundle, "the tools that require bundle")         // 9 + task_note
 }
 

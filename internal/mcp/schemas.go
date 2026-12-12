@@ -66,15 +66,34 @@ const listSchema = `{
   "additionalProperties": false
 }`
 
+// contentProperty is memory_store's `content`, the single shape's and an item's of the list: the whole file.
+const contentProperty = `{"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}`
+
+// putSchema is memory_store's input, in one of two shapes: a concept — `path`, `content` and an optional
+// `expected_version` — or `items`, 1 to 16 concepts each with the same three. The oneOf says a call gives one
+// shape or the other; the handler refuses what it could not.
 const putSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "content": {"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}` + expectedVersion + `
+    "content": ` + contentProperty + expectedVersion + `,
+    "items": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "content": ` + contentProperty + expectedVersion + `
+      },
+      "required": ["path", "content"],
+      "additionalProperties": false
+    }}
   },
-  "required": ["bundle", "path", "content"],
-  "additionalProperties": false
+  "required": ["bundle"],
+  "additionalProperties": false,
+  "oneOf": [
+    {"required": ["path", "content"], "not": {"required": ["items"]}},
+    {"required": ["items"], "not": {"anyOf": [{"required": ["path"]}, {"required": ["content"]}, {"required": ["expected_version"]}]}}
+  ]
 }`
 
 const deprecateSchema = `{

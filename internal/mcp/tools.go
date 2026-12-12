@@ -90,9 +90,10 @@ var (
 	}
 	putTool = &gomcp.Tool{
 		Name: "memory_store",
-		Description: "Before a context is lost, store a concept to find later as an OKF file: YAML frontmatter, then markdown. " +
-			"A new path creates it and answers near, its nearest concepts: update one unless truly apart; changed content is a new version. " +
-			"Does not edit one section (memory_edit).",
+		Description: "Before a context is lost, store a concept as OKF (frontmatter, then markdown) to find later; " +
+			"items stores up to 16, all or nothing. " +
+			"A new path creates it and answers near, its nearest concepts: update one unless apart; changed content is a new version. " +
+			"Section edits: memory_edit.",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(putSchema),
 	}
@@ -427,10 +428,21 @@ type putInput struct {
 	// ExpectedVersion is nil when absent (no check), 0 for create-only, n for
 	// the stored version the write expects.
 	ExpectedVersion *int `json:"expected_version"`
+	// Items is the list: up to maxStoreItems concepts stored in one request, all or nothing. Nil when
+	// absent — a call gives the list or the single shape, never both.
+	Items []putItemInput `json:"items"`
 }
 
-type putOutput struct {
-	Bundle    string `json:"bundle"`
+// putItemInput is one concept of memory_store's list, named as the single shape names one.
+type putItemInput struct {
+	Path            string `json:"path"`
+	Content         string `json:"content"`
+	ExpectedVersion *int   `json:"expected_version"`
+}
+
+// putStored is one stored concept as memory_store answers its write: the single shape's answer, and — the
+// bundle said once for the list — an item of a list's.
+type putStored struct {
 	Path      string `json:"path"`
 	Version   int    `json:"version"`
 	Created   bool   `json:"created"`
@@ -446,6 +458,14 @@ type putOutput struct {
 	// updates one instead of writing beside it. Absent when the write updated, when the bundle holds
 	// nothing near, and never on a write that changed nothing.
 	Near *nearView `json:"near,omitempty"`
+}
+
+type putOutput struct {
+	Bundle string `json:"bundle"`
+	putStored
+	// Stored is the answer of a list: each concept as the single write answers one. Absent on the single
+	// shape, whose answer is as it was.
+	Stored []putStored `json:"stored,omitempty"`
 }
 
 // editInput mirrors the service's Edit field by field, in snake_case.
@@ -949,12 +969,25 @@ func writeOptions(expected *int) ([]service.WriteOption, error) {
 	return []service.WriteOption{service.ExpectVersion(*expected)}, nil
 }
 
+// maxStoreItems is how many concepts memory_store's list takes: one request, all or nothing.
+const maxStoreItems = 16
+
+// put is memory_store: one concept, or a list of them — the single shape's answer is as it was.
 func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput) (*gomcp.CallToolResult, putOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out putOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
+	if in.Items == nil {
+		return s.putOne(ctx, tok, &in)
+	}
+	return s.putMany(ctx, tok, &in)
+}
+
+// putOne is memory_store's single shape.
+func (s *Server) putOne(ctx context.Context, tok *store.Token, in *putInput) (*gomcp.CallToolResult, putOutput, error) {
+	var out putOutput
 	opts, err := writeOptions(in.ExpectedVersion)
 	if err != nil {
 		return invalid("memory_store", "%v", err), out, nil
@@ -963,12 +996,60 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 	if err != nil {
 		return fail("memory_store", s.conflict(in.Path, err)), out, nil
 	}
-	out = putOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
-	out.Lint = s.lintCounts(v)
-	if created {
-		out.Near = s.storeNear(ctx, tok, v)
+	out = putOutput{Bundle: v.Bundle, putStored: s.storedOf(ctx, tok, v, created)}
+	return nil, out, nil
+}
+
+// putMany is memory_store's list: each concept prepared as the single write prepares one, all of them
+// stored in ONE request — a refused item stores none. The refusal names the item's place in the list
+// and its path, and words its reason as the single write words the same one: never a content.
+func (s *Server) putMany(ctx context.Context, tok *store.Token, in *putInput) (*gomcp.CallToolResult, putOutput, error) {
+	var out putOutput
+	switch {
+	case in.Path != "" || in.Content != "" || in.ExpectedVersion != nil:
+		return invalid("memory_store", "items takes the list alone: a concept's path, content and expected_version go in its item"), out, nil
+	case len(in.Items) == 0 || len(in.Items) > maxStoreItems:
+		return invalid("memory_store", "items takes 1 to %d concepts, not %d", maxStoreItems, len(in.Items)), out, nil
+	}
+	list := make([]service.ConceptWrite, 0, len(in.Items))
+	for i := range in.Items {
+		it := &in.Items[i]
+		opts, err := writeOptions(it.ExpectedVersion)
+		if err != nil {
+			return invalid("memory_store", "item %d of %d (%s): %v", i+1, len(in.Items), it.Path, err), out, nil
+		}
+		list = append(list, service.ConceptWrite{Path: it.Path, Content: it.Content, Opts: opts})
+	}
+	views, err := s.svc.PutConcepts(ctx, tok, in.Bundle, list)
+	if err != nil {
+		return fail("memory_store", s.itemRefusal(len(list), err)), out, nil
+	}
+	out = putOutput{Bundle: views[0].Bundle, Stored: make([]putStored, 0, len(views))}
+	for _, v := range views {
+		out.Stored = append(out.Stored, s.storedOf(ctx, tok, v, v.Created))
 	}
 	return nil, out, nil
+}
+
+// itemRefusal words the refusal of one item of a list: its place in the list (the first is 1) and its
+// path, then the reason as the single write words the same refusal. An error no item owns is the list's own.
+func (s *Server) itemRefusal(of int, err error) error {
+	var item *service.ItemError
+	if !errors.As(err, &item) || item.Index < 0 || item.Index >= of {
+		return err
+	}
+	return fmt.Errorf("item %d of %d (%s): %w", item.Index+1, of, item.Path, s.conflict(item.Path, item.Err))
+}
+
+// storedOf is one stored concept as memory_store answers it: the view, the lint counts, and near on a
+// created path.
+func (s *Server) storedOf(ctx context.Context, tok *store.Token, v *service.ConceptView, created bool) putStored {
+	st := putStored{Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
+	st.Lint = s.lintCounts(v)
+	if created {
+		st.Near = s.storeNear(ctx, tok, v)
+	}
+	return st
 }
 
 func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in deprecateInput) (*gomcp.CallToolResult, deprecateOutput, error) {

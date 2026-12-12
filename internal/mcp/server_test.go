@@ -228,7 +228,7 @@ func (e *endpoint) fails(name, args string) string {
 var bare = map[string]bool{
 	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, keyContent: true,
 	"reason": true, "superseded_by": true, keyStatus: true, "action": true, "include_deprecated": true,
-	"section": true, "version": true, "path_prefix": true, "stale": true,
+	"section": true, "version": true, "path_prefix": true, "stale": true, "items": true,
 }
 
 // readTools are the tools a host may auto-approve.
@@ -355,7 +355,7 @@ func TestSchemas(t *testing.T) {
 		schema string
 		want   []string
 	}{
-		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, keyPath}},
+		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, "items", keyPath}},
 		"edit":         {editSchema, []string{"append", keyBundle, keyContent, "delete", fieldExpectedVersion, keyPath, "rename", "section"}},
 		toolTaskCreate: {taskCreateSchema, []string{"body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}},
 	} {
