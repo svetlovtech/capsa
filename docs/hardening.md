@@ -219,8 +219,10 @@ root or from the server's own process.
 
 `capsa backup` and `capsa restore` are the binary's own: they read and write the databases
 through capsa's own connection, so they run wherever capsa runs — a laptop, a container — and
-need no other tool. One file holds every database the configuration names: the database
-`CAPSA_DATABASE_URL` names and each one `CAPSA_DATABASES` names. What it holds is everything
+need no other tool. One file holds every database the configuration names — the database
+`CAPSA_DATABASE_URL` names and each one `CAPSA_DATABASES` names — and every base's database the
+registry names: a base in a database of its own is backed up with the home, whatever
+`CAPSA_DATABASE_PER_BASE` says at the backup. What it holds is everything
 the databases hold — the concepts, their chunks with the vectors, the users, the tokens' hashes
 and the two logs — so it is as sensitive as the database itself. The file is written with mode
 `0600`: whoever can read it reads the store. Keep it as the database's own disk is kept. On
@@ -255,12 +257,22 @@ which changed, or one cut short, is refused. A backup of an older capsa loads as
 the next start brings its schema to today's; one of a newer capsa is refused, naming the two
 versions. A restore writes one row of its own to the audit log, and nothing else.
 
+The registry decides what stands outside the configuration: the bases the home's own snapshot
+names in databases of their own, each read after the databases the configuration names. A
+restore brings each back where the archive had it — on the home's server, under its name. One
+that stands must be empty with the two extensions, as the home must. One the server lacks is
+made before anything is loaded, from the template `capsa_template` — stood first as a start
+stands it when it is missing — by a role with `CREATEDB`; one that may not is refused with what
+an administrator runs, and nothing is written. An archive that holds a base's database is
+refused where `CAPSA_DATABASE_PER_BASE` is `off`, naming the database.
+
 Each database is made whole on its own: its count and its commit are its own, and the databases
 are loaded one after the other, as the manifest names them. When the second of two fails, the
 first stands restored and the error names both. A retry is refused there, for it is no longer
 empty. To try again: drop each database the error names as restored and make it empty with the
 two extensions, then run the command once more — it loads every database of the archive anew,
-and nothing is merged into a database that stands.
+and nothing is merged into a database that stands. A base's database the error names is dropped
+as the home's is; the next run makes it from the template again.
 
 `pg_dump` is the engine's own way, and stays beside the two commands. It makes a consistent
 dump while capsa serves: nothing stops, nothing blocks, nothing is lost (read on 2026-12-10).
