@@ -223,8 +223,9 @@ database asked, each is asked for the candidate width with the one filter, and t
 database beside a hit of another by the number its mode gives, and BM25's figure is each database's own: honest only where their statistics are
 alike. A hit says its base by its slug, and `memory_get` of it names that base. The nearest words answer in a database whose legs found no
 row, as in one database; they stand in the page while no database found a row, and the page keeps `fallback: "similar"` — a hit found
-anywhere sends them back to nothing. A base whose database cannot be opened is left out of the answer
-and named in the server's log. The databases are asked in batches: eight stores held at once, no more, a batch let go before the next. The query log takes one row for the search, in the home database. With the setting off every base is the home's,
+anywhere sends them back to nothing. The databases are asked in batches: eight stores held at once, no more, a batch let go before the
+next, and at the registry's bound a store no request holds is closed before the next database is opened. A base whose database still
+cannot be opened is left out of the answer and named in the server's log. The query log takes one row for the search, in the home database. With the setting off every base is the home's,
 and nothing changes.
 
 ### Lint

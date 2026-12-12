@@ -369,7 +369,8 @@ none.
   home's and opens the database of a base as a second store at the base's first
   request — the home's connection string with the database's name in the path —
   where it runs what a start runs: reach, the ledger, the vector index. At most
-  16 are open: the least recently used is closed when a seventeenth is needed,
+  16 are open: the least recently used that no request holds is closed before a
+  seventeenth is opened — the open takes the connections the closing freed —,
   and the worker's pass closes one no request asked for in ten minutes. A store
   a long request holds — an import, an export that streams, the sidecar — is
   left alone. A search or a pulse that names no base holds at most eight
@@ -420,8 +421,8 @@ database counts its ids from its own sequence, so nothing resolves a concept by
 its id alone: a key of a search is its base's and its concept's. The query log
 is the home's: a search is one row there, whatever databases it asked.
 
-A database that cannot be opened is left out of such a read — the search, the
-figures, the pulse — and the server's log names the base. No answer says so.
+A database that still cannot be opened is left out of such a read — the search,
+the figures, the pulse — and the server's log names the base. No answer says so.
 
 **Not yet.** The change feed stays the home's, a base named or not: its cursor
 is a counter's and a counter is one database's, and a merge by time could skip
