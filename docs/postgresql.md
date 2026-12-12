@@ -415,10 +415,12 @@ figures, the pulse — and the server's log names the base. No answer says so.
 
 **Not yet.** The change feed stays the home's, a base named or not: its cursor
 is a counter's and a counter is one database's, and a merge by time could skip
-a late row. The home's feed holds what the home wrote of a base in a database
-of its own — its `bundle.create`, its `bundle.delete` — and never its
-concepts' changes, which are rows of that database's own feed: no read of the
-feed reaches them. With none named the home's bases alone answer. The counts
+a late row. The home's audit log holds what the home wrote of a base in a
+database of its own: its `bundle.create`, which the feed never shows — the
+feed's kinds do not move — and its `bundle.delete`, a row of the home's feed,
+answered to a call that names no base, for one naming the deleted base finds
+none. The base's concepts' changes are rows of its own database's feed: no
+read of the feed reaches them, the base named or not. The counts
 of what waits and the worker's passes stay on the home's: the indexing, the
 relink and the near passes do not see a base outside the home. `capsa doctor`
 and `capsa ready` ask the home alone.
