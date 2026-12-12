@@ -98,8 +98,9 @@ const (
 
 // initDockerBinary is the Compose capsa init runs; initServerInfo, what it asks of the daemon.
 const (
-	initDockerBinary = "docker"
-	initServerInfo   = "{{.ServerVersion}}"
+	initDockerBinary        = "docker"
+	initServerInfo          = "{{.ServerVersion}}"
+	initComposeProjectLabel = "com.docker.compose.project"
 )
 
 // newInitCmd is `capsa init`: it runs on a host, never in a container.
@@ -370,6 +371,8 @@ func initMaskURL(raw string) string {
 type initRunner interface {
 	Available(ctx context.Context) error
 	Up(ctx context.Context, dir, project string, files []string) error
+	// Holds says whether a container of the project publishes the port: the home's own server.
+	Holds(ctx context.Context, project, port string) (bool, error)
 }
 
 type dockerCLI struct{}
@@ -407,6 +410,23 @@ func (dockerCLI) Up(ctx context.Context, dir, project string, files []string) er
 		return fmt.Errorf("docker compose up: %w", err)
 	}
 	return nil
+}
+
+// Holds asks the daemon whether a container of the home's project publishes the port: one that
+// runs is this home's server, which a rerun keeps.
+func (dockerCLI) Holds(ctx context.Context, project, port string) (bool, error) {
+	path, err := exec.LookPath(initDockerBinary)
+	if err != nil {
+		return false, errors.New("`docker` is not on the PATH")
+	}
+	args := []string{"ps", "-q", "--filter", initComposeProjectLabel + "=" + project, "--filter", "publish=" + port}
+	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- `docker ps`, arguments built here
+	cmd.Env = dockerEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return false, fmt.Errorf("docker ps: %w", err)
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
 }
 
 // dockerEnv is the environment Docker runs under: nothing of capsa's, which
@@ -811,6 +831,34 @@ func awaitReady(ctx context.Context, w io.Writer, probe func(string) error, addr
 	}
 }
 
+// checkPortsFree is the Compose way's look at its two ports, before anything is written: `up -d`
+// publishes each on the loopback, and on a port another server holds it stops on Docker's text
+// with the home half made. A listener that no container of this home's project stands behind is
+// another's: a usage error names the port and the flag. The database way starts nothing, and
+// asks nothing.
+func checkPortsFree(ctx context.Context, r initRunner, home, mode, httpPort, databasePort string) error {
+	if mode != initModeDocker {
+		return nil
+	}
+	project := initProject(home)
+	for _, p := range []struct{ port, flag, what string }{
+		{databasePort, "--database-port", "the database is published on"},
+		{httpPort, "--http-port", "capsa answers on"},
+	} {
+		if initPortFree(ctx, p.port) {
+			continue
+		}
+		ours, err := r.Holds(ctx, project, p.port)
+		if err != nil {
+			return fmt.Errorf("ask Docker what holds port %s: %w", p.port, err)
+		}
+		if !ours {
+			return usagef("port %s is taken on %s — the port %s: name a free one with %s", p.port, loopbackHost, p.what, p.flag)
+		}
+	}
+	return nil
+}
+
 // init is `capsa init`: the steps in their order, each leaving what stands when
 // it fails; the document is printed whatever happens.
 func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
@@ -836,6 +884,10 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	}
 	mode, err := in.serverMode(cmd.Context(), initDocker)
 	if err != nil {
+		return err
+	}
+	// The ports are looked at before anything is written: on one that is taken there is nothing to take back.
+	if err := checkPortsFree(cmd.Context(), initDocker, home, mode, in.httpPort, in.databasePort); err != nil {
 		return err
 	}
 	old, err := initAgain(envPath, in.yes)

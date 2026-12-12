@@ -30,6 +30,11 @@ type fakeDocker struct {
 	available error
 	upErr     error
 	ups       []string
+	// foreign says no container of the home publishes a port: a listener on one is another's. Otherwise the
+	// fake's containers stand for the home's own server, and the host is not asked what listens.
+	foreign bool
+	// held are the asks: each the home's project and a port.
+	held []string
 }
 
 func (f *fakeDocker) Available(context.Context) error { return f.available }
@@ -37,6 +42,11 @@ func (f *fakeDocker) Available(context.Context) error { return f.available }
 func (f *fakeDocker) Up(_ context.Context, dir, project string, files []string) error {
 	f.ups = append(f.ups, "docker compose -p "+project+" -f "+strings.Join(files, " -f ")+" up -d (in "+dir+")")
 	return f.upErr
+}
+
+func (f *fakeDocker) Holds(_ context.Context, project, port string) (bool, error) {
+	f.held = append(f.held, project+" "+port)
+	return !f.foreign, nil
 }
 
 // useDocker points capsa init at a fake Docker for the test.
@@ -250,6 +260,62 @@ func TestInitUsageErrors(t *testing.T) {
 	}
 	assert.NoDirExists(t, home, "a wrong invocation writes nothing")
 	assert.Empty(t, docker.ups)
+}
+
+// heldPort is a port a listener of the test's own holds until the test ends: another server's, to capsa.
+func heldPort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, "0"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	require.NoError(t, err)
+	return port
+}
+
+// A port another server holds is a usage error before anything is written: one line names the port and
+// the flag that names another, no document is printed, and the home is not made.
+func TestInitRefusesAPortAnotherServerHolds(t *testing.T) {
+	clearSettings(t)
+	for _, tc := range []struct{ name, flag, other string }{
+		{"the database's", "--database-port", "--http-port"},
+		{"capsa's own", "--http-port", "--database-port"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			docker := &fakeDocker{foreign: true}
+			useDocker(t, docker)
+			home := filepath.Join(t.TempDir(), "home")
+			port, other := heldPort(t), freePort(t)
+			code, out := runArgs(t, "init", "--home", home, "--docker", tc.flag, port, tc.other, other)
+			require.Equal(t, exitUsage, code, out.stderr)
+			assert.Empty(t, out.stdout, "no document: nothing was written")
+			assert.Contains(t, out.stderr, "port "+port+" is taken on 127.0.0.1")
+			assert.Contains(t, out.stderr, "name a free one with "+tc.flag)
+			assert.NoDirExists(t, home, "nothing of the home is left")
+			assert.Empty(t, docker.ups, "nothing was started")
+			assert.Equal(t, []string{initProject(home) + " " + port}, docker.held, "the daemon is asked of the home's project and the port")
+		})
+	}
+}
+
+// A container of the home's own may hold a port — a rerun keeps its server — and a free one stops
+// nothing: the run goes on as it did, to the first write and Compose.
+func TestInitGoesPastAPortTheHomeHolds(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	docker := &fakeDocker{}
+	useDocker(t, docker)
+	useProbe(t, refused)
+	held := heldPort(t)
+	free := freePort(t)
+
+	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--database-port", held, "--http-port", free)
+	require.Equal(t, exitFail, code, out.stderr)
+	assert.Equal(t, "ready", doc.Stopped, "stopped where the server's wait ends, as with every port free")
+	assert.NotContains(t, out.stderr, "is taken")
+	assert.FileExists(t, filepath.Join(home, initEnvName))
+	assert.Equal(t, []string{initProject(home) + " " + held}, docker.held, "the port nothing of the home holds was not asked of the daemon")
+	require.Len(t, docker.ups, 1)
 }
 
 // A container is refused by its marker files, where the root says.
