@@ -130,6 +130,36 @@ func TestReviewRanksTheCandidatesByReason(t *testing.T) {
 	}
 }
 
+// A page's cursor compares the paths the review returns, so the candidates are ranked by them. The
+// linter's own order is by the stored file — `notes/a-b.md` before `notes/a.md` — and in that order
+// the page after `notes/a-b` would skip `notes/a`, with the bundle never changing.
+func TestReviewRanksByThePathItReturns(t *testing.T) {
+	b := &okf.Bundle{}
+	for _, p := range []string{"notes/a", "notes/a-b"} {
+		c, err := okf.ParseConcept(p, "notes", []byte("---\ntype: Note\ntitle: "+p+"\ndescription: Unlinked\n---\n# "+p+"\n"))
+		require.NoError(t, err)
+		b.Concepts = append(b.Concepts, c)
+	}
+	rep, err := okf.LintBundle(b, okf.LintOptions{})
+	require.NoError(t, err)
+	var stored []string
+	for _, f := range rep.Findings {
+		if f.Rule == "CAPSA-I015" {
+			stored = append(stored, f.Path)
+		}
+	}
+	require.Equal(t, []string{"notes/a-b.md", "notes/a.md"}, stored, "the premise: the linter's order is by the stored file")
+	rows := []store.ConceptSummary{{Path: "notes/a", Version: 1}, {Path: "notes/a-b", Version: 1}}
+	for _, review := range []string{ReviewAll, "island"} {
+		rev := reviewOf(rep, b.Concepts, rows, review, reviewNow)
+		got := make([]string, len(rev.Candidates))
+		for i, c := range rev.Candidates {
+			got[i] = c.Path
+		}
+		assert.Equal(t, []string{"notes/a", "notes/a-b"}, got, review+": ranked by the path as it is returned")
+	}
+}
+
 // A review that names one reason keeps the candidates that carry it, in the order of all; the figures stay
 // the bundle's.
 func TestReviewNamesOneReason(t *testing.T) {

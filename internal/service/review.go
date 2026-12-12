@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -142,7 +143,8 @@ func reviewOf(rep *okf.LintReport, concepts []*okf.Concept, rows []store.Concept
 		carries = map[string]*ReviewCandidate{}
 		order   []*ReviewCandidate // by the first reason's place, then by path
 	)
-	// A reason at a time, and under it the report's order, which is by path: the candidates come out ranked.
+	// A reason at a time, and under it the report's order: the candidates come out by their first
+	// reason's place.
 	for _, r := range reviewReasons {
 		for _, f := range rep.Findings {
 			if f.Rule != r.rule {
@@ -169,6 +171,15 @@ func reviewOf(rep *okf.LintReport, concepts []*okf.Concept, rows []store.Concept
 			}
 		}
 	}
+	// Ranked by the path as it is returned. The report's order is by the stored file — `notes/a-b.md`
+	// before `notes/a.md` — and a page's cursor compares the returned paths, where `notes/a` comes
+	// first: in the report's order the page after `notes/a-b` would skip `notes/a`.
+	slices.SortStableFunc(order, func(a, b *ReviewCandidate) int {
+		if c := cmp.Compare(ReviewPlace(a.Reasons[0].Rule), ReviewPlace(b.Reasons[0].Rule)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
 	rev := &Review{ByReason: map[ReviewReason]int{}, Candidates: []ReviewCandidate{}}
 	for _, r := range reviewReasons {
 		rev.ByReason[r.reason] = 0
