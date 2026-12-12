@@ -61,7 +61,7 @@ func (s *Service) NearWaiting(ctx context.Context) (int64, error) {
 // one the caller read through the token's restriction: an edge never leaves
 // its bundle.
 func (s *Service) NearEdges(ctx context.Context, v *ConceptView) (edges []store.NearEdge, pending bool, err error) {
-	edges, pending, err = s.repo.NearOf(ctx, v.id, s.chunkIdentity(), nearKept)
+	edges, pending, err = s.storeOfView(v).NearOf(ctx, v.id, s.chunkIdentity(), nearKept)
 	if err != nil {
 		return nil, false, wrap("near of "+v.Path, err)
 	}

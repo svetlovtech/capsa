@@ -155,6 +155,14 @@ func (s *Service) storeOf(ctx context.Context, b *store.Bundle) (store.Store, er
 	return s.baseStores.get(ctx, b, s.cfg.OpenDatabase)
 }
 
+// storeOfView is the store a view's concept was read from: its own, or the home's for a view made without one.
+func (s *Service) storeOfView(v *ConceptView) store.Store {
+	if v.base != nil {
+		return v.base
+	}
+	return s.repo
+}
+
 // CloseIdleBaseStores closes the stores of the bases not asked for in the last ten minutes: the worker's pass, so a
 // database no request names holds no connection. It answers how many it closed.
 func (s *Service) CloseIdleBaseStores() int { return s.CloseIdleBaseStoresAt(time.Now()) }

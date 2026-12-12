@@ -86,6 +86,10 @@ func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *Gr
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
 	limit := q.Limit
 	if limit == 0 {
 		limit = DefaultGrepLimit
@@ -104,7 +108,7 @@ func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *Gr
 	if !q.Stale.None() {
 		width = min(limit*4, MaxGrepLimit)
 	}
-	page, err := s.repo.SearchLiteral(ctx, b.Slug, store.LiteralQuery{Needle: q.Needle, IgnoreCase: q.IgnoreCase, Context: q.Context},
+	page, err := repo.SearchLiteral(ctx, b.Slug, store.LiteralQuery{Needle: q.Needle, IgnoreCase: q.IgnoreCase, Context: q.Context},
 		&store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, PathPrefix: q.PathPrefix, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore},
 		skip, width)
 	if err != nil {
