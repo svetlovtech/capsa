@@ -350,22 +350,16 @@ const databasesPage = 100
 // none, whatever database it lives in. No store is held here — the read holds them a batch at a time (holdRows). No
 // base of the caller's is in the registry: the home's store alone, asked as it always was.
 func (s *Service) storesOfEveryBase(ctx context.Context, tok *store.Token) (everyBase, error) {
+	rows, err := s.registryDatabases(ctx, tok.BundleIDs)
+	if err != nil {
+		return everyBase{}, err
+	}
 	dbs := everyBase{}
-	for after := ""; ; {
-		rows, next, err := s.repo.BundleDatabases(ctx, tok.BundleIDs, after, databasesPage)
-		if err != nil {
-			return everyBase{}, fmt.Errorf("the registry by its databases: %w", err)
+	for i := range rows {
+		if tok.AllowsBundle(rows[i].Bundle.ID) {
+			dbs.rows = append(dbs.rows, rows[i])
+			dbs.home = dbs.home || rows[i].Database == ""
 		}
-		for i := range rows {
-			if tok.AllowsBundle(rows[i].Bundle.ID) {
-				dbs.rows = append(dbs.rows, rows[i])
-				dbs.home = dbs.home || rows[i].Database == ""
-			}
-		}
-		if next == "" {
-			break
-		}
-		after = next
 	}
 	if len(dbs.rows) == 0 {
 		return homeAlone(s.repo), nil

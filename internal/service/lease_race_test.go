@@ -76,7 +76,7 @@ func TestLeaseRaceJanitorWritesAfterAFreshClaim(t *testing.T) {
 	_, err = svc.ClaimTask(t.Context(), rival, f.slug, taskPathA, "")
 	require.NoError(t, err)
 	// The janitor's write.
-	ok, err := svc.releaseStale(t.Context(), stale[0])
+	ok, err := svc.releaseStale(t.Context(), f.repo, stale[0])
 	require.NoError(t, err)
 	assert.False(t, ok, "the janitor did not write over the claim")
 	got := f.get(t, taskPathA)
