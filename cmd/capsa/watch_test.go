@@ -364,6 +364,27 @@ func TestWatchRefusals(t *testing.T) {
 			assert.Equal(t, 2, hits)
 		})
 	}
+	t.Run("a bundle the store does not hold", func(t *testing.T) {
+		st := watchSetup(t)
+		// The door's own answer to a slug it does not hold — and to one outside a token's list.
+		st.door.refuse(http.StatusNotFound, "capsa: bundle not found: kb")
+		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		assert.Equal(t, exitFail, code, out.stderr)
+		assert.Contains(t, out.stderr, "the store holds no bundle kb for this token")
+		assert.Contains(t, out.stderr, "capsa import --dir DIR --slug kb")
+		assert.Contains(t, out.stderr, "/api/admin/bundles")
+		assert.Contains(t, out.stderr, "(capsa: bundle not found: kb)")
+		assert.NoFileExists(t, st.statePath(), "the state is written after a pass that succeeded alone")
+		// The bundle made: the next pass goes in as on any first pass.
+		st.door.refuse(0, "")
+		code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		st.close()
+		require.Equal(t, exitOK, code, out.stderr)
+		assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 0 failed, ")
+		hits, archives, _ := st.door.kept()
+		assert.Equal(t, 2, hits)
+		assert.Equal(t, []string{"a.md", "notes/b.md"}, archives[1])
+	})
 	t.Run("the files refused", func(t *testing.T) {
 		st := watchSetup(t)
 		st.door.refuse(http.StatusUnprocessableEntity, "a line looks like a secret")

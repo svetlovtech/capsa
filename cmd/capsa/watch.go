@@ -299,7 +299,7 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	}
 	st, pack, err := w.post(ctx)
 	if err != nil {
-		return n, answered(err)
+		return n, answered(w.slug, err)
 	}
 	if !st.Complete {
 		return n, fmt.Errorf("watch %s: %w", w.slug, errWatchIncomplete)
@@ -313,13 +313,37 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	return n, w.save()
 }
 
+// noBundleError is the door's 404: the store holds no bundle of that name for this token. The door makes a
+// bundle never — one is made where the database is, by an import, or on the server by an administrator —
+// and one outside a restricted token's list answers as an unknown one. The watch does not end on it: the
+// bundle made, the pass that is taken again goes in.
+type noBundleError struct {
+	refusal
+	slug string
+}
+
+func (e *noBundleError) Error() string {
+	line := fmt.Sprintf("the store holds no bundle %s for this token: the door makes none — make it with POST "+
+		"/api/admin/bundles on the server, or import the folder once where the database is (capsa import --dir DIR "+
+		"--slug %s); the state is kept", e.slug, e.slug)
+	if e.detail != "" {
+		return line + " (" + e.detail + ")"
+	}
+	return line
+}
+
 // answered is what becomes of a door that answered with an error. The token's own refusal ends the watch
 // and the state stands as it was — what was not stored must be sent again. Anything else — a server not
 // reached, in fault, or a refusal of the files — leaves the state as it stands too: the same pass is taken
 // again, and a refusal the person must cure is said until they do.
-func answered(err error) error {
-	if a, ok := errors.AsType[refusal](err); ok && (a.status == http.StatusUnauthorized || a.status == http.StatusForbidden) {
-		return &stoppedError{status: a.status, detail: a.detail}
+func answered(slug string, err error) error {
+	if a, ok := errors.AsType[refusal](err); ok {
+		switch a.status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return &stoppedError{status: a.status, detail: a.detail}
+		case http.StatusNotFound:
+			return &noBundleError{refusal: a, slug: slug}
+		}
 	}
 	return err
 }
@@ -562,7 +586,8 @@ folder goes again and deprecates nothing without --prune.
 
 --once is one pass and exit 0: the way of a cron. --dry-run walks and reports, and sends nothing. Ctrl-C
 ends the pass in flight. A server not reached is asked again, with a backoff to 60 s. A token the server
-refuses (401, 403) stops the watch, exit 1, and keeps the state.`,
+refuses (401, 403) stops the watch, exit 1, and keeps the state. The door makes no bundle: a slug the
+store does not hold is refused (404), the line names what to run, and the pass is taken again.`,
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// The flags are answered before any configuration is read.

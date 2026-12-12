@@ -41,7 +41,9 @@ folder is, over `CAPSA_SERVER_URL` as `capsa import` is. At the start, and after
 folder's events, it sends the folder's Markdown as one archive through the import's door, and the door
 stores what differs — so a note saved in Obsidian reaches the store with no import to run. `--once` is one
 pass, the way of a cron; `--dry-run` says what would go; a note removed in the vault deprecates nothing
-without `--prune`. The watch takes a vault as the import does: with `--from obsidian` a wikilink becomes a
+without `--prune`. The bundle stands before the watch: the door makes none, and a slug the store does not
+hold is refused until it is made — the line says how. The watch takes a vault as the import does: with
+`--from obsidian` a wikilink becomes a
 link and a tag of the body goes into the frontmatter — converted where the folder is, as the import converts
 it where the database is — and without it a note with a `type` is a concept and a wikilink stays as written.
 
