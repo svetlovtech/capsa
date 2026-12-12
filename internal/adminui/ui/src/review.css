@@ -41,13 +41,16 @@
 }
 
 /* The reasons: a strip of the figures' kind (styles.css, `.figures` — a raised card, a rule over
-   each figure), six at most, each one a button. The strip is the filter: the figure picked is
-   pressed — the accent's ground, its name in the accent's ink and underlined — so the choice is
-   read by more than the colour. The ground rounds inside the card's rule. */
+   each figure), six, each one a button. The strip is the filter: the figure picked is pressed —
+   the accent's ground, its name in the accent's ink and underlined — so the choice is read by
+   more than the colour. The ground rounds inside the card's rule. Six stand on one row where the
+   page is wide and one a row on a phone: at 13rem five stood on the first row and the sixth
+   alone on the second (headless Chromium at 1440, 2026-12-12), so a figure is 10.5rem at least
+   and the gap between them is the page's unit, not the width the sections of a page stand apart by. */
 .rev-reasons {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: 0 var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: 0 var(--space-4);
   margin: 0 0 var(--space-2);
   padding: var(--space-2) var(--space-5);
   border: 1px solid var(--color-border);
