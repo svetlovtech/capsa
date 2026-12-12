@@ -393,6 +393,102 @@ func TestInitSetupAtTheCommandKeepsTheKeys(t *testing.T) {
 	}
 }
 
+// At the command, over an env file whose width the service refuses: the file written holds the
+// product's width, the document says so, and the service loads it.
+func TestInitSavesAWidthTheServiceTakes(t *testing.T) {
+	clearSettings(t)
+	useDocker(t, &fakeDocker{})
+	useDockerPath(t, true)
+	useProbe(t, refused)
+	useTerminal(t, true)
+	useTries(t, true)
+	home := filepath.Join(t.TempDir(), "home")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	envFile := filepath.Join(home, initEnvName)
+	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_EMBEDDINGS_DIM=3000\n"), 0o600))
+	// The script answers first the confirm over the env file that stands, then the way, the provider, the
+	// reranker and the clients.
+	useAsk(t, "\n1\n1\nhttps://api.example.com/v1\n"+askKey+"\n\n\n\n")
+	code, out, doc := initRun(t, "init", "--home", home, "--http-port", freePort(t))
+	assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
+	assert.Equal(t, []string{dimNote("3000")}, doc.Notes)
+	assert.Contains(t, out.stderr, dimNote("3000")+"\n")
+	got, err := godotenv.Read(envFile)
+	require.NoError(t, err)
+	assert.Equal(t, strconv.Itoa(capsa.VectorDim), got[initKeyEmbedDim], "the width the service refuses is replaced")
+	cfg, _, err := capsa.LoadConfigFrom(envFile)
+	require.NoError(t, err, "the file written loads")
+	assert.Equal(t, uint(capsa.VectorDim), cfg.VectorWidth())
+}
+
+// At the command, a fallback exported in the process and «None for now»: the env file holds the key
+// empty, and loads clean while the variable stands. With the default home the environment wins over
+// the file: the wizard cannot change a shell, the document names each exported setting a later
+// command would read, and such a command refuses until the variable is unset.
+func TestInitNoneForNowWithAFallbackExported(t *testing.T) {
+	fallback := initFromEnv + "FALLBACK_URL"
+	fallbackNote := fallback + " is exported in this shell and wins over the default home's env file: every later capsa " +
+		"command reads it — unset it in the shell, or name the first endpoint (" + initKeyEmbedURL + ") in the env file"
+	for name, defaultHome := range map[string]bool{"a home made with --home": false, "the default home": true} {
+		t.Run(name, func(t *testing.T) {
+			clearSettings(t)
+			home := filepath.Join(t.TempDir(), "home")
+			if defaultHome {
+				home = t.TempDir()
+				previous := capsa.SetHomeLookup(func() (string, error) { return home, nil })
+				t.Cleanup(func() { capsa.SetHomeLookup(previous) })
+			}
+			useDocker(t, &fakeDocker{})
+			useDockerPath(t, true)
+			useProbe(t, refused)
+			useTerminal(t, true)
+			t.Setenv(fallback, "https://fb.example/v1")
+			t.Setenv(initKeyRerankKey, "x")
+			useAsk(t, "1\n4\n\n\n")
+			args := []string{"init", "--http-port", freePort(t)}
+			if !defaultHome {
+				args = append(args, "--home", home)
+			}
+			code, out, doc := initRun(t, args...)
+			assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
+			assert.Contains(t, out.stderr, "init stopped at ready", "the configuration loads: the fallback is gone from the file's settings")
+			envFile := doc.EnvFile
+			got, err := godotenv.Read(envFile)
+			require.NoError(t, err)
+			_, held := got[fallback]
+			assert.True(t, held, "the cleared key is written")
+			assert.Empty(t, got[fallback], "and written empty: an empty value is no fallback")
+			assert.Empty(t, got[initKeyRerankKey], "the reranker's key, exported and cleared with it, is written empty too")
+			assert.NotContains(t, got, initKeyEmbedKey, "a key that was named nowhere is written nowhere")
+			_, _, err = capsa.LoadConfigFrom(envFile)
+			require.NoError(t, err, "the file written loads clean while the variable stands")
+
+			want := []string(nil)
+			if defaultHome {
+				want = []string{fallbackNote, initKeyRerankKey + " is exported in this shell and wins over the default home's env file: " +
+					"every later capsa command reads it — unset it in the shell"}
+			}
+			assert.Equal(t, want, doc.Notes)
+			if defaultHome {
+				assert.Contains(t, out.stderr, fallbackNote+"\n")
+				assert.NotContains(t, out.stdout+out.stderr, "https://fb.example", "the value of the variable is on no output")
+				assert.NotContains(t, out.stdout+out.stderr, initKeyRerankKey+"=x", "and neither is the key's")
+				// A later command reads the default home's file with no ENV_FILE: the environment wins over it.
+				// The variable is exported again: the load of the named file above set it empty in the process.
+				require.NoError(t, os.Setenv(fallback, "https://fb.example/v1"))
+				require.NoError(t, os.Unsetenv("ENV_FILE"))
+				_, err = capsa.LoadConfig("")
+				require.ErrorContains(t, err, fallback+" is set but "+initKeyEmbedURL+" is not")
+				require.NoError(t, os.Unsetenv(fallback))
+				_, err = capsa.LoadConfig("")
+				require.NoError(t, err, "unset, as the document says: the later command runs")
+			} else {
+				assert.NotContains(t, out.stderr, "is exported in this shell", "a home made with --home: its file wins over the environment")
+			}
+		})
+	}
+}
+
 // The env file holds what the answers made of their keys: what the file held and the environment holds of
 // them gives way, a key that is nothing is not written, and the rest of the family is written again as it stood.
 // None for now, embeddings or reranker, clears what the questions decide: the endpoint, a fallback kept without
