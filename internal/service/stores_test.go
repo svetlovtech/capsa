@@ -112,6 +112,9 @@ type baseStore struct {
 	grown     atomic.Int64
 	walks     atomic.Int64
 	narrowed  []string // the bundles the feed's walk was last narrowed to
+	// onAsk and onCount run where the store is asked and where the counts of a show grow in it: a test reads the
+	// registry there.
+	onAsk, onCount func()
 }
 
 func (b *baseStore) SearchVector(context.Context, []float32, *store.Filter, int) ([]store.Hit, error) {
@@ -127,12 +130,28 @@ func (b *baseStore) leg(score float32) ([]store.Hit, error) {
 		b.asksAfter.Add(1)
 		return nil, errors.New("the store is closed")
 	}
+	if b.onAsk != nil {
+		b.onAsk()
+	}
 	return []store.Hit{{BundleID: b.bundle, ConceptID: 1, Path: "one", Score: score}}, nil
 }
 
 func (b *baseStore) GrowReads(context.Context, []store.ReadDelta, ...store.SendOption) error {
 	b.grown.Add(1)
+	if b.onCount != nil {
+		b.onCount()
+	}
 	return nil
+}
+
+func (b *baseStore) GetBundle(_ context.Context, slug string) (*store.Bundle, error) {
+	for i := range b.rows {
+		if b.rows[i].Slug == slug {
+			row := b.rows[i].Bundle
+			return &row, nil
+		}
+	}
+	return nil, store.ErrNotFound
 }
 
 func (b *baseStore) ChangeTicks(_ context.Context, _ time.Time, bundleIDs []string, _ int) ([]store.ChangeTick, bool, error) {
@@ -188,6 +207,49 @@ func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
 	f.svc = New(f.home, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
 	t.Cleanup(func() { _ = f.svc.CloseBaseStores() })
 	return f
+}
+
+// held says whether a request holds the store of a database now: the registry closes no held store.
+func (f *everyBaseFixture) held(database string) bool {
+	p := f.svc.baseStores
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.open[database] != nil && p.open[database].held > 0
+}
+
+// A search that names a base in a database of its own holds its store while it asks it and while the counts of its
+// show grow: another request's stores are opened under the search, and a hold is what keeps the registry from closing
+// this one for them.
+func TestASearchThatNamesABaseHoldsItsStoreThroughItsShownCount(t *testing.T) {
+	const database = "b_a_da1b528"
+	f := everyBaseOf(t, store.Bundle{ID: "id-a", Slug: "base-a", Database: database})
+	var asks, asksHeld, counts, countsHeld atomic.Int64
+	f.new = func(string) *baseStore {
+		b := &baseStore{bundle: "id-a"}
+		b.onAsk = func() {
+			asks.Add(1)
+			if f.held(database) {
+				asksHeld.Add(1)
+			}
+		}
+		b.onCount = func() {
+			counts.Add(1)
+			if f.held(database) {
+				countsHeld.Add(1)
+			}
+		}
+		return b
+	}
+	tok := &store.Token{ID: "tok", Name: "root", Scopes: []string{store.ScopeRead}}
+
+	res, err := f.svc.Search(t.Context(), tok, &Query{Text: "one", Bundle: "base-a", Limit: 5})
+	require.NoError(t, err)
+	assert.Len(t, res.Hits, 1)
+	assert.Positive(t, asks.Load(), "the base's store was asked")
+	assert.Equal(t, asks.Load(), asksHeld.Load(), "every ask ran under a hold")
+	assert.EqualValues(t, 1, counts.Load())
+	assert.Equal(t, counts.Load(), countsHeld.Load(), "the counts of the show grew under a hold")
+	assert.False(t, f.held(database), "the hold is let go when the search is over")
 }
 
 // A search that names no base holds the store of every database it asks to its last use, the counts of a show: over

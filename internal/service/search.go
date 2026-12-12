@@ -307,18 +307,19 @@ func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Quer
 	if err := visible(tok, b); err != nil {
 		return filter, everyBase{}, err
 	}
-	repo, err := s.storeOf(ctx, b)
+	repo, done, err := s.holdStore(ctx, b)
 	if err != nil {
 		return filter, everyBase{}, err
 	}
 	filter.BundleID = b.ID
-	return filter, everyBase{repos: []store.Store{repo}}, nil
+	return filter, everyBase{repos: []store.Store{repo}, holds: []func(){done}}, nil
 }
 
-// everyBase is the databases a read that names no base asks, each once. home says the home's is among them: a base
-// of the caller's lives there, or none is in the registry. The stores but the home's are held from the read's first
-// use to its last — release lets the holds go, on every exit —: the registry keeps sixteen open, and a read over
-// more databases would lose its first store to its last before the first was asked.
+// everyBase is the databases a read asks, each once. home says the home's is among them: a base of the caller's lives
+// there, or none is in the registry. A store but the home's is held from the read's first use to its last — a base
+// the request names, and every database of a read that names none —, and release lets the holds go, on every exit:
+// the registry keeps sixteen open and closes the least recently used for a seventeenth, and a read would lose its
+// store to another request's before its own last use — the counts of a show.
 type everyBase struct {
 	repos []store.Store
 	home  bool
