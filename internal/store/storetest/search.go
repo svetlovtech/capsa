@@ -22,6 +22,15 @@ func hitPaths(hits []store.Hit) []string {
 	return out
 }
 
+// hitScores are the hits' scores, as they were answered.
+func hitScores(hits []store.Hit) []float32 {
+	out := make([]float32, len(hits))
+	for i := range hits {
+		out[i] = hits[i].Score
+	}
+	return out
+}
+
 // sortedPaths are the hits' concepts, as a set: the two modes rank differently.
 func sortedPaths(hits []store.Hit) []string {
 	if len(hits) == 0 {
@@ -178,7 +187,11 @@ func Search(t *testing.T, newStore Factory) {
 	})
 
 	// A path prefix that keeps every concept leaves the answer as it was: in
-	// both modes the top hits, in their order, are the search's own.
+	// both modes the top scores, in their order, are the search's own, and the
+	// top hits with them wherever every hit comes back. The words tie the whole
+	// litter at one score, and a limit that cuts the tie leaves the rows to the
+	// plan — the planner's on each statement, and not one for the statement with
+	// the prefix and the one without.
 	t.Run("a prefix that keeps every concept changes no hit", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
@@ -217,7 +230,10 @@ func Search(t *testing.T, newStore Factory) {
 				all, err := m.run("notes/", limit)
 				require.NoError(t, err, m.name)
 				require.Len(t, all, limit, "%s: limit %d", m.name, limit)
-				assert.Equal(t, order(plain), order(all), "%s: limit %d: a prefix that keeps every concept", m.name, limit)
+				assert.Equal(t, hitScores(plain), hitScores(all), "%s: limit %d: a prefix that keeps every concept", m.name, limit)
+				if limit == concepts {
+					assert.Equal(t, order(plain), order(all), "%s: every hit: a prefix that keeps every concept", m.name)
+				}
 			}
 			none, err := m.run("facts/", concepts)
 			require.NoError(t, err, m.name)

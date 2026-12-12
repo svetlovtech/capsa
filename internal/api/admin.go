@@ -33,6 +33,9 @@ type Handler struct {
 	// checker says whether a newer release is out; the two update routes
 	// answer it. Nil until ChecksFrom names one: they answer `off`.
 	checker *updatecheck.Checker
+	// measure wraps every route's handler before it is mounted — the server's count of the requests by the
+	// pattern of their route. Nil until MeasureWith names one: then nothing is wrapped.
+	measure func(http.Handler) http.Handler
 	// database is what the door read of the store's database at the start.
 	// Nil on a handler told nothing: /status answers no database then.
 	database *DatabaseFacts
@@ -48,6 +51,13 @@ func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
 // login's routes refuses (bearer.Refusal). It is set before Register.
 func (h *Handler) RefusalsTo(onRefusal bearer.Observer) *Handler {
 	h.onRefusal = onRefusal
+	return h
+}
+
+// MeasureWith names the wrapper of every route's handler: reached, it tells the pattern the mux matched. It is
+// set before Register.
+func (h *Handler) MeasureWith(wrap func(http.Handler) http.Handler) *Handler {
+	h.measure = wrap
 	return h
 }
 
@@ -74,29 +84,67 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 // scope (bearer.WrapAdminAs): a console user of role user reaches a bundle's routes and no route of the whole
 // installation.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mountTable(mux, h.routes(), h.gates)
+	mountTable(mux, h.routes(), h.gates, h.measure)
 	index := journaled(h.svc, "GET "+V1Prefix, false, http.HandlerFunc(h.v1Index))
-	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", throughV1(index)))
+	mux.Handle("GET "+V1Prefix, h.wrapped(bearer.Wrap(h.svc, "", throughV1(index))))
 	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
 	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
 
 // mountTable mounts every line of the table that is built, through gates: the two handlers a line is mounted as,
-// on the admin API and on /api/v1, nil where it is not. The matrix test mounts the table again with a stub in
-// place of every handler, so the status it reads is the gate's alone.
-func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin, onAPI http.Handler)) {
+// on the admin API and on /api/v1, nil where it is not, each behind measure when there is one. The matrix test
+// mounts the table again with a stub in place of every handler, so the status it reads is the gate's alone.
+func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin, onAPI http.Handler), measure func(http.Handler) http.Handler) {
 	for i := range routes {
 		if routes[i].planned {
 			continue // in the table and in the document, on no server yet
 		}
 		onAdmin, onAPI := gates(&routes[i])
 		if onAdmin != nil {
-			mux.Handle(routes[i].method+" "+Prefix+routes[i].pattern, onAdmin)
+			mux.Handle(routes[i].method+" "+Prefix+routes[i].pattern, wrap(measure, onAdmin))
 		}
 		if onAPI != nil {
-			mux.Handle(routes[i].method+" "+V1Prefix+routes[i].pattern, onAPI)
+			mux.Handle(routes[i].method+" "+V1Prefix+routes[i].pattern, wrap(measure, onAPI))
 		}
 	}
+}
+
+// wrap puts a route's handler behind the measure when there is one; nil is no wrapper.
+func wrap(measure func(http.Handler) http.Handler, h http.Handler) http.Handler {
+	if measure == nil {
+		return h
+	}
+	return measure(h)
+}
+
+// Patterns are the patterns Register mounts on a mux, method and path as a ServeMux writes them: every line of the
+// table on each API that has it, the index of /api/v1, the two paths of the document and the login's three routes.
+// The server declares them as the values of the `route` label of its metrics; a pattern mounted and not named here
+// is counted as no route's.
+func Patterns() []string {
+	h := &Handler{}
+	var out []string
+	for _, line := range h.routes() {
+		if line.planned {
+			continue
+		}
+		if line.admin {
+			out = append(out, line.method+" "+Prefix+line.pattern)
+		}
+		if line.v1 {
+			out = append(out, line.method+" "+V1Prefix+line.pattern)
+		}
+	}
+	out = append(out, "GET "+V1Prefix, "GET "+OpenAPIYAMLPath, "GET "+OpenAPIJSONPath)
+	for _, r := range []bearer.LoopbackRoute{bearer.RouteLogin, bearer.RouteLogout, bearer.RouteMe} {
+		out = append(out, r.Method+" "+r.Pattern)
+	}
+	return out
+}
+
+// wrapped is h behind the measure when there is one.
+func (h *Handler) wrapped(next http.Handler) http.Handler {
+	return wrap(h.measure, next)
 }
 
 // gates is a line of the table behind the gate of each door it is mounted on, and inside each gate under the
@@ -295,6 +343,11 @@ func errorStatus(err error) int {
 		errors.Is(err, store.ErrLeaseHeld),
 		errors.Is(err, service.ErrVersionConflict):
 		status = http.StatusConflict
+	case errors.Is(err, service.ErrBaseDatabase),
+		errors.Is(err, service.ErrNoCreatedB), errors.Is(err, service.ErrNoTemplate):
+		// A base in a database of its own whose database cannot be opened — its row stands; and one that cannot be
+		// made, for a right the role lacks or the template missing: the server's state, not the token's rights.
+		status = http.StatusServiceUnavailable
 	}
 	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
 		status = http.StatusConflict

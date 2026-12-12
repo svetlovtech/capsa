@@ -96,9 +96,10 @@ func linksOfStored(src store.RelinkSource, m okf.Manifest) ([]store.LinkInput, e
 // version inside one request, so two passes agree and nothing is locked. It
 // answers how many links became edges. The mode is the caller's: a pass of
 // its own (RelinkAll) sends every request unawaited but the last; an import
-// hands Unawaited.
-func (s *Service) relinkBundleWith(ctx context.Context, slug string, m okf.Manifest, opts ...store.SendOption) (int, error) {
-	edges, err := s.repo.RelinkBundle(ctx, slug, "", func(src store.RelinkSource) ([]store.LinkInput, error) {
+// hands Unawaited. The store is given: the base's own for its import, the
+// home's for the pass over every base.
+func (s *Service) relinkBundleWith(ctx context.Context, repo store.Store, slug string, m okf.Manifest, opts ...store.SendOption) (int, error) {
+	edges, err := repo.RelinkBundle(ctx, slug, "", func(src store.RelinkSource) ([]store.LinkInput, error) {
 		return linksOfStored(src, m)
 	}, opts...)
 	return edges, wrap("relink bundle", err)
@@ -114,7 +115,7 @@ func (s *Service) RelinkAll(ctx context.Context) (bundles, edges int, err error)
 		return 0, 0, fmt.Errorf("list bundles: %w", err)
 	}
 	for i := range rows {
-		n, err := s.relinkBundleWith(ctx, rows[i].Slug, bundleManifest(&rows[i].Bundle))
+		n, err := s.relinkBundleWith(ctx, s.repo, rows[i].Slug, bundleManifest(&rows[i].Bundle))
 		if err != nil {
 			return bundles, edges, fmt.Errorf("relink %s: %w", rows[i].Slug, err)
 		}

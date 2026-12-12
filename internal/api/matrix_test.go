@@ -185,7 +185,7 @@ func TestTheMatrixOfRights(t *testing.T) {
 		routes[i].h = stub
 	}
 	mux := http.NewServeMux()
-	mountTable(mux, routes, h.gates)
+	mountTable(mux, routes, h.gates, nil)
 
 	asked := map[string]bool{}
 	for _, rt := range routes {
@@ -296,7 +296,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 		routes[i].h = stub
 	}
 	mux := http.NewServeMux()
-	mountTable(mux, routes, h.gates)
+	mountTable(mux, routes, h.gates, nil)
 	ask := func(method, path, cookie, token string) (int, string) {
 		req := from(t, method, path, "")
 		if cookie != "" {

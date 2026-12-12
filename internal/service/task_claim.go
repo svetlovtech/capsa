@@ -21,20 +21,24 @@ func (s *Service) lease() time.Duration {
 // bundleForTaskWrite resolves the bundle of a task write without creating it, and checks the token
 // against it: a token without the write scope is refused before anything is read (mayWrite); a foreign
 // bundle answers as an unknown one.
-func (s *Service) bundleForTaskWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
+func (s *Service) bundleForTaskWrite(ctx context.Context, tok *store.Token, slug string) (b *store.Bundle, repo store.Store, err error) {
 	if err := mayWrite(tok); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	b, err := s.bundle(ctx, slug)
+	b, err = s.bundle(ctx, slug)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return b, bundlePolicy(tok, b)
+	if err := bundlePolicy(tok, b); err != nil {
+		return nil, nil, err
+	}
+	repo, err = s.storeOf(ctx, b)
+	return b, repo, err
 }
 
 // task returns the concept at path, which must be a Task; the concept is read by its key, alone.
-func (s *Service) task(ctx context.Context, b *store.Bundle, conceptPath string) (*store.Concept, error) {
-	c, err := s.repo.GetConceptOf(ctx, b, NormalizePath(conceptPath))
+func (s *Service) task(ctx context.Context, repo store.Store, b *store.Bundle, conceptPath string) (*store.Concept, error) {
+	c, err := repo.GetConceptOf(ctx, b, NormalizePath(conceptPath))
 	if err != nil {
 		return nil, wrap("get task", err)
 	}
@@ -48,15 +52,15 @@ func (s *Service) task(ctx context.Context, b *store.Bundle, conceptPath string)
 // (or in_progress with a lease that ran out) and every dependency done. The
 // lease is taken atomically, then the status in_progress is written as a new version.
 func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, conceptPath, holder string) (*ClaimedTask, error) {
-	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, b, conceptPath)
+	c, err := s.task(ctx, repo, b, conceptPath)
 	if err != nil {
 		return nil, err
 	}
-	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil {
 		return nil, wrap("claim task", err)
 	}
@@ -67,7 +71,7 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	if err := claimable(c, held); err != nil {
 		return nil, err
 	}
-	if err := s.checkReady(ctx, c); err != nil {
+	if err := s.checkReady(ctx, repo, c); err != nil {
 		return nil, err
 	}
 	holder, err = taskHolder(holder, tok.Name)
@@ -76,14 +80,14 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	}
 	// The lease is the first request of a sequence whose awaited write is the status in_progress: sent
 	// Unawaited, the claim waits one flush of the write-ahead log where it waited two.
-	got, ok, err := s.repo.ClaimTaskRowBy(ctx, c.ID, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
+	got, ok, err := repo.ClaimTaskRowBy(ctx, c.ID, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 	if err != nil {
 		return nil, wrap("claim task", err)
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrTaskClaimed, c.Path)
 	}
-	return s.claimed(ctx, tok, b, &got, c.Version)
+	return s.claimed(ctx, tok, repo, b, &got, c.Version)
 }
 
 // ClaimNextTask is the work queue: it claims one ready task of the bundle, the first in path order
@@ -96,7 +100,7 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 		}
 		prefix = NormalizePath(prefix)
 	}
-	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -104,14 +108,14 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 	if err != nil {
 		return nil, err
 	}
-	got, ok, err := s.repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
+	got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 	if err != nil {
 		return nil, wrap("claim next task", err)
 	}
 	if !ok {
 		return nil, nil
 	}
-	return s.claimed(ctx, tok, b, &got, got.Version)
+	return s.claimed(ctx, tok, repo, b, &got, got.Version)
 }
 
 // claimable reports whether the task can be claimed: open, or in_progress
@@ -131,8 +135,8 @@ func claimable(c *store.Concept, lease *store.TaskLease) error {
 }
 
 // checkReady refuses a task whose dependencies are not all done.
-func (s *Service) checkReady(ctx context.Context, c *store.Concept) error {
-	deps, err := s.repo.ListDependsOn(ctx, []int64{c.ID})
+func (s *Service) checkReady(ctx context.Context, repo store.Store, c *store.Concept) error {
+	deps, err := repo.ListDependsOn(ctx, []int64{c.ID})
 	if err != nil {
 		return wrap("check dependencies", err)
 	}
@@ -157,21 +161,21 @@ func blockedBy(deps []store.DependencyEdge) []string {
 // through the ordinary write path. The concept is read again first: a task closed while the lease was
 // being taken is not claimable any more, and the claim is undone. When the read or the write fails, the
 // lease is given back.
-func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle, got *store.ClaimedTaskRow, expected int) (*ClaimedTask, error) {
+func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, got *store.ClaimedTaskRow, expected int) (*ClaimedTask, error) {
 	lease := &got.TaskLease
-	c, err := s.task(ctx, b, got.Path)
+	c, err := s.task(ctx, repo, b, got.Path)
 	if err != nil {
-		s.undoClaim(ctx, lease.ConceptID, got.Path, tok)
+		s.undoClaim(ctx, repo, lease.ConceptID, got.Path, tok)
 		return nil, err
 	}
 	if st := okf.TaskStatusOf(c.Status); st != okf.TaskOpen && st != okf.TaskInProgress {
-		s.undoClaim(ctx, c.ID, c.Path, tok)
+		s.undoClaim(ctx, repo, c.ID, c.Path, tok)
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
 	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
 		inBundle(b), justRead(c), auditAs("task.claim", withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
-		s.undoClaim(ctx, c.ID, c.Path, tok)
+		s.undoClaim(ctx, repo, c.ID, c.Path, tok)
 		return nil, err
 	}
 	// The journal's head came back in the claim's own request: no request more is sent for it.
@@ -181,9 +185,9 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 
 // undoClaim gives a lease back when its claim could not be written, and says so when even that
 // failed: the janitor sweeps the lease once it expires. The release runs without the caller's cancellation.
-func (s *Service) undoClaim(ctx context.Context, conceptID int64, conceptPath string, tok *store.Token) {
+func (s *Service) undoClaim(ctx context.Context, repo store.Store, conceptID int64, conceptPath string, tok *store.Token) {
 	ctx = context.WithoutCancel(ctx)
-	if _, err := s.repo.ReleaseTaskLease(ctx, conceptID, tok.ID); err != nil {
+	if _, err := repo.ReleaseTaskLease(ctx, conceptID, tok.ID); err != nil {
 		s.logger.Warn("capsa: task claim not written, its lease stays until it expires", "path", conceptPath, "error", err)
 	}
 }
@@ -192,20 +196,20 @@ func (s *Service) undoClaim(ctx context.Context, conceptID int64, conceptPath st
 // written. Only the token that claimed may: another token gets ErrForbidden, and a lease that ran out
 // is not extended — claim again. The holder argument is ignored: a lease keeps its holder.
 func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ClaimedTask, error) {
-	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, b, conceptPath)
+	c, err := s.task(ctx, repo, b, conceptPath)
 	if err != nil {
 		return nil, err
 	}
-	lease, ok, err := s.repo.RenewTaskLease(ctx, c.ID, tok.ID, s.lease())
+	lease, ok, err := repo.RenewTaskLease(ctx, c.ID, tok.ID, s.lease())
 	if err != nil {
 		return nil, wrap("renew task", err)
 	}
 	if !ok {
-		return nil, s.leaseLost(ctx, c, tok)
+		return nil, s.leaseLost(ctx, repo, c, tok)
 	}
 	v, err := s.view(ctx, b, c)
 	if err != nil {
@@ -262,7 +266,7 @@ func handoffText(handoff string) (string, error) {
 
 // releaseTaskWith is the release with or without a handoff: held, the write, the lease released after.
 func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, conceptPath, handoff string) (*ReleasedTask, error) {
-	b, c, lease, err := s.held(ctx, tok, slug, conceptPath)
+	b, repo, c, lease, err := s.held(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +274,7 @@ func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, c
 	if err != nil {
 		return nil, err
 	}
-	s.releaseQuietly(ctx, c, tok)
+	s.releaseQuietly(ctx, repo, c, tok, releaseReleased)
 	return out, nil
 }
 
@@ -289,26 +293,26 @@ func (s *Service) releaseHeld(ctx context.Context, tok *store.Token, b *store.Bu
 // held resolves the bundle, the task and the lease the token holds on it: complete, fail and release
 // are the holder's alone. A lease that ran out still names its holder until another token takes the
 // task — work that is done can still be recorded.
-func (s *Service) held(ctx context.Context, tok *store.Token, slug, conceptPath string) (*store.Bundle, *store.Concept, store.TaskLease, error) {
-	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+func (s *Service) held(ctx context.Context, tok *store.Token, slug, conceptPath string) (*store.Bundle, store.Store, *store.Concept, store.TaskLease, error) {
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
-		return nil, nil, store.TaskLease{}, err
+		return nil, nil, nil, store.TaskLease{}, err
 	}
-	c, err := s.task(ctx, b, conceptPath)
+	c, err := s.task(ctx, repo, b, conceptPath)
 	if err != nil {
-		return nil, nil, store.TaskLease{}, err
+		return nil, nil, nil, store.TaskLease{}, err
 	}
-	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil {
-		return nil, nil, store.TaskLease{}, wrap("get task lease", err)
+		return nil, nil, nil, store.TaskLease{}, wrap("get task lease", err)
 	}
 	switch {
 	case !has:
-		return nil, nil, lease, fmt.Errorf("%w: %s", ErrTaskNotClaimed, c.Path)
+		return nil, nil, nil, lease, fmt.Errorf("%w: %s", ErrTaskNotClaimed, c.Path)
 	case lease.TokenID != tok.ID:
-		return nil, nil, lease, heldByAnother(c.Path, lease.Holder)
+		return nil, nil, nil, lease, heldByAnother(c.Path, lease.Holder)
 	}
-	return b, c, lease, nil
+	return b, repo, c, lease, nil
 }
 
 // heldByAnother answers a task write refused because another token holds the lease: the task and
@@ -330,8 +334,8 @@ func (e taskHeldError) Error() string {
 func (e taskHeldError) Is(target error) bool { return target == ErrForbidden }
 
 // leaseLost explains why a renewal found no live lease of this token.
-func (s *Service) leaseLost(ctx context.Context, c *store.Concept, tok *store.Token) error {
-	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+func (s *Service) leaseLost(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token) error {
+	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil {
 		return wrap("get task lease", err)
 	}
@@ -346,17 +350,22 @@ func (s *Service) leaseLost(ctx context.Context, c *store.Concept, tok *store.To
 }
 
 // releaseQuietly deletes the lease once a status write landed, and only says so when that failed:
-// the janitor sweeps an expired lease whatever the status of its task.
-func (s *Service) releaseQuietly(ctx context.Context, c *store.Concept, tok *store.Token) {
-	if _, err := s.repo.ReleaseTaskLease(context.WithoutCancel(ctx), c.ID, tok.ID); err != nil {
+// the janitor sweeps an expired lease whatever the status of its task. A lease it took is counted by
+// the reason that released it.
+func (s *Service) releaseQuietly(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token, reason string) {
+	gone, err := repo.ReleaseTaskLease(context.WithoutCancel(ctx), c.ID, tok.ID)
+	switch {
+	case err != nil:
 		s.logger.Warn("capsa: task written, its lease stays until it expires", "path", c.Path, "error", err)
+	case gone:
+		countsOf().releases.With(reason).Inc()
 	}
 }
 
 // leaseTaken explains a task write refused because another token held the lease when it ran: the
 // row names the holder — or is gone, and the task is free again.
-func (s *Service) leaseTaken(ctx context.Context, c *store.Concept, tok *store.Token) error {
-	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+func (s *Service) leaseTaken(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token) error {
+	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil {
 		return fmt.Errorf("%w: %s; the lease could not be read: %w", ErrLeaseExpired, c.Path, err)
 	}

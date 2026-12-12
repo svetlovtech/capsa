@@ -26,11 +26,12 @@ var (
 	RouteConsole     = LoopbackRoute{http.MethodGet, "/admin", "the console"}
 	RouteConsoleTree = LoopbackRoute{http.MethodGet, "/admin/", "the console's files"}
 	RouteRoot        = LoopbackRoute{http.MethodGet, "/", "the root"}
+	RouteMetrics     = LoopbackRoute{http.MethodGet, "/metrics", "the metrics"}
 )
 
 // LoopbackRoutes lists the routes that answer a loopback peer alone: what the tests walk, every method against both peers.
 func LoopbackRoutes() []LoopbackRoute {
-	return []LoopbackRoute{RouteLogin, RouteLogout, RouteMe, RouteConsole, RouteConsoleTree, RouteRoot}
+	return []LoopbackRoute{RouteLogin, RouteLogout, RouteMe, RouteConsole, RouteConsoleTree, RouteRoot, RouteMetrics}
 }
 
 // Refusal is one request the loopback gate refused, as it tells the Observer: the peer's address and the route's name,

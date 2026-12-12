@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/adminui"
@@ -18,6 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/metrics"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
@@ -26,6 +31,20 @@ import (
 
 // Version is the release the binary was built from; `dev` when a build set nothing.
 var Version = "dev"
+
+// The measure of the HTTP door. A request is counted by its method, by the pattern of the route that took it and by
+// the class of its status — identifiers from fixed sets, never a path, a slug or a query as a request carried them.
+// A request no route took is `other`: an unknown path, a wrong method, a peer or a Host a loopback gate refused.
+// A method the door does not name is `other` too.
+var (
+	httpMethods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions, "other"}
+	httpStatus  = []string{"2xx", "3xx", "4xx", "5xx", "other"}
+	// httpBuckets are the upper bounds of a request's duration in seconds: eight, from a millisecond to ten seconds.
+	httpBuckets = []float64{0.001, 0.005, 0.025, 0.1, 0.25, 1, 2.5, 10}
+	// serverPatterns are the routes the server mounts itself, as a ServeMux writes them; the rest are the admin
+	// API's table (api.Patterns).
+	serverPatterns = []string{"GET /healthz", "GET /readyz", "/mcp", "/admin", "/admin/", "/", "GET /metrics"}
+)
 
 // BuildVersion is the version this binary says it is; /healthz and the MCP server answer it.
 func BuildVersion() string {
@@ -80,6 +99,9 @@ type Server struct {
 	feed *feedsignal.Signal
 	// nearAfter is where the worker's near pass resumes: the key after its last full page. The worker's goroutine alone touches it.
 	nearAfter string
+	// requests and durations are the HTTP door's two series on the process's registry.
+	requests  *metrics.Counters
+	durations *metrics.Histograms
 }
 
 // NewServer builds a server; a nil provider means the configured one, an injected one is a test's.
@@ -99,6 +121,9 @@ func (s *Server) Start(ctx context.Context, st store.Store, logger *slog.Logger)
 	if err := s.cfg.Validate(); err != nil {
 		return fmt.Errorf("capsa: configuration: %w", err)
 	}
+	// The template a base's own database is made from stands at the head before the first base is made; nothing
+	// here fails the start.
+	s.cfg.EnsureTemplate(ctx, st, logger)
 	provider, _, err := s.embeddings(logger)
 	if err != nil {
 		return err
@@ -164,6 +189,7 @@ func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logg
 		return err
 	}
 	s.svc = svc
+	s.declareStoreGauges()
 	// The store's switch is the service's: a write carries a chunk's normalised words and a search reads them
 	// under one setting. A store the configuration opened has it already; one given by hand takes it here.
 	st.SetNormalisedWords(s.cfg.FTSNorm)
@@ -207,41 +233,190 @@ func loopbackBind(addr string) bool {
 
 func (s *Server) routes() {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+	s.declareHTTP()
+	mux.Handle("GET /healthz", measured(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "capsa", "version": BuildVersion()})
-	})
+	})))
 	// Ready is the database's own readiness: the store's probe answers it.
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /readyz", measured(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		err := s.store.Ping(r.Context())
 		if err != nil {
 			httpx.WriteError(w, http.StatusServiceUnavailable, "database is not answering")
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ready"})
-	})
-	mux.Handle("/mcp", mcp.New(s.svc, mcp.Options{
+	})))
+	mux.Handle("/mcp", measured(mcp.New(s.svc, mcp.Options{
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 		Wake: s.feed,
-	}).Handler())
+	}).Handler()))
 	// The console answers a loopback peer under a loopback name in Host alone: 404 from any other, as the three
 	// routes of its login; access from outside is the operator's tunnel or proxy, which sends a loopback Host.
 	// The page is open; the data behind it is not: every /api/admin call carries
 	// a session's cookie or the admin token. The root leads to it from loopback.
 	refusals := bearer.NewRefusalLog(s.logger)
-	handler := api.NewHandler(s.svc).ChecksFrom(s.checker).RefusalsTo(refusals.See)
+	handler := api.NewHandler(s.svc).ChecksFrom(s.checker).RefusalsTo(refusals.See).MeasureWith(measured)
 	if s.database != nil {
 		handler.DatabaseFrom(*s.database, s.readLedger)
 	}
 	handler.Register(mux)
-	bearer.MountLoopbackOnly(mux, bearer.RouteRoot, http.RedirectHandler("/admin/", http.StatusFound), refusals.See)
-	bearer.MountLoopbackOnly(mux, bearer.RouteConsole, http.RedirectHandler("/admin/", http.StatusMovedPermanently), refusals.See)
-	bearer.MountLoopbackOnly(mux, bearer.RouteConsoleTree, http.StripPrefix("/admin", adminui.Handler()), refusals.See)
+	bearer.MountLoopbackOnly(mux, bearer.RouteRoot, measured(http.RedirectHandler("/admin/", http.StatusFound)), refusals.See)
+	bearer.MountLoopbackOnly(mux, bearer.RouteConsole, measured(http.RedirectHandler("/admin/", http.StatusMovedPermanently)), refusals.See)
+	bearer.MountLoopbackOnly(mux, bearer.RouteConsoleTree, measured(http.StripPrefix("/admin", adminui.Handler())), refusals.See)
+	// The counts of this process, as Prometheus reads them: to a loopback peer alone, as the login's routes are — no
+	// bearer, no cookie — so a proxy in front never shows them.
+	bearer.MountLoopbackOnly(mux, bearer.RouteMetrics, measured(metrics.Default().Handler()), refusals.See)
 	s.mux = mux
 }
 
-// Handler returns the HTTP handler of every route.
+// declareHTTP declares the HTTP door's two series on the process's registry: their `route` label takes the patterns
+// the server mounts and the admin API's table (api.Patterns), without their methods, and `other`. A server in a
+// process that declared them already declares the same series again.
+func (s *Server) declareHTTP() {
+	m := metrics.Default()
+	patterns := append(slices.Clone(serverPatterns), api.Patterns()...)
+	routes := make([]string, 0, len(patterns)+1)
+	routes = append(routes, "other")
+	for _, pattern := range patterns {
+		routes = append(routes, routeOf(pattern))
+	}
+	labels := []metrics.Label{{Name: "method", Values: httpMethods}, {Name: "route", Values: routes}, {Name: "status", Values: httpStatus}}
+	s.requests = m.Counters("capsa_http_requests_total", "The HTTP requests, by method, by the pattern of the route and by the class of the status.", labels...)
+	s.durations = m.Histograms("capsa_http_request_duration_seconds", "The duration of an HTTP request in seconds.", httpBuckets, labels...)
+}
+
+var (
+	gaugesOnce sync.Once
+	// lastService is the service of the last server wired in the process: what the two gauges of the store read.
+	lastService atomic.Pointer[service.Service]
+)
+
+// gaugeTimeout bounds each of the two counts of a scrape, in a context of their own.
+const gaugeTimeout = 5 * time.Second
+
+// declareStoreGauges binds the two gauges of the store to this server's service and declares them once on the
+// process's registry: they stand in a body from the first server wired in the process. Each is read at every
+// scrape — one count over the chunks — and a store that does not answer in time stands as NaN.
+func (s *Server) declareStoreGauges() {
+	lastService.Store(s.svc)
+	gaugesOnce.Do(func() {
+		m := metrics.Default()
+		m.Gauge("capsa_pending_chunks", "The chunks that wait for a vector of the configured identity.", gaugeOf((*service.Service).PendingChunks))
+		m.Gauge("capsa_stale_embeddings", "The chunks whose vector was made by another identity and wait to be made again.", gaugeOf((*service.Service).StaleEmbeddings))
+	})
+}
+
+// gaugeOf is the reader of one count of the last server's service: a scrape waits for it no longer than
+// gaugeTimeout.
+func gaugeOf(read func(*service.Service, context.Context) (int, error)) func() float64 {
+	return func() float64 {
+		svc := lastService.Load()
+		if svc == nil {
+			return math.NaN()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), gaugeTimeout)
+		defer cancel()
+		n, err := read(svc, ctx)
+		if err != nil {
+			return math.NaN()
+		}
+		return float64(n)
+	}
+}
+
+// routeOf is a pattern without its method: what the `route` label names.
+func routeOf(pattern string) string {
+	if _, path, found := strings.Cut(pattern, " "); found {
+		return path
+	}
+	return pattern
+}
+
+// routeKey holds, for one request, the pattern of the route that took it — a *string the route's wrapper fills.
+type routeKey struct{}
+
+// measured wraps a route's handler: reached, it names the pattern the mux matched. It is read before the handler
+// runs, for a handler's own mux — the console's files, the twin of a loopback route — names another.
+func measured(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if seen, ok := r.Context().Value(routeKey{}).(*string); ok {
+			*seen = routeOf(r.Pattern)
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// counted wraps every route: each request is counted and its duration observed by its method, its route and the
+// class of its status. The status is the one the handler wrote first, 200 when it wrote none.
+func (s *Server) counted(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen := ""
+		start := time.Now()
+		rec := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), routeKey{}, &seen)))
+		method, route, status := r.Method, seen, "other"
+		if !slices.Contains(httpMethods, method) {
+			method = "other"
+		}
+		if route == "" {
+			route = "other"
+		}
+		switch rec.status / 100 {
+		case 2, 3, 4, 5:
+			status = fmt.Sprintf("%dxx", rec.status/100)
+		}
+		s.requests.With(method, route, status).Inc()
+		s.durations.With(method, route, status).Observe(time.Since(start).Seconds())
+	})
+}
+
+// statusWriter is the ResponseWriter of a counted request: it keeps the first status its handler wrote and lets
+// the rest through as it was.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	if w.status == http.StatusOK {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusWriter) Write(p []byte) (int, error) {
+	return w.ResponseWriter.Write(p) //nolint:wrapcheck // the writer's own answer, as the handler would have had it
+}
+
+// Flush is the wrapped writer's where it has one: a stream is flushed as it was.
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap gives the writer that was wrapped, for a ResponseController.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Handler returns the HTTP handler of every route, each request counted. A server that did not start has none:
+// the routes are made by Start, and nothing is served before it.
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	if s.mux == nil {
+		return nil
+	}
+	return s.counted(s.mux)
+}
+
+// CloseBaseStores closes the stores of the bases in a database of their own: the server's end, before the home is
+// closed. The home is the caller's that opened it.
+func (s *Server) CloseBaseStores() error {
+	if s.svc == nil {
+		return nil
+	}
+	if err := s.svc.CloseBaseStores(); err != nil {
+		return fmt.Errorf("the stores of the bases: %w", err)
+	}
+	return nil
 }
 
 // RunWorker does the server's periodic work every IndexInterval until ctx is
@@ -263,6 +438,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
 		s.expireSessions(ctx)
+		s.svc.CloseIdleBaseStores()
 		s.foldQueryLog(ctx)
 		s.pruneQueryLog(ctx)
 		s.pruneJournal(ctx)
