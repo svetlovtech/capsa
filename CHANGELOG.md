@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **adminui** — the compare of a concept's versions answers what moved: a version chosen in the list is «from» and the current is «to», two picks choose both again, and beside «Side by side» the way «Changes» is a line diff — the frontmatter and the body apart, every line added and every line removed signed in the margin and named to a screen reader, the lines that stand in both folded — with the facts above («v2 → v3 · +4 −1», and which is the newer). Computed in the page, by no model and no dependency; no route of the server changes, and a reader of a base is offered no restore.
+
 ### Fixed
 
 - **service** — CodeQL's two open alerts, each fixed at its cause: a search's limit that is not a count no longer reaches the capacity of `diversify`'s slice — a negative limit was a panic, and now a limit of zero or less answers no hit and makes nothing; and the janitor's line about a stale task it could not write back keeps the task's path and the error on one line of the log, each passed through the function that drops control characters.
