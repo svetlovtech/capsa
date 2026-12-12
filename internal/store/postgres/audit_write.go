@@ -60,5 +60,10 @@ func auditRow(ctx context.Context, tx *sql.Tx, a store.AuditRow, b *store.Bundle
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (seq, at, action, bundle_id, path, changed, data)
 		VALUES ((SELECT COALESCE(max(seq), 0) + 1 FROM audit_log), clock_timestamp(), $1, $2, $3, $4, $5::jsonb)`,
 		a.Action, bundleID, path, changed, data)
-	return mapErr(err)
+	if err != nil {
+		return mapErr(err)
+	}
+	// The row is in; a transaction that rolls back after it has counted one that never stood.
+	auditWritten.With().Inc()
+	return nil
 }

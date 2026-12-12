@@ -24,6 +24,7 @@ On capsa's port, every route:
 | `/api/admin` | The admin API | An `admin` token, or the session of the console's login: a loopback peer, from the console's own page |
 | `/admin`, `/admin/`, `/` | The console and its files; `/` leads to it | A loopback peer under a loopback name in `Host`: 404 from any other |
 | `/api/admin/login`, `/api/admin/logout`, `/api/admin/me` | The console's login, logout and session | A loopback peer under a loopback name in `Host`: 404 from any other |
+| `/metrics` | The counts of the process, as Prometheus reads them | A loopback peer under a loopback name in `Host`: 404 from any other |
 | `/healthz` | `status: ok`, `service: capsa` and the running version | Whoever reaches the port |
 | `/readyz` | `status: ready`, or 503 `database is not answering` | Whoever reaches the port |
 
@@ -72,10 +73,27 @@ and a public address without one is a `warn` — a warning leaves a healthy serv
 
 The console, its files and the login answer a loopback peer under a loopback name in `Host`.
 An operator's proxy on the loopback is such a peer: it is trusted with the console and the
-login, and every browser behind it is one peer to capsa — one peer to the login's throttle,
+login and with `/metrics`, and every browser behind it is one peer to capsa — one peer to the login's throttle,
 one client of the console. That is the owner's decision, kept as it is. A proxy that is not
 to carry the console forwards `/mcp` alone and answers 404 on the rest, as the Caddyfile
 [below](#a-tls-proxy-in-front-of-capsas-port) keeps it.
+
+### Scraping
+
+`GET /metrics` answers the counts of the process as Prometheus reads them: requests and their
+latencies by the pattern of the route, the calls of the tools, the searches and their fallbacks,
+the asks for vectors, the chunks that wait for one, the leases released, the audit rows written,
+the goroutines, the memory and the CPU. It asks for no bearer and reads no cookie: the peer and
+the name in `Host` are the whole rule, as for the console and the login — a proxy in front of
+capsa never shows it unless it is told to forward it. Scrape it on the host, or through a proxy
+that keeps it to its operator: never opened wide. The body is written by capsa itself, with no
+client library, and stands under a megabyte whatever the counts.
+
+A label's value is one of a fixed set written in the code — a route's pattern, a tool's name, a
+search's mode, the class of a reason. Never a slug, a login, a token, a query or a concept's
+text: a value no label declares is refused, and the refusal is counted (`capsa_metrics_undeclared_total`).
+The two gauges of the chunks are one count over the chunks each, read at every scrape: their
+cost grows with the corpus's chunks, so a scrape's interval is the operator's to keep reasonable.
 
 ## Three ways to reach `/mcp` from another machine
 

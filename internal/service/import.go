@@ -230,7 +230,7 @@ type importSource struct {
 // write: the lint is made here, once. The wrapped files are read once, here, so the gate asks of the very
 // bytes that would be stored.
 func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSource, error) {
-	if !validSlug(slug) {
+	if !ValidSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
 	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: opts.Exclude})

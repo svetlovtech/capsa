@@ -296,7 +296,7 @@ func TestComposeConfigResolvesTheEntries(t *testing.T) {
 	assert.Equal(t, "512", *env[envEmbeddingsDim])
 }
 
-// The database's image is capsa-db, pinned by its digest — never a moving tag.
+// The database's image is capsa-pg, pinned by its digest — never a moving tag.
 func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
 	raw, err := os.ReadFile("docker-compose.yml")
 	require.NoError(t, err)
@@ -306,12 +306,12 @@ func TestComposeDatabaseImagePinnedByDigest(t *testing.T) {
 		} `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &compose))
-	assert.Regexp(t, `^ghcr\.io/svetlovtech/capsa-db@sha256:[0-9a-f]{64}$`, compose.Services["capsa-db"].Image,
+	assert.Regexp(t, `^ghcr\.io/svetlovtech/capsa-pg@sha256:[0-9a-f]{64}$`, compose.Services["capsa-db"].Image,
 		"docker-compose.yml runs the repository's database image, pinned by its digest")
 
 	smoke, err := os.ReadFile("scripts/smoke.sh")
 	require.NoError(t, err)
-	assert.Regexp(t, `SMOKE_DATABASE_IMAGE:-ghcr\.io/svetlovtech/capsa-db@sha256:[0-9a-f]{64}`, string(smoke),
+	assert.Regexp(t, `SMOKE_DATABASE_IMAGE:-ghcr\.io/svetlovtech/capsa-pg@sha256:[0-9a-f]{64}`, string(smoke),
 		"the smoke script's default database is the repository's image, pinned by its digest")
 }
 
@@ -413,7 +413,7 @@ func TestComposeRunsThePublishedImage(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(release, &published))
 	require.NotEmpty(t, published.Version)
-	assert.Equal(t, "ghcr.io/svetlovtech/capsa:${CAPSA_IMAGE_TAG:-"+published.Version+"}", doc.Services["capsa"].Image,
+	assert.Equal(t, "ghcr.io/svetlovtech/capsa-server:${CAPSA_IMAGE_TAG:-"+published.Version+"}", doc.Services["capsa"].Image,
 		"the published image, and the release this tree is as the tag's default")
 }
 

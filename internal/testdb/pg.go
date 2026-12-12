@@ -26,7 +26,7 @@ import (
 const pgDriver = "pgx"
 
 // defaultPGImage is the image the container runs, unless PG_IMAGE names another: the one Dockerfile.db builds.
-const defaultPGImage = "ghcr.io/svetlovtech/capsa-db:17"
+const defaultPGImage = "ghcr.io/svetlovtech/capsa-pg:17"
 
 // pgPreload makes three libraries load, as the compose file's server does: pg_textsearch, which the store needs,
 // and pg_stat_statements and auto_explain, which show where the time goes. They are server-start parameters: a
