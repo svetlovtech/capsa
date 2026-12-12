@@ -81,8 +81,9 @@ to carry the console forwards `/mcp` alone and answers 404 on the rest, as the C
 
 ### The throttle behind a proxy
 
-Unset, `CAPSA_TRUSTED_PROXIES` leaves every browser behind a proxy one caller to the login's throttle: the
-fourth failed login of any of them inside a minute is 429 for all of them. Set, it is a comma-separated list of
+Unset, `CAPSA_TRUSTED_PROXIES` leaves every browser behind a proxy one caller to the login's throttle: after
+four failed logins of any of them inside a minute, every attempt of any of them is 429 for the rest of the
+minute. Set, it is a comma-separated list of
 IP addresses and CIDR ranges — the peers whose `X-Forwarded-For` names the browser:
 
 ~~~env
