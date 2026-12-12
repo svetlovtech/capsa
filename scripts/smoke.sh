@@ -17,7 +17,8 @@
 #      testdata/smoke is then imported as the bundle "smoke", as the dry run
 #      said, and its chunks stay pending
 #   6. memory_search finds a fixture concept through /mcp, and a request
-#      without a token is refused with 401
+#      without a token is refused with 401; a token made for an account is cut
+#      by its grant at the next request
 #   7. `export` writes the concept files back byte for byte, and refuses a
 #      directory that is not empty without `--yes`
 #   8. `import` and `export` against the running server (`CAPSA_SERVER_URL`,
@@ -26,7 +27,7 @@
 #   9. `capsa mcp` as the bridge carries stdio to the running server:
 #      tools/list asked over the bridge is the door's answer, a refused
 #      token is exit 1 naming CAPSA_TOKEN
-#  10. a revoked token is refused (403) and `stats` reflects the run
+#  10. a revoked token is refused (403) and `stats` reflects the run (three tokens)
 #  11. the server, the container and the temp dir are removed on exit
 #
 # Usage:
@@ -42,8 +43,9 @@
 # lives only in the container: everything it holds is the smoke test's, lost
 # with the container.
 # With SMOKE_DATABASE_URL that server is used as it is: nothing here empties
-# it, so the bundles and the token names it holds before the run must not
-# collide with this run's ("smoke", "admin", "agent").
+# it, so the bundles, the logins and the token names it holds before the run
+# must not collide with this run's ("smoke", "reader", "admin", "agent",
+# "member").
 #
 # A client of the server names it alone (step 8): CAPSA_DATABASE_URL empty
 # stands over what an env file would set, as the token does over the agent's.
@@ -166,6 +168,16 @@ rpc_result() {
   else
     grep '^data:' "$SMOKE_TMP/mcp.body" | sed 's/^data: *//' | jq -c 'select(.id == 1)'
   fi
+}
+
+# whoami_scopes runs memory_whoami with the given token and prints the scopes
+# it answers, as JSON: the rights of the token as read at that request.
+whoami_scopes() { # whoami_scopes <token>
+  local status
+  status="$(mcp "$1" tools/call '{"name":"memory_whoami","arguments":{}}')" || die "the request to $BASE/mcp failed"
+  [ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "memory_whoami answered HTTP $status, want 200"; }
+  rpc_result | jq -c 'if .error then error(.error | tostring) else (.result.content[0].text | fromjson | .scopes) end' \
+    || die "memory_whoami returned no tool result: $(head -c 400 "$SMOKE_TMP/mcp.body")"
 }
 
 # search_query runs memory_search for QUERY in the bundle smoke with the given
@@ -339,6 +351,23 @@ first="$(head -n 1 "$SMOKE_TMP/metrics.body")"
 log "metrics: $first"
 log "no token: HTTP 401"
 
+# A token made for an account is never above it. A member writes in the bundle
+# through their token; the grant is lowered to read, and the very next request of
+# the same token sees the write cut. The password is made for the run and goes
+# nowhere: it is read from the standard input.
+READER_PASSWORD="smoke-reader-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+"$CAPSA_BIN" user add --login reader --password-stdin --role user --bundles smoke:write <<<"$READER_PASSWORD" >/dev/null \
+  || die "user add failed"
+MEMBER_OUT="$("$CAPSA_BIN" token create --name member --for reader --scopes read,write)" || die "token create --for failed"
+[ "$(jq -r .user_login <<<"$MEMBER_OUT")" = reader ] || die "token create --for did not name the account"
+MEMBER_TOKEN="$(jq -r .token <<<"$MEMBER_OUT")"
+[ "$(whoami_scopes "$MEMBER_TOKEN")" = '["read","write"]' ] \
+  || { cat "$SMOKE_TMP/mcp.body" >&2; die "a token made for a member at write was not given read and write"; }
+"$CAPSA_BIN" user bundles reader smoke:read >/dev/null || die "user bundles failed"
+[ "$(whoami_scopes "$MEMBER_TOKEN")" = '["read"]' ] \
+  || { cat "$SMOKE_TMP/mcp.body" >&2; die "the token kept write after its account was lowered to read"; }
+log "token for an account: read,write while the member writes; read once the grant is read"
+
 # ---------------------------------------------------------------------------
 # 7. Export
 # ---------------------------------------------------------------------------
@@ -437,7 +466,7 @@ out="$("$CAPSA_BIN" stats)" || die "stats failed"
 # The query aggregates are keyed per tool; the JSON names of that struct are
 # its field names today (Tool, Calls) and may become snake_case: accept both.
 jq -e '
-  (.tokens == 2)
+  (.tokens == 3)
   and (.bundles | map(select(.slug == "smoke" and .concepts == 3 and .pending_chunks > 0)) | length == 1)
   and (.queries | map(select((.tool // .Tool) == "memory_search" and ((.calls // .Calls) >= 1))) | length == 1)' <<<"$out" >/dev/null \
   || { printf '%s\n' "$out" >&2; die "stats do not reflect the run"; }

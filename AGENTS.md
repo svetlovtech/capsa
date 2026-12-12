@@ -72,6 +72,14 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      under the default (2026-12-12), and 52.9 % and 0.375 with
      `CAPSA_FTS_NORM=0` (2026-12-11)** — 75
      questions ([the benchmark](docs/benchmark.md)).
+     **When the words find nothing, the nearest words answer** — in the hybrid,
+     when neither leg does: the chunks nearest to the query by trigram
+     similarity (`pg_trgm`, `word_similarity()` at 0.6) over the normalised
+     words, at most twenty, and the answer is marked `fallback: "similar"`; a
+     word is matched whole whenever the words find something. On the set of one
+     word one letter off, the gold stands within five on 7.1 % where none did,
+     against 12.9 % for the same terms spelled right (2026-12-12,
+     [the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
      `status` field, dependencies in `x-capsa-depends-on`, a lease on every
      claim). A task's status is outside `draft | stable | deprecated`, so it is
