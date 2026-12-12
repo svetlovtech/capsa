@@ -372,8 +372,11 @@ func TestInitRefusesAPortAnotherServerHolds(t *testing.T) {
 // server holds the port that error — not the line naming the flag — ended the run. The server's own
 // container publishes nothing on Linux (the host's network): it is found by its network mode, or a
 // rerun of a home that works ends on the port's usage error. The docker on the PATH is a script of
-// the test's: it writes down each call and answers what the case's next file says.
+// the test's — the shell's builtins alone, as a test is promised no external command on its PATH: it
+// writes down each call and answers what the case's next file says, each a printf of its own. Windows
+// runs no such file: the test skips there and is counted.
 func TestInitAsksTheDaemonByTheProjectLabel(t *testing.T) {
+	skipShellClient(t)
 	const project, port = "home-c-1a2b3c", "8116"
 	label := "label=" + initComposeProjectLabel + "=" + project
 	published := []string{"ps", "-q", "--filter", label, "--filter", "publish=" + port}
@@ -395,11 +398,16 @@ func TestInitAsksTheDaemonByTheProjectLabel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			for i, answer := range tc.answers {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, strconv.Itoa(i+1)), []byte(answer), 0o644))
+				file := ""
+				if answer != "" {
+					file = "printf '%s\\n' " + shQuote(answer) + "\n"
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(dir, strconv.Itoa(i+1)), []byte(file), 0o644))
 			}
 			calls, count := filepath.Join(dir, "calls"), filepath.Join(dir, "count")
-			script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + shQuote(calls) + "\nn=$(cat " + shQuote(count) +
-				" 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > " + shQuote(count) + "\ncat " + shQuote(dir) + "/$n 2>/dev/null\n"
+			d := shQuote(dir)
+			script := "#!/bin/sh\nn=0\nprintf '%s\\n' \"$@\" >> " + shQuote(calls) + "\n{ read n < " + shQuote(count) +
+				"; } 2>/dev/null\nn=$((n+1))\nprintf '%s\\n' \"$n\" > " + shQuote(count) + "\nif [ -f " + d + "/\"$n\" ]; then . " + d + "/\"$n\"; fi\n"
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755))
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 

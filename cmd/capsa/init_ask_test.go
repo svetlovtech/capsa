@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -238,6 +239,28 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 	}
 }
 
+// lowHeldPort is a port a listener of the test's own holds until the test ends, below where the systems'
+// ephemeral ports begin, with a free one among the initFreePorts after it. A port taken on `:0` is never
+// among those: where the OS hands its ephemeral ports out in order, it is the very one the setup proposes
+// after a port taken the same way — and refused as the one capsa answers on.
+func lowHeldPort(t *testing.T) string {
+	t.Helper()
+	for p := 20000; p < 20064; p++ {
+		l, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, strconv.Itoa(p)))
+		if err != nil {
+			continue // another server's on this host, or one the OS keeps
+		}
+		if initFreePort(t.Context(), strconv.Itoa(p)) == strconv.Itoa(p) {
+			_ = l.Close()
+			continue
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return strconv.Itoa(p)
+	}
+	require.FailNow(t, "no port to hold", "each of the ports 20000 to 20063 is taken, or has none free after it")
+	return ""
+}
+
 // The address is built in memory: the password is escaped as a URL escapes it and read back whole; to
 // another host the connection verifies a certificate, and the loopback carries no such demand.
 // Where Compose is the way, the port the database is published on is asked when another server holds it and
@@ -245,11 +268,7 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 // A container of the home's own holds it on a rerun: nothing is asked. The test holds the port.
 func TestInitSetupAsksTheDatabasePortAnotherServerHolds(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
-	l, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, "0"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
-	_, taken, err := net.SplitHostPort(l.Addr().String())
-	require.NoError(t, err)
+	taken := lowHeldPort(t)
 	http := freePort(t)
 	useDockerPath(t, true)
 	t.Setenv("PATH", clientsPath(t))
