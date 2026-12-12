@@ -106,7 +106,8 @@ func TestOpenAPIDocumentNamesTheArchiveOfABundle(t *testing.T) {
 // TestRouteTable pins the table against the two APIs: every line is under
 // /api/admin; a line of /api/v1 carries the least scope that fits it —
 // read for a read, write for a write — and a document with an answer; a
-// planned line is mounted nowhere; the operation ids are unique.
+// line of the console alone carries that scope too and is on /api/v1 never;
+// a planned line is mounted nowhere; the operation ids are unique.
 func TestRouteTable(t *testing.T) {
 	routes := (&Handler{}).routes()
 	mux := http.NewServeMux()
@@ -127,6 +128,17 @@ func TestRouteTable(t *testing.T) {
 			require.Equal(t, rt.method+" "+Prefix+rt.pattern, mounted(rt.method, Prefix, rt.pattern))
 		}
 		if !rt.v1 {
+			if rt.console {
+				want := store.ScopeWrite
+				if rt.method == http.MethodGet {
+					want = store.ScopeRead
+				}
+				require.Equal(t, want, rt.scope, "%s %s: the least scope that fits the console's line", rt.method, rt.pattern)
+				// /search is the one pattern two lines share: the other is /api/v1's own.
+				if shared := rt.method + " " + rt.pattern; shared != "GET /search" {
+					require.Empty(t, mounted(rt.method, V1Prefix, rt.pattern), "a line of the console is on /api/v1 never: %s", shared)
+				}
+			}
 			continue
 		}
 		v1++

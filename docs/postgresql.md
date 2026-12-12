@@ -156,9 +156,9 @@ docker run -d --name capsa -p 127.0.0.1:8116:8116 \
   tags job joins the two under `sha-<commit>` and `17`; a pull request loads
   the image and pushes nothing. The proof runs on every leg: the image starts,
   `/readyz` answers, both extensions stand, `/mcp` answers `tools/list`, and
-  `docker stop` ends with PostgreSQL's clean shutdown. No version tag is made:
-  it is the release workflow's, the day a release builds this image
-  ([releases.md](releases.md)).
+  `docker stop` ends with PostgreSQL's clean shutdown. A `vX.Y.Z` tag runs the
+  workflow too: its tags job puts the server's image's tags under this name,
+  `X.Y.Z` to `latest` ([releases.md](releases.md), "The all-in-one image").
 
 ### Where the time goes
 
