@@ -139,14 +139,13 @@ jobs:
             } > stores-summary.txt
             test_lines() {
               # One test's own output: sixty lines, then the count of the rest.
-              while IFS= read -r pair; do
-                set -- ${pair}
-                echo "== $1 $2"
-                jq -r --arg p "$1" --arg t "$2" 'select(.Action == "output" and .Package == $p and (.Test == $t or (.Test != null and (.Test | startswith($t + "/"))))) | .Output' stores.json > stores-test.out || true
+              while IFS=" " read -r pkg tst; do
+                echo "== $pkg $tst"
+                jq -r --arg p "$pkg" --arg t "$tst" 'select(.Action == "output" and .Package == $p and (.Test == $t or (.Test != null and (.Test | startswith($t + "/"))))) | .Output' stores.json > stores-test.out || true
                 lines=$(wc -l < stores-test.out)
                 if test "$lines" -gt 60; then
                   head -n 60 stores-test.out
-                  echo "… $((lines - 60)) more lines of $2 not printed"
+                  echo "… $((lines - 60)) more lines of $tst not printed"
                 else
                   cat stores-test.out
                 fi
