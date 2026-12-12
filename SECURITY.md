@@ -50,7 +50,7 @@ What is **not** protected:
 | The search inside the database | The vector index and the BM25 index over the chunks' text are the database's own, made by PostgreSQL from the rows capsa writes — derived copies of every chunk's words and vectors, in the database. They widen nothing a token may see: the token's bundle restriction stands in the SQL of every search. | They are protected as the database is; a dump carries them. The server is PostgreSQL, a program capsa neither links nor ships (its driver pgx is MIT, [docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. |
 | Anyone with a valid token | A token with `read` reads the knowledge through MCP; one with `admin` reads it through the admin API. | Tokens are the access control: the least scope, the least bundles. A token made for an account is never above it, whatever it was made with (below, **a token follows its account**). |
 | The structure | Paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors are stored as written; a concept path such as `incidents/2026-04-churn` says a lot on its own. | The database's protection. |
-| Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. `capsa mcp` as a bridge sends `CAPSA_TOKEN` to the address `CAPSA_SERVER_URL` names — the two belong together: give the bridge an `https` address, or the loopback address of a tunnel. |
+| Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. `capsa mcp` is a bridge: it sends `CAPSA_TOKEN` to the address `CAPSA_SERVER_URL` names — the two belong together: give the bridge an `https` address, or the loopback address of a tunnel. |
 | The vectors | A vector is a function of the chunk text, and an attacker who has the data can read it back towards that text by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored one. Measured on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only). No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none; capsa's chunks are short — the attacker's easy case. Even without inversion, a vector confirms a guess and lets a dump be sorted by topic. | Treat a stored vector as the text it came from, with the formatting lost. There is no setting that turns this off. |
 | The fingerprints | `content_hash`, a SHA-256 of the whole file, makes an unchanged file a no-op on re-import. It cannot be reversed, but it confirms a guess: with a candidate text you can tell whether it is what a row holds. | The database's protection. |
 
@@ -193,10 +193,12 @@ itself, so a chunk is findable by its words from the moment it is written.
   server has no request to carry a bearer, and it refuses to start without one
   (exit 2). The variable is read by every child process the client launches:
   give a stdio server the least token that suffices, never the admin token. The
-  entry `capsa token create --transport stdio` prints hands the configuration
-  over by reference — an `ENV_FILE` naming the env file `capsa config export`
-  writes (mode `0600`, never committed) — so the token and the API keys never
-  enter a client's file.
+  entry `capsa token create --transport stdio` prints — the one `capsa init`
+  writes for a client it finds — is the bridge's: it carries the token itself
+  and `CAPSA_SERVER_URL`, the server's address, and names no env file, so no
+  API key and no database address of the configuration enter a client's file.
+  The token does: put `https` in front of `/mcp`, or reach the server through
+  a tunnel's loopback address, so plain `http` never carries it.
 - **Nothing reaches a client outside its own request or stream, and no answer is
   larger than the byte budget.** The server sends no notification of its own
   over a session and exposes no MCP resources; an event stream is a
