@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The index of the vector search.
@@ -14,6 +17,9 @@ import (
 // cosine distance. The column has no width, so the expression gives the index its own, and the predicate keeps out
 // every vector of another width: the cast refuses it. The search names the same expression and the same predicate.
 const vectorIndex = "chunks_by_vector"
+
+// settingIndexBuildMem names the setting that gives a build its memory, in the line of a notice.
+const settingIndexBuildMem = "CAPSA_INDEX_BUILD_MEM"
 
 // vectorIndexDefinition is the index at the width given: built where a vector stands and is as wide.
 func vectorIndexDefinition(dim int) string {
@@ -36,13 +42,56 @@ func (s *Store) ensureVectorIndex(ctx context.Context) error {
 	if built {
 		return nil
 	}
+	return s.buildVectorIndex(ctx)
+}
+
+// buildVectorIndex builds the index of the vector search in a transaction of its own. The memory Options names is
+// the build's alone: set_config with is_local is SET LOCAL, and the value ends with the transaction — no other
+// statement of the server is given it. Unset, the server's own value stands. The lock over the writes is the one
+// CREATE INDEX holds — from the statement to the commit, which follows at once. The index that stood goes first,
+// in a statement of its own: its lock ends with that statement, while in the transaction of the build it would be
+// held to the build's end, over the reads too. A notice of the build — the graph that no longer fits the memory —
+// is logged as the server says it (logBuildNotice).
+func (s *Store) buildVectorIndex(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS chunks_by_vector`); err != nil {
 		return fmt.Errorf("the index of the vector search: %w", mapErr(err))
 	}
-	if _, err := s.db.ExecContext(ctx, vectorIndexDefinition(s.dim)); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("the index of the vector search: %w", mapErr(err))
+	}
+	defer func() { _ = tx.Rollback() }()
+	if s.buildMem != "" {
+		if _, err := tx.ExecContext(ctx, `SELECT set_config('maintenance_work_mem', $1, true)`, s.buildMem); err != nil {
+			return fmt.Errorf("the index of the vector search: %w", mapErr(err))
+		}
+	}
+	if _, err := tx.ExecContext(ctx, vectorIndexDefinition(s.dim)); err != nil {
+		return fmt.Errorf("the index of the vector search: %w", mapErr(err))
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("the index of the vector search: %w", mapErr(err))
 	}
 	return nil
+}
+
+// noFitPrefix is how the engine begins the notice that the graph of an HNSW index outgrew the memory of its build;
+// the count of the tuples follows it.
+const noFitPrefix = "hnsw graph no longer fits into maintenance_work_mem after "
+
+// logBuildNotice is the pool's reader of the server's notices: the one of a build whose graph no longer fits is one
+// line — the count of its tuples, the engine's own message and hint, and the setting to raise. Every other notice is
+// dropped here: a server's text reaches a log line in this one notice alone, and it carries no content of the
+// database.
+func logBuildNotice(_ *pgconn.PgConn, notice *pgconn.Notice) {
+	if !strings.HasPrefix(notice.Message, noFitPrefix) {
+		return
+	}
+	attrs := []any{"setting", settingIndexBuildMem, "notice", notice.Message, "hint", notice.Hint}
+	if count, ok := strings.CutSuffix(strings.TrimPrefix(notice.Message, noFitPrefix), " tuples"); ok {
+		attrs = append(attrs, "tuples", count)
+	}
+	slog.Warn("the index of the vector search: its graph no longer fits the memory of the build; raise the setting", attrs...)
 }
 
 // indexedAt says whether the index stands at the store's width.

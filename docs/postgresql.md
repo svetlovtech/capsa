@@ -404,6 +404,83 @@ measured at one scale, 5,758 chunks; nothing is claimed at a greater one.
 The plan is the planner's. On a small installation it may choose an exact scan
 with a sort over the index; nothing is forced either way.
 
+### The index of the vector search: its build's memory
+
+The index is built when a store opens and the database has none at the width
+of the model in use. Over a table that already holds many vectors the build's
+time follows one setting of the server, `maintenance_work_mem`: pgvector
+builds the graph inside that memory while it fits, and more slowly once it
+does not. A notice then says after how many tuples the graph outgrew it, with
+the hint to raise the setting (pgvector's README at v0.8.7, «Index Build
+Time», read 2026-12-11:
+<https://github.com/pgvector/pgvector/blob/v0.8.7/README.md#index-build-time>).
+
+`CAPSA_INDEX_BUILD_MEM` gives the build that memory for itself alone: a size
+with its unit (`64MB`, `512mb`, `1GB`); a unit is read in any case and sent
+as the server spells it, and the server refuses any other shape. The build
+runs in a transaction of its own, and the value is set there as `SET LOCAL`
+sets one — `set_config(…, true)`, the value a parameter — so it ends with
+the transaction and no other statement of the server is given it. Unset, the
+server's own value stands (64MB on a default server). The number of parallel
+workers stays the server's too (`max_parallel_maintenance_workers`, 2 by
+default): the README names more workers as a second way to a faster build,
+and how many a server can spare is its operator's, as with the memory.
+
+The lock over the writes is the one `CREATE INDEX` holds, from the statement
+to the commit, which follows at once; a start stands in it for the build's
+whole time, which is the table's time. The index that stood goes first, in a
+statement of its own, because a lock taken inside a transaction is held to
+its end — over the reads too. The notice of the build is one `warn` line of
+the start, as the server says it, with the count of the tuples and the name of
+the setting to raise.
+
+Measured on the image of §1 (PostgreSQL 17, pgvector 0.8.7, 4 CPUs,
+2026-12-11) with synthetic vectors, unit-normalised by a fixed seed. Each
+build is the store's sequence of statements — the old index in a statement of
+its own, then a transaction with `SET LOCAL` and `CREATE INDEX` — on a table
+of one column of that width. The time is that of `CREATE INDEX` alone.
+
+| Width | Rows | Memory | Docker's default shared memory | `--shm-size=2g` | The index |
+| --- | --- | --- | --- | --- | --- |
+| 1024 | 5,758 | 64MB | 9.0 s | — | 45 MB |
+| 1024 | 5,758 | 512MB | 8.8 s | 8.0 s | 45 MB |
+| 1024 | 5,758 | 1GB | 8.3 s | — | 45 MB |
+| 1024 | 50,000 | 64MB | 560.4 s, the notice after 13,933 tuples | — | 391 MB |
+| 1024 | 50,000 | 512MB | 130.3 s | — | 391 MB |
+| 1024 | 50,000 | 1GB | 138.3 s | — | 391 MB |
+| 384 | 5,758 | 64MB | 2.9 s | 3.1 s | 11 MB |
+| 384 | 5,758 | 512MB | a failure | 2.5 s | 11 MB |
+| 384 | 5,758 | 1GB | a failure | 5.8 s | 11 MB |
+| 384 | 50,000 | 64MB | 102.1 s, the notice after 28,363 tuples | 93.0 s, the notice after 28,360 tuples | 98 MB |
+| 384 | 50,000 | 512MB | a failure | 36.3 s | 98 MB |
+| 384 | 50,000 | 1GB | a failure | 45.7 s | 98 MB |
+
+What the table says. Until the graph outgrows it, the memory moves the build
+by a second. Once it does, the build is several times shorter with more
+memory: at 1024 wide and 50,000 rows 4.3 times from 64MB to 512MB, at 384
+wide 2.6 times. From 512MB to 1GB nothing was gained. A value is worth giving
+before a base grows past what 64MB holds, and the engine's notice names the
+moment. Nothing is given by default: the README asks not to set the memory so
+high that the server runs out of it, and capsa cannot see how much a server
+has.
+
+On the last stand a vector 1024 wide was built by one process and a vector
+384 wide by three, a leader and two workers. While those builds ran, another
+connection read the table 88 times and never waited; of its 88 writes 87
+waited for the build (SQLSTATE 55P03 under a lock timeout of half a second),
+and the one that went through was probed as a build began.
+
+In a container the shared memory matters as much. The README says, under
+Docker: «If you increase `maintenance_work_mem`, make sure `--shm-size` is at
+least that size to avoid an error with parallel HNSW index builds». Measured
+on the image with Docker's default, 64MB of shared memory: the builds at 384
+wide ended at once at 512MB and at 1GB, at both counts, in `could not resize
+shared memory segment "/PostgreSQL.…" to 533761504 bytes: No space left on
+device` — 1GB asked for 1070632416 bytes, the same error — while every build
+at 1024 wide stood at the same two memories. Under `--shm-size=2g` every
+build stood. A start that meets it answers the server's code alone, as every
+error of the store: on the stand SQLSTATE 53100.
+
 ### The word search
 
 The statement is the one the move was measured with. The query's text is a
