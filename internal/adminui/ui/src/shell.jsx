@@ -17,6 +17,7 @@ import LogsScreen from './logs.jsx'
 import JournalScreen from './journal.jsx'
 import TokensScreen from './tokens.jsx'
 import UsersScreen from './users.jsx'
+import BasesScreen from './base.jsx'
 import ApiScreen from './api.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 import { Palette } from './palette.jsx'
@@ -24,7 +25,7 @@ import { BarNews, FootRelease, useRelease } from './release.jsx'
 
 // The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
-// stood. A section of four screens (Activity), three (Memory) or three (System)
+// stood. A section of four screens (Activity and Memory) or three (System)
 // keeps every route as it was: the first is the
 // section's own, the others stand beside it in `screens`, the rail marks the
 // section on any of them, and the screen's switcher names them (switcher.jsx).
@@ -92,7 +93,7 @@ function railGroups(sections) {
 }
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/api': ApiScreen }
+const SCREENS = { '/search': SearchScreen, '/base': BasesScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/api': ApiScreen }
 
 function NotFound({ route }) {
   return (

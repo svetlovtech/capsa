@@ -462,6 +462,48 @@ func TestTheUsersScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(text, "disabled={group === 'memory'}"))
 }
 
+// TestTheBaseScreenAsksItsRoutesAlone: the screen of a base asks an owner's lines — the members, the record,
+// the deletion under the slug typed again, the tokens of the base — and the token route for a member of it,
+// and nothing else. The forms do what the bounds do: each reads the rule of base-data.js before its request,
+// a base not given is never asked, and no token is revoked there (docs/roles.md, «Giving a level»).
+func TestTheBaseScreenAsksItsRoutesAlone(t *testing.T) {
+	text := sources(t, ".jsx")["ui/src/base.jsx"]
+	require.NotEmpty(t, text)
+	for _, part := range strings.Split(text, "/api/admin")[1:] {
+		call := part
+		if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+			call = call[:i]
+		}
+		switch {
+		case call == "/bundles", call == "/bundles/", call == "/tokens":
+		default:
+			t.Errorf("the screen of a base asks %q", "/api/admin"+call)
+		}
+	}
+	for _, needle := range []string{
+		"addProblem(me, form.login, form.level)",
+		"grantProblem(me, known, form.level)",
+		"grantProblem(me, member, level)",
+		"removeProblem(me, member) === null",
+		"tokenProblem(member, form)",
+		"deletion(me, slug, typed)",
+		"ownedBases(me, q.data)",
+		"levelOn(me, name) === null",
+		"refused(me, name, 'owner'",
+	} {
+		assert.Contains(t, text, needle)
+	}
+	// An owner's hand reaches no grant at owner, and no token is made for one.
+	assert.Equal(t, 1, strings.Count(text, "isAdmin(me) || member.level !== 'owner'"))
+	assert.Contains(t, text, "membersToToken(list)")
+	// No token is revoked on this screen, none is made with a scope of its own, and the slug typed again
+	// travels in the address alone.
+	assert.NotContains(t, text, "/tokens/${")
+	assert.NotContains(t, text, "'admin'")
+	assert.NotContains(t, text, "type=\"password\"")
+	assert.NotContains(t, text, "?confirm=")
+}
+
 // TestAWriteOfABaseIsAWriters: the Board and the reader write into a base by a
 // writer's hand alone — the session's level and the grant's tool group are read
 // before a request is made (access.js: mayUse at write), a card the session may

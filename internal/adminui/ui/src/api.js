@@ -63,9 +63,17 @@ async function request(method, url, body, { session = true } = {}) {
   throw new ApiError(res.status, detailOf(data, res.status), res.headers.get('Retry-After'))
 }
 
+// sessionChanged asks for the session's read again after a write that can move
+// it — a base the session owned is deleted: the rail is drawn again, and a
+// member whose last base went is signed out by the 401 of that read.
+export function sessionChanged() {
+  sessionRefused(null)
+}
+
 export const api = {
   get: (url) => request('GET', url),
   put: (url, body) => request('PUT', url, body),
+  patch: (url, body) => request('PATCH', url, body),
   post: (url, body, options) => request('POST', url, body, options),
   del: (url) => request('DELETE', url),
 }
