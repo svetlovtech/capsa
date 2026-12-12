@@ -11,6 +11,7 @@
 
 ### Changed
 
+- **skills** — `capsa-curate` starts from one read: `memory_health` with `review: "all"` answers a bundle's candidates ranked by reason, and the pass works through them — a candidate is read once by its reason (an island from its three nearest, in the one `memory_get` with `near: true`; a loop or a link to the deprecated by `okf_lint` with its path; a missing target by a search), where it read the linter's page by rule and an island cost a search and two gets. `okf_lint` is read for what it alone has: the errors and the line edits. On the test's litter the pass to the plan is seven reads from eleven, and fewer bytes; an agent's tokens are not measured. The skill is 90 lines, from 95 ([skills/capsa-curate/SKILL.md](../skills/capsa-curate/SKILL.md)).
 - **cli** — `capsa init` with Compose pulls quietly: the image's progress is not printed before the home's own lines
 - **cli** — `capsa init --help` opens with «Usage» — the line and its flags — and its prose stands under it
 

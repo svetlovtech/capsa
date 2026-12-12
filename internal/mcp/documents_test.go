@@ -29,6 +29,10 @@ const (
 	// setupSkillLines is the length of the setup skill: a checklist, and what
 	// it does not hold is docs/troubleshooting.md's.
 	setupSkillLines = 150
+
+	// curateSkillLines is the length of the curate skill: a checklist over the bundle's review, left
+	// where the review brought it — shorter or equal.
+	curateSkillLines = 95
 )
 
 // document is a file of the repository, by its path from the root.
@@ -242,7 +246,9 @@ func TestConsoleIsHeldToTheCatalog(t *testing.T) {
 
 // TestCurateSkillPlansFirst holds the curate skill to its one promise: the
 // plan is a section before the writes, and no write goes before the user's
-// answer.
+// answer. And to the pass it walks: one read starts it — memory_health's
+// review — a candidate is read once by its reason, age_days is no verdict, and
+// the skill is no longer than the review left it.
 func TestCurateSkillPlansFirst(t *testing.T) {
 	skill := document(t, "skills/capsa-curate/SKILL.md")
 	plan, _, ok := strings.Cut(skill, "## 4. What is written")
@@ -257,6 +263,26 @@ func TestCurateSkillPlansFirst(t *testing.T) {
 	} {
 		require.Contains(t, skill, rule)
 	}
+
+	// The pass starts from the review: the first box of the checklist is its one read.
+	_, whatIsThere, ok := strings.Cut(skill, "## 1. What is there")
+	require.True(t, ok, "the skill has no section of what is there")
+	first, _, _ := strings.Cut(strings.TrimLeft(whatIsThere, "\n"), "\n")
+	require.Contains(t, first, "`memory_health` with `bundle` and `review: \"all\"`", "the pass starts from the review")
+	for _, line := range []string{
+		"`stale`: `memory_get` of the concept",
+		"`shared_title`: `memory_get` of both",
+		"`superseded_loop`, `links_to_deprecated`, `dangling_link`",
+		"`okf_lint` with `bundle` and that `path`",
+		"`island`: `memory_get` with `near: true`",
+		"`stale: \"exclude\"`",
+		"never a verdict",
+		"`fix: \"none\"`",
+		"`fix: \"dry_run\"`",
+	} {
+		require.Contains(t, skill, line)
+	}
+	require.LessOrEqual(t, strings.Count(skill, "\n"), curateSkillLines, "a line that the review made needless goes")
 }
 
 // skillPaths is the file of every skill: a directory under skills/ each.
