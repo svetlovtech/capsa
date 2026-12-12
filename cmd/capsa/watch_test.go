@@ -318,6 +318,7 @@ func TestWatchRefusals(t *testing.T) {
 			{"--interval", "0"},
 			{"--interval", "soon"},
 			{"--slug", "not/a/slug"},
+			{"--from", "notmuch"},
 		} {
 			code, _ := runArgs(t, append([]string{"watch", "--dir", st.dir, "--slug", "kb", "--once"}, args...)...)
 			assert.Equal(t, exitUsage, code, args)

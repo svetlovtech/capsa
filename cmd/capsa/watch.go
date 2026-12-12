@@ -197,6 +197,9 @@ type watchCounts struct {
 	unread                        []string
 	// note is the door's own account of what it left, by counts, when it left something.
 	note string
+	// skipped is, in the Obsidian way, the paths of the notes the adapter could not convert: they are
+	// left out of the archive, and each is one of failed.
+	skipped []string
 }
 
 // seen is how many Markdown files the walk found, read or not.
@@ -239,12 +242,14 @@ type watch struct {
 	cl        *remote
 	prune     bool
 	interval  time.Duration
+	// from is the Obsidian way when it is set: the folder is a vault, converted where it stands.
+	from string
 	// path is the state file's; state is what it held at the start and what the last pass wrote.
 	path  string
 	state watchState
 }
 
-func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration) (*watch, error) {
+func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, from string) (*watch, error) {
 	home, err := capsa.DefaultHome()
 	if err != nil {
 		return nil, fmt.Errorf("watch: %w", err)
@@ -254,7 +259,7 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration) 
 	if err != nil {
 		return nil, fmt.Errorf("watch: the state of %s: %w", slug, err)
 	}
-	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, path: path, state: state}, nil
+	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, from: from, path: path, state: state}, nil
 }
 
 // pass walks the folder, sends it as one archive when it differs from the state, and answers its counts.
@@ -274,23 +279,32 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	if dry {
 		return n, nil
 	}
-	if n.sent == 0 && (n.gone == 0 || !w.prune) {
-		// Nothing to send. A file gone is dropped from the state: with --prune the door is asked to take
-		// it from the store by the next pass that sends.
+	if n.sent == 0 && n.gone == 0 {
+		// Nothing to send.
+		w.state.Files = now.sums
+		if len(n.unread) == 0 {
+			return n, errNothingToSend
+		}
+		return n, w.save()
+	}
+	if n.sent == 0 && n.gone > 0 && !w.prune && w.from == "" {
+		// A file gone alone deprecates nothing: it is dropped from the state, and with --prune the door
+		// is asked to take it from the store by the next pass that sends. In the Obsidian way it is a
+		// change like another — a link to the note is left as written now — and the folder goes again.
 		w.state.Files = now.sums
 		if n.gone == 0 && len(n.unread) == 0 {
 			return n, errNothingToSend
 		}
 		return n, w.save()
 	}
-	st, err := w.post(ctx)
+	st, pack, err := w.post(ctx)
 	if err != nil {
 		return n, answered(err)
 	}
 	if !st.Complete {
 		return n, fmt.Errorf("watch %s: %w", w.slug, errWatchIncomplete)
 	}
-	n.failed, n.note = st.Kept+st.Conflicts+st.ClaimedLeft, doorNote(&st)
+	n.failed, n.note, n.skipped = st.Kept+st.Conflicts+st.ClaimedLeft+len(pack.skipped), doorNote(&st), pack.skipped
 	if st.Prune != nil && st.Prune.NeedsYes {
 		n.note = strings.TrimSpace(n.note + " " + fmt.Sprintf("the prune took nothing: %d would go, more than a tenth of "+
 			"what an import gave", st.Prune.WouldDelete))
@@ -330,11 +344,18 @@ func (w *watch) save() error {
 
 // post sends the folder as one archive to the import's door and reads its document. The body is the walk
 // itself, as `capsa import --dir` sends a directory: nothing is held but a buffer, and no temporary file.
-func (w *watch) post(ctx context.Context) (service.ImportStats, error) {
+func (w *watch) post(ctx context.Context) (service.ImportStats, packResult, error) {
 	var st service.ImportStats
+	var none packResult
 	pr, pw := io.Pipe()
-	packed := make(chan error, 1)
-	go func() { packed <- packMarkdown(pw, w.dir) }()
+	packed := make(chan packResult, 1)
+	go func() {
+		if w.from != "" {
+			packed <- packVault(pw, w.dir)
+			return
+		}
+		packed <- packResult{err: packMarkdown(pw, w.dir)}
+	}()
 	q := url.Values{}
 	if w.prune {
 		q.Set(keyPrune, "true")
@@ -343,32 +364,32 @@ func (w *watch) post(ctx context.Context) (service.ImportStats, error) {
 	if err != nil {
 		_ = pr.Close()
 		// The walk ends with the closed pipe; an error of its own is the answer.
-		if walkErr := <-packed; walkErr != nil && !errors.Is(walkErr, io.ErrClosedPipe) {
-			return st, walkErr
+		if res := <-packed; res.err != nil && !errors.Is(res.err, io.ErrClosedPipe) {
+			return st, none, res.err
 		}
-		return st, fmt.Errorf("the request could not be made: %w", err)
+		return st, none, fmt.Errorf("the request could not be made: %w", err)
 	}
 	req.Header.Set("Content-Type", apiMIME)
 	res, err := w.cl.send(req)
 	_ = pr.Close() // the walk ends when the request does
-	walkErr := <-packed
+	pack := <-packed
 	if err != nil {
-		if walkErr != nil && !errors.Is(walkErr, io.ErrClosedPipe) {
-			return st, walkErr
+		if pack.err != nil && !errors.Is(pack.err, io.ErrClosedPipe) {
+			return st, none, pack.err
 		}
-		return st, err
+		return st, none, err
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return st, readRefusal(res)
+		return st, none, readRefusal(res)
 	}
-	if walkErr != nil {
-		return st, walkErr
+	if pack.err != nil {
+		return st, none, pack.err
 	}
 	if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
-		return st, fmt.Errorf("the server's answer is not the import's document: %w", err)
+		return st, none, fmt.Errorf("the server's answer is not the import's document: %w", err)
 	}
-	return st, nil
+	return st, pack, nil
 }
 
 // packMarkdown writes the folder's Markdown as the route's archive to w — one regular file an entry under
@@ -416,6 +437,9 @@ func (w *watch) report(out io.Writer, n *watchCounts) {
 	}
 	for _, p := range n.unread {
 		_, _ = fmt.Fprintf(out, "watch %s: %s was not read\n", w.slug, p)
+	}
+	for _, p := range n.skipped {
+		_, _ = fmt.Fprintf(out, "watch %s: %s was not converted\n", w.slug, p)
 	}
 }
 
@@ -505,7 +529,7 @@ func (w *watch) startLine(n *watchCounts) string {
 
 // newWatchCmd is `capsa watch`: a folder's Markdown goes into the store as the folder changes.
 func newWatchCmd(c *cli) *cobra.Command {
-	var dir, slug string
+	var dir, slug, from string
 	var prune, once, dryRun bool
 	var interval time.Duration
 	var plan door
@@ -530,6 +554,12 @@ taken from the store only with --prune, as the import's own flag is opt-in.
 The state — the hash of what was sent for a path — stands in capsa's home, in watch/<slug>.json, never
 in the folder. A lost state file is a first pass again.
 
+--from obsidian stores an Obsidian vault: a wikilink becomes a link, a tag of the body goes into the
+frontmatter. The vault is converted here, where the folder is — as capsa import converts it where the
+database is — and what it became goes through the import's door. A note the conversion cannot read is
+left out, and its path is said. Here a file gone is a change: a link to it is left as written, so the
+folder goes again and deprecates nothing without --prune.
+
 --once is one pass and exit 0: the way of a cron. --dry-run walks and reports, and sends nothing. Ctrl-C
 ends the pass in flight. A server not reached is asked again, with a backoff to 60 s. A token the server
 refuses (401, 403) stops the watch, exit 1, and keeps the state.`,
@@ -541,6 +571,9 @@ refuses (401, 403) stops the watch, exit 1, and keeps the state.`,
 			}
 			if interval <= 0 {
 				return usagef("--interval is a duration above zero, not %q", interval)
+			}
+			if from != "" && from != service.FromObsidian {
+				return usagef("--from knows obsidian alone, not %q", from)
 			}
 			// The door is read before the root's hook reads a file, as `capsa mcp` reads it.
 			var err error
@@ -563,7 +596,7 @@ refuses (401, 403) stops the watch, exit 1, and keeps the state.`,
 			if err != nil {
 				return err
 			}
-			w, err := newWatch(dir, slug, cl, prune, interval)
+			w, err := newWatch(dir, slug, cl, prune, interval, from)
 			if err != nil {
 				return err
 			}
@@ -588,6 +621,7 @@ refuses (401, 403) stops the watch, exit 1, and keeps the state.`,
 	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "take from the store the concepts of the files the folder no longer holds (what was written in capsa stays)")
 	cmd.Flags().BoolVar(&once, "once", false, "one pass and exit: the way of a cron")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "walk and report what would be sent; send nothing")
+	cmd.Flags().StringVar(&from, "from", "", "what the folder is: obsidian stores an Obsidian vault, converted here, where the folder is (a wikilink becomes a link, a tag of the body goes into the frontmatter)")
 	cmd.Flags().DurationVar(&interval, "interval", watchInterval, "a pass walks the folder at least this often, an event dropped or not (a duration, 2s by default)")
 	return cmd
 }

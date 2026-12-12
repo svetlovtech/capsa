@@ -49,7 +49,7 @@ type running struct {
 // runWatch starts the watch's loop with nothing but the events to wake a pass.
 func (st *watchStand) runWatch(t *testing.T, interval time.Duration, prune bool) *running {
 	t.Helper()
-	w, err := newWatch(st.dir, "kb", &remote{base: st.srv.URL, token: watchToken}, prune, interval)
+	w, err := newWatch(st.dir, "kb", &remote{base: st.srv.URL, token: watchToken}, prune, interval, "")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running{w: w, out: &watchLog{}}
