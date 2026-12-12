@@ -2,8 +2,38 @@ package store
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
+)
+
+// DatabaseName is the database of its own a base is given at its making: b_, the slug's first 21 runes with every
+// - a _, _, and seven hex characters of the SHA-256 of the base's id — of a-z, 0-9 and _ alone, unique by the id
+// and readable in psql. It is made once, at the making, and the registry keeps it: nothing is derived from a slug
+// at a request.
+func DatabaseName(id, slug string) string {
+	var b strings.Builder
+	b.WriteString("b_")
+	for i, r := range slug {
+		if i == databaseSlugRunes {
+			break
+		}
+		if r == '-' {
+			r = '_'
+		}
+		b.WriteRune(r)
+	}
+	b.WriteRune('_')
+	sum := sha256.Sum256([]byte(id))
+	b.WriteString(hex.EncodeToString(sum[:])[:databaseIDHex])
+	return b.String()
+}
+
+// The name of a base's database: what the slug gives of it, and what the id's hash does.
+const (
+	databaseSlugRunes = 21
+	databaseIDHex     = 7
 )
 
 // DraftBundle is a bundle that is not stored yet: what the service hands a

@@ -21,8 +21,9 @@ type bundleData struct {
 	Settings    json.RawMessage `json:"settings"`
 }
 
-// bundleColumns is what every read of a bundle selects, in scanBundle's order.
-const bundleColumns = `id, slug, data, created_at, updated_at`
+// bundleColumns is what every read of a bundle selects, in scanBundle's order: the database of its own last, as
+// the listing reads it before its counts.
+const bundleColumns = `id, slug, data, created_at, updated_at, database`
 
 // dataOf is the bundle's metadata as it is stored.
 func dataOf(b *store.Bundle) bundleData {
@@ -42,9 +43,14 @@ func scanBundle(scan func(dest ...any) error) (*store.Bundle, error) {
 	var (
 		b   store.Bundle
 		raw []byte
+		// The column is absent on every row that stood before it: the base lives in the home.
+		database sql.Null[string]
 	)
-	if err := scan(&b.ID, &b.Slug, &raw, &b.CreatedAt, &b.UpdatedAt); err != nil {
+	if err := scan(&b.ID, &b.Slug, &raw, &b.CreatedAt, &b.UpdatedAt, &database); err != nil {
 		return nil, err
+	}
+	if database.Valid {
+		b.Database = database.V
 	}
 	var d bundleData
 	if err := json.Unmarshal(raw, &d); err != nil {
@@ -150,7 +156,7 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 		return `(SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = b.id AND (` + rule + `))`
 	}
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
-	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.data, b.created_at, b.updated_at,
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.data, b.created_at, b.updated_at, b.database,
 		(SELECT count(*) FROM concepts c WHERE c.bundle_id = b.id),
 		`+chunksWhere("true")+`, `+chunksWhere(pending)+`, `+chunksWhere("NOT ("+pending+")")+`
 		FROM bundles b ORDER BY b.slug LIMIT $1`, args...)
