@@ -107,6 +107,8 @@ type Store interface {
 	ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error)
 	CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error)
 	CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error)
+	// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt nil is no expiry.
+	CreateTokenWithExpiry(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, expiresAt *time.Time, audit *AuditRow) (*Token, error)
 	GetTokenByHash(ctx context.Context, hash string) (*Token, error)
 	GetTokenByName(ctx context.Context, name string) (*Token, error)
 	ListTokens(ctx context.Context) ([]Token, error)

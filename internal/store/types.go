@@ -502,6 +502,10 @@ type Token struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	// ExpiresAt is when the token's life ended. Nil — the property is absent,
+	// as on every token made before it was recorded — is no expiry: the token
+	// lives until it is revoked.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Called is what a revoked token was named. The revoke writes it and
 	// makes the node's name a form no create accepts, so the name is free
 	// again. It is absent on a live token and on a token revoked before it
@@ -523,6 +527,10 @@ func (t *Token) HasScope(scope string) bool { return slices.Contains(t.Scopes, s
 
 // Active reports whether the token may be used.
 func (t *Token) Active() bool { return t.RevokedAt == nil }
+
+// Expired reports whether the token's moment has passed at now, the clock of
+// whoever asks: a token with no expiry never did.
+func (t *Token) Expired(now time.Time) bool { return t.ExpiresAt != nil && !now.Before(*t.ExpiresAt) }
 
 // AllowsBundle reports whether the token may touch the bundle.
 func (t *Token) AllowsBundle(bundleID string) bool {
