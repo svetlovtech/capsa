@@ -87,13 +87,16 @@ func Users(t *testing.T, newStore Factory) {
 		assert.NotContains(t, string(raw), "password_hash")
 		assert.JSONEq(t, `{"id":"`+ada.ID+`","login":"ada","role":"admin","created_at":"`+ada.CreatedAt.Format(time.RFC3339Nano)+`"}`, string(raw))
 
-		// A password is replaced.
-		require.NoError(t, r.SetUserPassword(ctx, ada.ID, hashOfBob, nil))
+		// A password is replaced; with no session to end, the count is zero.
+		n, err := r.SetUserPassword(ctx, ada.ID, hashOfBob, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, n)
 		got, err := r.GetUserByLogin(ctx, "ada")
 		require.NoError(t, err)
 		assert.Equal(t, hashOfBob, got.PasswordHash)
 		assert.Equal(t, ada.CreatedAt, got.CreatedAt, "nothing else moved")
-		require.ErrorIs(t, r.SetUserPassword(ctx, "nobody", hashOfAda, nil), store.ErrNotFound)
+		_, err = r.SetUserPassword(ctx, "nobody", hashOfAda, false, nil)
+		require.ErrorIs(t, err, store.ErrNotFound)
 
 		// Disabled once: the time is the server's; a second call moves nothing
 		// and writes no row; enabled, the property is gone.
@@ -121,7 +124,8 @@ func Users(t *testing.T, newStore Factory) {
 
 		// The rows name the user by its id, and carry no hash.
 		row := &store.AuditRow{Actor: harnessCLI, Action: "user.password"}
-		require.NoError(t, r.SetUserPassword(ctx, ada.ID, hashOfAda, row))
+		_, err = r.SetUserPassword(ctx, ada.ID, hashOfAda, true, row)
+		require.NoError(t, err)
 		row.Action = "user.disable"
 		require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, row))
 		entries, err := r.RecentAudit(ctx, 10)
@@ -266,6 +270,62 @@ func Users(t *testing.T, newStore Factory) {
 		require.Len(t, entries, 1, "one row for the drop, none for the empty page")
 		assert.Equal(t, ada.ID, entries[0].Path)
 		assert.NotContains(t, string(entries[0].Detail), two.Hash, "no hash in a row")
+	})
+	t.Run("a password changed ends the user's sessions, in the same transaction", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		ada := mustUser(t, r, "ada", hashOfAda)
+		bob := mustUser(t, r, "bob", hashOfBob)
+		one := mustSession(t, r, ada, 1, sessionTTL)
+		two := mustSession(t, r, ada, 2, sessionTTL)
+		ranOut := mustSession(t, r, ada, 3, -time.Minute)
+		bobs := mustSession(t, r, bob, 4, sessionTTL)
+
+		// The default: every session of the user goes, the ran-out one among them, and
+		// another user's stays.
+		row := &store.AuditRow{Actor: harnessCLI, Action: "user.password"}
+		n, err := r.SetUserPassword(ctx, ada.ID, hashOfBob, false, row)
+		require.NoError(t, err)
+		assert.Equal(t, 3, n)
+		for _, hash := range []string{one.Hash, two.Hash, ranOut.Hash} {
+			_, err = r.GetSession(ctx, hash)
+			require.ErrorIs(t, err, store.ErrNotFound, "ended, not merely run out")
+		}
+		_, err = r.GetSession(ctx, bobs.Hash)
+		require.NoError(t, err, "another user's session stands")
+
+		// Kept: the session stands, and the count is zero.
+		kept := mustSession(t, r, ada, 5, sessionTTL)
+		n, err = r.SetUserPassword(ctx, ada.ID, hashOfAda, true, row)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		_, err = r.GetSession(ctx, kept.Hash)
+		require.NoError(t, err)
+
+		// A row that cannot be written takes the hash and the sessions back with it.
+		lost := &store.AuditRow{Actor: harnessCLI, Action: "user.password", Extra: map[string]any{"bad": make(chan int)}}
+		_, err = r.SetUserPassword(ctx, ada.ID, hashOfBob, false, lost)
+		require.Error(t, err)
+		u, err := r.GetUser(ctx, ada.ID)
+		require.NoError(t, err)
+		assert.Equal(t, hashOfAda, u.PasswordHash, "the hash of before stands")
+		_, err = r.GetSession(ctx, kept.Hash)
+		require.NoError(t, err, "the session stands: nothing was written")
+
+		// An unknown user writes nothing and gets no row. The two rows carry the count
+		// and the flag, and no hash.
+		_, err = r.SetUserPassword(ctx, "nobody", hashOfBob, false, row)
+		require.ErrorIs(t, err, store.ErrNotFound)
+		entries, err := r.RecentAudit(ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, entries, 2)
+		assert.JSONEq(t, `{"keep_sessions":false,"sessions_ended":3}`, string(entries[1].Detail))
+		assert.JSONEq(t, `{"keep_sessions":true,"sessions_ended":0}`, string(entries[0].Detail))
+		for _, e := range entries {
+			assert.Equal(t, ada.ID, e.Path)
+			assert.Equal(t, harnessCLI, e.Actor)
+			assert.NotContains(t, string(e.Detail), hashOfBob)
+		}
 	})
 	t.Run("a user disabled twice leaves one row and the first time", func(t *testing.T) {
 		r := newStore(t)

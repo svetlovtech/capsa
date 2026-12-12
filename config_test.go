@@ -75,7 +75,8 @@ const (
 )
 
 // settings are every variable LoadConfig reads.
-var settings = []string{envDatabaseURL, envDatabases, envServerURL, "CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
+var settings = []string{envDatabaseURL, envDatabases, envServerURL, envAdminLogin, envAdminPassword,
+	"CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
@@ -350,6 +351,52 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, defaultEmbeddingsModel, cfg.EmbeddingsModel)
+}
+
+// The first administrator is a setting: a login as a login is, a password in its bounds when set,
+// the default login when none is named.
+func TestAdminConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "admin", cfg.AdminLogin, "the default login")
+	assert.Empty(t, cfg.AdminPassword, "the password unset names no account")
+
+	t.Setenv(envAdminLogin, " Ops ")
+	t.Setenv(envAdminPassword, "correct horse battery staple")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "Ops", cfg.AdminLogin, "the login as named; the assertion stores it in lowercase")
+	assert.Equal(t, "correct horse battery staple", cfg.AdminPassword)
+	assert.Equal(t, "Ops", cfg.EnvAdminLogin())
+
+	for _, tt := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"a login that is not a login", map[string]string{envAdminLogin: "bad login!"}, "CAPSA_ADMIN_LOGIN must be"},
+		{"a password that is too short", map[string]string{envAdminPassword: "short"}, "CAPSA_ADMIN_PASSWORD must be 8 to 1024 bytes"},
+		{"a password that is too long", map[string]string{envAdminPassword: strings.Repeat("x", 1025)}, "CAPSA_ADMIN_PASSWORD must be 8 to 1024 bytes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Contains(t, refusal(t, tt.env), tt.want)
+		})
+	}
+
+	// A Config built by hand: the login defaults where it names none, and the password is the account's.
+	hand := &Config{DatabaseURL: urlLocalDatabase, AdminPassword: "correct horse battery staple"}
+	require.NoError(t, hand.Validate())
+	assert.Equal(t, "admin", hand.EnvAdminLogin())
+
+	// A blank value is unset, as envOr reads every setting: the login is the default's, and the
+	// start asserts the account of that default against the password.
+	withDatabase(t)
+	t.Setenv(envAdminLogin, "   ")
+	t.Setenv(envAdminPassword, "correct horse battery staple")
+	blank, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "admin", blank.AdminLogin)
 }
 
 // The task lease is a length: a lease that ends at once would hand every task to whoever asks.

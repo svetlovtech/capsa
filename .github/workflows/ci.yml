@@ -114,13 +114,62 @@ jobs:
         run: go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
 
       # The store's suite runs on PostgreSQL, which is configured above:
-      # a skip in it is a defect, not a pass. The count is printed with the run.
+      # a skip in it is a defect, not a pass. The count is printed with the
+      # run. On a failure the job names the failing tests and prints each
+      # one's own lines — never only the tail of the whole run.
       - name: No test of the stores skipped
         run: |
           packages=(./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/)
           go test -race -count=1 -p 1 -json "${packages[@]}" > stores.json || {
+            # The failing tests' names first, the package before the test's
+            # name; then each one's own output, the subtests' lines included,
+            # and the packages' summary lines. The tests that skipped are
+            # named with their lines: a skip is a defect here as well. The
+            # tail of the whole run is printed only when none of these was
+            # found in the run's JSON (ruling of 2026-12-11: the tail printed
+            # the passing tests of the last package, and the failing test's
+            # name was in no log).
             echo "::error::a test of the stores failed:"
-            jq -r 'select(.Action == "output") | .Output' stores.json | tail -n 80
+            jq -r 'select(.Action == "fail" and .Test != null) | "\(.Package) \(.Test)"' stores.json > stores-failed.txt || true
+            jq -r 'select(.Action == "skip" and .Test != null) | "\(.Package) \(.Test)"' stores.json > stores-skipped.txt || true
+            {
+              jq -r 'select(.Action == "output" and .Test == null and ((.Output // "") | test("^(FAIL|panic|--- FAIL|# )"))) | .Output' stores.json || true
+              jq -r 'select(.Action == "build-output") | .Output' stores.json || true
+              jq -r 'select(.Action == "build-fail") | "build failed: \(.ImportPath // .Package)\n"' stores.json || true
+            } > stores-summary.txt
+            test_lines() {
+              # One test's own output: sixty lines, then the count of the rest.
+              while IFS=" " read -r pkg tst; do
+                echo "== $pkg $tst"
+                jq -r --arg p "$pkg" --arg t "$tst" 'select(.Action == "output" and .Package == $p and (.Test == $t or (.Test != null and (.Test | startswith($t + "/"))))) | .Output' stores.json > stores-test.out || true
+                lines=$(wc -l < stores-test.out)
+                if test "$lines" -gt 60; then
+                  head -n 60 stores-test.out
+                  echo "… $((lines - 60)) more lines of $tst not printed"
+                else
+                  cat stores-test.out
+                fi
+              done
+            }
+            if test -s stores-failed.txt; then
+              echo "== the failing tests:"
+              cat stores-failed.txt
+              echo "== the failing tests' output:"
+              test_lines < stores-failed.txt
+            fi
+            if test -s stores-summary.txt; then
+              echo "== the packages' summary lines:"
+              cat stores-summary.txt
+            fi
+            if test -s stores-skipped.txt; then
+              echo "== the tests that skipped (a skip is a defect here):"
+              cat stores-skipped.txt
+              test_lines < stores-skipped.txt
+            fi
+            if ! test -s stores-failed.txt && ! test -s stores-summary.txt && ! test -s stores-skipped.txt; then
+              echo "no failing test, no summary line and no skip was found in the run's JSON — the tail of the whole run:"
+              jq -r 'select(.Action == "output") | .Output' stores.json | tail -n 80 || true
+            fi
             exit 1
           }
           jq -r 'select(.Action == "skip" and .Test != null) | .Test' stores.json > skipped.txt
@@ -208,7 +257,7 @@ jobs:
           cache: true
 
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go tool govulncheck ./...
 
   # -------------------------------------------------------------------------
   # The GoReleaser config, so a broken one fails on the PR and not on the tag.
