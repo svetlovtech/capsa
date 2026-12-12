@@ -158,7 +158,9 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	pending := fmt.Sprintf(chunkNoVector, "k")
 	if model != "" {
 		args = append(args, model)
-		pending = fmt.Sprintf(chunkPending, "k", len(args))
+		// The flag beside the rule, as the whole table's counts read it: a vector at another width under the
+		// store's own identity is pending by the adoption's flag alone.
+		pending = `(` + fmt.Sprintf(chunkPending, "k", len(args)) + ` OR ` + fmt.Sprintf(adoptedFlag, len(args)) + `)`
 	}
 	chunksWhere := func(rule string) string {
 		return `(SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = b.id AND (` + rule + `))`

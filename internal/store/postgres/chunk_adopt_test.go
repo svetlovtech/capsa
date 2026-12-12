@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -47,6 +48,13 @@ func TestAnAdoptionFlagsStaleVectorsAndQueuesEveryConceptForNear(t *testing.T) {
 		require.NoError(t, rows.Err())
 		return out
 	}
+	// The markers of the last adoption: the model, the one it replaced, and the width it judged the vectors at —
+	// the store's.
+	withWidth := func(model, replaced string) map[string]string {
+		return map[string]string{
+			"embedding-model": model, "embedding-model-replaced": replaced, "embedding-width": strconv.Itoa(store.VectorDim),
+		}
+	}
 	waiting := func() (n int) {
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE near_queued IS NOT NULL`).Scan(&n))
 		return n
@@ -64,7 +72,7 @@ func TestAnAdoptionFlagsStaleVectorsAndQueuesEveryConceptForNear(t *testing.T) {
 	assert.Len(t, list, 3, "the whole corpus again")
 
 	// The marker names the model, and beside it the one the adoption replaced: none, the first time.
-	assert.Equal(t, map[string]string{"embedding-model": "new", "embedding-model-replaced": ""}, markers())
+	assert.Equal(t, withWidth("new", ""), markers())
 	// Every concept waits for the near pass again, each under its own key.
 	assert.Equal(t, 2, waiting())
 	// A vector another model made is flagged with its place in the page, and the vector is kept.
@@ -94,13 +102,13 @@ func TestAnAdoptionFlagsStaleVectorsAndQueuesEveryConceptForNear(t *testing.T) {
 	_, err = s.ListPendingChunks(ctx, 10, "new")
 	require.NoError(t, err)
 	assert.Zero(t, waiting())
-	assert.Equal(t, map[string]string{"embedding-model": "new", "embedding-model-replaced": ""}, markers())
+	assert.Equal(t, withWidth("new", ""), markers())
 
 	// A second switch: the marker names the model it replaced.
 	_, err = s.ListPendingChunks(ctx, 10, "third")
 	require.NoError(t, err)
 	assert.Equal(t, 2, waiting())
-	assert.Equal(t, map[string]string{"embedding-model": "third", "embedding-model-replaced": "new"}, markers())
+	assert.Equal(t, withWidth("third", "new"), markers())
 
 	// With no model named nothing is adopted.
 	_, err = db.ExecContext(ctx, `UPDATE concepts SET near_queued = NULL`)
@@ -109,7 +117,7 @@ func TestAnAdoptionFlagsStaleVectorsAndQueuesEveryConceptForNear(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, list, 3, "a flagged chunk counts as pending with no model named")
 	assert.Zero(t, waiting())
-	assert.Equal(t, map[string]string{"embedding-model": "third", "embedding-model-replaced": "new"}, markers())
+	assert.Equal(t, withWidth("third", "new"), markers())
 }
 
 // A flagged chunk keeps the place the write gave it at any width of the ordinal: two chunks with one place would

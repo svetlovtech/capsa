@@ -118,3 +118,66 @@ func WidthSwitch(t *testing.T, database ADatabase) {
 	require.NoError(t, err)
 	assert.Empty(t, hits, "no vector stands at the old width")
 }
+
+// WidthUnderTheBareName runs the suite of a change of the width under the bare name of a model — the identity a
+// vector took before the width was a setting. The rule by identity alone leaves such a vector out; the store's one
+// rule makes it pending whatever its recorded identity, the counts read the adoption's flag beside the rule, and
+// the pass makes it again at the store's width.
+func WidthUnderTheBareName(t *testing.T, database ADatabase) {
+	t.Helper()
+	doors := database(t)
+	wide := doors(256, 128, 64)
+	first, then, last := wide[0], wide[1], wide[2]
+	ctx := t.Context()
+	const bare = "m" // the model's name alone: a vector made before the width was a setting
+	kb := seedBundle(t, first, "kb")
+	a := seedConcept(t, first, kb, &concept{path: "a", chunks: []store.ChunkInput{{Text: "near"}, {Ord: 1, Text: "far"}}})
+	n, err := first.SetChunkEmbeddings(ctx, a.ID, a.Version, bare, []int{0, 1}, [][]float32{unitAs(256, 0), unitAs(256, 1)})
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+
+	// The width changes under the bare name. The page adopts the model at the new width: a vector of the store's
+	// own identity at another width waits for the model too, and from its flag on it is counted.
+	page, err := then.ListPendingChunks(ctx, 0, bare)
+	require.NoError(t, err)
+	require.Len(t, page, 2, "a vector of the store's own identity at another width waits for the model")
+	stale, err := then.CountStaleEmbeddings(ctx, "", bare)
+	require.NoError(t, err)
+	assert.Equal(t, 2, stale, "counted stale by the adoption's flag")
+	pending, err := then.CountPendingChunks(ctx, "", bare)
+	require.NoError(t, err)
+	assert.Equal(t, 2, pending)
+	hits, err := then.SearchVector(ctx, unitAs(128, 0), &store.Filter{EmbeddingModel: bare}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, hits, "a vector of the old width is ranked by no store at the new one")
+
+	// The pass makes both again at the store's width: nothing is pending or stale, and the new vectors are ranked.
+	n, err = then.SetChunkEmbeddings(ctx, a.ID, a.Version, bare, []int{0, 1}, [][]float32{unitAs(128, 0), unitAs(128, 1)})
+	require.NoError(t, err)
+	require.Equal(t, 2, n, "a chunk flagged at another width takes its vector under the identity it carries")
+	pending, err = then.CountPendingChunks(ctx, "", bare)
+	require.NoError(t, err)
+	assert.Equal(t, 0, pending)
+	stale, err = then.CountStaleEmbeddings(ctx, "", bare)
+	require.NoError(t, err)
+	assert.Equal(t, 0, stale)
+	hits, err = then.SearchVector(ctx, unitAs(128, 0), &store.Filter{EmbeddingModel: bare}, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"near", "far"}, texts(hits))
+
+	// The width changes again and the marker already names the model: the adoption flags the vectors of another
+	// width, and the pass makes them again — none stands at the width the store left.
+	page, err = last.ListPendingChunks(ctx, 0, bare)
+	require.NoError(t, err)
+	require.Len(t, page, 2, "the marker naming the model leaves no vector of another width out")
+	n, err = last.SetChunkEmbeddings(ctx, a.ID, a.Version, bare, []int{0, 1}, [][]float32{unitAs(64, 0), unitAs(64, 1)})
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	stale, err = last.CountStaleEmbeddings(ctx, "", bare)
+	require.NoError(t, err)
+	assert.Equal(t, 0, stale)
+	old := doors(128)[0]
+	hits, err = old.SearchVector(ctx, unitAs(128, 0), &store.Filter{EmbeddingModel: bare}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, hits, "no vector stands at the width the store left")
+}

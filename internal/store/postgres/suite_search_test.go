@@ -25,6 +25,7 @@ func TestSuiteSearch(t *testing.T) {
 	storetest.TagsSuite(t, newEmptyStore)
 	storetest.AnotherWidth(t, atWidth)
 	storetest.WidthSwitch(t, aDatabase)
+	storetest.WidthUnderTheBareName(t, aDatabase)
 }
 
 // aDatabase is one empty database and its doors: the store at each width asked for, on that database alone.
