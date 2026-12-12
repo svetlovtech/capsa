@@ -51,8 +51,8 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      under `simple`**: every chunk is in its index from its write (no vector, no
      backfill), the terms ORed. **The normalised words are on by default**
      (`CAPSA_FTS_NORM`): a chunk's heading and text are stored normalised — lower
-     case, `ё` → `е`, a Russian word reduced to its stem by the product's own
-     stemmer, which stems Russian alone, and a Latin identifier cut at its case
+     case, `ё` → `е`, a Russian or an English word reduced to its stem by the
+     product's own stemmers, and a Latin identifier cut at its case
      boundaries and where a digit meets a letter (`memoryList` is `memory list`)
      — under an index of their own, and `store.SearchFTS` asks of it with a query
      made the same way. **While a chunk of the database waits for its column —
@@ -68,9 +68,10 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      process asks again, and a process with no worker (`capsa mcp`) reads the
      text until it restarts, losing no hit. `0` is the word search over the
      text: no stemming, no prefix, a word matched whole, the heading not matched.
-     **Its recall through the product on PostgreSQL is 60.0 % R@5 and MRR@10 0.420
-     under the default, and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0`** — 75
-     questions, 2026-12-11 ([the benchmark](docs/benchmark.md)).
+     **Its recall through the product on PostgreSQL is 60.0 % R@5 and MRR@10 0.427
+     under the default (2026-12-12), and 52.9 % and 0.375 with
+     `CAPSA_FTS_NORM=0` (2026-12-11)** — 75
+     questions ([the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
      `status` field, dependencies in `x-capsa-depends-on`, a lease on every
      claim). A task's status is outside `draft | stable | deprecated`, so it is
@@ -314,14 +315,14 @@ the token's restriction stands in the SQL of both searches from the first bound.
 `TestTokenBundleRestrictionHoldsInEverySearchMode` and the default exclusion of
 non-current concepts are not negotiable. The word search names no language:
 pg_textsearch runs under `simple`, and a language's rule never enters the code;
-the normalisation of `CAPSA_FTS_NORM`, on by default — the product's own stemmer,
-which stems Russian alone — is the one exception. Each search is one query; its
+the normalisation of `CAPSA_FTS_NORM`, on by default — the product's own
+stemmers, of Russian and of English — is the one exception. Each search is one query; its
 error carries the SQLSTATE class alone, never the server's message (rule 1).
 Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
 The store on PostgreSQL is measured the same way, and its figures stand in the
 same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 with
-`CAPSA_FTS_NORM=0`, and 60.0 % and 0.420 under the default (2026-12-11); no
+`CAPSA_FTS_NORM=0`, and 60.0 % and 0.427 under the default (2026-12-12); no
 figure of the vector search stands there yet. A
 number is written only after it is measured, with its day and its conditions,
 and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
@@ -457,7 +458,8 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   database whose storage has fsync off. A server that does not answer, and an
   index that exists with another definition, are failures: `ready: false`.
 - With `CAPSA_FTS_NORM=0` a word is matched whole: no prefix, no stemming
-  (`backend` finds `backend_runet_ip`). Under the default a Russian word is
+  (`backend` finds `backend_runet_ip`). Under the default a Russian word or an
+  English word is
   found by its stem, in any case or form, and an identifier is cut at its
   boundaries — a lower-case letter before an upper-case one, a digit beside a
   letter — so `memoryList` is found by `list` and `bge3` by `3`. A
