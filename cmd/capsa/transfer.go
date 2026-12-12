@@ -1,0 +1,536 @@
+package main
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa/internal/service"
+)
+
+// The client of the HTTP API. With CAPSA_SERVER_URL named and no database, `capsa import` and `capsa export`
+// walk through the two operations of /api/v1 that carry a bundle: the same flags, the same document, the
+// same exit codes and the same refusals as against a database. The archive is the route's — a tar archive in
+// gzip of regular files under names relative to the root — read from the directory as the scan reads it, and
+// written into the directory through an os.Root.
+
+const (
+	databaseEnv = "CAPSA_DATABASE_URL"
+	// apiMIME is the body of an import and the answer of an export.
+	apiMIME = "application/gzip"
+	// apiExportMeta is the first entry of an export's archive: its cursors and what it removed.
+	apiExportMeta = ".capsa/export.json"
+	// apiIndex is the bundle's root index.md, as the archive carries it.
+	apiIndex = "index.md"
+	// maxEntry is the most bytes one entry of an export's archive takes: a concept's file is far smaller,
+	// and a server that names more is not answered with the memory for it.
+	maxEntry = 64 << 20
+	// maxDetail is the most bytes read of an answer's detail.
+	maxDetail = 64 << 10
+	// serverIndexing is what an import's document says of who embeds the chunks left pending.
+	serverIndexing = "server"
+	// archiveMode is every entry's mode; its time is zero.
+	archiveMode = 0o644
+)
+
+// The query of an import is the command's flags; since is an export's.
+const (
+	keyPrune        = "prune"
+	keyWrap         = "wrap"
+	keyYes          = "yes"
+	keyAllowSecrets = "allow-secrets"
+	keyExclude      = "exclude"
+	keySince        = "since"
+)
+
+// remote is the client of a capsa server's HTTP API: the base address CAPSA_SERVER_URL names and the token
+// CAPSA_TOKEN names. The token is sent as the bearer and reaches no error: a server not reached names the
+// setting alone.
+type remote struct {
+	base  string
+	token string
+}
+
+// clientOf is the door of the server for a command that walks through it — the configuration named it.
+// A token is required, as `capsa mcp` requires one.
+func (c *cli) clientOf() (*remote, error) {
+	plain := strings.TrimSpace(os.Getenv(tokenEnv))
+	if plain == "" {
+		return nil, usagef("%s is required against a server: mint a token where the database is "+
+			"(`capsa token create --name agent --scopes read,write`) and set it in this process's environment", tokenEnv)
+	}
+	return &remote{base: strings.TrimRight(c.cfg.ServerURL, "/"), token: plain}, nil
+}
+
+// send makes one request with the bearer. A server not reached is an error naming CAPSA_SERVER_URL and the
+// network's own reason — never the token, which travels in a header.
+func (r *remote) send(req *http.Request) (*http.Response, error) {
+	req.Header.Set("Authorization", "Bearer "+r.token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not reached: %s", serverEnv, netReason(err))
+	}
+	return res, nil
+}
+
+// netReason is why a request did not arrive: the network's text, without the address the library repeats.
+func netReason(err error) error {
+	var u *url.Error
+	if errors.As(err, &u) {
+		return u.Err
+	}
+	return err
+}
+
+// refusal is what the server answered with a status that is not success: the detail of the door's own body
+// ({"detail": …}) when there is one, else the status alone. The import's refusals over HTTP are the local
+// import's texts — the secret gate's among them — and a 404 or a 403 is the door's.
+type refusal struct {
+	status int
+	detail string
+}
+
+func (a refusal) Error() string {
+	if a.detail != "" {
+		return a.detail
+	}
+	return "the server answers " + strconv.Itoa(a.status) + " " + http.StatusText(a.status)
+}
+
+// readRefusal reads a status that is not success. A body that is not the door's own says nothing: its text
+// is not shown.
+func readRefusal(res *http.Response) error {
+	defer func() { _ = res.Body.Close() }()
+	a := refusal{status: res.StatusCode}
+	if mt, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return a
+	}
+	var body struct {
+		Detail string `json:"detail"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxDetail)).Decode(&body); err != nil {
+		return a
+	}
+	a.detail = body.Detail
+	return a
+}
+
+// importRemote is `capsa import` against a server: the directory as the scan reads it — every regular file
+// under the root whose path has no segment beginning with a dot — streamed as the route's archive with the
+// flags in the query, from no temporary file. The route's document is on stdout as the local command prints
+// its own; the pending chunks are the server's worker's, and nothing is embedded here.
+func importRemote(cmd *cobra.Command, c *cli, dir, slug string, opts service.ImportOptions) error {
+	cl, err := c.clientOf()
+	if err != nil {
+		return err
+	}
+	// The sidecar's vectors are not carried by the route: said, and the import goes on without them.
+	if _, err := os.Lstat(filepath.Join(dir, service.VectorsFile)); err == nil {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "vectors: %s is not carried over HTTP: the chunks whose vectors it holds "+
+			"are embedded by the server — import the directory where the database is to store them\n", service.VectorsFile)
+	}
+	links, err := linksUnder(dir)
+	if err != nil {
+		return fmt.Errorf("import: %w", err)
+	}
+	if links > 0 {
+		return fmt.Errorf("import: the directory holds %d symbolic link(s): over HTTP an import carries files alone — "+
+			"import it where the database is, or remove the link(s)", links)
+	}
+	st, err := cl.postArchive(cmd, slug, importQuery(opts), dir)
+	if err != nil {
+		return fmt.Errorf("import: %w", err)
+	}
+	printJSON(importReport{ImportStats: st, Indexing: serverIndexing})
+	noteLint(cmd.ErrOrStderr(), st.Lint)
+	// A prune refused above the line is no failed import: the files are stored, the document is whole and the
+	// refusal is the command's error. The route's document carries the count, never a path.
+	if st.Prune != nil && st.Prune.NeedsYes {
+		return fmt.Errorf("import: %w", &service.PruneNeedsYesError{WouldDelete: st.Prune.WouldDelete, Of: st.Prune.Of})
+	}
+	if !st.Complete {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "the import did not finish: import again to finish")
+		return fmt.Errorf("import: the run stopped after it changed something")
+	}
+	if st.Created+st.Updated > 0 {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "the search statistics were not refreshed: over HTTP that is the server's, not this command's")
+	}
+	return nil
+}
+
+// importQuery is the query of an import: the command's flags, a true flag alone — false is the route's default.
+func importQuery(opts service.ImportOptions) url.Values {
+	q := url.Values{}
+	for key, on := range map[string]bool{keyPrune: opts.Prune, keyWrap: opts.Wrap, keyYes: opts.Yes, keyAllowSecrets: opts.AllowSecrets} {
+		if on {
+			q.Set(key, "true")
+		}
+	}
+	for _, pattern := range opts.Exclude {
+		q.Add(keyExclude, pattern)
+	}
+	return q
+}
+
+// postArchive sends the directory as the archive of an import and reads the route's document. The body is
+// the walk itself: the directory is packed as it is read, in a goroutine of its own, and the request's end
+// closes it. A walk that fails is the error, whoever answered first.
+func (r *remote) postArchive(cmd *cobra.Command, slug string, q url.Values, dir string) (service.ImportStats, error) {
+	var st service.ImportStats
+	pr, pw := io.Pipe()
+	packed := make(chan error, 1)
+	go func() { packed <- packDir(pw, dir) }()
+	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPost, r.bundleURL(slug, "import", q), pr)
+	if err != nil {
+		_ = pr.Close()
+		<-packed
+		return st, err
+	}
+	req.Header.Set("Content-Type", apiMIME)
+	res, err := r.send(req)
+	_ = pr.Close() // the walk ends when the request does
+	walkErr := <-packed
+	if err != nil {
+		if walkErr != nil && !errors.Is(walkErr, io.ErrClosedPipe) {
+			return st, walkErr
+		}
+		return st, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return st, readRefusal(res)
+	}
+	if walkErr != nil {
+		return st, walkErr
+	}
+	if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
+		return st, fmt.Errorf("the server's answer is not the import's document: %w", err)
+	}
+	return st, nil
+}
+
+// bundleURL is the address of one of the two operations that carry a bundle.
+func (r *remote) bundleURL(slug, operation string, q url.Values) string {
+	u := r.base + "/api/v1/bundles/" + url.PathEscape(slug) + "/" + operation
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	return u
+}
+
+// packDir writes the directory as the route's archive to w — one regular file an entry under its name
+// relative to the root, `/` between its parts, in the walk's order — and closes w with the walk's error
+// when there is one. A file is copied as it is read: nothing is held but a buffer, and no temporary file.
+func packDir(w *io.PipeWriter, dir string) error {
+	zw := gzip.NewWriter(w)
+	tw := tar.NewWriter(zw)
+	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
+		return putFile(tw, rt, rel, d)
+	})
+	if err == nil {
+		err = tw.Close()
+	}
+	if err == nil {
+		err = zw.Close()
+	}
+	_ = w.CloseWithError(err)
+	return err
+}
+
+// walkFiles walks the directory as the scan reads it and calls visit for every file under the root: a
+// dot-path is not part of the bundle (§3.1), the root itself is the bundle however it was named. Every
+// read goes through an os.Root, as the scan's do: a link swapped in under the walk cannot lead outside it.
+func walkFiles(dir string, visit func(rt *os.Root, rel string, d fs.DirEntry) error) error {
+	root := filepath.Clean(dir)
+	if canonical, err := filepath.EvalSymlinks(root); err == nil {
+		root = canonical // the root may itself be a link: it is the directory the person named
+	}
+	rt, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rt.Close() }()
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root && strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if p != root && strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		return visit(rt, filepath.ToSlash(rel), d)
+	})
+}
+
+// linksUnder counts the symbolic links under the directory that the scan would skip; a dot-path's are not
+// part of the bundle. It is asked before anything is sent: an import over HTTP carries files alone.
+func linksUnder(dir string) (int, error) {
+	links := 0
+	err := walkFiles(dir, func(_ *os.Root, _ string, d fs.DirEntry) error {
+		if d.Type()&fs.ModeSymlink != 0 {
+			links++
+		}
+		return nil
+	})
+	return links, err
+}
+
+// putFile is one file of the archive: its header — a regular file, 0644, no time — then its bytes as the
+// root gives them. A link met here was swapped in after the walk that refused the directory's; it is not read.
+func putFile(tw *tar.Writer, rt *os.Root, rel string, d fs.DirEntry) error {
+	if !d.Type().IsRegular() {
+		return fmt.Errorf("%s is not a regular file: over HTTP an import carries files alone", rel)
+	}
+	info, err := d.Info()
+	if err != nil {
+		return err
+	}
+	f, err := rt.Open(rel)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if err := tw.WriteHeader(&tar.Header{Name: rel, Typeflag: tar.TypeReg, Mode: archiveMode, Size: info.Size()}); err != nil {
+		return err
+	}
+	n, err := io.Copy(tw, f)
+	if err != nil {
+		return err
+	}
+	if n != info.Size() {
+		return fmt.Errorf("%s changed while it was read", rel)
+	}
+	return nil
+}
+
+// exportRemote is `capsa export` against a server: the directory rule is asked before the request, the
+// archive is unpacked through an os.Root and written as an export into a directory writes it, and the
+// document is the local command's — the numbers the client's own, what it wrote and removed.
+func exportRemote(cmd *cobra.Command, c *cli, slug, dir string, from int64, withSince, yes, vectors bool) error {
+	if vectors {
+		return usagef("--vectors needs the database: the route carries files alone — run the export where the database is "+
+			"(unset %s, name %s)", serverEnv, databaseEnv)
+	}
+	cl, err := c.clientOf()
+	if err != nil {
+		return err
+	}
+	if err := service.ExportDirState(dir, yes); err != nil {
+		return exportDirError(err)
+	}
+	files, err := service.OpenExportDir(dir)
+	if err != nil {
+		return fmt.Errorf("export: %w", err)
+	}
+	defer func() { _ = files.Close() }()
+	q := url.Values{}
+	if withSince {
+		q.Set(keySince, strconv.FormatInt(from, 10))
+	}
+	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, cl.bundleURL(slug, "export", q), nil)
+	if err != nil {
+		return fmt.Errorf("export: %w", err)
+	}
+	res, err := cl.send(req)
+	if err != nil {
+		return fmt.Errorf("export: %w", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("export: %w", readRefusal(res))
+	}
+	if mt, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err != nil || mt != apiMIME {
+		return fmt.Errorf("export: the server answers %q, not an export's archive (%s)", res.Header.Get("Content-Type"), apiMIME)
+	}
+	n, err := unpackExport(res.Body, files)
+	if err != nil {
+		return fmt.Errorf("export: %w", err)
+	}
+	printJSON(exportDocument(slug, dir, n, withSince))
+	return nil
+}
+
+// exportDirError is the directory rule's refusal, worded as the local command words it.
+func exportDirError(err error) error {
+	if errors.Is(err, service.ErrDirNotEmpty) {
+		return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+	}
+	return fmt.Errorf("export: %w", err)
+}
+
+// exportDocument is what `capsa export` prints against a server: the local command's document — the count
+// for a whole export, ExportDelta's numbers for one with --since.
+func exportDocument(slug, dir string, n *exportNumbers, withSince bool) map[string]any {
+	doc := map[string]any{"slug": slug, cursorKey: n.cursor, "dir": dir, "vectors": exportVectorsDoc{}}
+	if withSince {
+		doc["since"], doc["changed"] = n.since, n.changed
+		doc["written"], doc["removed"], doc["whole_bundle"] = n.written, n.removed, n.whole
+	} else {
+		doc["concepts"] = n.files
+	}
+	return doc
+}
+
+// exportNumbers is what the client counted writing an export's archive: the cursors of the export's entry,
+// the concept files it received, and what it wrote and removed.
+type exportNumbers struct {
+	since   int64
+	cursor  int64
+	whole   bool
+	files   int
+	written int
+	removed int
+	// changed is the concept files the archive carried and the removed paths it named.
+	changed int
+}
+
+// errNotRoute is an archive that is not what the route answers.
+func errNotRoute(what string) error {
+	return fmt.Errorf("the archive is not an export's: %s", what)
+}
+
+// unpackExport writes the archive of an export into the directory as an export into a directory writes it.
+// The first entry, .capsa/export.json, is read and never written; the files of the removed concepts go
+// first, the empty directories too; then each concept's file — left alone when the one there has the same
+// bytes — and index.md as the archive has it. An archive that is not what the route answers — no entry of
+// its own first, a name that is not a plain relative path of a .md file, an entry that is not a regular
+// file, a cut stream — ends the export with nothing more written.
+func unpackExport(body io.Reader, files *service.Files) (*exportNumbers, error) {
+	zr, err := gzip.NewReader(body)
+	if err != nil {
+		return nil, errNotRoute("not in gzip")
+	}
+	tr := tar.NewReader(zr)
+	n := &exportNumbers{}
+	head, err := exportHead(tr)
+	if err != nil {
+		return nil, err
+	}
+	n.since, n.cursor, n.whole = head.Since, head.Cursor, head.Whole
+	if err := removeGone(files, head.Removed, n); err != nil {
+		return nil, err
+	}
+	sawIndex, err := writeEntries(tr, files, n)
+	if err != nil {
+		return nil, err
+	}
+	if !sawIndex {
+		return nil, errNotRoute(apiIndex + " is missing")
+	}
+	// The gzip is read to its end: a stream that was cut does not read as a whole archive.
+	if _, err := io.Copy(io.Discard, zr); err != nil {
+		return nil, errNotRoute("it ends early")
+	}
+	n.changed = n.files + len(head.Removed)
+	return n, nil
+}
+
+// exportHead reads the archive's first entry, .capsa/export.json: the export's cursors and what it removed.
+func exportHead(tr *tar.Reader) (service.ExportHead, error) {
+	var head service.ExportHead
+	hdr, err := tr.Next()
+	if err != nil || hdr.Typeflag != tar.TypeReg || hdr.Name != apiExportMeta {
+		return head, errNotRoute("its first entry is not " + apiExportMeta)
+	}
+	if hdr.Size > maxDetail {
+		return head, errNotRoute(apiExportMeta + " is over its size")
+	}
+	if err := json.NewDecoder(io.LimitReader(tr, maxDetail)).Decode(&head); err != nil {
+		return head, errNotRoute(apiExportMeta + " is not the export's entry")
+	}
+	return head, nil
+}
+
+// removeGone takes the files of the removed concepts away, and counts the ones that were there. A path that
+// is not a plain concept's path is refused before anything is removed.
+func removeGone(files *service.Files, removed []string, n *exportNumbers) error {
+	for _, p := range removed {
+		if !plainPath(p) {
+			return errNotRoute(apiExportMeta + " names a path that is not a concept's")
+		}
+		gone, err := files.Remove(p)
+		if err != nil {
+			return err
+		}
+		if gone {
+			n.removed++
+		}
+	}
+	return nil
+}
+
+// writeEntries writes every entry after the first: a regular file under a plain relative name of a .md file.
+// It says whether index.md was among them.
+func writeEntries(tr *tar.Reader, files *service.Files, n *exportNumbers) (bool, error) {
+	sawIndex := false
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return sawIndex, nil
+		}
+		if err != nil {
+			return false, errNotRoute("it ends early")
+		}
+		if hdr.Typeflag != tar.TypeReg || !entryName(hdr.Name) || hdr.Size > maxEntry {
+			return false, errNotRoute("an entry that is not one of the route's")
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, maxEntry+1))
+		if err != nil || len(data) > maxEntry {
+			return false, errNotRoute("an entry that could not be read to its end")
+		}
+		wrote, err := files.Put(hdr.Name, data)
+		if err != nil {
+			return false, err
+		}
+		sawIndex = sawIndex || hdr.Name == apiIndex
+		if hdr.Name != apiIndex {
+			n.files++
+		}
+		if wrote {
+			n.written++
+		}
+	}
+}
+
+// entryName says whether name is a file the route puts in an export's archive: index.md or a concept's
+// <path>.md, a plain relative path — / between its parts, no empty part, no . or .., no leading slash.
+func entryName(name string) bool {
+	return name != apiExportMeta && strings.HasSuffix(name, ".md") && plainPath(strings.TrimSuffix(name, ".md"))
+}
+
+// plainPath says whether p is a plain relative path: / between its parts, no empty part, no . or .., no
+// leading slash, no backslash.
+func plainPath(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || path.Clean(p) != p {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
