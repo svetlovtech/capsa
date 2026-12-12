@@ -199,11 +199,15 @@ func (s *Store) RenewTaskLease(ctx context.Context, baseID string, conceptID int
 }
 
 // ReleaseTaskLease removes the lease of the task when it is the token's, a ran-out one too. No lease of that token
-// answers false. The base's registry row is held FOR SHARE to the end, as a renewal's.
-func (s *Store) ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error) {
+// answers false. The base's registry row — found by the base's id, as a renewal finds it, and never through the
+// concept — is held FOR SHARE to the end (holdBase): a release that waited for a move of the base answers ErrMoved,
+// and so does one whose base moved after the caller read the task, when nothing of the concept is left in the home
+// to find the base by. Read as a task that is gone, that release answered "nothing released", and the caller left a
+// lease that stood live in the base's database until it ran out.
+func (s *Store) ReleaseTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string) (bool, error) {
 	released := false
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		if err := holdConceptBase(ctx, tx, conceptID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := holdBase(ctx, tx, baseID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("release task lease: %w", err)
 		}
 		res, err := tx.ExecContext(ctx, releaseOne, conceptID, tokenID)

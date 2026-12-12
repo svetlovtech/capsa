@@ -178,16 +178,16 @@ func claimLifecycle(t *testing.T, r store.Store) {
 	assert.Equal(t, tokenID(2), leases[1].TokenID)
 
 	// Release: only the holder's token removes the lease.
-	ok, err = r.ReleaseTaskLease(ctx, ranOut, tokenID(1))
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, ranOut, tokenID(1))
 	require.NoError(t, err)
 	assert.False(t, ok, "not this token's lease")
-	ok, err = r.ReleaseTaskLease(ctx, ranOut, tokenID(2))
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, ranOut, tokenID(2))
 	require.NoError(t, err)
 	assert.True(t, ok)
 	_, ok, err = r.GetTaskLease(ctx, ranOut)
 	require.NoError(t, err)
 	assert.False(t, ok, "released")
-	ok, err = r.ReleaseTaskLease(ctx, ranOut, tokenID(2))
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, ranOut, tokenID(2))
 	require.NoError(t, err)
 	assert.False(t, ok, "released already: nothing to release")
 }
@@ -207,7 +207,7 @@ func renewAndReleaseAreTheHolders(t *testing.T, r store.Store) {
 	require.NoError(t, err)
 	assert.False(t, ok, "another token cannot renew")
 	assert.Equal(t, before, leaseOf(t, r, live).LeaseUntil, "and its request wrote nothing")
-	ok, err = r.ReleaseTaskLease(t.Context(), live, "rival")
+	ok, err = r.ReleaseTaskLease(t.Context(), b.ID, live, "rival")
 	require.NoError(t, err)
 	assert.False(t, ok, "another token cannot release")
 	got := leaseOf(t, r, live)
@@ -215,13 +215,13 @@ func renewAndReleaseAreTheHolders(t *testing.T, r store.Store) {
 	assert.Equal(t, "the holder", got.Holder)
 
 	// A ran-out lease still names its holder, and only that holder releases it.
-	ok, err = r.ReleaseTaskLease(t.Context(), ranOut, "rival")
+	ok, err = r.ReleaseTaskLease(t.Context(), b.ID, ranOut, "rival")
 	require.NoError(t, err)
 	assert.False(t, ok)
 	got = leaseOf(t, r, ranOut)
 	assert.False(t, got.Live)
 	assert.Equal(t, "the holder", got.Holder, "a lease that ran out names its holder")
-	ok, err = r.ReleaseTaskLease(t.Context(), ranOut, "owner")
+	ok, err = r.ReleaseTaskLease(t.Context(), b.ID, ranOut, "owner")
 	require.NoError(t, err)
 	assert.True(t, ok, "a ran-out lease is its holder's to release")
 }

@@ -159,8 +159,11 @@ type Store interface {
 	RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error)
 	ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration, opts ...SendOption) (TaskLease, bool, error)
 	ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
+	// RenewTaskLease and ReleaseTaskLease hold the base's registry row, found by the base's id, for their
+	// transaction: one whose base moved answers ErrMoved and writes nothing, for the caller to send it to the
+	// base's database.
 	RenewTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error)
-	ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error)
+	ReleaseTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string) (bool, error)
 	CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error)
 	CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error)
 	// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt nil is no expiry.

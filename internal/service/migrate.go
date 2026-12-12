@@ -289,29 +289,16 @@ func (s *Service) askMoved(ctx context.Context, b *store.Bundle, moved bool) (*s
 	return current, repo, nil
 }
 
-// releaseMoved releases a task's lease in the database the registry names for the base the task stands in: the
-// task's status was written there — a move of the base took it while the write waited — and the caller holds the
-// store it read the task in. The base is found by its id among the registry's rows. Without the caller's
-// cancellation, as the release's.
-func (s *Service) releaseMoved(ctx context.Context, c *store.Concept, tok *store.Token) (bool, error) {
+// releaseMoved releases a task's lease in the database the registry names for its base: the home's store answered
+// ErrMoved — the base was moved after the caller read the task, or while a write of its status waited — and the
+// lease stands there. The base is the one the caller read, and its row is read again as for a write sent again
+// (movedTo): the same base by its id, never another under the slug. Without the caller's cancellation, as the
+// release's.
+func (s *Service) releaseMoved(ctx context.Context, b *store.Bundle, conceptID int64, tok *store.Token) (bool, error) {
 	ctx = context.WithoutCancel(ctx)
-	rows, err := s.repo.ListBundles(ctx, "")
+	_, repo, err := s.movedTo(ctx, b)
 	if err != nil {
-		return false, fmt.Errorf("list bundles: %w", err)
+		return false, err
 	}
-	for i := range rows {
-		if rows[i].ID != c.BundleID {
-			continue
-		}
-		_, repo, err := s.movedTo(ctx, &rows[i].Bundle)
-		if err != nil {
-			return false, err
-		}
-		gone, err := repo.ReleaseTaskLease(ctx, c.ID, tok.ID)
-		if err != nil {
-			return false, fmt.Errorf("release the lease in the base's database: %w", err)
-		}
-		return gone, nil
-	}
-	return false, fmt.Errorf("the base of the task %s: %w", c.BundleID, ErrNoBundle)
+	return repo.ReleaseTaskLease(ctx, b.ID, conceptID, tok.ID)
 }

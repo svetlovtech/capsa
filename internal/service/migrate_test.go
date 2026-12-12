@@ -609,6 +609,185 @@ func TestARenewalWhoseBaseMovedAfterTheTasksReadIsMadeInTheBasesDatabase(t *test
 	assert.True(t, leases[0].LeaseUntil.After(claimed.LeaseUntil), "renewed there")
 }
 
+// storeOfMoved is the base's row as the registry stands now, and the store of the database it names.
+func storeOfMoved(t *testing.T, svc *Service, slug string) (*store.Bundle, store.Store) {
+	t.Helper()
+	current, err := svc.bundle(t.Context(), slug)
+	require.NoError(t, err)
+	repo, err := svc.storeOf(t.Context(), current)
+	require.NoError(t, err)
+	return current, repo
+}
+
+// moveAfterLease is the home's store of a transition that ends in a lease's release — a release of its own, a
+// completion, a failure —, with the seam armed on the task's lease: the service reads the task and its lease from
+// the home, and the move is committed before the caller gets the lease's answer. It names, for the test, what the
+// home's store answered the release.
+type moveAfterLease struct {
+	store.Store
+	armed    atomic.Bool
+	moved    func() error
+	answered error
+}
+
+func (m *moveAfterLease) GetTaskLease(ctx context.Context, conceptID int64) (store.TaskLease, bool, error) {
+	lease, has, err := m.Store.GetTaskLease(ctx, conceptID)
+	if err == nil && m.armed.CompareAndSwap(true, false) {
+		err = m.moved()
+	}
+	return lease, has, err
+}
+
+func (m *moveAfterLease) ReleaseTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string) (bool, error) {
+	gone, err := m.Store.ReleaseTaskLease(ctx, baseID, conceptID, tokenID)
+	m.answered = err
+	return gone, err
+}
+
+// A lease's release after its base moved between the task's read and the release — a release of its own, a
+// completion and a failure alike. The move commits after the service read the task and its lease from the home; the
+// status is written in the base's database, and the home's store answers ErrMoved at the registry's row — the
+// base's, read by its id, with no concept left to find it by —, so the lease is released there too. Before, the
+// store read the task as gone and answered "nothing released": the lease stood live in the base's database until
+// it ran out, and the task — open again — could not be claimed meanwhile.
+func TestALeaseIsReleasedInTheBasesDatabaseWhenItsBaseMovedAfterTheTasksRead(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	seam := &moveAfterLease{Store: home}
+	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	worker := token(t, svc, store.ScopeWrite)
+	cases := []struct {
+		name       string
+		slug       string
+		status     string // what the transition writes
+		transition func(ctx context.Context, slug string) error
+	}{
+		{name: "a release", slug: "window-release", status: okf.TaskOpen, transition: func(ctx context.Context, slug string) error {
+			_, err := svc.ReleaseTask(ctx, worker, slug, "tasks/one", "")
+			return err
+		}},
+		{name: "a completion", slug: "window-complete", status: okf.TaskDone, transition: func(ctx context.Context, slug string) error {
+			_, err := svc.CompleteTask(ctx, worker, slug, "tasks/one", "")
+			return err
+		}},
+		{name: "a failure", slug: "window-fail", status: okf.TaskFailed, transition: func(ctx context.Context, slug string) error {
+			_, err := svc.FailTask(ctx, worker, slug, "tasks/one", "", "it did not work")
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			b, err := older.CreateBundle(ctx, "agent", tc.slug, "", "")
+			require.NoError(t, err)
+			dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+			_, err = svc.TaskCreate(ctx, worker, tc.slug, TaskInput{Path: "tasks/one", Title: "one", Body: "do one"})
+			require.NoError(t, err)
+			_, err = svc.ClaimTask(ctx, worker, tc.slug, "tasks/one", "")
+			require.NoError(t, err)
+
+			// The seam: the move is committed between the lease's read and the write.
+			seam.armed.Store(true)
+			seam.moved = func() error {
+				_, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{tc.slug}, true)
+				return err
+			}
+			require.NoError(t, tc.transition(ctx, tc.slug))
+			require.ErrorIs(t, seam.answered, store.ErrMoved, "the home's store named the move, with no concept of the base left to find it by")
+			assert.Zero(t, homeConcepts(t, home, tc.slug))
+
+			// The status is the transition's and the lease is gone, in the base's database.
+			_, repo := storeOfMoved(t, svc, tc.slug)
+			leases, err := repo.ListTaskLeases(ctx, b.ID)
+			require.NoError(t, err)
+			assert.Empty(t, leases, "the lease is gone from the base's database")
+			c, err := repo.GetConcept(ctx, b.ID, "tasks/one")
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, c.Status, "written in the base's database")
+			if tc.status == okf.TaskOpen {
+				// Open and free: the next claim lands, and the one refused before the fix is not met.
+				_, err = svc.ClaimTask(ctx, worker, tc.slug, "tasks/one", "")
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// moveAfterClaim is the home's store of a claim whose base moves between the lease's taking and the status write:
+// with the seam armed, the claim is answered from the home, and the move is committed before the caller gets that
+// answer. It names, for the test, what the home's store answered the release of the lease.
+type moveAfterClaim struct {
+	store.Store
+	armed    atomic.Bool
+	moved    func() error
+	answered error
+}
+
+func (m *moveAfterClaim) ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
+	got, ok, err := m.Store.ClaimTaskRowBy(ctx, conceptID, tokenID, who, lease, opts...)
+	if ok && err == nil && m.armed.CompareAndSwap(true, false) {
+		err = m.moved()
+	}
+	return got, ok, err
+}
+
+func (m *moveAfterClaim) ReleaseTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string) (bool, error) {
+	gone, err := m.Store.ReleaseTaskLease(ctx, baseID, conceptID, tokenID)
+	m.answered = err
+	return gone, err
+}
+
+// A claim whose base moved between the lease's taking and the status write: the lease is taken in the home and
+// copied to the base's database with it, the task is gone from the home when the claim reads it again, and the
+// claim is undone — the lease is released in the base's database, the home's store having named the move at the
+// registry's row. The status is not written and the answer is the task's absence, once. Before, the release of the
+// undo found nothing in the home: the lease stood live in the base's database and the task, open there, was refused
+// as claimed until it ran out.
+func TestAClaimUndoneAfterItsBaseMovedLeavesNoLeaseInTheBasesDatabase(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	const slug = "window-claim"
+	b, err := older.CreateBundle(t.Context(), "agent", slug, "", "")
+	require.NoError(t, err)
+	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	seam := &moveAfterClaim{Store: home}
+	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	worker := token(t, svc, store.ScopeWrite)
+	ctx := t.Context()
+	_, err = svc.TaskCreate(ctx, worker, slug, TaskInput{Path: "tasks/one", Title: "one", Body: "do one"})
+	require.NoError(t, err)
+
+	// The seam: the move is committed between the lease's taking and the status write.
+	seam.armed.Store(true)
+	seam.moved = func() error {
+		_, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{slug}, true)
+		return err
+	}
+	_, err = svc.ClaimTask(ctx, worker, slug, "tasks/one", "")
+	require.Error(t, err, "the status was not written: the task is gone from the home")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, seam.answered, store.ErrMoved, "the home's store named the move, with no concept of the base left to find it by")
+	assert.Zero(t, homeConcepts(t, home, slug))
+
+	// The task stands open in the base's database, and no lease holds it.
+	_, repo := storeOfMoved(t, svc, slug)
+	leases, err := repo.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Empty(t, leases, "the lease of the undone claim is gone from the base's database")
+	c, err := repo.GetConcept(ctx, b.ID, "tasks/one")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskOpen, c.Status)
+	claimed, err := svc.ClaimTask(ctx, worker, slug, "tasks/one", "")
+	require.NoError(t, err, "open and free: the next claim lands in the base's database")
+	assert.Equal(t, okf.TaskInProgress, claimed.Status)
+}
+
 // movedDuringPass is a store of the registry's two bases for the relink pass, with no server under it: a method it
 // does not name was never asked. The first was moved into a database of its own before the pass reached it, so the
 // home's store answers ErrMoved for it; it names the bundles the pass asked, in its order.

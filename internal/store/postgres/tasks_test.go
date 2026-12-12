@@ -77,10 +77,10 @@ func TestTaskClaimHoldsTheLease(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, renewed.LeaseUntil.After(got.LeaseUntil), "the holder's renewal extends the lease")
 
-	ok, err = r.ReleaseTaskLease(ctx, task.ID, "tok2")
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, task.ID, "tok2")
 	require.NoError(t, err)
 	assert.False(t, ok, "another token releases nothing")
-	ok, err = r.ReleaseTaskLease(ctx, task.ID, "tok1")
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, task.ID, "tok1")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	_, ok, err = r.GetTaskLease(ctx, task.ID)

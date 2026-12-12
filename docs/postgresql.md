@@ -459,7 +459,10 @@ none.
   the base the write was allowed to and no other one under the same slug. A
   lease's renewal answers it too when the move committed after the caller
   read the task: its guard asks the registry by the base's id, never through
-  the concept, of which the home keeps nothing then. An
+  the concept, of which the home keeps nothing then. The lease's release
+  answers it by the same guard — after a release, a completion or a failure,
+  and after a claim that is undone —, and the lease is released in the
+  database the registry names: none stays live there until it runs out. An
   export with `--since` from a cursor below the move's number is refused,
   naming the remedy: a whole export of the base, once, into an empty
   directory — what changed before the move is not in the feed an export

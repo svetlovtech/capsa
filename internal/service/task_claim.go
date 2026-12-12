@@ -182,17 +182,17 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 	lease := &got.TaskLease
 	c, err := s.task(ctx, repo, b, got.Path)
 	if err != nil {
-		s.undoClaim(ctx, repo, lease.ConceptID, got.Path, tok)
+		s.undoClaim(ctx, repo, b, lease.ConceptID, got.Path, tok)
 		return nil, err
 	}
 	if st := okf.TaskStatusOf(c.Status); st != okf.TaskOpen && st != okf.TaskInProgress {
-		s.undoClaim(ctx, repo, c.ID, c.Path, tok)
+		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
 	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
 		inBundle(b), justRead(c), auditAs("task.claim", withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
-		s.undoClaim(ctx, repo, c.ID, c.Path, tok)
+		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
 		return nil, err
 	}
 	// The journal's head came back in the claim's own request: no request more is sent for it.
@@ -201,10 +201,16 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 }
 
 // undoClaim gives a lease back when its claim could not be written, and says so when even that
-// failed: the janitor sweeps the lease once it expires. The release runs without the caller's cancellation.
-func (s *Service) undoClaim(ctx context.Context, repo store.Store, conceptID int64, conceptPath string, tok *store.Token) {
+// failed: the janitor sweeps the lease once it expires. The release runs without the caller's cancellation. The
+// base may have moved between the lease's taking and the status write — the task is gone from the home's rows
+// then —: the home's store answers ErrMoved and the lease is released in the base's database.
+func (s *Service) undoClaim(ctx context.Context, repo store.Store, b *store.Bundle, conceptID int64, conceptPath string, tok *store.Token) {
 	ctx = context.WithoutCancel(ctx)
-	if _, err := repo.ReleaseTaskLease(ctx, conceptID, tok.ID); err != nil {
+	_, err := repo.ReleaseTaskLease(ctx, b.ID, conceptID, tok.ID)
+	if errors.Is(err, store.ErrMoved) {
+		_, err = s.releaseMoved(ctx, b, conceptID, tok)
+	}
+	if err != nil {
 		s.logger.Warn("capsa: task claim not written, its lease stays until it expires", "path", conceptPath, "error", err)
 	}
 }
@@ -299,7 +305,7 @@ func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, c
 	if err != nil {
 		return nil, err
 	}
-	s.releaseQuietly(ctx, repo, c, tok, releaseReleased)
+	s.releaseQuietly(ctx, repo, b, c, tok, releaseReleased)
 	return out, nil
 }
 
@@ -376,12 +382,13 @@ func (s *Service) leaseLost(ctx context.Context, repo store.Store, c *store.Conc
 
 // releaseQuietly deletes the lease once a status write landed, and only says so when that failed:
 // the janitor sweeps an expired lease whatever the status of its task. A lease it took is counted by
-// the reason that released it. The status may have been written in the base's database — a move of the
-// base took it while the write waited — while repo is the home's: the lease is released there then.
-func (s *Service) releaseQuietly(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token, reason string) {
-	gone, err := repo.ReleaseTaskLease(context.WithoutCancel(ctx), c.ID, tok.ID)
+// the reason that released it. The status may have been written in the base's database — the base was
+// moved after the task was read, or while the write waited — while repo is the home's: the home answers ErrMoved
+// at the registry's row, found by the base's id, and the lease is released there (releaseMoved).
+func (s *Service) releaseQuietly(ctx context.Context, repo store.Store, b *store.Bundle, c *store.Concept, tok *store.Token, reason string) {
+	gone, err := repo.ReleaseTaskLease(context.WithoutCancel(ctx), b.ID, c.ID, tok.ID)
 	if errors.Is(err, store.ErrMoved) {
-		gone, err = s.releaseMoved(ctx, c, tok)
+		gone, err = s.releaseMoved(ctx, b, c.ID, tok)
 	}
 	switch {
 	case err != nil:
