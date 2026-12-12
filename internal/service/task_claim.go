@@ -270,7 +270,7 @@ func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, c
 	if err != nil {
 		return nil, err
 	}
-	s.releaseQuietly(ctx, c, tok)
+	s.releaseQuietly(ctx, c, tok, releaseReleased)
 	return out, nil
 }
 
@@ -346,10 +346,15 @@ func (s *Service) leaseLost(ctx context.Context, c *store.Concept, tok *store.To
 }
 
 // releaseQuietly deletes the lease once a status write landed, and only says so when that failed:
-// the janitor sweeps an expired lease whatever the status of its task.
-func (s *Service) releaseQuietly(ctx context.Context, c *store.Concept, tok *store.Token) {
-	if _, err := s.repo.ReleaseTaskLease(context.WithoutCancel(ctx), c.ID, tok.ID); err != nil {
+// the janitor sweeps an expired lease whatever the status of its task. A lease it took is counted by
+// the reason that released it.
+func (s *Service) releaseQuietly(ctx context.Context, c *store.Concept, tok *store.Token, reason string) {
+	gone, err := s.repo.ReleaseTaskLease(context.WithoutCancel(ctx), c.ID, tok.ID)
+	switch {
+	case err != nil:
 		s.logger.Warn("capsa: task written, its lease stays until it expires", "path", c.Path, "error", err)
+	case gone:
+		countsOf().releases.With(reason).Inc()
 	}
 }
 

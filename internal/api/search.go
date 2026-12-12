@@ -62,7 +62,7 @@ type hitView struct {
 // one filter they share, whether or not the request names a bundle. The
 // service logs the search like any other, as a memory_search call.
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
-	out, ok := h.searchRun(w, r)
+	out, ok := h.searchRun(w, r, service.DoorAdmin)
 	if !ok {
 		return
 	}
@@ -85,14 +85,15 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 // searchV1 is the search of /api/v1: the service's Result alone, the answer
 // memory_search gives — none of the playground's explanation is v1's shape.
 func (h *Handler) searchV1(w http.ResponseWriter, r *http.Request) {
-	if out, ok := h.searchRun(w, r); ok {
+	if out, ok := h.searchRun(w, r, service.DoorAPI); ok {
 		respond(w, out, nil)
 	}
 }
 
 // searchRun reads the query's parameters and runs the search with the
 // request's token; false when it has answered the error itself.
-func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request) (*service.Result, bool) {
+// door is the route the search came through, for its count: the admin API's or /api/v1's.
+func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request, door string) (*service.Result, bool) {
 	q := r.URL.Query()
 	// rerank is this one search's choice: "on" asks a configured reranker, "off" leaves it out, and
 	// absent is the mode's default — the switch of the leg that answers (CAPSA_RERANK_WORDS,
@@ -111,6 +112,7 @@ func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request) (*service.Re
 	}
 	// mode names the leg — vector or word; empty is the server's choice.
 	out, err := h.svc.Search(r.Context(), adminToken(r), &service.Query{
+		Door:          door,
 		Text:          q.Get("q"),
 		Bundle:        q.Get(keyBundle),
 		Limit:         httpx.QueryInt(r, paramLimit, 0),
