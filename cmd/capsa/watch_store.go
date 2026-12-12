@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -62,12 +63,27 @@ type feed struct {
 	HasMore bool     `json:"has_more"`
 }
 
-// storeCounts is what a pass took from the store: the files written into the folder, those left as the
-// person has them — changed in the folder since the last pass while the store holds other bytes, or the
-// store's own copy of what the watch last sent, which is written nowhere — and the files of the concepts
-// the store deleted: taken to .trash/ under --prune, left where they stand otherwise.
+// put is one file the pass sends through the concept's door: the folder's version of a note changed on
+// both sides. The version is the one the feed's last row named for the path — the version the store stood
+// at when the export was made — and is sent as expected_version, so a third change is refused and never
+// overwritten. A path no row names has none.
+type put struct {
+	name    string
+	version int
+	named   bool
+}
+
+// storeCounts is what a pass took from the store: the files written into the folder, the conflicts — a
+// file changed in the folder since the last pass while the store holds other bytes: the store's version
+// beside it in a conflict file, the folder's sent through the concept's door —, those left as the person
+// has them (a file the store deleted after the person changed it, or the store's own copy of what the
+// watch last sent, which is written nowhere) and the files of the concepts the store deleted: taken to
+// .trash/ under --prune, left where they stand otherwise.
 type storeCounts struct {
 	written, left, trashed int
+	conflicts              int
+	// puts are the conflicts' folder versions, to send before anything else leaves.
+	puts []put
 	// cursor is the head the export named: where the next pass reads the feed from.
 	cursor int64
 	// asked says an export was read: the pass has a line of its own.
@@ -76,11 +92,13 @@ type storeCounts struct {
 
 // took says the pass brought something from the store: a line of its own; an export that took nothing
 // moves the cursor and is not spoken of.
-func (c *storeCounts) took() bool { return c.asked && c.written+c.left+c.trashed > 0 }
+func (c *storeCounts) took() bool {
+	return c.asked && c.written+c.conflicts+c.left+c.trashed > 0
+}
 
 // line is the pass's account of what came from the store.
 func (c *storeCounts) line(slug string) string {
-	return fmt.Sprintf("watch %s: from the store %d written, %d left, %d taken to %s/", slug, c.written, c.left, c.trashed, watchTrash)
+	return fmt.Sprintf("watch %s: from the store %d written, %d conflicts, %d left, %d taken to %s/", slug, c.written, c.conflicts, c.left, c.trashed, watchTrash)
 }
 
 // pull is the store → the folder, the feed first. With a state, the feed is read since its cursor: no
@@ -95,16 +113,18 @@ func (c *storeCounts) line(slug string) string {
 func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]string) (storeCounts, error) {
 	var c storeCounts
 	since := w.state.Cursor
+	head, rows, err := w.readFeed(ctx, since)
+	if err != nil {
+		return c, answered(w.slug, err)
+	}
 	if !w.fresh {
-		head, named, err := w.readFeed(ctx, since)
-		if err != nil {
-			return c, answered(w.slug, err)
-		}
 		w.state.Cursor = head // the rows of other bases are not read again
-		if !named {
+		if len(rows) == 0 {
 			return c, nil
 		}
 	} else {
+		// No state: the store's side whole, and the feed from the beginning for the rows — a file that
+		// differs on both sides is a conflict here as anywhere, and its line names the change.
 		since = 0
 	}
 	c.asked = true
@@ -129,25 +149,27 @@ func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]strin
 		return c, errNotRoute("not in gzip")
 	}
 	tr := tar.NewReader(zr)
-	head, err := exportHead(tr)
+	h, err := exportHead(tr)
 	if err != nil {
 		return c, fmt.Errorf("watch %s: %w", w.slug, err)
 	}
-	if err := w.take(tr, head, now, synced, &c); err != nil {
+	if err := w.take(tr, h, now, synced, rows, &c); err != nil {
 		return c, err
 	}
 	// The gzip is read to its end: a stream that was cut does not read as a whole archive.
 	if _, err := io.Copy(io.Discard, io.LimitReader(zr, maxTail)); err != nil {
 		return c, fmt.Errorf("watch %s: %w", w.slug, errNotRoute("it ends early"))
 	}
-	c.cursor = head.Cursor
-	w.state.Cursor = head.Cursor
+	c.cursor = h.Cursor
+	w.state.Cursor = h.Cursor
 	return c, nil
 }
 
 // readFeed reads the change feed of the watched base since the cursor, a page at a time. It answers the
-// head — where the next pass reads from — and whether a change of the base is among the rows.
-func (w *watch) readFeed(ctx context.Context, since int64) (head int64, named bool, err error) {
+// head — where the next pass reads from — and the last row of each path, when there is one: whose
+// change it was, when, and the version the concept stood at.
+func (w *watch) readFeed(ctx context.Context, since int64) (head int64, rows map[string]*change, err error) {
+	rows = map[string]*change{}
 	for cursor := since; ; cursor = head {
 		q := url.Values{"bundle": {w.slug}, "limit": {strconv.Itoa(service.MaxChangesLimit)}}
 		if cursor > 0 {
@@ -155,14 +177,14 @@ func (w *watch) readFeed(ctx context.Context, since int64) (head int64, named bo
 		}
 		var page feed
 		if read := w.getJSON(ctx, "/api/v1/changes", q, &page); read != nil {
-			return 0, false, read
+			return 0, nil, read
 		}
-		if len(page.Changes) > 0 {
-			named = true
+		for i := range page.Changes {
+			rows[page.Changes[i].Path+".md"] = &page.Changes[i]
 		}
 		head = page.Next
 		if !page.HasMore {
-			return head, named, nil
+			return head, rows, nil
 		}
 	}
 }
@@ -189,7 +211,7 @@ func (w *watch) getJSON(ctx context.Context, route string, q url.Values, into an
 
 // take walks the export's archive: the files of the removed concepts, then each entry. An archive that is
 // not what the route answers ends the pass with nothing more written.
-func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, synced map[string]string, c *storeCounts) error {
+func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, synced map[string]string, rows map[string]*change, c *storeCounts) error {
 	for _, p := range head.Removed {
 		if !plainPath(p) {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute(apiExportMeta+" names a path that is not a concept's"))
@@ -230,25 +252,39 @@ func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, syn
 		if hdr.Name == apiIndex {
 			continue // index.md is the person's: the store's is made from the bundle at an export
 		}
-		if err := w.takeFile(hdr.Name, data, now, synced, c); err != nil {
+		if err := w.takeFile(hdr.Name, data, now, synced, rows[hdr.Name], c); err != nil {
 			return err
 		}
 	}
 }
 
-// takeFile is one concept's file of the export against the folder's. The same bytes are nothing. A file
-// the person changed since the last pass — or one that could not be read — is left as it stands. The
-// store's own copy of what the watch last sent, met by a folder that let the file go, is written nowhere:
-// the person's delete stands and there is no loop. Anything else is the store's alone and is written.
-func (w *watch) takeFile(name string, data []byte, now *snapshot, synced map[string]string, c *storeCounts) error {
+// takeFile is one concept's file of the export against the folder's. The same bytes are nothing. A
+// file changed in the folder since the last pass AND in the store — the export brings other bytes than
+// the watch last sent for it — is a conflict: the store's version is written beside it and the folder's
+// goes to the store through the concept's door; the person's file is not touched. The store's holding
+// what the watch last sent is no change of its own: the folder's goes to the store and nothing comes
+// back. A file that could not be read is left as it stands. The store's own copy of what the watch last sent, met by
+// a folder that let the file go, is written nowhere: the person's delete stands and there is no loop.
+// Anything else is the store's alone and is written.
+func (w *watch) takeFile(name string, data []byte, now *snapshot, synced map[string]string, row *change, c *storeCounts) error {
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	have, there := now.sums[name]
 	switch {
 	case there && have == digest:
 		synced[name] = digest // the store holds it as the folder has it: nothing to send
-	case there && have != synced[name], slices.Contains(now.unread, name):
+	case slices.Contains(now.unread, name):
 		c.left++
+	case there && digest == synced[name]:
+		// The store holds what the watch last sent: the change is the folder's alone, and goes to the
+		// store with the archive. Nothing is written, and nothing is counted on the store's side.
+	case there && have != synced[name]:
+		if err := w.writeConflict(name, row, data); err != nil {
+			return err
+		}
+		c.conflicts++
+		c.puts = append(c.puts, put{name: name, version: row.Version, named: row != nil})
+		synced[name] = have // the store will hold it as the folder has it: nothing more to send
 	case !there && (synced[name] == digest || w.state.Gone[name] == digest):
 		c.left++
 	default:
@@ -261,6 +297,147 @@ func (w *watch) takeFile(name string, data []byte, now *snapshot, synced map[str
 		c.written++
 	}
 	return nil
+}
+
+// watchConflictMark begins the comment line every conflict file is written with: by it the watch knows
+// its own file of an earlier pass and writes over it; another of that name is a person's and stands.
+const watchConflictMark = "<!-- capsa: the store's version of "
+
+// writeConflict puts the store's version of a file beside the person's, as <name>.conflict.md — the first
+// free name when one stands that is not the watch's own. Its first line says whose change it was and
+// when: the feed's actor and time, a name and never a secret.
+func (w *watch) writeConflict(name string, row *change, data []byte) error {
+	who, when := "the store", "before the first sync"
+	if row != nil {
+		who, when = row.Actor, row.At.UTC().Format(time.RFC3339)
+	}
+	text := fmt.Sprintf("%s%s, as %s changed it at %s. The version that was in the folder went to the store; delete this file when it is read. -->\n%s",
+		watchConflictMark, name, who, when, data)
+	to := strings.TrimSuffix(name, ".md") + watchConflict
+	for i := 2; ; i++ {
+		ours, err := w.ownConflict(to)
+		if err != nil {
+			return err
+		}
+		if ours {
+			break
+		}
+		if i > 99 {
+			return fmt.Errorf("watch %s: %s stands and is not the watch's own, as 98 beside it; the conflict is not written", w.slug, to)
+		}
+		to = fmt.Sprintf("%s.%d%s", strings.TrimSuffix(name, ".md"), i, watchConflict)
+	}
+	if err := w.write(to, []byte(text)); err != nil {
+		return fmt.Errorf("watch %s: writing %s: %w", w.slug, to, err)
+	}
+	return nil
+}
+
+// ownConflict says whether nothing stands at name, or the watch's own conflict file does.
+func (w *watch) ownConflict(name string) (bool, error) {
+	rt, err := w.root()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rt.Close() }()
+	f, err := rt.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading %s: %w", name, err)
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, len(watchConflictMark))
+	if _, err := io.ReadFull(f, head); err != nil {
+		return false, nil
+	}
+	return string(head) == watchConflictMark, nil
+}
+
+// send takes the conflicts' folder versions to the store through the concept's door, before anything else
+// leaves: each with the version the feed named. A door that answers 409 — the concept changed a third
+// time since — refuses the pass: no state is written, and the next pass reads the new row and writes the
+// conflict again.
+func (w *watch) send(ctx context.Context, c *storeCounts, now *snapshot) error {
+	for _, p := range c.puts {
+		data, err := w.bytesOf(p.name, now)
+		if err != nil {
+			return err
+		}
+		if err := w.putConcept(ctx, p, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// bytesOf is a file of the folder as the walk hashed it: other bytes now — a save in flight — are
+// errFolderMoved, and nothing is sent in the pass.
+func (w *watch) bytesOf(name string, now *snapshot) ([]byte, error) {
+	rt, err := w.root()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rt.Close() }()
+	f, err := rt.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, errFolderMoved)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxEntry+1))
+	if err != nil || len(data) > maxEntry {
+		return nil, fmt.Errorf("%s: %w", name, errFolderMoved)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != now.sums[name] {
+		return nil, fmt.Errorf("%s: %w", name, errFolderMoved)
+	}
+	return data, nil
+}
+
+// conceptPut is the body of the concept's door.
+type conceptPut struct {
+	Content         string `json:"content"`
+	ExpectedVersion *int   `json:"expected_version,omitempty"`
+}
+
+// putConcept sends one file through the concept's door.
+func (w *watch) putConcept(ctx context.Context, p put, data []byte) error {
+	body := conceptPut{Content: string(data)}
+	if p.named {
+		v := p.version
+		body.ExpectedVersion = &v
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("the request could not be made: %w", err)
+	}
+	parts := strings.Split(strings.TrimSuffix(p.name, ".md"), "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	route := "/api/v1/bundles/" + url.PathEscape(w.slug) + "/concepts/" + strings.Join(parts, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, w.cl.base+route, bytes.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf("the request could not be made: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := w.cl.send(req)
+	if err != nil {
+		return answered(w.slug, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	switch res.StatusCode {
+	case http.StatusOK, http.StatusCreated:
+		return nil
+	case http.StatusConflict:
+		return fmt.Errorf("watch %s: the store answers 409 for %s — it changed again after the feed's row; no state is written "+
+			"and the next pass writes the conflict again (%s)", w.slug, p.name, readRefusal(res))
+	case http.StatusNotFound:
+		return fmt.Errorf("watch %s: the store no longer holds %s; the pass is taken again", w.slug, p.name)
+	}
+	return answered(w.slug, readRefusal(res))
 }
 
 // root opens the folder as the walk reads it.

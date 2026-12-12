@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,6 +52,75 @@ type watchDoor struct {
 	feeds   []string
 	exports []string
 	own     int
+	// vers is the version each file stands at in the store, as a feed's row names it; puts is what the
+	// concept's door was asked — a file's content and the version it expected — and putRefuse, when
+	// set, is the status it answers.
+	vers      map[string]int
+	puts      []doorPut
+	putRefuse int
+}
+
+// doorPut is one request of the concept's door as the stand read it.
+type doorPut struct {
+	name, content string
+	version       *int
+}
+
+// concept is the concept's door: a file is stored as the body has it when the version it expects is the
+// store's; another version is 409, and the concept is left alone.
+func (d *watchDoor) concept(w http.ResponseWriter, r *http.Request) {
+	var body conceptPut
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/bundles/kb/concepts/"), "/")
+	for i, part := range parts {
+		parts[i], _ = url.PathUnescape(part)
+	}
+	name := strings.Join(parts, "/") + ".md"
+	d.mu.Lock()
+	d.puts = append(d.puts, doorPut{name: name, content: body.Content, version: body.ExpectedVersion})
+	status, current := http.StatusCreated, d.vers[name]
+	if current > 0 {
+		status = http.StatusOK
+	}
+	if body.ExpectedVersion != nil && *body.ExpectedVersion != current {
+		status = http.StatusConflict
+	}
+	if d.putRefuse != 0 {
+		status = d.putRefuse
+	}
+	if status == http.StatusOK || status == http.StatusCreated {
+		if d.store == nil {
+			d.store = map[string]string{}
+		}
+		d.store[name] = body.Content
+		if d.vers == nil {
+			d.vers = map[string]int{}
+		}
+		d.vers[name]++
+		d.head++
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "api:watch", Bundle: "kb", Path: strings.TrimSuffix(name, ".md"), Version: d.vers[name]})
+	}
+	d.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if status == http.StatusConflict {
+		_, _ = fmt.Fprintf(w, `{"detail":"concept %s is at another version; the editor opened version %d"}`, name, deref(body.ExpectedVersion))
+	}
+}
+
+// deref is a pointer's number, or -1.
+func deref(v *int) int {
+	if v == nil {
+		return -1
+	}
+	return *v
+}
+
+// putsOf is what the concept's door was asked.
+func (d *watchDoor) putsOf() []doorPut {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.puts)
 }
 
 // hold is the store changing between two passes: each file is stored as an agent or a person would write
@@ -67,10 +137,14 @@ func (d *watchDoor) hold(t *testing.T, files map[string]string, removed []string
 		d.head++
 		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.delete", Actor: "agent", Bundle: "kb", Path: p})
 	}
+	if d.vers == nil {
+		d.vers = map[string]int{}
+	}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		d.store[name] = files[name]
+		d.vers[name]++
 		d.head++
-		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "agent", Bundle: "kb", Path: strings.TrimSuffix(name, ".md")})
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "agent", Bundle: "kb", Path: strings.TrimSuffix(name, ".md"), Version: d.vers[name]})
 	}
 }
 
@@ -163,6 +237,10 @@ func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
 		d.storeSide(w, r)
 		return
 	}
+	if r.Method == http.MethodPut {
+		d.concept(w, r)
+		return
+	}
 	names, files, err := archiveFiles(r.Body)
 	d.mu.Lock()
 	d.hits++
@@ -176,13 +254,17 @@ func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
 		if d.store == nil {
 			d.store = map[string]string{}
 		}
+		if d.vers == nil {
+			d.vers = map[string]int{}
+		}
 		for _, name := range names {
 			if d.store[name] == files[name] {
 				continue // unchanged: the door writes a row for what it stores alone
 			}
 			d.store[name] = files[name]
+			d.vers[name]++
 			d.head++
-			d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "api:watch", Bundle: "kb", Path: strings.TrimSuffix(name, ".md")})
+			d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "api:watch", Bundle: "kb", Path: strings.TrimSuffix(name, ".md"), Version: d.vers[name]})
 		}
 	}
 	d.mu.Unlock()
@@ -549,12 +631,19 @@ func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
 	st := watchSetup(t)
 	st.door.document(func(int) string { return `{"concepts":2,"created":1,"kept":1,"complete":true}` })
 	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
-	require.Equal(t, exitOK, code, out.stderr)
+	require.Equal(t, exitFail, code, out.stderr)
 	assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 1 failed, ")
 	assert.Contains(t, out.stderr, "watch kb: the store did not take them as the folder has them: 1 kept (changed in capsa "+
 		"since the last import), 0 in conflict, 0 held by a live lease")
+	// A kept file is a conflict the feed had not shown: no state is written, and the next pass finds it.
+	assert.Contains(t, out.stderr, "the store kept 1 and named 0 in conflict — a change the feed had not shown")
+	_, written := stateOf(t, st.statePath())
+	assert.False(t, written, "the pass that the door kept on writes no state")
 	assert.NotContains(t, out.stderr, "The first note.", "no content reaches a line")
 	// A prune the door refused above its tenth is no failed pass: the files are stored, and the refusal is said.
+	st = watchSetup(t)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
 	st.door.document(func(int) string {
 		return `{"concepts":1,"created":1,"complete":true,"prune":{"of":20,"deleted":0,"would_delete":15,"needs_yes":true}}`
 	})

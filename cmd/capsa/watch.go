@@ -321,6 +321,9 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		// anything of the folder goes to it. The Obsidian way writes nothing back yet.
 		synced = maps.Clone(w.state.Files)
 		c, err := w.pull(ctx, &now, synced)
+		if err == nil {
+			err = w.send(ctx, &c, &now)
+		}
 		if err != nil {
 			n.took = time.Since(started)
 			return n, err
@@ -354,6 +357,13 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		return n, fmt.Errorf("watch %s: %w", w.slug, errWatchIncomplete)
 	}
 	n.failed, n.note, n.skipped = st.Kept+st.Conflicts+st.ClaimedLeft+len(pack.skipped), doorNote(&st), pack.skipped
+	if st.Kept+st.Conflicts > 0 {
+		// A conflict the feed had not shown when the archive was posted — the door kept the store's own.
+		// Nothing is written to the state: the next pass finds each by the feed and the walk, and writes
+		// the store's version beside the person's instead of losing either.
+		return n, fmt.Errorf("watch %s: the store kept %d and named %d in conflict — a change the feed had not shown; "+
+			"the pass is taken again and writes the store's version beside", w.slug, st.Kept, st.Conflicts)
+	}
 	if st.Prune != nil && st.Prune.NeedsYes {
 		n.note = strings.TrimSpace(n.note + " " + fmt.Sprintf("the prune took nothing: %d would go, more than a tenth of "+
 			"what an import gave", st.Prune.WouldDelete))
@@ -718,9 +728,16 @@ sends nothing, and the folder is walked again.
 The other direction, the store → the folder, is the feed first: at each pass the change feed is read
 since the cursor the state keeps, and when it names the watched base one export since the cursor is
 unpacked a file at a time — a file whose bytes differ is written as an editor saves, atomically; the
-same bytes are nothing. A file you changed since the last pass is left as it stands. A concept deleted
-in the store keeps its file, and with --prune takes it to .trash/. With no state file the first pass is
-a whole export, compared file by file. In the Obsidian way nothing is written back yet.
+same bytes are nothing. A concept deleted in the store keeps its file, and with --prune takes it to
+.trash/ — made when absent, never erased. With no state file the first pass is a whole export,
+compared file by file.
+
+A conflict is a file changed on both sides — in the folder since the last pass, and in the store since
+the cursor. The store's version is written to name.conflict.md beside, its first line saying whose
+change it was and when; the folder's version goes to the store through the concept's door, with the
+version the store stands at. Your file is as you left it; the conflict file is never sent to the store,
+and goes when you delete it. A third change is refused by the door and is the next pass's conflict. In
+the Obsidian way nothing is written back yet.
 
 --once is one pass and exit 0: the way of a cron. --dry-run walks and reports, and sends nothing. Ctrl-C
 ends the pass in flight. A server not reached is asked again, with a backoff to 60 s. A token the server
