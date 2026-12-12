@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
@@ -617,9 +620,24 @@ func TestInitSetupAtTheCommandKeepsTheKeys(t *testing.T) {
 	}
 }
 
+// watchTheWait is a diagnostic of a command that does not end, out with its cause: after a minute the stack
+// of every goroutine goes to the binary's own stderr — not the standard error a run captures — after the
+// mark `go test -json` reads as the end of a test's lines, so a job's count prints it. A run that ends
+// stops it.
+func watchTheWait() func() {
+	real := os.Stderr
+	timer := time.AfterFunc(time.Minute, func() {
+		stack := make([]byte, 1<<20)
+		n := runtime.Stack(stack, true)
+		_, _ = fmt.Fprintf(real, "\x16=== NAME  \nstill running after a minute:\n%s", stack[:n])
+	})
+	return func() { timer.Stop() }
+}
+
 // At the command, over an env file whose width the service refuses: the file written holds the
 // product's width, the document says so, and the service loads it.
 func TestInitSavesAWidthTheServiceTakes(t *testing.T) {
+	defer watchTheWait()()
 	clearSettings(t)
 	useDocker(t, &fakeDocker{})
 	useDockerPath(t, true)
