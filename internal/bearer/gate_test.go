@@ -159,6 +159,64 @@ func originOnly(token, origin string) map[string]string {
 	return joined(map[string]string{headerCookie: SessionCookie + "=" + token, "Origin": origin})
 }
 
+// A line of the console alone: a bearer is held to the line's own scope or to the admin scope — a token of
+// that scope reaches the line, an administrator's token keeps it, and one with neither is refused naming the
+// line's scope. A session's cookie is held to the line's scope, as on every line that names one.
+// A line of the console alone: a bearer is held to the line's own scope or to the admin scope — a token of
+// that scope reaches the line, an administrator's token keeps it, and one with neither is refused naming the
+// line's scope. A session's cookie is held to the line's scope, as on every line that names one.
+func TestWrapAdminEither(t *testing.T) {
+	svc := newService(t)
+	reached := false
+	h := WrapAdminEither(svc, store.ScopeRead, store.ScopeRead, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	const bearer = "Authorization"
+
+	t.Run("a bearer", func(t *testing.T) {
+		for name, tt := range map[string]struct {
+			scopes []string
+			want   int
+		}{
+			"own":   {[]string{store.ScopeRead}, http.StatusOK},
+			"admin": {[]string{store.ScopeAdmin}, http.StatusOK},
+			"both":  {[]string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, http.StatusOK},
+			"other": {[]string{store.ScopeWrite}, http.StatusForbidden},
+		} {
+			c := mint(t, svc, "either-"+name, tt.scopes...)
+			reached = false
+			rec := send(t, h, hostConsole, "203.0.113.9:4000", map[string]string{bearer: "Bearer " + c.plaintext})
+			require.Equal(t, tt.want, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.want == http.StatusOK, reached, name)
+			if tt.want == http.StatusForbidden {
+				assertRefusal(t, rec, http.StatusForbidden, `this token (either-`+name+`) has no "read" scope`)
+			}
+		}
+		rec := send(t, h, hostConsole, peerBrowser, nil)
+		assertRefusal(t, rec, http.StatusUnauthorized, detailMissingAuth)
+	})
+
+	// A session's cookie: an admin's answers the admin scope, and a member's their level — the union of the
+	// grants on a route naming no base, where read is always.
+	_, err := svc.CreateBundle(t.Context(), "admin", "either", "", "")
+	require.NoError(t, err)
+	member := func(login string, grants ...string) string {
+		_, err := svc.AddUserAs(t.Context(), "admin", login, testPassword, service.RoleUser, grants)
+		require.NoError(t, err)
+		token, _, err := svc.Login(t.Context(), login, testPassword, "127.0.0.1")
+		require.NoError(t, err)
+		return token
+	}
+	for name, cookie := range map[string]string{
+		"an admin's session": openSession(t, svc, "either-admin"),
+		"a member at write":  member("either-writer", "either:write"),
+		"a member at read":   member("either-reader", "either:read"),
+	} {
+		reached = false
+		rec := send(t, h, hostConsole, peerBrowser, theCookie(cookie))
+		require.Equal(t, http.StatusOK, rec.Code, "%s: %s", name, rec.Body.String())
+		assert.True(t, reached, name)
+	}
+}
+
 func TestWrapAdminRefusesForeignOrigins(t *testing.T) {
 	svc := newService(t)
 	token := openSession(t, svc, "alice")

@@ -1,6 +1,7 @@
 // The bridge: `capsa mcp` on a machine that reaches a server alone (CAPSA_SERVER_URL). The stdio
 // binding on its own streams, the Streamable HTTP binding to the server's /mcp, built on the SDK's
 // client transport: it posts every message as the revision says and reads both forms of an answer.
+// It carries who is working — the environment it was given, as the three headers of a remote client.
 package mcp
 
 import (
@@ -14,11 +15,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // The two settings the bridge runs on, as its errors name them.
@@ -57,6 +61,9 @@ type BridgeOptions struct {
 // written to out as the SDK decodes it — params, result and error.data as they came — and nothing
 // else reaches out. Before the first byte of in is read, one ping asks the server whether it is
 // there and the token is active. The end of in ends the bridge: what is in flight is dropped.
+//
+// The environment is read once, here, at the start: CAPSA_SESSION, CAPSA_HARNESS and CAPSA_MACHINE
+// go to the server as the three headers on every request, the ping's among them.
 func Bridge(ctx context.Context, in io.Reader, out io.Writer, opts BridgeOptions) error {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
@@ -67,8 +74,10 @@ func Bridge(ctx context.Context, in io.Reader, out io.Writer, opts BridgeOptions
 		base = t.Clone()
 	}
 	tr := &gomcp.StreamableClientTransport{
-		Endpoint:   opts.ServerURL + "/mcp",
-		HTTPClient: &http.Client{Transport: &carrier{base: base, token: opts.Token, b: b}},
+		Endpoint: opts.ServerURL + "/mcp",
+		HTTPClient: &http.Client{Transport: &carrier{
+			base: base, token: opts.Token, who: whoOf(opts.Logger, envCaller()), b: b,
+		}},
 		// The server keeps no session, so an interrupted stream cannot be resumed: a retry ends as
 		// the first attempt did.
 		MaxRetries: -1,
@@ -126,19 +135,28 @@ type reply struct {
 	body *bytes.Buffer
 }
 
-// carrier is the HTTP client's transport: the bearer on every request, the protocol version a
-// notification's body does not name, and — through the context of a call — what the server answered.
-// The SDK's transport sets the rest of the metadata headers from the body of a message that names a
-// version in its _meta.
+// carrier is the HTTP client's transport: the bearer on every request, who is working as the three
+// headers, the protocol version a notification's body does not name, and — through the context of a
+// call — what the server answered. The SDK's transport sets the rest of the metadata headers from
+// the body of a message that names a version in its _meta.
 type carrier struct {
 	base  http.RoundTripper
 	token string
-	b     *bridge
+	// who is who is working as headers: one for each variable the environment named with a value
+	// a header can carry, and none for the others.
+	who []header
+	b   *bridge
 }
+
+// header is one HTTP header as the carrier sets it.
+type header struct{ name, value string }
 
 func (c *carrier) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+c.token)
+	for _, h := range c.who {
+		req.Header.Set(h.name, h.value)
+	}
 	if req.Header.Get(versionHeader) == "" {
 		if v := c.b.versionOf(); v != "" {
 			req.Header.Set(versionHeader, v)
@@ -171,6 +189,60 @@ func (b *bridge) versionOf() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.version
+}
+
+// envCaller is the environment the bridge was given: it is a process of the
+// harness's, so CAPSA_SESSION, CAPSA_HARNESS and CAPSA_MACHINE are whatever
+// the harness's configuration or its shell holds. Not settings of the server:
+// they name a caller, and capsa serve never reads them. The bridge is their
+// one reader.
+func envCaller() service.Caller {
+	return service.Caller{
+		Session: os.Getenv("CAPSA_SESSION"),
+		Harness: os.Getenv("CAPSA_HARNESS"),
+		Machine: os.Getenv("CAPSA_MACHINE"),
+	}
+}
+
+// whoHeaders is a variable of the environment beside the header the bridge
+// carries it as; whoOf reads them in this order.
+var whoHeaders = [...]struct{ variable, header string }{
+	{"CAPSA_SESSION", HeaderSession},
+	{"CAPSA_HARNESS", HeaderHarness},
+	{"CAPSA_MACHINE", HeaderMachine},
+}
+
+// whoOf is who is working as headers. The values are the client's own word
+// about itself: shown beside a lease and trusted for no right, as the door
+// treats the same three headers of any remote client. A variable that is
+// absent or blank sends no header. A value a header cannot carry — a control
+// character — is not sent, and the bridge says so once: the variable's name,
+// never its value.
+func whoOf(logger *slog.Logger, env service.Caller) []header {
+	values := [...]string{env.Session, env.Harness, env.Machine}
+	var sent []header
+	for i, h := range whoHeaders {
+		value := strings.TrimSpace(values[i])
+		switch {
+		case value == "":
+		case carries(value):
+			sent = append(sent, header{h.header, value})
+		default:
+			logger.Warn("a variable of who is working names a value a header cannot carry; it is not sent", "variable", h.variable)
+		}
+	}
+	return sent
+}
+
+// carries says whether a header's value holds s: no byte under the space, and
+// no DEL.
+func carries(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // probe asks the server once, before stdin is read: a ping through the same transport.
