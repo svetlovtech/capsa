@@ -465,7 +465,7 @@ function DiffPart({ part, open, onToggle }) {
                   aria-expanded={open.has(key(row.fold))}
                   onClick={() => onToggle(key(row.fold))}
                 >
-                  … {row.count} lines the same …
+                  … {row.count} {row.count === 1 ? 'line' : 'lines'} the same …
                 </button>
               </li>
             ) : row.kind === 'pair' ? (
