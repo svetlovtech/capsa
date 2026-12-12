@@ -475,7 +475,7 @@ func TestInitNoneForNowWithAFallbackExported(t *testing.T) {
 				assert.NotContains(t, out.stdout+out.stderr, initKeyRerankKey+"=x", "and neither is the key's")
 				// A later command reads the default home's file with no ENV_FILE: the environment wins over it.
 				// The variable is exported again: the load of the named file above set it empty in the process.
-				require.NoError(t, os.Setenv(fallback, "https://fb.example/v1"))
+				t.Setenv(fallback, "https://fb.example/v1")
 				require.NoError(t, os.Unsetenv("ENV_FILE"))
 				_, err = capsa.LoadConfig("")
 				require.ErrorContains(t, err, fallback+" is set but "+initKeyEmbedURL+" is not")
