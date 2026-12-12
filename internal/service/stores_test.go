@@ -357,6 +357,88 @@ func TestAHeldStoreStaysThroughTheIdlePassAndTheSeventeenth(t *testing.T) {
 	assert.Empty(t, svc.baseStores.open)
 }
 
+// A hold is taken where the store is answered. While a request stands between its read of the registry and its answer
+// — the home is asked of the store it read — another request opens the seventeenth store, and the least recently used
+// gives way: the store the request read. The hold answers the store opened again, and that one is held. While a
+// request opens a database, another request may open the same one: the store kept is the other request's, and the
+// hold is on it. A release takes back the hold of the store it was taken on, and no other's.
+func TestAHoldIsTakenOnTheStoreItAnswers(t *testing.T) {
+	r := newRegistry()
+	svc := &Service{baseStores: r.p, cfg: Config{OpenDatabase: r.open}}
+	ctx := t.Context()
+	const read = "b_read_da1b528"
+	for i := range maxOpenBaseStores {
+		name := fmt.Sprintf("b_%02d_da1b528", i)
+		if i == 0 {
+			name = read // the first opened: the least recently used once sixteen are open
+		}
+		_, err := r.p.get(ctx, baseIn("base", name), r.open)
+		require.NoError(t, err)
+	}
+	r.p.stands = func(context.Context, string) (bool, error) {
+		// Another request, while the first stands between its read of the registry and its answer.
+		_, err := r.p.get(ctx, baseIn("base", "b_seventeenth_da1b528"), r.open)
+		require.NoError(t, err)
+		return true, nil
+	}
+
+	held, release, err := svc.holdStore(ctx, baseIn("base", read))
+	require.NoError(t, err)
+	assert.Equal(t, 1, r.made[read].closeCount, "the store the request read gave way to the seventeenth")
+	assert.NotSame(t, r.made[read], held, "the hold answers the store opened again")
+	r.p.mu.Lock()
+	opened := r.p.open[read].st
+	holds := r.p.open[read].held
+	// Its last use is eleven minutes ago: the clock of the test, not a sleep.
+	r.p.open[read].used = time.Now().Add(-baseStoreIdle - time.Minute)
+	r.p.mu.Unlock()
+	assert.Same(t, held, opened, "the one open under the name")
+	assert.Equal(t, 1, holds, "and it is held")
+	after := time.Now().Add(baseStoreIdle + time.Minute)
+	assert.Equal(t, maxOpenBaseStores-1, svc.CloseIdleBaseStoresAt(after), "the others: the held one stays")
+	assert.Zero(t, opened.(*countedStore).closeCount)
+	release()
+	assert.Equal(t, 1, svc.CloseIdleBaseStoresAt(after), "released, the next pass closes it")
+	assert.Equal(t, 1, opened.(*countedStore).closeCount)
+
+	// While a request opens a database, another request opens the same one: that store is the one kept.
+	r = newRegistry()
+	var own, other store.Store
+	opener := func(ctx context.Context, database string) (store.Store, error) {
+		st, err := r.open(ctx, database)
+		if err != nil {
+			return nil, err
+		}
+		own = st
+		other, err = r.p.get(ctx, baseIn("base", database), r.open)
+		return st, err
+	}
+	held, first, err := r.p.hold(ctx, baseIn("base", "b_twice_da1b528"), opener)
+	require.NoError(t, err)
+	assert.Same(t, other, held, "the other request's store is the one kept")
+	assert.Equal(t, 1, own.(*countedStore).closeCount, "the request's own store is closed")
+	r.p.mu.Lock()
+	holds = r.p.open["b_twice_da1b528"].held
+	r.p.mu.Unlock()
+	assert.Equal(t, 1, holds, "and it is held")
+
+	// The database is closed under the first request — its base's was dropped — and opened again by a second: the
+	// first request's release leaves the second request's hold.
+	r.p.closeNamed("b_twice_da1b528")
+	_, second, err := r.p.hold(ctx, baseIn("base", "b_twice_da1b528"), r.open)
+	require.NoError(t, err)
+	first()
+	r.p.mu.Lock()
+	holds = r.p.open["b_twice_da1b528"].held
+	r.p.mu.Unlock()
+	assert.Equal(t, 1, holds, "the second request's hold stands")
+	second()
+	r.p.mu.Lock()
+	holds = r.p.open["b_twice_da1b528"].held
+	r.p.mu.Unlock()
+	assert.Zero(t, holds)
+}
+
 // The store of a database the home no longer has is taken out of the registry and closed, and the base's request
 // answers as one whose database cannot be opened; one whose database stands is answered as it was; a home that
 // cannot say leaves the store alone.
