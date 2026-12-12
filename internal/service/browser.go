@@ -47,32 +47,37 @@ func partLimit(limit int) int {
 	}
 }
 
-// browserConcept is the concept a browser read names: its bundle, then the concept at its normalized path.
-func (s *Service) browserConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*store.Bundle, *store.Concept, error) {
+// browserConcept is the concept a browser read names: its bundle, the store of its base, then the concept at
+// its normalized path — read there.
+func (s *Service) browserConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*store.Bundle, store.Store, *store.Concept, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := visible(tok, b); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	repo, err := s.storeOf(ctx, b)
 	if err != nil {
-		return nil, nil, fmt.Errorf("get concept: %w", err)
+		return nil, nil, nil, err
 	}
-	return b, c, nil
+	c, err := repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("get concept: %w", err)
+	}
+	return b, repo, c, nil
 }
 
 // ConceptVersions lists a concept's versions, newest first, below before
 // (0: from the newest): the number, the actor, the time and the size of
 // each — never the content.
 func (s *Service) ConceptVersions(ctx context.Context, tok *store.Token, slug, conceptPath string, before, limit int) (*VersionPage, error) {
-	_, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
+	_, repo, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
 	}
 	lim := partLimit(limit)
-	rows, err := s.repo.ListVersionsPage(ctx, c.ID, before, lim+1)
+	rows, err := repo.ListVersionsPage(ctx, c.ID, before, lim+1)
 	if err != nil {
 		return nil, wrap("list versions", err)
 	}
@@ -87,14 +92,14 @@ func (s *Service) ConceptVersions(ctx context.Context, tok *store.Token, slug, c
 // the content under its number, its actor and its time. A number the
 // concept never had is not found.
 func (s *Service) ConceptVersion(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*store.Version, error) {
-	_, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
+	_, repo, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
 	}
 	if n < 1 {
 		return nil, fmt.Errorf("%w: version %d", store.ErrNotFound, n)
 	}
-	v, err := s.repo.GetVersion(ctx, c.ID, n)
+	v, err := repo.GetVersion(ctx, c.ID, n)
 	if err != nil {
 		return nil, wrap("get version", err)
 	}
@@ -118,14 +123,14 @@ var ErrNoVersion = errors.New("capsa: no such version")
 // it stands, and Content is what version n wrote. A version the concept never had is a NoVersionError,
 // which is not found; so is a concept that is not there.
 func (s *Service) ConceptAtVersion(ctx context.Context, tok *store.Token, slug, conceptPath string, n int) (*ConceptView, error) {
-	b, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
+	b, repo, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
 	}
 	if n < 1 {
 		return nil, &NoVersionError{Asked: n, Latest: c.Version}
 	}
-	old, err := s.repo.GetVersion(ctx, c.ID, n)
+	old, err := repo.GetVersion(ctx, c.ID, n)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, &NoVersionError{Asked: n, Latest: c.Version}
 	}
@@ -212,12 +217,12 @@ func headingsOf(o *okf.Outline) []string {
 // a hash of the heading and the text, and the state of the vector — the
 // model that made it, or pending.
 func (s *Service) ConceptChunks(ctx context.Context, tok *store.Token, slug, conceptPath string, after, limit int) (*ChunkPage, error) {
-	_, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
+	_, repo, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
 	}
 	lim := partLimit(limit)
-	rows, err := s.repo.ListChunksOf(ctx, c.ID, max(after, -1), lim+1, s.chunkIdentity())
+	rows, err := repo.ListChunksOf(ctx, c.ID, max(after, -1), lim+1, s.chunkIdentity())
 	if err != nil {
 		return nil, wrap("list chunks", err)
 	}
@@ -242,14 +247,14 @@ type LeaseFact struct {
 // none sits on it. A lease that ran out is answered too, with Live false. A
 // concept that is not a task is not found: only a task is claimed.
 func (s *Service) ConceptLease(ctx context.Context, tok *store.Token, slug, conceptPath string) (*LeaseFact, error) {
-	_, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
+	_, repo, c, err := s.browserConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
 	}
 	if c.Type != okf.TaskType {
 		return nil, fmt.Errorf("%w: %s is not a task", store.ErrNotFound, c.Path)
 	}
-	lease, ok, err := s.repo.GetTaskLease(ctx, c.ID)
+	lease, ok, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil {
 		return nil, wrap("get task lease", err)
 	}

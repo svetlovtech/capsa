@@ -133,8 +133,12 @@ type rangeBounds struct {
 func runRangeSuite(t *testing.T, open Dated, b rangeBounds) {
 	t.Helper()
 
-	// A range that keeps every concept leaves the answer as it was: in
-	// both modes the top hits, in their order, are the search's own.
+	// A range that keeps every concept leaves the answer as it was: in both
+	// modes the top scores, in their order, are the search's own, and the top
+	// hits with them wherever every hit comes back. The words tie the whole
+	// litter at one score, and a limit that cuts the tie leaves the rows to the
+	// plan — the planner's on each statement, and not one for the statement with
+	// the range and the one without.
 	t.Run("a range that keeps every concept changes no hit", func(t *testing.T) {
 		r, date := open(t)
 		kb := seedBundle(t, r, "kb")
@@ -150,7 +154,10 @@ func runRangeSuite(t *testing.T, open Dated, b rangeBounds) {
 				all, err := m.run(withRange, limit)
 				require.NoError(t, err, m.name)
 				require.Len(t, all, limit, "%s: limit %d", m.name, limit)
-				assert.Equal(t, hitPaths(plain), hitPaths(all), "%s: limit %d: a range that keeps every concept", m.name, limit)
+				assert.Equal(t, hitScores(plain), hitScores(all), "%s: limit %d: a range that keeps every concept", m.name, limit)
+				if limit == concepts {
+					assert.Equal(t, hitPaths(plain), hitPaths(all), "%s: every hit: a range that keeps every concept", m.name)
+				}
 			}
 		}
 	})

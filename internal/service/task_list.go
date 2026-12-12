@@ -26,12 +26,16 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 	if err := validateTaskFilter(in); err != nil {
 		return nil, "", err
 	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, "", err
+	}
 	limit := in.Limit
 	if limit <= 0 {
 		limit = defaultTaskPage
 	}
 	limit = min(limit, maxTaskPage)
-	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
+	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), After: in.Cursor, Limit: limit + 1,
 	})
 	if err != nil {
@@ -59,16 +63,20 @@ func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.T
 // when heads is set: the board's cards show it beside the count, a listing
 // shows the count alone.
 func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []store.TypedConcept, heads bool) ([]TaskView, map[int64]store.TaskNote, error) {
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, nil, err
+	}
 	ids := conceptIDs(rows)
-	deps, err := s.repo.ListDependsOn(ctx, ids)
+	deps, err := repo.ListDependsOn(ctx, ids)
 	if err != nil {
 		return nil, nil, wrap("list dependencies", err)
 	}
-	leases, err := s.repo.ListTaskLeases(ctx, b.ID)
+	leases, err := repo.ListTaskLeases(ctx, b.ID)
 	if err != nil {
 		return nil, nil, wrap("list task leases", err)
 	}
-	counts, last, err := s.taskNotes(ctx, ids, heads)
+	counts, last, err := s.taskNotes(ctx, repo, ids, heads)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -91,14 +99,14 @@ func conceptIDs(rows []store.TypedConcept) []int64 {
 
 // taskNotes is the journals of the rows: how many notes each carries, and
 // when heads is set the newest note of each; nil otherwise.
-func (s *Service) taskNotes(ctx context.Context, ids []int64, heads bool) (counts map[int64]int, last map[int64]store.TaskNote, err error) {
+func (s *Service) taskNotes(ctx context.Context, repo store.Store, ids []int64, heads bool) (counts map[int64]int, last map[int64]store.TaskNote, err error) {
 	if heads {
-		if counts, last, err = s.repo.TaskNoteHeads(ctx, ids); err != nil {
+		if counts, last, err = repo.TaskNoteHeads(ctx, ids); err != nil {
 			return nil, nil, wrap("task note heads", err)
 		}
 		return counts, last, nil
 	}
-	if counts, err = s.repo.CountTaskNotes(ctx, ids); err != nil {
+	if counts, err = repo.CountTaskNotes(ctx, ids); err != nil {
 		return nil, nil, wrap("count task notes", err)
 	}
 	return counts, nil, nil
