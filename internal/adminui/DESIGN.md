@@ -703,7 +703,7 @@ The palette and the type; «Density and type» says what each screen spends them
 |---|---|---|
 | headings and body | the system sans, legible at 13 to 14px: Segoe UI, the system's own on a Mac, Roboto, Arial | the same |
 | data | system mono for slugs, paths, ids, timestamps and figures | the same |
-| type scale | ratio 1.2 over a 14px base: 10.5, 11.4, 12.3, 14.9, 17.5, 21, 28; the reader sets its body at 14px/1.65, a 72ch measure | — |
+| type scale | over a 14px root, the tokens of a place in `styles.css` — `--type-view` `clamp(27px, 3vw, 36px)`, `--type-figure` 24px, `--type-card` 15px, `--type-body` 14px, `--type-control` and `--type-note` 13px, `--type-data` and `--type-label` 12px — each the number «Density and type» names; the reader sets its body at 14px/1.65, a 72ch measure | — |
 | spacing | 4px base: 4, 8, 12, 16, 24, 32, 48 | — |
 | radius | 6px for a control, 12px for a card, a pill for chips only | — |
 | shadow | one, under the dialog: `0 15px 50px` at 15 % dark | `0 15px 50px` at 40 % black |
