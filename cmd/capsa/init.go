@@ -846,6 +846,13 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if err := in.keepDataDir(parsed); err != nil {
 		return err
 	}
+	if !in.asked {
+		// With no terminal there is no question over a saved input_type the service refuses: the run stops here,
+		// where nothing is written — on an existing server, before the role and the database are made.
+		if err := initStopInputType(os.Environ(), parsed, envPath); err != nil {
+			return err
+		}
+	}
 	// The address the env file takes: the one an existing server's run settled,
 	// or the one Compose starts, on the password kept or made here. A run that
 	// cannot settle it writes nothing.

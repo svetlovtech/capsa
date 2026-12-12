@@ -124,10 +124,16 @@ func savedDim(environ []string, old []envLine) (dim int, refused string) {
 // savedRaw is a saved setting as it stands, for one the service reads with no space taken off: the
 // environment's value when it is not blank, else the env file's.
 func savedRaw(environ []string, old []envLine, key string) string {
-	if v := envSetting(environ, key); strings.TrimSpace(v) != "" {
-		return v
+	if fromTheShell(environ, key) {
+		return envSetting(environ, key)
 	}
 	return oldValue(old, key)
+}
+
+// fromTheShell says a saved value is the environment's, which the wizard cannot write: it names one that is
+// not blank, and so stands over the env file's.
+func fromTheShell(environ []string, key string) bool {
+	return strings.TrimSpace(envSetting(environ, key)) != ""
 }
 
 // savedInputType is what the probe sends for input_type and the service reads for the value saved:
@@ -140,6 +146,56 @@ func savedInputType(environ []string, old []envLine) (on bool, refused string) {
 		return true, raw
 	}
 	return on, ""
+}
+
+// initStopInputType is the stop over a saved CAPSA_EMBEDDINGS_INPUT_TYPE the service refuses, when no answer
+// can be written in its place: one that comes from the environment, or any when there is no terminal to ask
+// on. It is raised where nothing is written, and names the variable, its value as it stands and the shell or
+// the file it stands in. A value the service takes answers nil.
+func initStopInputType(environ []string, old []envLine, envPath string) error {
+	raw := savedRaw(environ, old, initKeyEmbedInput)
+	if _, err := capsa.ParseEmbeddingsInputType(raw); err == nil {
+		return nil
+	}
+	if fromTheShell(environ, initKeyEmbedInput) {
+		return usagef("%s is %q in this shell: the service takes true or false, as written, and refuses any other — "+
+			"unset it in the shell, or set it to true or false", initKeyEmbedInput, raw)
+	}
+	return usagef("%s is %q in %s: the service takes true or false, as written, and refuses any other — set it to "+
+		"true or false in the file, or unset it", initKeyEmbedInput, raw, envPath)
+}
+
+// askInputType asks over a saved CAPSA_EMBEDDINGS_INPUT_TYPE the service refuses — on, the default, or off —
+// and the answer is written in its place. It is asked on every way, since none of them writes the setting. One
+// that comes from the environment cannot be written over: the setup stops (initStopInputType), nothing written.
+func (in *initOptions) askInputType(ask initAsker, envPath string) error {
+	raw := savedRaw(os.Environ(), in.oldFile(), initKeyEmbedInput)
+	if _, err := capsa.ParseEmbeddingsInputType(raw); err == nil {
+		return nil
+	}
+	if fromTheShell(os.Environ(), initKeyEmbedInput) {
+		return initStopInputType(os.Environ(), in.oldFile(), envPath)
+	}
+	ask.say(initKeyEmbedInput + " in the env file is " + strconv.Quote(raw) + ": the service takes true or false, as written.")
+	i, err := ask.choose("Send the input type on each request?", []string{"On", "Off"}, 1)
+	if err != nil {
+		return err
+	}
+	in.decide([]envLine{{initKeyEmbedInput, strconv.FormatBool(i == 0)}}, []string{initKeyEmbedInput})
+	return nil
+}
+
+// inputType is what the probe sends for input_type: the answer over a value the service refuses, when one was
+// given (askInputType), else savedInputType.
+func (in *initOptions) inputType() bool {
+	for _, l := range in.answers {
+		if l.key == initKeyEmbedInput {
+			on, _ := capsa.ParseEmbeddingsInputType(l.value)
+			return on
+		}
+	}
+	on, _ := savedInputType(os.Environ(), in.oldFile())
+	return on
 }
 
 // oldFile reads the env file the home holds; a file that is not there or does not parse answers none
@@ -197,9 +253,13 @@ func tryRerank(ctx context.Context, cfg *rerank.Config) error {
 	return nil
 }
 
-// askProviders asks the embeddings and then the reranker, after the database's answer. A flag or the
-// environment answers its question: what --local-embeddings or a base URL of the environment sets is not asked.
-func (in *initOptions) askProviders(ctx context.Context, ask initAsker) error {
+// askProviders asks the embeddings and then the reranker, after the database's answer: a flag or the
+// environment answers its question — what --local-embeddings or a base URL of the environment sets is not
+// asked. First the input type, when the one saved is one the service refuses.
+func (in *initOptions) askProviders(ctx context.Context, ask initAsker, envPath string) error {
+	if err := in.askInputType(ask, envPath); err != nil {
+		return err
+	}
 	if err := in.askEmbeddings(ctx, ask); err != nil {
 		return err
 	}
@@ -274,9 +334,9 @@ func (in *initOptions) askEmbeddingsEndpoint(ctx context.Context, ask initAsker,
 	// The probe asks what the saved configuration will: the width the env file saves — the one that
 	// stands when the service takes it, the product's when none does or the one named is refused.
 	dim, _ := savedDim(os.Environ(), in.oldFile())
-	// input_type as the service reads what is saved: the value as it stands, no space taken off — a value
-	// that is not a boolean is the default for the probe, and named as one the service refuses.
-	inputType, _ := savedInputType(os.Environ(), in.oldFile())
+	// input_type as the service reads what is saved: the value as it stands, no space taken off — or the answer
+	// over a value the service refuses, when one was given.
+	inputType := in.inputType()
 	err = initTryEmbed(ctx, &embed.OpenAIConfig{BaseURL: base, APIKey: key, Model: model, Dim: dim,
 		InputType: inputType, Timeout: initTryTimeout, Attempts: 1})
 	if err == nil {
