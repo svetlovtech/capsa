@@ -393,8 +393,12 @@ func (w *statusWriter) Flush() {
 // Unwrap gives the writer that was wrapped, for a ResponseController.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// Handler returns the HTTP handler of every route, each request counted.
+// Handler returns the HTTP handler of every route, each request counted. A server that did not start has none:
+// the routes are made by Start, and nothing is served before it.
 func (s *Server) Handler() http.Handler {
+	if s.mux == nil {
+		return nil
+	}
 	return s.counted(s.mux)
 }
 
