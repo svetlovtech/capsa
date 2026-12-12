@@ -76,6 +76,16 @@ const envDatabaseURL = "CAPSA_DATABASE_URL"
 // bridge from stdio to its /mcp, and no database is opened. It is no secret: it may not carry user information.
 const envServerURL = "CAPSA_SERVER_URL"
 
+// The first administrator is a setting: CAPSA_ADMIN_LOGIN (admin by default) names the account and
+// CAPSA_ADMIN_PASSWORD its password; at every start the server asserts the account against them. The
+// password unset names no account, and nothing is asserted.
+const (
+	envAdminLogin    = "CAPSA_ADMIN_LOGIN"
+	envAdminPassword = "CAPSA_ADMIN_PASSWORD"
+	// defaultAdminLogin is the login the assertion uses when the setting names none.
+	defaultAdminLogin = "admin"
+)
+
 // Database is one PostgreSQL database of the table, meant for content. The home is not among them.
 type Database struct {
 	// Name is how a bundle's slug names it: 1 to 32 runes of a-z, 0-9, - and _, and never "home".
@@ -120,6 +130,15 @@ type Config struct {
 	// installation: the accounts, the tokens and the registry of bases, whose row names the base's database. Off,
 	// nothing changes on any path: a base lives in the home, as every base did before the setting stood.
 	DatabasePerBase bool
+	// AdminLogin is the login of the first administrator (CAPSA_ADMIN_LOGIN): the login the start's
+	// assertion works on, "admin" when the setting names none. AdminPassword decides whether the
+	// account is named at all.
+	AdminLogin string
+	// AdminPassword is the password of the first administrator (CAPSA_ADMIN_PASSWORD): set, the start
+	// asserts the account of AdminLogin against it and the account's hand changes are refused; empty,
+	// nothing is asserted and nothing is protected. A secret: masked wherever capsa shows it, and in
+	// no log line.
+	AdminPassword string
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR): loopback by default, exposed deliberately, behind TLS.
 	HTTPAddr string
 	// LogLevel is debug, info, warn or error; LogFormat is text or json.
@@ -381,6 +400,8 @@ func defaultConfig() Config {
 	return Config{
 		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
 		ServerURL:                  strings.TrimSpace(os.Getenv(envServerURL)),
+		AdminLogin:                 envOr(envAdminLogin, defaultAdminLogin),
+		AdminPassword:              os.Getenv(envAdminPassword),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
 		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
@@ -611,6 +632,28 @@ func (c *Config) readDatabases() error {
 	return c.validateDatabases()
 }
 
+// validateAdmin: the first administrator's settings are inside their rules — the login a login can be, and,
+// when the password is set, a password in its bounds. A password's value is never echoed, and an unset one
+// asserts nothing.
+func (c *Config) validateAdmin() error {
+	if c.AdminLogin != "" && !service.ValidLogin(c.AdminLogin) {
+		return fmt.Errorf("%s must be a login of 1 to 64 bytes of letters, digits, '.', '_', '@' and '-'", envAdminLogin)
+	}
+	if c.AdminPassword != "" && !service.ValidPassword(c.AdminPassword) {
+		return fmt.Errorf("%s must be 8 to 1024 bytes", envAdminPassword)
+	}
+	return nil
+}
+
+// EnvAdminLogin is the login of the first administrator: the setting's value, or the default when it names
+// none. The password decides whether the account is named at all.
+func (c *Config) EnvAdminLogin() string {
+	if c.AdminLogin == "" {
+		return defaultAdminLogin
+	}
+	return c.AdminLogin
+}
+
 // validateDatabases: each name, no name twice and each address a connection string in the URL form — the rule a
 // load holds, so a Config built by hand is held to it too.
 func (c *Config) validateDatabases() error {
@@ -685,6 +728,9 @@ func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 
 // Validate refuses a configuration the server cannot run with.
 func (c *Config) Validate() error {
+	if err := c.validateAdmin(); err != nil {
+		return err
+	}
 	if err := c.validateDatabases(); err != nil {
 		return err
 	}
@@ -1225,12 +1271,14 @@ func httpURL(raw string) error {
 
 // NewService builds the service the server and the CLI share, so that a search
 // or a claim over stdio is what it is over HTTP. It holds the store as the interface: whatever door it came by.
+// With CAPSA_ADMIN_PASSWORD set the service protects the account of CAPSA_ADMIN_LOGIN from every
+// hand's change; with it unset no account is named and none is protected.
 func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
 	reranker, err := c.NewReranker()
 	if err != nil {
 		return nil, err
 	}
-	return service.New(st, provider, logger, service.Config{
+	svcCfg := service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
 		Tools:                c.Tools,
@@ -1238,7 +1286,11 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
 		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase,
-	}), nil
+	}
+	if c.AdminPassword != "" {
+		svcCfg.EnvAdmin = c.EnvAdminLogin()
+	}
+	return service.New(st, provider, logger, svcCfg), nil
 }
 
 // openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with

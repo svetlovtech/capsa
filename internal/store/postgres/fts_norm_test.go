@@ -91,8 +91,39 @@ func TestNormWords(t *testing.T) {
 		"  —— !!! ":                                   "",
 		wordStopBackup:                                wordStopBackup,
 	} {
-		assert.Equal(t, want, normWords(text), "%q", text)
+		assert.Equal(t, want, normWordsBy(text, NormRuleWhole), "%q", text)
 	}
-	assert.Equal(t, "заголовок текст", normChunkText("Заголовок", "текст"))
-	assert.Equal(t, "текст", normChunkText("", "текст"), "no heading: the text alone")
+	assert.Equal(t, "заголовок текст", normChunkText("Заголовок", "текст", NormRuleWhole))
+	assert.Equal(t, "текст", normChunkText("", "текст", NormRuleWhole), "no heading: the text alone")
+}
+
+// An identifier by the rules (normRule): whole under NormRuleWhole, cut at its case boundaries under
+// NormRuleCase, and where a digit meets a letter too under NormRuleDigit. The first letter is never cut, a run
+// of capitals stays one term — before a word (HTTPServer) and before the one letter of a plural (APIs) — and
+// the rest of the normaliser stands: lower case, a Russian stem.
+func TestNormWordsByCutsAnIdentifier(t *testing.T) {
+	for _, c := range []struct {
+		text           string
+		whole, caseCut string
+		digit          string
+	}{
+		{"memoryList", "memorylist", "memory list", "memory list"},
+		{"HTTPServer", "httpserver", "http server", "http server"},
+		{"getURLValue", "geturlvalue", "get url value", "get url value"},
+		{"parseURL", "parseurl", "parse url", "parse url"},
+		{"OpenAI", "openai", "open ai", "open ai"},
+		{"404Error", "404error", "404 error", "404 error"},
+		{"APIs", "apis", "apis", "apis"},
+		{"JSONParser", "jsonparser", "json parser", "json parser"},
+		{"ABc", "abc", "abc", "abc"},
+		{"bge3 E4021", "bge3 e4021", "bge3 e4021", "bge 3 e 4021"},
+		{"Порт memoryList открыт", "порт memorylist открыт", "порт memory list открыт", "порт memory list открыт"},
+		{"мойМетод", stemRU("мойметод"), stemRU("мой") + " " + stemRU("метод"), stemRU("мой") + " " + stemRU("метод")},
+		{"don't", "don t", "don t", "don t"},
+		{"", "", "", ""},
+	} {
+		assert.Equal(t, c.whole, normWordsBy(c.text, NormRuleWhole), "whole: %q", c.text)
+		assert.Equal(t, c.caseCut, normWordsBy(c.text, NormRuleCase), "case: %q", c.text)
+		assert.Equal(t, c.digit, normWordsBy(c.text, NormRuleDigit), "digit: %q", c.text)
+	}
 }

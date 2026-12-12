@@ -101,19 +101,40 @@ func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin,
 // gates is a line of the table behind the gate of each door it is mounted on. A line both APIs have takes its
 // own scope for a session's cookie — a member's session is the member's level on the base the route names, or
 // the union of their grants where it names none; a route of the whole installation, and a bearer on any route,
-// take the admin scope.
+// take the admin scope. Inside each stands the door of the tool groups, the line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
+	held := h.holding(rt.group, rt.h)
 	if rt.admin {
 		sessionScope := store.ScopeAdmin
 		if rt.v1 {
 			sessionScope = rt.scope
 		}
-		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, rt.h)
+		onAdmin = bearer.WrapAdminAs(h.svc, store.ScopeAdmin, sessionScope, held)
 	}
 	if rt.v1 {
-		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(rt.h))
+		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(held))
 	}
 	return onAdmin, onAPI
+}
+
+// holding is the door of the tool groups: the one for a bearer token and for a session, on /api/admin and on
+// /api/v1. The line names its group, and the caller's groups — a token's own, a grant's on the base the route
+// names — are held to it: a route of a group the caller does not hold answers 403 naming the group, as the
+// scope's refusal names the scope. memory is never refused. An administrator's session has every group on every
+// route. The door stands after the gate: the scope is asked first, then the group.
+func (h *Handler) holding(group string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := adminToken(r)
+		if tok != nil && tok.HasScope(store.ScopeAdmin) && bearer.SessionOf(r.Context()) != nil {
+			next.ServeHTTP(w, r) // an administrator's session: every group, on every route
+			return
+		}
+		if !h.svc.HoldsGroup(tok, group) {
+			httpx.WriteError(w, http.StatusForbidden, fmt.Sprintf("this caller (%s) has no %q tool group", tok.Name, group))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // actorToken is the token under the name every write is audited and versioned with: "admin:<name>"

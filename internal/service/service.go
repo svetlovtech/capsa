@@ -70,6 +70,11 @@ type Config struct {
 	// OpenDatabase opens a database of the registry as a store. It is set beside DatabasePerBase; without either a
 	// base is the home's.
 	OpenDatabase OpenDatabase
+	// EnvAdmin is the login of the administrator the environment names, while CAPSA_ADMIN_PASSWORD is
+	// set: every hand's change to that account is refused with ErrEnvAdmin. Empty — the password
+	// unset — no account is named, and none is protected. The protection is read from this field at
+	// the call; no mark of it is stored anywhere.
+	EnvAdmin string
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the chunk's breadcrumb and
@@ -117,6 +122,10 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	}
 	if cfg.RerankCandidates <= 0 {
 		cfg.RerankCandidates = defaultRerankCandidates
+	}
+	// The protected login is compared as it is stored: in lowercase, without the space around it.
+	if cfg.EnvAdmin != "" {
+		cfg.EnvAdmin = normalizeLogin(cfg.EnvAdmin)
 	}
 	if logger == nil {
 		logger = slog.Default()

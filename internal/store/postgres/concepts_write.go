@@ -190,7 +190,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		switch {
 		case stored == nil:
 			// The create lane: nothing under the key, and a bundle to hang it in.
-			made, bundle, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, s.norm)
+			made, bundle, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, s.writeRule())
 			if err != nil {
 				return err
 			}
@@ -209,7 +209,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
 			return &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
 		default:
-			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.norm); err != nil {
+			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.writeRule()); err != nil {
 				return err
 			}
 			id = stored.ID
@@ -247,7 +247,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 // it stands.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm bool) (id int64, made *store.Bundle, err error) {
+func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm NormRule) (id int64, made *store.Bundle, err error) {
 	if !stands {
 		// The bundle is stored as a draft is made: its id when it names one, a fresh one when it names none — two
 		// bundles cannot share an empty one — and the defaults of an empty version and empty settings.
@@ -323,7 +323,7 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 // the cycle (40P01) and the transaction that was the victim takes the round again (race, transactAgain).
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm bool) error {
+func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm NormRule) error {
 	d.CreatedBy = stored.CreatedBy
 	raw, err := d.raw()
 	if err != nil {
@@ -474,21 +474,22 @@ func readStored(ctx context.Context, q querier, key string) (*store.Concept, []c
 // digits — the concepts by their key, a concept's chunks by their ordinal.
 func queuedOf(key string, ord int) string { return fmt.Sprintf("%s %06d", key, ord) }
 
-// writeChunks stores chunks as new pending ones: no vector, a place in the indexer's page, and its text_norm only
-// under the word search's normalisation (textNormOf, fts_norm.go).
-func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, norm bool) error {
+// writeChunks stores chunks as new pending ones: no vector, a place in the indexer's page, and its text_norm with
+// the rule it was made by only under the word search's normalisation (normColumns, fts_norm.go).
+func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, norm NormRule) error {
 	if len(rows) == 0 {
 		return nil
 	}
 	ords, texts, queued, headings := make([]int, len(rows)), make([]string, len(rows)), make([]string, len(rows)), make([]string, len(rows))
-	norms := make([]*string, len(rows))
+	norms, rules := make([]*string, len(rows)), make([]int16, len(rows))
 	for i, ch := range rows {
-		ords[i], texts[i], headings[i], queued[i], norms[i] = ch.Ord, ch.Text, ch.Heading, queuedOf(key, ch.Ord), textNormOf(norm, ch.Heading, ch.Text)
+		ords[i], texts[i], headings[i], queued[i] = ch.Ord, ch.Text, ch.Heading, queuedOf(key, ch.Ord)
+		norms[i], rules[i] = normColumns(norm, ch.Heading, ch.Text)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO chunks (concept_id, ord, text, text_norm, pending, queued, data)
-		SELECT $1, x.ord, x.text, x.norm, true, x.queued, jsonb_build_object('heading', x.heading)
-		FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[]) AS x(ord, text, queued, heading, norm)`,
-		id, ords, texts, queued, headings, norms)
+	_, err := tx.ExecContext(ctx, `INSERT INTO chunks (concept_id, ord, text, text_norm, norm_rule, pending, queued, data)
+		SELECT $1, x.ord, x.text, x.norm, x.rule, true, x.queued, jsonb_build_object('heading', x.heading)
+		FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[], $7::int2[]) AS x(ord, text, queued, heading, norm, rule)`,
+		id, ords, texts, queued, headings, norms, rules)
 	return mapErr(err)
 }
 
@@ -499,7 +500,7 @@ type chunkTake struct{ from, to int }
 // stays as it stands. Another row with a stored twin takes that chunk: the chunk keeps its vector, its model and its
 // flag, and takes the row's ordinal — and, while it is pending, its place in the indexer's page. A row without one
 // is a new pending chunk. When the new chunking is the stored one, no statement is sent.
-func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, stored []chunkRow, norm bool) error {
+func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, stored []chunkRow, norm NormRule) error {
 	byOrd := make(map[int]chunkRow, len(stored))
 	for _, k := range stored {
 		byOrd[k.ord] = k

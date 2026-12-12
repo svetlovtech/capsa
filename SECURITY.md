@@ -84,7 +84,7 @@ Structural columns (the filters, the listings and the pages need them):
 | `concept_reads` | `concept_id`, `shown_vector`, `shown_word`, `shown_w`, `opened`, `last_shown_at`, `last_opened_at` | a concept's reads: how many times a search's answer showed it by each leg and at what places, how many times it was opened directly, and when each last happened — counts and stamps, no text; no search reads them |
 | `users` | `login`, `password_hash`, `created_at`, `disabled_at`, `role` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index; `role` is `admin` or `user` |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
-| `user_bundles` | `user_id`, `bundle_id`, `level` | the bases a console user is given and the level of each grant (`read`, `write` or `owner`): ids alone, no text; a row goes with its user or its bundle |
+| `user_bundles` | `user_id`, `bundle_id`, `level`, `tool_groups` | the bases a console user is given, the level of each grant (`read`, `write` or `owner`) and the tool groups it names (empty: every group): ids and the groups' names alone, no text; a row goes with its user or its bundle |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
 A concept of `type: Skill` is an ordinary concept, served by nothing.
@@ -245,7 +245,11 @@ the name. Every sentence of this section is held by a test, in
   making and the deleting of a bundle — is 403. The matrix — who may do what,
   and what is not built — is [docs/roles.md](docs/roles.md).
   The grants are read at each request, so one given, taken or moved is seen at
-  the next request. A user is given at least one bundle, and the last admin is never
+  the next request. A grant names too the tool groups the member may use on its
+  base; one door holds a caller's groups — a token's own or a grant's — to every
+  route of the admin API and of `/api/v1`: a route of a group they do not hold is
+  403, `memory` is never refused, and an admin's session has every group.
+  A user is given at least one bundle, and the last admin is never
   demoted: one statement guards it, so two admins demoting themselves at once
   leave one. A user made before the role was recorded is an admin. A user whose
   last bundle is deleted is closed out: the next request of a live session of
@@ -276,7 +280,18 @@ the name. Every sentence of this section is held by a test, in
   when the login exists — a password typed into the login's field reaches no row.
   `user.add`, `user.role` and `user.bundles` carry the login, the role and the
   slugs of the grant.
-- **The first user comes from `capsa user add` alone.** No route makes one, and
+- **The first administrator can be named by the environment.** With `CAPSA_ADMIN_PASSWORD` set, every
+  start asserts the account of `CAPSA_ADMIN_LOGIN` (default `admin`): it exists, it is an enabled
+  admin, and its stored hash verifies against the setting — a missing account is made, a `user` is
+  promoted, a disabled one is enabled, a password that does not verify is replaced, each with its
+  audit row under the actor `env:admin`. While the settings name it, no hand changes it: a command or
+  a route that would set its password, change its role, disable it or make a user on its login again
+  is refused, naming the setting, before anything is written and without an audit row; `user enable`
+  succeeds as a no-op. The protection is read from the configuration at the call — with the password
+  unset again, the account is an ordinary administrator. The password is a setting like the database's
+  address: it comes from the environment or the env file, `capsa config show` masks it, and no log
+  line and no error carries it.
+- **The first user comes from `capsa user add` or from the environment.** No route makes one, and
   while none exists every login answers 401 and nothing of the admin API is open.
 
 ## The audit log, the change feed and the trust tier

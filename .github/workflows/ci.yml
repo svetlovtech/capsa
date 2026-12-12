@@ -111,7 +111,7 @@ jobs:
           test -n "$PG_IMAGE" || test -n "$PG_BIN" || test -n "$DATABASE_URL"
 
       - name: Test
-        run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+        run: go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
 
       # The store's suite runs on PostgreSQL, which is configured above:
       # a skip in it is a defect, not a pass. The count is printed with the run.
@@ -131,15 +131,16 @@ jobs:
             exit 1
           fi
 
-      # 65 %, not 70: the store's suite (internal/store/storetest) runs from the
-      # postgres package's tests, where the profile does not count its statements
-      # as covered, so the total under-reads the tree.
-      - name: Coverage gate (>= 65%)
+      # The profile instruments every package (-coverpkg): a package's
+      # statements count as covered when any test executes them, so the
+      # suite of the store, which runs from the postgres package's tests,
+      # is counted where it executes and the total is the tree measured.
+      - name: Coverage gate (>= 70%)
         run: |
           total="$(go tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $3); print $3 }')"
           echo "total coverage: ${total}%"
           awk -v t="$total" 'BEGIN {
-            if (t < 65) { printf "::error::total coverage %s%% is below the 65%% gate\n", t; exit 1 }
+            if (t < 70) { printf "::error::total coverage %s%% is below the 70%% gate\n", t; exit 1 }
           }'
 
       # The profile goes to Codecov for the trend over time and the PR

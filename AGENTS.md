@@ -52,11 +52,13 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      backfill), the terms ORed. **The normalised words are on by default**
      (`CAPSA_FTS_NORM`): a chunk's heading and text are stored normalised — lower
      case, `ё` → `е`, a Russian word reduced to its stem by the product's own
-     stemmer, which stems Russian alone — under an index of their own, and
-     `store.SearchFTS` asks of it with a query made the same way. **While a chunk
-     of the database waits for its column — written with the setting off — the
-     search reads a chunk's text as written, so it never finds less than before
-     the default moved**; the worker of `capsa serve` makes the waiting chunks'
+     stemmer, which stems Russian alone, and a Latin identifier cut at its case
+     boundaries and where a digit meets a letter (`memoryList` is `memory list`)
+     — under an index of their own, and `store.SearchFTS` asks of it with a query
+     made the same way. **While a chunk of the database waits for its column —
+     written with the setting off, or by the first rule, an identifier whole —
+     the search reads a chunk's text as written, so it never finds less than
+     before the default moved**; the worker of `capsa serve` makes the waiting chunks'
      words, and nobody runs a command for it. The setting is the database's,
      alike on every process that writes into it: the store asks again at a
      search only while its last answer is that no chunk waits, so for up to
@@ -66,7 +68,7 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      process asks again, and a process with no worker (`capsa mcp`) reads the
      text until it restarts, losing no hit. `0` is the word search over the
      text: no stemming, no prefix, a word matched whole, the heading not matched.
-     **Its recall through the product on PostgreSQL is 58.6 % R@5 and MRR@10 0.410
+     **Its recall through the product on PostgreSQL is 60.0 % R@5 and MRR@10 0.420
      under the default, and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0`** — 75
      questions, 2026-12-11 ([the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
@@ -318,7 +320,7 @@ Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
 The store on PostgreSQL is measured the same way, and its figures stand in the
 same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 with
-`CAPSA_FTS_NORM=0`, and 58.6 % and 0.410 under the default (2026-12-11); no
+`CAPSA_FTS_NORM=0`, and 60.0 % and 0.420 under the default (2026-12-11); no
 figure of the vector search stands there yet. A
 number is written only after it is measured, with its day and its conditions,
 and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
@@ -455,7 +457,9 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   index that exists with another definition, are failures: `ready: false`.
 - With `CAPSA_FTS_NORM=0` a word is matched whole: no prefix, no stemming
   (`backend` finds `backend_runet_ip`). Under the default a Russian word is
-  found by its stem, in any case or form; an identifier is left as it is. A
+  found by its stem, in any case or form, and an identifier is cut at its
+  boundaries — a lower-case letter before an upper-case one, a digit beside a
+  letter — so `memoryList` is found by `list` and `bge3` by `3`. A
   question in one language does not find an answer in another. The statistics
   are the whole index's, and no bundle lost by it where it was measured
   (2026-12-11, [the benchmark](docs/benchmark.md)); a restricted search walks
