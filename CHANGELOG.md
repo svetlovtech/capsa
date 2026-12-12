@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **service** — CodeQL's two open alerts, each fixed at its cause: a search's limit that is not a count no longer reaches the capacity of `diversify`'s slice — a negative limit was a panic, and now a limit of zero or less answers no hit and makes nothing; and the janitor's line about a stale task it could not write back keeps the task's path and the error on one line of the log, each passed through the function that drops control characters.
+
 ## [0.6.0] - 2026-12-12
 
 A minor release on 0.5.2: the word search finds a word by its stem and an identifier by its parts, the console has accounts with a role and bases with members, a token is made for an account and is never above its rights, `capsa mcp` is a bridge to a server, a base can live in a database of its own, and an all-in-one image runs the database and the server in one container.
