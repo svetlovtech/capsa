@@ -1,0 +1,243 @@
+package storetest
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// ask writes one logged search of the list's own making: the words, the base, what it answered and the
+// search's signal when it had one.
+func ask(t *testing.T, r store.Store, query, bundle string, results int, low *bool) {
+	t.Helper()
+	require.NoError(t, r.QueryLog(t.Context(), "", toolMemorySearch, query, bundle, modeFTS, time.Millisecond, results, nil, nil, low))
+}
+
+// missesWords is the list's page as the words of its rows.
+func missesWords(out *store.QueryMisses) []string {
+	words := make([]string, len(out.Rows))
+	for i := range out.Rows {
+		words[i] = out.Rows[i].Query
+	}
+	return words
+}
+
+// QueryMisses is the list of what the agents asked and did not find: what is on it and in what order, what the
+// window and a restricted caller's reach keep out, what a fold and a prune change, and the cursor between two
+// pages.
+func QueryMisses(t *testing.T, newStore Factory) {
+	t.Helper()
+	seed := func(t *testing.T) store.Store {
+		t.Helper()
+		r := newStore(t)
+		ask(t, r, "deploys", "a", 0, new(false))
+		ask(t, r, "rollback", "a", 0, new(false))
+		ask(t, r, "rollback", "a", 0, new(false))
+		ask(t, r, "rollback", "a", 0, new(false))
+		ask(t, r, "deploys", "a", 0, new(false))
+		ask(t, r, "secrets", "a", 2, new(true))
+		ask(t, r, "backups", "a", 4, new(false))
+		ask(t, r, "olds", "a", 4, nil)
+		ask(t, r, "tokens", "a", 0, nil)
+		ask(t, r, "tokens", "a", 1, new(false))
+		ask(t, r, "foreign", "b", 0, new(false))
+		ask(t, r, "every", "", 0, new(false))
+		return r
+	}
+	from := time.Now().Add(-24 * time.Hour)
+
+	t.Run("the empty lines first, then the most asked, then the weak", func(t *testing.T) {
+		out, err := seed(t).QueryMisses(t.Context(), from, nil, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"rollback", "deploys", "every", "foreign", "secrets"}, missesWords(out))
+		assert.Equal(t, 12, out.Searches, "every logged search of the window, found or not")
+		assert.Equal(t, 7, out.Empty, "the searches behind the empty lines: deploys twice, rollback three times")
+		assert.Equal(t, 1, out.Weak)
+		assert.Equal(t, 5, out.Words, "the lines of the list in the window")
+		assert.False(t, out.More)
+		require.NotNil(t, out.Since)
+		assert.True(t, out.Since.After(from))
+		assert.Equal(t, "a", out.Rows[0].BundleID)
+		assert.Equal(t, toolMemorySearch, out.Rows[0].Tool)
+		assert.Equal(t, modeFTS, out.Rows[0].Mode)
+		assert.Equal(t, 3, out.Rows[0].Times)
+		assert.Equal(t, 0, out.Rows[0].Results)
+		assert.Nil(t, out.Rows[0].TopScore, "an empty answer has no score")
+		assert.False(t, *out.Rows[0].LowConfidence, "the signal is kept as written")
+		assert.False(t, out.Rows[0].FirstAt.After(out.Rows[0].LastAt))
+		weak := out.Rows[4]
+		assert.Equal(t, "secrets", weak.Query)
+		assert.Equal(t, 2, weak.Results)
+		assert.True(t, *weak.LowConfidence)
+	})
+
+	t.Run("a line is read by its newest ask", func(t *testing.T) {
+		out, err := seed(t).QueryMisses(t.Context(), from, nil, nil, 20)
+		require.NoError(t, err)
+		// tokens found nothing once and something later, backups found, olds was logged before the signal was
+		// kept and is neither weak nor not weak.
+		assert.NotContains(t, missesWords(out), "tokens")
+		assert.NotContains(t, missesWords(out), "backups")
+		assert.NotContains(t, missesWords(out), "olds")
+		// A line logged without the signal is on the list by an empty ask alone, and carries no key.
+		r := newStore(t)
+		ask(t, r, "older", "a", 0, nil)
+		out, err = r.QueryMisses(t.Context(), from, nil, nil, 20)
+		require.NoError(t, err)
+		require.Len(t, out.Rows, 1)
+		assert.Nil(t, out.Rows[0].LowConfidence)
+	})
+
+	t.Run("the same times, the newest asked first", func(t *testing.T) {
+		// Two lines asked the same number of times: the one asked later stands first.
+		r := newStore(t)
+		ask(t, r, "alpha", "a", 0, new(false))
+		// Two asks a millisecond apart at least, so that their times never tie: the pause only ever grows.
+		time.Sleep(2 * time.Millisecond)
+		ask(t, r, "zeta", "a", 0, new(false))
+		out, err := r.QueryMisses(t.Context(), from, nil, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"zeta", "alpha"}, missesWords(out))
+	})
+
+	t.Run("a restricted caller sees its bases alone", func(t *testing.T) {
+		r := seed(t)
+		out, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"rollback", "deploys", "secrets"}, missesWords(out))
+		assert.Equal(t, 10, out.Searches)
+		assert.Equal(t, 5, out.Empty)
+		assert.Equal(t, 1, out.Weak)
+		assert.Equal(t, 3, out.Words)
+		out, err = r.QueryMisses(t.Context(), from, []string{"b"}, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"foreign"}, missesWords(out))
+		assert.Equal(t, []int{1, 1, 0, 1}, []int{out.Searches, out.Empty, out.Weak, out.Words})
+	})
+
+	t.Run("the window keeps out what was asked before it", func(t *testing.T) {
+		r := seed(t)
+		out, err := r.QueryMisses(t.Context(), time.Now().Add(time.Hour), nil, nil, 20)
+		require.NoError(t, err)
+		assert.Empty(t, out.Rows)
+		assert.Equal(t, []int{0, 0, 0, 0}, []int{out.Searches, out.Empty, out.Weak, out.Words})
+		assert.Nil(t, out.Since)
+	})
+
+	t.Run("a page goes on after its cursor", func(t *testing.T) {
+		r := seed(t)
+		first, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 2)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"rollback", "deploys"}, missesWords(first))
+		assert.True(t, first.More)
+		next := first.Rows[len(first.Rows)-1].Cursor()
+		second, err := r.QueryMisses(t.Context(), from, []string{"a"}, &next, 2)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"secrets"}, missesWords(second))
+		assert.False(t, second.More)
+		assert.Equal(t, []int{10, 5, 1, 3}, []int{first.Searches, first.Empty, first.Weak, first.Words}, "the counts of a page are the window's")
+		assert.Equal(t, [4]int{first.Searches, first.Empty, first.Weak, first.Words}, [4]int{second.Searches, second.Empty, second.Weak, second.Words},
+			"the sums are the same from page to page")
+		none, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 0)
+		require.NoError(t, err)
+		assert.Empty(t, none.Rows)
+	})
+
+	t.Run("a fold between two reads changes no answer", func(t *testing.T) {
+		r := seed(t)
+		before, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 20)
+		require.NoError(t, err)
+		folded, err := r.FoldQueryLog(t.Context(), 1000, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, 12, folded)
+		after, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+	})
+
+	t.Run("a prune that took the window's oldest rows moves since", func(t *testing.T) {
+		r := newStore(t)
+		ask(t, r, "first", "a", 0, new(false))
+		ask(t, r, "second", "a", 0, new(false))
+		ask(t, r, "third", "a", 0, new(false))
+		before, err := r.QueryMisses(t.Context(), from, nil, nil, 20)
+		require.NoError(t, err)
+		require.NotNil(t, before.Since)
+		assert.Equal(t, []int{3, 3, 0, 3}, []int{before.Searches, before.Empty, before.Weak, before.Words})
+		later := time.Now().Add(time.Hour)
+		folded, err := r.FoldQueryLog(t.Context(), 1, later)
+		require.NoError(t, err)
+		require.Equal(t, 1, folded)
+		gone, err := r.PruneQueryLog(t.Context(), later, 100)
+		require.NoError(t, err)
+		require.Equal(t, 1, gone)
+		after, err := r.QueryMisses(t.Context(), from, nil, nil, 20)
+		require.NoError(t, err)
+		require.NotNil(t, after.Since)
+		assert.True(t, after.Since.After(*before.Since), "the oldest row the window holds is a newer one: %s then %s", before.Since, after.Since)
+		assert.Equal(t, []int{2, 2, 0, 2}, []int{after.Searches, after.Empty, after.Weak, after.Words})
+		assert.ElementsMatch(t, []string{"second", "third"}, missesWords(after))
+	})
+
+	t.Run("the counts are of searches, the list of lines", func(t *testing.T) {
+		// A word asked five times with nothing found counts five in empty and one in words: a popular wording
+		// is five searches behind one line of the list.
+		r := newStore(t)
+		for range 5 {
+			ask(t, r, "deploys", "a", 0, new(false))
+		}
+		for range 2 {
+			ask(t, r, "secrets", "a", 2, new(true))
+		}
+		ask(t, r, "backups", "a", 4, new(false))
+		out, err := r.QueryMisses(t.Context(), from, nil, nil, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []int{8, 5, 2, 2}, []int{out.Searches, out.Empty, out.Weak, out.Words}, "a page of one row, the counts of the window")
+		require.Len(t, out.Rows, 1)
+		assert.Equal(t, "deploys", out.Rows[0].Query)
+		assert.Equal(t, 5, out.Rows[0].Times)
+		assert.True(t, out.More)
+	})
+
+	t.Run("a row carries the words and the counts alone", func(t *testing.T) {
+		out, err := seed(t).QueryMisses(t.Context(), from, []string{"a"}, nil, 20)
+		require.NoError(t, err)
+		raw, err := json.Marshal(out.Rows[2])
+		require.NoError(t, err)
+		var keys map[string]any
+		require.NoError(t, json.Unmarshal(raw, &keys))
+		assert.ElementsMatch(t, []string{"query", "bundle", "tool", "mode", "times", "results", "top_score", "low_confidence", "first_at", "last_at"}, keysOf(keys))
+		assert.NotContains(t, string(raw), "latency")
+		assert.NotContains(t, string(raw), "hits")
+	})
+
+	t.Run("the names of the bases are answered by their ids", func(t *testing.T) {
+		r := newStore(t)
+		mk := func(slug string) *store.Bundle {
+			t.Helper()
+			b, err := r.CreateBundle(t.Context(), slug, slug, "", "0.3", nil, &store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate})
+			require.NoError(t, err)
+			return b
+		}
+		alpha, beta := mk("alpha"), mk("beta")
+		names, err := r.BundleSlugs(t.Context(), []string{alpha.ID, beta.ID, "no-such-base"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{alpha.ID: "alpha", beta.ID: "beta"}, names)
+		none, err := r.BundleSlugs(t.Context(), nil)
+		require.NoError(t, err)
+		assert.Empty(t, none)
+	})
+}
+
+func keysOf(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

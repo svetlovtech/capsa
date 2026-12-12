@@ -21,9 +21,9 @@ func Pulse(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		other, err := r.UpsertBundle(ctx, slugOther, "", "", "0.3", nil)
 		require.NoError(t, err)
-		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, pathKept, kept.ID, modeVector, time.Millisecond, 1, nil, nil))
+		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, pathKept, kept.ID, modeVector, time.Millisecond, 1, nil, nil, nil))
 		for i := range 4 { // newer than the kept row, every one
-			require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q"+strconv.Itoa(i), other.ID, modeVector, time.Millisecond, 1, nil, nil))
+			require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q"+strconv.Itoa(i), other.ID, modeVector, time.Millisecond, 1, nil, nil, nil))
 		}
 		since := time.Now().Add(-time.Hour)
 

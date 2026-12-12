@@ -37,7 +37,7 @@ func QueryLogRow(t *testing.T, newStore Factory) {
 		r := newStore(t)
 		ctx := t.Context()
 		keys := []string{"a/1", "a/2", "a/3", "a/4", "a/5", "a/6", "a/7", "a/8", "a/9"}
-		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "search", "", modeVector, time.Millisecond, 9, nil, append([]string{"", ""}, keys...)))
+		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "search", "", modeVector, time.Millisecond, 9, nil, append([]string{"", ""}, keys...), nil))
 		entries, err := r.RecentQueries(ctx, 1)
 		require.NoError(t, err)
 		require.Len(t, entries, 1)

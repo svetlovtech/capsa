@@ -1,0 +1,150 @@
+/* What the agents asked and did not find — a row a search: the words, then
+   the base, how often they were asked, what was found and when. Today's card
+   and Search's block share the rows; only the tokens of styles.css, so the
+   two screens read alike in the light and the dark. */
+
+/* The window's counts: one line over the rows, a note of the card. */
+.miss-counts {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+}
+
+.misses {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.miss {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.misses .miss:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* The words stop at two lines: the whole of a longer one is a click away, on
+   Search. A slug never breaks; the words break anywhere, for they are a
+   person's or an agent's sentence. */
+.miss-words {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-weight: 550;
+  line-height: 1.45;
+  color: var(--color-fg);
+  text-align: left;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.miss-words a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+}
+
+.miss-words a:hover,
+.miss-words a:focus-visible,
+button.miss-words:hover,
+button.miss-words:focus-visible {
+  color: var(--color-accent);
+  text-decoration-color: currentColor;
+}
+
+button.miss-words {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.miss-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) 0;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+
+.miss-meta > span {
+  white-space: nowrap;
+}
+
+/* A dot between the facts of a row, each kept whole on its line. */
+.miss-meta > :not(:first-child)::before {
+  content: '·';
+  margin: 0 var(--space-3);
+  color: var(--color-border-strong);
+}
+
+.miss-bundle {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  white-space: nowrap;
+  color: var(--color-muted);
+}
+
+a.miss-bundle:hover,
+a.miss-bundle:focus-visible {
+  color: var(--color-accent);
+}
+
+/* What was found is said in the ink of the page: the words carry it, never a
+   colour. */
+.miss-outcome {
+  color: var(--color-fg);
+}
+
+/* The block's window: two quiet choices, the one asked marked. */
+.miss-window {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.miss-window button {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.miss-window button:hover {
+  color: var(--color-fg);
+}
+
+.miss-window button[aria-pressed='true'] {
+  border-color: var(--color-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.miss-more {
+  margin-top: var(--space-3);
+}
+
+/* On Today the card is one of two abreast over 960px: the words take the
+   width that is left, the line under them wraps. */
+@media (max-width: 960px) {
+  .miss-words {
+    -webkit-line-clamp: 3;
+  }
+}

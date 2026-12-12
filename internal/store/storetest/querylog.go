@@ -25,9 +25,9 @@ func QueryLog(t *testing.T, newStore Factory) {
 		assert.Empty(t, queries)
 
 		score := float32(0.7)
-		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "как задеплоить", "", modeVector, 150*time.Millisecond, 3, &score, nil))
-		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "деплой", "", modeFTS, 20*time.Millisecond, 0, nil, nil))
-		require.NoError(t, r.QueryLog(ctx, tokenTok, toolAdminSearch, "x y", "bundle-id", modeVectorRerank, 5*time.Millisecond, 1, nil, nil))
+		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "как задеплоить", "", modeVector, 150*time.Millisecond, 3, &score, nil, nil))
+		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "деплой", "", modeFTS, 20*time.Millisecond, 0, nil, nil, nil))
+		require.NoError(t, r.QueryLog(ctx, tokenTok, toolAdminSearch, "x y", "bundle-id", modeVectorRerank, 5*time.Millisecond, 1, nil, nil, nil))
 
 		queries, err = r.RecentQueries(ctx, 10)
 		require.NoError(t, err)
@@ -64,7 +64,7 @@ func QueryLog(t *testing.T, newStore Factory) {
 		assert.Equal(t, store.QueryStats{Tool: toolMemorySearch, Calls: 2, VectorCalls: 1, AvgLatencyMs: 85, AvgResults: 1.5, LastUsedAt: stats[1].LastUsedAt}, stats[1])
 
 		// A pass may write its rows without waiting for the write-ahead log.
-		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "ещё", "", modeFTS, 0, 0, nil, nil, store.Unawaited()))
+		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "ещё", "", modeFTS, 0, 0, nil, nil, nil, store.Unawaited()))
 		queries, err = r.RecentQueries(ctx, 10)
 		require.NoError(t, err)
 		assert.Len(t, queries, 4)
@@ -73,8 +73,8 @@ func QueryLog(t *testing.T, newStore Factory) {
 		r := newStore(t)
 		ctx := t.Context()
 		keys := []string{"one/deploy.md", "one/rollback.md", "two/monitoring.md"}
-		require.NoError(t, r.QueryLog(ctx, tokenTok, toolMemorySearch, "q", "bundle-id", modeVector, time.Millisecond, 3, nil, keys))
-		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "none", "", modeFTS, time.Millisecond, 0, nil, nil))
+		require.NoError(t, r.QueryLog(ctx, tokenTok, toolMemorySearch, "q", "bundle-id", modeVector, time.Millisecond, 3, nil, keys, nil))
+		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "none", "", modeFTS, time.Millisecond, 0, nil, nil, nil))
 
 		queries, err := r.RecentQueries(ctx, 10)
 		require.NoError(t, err)

@@ -30,6 +30,8 @@ type queryLogData struct {
 	Results   int      `json:"results"`
 	TopScore  *float32 `json:"top_score,omitempty"`
 	Hits      []string `json:"hits,omitempty"`
+	// LowConfidence is the search's own signal; absent on a row logged without it.
+	LowConfidence *bool `json:"low_confidence,omitempty"`
 }
 
 // queryLogColumns is what a read of one row selects, in scanQuery's order.
@@ -94,11 +96,12 @@ func (s *Store) queries(ctx context.Context, from string, args ...any) ([]store.
 
 // QueryLog records one search in a transaction of its own: the row alone, with no counter and no audit row, so
 // a search never waits for the change feed's number. The send options change nothing: a transaction is always
-// awaited.
-func (s *Store) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, _ ...store.SendOption) error {
+// awaited. lowConfidence is the search's own signal, kept as written: nil keeps no key, and such a row is
+// neither weak nor not weak to a reader of the list.
+func (s *Store) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, lowConfidence *bool, _ ...store.SendOption) error {
 	raw, err := json.Marshal(queryLogData{
 		TokenID: tokenID, Query: query, Bundle: bundleID, LatencyMs: latency.Milliseconds(),
-		Results: results, TopScore: topScore, Hits: keptHits(hits),
+		Results: results, TopScore: topScore, LowConfidence: lowConfidence, Hits: keptHits(hits),
 	})
 	if err != nil {
 		return fmt.Errorf("query log: %w", err)

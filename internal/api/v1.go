@@ -275,6 +275,13 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/stats", h.stats),
 		adminOnly("GET", "/queries", h.queries),
 		adminOnly("GET", "/queries/{id}", h.query),
+		// What the agents asked and did not find: a read of content, on both doors (misses.go).
+		both("GET", "/queries/misses", store.ScopeRead, h.queryMisses, &opDoc{summary: "What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches", kind: "queries",
+			answer: reflect.TypeFor[*service.QueryMisses](),
+			query: []queryDoc{{"days", typeInteger, "the window in days, 1 to 31; absent is 7"}, {paramLimit, typeInteger, "the rows of a page, 1 to 100; absent is 20"},
+				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another window is refused"},
+				{keyBundle, typeString, "one bundle by its slug; absent is every base the caller may read"}},
+			refuses: "a days outside 1 to 31, a cursor this route did not make or one of another window"}).namesBundle(),
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}).namesBundle(),
 		adminOnly("GET", "/audit", h.audit),

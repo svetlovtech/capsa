@@ -1,0 +1,175 @@
+import { useEffect, useState } from 'react'
+import { api } from './api.js'
+import { icon } from './icons.jsx'
+import { Link } from './router.jsx'
+import { Failure, When } from './ui.jsx'
+import './misses.css'
+
+// What the agents asked and did not find: the searches of the query log whose
+// newest ask in the window found nothing or found weakly. One list with two
+// homes — a card on Today (the first five rows of seven days) and the whole of
+// it on Search, under the hits, where the card's «Every one» goes. capsa
+// decides nothing here: empty is the row's `results` at zero and weak is the
+// search's own `low_confidence` on the row — never a threshold of the page's.
+// The words are content: they reach Search through the page's memory alone —
+// never an address, a link or a history row.
+
+const enc = encodeURIComponent
+
+// The windows of Search's block: seven days, as the card and the hook read
+// them, and thirty.
+export const MISS_DAYS = [7, 30]
+
+// missUrl is the list's one read: the window, the page's bound and the cursor.
+export function missUrl(days, limit, cursor) {
+  const params = new URLSearchParams({ days: String(days), limit: String(limit) })
+  if (cursor) params.set('cursor', cursor)
+  return `/api/admin/queries/misses?${params}`
+}
+
+// legsOf is where the playground runs a row's words again: the leg the search
+// was logged in — the log names the word search `fts` — and both legs for any
+// other mode, the hybrid's among them.
+export function legsOf(mode) {
+  const leg = String(mode || '').split('+')[0]
+  if (leg === 'fts' || leg === 'word') return ['word']
+  if (leg === 'vector') return ['vector']
+  return ['vector', 'word']
+}
+
+// The way from Today's card to Search: the words wait in the page's memory
+// until the screen mounts and takes them.
+let waiting = null
+
+export function handOff(row) {
+  waiting = { text: row.query, legs: legsOf(row.mode), bundle: row.bundle || '' }
+}
+
+export function takeAsk() {
+  const ask = waiting
+  waiting = null
+  return ask
+}
+
+// outcome is what the newest ask answered, in the row's own terms.
+function outcome(row) {
+  if (row.results === 0) return 'found nothing'
+  return `found weakly · ${row.results} hit${row.results === 1 ? '' : 's'}`
+}
+
+// MissRow is one search: the words — a way to read what the search answered —
+// then the base as a way to its catalogue, how often the words were asked,
+// what was found and when. On Today the words go to Search (onAsk is absent);
+// on Search they run there and then.
+function MissRow({ row, onAsk }) {
+  return (
+    <li className="miss">
+      {onAsk ? (
+        <button type="button" className="miss-words" onClick={() => onAsk(row)}>
+          {row.query}
+        </button>
+      ) : (
+        // The link is the router's: its own click is caught, and the words are
+        // left for the screen it opens — a click the browser takes elsewhere
+        // (a new tab, the leave guard's refusal) leaves nothing behind.
+        <span
+          className="miss-words"
+          onClick={(event) => {
+            if (event.defaultPrevented) handOff(row)
+          }}
+        >
+          <Link to="/search">{row.query}</Link>
+        </span>
+      )}
+      <span className="miss-meta">
+        {row.bundle ? (
+          <>
+            <Link to={`/browse/${enc(row.bundle)}`} className="miss-bundle">
+              {icon('folder')}
+              {row.bundle}
+            </Link>
+          </>
+        ) : (
+          <span className="miss-bundle">every base</span>
+        )}
+        <span>
+          asked <span className="num">{row.times.toLocaleString()}</span> time{row.times === 1 ? '' : 's'}
+        </span>
+        <span className="miss-outcome">{outcome(row)}</span>
+        <span>
+          last <When at={row.last_at} className="num" />
+        </span>
+      </span>
+    </li>
+  )
+}
+
+// MissList is the list in its three states: no search in the window, every
+// search found something, the rows. `data` null is the screen's own «Reading…».
+export function MissList({ data, onAsk }) {
+  if (!data) return <p className="muted">Reading the searches…</p>
+  const days = data.days
+  if (data.searches === 0) return <p className="muted">No search of the agents in the last {days} days yet</p>
+  if (data.rows.length === 0) {
+    return <p className="muted">Every search of the last {days} days found something — {data.searches.toLocaleString()} of them</p>
+  }
+  // The counts are of searches: a line — a wording, a tool, a mode and a
+  // base — asked five times is five of them, so the sentence beside the
+  // searches of the window says how many of those are on the list.
+  return (
+    <>
+      <p className="miss-counts">
+        <span className="num">{data.searches.toLocaleString()}</span> searches ·{' '}
+        <span className="num">{(data.empty + data.weak).toLocaleString()}</span> with nothing or a weak answer
+      </p>
+      <ol className="misses">
+        {data.rows.map((row) => (
+          <MissRow key={[row.query, row.tool, row.mode, row.bundle].join('\u0000')} row={row} onAsk={onAsk} />
+        ))}
+      </ol>
+    </>
+  )
+}
+
+// Misses reads the list: the first page when it mounts, the next by the
+// cursor the page before it named — the counts stay the window's. A failure is
+// its own line and what was read stands; «Try again» reads the page that failed
+// over. A change of the window is a new mount: the caller keys it by the days.
+// paged: false is Today's card — its five rows and the way to the whole list.
+export default function Misses({ days = 7, limit = 20, heading, id, foot, head, onAsk, paged = true }) {
+  // asked is the page on its way: no cursor is the first, a cursor the next.
+  const [asked, setAsked] = useState({ cursor: '' })
+  const [pages, setPages] = useState([])
+  const [error, setError] = useState(null)
+  useEffect(() => {
+    let live = true
+    setError(null)
+    api.get(missUrl(days, limit, asked.cursor)).then(
+      (d) => live && setPages((old) => (asked.cursor ? [...old, d] : [d])),
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [days, limit, asked])
+  // The first page carries the window's counts; the rows are every page's.
+  const data = pages.length > 0 ? { ...pages[0], rows: pages.flatMap((p) => p.rows) } : null
+  return (
+    <section className="panel" aria-labelledby={id}>
+      <header className="panel-head">
+        <h2 id={id}>{heading}</h2>
+        {foot}
+      </header>
+      <div className="panel-body">
+        {head}
+        {error && <Failure error={error} onRetry={() => setAsked((a) => ({ ...a }))} />}
+        {(data || !error) && <MissList data={data} onAsk={onAsk} />}
+        {paged && data && data.next_cursor && !error && (
+          <button type="button" className="btn btn-quiet btn-sm miss-more" onClick={() => setAsked({ cursor: data.next_cursor })}>
+            More
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}

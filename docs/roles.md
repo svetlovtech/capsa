@@ -50,6 +50,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
 | Status, stats, usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
+| What the agents asked and did not find (`GET /api/admin/queries/misses`, `GET /api/v1/queries/misses`) | yes: every base | yes: over the bases they are given | `read`, or `admin`: over the bases the token is given |
 | The journal | yes: every row | their own calls and every row of a base they own; `bundle` narrows to one given | the same | the same | `admin`: every row; another scope 403 |
 | A search (`/api/admin/search`), the pulse | yes | yes: over the bases they are given | `read`, or `admin` |
 | The console | every screen | the rail is drawn by the role and the grants; every screen asks what the session is answered, and a write is offered where the grant gives it. An owner's own hand on a base — its members, its record and its tokens, and its deletion — is the screen **Bases** under Memory (`/base`). A member's own tokens are **not built** in the console as yet — `POST /api/admin/tokens` with their session's cookie makes them (the section on a token for an account) | — |

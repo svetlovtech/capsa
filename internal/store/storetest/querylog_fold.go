@@ -19,7 +19,7 @@ func logSearches(t *testing.T, r store.Store, n int) {
 		if i%2 == 0 {
 			mode = modeVector
 		}
-		require.NoError(t, r.QueryLog(t.Context(), "", toolMemorySearch, "search", "", mode, time.Duration(i+1)*time.Millisecond, 1, nil, nil))
+		require.NoError(t, r.QueryLog(t.Context(), "", toolMemorySearch, "search", "", mode, time.Duration(i+1)*time.Millisecond, 1, nil, nil, nil))
 	}
 }
 

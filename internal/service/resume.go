@@ -21,9 +21,26 @@ type ResumeBrief struct {
 	Tasks []ResumeTask `json:"tasks"`
 	// Changes are the newest changes of the token's reach, newest first. Nil when the read failed.
 	Changes []store.Change `json:"changes"`
+	// Unanswered is what the agents asked and did not find in the last seven days of the token's reach: nil when
+	// the window holds no such search, when the read failed, and for a token that may not search.
+	Unanswered *UnansweredBrief `json:"unanswered,omitempty"`
 	// Unread names each part that could not be read, with a class of why: a part that failed leaves the others whole.
 	Unread []string `json:"unread,omitempty"`
 }
+
+// UnansweredBrief closes the loop between what was asked and what is stored: the counts of a window of the query
+// log and the first lines of the list of the searches that found nothing or weakly — their words among them, which
+// the agent may store. Nothing else of a logged search is in it.
+type UnansweredBrief struct {
+	Days     int             `json:"days"`
+	Searches int             `json:"searches"`
+	Empty    int             `json:"empty"`
+	Weak     int             `json:"weak"`
+	Rows     []QueryMissView `json:"rows"`
+}
+
+// unansweredRows is how many lines of the list the brief carries.
+const unansweredRows = 3
 
 // ResumeToken is the token as the brief names it.
 type ResumeToken struct {
@@ -57,6 +74,7 @@ func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, l
 		limit = DefaultResumeLimit
 	}
 	limit = min(limit, MaxResumeLimit)
+	var unread string
 	b := &ResumeBrief{
 		Token: ResumeToken{Name: tok.Name, Bundles: tok.BundleIDs},
 	}
@@ -64,6 +82,9 @@ func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, l
 		b.Unread = append(b.Unread, "changes: "+unreadClass(err))
 	} else {
 		b.Changes = page.Changes
+	}
+	if b.Unanswered, unread = s.unansweredOf(ctx, tok); unread != "" {
+		b.Unread = append(b.Unread, "unanswered: "+unread)
 	}
 	// The tasks are of one bundle: the read needs a slug.
 	if bundle == "" {
@@ -81,6 +102,23 @@ func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, l
 	}
 	b.Tasks = resumeTasks(views, limit, changed)
 	return b
+}
+
+// unansweredOf is what the agents asked and did not find in the last seven days of the token's reach, the first
+// lines of the list; unread is the class of why when the read failed. Nothing is answered for a token that may not
+// search and when the window holds no such search: a brief that has nothing to say about it says nothing.
+func (s *Service) unansweredOf(ctx context.Context, tok *store.Token) (brief *UnansweredBrief, unread string) {
+	if !tok.HasScope(store.ScopeRead) && !tok.HasScope(store.ScopeAdmin) {
+		return nil, ""
+	}
+	misses, err := s.QueryMisses(ctx, tok, DefaultMissesDays, "", "", unansweredRows)
+	if err != nil {
+		return nil, unreadClass(err)
+	}
+	if misses.Empty+misses.Weak == 0 {
+		return nil, ""
+	}
+	return &UnansweredBrief{Days: misses.Days, Searches: misses.Searches, Empty: misses.Empty, Weak: misses.Weak, Rows: misses.Rows}, ""
 }
 
 // resumeBundle is the bundle the brief's tasks are of; one outside the token's restriction answers like an

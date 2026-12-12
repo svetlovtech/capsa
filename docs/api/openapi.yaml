@@ -12,6 +12,7 @@ tags:
   - name: search
   - name: lint
   - name: tasks
+  - name: queries
   - name: changes
 paths:
   /api/v1/bundles:
@@ -2583,6 +2584,112 @@ paths:
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/queries/misses:
+    get:
+      operationId: get-queries-misses
+      summary: >-
+        What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches
+      tags:
+        - queries
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: the window in days, 1 to 31; absent is 7
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          required: false
+          description: the rows of a page, 1 to 100; absent is 20
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            where the last page stopped, next_cursor's value; one of another window is refused
+          schema:
+            type: string
+        - name: bundle
+          in: query
+          required: false
+          description: one bundle by its slug; absent is every base the caller may read
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  days:
+                    type: integer
+                  from:
+                    type: string
+                  since:
+                    type:
+                      - "null"
+                      - string
+                  searches:
+                    type: integer
+                  empty:
+                    type: integer
+                  weak:
+                    type: integer
+                  words:
+                    type: integer
+                  rows:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        query:
+                          type: string
+                        bundle:
+                          type: string
+                        tool:
+                          type: string
+                        mode:
+                          type: string
+                        times:
+                          type: integer
+                        results:
+                          type: integer
+                        top_score:
+                          type:
+                            - "null"
+                            - number
+                        low_confidence:
+                          type:
+                            - "null"
+                            - boolean
+                        first_at:
+                          type: string
+                        last_at:
+                          type: string
+                  next_cursor:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, a days outside 1 to 31, a cursor this route did not make or one of another window, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
           content:
             application/json:
               schema:
