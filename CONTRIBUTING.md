@@ -28,6 +28,14 @@ From a clone to a passing pull request. How the pieces fit and why:
 ```bash
 git clone https://github.com/svetlovtech/capsa.git
 cd capsa
+make setup    # the modules, the database image the compose file pins, bin/capsa
+make test     # the suite (the server tests need DATABASE_URL, PG_BIN or PG_IMAGE)
+make lint     # the CI gate
+```
+
+The long commands, for a machine without make:
+
+```bash
 go build ./...
 go vet ./...
 ```
