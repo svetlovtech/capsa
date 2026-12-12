@@ -63,6 +63,29 @@ func Changes(t *testing.T, newStore Factory) {
 		assert.Equal(t, []int64{3, 4, 5, 7, 8}, changeCursors(changes), "five are changes")
 		assert.Equal(t, []string{actionConceptPut, "bundle.import", actionConceptPut, actionConceptDelete, actionConceptPut}, changeKinds(changes))
 	})
+
+	// A row of a bundle as a whole is no concept's row, whatever path it names: a move stores the slug of the base
+	// it moved in its row's path, and a concept may stand under that same path. The row is left out before the page
+	// is cut, so it takes no place of the concept's. Without a path asked, the feed shows it still, with no path.
+	t.Run("a path's page holds no row of a bundle as a whole", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		older := seedBundle(t, r, "older")
+		// seq 1: the move's row, its path the slug. seq 2: a concept whose path is the slug too.
+		require.NoError(t, r.Audit(ctx, "", harnessCLI, "bundle.migrate", older.ID, "older", json.RawMessage(`{"database":"capsa_base"}`)))
+		require.NoError(t, r.Audit(ctx, tokenTok, actorAnn, actionConceptPut, older.ID, "older", json.RawMessage(`{"changed":true,"version":1}`)))
+
+		changes, _, err := r.ChangesOf(ctx, 0, 1, nil, "older")
+		require.NoError(t, err)
+		assert.Equal(t, []int64{2}, changeCursors(changes), "the concept's row: the move's row takes no place of it")
+		assert.Equal(t, []string{actionConceptPut}, changeKinds(changes))
+
+		changes, _, err = r.Changes(ctx, 0, 10, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{1, 2}, changeCursors(changes))
+		assert.Equal(t, []string{"bundle.migrate", actionConceptPut}, changeKinds(changes))
+		assert.Empty(t, changes[0].Path, "a whole bundle's row shows with no path")
+	})
 }
 
 // entryKinds are the actions of a list of the log's rows, in their order.

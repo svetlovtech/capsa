@@ -15,8 +15,8 @@ import (
 // are one snapshot, the token's bundle restriction is a filter of the statement, and a row answers identifiers
 // and a version alone.
 
-// bundleActions are the actions of a whole bundle, whose row names a directory or nothing: the feed shows them
-// with no path.
+// bundleActions are the actions of a whole bundle, whose row names a directory, a slug or nothing: the feed
+// shows them with no path, and a page asked for one path leaves them out.
 var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.delete", "bundle.migrate"}
 
 // feedColumns is what a row of the feed answers, each under its name. The detail never leaves the database
@@ -95,8 +95,10 @@ func feedStatement(after int64, path *string, limit int, bundleIDs []string, new
 		conds = append(conds, fmt.Sprintf("bundle_id = ANY($%d)", len(args)))
 	}
 	if path != nil {
-		args = append(args, *path)
-		conds = append(conds, fmt.Sprintf("path = $%d", len(args)))
+		// A row of a bundle as a whole is no concept's row, whatever path it names — a move's names the slug, and
+		// a concept may stand under it: left out here, it takes no place of a concept's row in the page.
+		args = append(args, *path, bundleActions)
+		conds = append(conds, fmt.Sprintf("path = $%d", len(args)-1), fmt.Sprintf("action <> ALL($%d)", len(args)))
 	}
 	args = append(args, max(limit, 0))
 	order := "ASC"
@@ -117,8 +119,9 @@ func (s *Store) Changes(ctx context.Context, since int64, limit int, bundleIDs [
 }
 
 // ChangesOf is Changes narrowed to one concept: path is the concept's path as it is stored, and only its rows
-// are read. A row of the bundle as a whole — an import's, a deletion's — is not one of them. A path no row
-// names is an empty page: the feed says whether rows are there, never whether a concept is.
+// are read. A row of the bundle as a whole — an import's, a deletion's, a move's — is not one of them, whatever
+// path its row names: it is left out before the page is cut. A path no row names is an empty page: the feed says
+// whether rows are there, never whether a concept is.
 func (s *Store) ChangesOf(ctx context.Context, since int64, limit int, bundleIDs []string, path string) ([]store.Change, int64, error) {
 	if path == "" {
 		// No row of a concept stands without a path, and a row of a bundle as a whole is not one of them.
