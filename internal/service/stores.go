@@ -34,6 +34,9 @@ type baseStores struct {
 	mu    sync.Mutex
 	open  map[string]*openStore
 	order []string // the names of those open, the least recently used first
+	// stands asks the home whether a database is still there: the store of one that was dropped by hand is taken
+	// out of the registry, and the base's request answers as one whose database cannot be opened. Nil: not asked.
+	stands func(ctx context.Context, database string) (bool, error)
 }
 
 type openStore struct {
@@ -46,17 +49,15 @@ func newBaseStores() *baseStores {
 	return &baseStores{open: map[string]*openStore{}}
 }
 
-// get answers the store of the base's database: the open one, or one opened now. A store that cannot be opened is
-// ErrBaseDatabase naming the base, and nothing is kept of the attempt.
+// get answers the store of the base's database: the open one — when its database still stands —, or one opened now.
+// A store that cannot be opened is ErrBaseDatabase naming the base, and nothing is kept of the attempt.
 func (p *baseStores) get(ctx context.Context, b *store.Bundle, open OpenDatabase) (store.Store, error) {
 	p.mu.Lock()
-	if o, ok := p.open[b.Database]; ok {
-		o.used = time.Now()
-		p.toBack(b.Database)
-		p.mu.Unlock()
+	o, is := p.open[b.Database]
+	p.mu.Unlock()
+	if is && !p.dropped(ctx, o, b.Database) && p.reused(o, b.Database) {
 		return o.st, nil
 	}
-	p.mu.Unlock()
 	st, err := open(ctx, b.Database)
 	if err != nil {
 		return nil, baseDatabaseError(b, err)
@@ -76,6 +77,39 @@ func (p *baseStores) get(ctx context.Context, b *store.Bundle, open OpenDatabase
 	p.open[b.Database] = &openStore{st: st, used: time.Now()}
 	p.order = append(p.order, b.Database)
 	return st, nil
+}
+
+// reused marks the store of a database the most recently used while it is still the one open. The home was asked
+// of it without the lock, and another request may have closed it meanwhile: then this one opens again.
+func (p *baseStores) reused(o *openStore, name string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.open[name] != o {
+		return false
+	}
+	o.used = time.Now()
+	p.toBack(name)
+	return true
+}
+
+// dropped asks of the home whether the database of an open store is still there, and takes the store out of the
+// registry when it is not — the base's request opens it again, and cannot. The home's own failure is not the base's:
+// the store is left as it is.
+func (p *baseStores) dropped(ctx context.Context, o *openStore, name string) bool {
+	if p.stands == nil {
+		return false
+	}
+	there, err := p.stands(ctx, name)
+	if err != nil || there {
+		return false
+	}
+	p.mu.Lock()
+	if p.open[name] == o {
+		p.forget(name)
+	}
+	p.mu.Unlock()
+	_ = o.st.Close() // outside the lock: it waits for what the store holds in flight
+	return true
 }
 
 // toBack marks a name the most recently used: the caller holds the lock, and the name is open.
@@ -180,14 +214,19 @@ func (p *baseStores) close(name string) error {
 	if err != nil {
 		err = fmt.Errorf("close the store of %s: %w", name, err)
 	}
+	p.forget(name)
+	return err
+}
+
+// forget takes a name out of the registry: the caller holds the lock, and the name is open.
+func (p *baseStores) forget(name string) {
 	delete(p.open, name)
 	for i, n := range p.order {
 		if n == name {
 			p.order = append(p.order[:i], p.order[i+1:]...)
-			break
+			return
 		}
 	}
-	return err
 }
 
 // baseDatabaseError words a store that could not be opened: the base, and why — the opener's error carries no address.

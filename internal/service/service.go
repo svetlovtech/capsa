@@ -141,6 +141,7 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle(), now: time.Now}
 	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
 		svc.baseStores = newBaseStores()
+		svc.baseStores.stands = repo.HasDatabase
 	}
 	return svc
 }

@@ -170,6 +170,36 @@ func TestAHeldStoreStaysThroughTheIdlePassAndTheSeventeenth(t *testing.T) {
 	assert.Empty(t, svc.baseStores.open)
 }
 
+// The store of a database the home no longer has is taken out of the registry and closed, and the base's request
+// answers as one whose database cannot be opened; one whose database stands is answered as it was; a home that
+// cannot say leaves the store alone.
+func TestAStoreWhoseDatabaseWasDroppedIsTakenOut(t *testing.T) {
+	r := newRegistry()
+	svc := &Service{baseStores: r.p, cfg: Config{OpenDatabase: r.open}}
+	ctx := t.Context()
+	b := baseIn("base", "b_gone_da1b528")
+	first, err := svc.storeOf(ctx, b)
+	require.NoError(t, err)
+	there := true
+	var home error
+	svc.baseStores.stands = func(context.Context, string) (bool, error) { return there, home }
+
+	again, err := svc.storeOf(ctx, b)
+	require.NoError(t, err)
+	assert.Same(t, first, again, "its database stands")
+	home = errors.New("the home does not answer")
+	_, err = svc.storeOf(ctx, b)
+	require.NoError(t, err, "a home that cannot say: the store is left as it is")
+
+	there, home = false, nil
+	r.err = errors.New("the database is gone")
+	_, err = svc.storeOf(ctx, b)
+	assert.ErrorIs(t, err, ErrBaseDatabase)
+	assert.ErrorContains(t, err, "base")
+	assert.Equal(t, 1, r.made["b_gone_da1b528"].closeCount)
+	assert.Empty(t, svc.baseStores.open)
+}
+
 // A database that cannot be opened answers ErrBaseDatabase naming the base, with the opener's cause; nothing of the
 // attempt is kept, and the base's next request asks again.
 func TestABaseWhoseDatabaseCannotBeOpenedAnswers503NamingIt(t *testing.T) {

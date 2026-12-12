@@ -16,6 +16,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // dropDatabases drops every database whose name matches a LIKE pattern: what a test of bases in a database of their
@@ -205,4 +206,64 @@ func TestWithTheSettingOnAFirstWriteMakesABaseInItsOwnDatabase(t *testing.T) {
 	t.Cleanup(func() { _ = draft.Close() })
 	assert.Equal(t, 1, rowsOf(ctx, t, draft, `SELECT count(*) FROM concepts`))
 	assert.Zero(t, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM concepts WHERE bundle_id = $1`, b.ID))
+}
+
+// With the setting on, a base whose database was dropped by hand — the server drops it here, as a hand would —
+// answers ErrBaseDatabase naming the base on every path that names it, a read, a write, a search, a lint, an export
+// and an import: nothing is written into it, and its row stands in the registry.
+func TestWithTheSettingOnADroppedDatabaseIsNamedOnEveryPath(t *testing.T) {
+	s := ownBaseOf(t)
+	svc, home := s.svc, s.home
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
+	_, err := svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "own", service.ImportOptions{})
+	require.NoError(t, err)
+	b, err := home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+	require.NoError(t, home.DropDatabase(ctx, b.Database))
+	content, err := os.ReadFile("testdata/smoke/concepts/deploys.md")
+	require.NoError(t, err)
+	dir := t.TempDir() + "/own"
+
+	_, err = svc.GetConcept(ctx, tok, "own", "concepts/deploys")
+	assert.ErrorIs(t, err, service.ErrBaseDatabase)
+	assert.ErrorContains(t, err, "own")
+	_, _, err = svc.PutConcept(ctx, tok, "own", "a/second", string(content))
+	assert.ErrorIs(t, err, service.ErrBaseDatabase)
+	_, err = svc.Search(ctx, tok, &service.Query{Text: "canary", Bundle: "own", Mode: "word"})
+	assert.ErrorIs(t, err, service.ErrBaseDatabase)
+	_, err = svc.LintBundle(ctx, tok, "own", okf.LintOptions{})
+	assert.ErrorIs(t, err, service.ErrBaseDatabase)
+	_, err = svc.ExportBundle(ctx, "own", dir, false)
+	assert.ErrorIs(t, err, service.ErrBaseDatabase)
+	_, err = svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "own", service.ImportOptions{})
+	assert.ErrorIs(t, err, service.ErrBaseDatabase)
+	assert.NoDirExists(t, dir, "nothing was written")
+
+	row, err := home.GetBundle(ctx, "own")
+	require.NoError(t, err)
+	assert.Equal(t, b.Database, row.Database, "the registry's row stands")
+}
+
+// With the setting off, through the same wiring: a base an import makes and one a first write makes are the home's —
+// no row of the registry names a database, and their concepts stand in the home.
+func TestWithTheSettingOffNoBaseHasADatabase(t *testing.T) {
+	p := doorDatabase(t)
+	home, _, _, err := doorConfig(p.URL).NewStore(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = home.Close() })
+	svc, err := doorConfig(p.URL).NewService(home, nil, slog.Default())
+	require.NoError(t, err)
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, err = svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "imported", service.ImportOptions{})
+	require.NoError(t, err)
+	content, err := os.ReadFile("testdata/smoke/concepts/deploys.md")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, tok, "written", "a/first", string(content))
+	require.NoError(t, err)
+
+	assert.Zero(t, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM bundles WHERE database IS NOT NULL`))
+	assert.Equal(t, 4, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM concepts`))
+	assert.Zero(t, svc.CloseBaseStores())
 }
