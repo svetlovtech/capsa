@@ -281,9 +281,11 @@ func TestMigrateBaseMovesABaseIntoItsOwnDatabase(t *testing.T) {
 	assert.True(t, stands)
 }
 
-// A move that fails after its database was made takes the database back and leaves the home as it was; a database
-// that stands registered for no base is dropped before the move and the answer says so; one a base is registered
-// in is never dropped.
+// A move that fails after its database was made takes the database back and leaves the home as it was — on the mark
+// of this attempt alone: a database whose mark was changed under the move is left, and the error says it stands. A
+// database a move of this base made and did not end — a stray — is dropped before the move and the answer says so;
+// the database the registry names carries the mark of the move that made it; one a base is registered in is never
+// dropped.
 // A base whose rows hold the home's head — an installation of one base, or the base written last — moves under one
 // number still: the home writes its row before it forgets the old ones, so it takes the number the base's database
 // wrote, and a cursor at the home's head before the move answers the row in both feeds.
@@ -345,18 +347,86 @@ func TestMigrateBaseTakesBackWhatItMade(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "the home is as it was")
 
-	// A stray database: made by hand, registered for no base.
-	require.NoError(t, s.CreateDatabase(ctx, name, store.TemplateDatabase))
+	after, err = baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the home is as it was")
+
+	// A failure takes back only what this attempt made. The opener runs when the database is made and marked: it
+	// changes the mark under the move — as another base's — and refuses. The database is not dropped, and the error
+	// says it stands.
+	tampered := func(ctx context.Context, database string) (store.Store, error) {
+		require.NoError(t, markMove(ctx, db, database, "b2", "not-this-move"))
+		return nil, errors.New("the opener refused")
+	}
+	_, err = s.MigrateBase(ctx, b, dsn, tampered, audit)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, store.ErrDatabaseTaken)
+	assert.ErrorContains(t, err, name)
+	stands, err = s.HasDatabase(ctx, name)
+	require.NoError(t, err)
+	assert.True(t, stands, "a database whose mark is not this move's is not dropped")
+
+	// A stray database — made by a move of this base that did not end — is dropped first, and the answer says so.
+	require.NoError(t, markMove(ctx, db, name, "b1", "earlier"))
 	moved, err := s.MigrateBase(ctx, b, dsn, open, audit)
 	require.NoError(t, err)
 	assert.True(t, moved.Stray, "the stray database is dropped first and named")
 	assert.Equal(t, before, moved.Rows)
-	dropped, err := s.dropUnregistered(ctx, name)
+	// The database the registry names carries the mark of the move that made it, and is never dropped: a base is
+	// registered in it.
+	made, attempt, _, _, err := moveOf(ctx, db, name)
+	require.NoError(t, err)
+	assert.Equal(t, "b1", made)
+	assert.NotEmpty(t, attempt)
+	dropped, err := s.dropUnregistered(ctx, name, "b1", "")
 	require.NoError(t, err)
 	assert.False(t, dropped, "a database a base is registered in is never dropped")
 	stands, err = s.HasDatabase(ctx, name)
 	require.NoError(t, err)
 	assert.True(t, stands)
+}
+
+// A database of the name a base's move planned is dropped only on the proof that a move of this base made it: its
+// comment carries the move's mark naming the base. One made by hand is refused by name — ErrDatabaseTaken — and
+// stands with its rows, and the home is as it was; one a move of another base made is refused the same.
+func TestADatabaseOfThePlannedNameIsDroppedOnlyWithTheMarkOfThisBase(t *testing.T) {
+	s, db, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	audit := store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"}
+	before, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+
+	// A database of the planned name that no move made, with a table of its own.
+	require.NoError(t, s.CreateDatabase(ctx, name, store.TemplateDatabase))
+	own, err := sql.Open("pgx", mustInDatabase(t, dsn, name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = own.Close() })
+	_, err = own.ExecContext(ctx, `CREATE TABLE kept (id integer PRIMARY KEY)`)
+	require.NoError(t, err)
+	_, err = own.ExecContext(ctx, `INSERT INTO kept VALUES (1)`)
+	require.NoError(t, err)
+
+	_, err = s.MigrateBase(ctx, b, dsn, open, audit)
+	require.ErrorIs(t, err, store.ErrDatabaseTaken)
+	assert.ErrorContains(t, err, name)
+	var kept int
+	require.NoError(t, own.QueryRowContext(ctx, `SELECT count(*) FROM kept`).Scan(&kept))
+	assert.Equal(t, 1, kept, "the database stands with its rows")
+	after, err := baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the home is as it was")
+
+	// One a move of another base made is refused the same, and is not dropped.
+	require.NoError(t, markMove(ctx, db, name, "b2", "earlier"))
+	_, err = s.MigrateBase(ctx, b, dsn, open, audit)
+	require.ErrorIs(t, err, store.ErrDatabaseTaken)
+	assert.ErrorContains(t, err, name)
+	require.NoError(t, own.QueryRowContext(ctx, `SELECT count(*) FROM kept`).Scan(&kept))
+	assert.Equal(t, 1, kept, "the other base's database stands with its rows")
+	after, err = baseRowCounts(ctx, db, "b1")
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }
 
 // waitForAWaiter blocks until a session of this database waits on a lock: the write the test sent against a row it

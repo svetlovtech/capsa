@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -270,11 +271,15 @@ var heldTables = strings.Join(baseTableNames()[:len(baseTables)-1], ", ")
 // above the home's head at the move, and no number is used twice in either log.
 //
 // A failure before the home's commit leaves the home as it was, and the database that was made is dropped — unless
-// it cannot be, which the error names. A database that stands registered for no base — an earlier run that did not
-// end — is recognised and dropped before the move: nothing was ever routed into it. A base that already names a
-// database is refused with ErrExists and nothing of it is touched.
+// it cannot be, which the error names. A database is dropped only on the proof that a move made it for THIS base: its
+// comment carries the mark a move writes on the database it makes. A database that stands registered for no base and
+// carries that mark naming the base — an earlier run that did not end — is dropped before the move: nothing was ever
+// routed into it. One of the planned name that carries no mark, or another base's, is refused with ErrDatabaseTaken
+// and never dropped. A base that already names a database is refused with ErrMoved and nothing of it is touched.
 func (s *Store) MigrateBase(ctx context.Context, b *store.Bundle, homeURL string, open store.OpenDatabase, audit store.AuditRow) (*store.BaseMigration, error) {
 	name := store.DatabaseName(b.ID, b.Slug)
+	// The attempt tells this run's database from one an earlier run of the same base left.
+	attempt := time.Now().UTC().Format(time.RFC3339Nano)
 	role, may, err := createDatabaseRight(ctx, s.db)
 	if err != nil {
 		return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
@@ -299,7 +304,7 @@ func (s *Store) MigrateBase(ctx context.Context, b *store.Bundle, homeURL string
 		return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
 	}
 	if stray {
-		if moved.Stray, err = s.dropUnregistered(ctx, name); err != nil {
+		if moved.Stray, err = s.dropUnregistered(ctx, name, b.ID, ""); err != nil {
 			return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
 		}
 	}
@@ -315,10 +320,16 @@ func (s *Store) MigrateBase(ctx context.Context, b *store.Bundle, homeURL string
 	if err := createDatabase(ctx, s.db, name, store.TemplateDatabase); err != nil {
 		return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
 	}
-	// What was made is taken back when the move fails after it: a database registered for no base.
+	// The database carries its mark before a row is written into it. A database cannot be made in a transaction, so
+	// the two stand one statement apart: a run that ends between them leaves a database with no mark, which no move
+	// drops — it is refused by name, and a person decides. The home's rows are whole then.
+	if err := markMove(ctx, s.db, name, b.ID, attempt); err != nil {
+		return nil, fmt.Errorf("move the base %s: the database %s was made and could not be marked; it stands, registered for no base, and no move drops it — %w", b.Slug, name, err)
+	}
+	// What was made is taken back when the move fails after it: a database registered for no base, on its mark.
 	unmake := func(what error) error {
-		if _, err := s.dropUnregistered(context.WithoutCancel(ctx), name); err != nil {
-			return errors.Join(what, fmt.Errorf("the database %s it made stands, registered for no base: the next move drops it — %w", name, err))
+		if _, err := s.dropUnregistered(context.WithoutCancel(ctx), name, b.ID, attempt); err != nil {
+			return errors.Join(what, fmt.Errorf("the database %s it made stands, registered for no base: %w", name, err))
 		}
 		return what
 	}
@@ -418,16 +429,65 @@ func (s *Store) LockBaseMoves(ctx context.Context) (func(), error) {
 	return func() { unlock(ctx, conn, pid, s.db, movesLock) }, nil
 }
 
-// dropUnregistered drops a database while the registry names it for no base, and says whether it did: the database
-// of a move that did not end, which nothing was routed into. One a base is registered in is never dropped here.
-// The caller holds the lock of the bases' moves (LockBaseMoves).
-func (s *Store) dropUnregistered(ctx context.Context, name string) (bool, error) {
+// moveMark is what a move writes as the comment of the database it makes: the mark by which a later run knows a
+// database it may drop. The comment is the mark, the base's id and the attempt, the last apart by a colon.
+const moveMark = "capsa-migrate:"
+
+// markMove writes the mark of a move on the database it made: the base's id and the attempt.
+func markMove(ctx context.Context, q execer, name, bundleID, attempt string) error {
+	quoted, err := quoteDatabase(name)
+	if err != nil {
+		return err
+	}
+	// The comment is a literal in the statement — the statement takes no parameter —, quoted as SQL quotes a
+	// string: the mark, the base's id and the attempt of this move.
+	mark := "'" + strings.ReplaceAll(moveMark+bundleID+":"+attempt, "'", "''") + "'"
+	if _, err := q.ExecContext(ctx, `COMMENT ON DATABASE `+quoted+` IS `+mark); err != nil {
+		return fmt.Errorf("mark the database %s: %w", name, mapErr(err))
+	}
+	return nil
+}
+
+// moveOf is what the comment of a database says of the move that made it: the base's id and the attempt. stands is
+// false for a database that is not there; marked is false for one whose comment carries no mark of a move.
+func moveOf(ctx context.Context, q querier, name string) (bundleID, attempt string, stands, marked bool, err error) {
+	var comment sql.Null[string]
+	err = q.QueryRowContext(ctx, `SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = $1`, name).Scan(&comment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, false, nil
+	}
+	if err != nil {
+		return "", "", false, false, fmt.Errorf("the comment of the database %s: %w", name, mapErr(err))
+	}
+	// The mark is a prefix and the base's id ends at the first colon after it: an id has none, and an attempt has.
+	rest, marked := strings.CutPrefix(comment.V, moveMark)
+	if !comment.Valid || !marked {
+		return "", "", true, false, nil
+	}
+	bundleID, attempt, _ = strings.Cut(rest, ":")
+	return bundleID, attempt, true, true, nil
+}
+
+// dropUnregistered drops a database the registry names for no base, and says whether it did — on the proof that a
+// move made it for this base: the database's comment carries the mark of a move naming bundleID. A run's cleanup
+// names its attempt too and drops what that attempt alone made; before a move no attempt is named, and a stray of
+// any attempt of the base is dropped — the database of an earlier run that did not end, into which nothing was
+// routed. A database with no mark, or another base's, is refused with ErrDatabaseTaken and never dropped. The caller
+// holds the lock of the bases' moves (LockBaseMoves).
+func (s *Store) dropUnregistered(ctx context.Context, name, bundleID, attempt string) (bool, error) {
 	var named bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM bundles WHERE database = $1)`, name).Scan(&named); err != nil {
 		return false, mapErr(err)
 	}
 	if named {
 		return false, nil
+	}
+	made, madeAttempt, stands, marked, err := moveOf(ctx, s.db, name)
+	if err != nil || !stands {
+		return false, err
+	}
+	if !marked || made != bundleID || (attempt != "" && madeAttempt != attempt) {
+		return false, fmt.Errorf("%w: the database %s is not dropped", store.ErrDatabaseTaken, name)
 	}
 	if err := dropDatabase(ctx, s.db, name); err != nil {
 		return false, err

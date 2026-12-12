@@ -442,9 +442,12 @@ none.
   — the home forgets the rows, the registry names the database and the audit
   row is written, in one commit. The home keeps its own rows and every other
   base's; the base's own row stays in it as the registry's. A failure before
-  that commit leaves the home as it was and drops the database that was made;
-  one that could not be dropped is dropped by the next move, for no registry
-  row names it. A write of the base that waited for a move — a concept's
+  that commit leaves the home as it was and drops the database that was made.
+  A move writes its mark as the comment of the database it makes —
+  `capsa-migrate:<bundle id>:<attempt>` — and drops a database of the planned
+  name only on that mark naming the same base: a stray, the database of an
+  earlier run that did not end, is dropped before the move; one that no move
+  of this base made is refused, `ErrDatabaseTaken`, and never dropped. A write of the base that waited for a move — a concept's
   write, a list, a task's note, its claim, the renewal or the release of its
   lease, its rank, a count of a concept's reads, a relink — answers
   `ErrMoved`, and nothing lands in the home: the write is made again in the

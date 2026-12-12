@@ -8,6 +8,10 @@ import (
 // ErrMoved: the base names a database of its own already — it was moved, or made there — and a move leaves it as it is.
 var ErrMoved = errors.New("capsa: the base is in a database of its own")
 
+// ErrDatabaseTaken: a database of the name a base's move planned stands already and no move of this base made it —
+// its comment carries no mark of a move, or another base's. It is never dropped: the move is refused and names it.
+var ErrDatabaseTaken = errors.New("capsa: a database of that name stands and no move of this base made it")
+
 // OpenDatabase opens a database of the home's server as a store: the configuration's own, which runs at an open
 // what every database runs. MigrateBase takes it for the database a base moves into.
 type OpenDatabase func(ctx context.Context, database string) (Store, error)

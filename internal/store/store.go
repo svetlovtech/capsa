@@ -51,7 +51,8 @@ type Store interface {
 	// which stands in both logs. homeURL is the home's connection string, read by the template's standing alone;
 	// open opens the new database as the base's requests will. A base that names a database already is
 	// ErrMoved; a role that may not make one is ErrNoCreatedB; a template that does not stand and cannot be
-	// stood is ErrNoTemplate. The caller holds LockBaseMoves.
+	// stood is ErrNoTemplate. A database of the planned name that no move of this base made is ErrDatabaseTaken
+	// and is never dropped. The caller holds LockBaseMoves.
 	MigrateBase(ctx context.Context, b *Bundle, homeURL string, open OpenDatabase, audit AuditRow) (*BaseMigration, error)
 	// LockBaseMoves takes the home's lock under which bases are moved — one run at a time in an installation,
 	// the dry run's alike — and answers what releases it. A second run waits for the first to end, then reads the

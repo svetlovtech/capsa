@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
@@ -78,6 +79,26 @@ func TestMigrateBasesCommand(t *testing.T) {
 	// --yes and --dry-run say opposite things.
 	code, _ = runArgs(t, "migrate-bases", "--yes", "--dry-run")
 	assert.Equal(t, exitUsage, code)
+
+	// A database of the name the base would take, made by no move of it: the run stops at the base — the document
+	// names it under stopped, nothing moved — and the error names the database, which stands.
+	planned, err := home.GetBundle(t.Context(), "older")
+	require.NoError(t, err)
+	taken := store.DatabaseName(planned.ID, planned.Slug)
+	_, err = db.ExecContext(t.Context(), `CREATE DATABASE "`+taken+`"`)
+	require.NoError(t, err)
+	code, out = runArgs(t, "migrate-bases", "--yes")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, taken)
+	doc = oneJSONDocument(t, out)
+	assert.Equal(t, true, doc["complete"], "nothing stands half-way: nothing moved")
+	assert.EqualValues(t, 0, doc["moved"])
+	assert.Equal(t, "older", doc["stopped"])
+	var stands bool
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, taken).Scan(&stands))
+	assert.True(t, stands, "the database is not dropped")
+	_, err = db.ExecContext(t.Context(), `DROP DATABASE "`+taken+`" WITH (FORCE)`)
+	require.NoError(t, err)
 
 	// --yes moves the base, and the export is the same bytes.
 	code, out = runArgs(t, "migrate-bases", "--yes")
