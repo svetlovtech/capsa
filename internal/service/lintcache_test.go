@@ -1,0 +1,198 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// A bundle's lint is made once between two of its writes. These ask no server: what is pinned is the cache, by
+// what it asks of a store as a lint sees it alone.
+
+// lintStore is a store as a lint sees it: the bundles by slug, the number of each one's audit rows, and their
+// files. Every reading of the files is counted, and one is held until hold closes when it is set; held closes when
+// a reading has come. Every other method is nobody's here.
+type lintStore struct {
+	store.Store
+	bundles    map[string]*store.Bundle // by slug
+	heads      map[string]int64         // by the bundle's id
+	files      map[string][]store.ConceptContent
+	listings   atomic.Int64
+	numbers    atomic.Int64
+	hold, held chan struct{}
+	refused    bool
+}
+
+func newLintStore(slugs ...string) *lintStore {
+	st := &lintStore{bundles: map[string]*store.Bundle{}, heads: map[string]int64{}, files: map[string][]store.ConceptContent{}}
+	for _, slug := range slugs {
+		b := store.DraftBundle(slug, slug, "", "0.3", nil)
+		st.bundles[slug] = b
+		st.heads[b.ID] = 0
+		st.files[slug] = []store.ConceptContent{{Path: "notes/alone", Version: 1, UpdatedAt: time.Unix(0, 0).UTC(),
+			Content: "---\ntype: Note\ntitle: Alone\n---\n# alone\n"}}
+	}
+	return st
+}
+
+func (s *lintStore) GetBundle(_ context.Context, slug string) (*store.Bundle, error) {
+	b, ok := s.bundles[slug]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return b, nil
+}
+
+func (s *lintStore) BundleAuditHead(_ context.Context, bundleID string) (int64, error) {
+	s.numbers.Add(1)
+	return s.heads[bundleID], nil
+}
+
+func (s *lintStore) ListConceptContents(_ context.Context, slug string) ([]store.ConceptContent, error) {
+	s.listings.Add(1)
+	if s.held != nil {
+		close(s.held)
+	}
+	if s.hold != nil {
+		<-s.hold
+	}
+	if s.refused {
+		return nil, errors.New("the listing is refused")
+	}
+	return s.files[slug], nil
+}
+
+// write is a write of the bundle: its row takes the next number, and the bundle's head moves.
+func (s *lintStore) write(slug string) {
+	s.heads[s.bundles[slug].ID]++
+}
+
+func lintService(st store.Store) *Service {
+	return New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+}
+
+// Between two of a bundle's writes its lint is answered from the cache: the hygiene, the review and a lint read
+// the bundle once, and the number of its rows at every call. A write of another bundle is no miss; a write of the
+// bundle is. What a caller gets is its own: a report cut by one leaves the entry whole.
+func TestALintIsAnsweredOnceBetweenTwoWritesOfItsBundle(t *testing.T) {
+	st := newLintStore("kb", "other")
+	svc := lintService(st)
+	reader := &store.Token{Name: "reader"}
+
+	first, err := svc.Hygiene(t.Context(), reader, "kb")
+	require.NoError(t, err)
+	second, err := svc.Hygiene(t.Context(), reader, "kb")
+	require.NoError(t, err)
+	assert.Equal(t, first.HygieneSummary, second.HygieneSummary)
+	assert.Equal(t, int64(1), st.listings.Load(), "a hit reads the bundle no more")
+	assert.Equal(t, int64(2), st.numbers.Load(), "and asks its number at every call: the number is the key")
+
+	st.write("other")
+	_, _, err = svc.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
+	require.NoError(t, err)
+	cut, err := svc.LintBundle(t.Context(), reader, "kb", okf.LintOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, cut.Findings)
+	cut.Findings = nil // a caller's cut: the tool keeps one concept's findings
+	whole, err := svc.LintBundle(t.Context(), reader, "kb", okf.LintOptions{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, whole.Findings, "the entry is whole after a caller's cut")
+	assert.Equal(t, int64(1), st.listings.Load(), "the hygiene, the review and a lint answer one lint; a write of another bundle is no miss")
+
+	st.write("kb")
+	_, rev, err := svc.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
+	require.NoError(t, err)
+	require.Len(t, rev.Candidates, 1)
+	assert.Equal(t, 1, rev.Candidates[0].Version, "a candidate's version is the listing's")
+	assert.Equal(t, int64(2), st.listings.Load(), "a write of the bundle is a miss: the lint is made again")
+	_, err = svc.Hygiene(t.Context(), reader, "missing")
+	assert.ErrorIs(t, err, ErrNoBundle)
+	assert.Equal(t, int64(2), st.listings.Load(), "an unknown bundle is refused before its files")
+}
+
+// N callers of one lint wait on it: the bundle is read once. The first reading is held by a channel until the
+// callers have come — no sleep stands for the proof — and the readings are counted.
+func TestConcurrentCallsWaitOnOneLint(t *testing.T) {
+	st := newLintStore("kb")
+	st.hold, st.held = make(chan struct{}), make(chan struct{})
+	svc := lintService(st)
+	reader := &store.Token{Name: "reader"}
+	const callers = 8
+	var (
+		started = make(chan struct{})
+		wg      sync.WaitGroup
+		errs    = make(chan error, callers)
+	)
+	wg.Add(callers)
+	for range callers {
+		go func() {
+			defer wg.Done()
+			<-started
+			if _, err := svc.Hygiene(t.Context(), reader, "kb"); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	close(started)
+	<-st.held // the first reading is in, and held
+	close(st.hold)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	assert.Equal(t, int64(1), st.listings.Load(), "N callers, one reading of the bundle")
+}
+
+// A lint that failed is kept by nobody: the next caller makes its own.
+func TestAFailedLintIsKeptByNobody(t *testing.T) {
+	st := newLintStore("kb")
+	st.refused = true
+	svc := lintService(st)
+	reader := &store.Token{Name: "reader"}
+	_, err := svc.Hygiene(t.Context(), reader, "kb")
+	require.Error(t, err)
+	st.refused = false
+	_, err = svc.Hygiene(t.Context(), reader, "kb")
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), st.listings.Load())
+}
+
+// The cache keeps at most lintCacheBound bundles, the least recently used the first to leave; an entry is
+// answered under its own number alone, and a drop takes it away.
+func TestTheLintCacheKeepsItsBound(t *testing.T) {
+	var c lintCache
+	kept := func(i int) *lintSnapshot {
+		return &lintSnapshot{bundle: fmt.Sprintf("b%d", i), head: int64(i)}
+	}
+	for i := range lintCacheBound {
+		c.keep(kept(i))
+	}
+	require.NotNil(t, c.get("b0", 0), "the first of the bound still stands")
+	assert.Nil(t, c.get("b0", 1), "and under another number nothing stands")
+	c.keep(kept(lintCacheBound))
+	assert.Len(t, c.held, lintCacheBound)
+	assert.Nil(t, c.get("b1", 1), "the least recently used left: b0 was asked for, b1 was not")
+	assert.NotNil(t, c.get("b0", 0))
+	assert.NotNil(t, c.get(fmt.Sprintf("b%d", lintCacheBound), int64(lintCacheBound)))
+
+	c.keep(&lintSnapshot{bundle: "b0", head: 7})
+	assert.Nil(t, c.get("b0", 0), "a bundle has one entry: the new one stands for the old")
+	assert.NotNil(t, c.get("b0", 7))
+	assert.Len(t, c.held, lintCacheBound)
+	c.drop("b0")
+	assert.Nil(t, c.get("b0", 7), "a drop takes the entry away: the next read lints again")
+	assert.Len(t, c.held, lintCacheBound-1)
+}
