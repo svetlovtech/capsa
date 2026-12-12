@@ -71,6 +71,51 @@ func (s *Service) walkDatabases(ctx context.Context, pass string, run func(ctx c
 	return nil
 }
 
+// DatabaseFailure is a database of the registry a start could not bring to the head: its name and the error of its
+// open. Identifiers alone — the opener's error names no address.
+type DatabaseFailure struct {
+	Database string
+	Err      error
+}
+
+// StartDatabases is the start's walk: every base's database of the registry is brought to the head before the server
+// stands, as the home is before it — the sequence of every open, the ledger applied and the index of the vector search
+// ensured —, each database once, opened and closed at once, one after another. The registry is read once, in the home;
+// with the setting off nothing is asked and nothing fails. A database that could not be opened is answered with its
+// error and the walk goes on to the next: the caller names in its log one that is not there, and refuses the start on
+// the rest, as the home's own open would.
+func (s *Service) StartDatabases(ctx context.Context) (int, []DatabaseFailure, error) {
+	if s.baseStores == nil {
+		return 0, nil, nil
+	}
+	rows, err := s.registryDatabases(ctx, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	var (
+		opened  int
+		failed  []DatabaseFailure
+		visited = map[string]bool{}
+	)
+	for i := range rows {
+		database := rows[i].Bundle.Database
+		if database == "" || visited[database] {
+			continue // the home's, brought to the head by the door; or asked already
+		}
+		visited[database] = true
+		st, err := s.cfg.OpenDatabase(ctx, database)
+		if err == nil {
+			err = st.Close()
+		}
+		if err != nil {
+			failed = append(failed, DatabaseFailure{Database: database, Err: err})
+			continue
+		}
+		opened++
+	}
+	return opened, failed, nil
+}
+
 // sum is a count read through the walk: one statement a database, the home's first, and what it answers is the sum.
 // A database that cannot be opened adds nothing.
 func sum[T ~int | ~int64](ctx context.Context, s *Service, count string, read func(ctx context.Context, repo store.Store) (T, error)) (T, error) {

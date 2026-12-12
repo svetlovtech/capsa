@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,6 +45,78 @@ func (c *registryCounter) BundleDatabases(ctx context.Context, ids []string, aft
 	return c.Store.BundleDatabases(ctx, ids, after, limit)
 }
 
+// With the setting on the start brings every base's database of the registry to the head, as the home is before it: an
+// index dropped by hand in a base's database is built again; a database dropped by hand is named — identifiers alone —
+// and the start goes on, a request for its base answering ErrBaseDatabase. A database that refuses as the home would
+// — here without its extension — ends the start, naming it. Three durations are logged and never asserted: what a
+// start asks of the home and of two databases, a measurement for the report on whatever server runs the suite.
+func TestWithTheSettingOnTheStartBringsEveryDatabaseToTheHead(t *testing.T) {
+	const address, model = "http://127.0.0.1:1/v1", "fake" // the provider is injected; the address only sets the width
+	atWidth := func(db *sql.DB) bool {
+		t.Helper()
+		return strings.Contains(vectorIndexDefinition(t, db), fmt.Sprintf("vector(%d)", store.VectorDim))
+	}
+	s := ownBaseOf(t, func(c *Config) { c.EmbeddingsBaseURL, c.EmbeddingsModel = address, model })
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead}}
+	bs := map[string]*store.Bundle{}
+	for _, slug := range []string{"own-kept", "own-dropped", "own-broken"} {
+		_, err := svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", slug, service.ImportOptions{})
+		require.NoError(t, err)
+		b, err := home.GetBundle(ctx, slug)
+		require.NoError(t, err)
+		require.NotEmpty(t, b.Database, "a base in a database of its own")
+		bs[slug] = b
+	}
+	require.NoError(t, svc.CloseBaseStores())
+
+	// A hand dropped the index of one database and the other database itself.
+	kept := ownDatabase(t, p, bs["own-kept"])
+	require.True(t, atWidth(kept), "the index stands at the width first")
+	_, err := kept.ExecContext(ctx, `DROP INDEX chunks_by_vector`)
+	require.NoError(t, err)
+	require.False(t, atWidth(kept))
+	require.NoError(t, home.DropDatabase(ctx, bs["own-dropped"].Database))
+
+	// The start as the door runs it: the home opened, then the server over it.
+	on := doorConfig(p.URL)
+	on.DatabasePerBase, on.EmbeddingsBaseURL, on.EmbeddingsModel = true, address, model
+	logs := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(logs, nil))
+	began := time.Now()
+	st, _, _, err := on.NewStore(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	t.Logf("the home's open, at the head: %s", time.Since(began))
+	began = time.Now()
+	srv := NewServer(on, embed.NewFake(store.VectorDim))
+	require.NoError(t, srv.Start(ctx, st, logger), "a database dropped by hand does not end the start")
+	t.Logf("the start over two databases, one to bring to the head and one dropped: %s", time.Since(began))
+	assert.True(t, atWidth(kept), "the index is built again at the start")
+	assert.Contains(t, logs.String(), bs["own-dropped"].Database, "the dropped database is named")
+	assert.Contains(t, logs.String(), "the start goes on")
+	_, err = srv.svc.GetConcept(ctx, tok, "own-dropped", "concepts/deploys")
+	assert.ErrorIs(t, err, service.ErrBaseDatabase, "and a request for its base answers as today")
+
+	// The walk alone, with every database that stands at the head.
+	broken := ownDatabase(t, p, bs["own-broken"])
+	require.True(t, atWidth(broken))
+	began = time.Now()
+	opened, failed, err := srv.svc.StartDatabases(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, opened, "each database that stands, once")
+	assert.Len(t, failed, 1, "the dropped database alone")
+	t.Logf("the walk over two databases at the head: %s", time.Since(began))
+
+	// A database that refuses as the home would ends the start, naming it.
+	_, err = broken.ExecContext(ctx, `DROP EXTENSION vector CASCADE`)
+	require.NoError(t, err)
+	err = NewServer(on, embed.NewFake(store.VectorDim)).Start(ctx, st, logger)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), bs["own-broken"].Database)
+}
+
 // With the setting off no pass asks a second database: every pass runs on the home's store alone and the registry is
 // never read by its databases — the passes and the counts of today, whole.
 func TestWithTheSettingOffNoPassAsksASecondDatabase(t *testing.T) {
@@ -73,6 +148,7 @@ func TestWithTheSettingOffNoPassAsksASecondDatabase(t *testing.T) {
 		"RelinkAll":           func() error { _, _, err := svc.RelinkAll(ctx); return err },
 		"FillTaskRanks":       func() error { _, err := svc.FillTaskRanks(ctx); return err },
 		"ReleaseExpiredTasks": func() error { _, err := svc.ReleaseExpiredTasks(ctx); return err },
+		"StartDatabases":      func() error { _, _, err := svc.StartDatabases(ctx); return err },
 	} {
 		require.NoError(t, pass(), name)
 	}

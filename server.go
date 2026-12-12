@@ -132,7 +132,33 @@ func (s *Server) Start(ctx context.Context, st store.Store, logger *slog.Logger)
 	if err := s.wire(st, provider, logger); err != nil {
 		return err
 	}
+	if err := s.startDatabases(ctx, logger); err != nil {
+		return err
+	}
 	return s.assertEnvAdmin(ctx)
+}
+
+// startDatabases is the start over every base's database: each is brought to the head before the server is ready, as
+// the home was. A database that is not on the server — dropped by hand — or does not answer is named in the log,
+// identifiers alone, and the start goes on: a request for its base answers 503. Any other refusal is one the home's
+// own open ends a start with — an extension missing, a ledger refused, an index that could not be built — and ends
+// this one too, naming the database.
+func (s *Server) startDatabases(ctx context.Context, logger *slog.Logger) error {
+	opened, failed, err := s.svc.StartDatabases(ctx)
+	if err != nil {
+		return fmt.Errorf("capsa: the start over every base's database: %w", err)
+	}
+	for _, f := range failed {
+		if !databaseAbsent(f.Err) {
+			return fmt.Errorf("capsa: the database %s of a base could not be brought to the head: %w", f.Database, f.Err)
+		}
+		logger.Warn("capsa: the database of a base is not on the server, or does not answer; the start goes on and a request for the base answers 503",
+			"database", f.Database, "error", f.Err)
+	}
+	if opened > 0 || len(failed) > 0 {
+		logger.Info("capsa: every base's database brought to the head at the start", "opened", opened, "not_opened", len(failed))
+	}
+	return nil
 }
 
 // assertEnvAdmin is the start's assertion of the first administrator: with CAPSA_ADMIN_PASSWORD set, the
