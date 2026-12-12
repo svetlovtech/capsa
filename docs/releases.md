@@ -57,8 +57,8 @@ file.
 
 The all-in-one image is not in the registry job's `needs`: an entry of the
 server's is not held back by it. Until a release has published `latest` under
-this name, the install commands here and in the README name `17`; the first
-release after `v0.5.2` moves them.
+this name, the install commands here and in the README name `17`; `v0.6.0` is
+the first release to publish it, and they move to `latest` once it has.
 
 ## The two names, and the two they had first
 
@@ -72,10 +72,8 @@ never a build of its own, and the workflows alone publish it — on a pull
 request nothing is pushed.
 
 The aliases stay until a release says they are gone. The documents, the tests
-and CI name the new names alone, with one exception: `docker-compose.yml` and
-`scripts/smoke.sh` pin the database's digest under the name it had first,
-until the first list published under `capsa-pg` is read; both move in one
-commit.
+and CI name the new names alone, and `docker-compose.yml` and
+`scripts/smoke.sh` pin the database's digest under `capsa-pg`.
 
 ## The two ways to install
 
@@ -121,8 +119,10 @@ laptop, a demonstration and a branch's tests — and what it holds is
 
 ~~~bash
 # 1. everything on main is green (CI), the working tree is clean
-# 2. the changelog: move [Unreleased] under a new [X.Y.Z] - YYYY-MM-DD heading
-git add CHANGELOG.md && git commit -m "docs: changelog for X.Y.Z"
+# 2. the release's pull request, CI green on it: the changelog ([Unreleased]
+#    under a new [X.Y.Z] - YYYY-MM-DD heading), the notes (release.header of
+#    .goreleaser.yml), the version of server.json and the compose file's
+#    default tag
 # 3. the tag, annotated, pushed
 git tag -a vX.Y.Z -m "capsa X.Y.Z — one line about what is in it"
 git push origin main vX.Y.Z
