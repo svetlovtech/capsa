@@ -92,9 +92,9 @@ func bash4(t *testing.T) string {
 // Three more seams hold the entrypoint where a stop was once not answered well,
 // each asked for by name and made exactly once like the rest: a hold at the
 // top of `defaults`, one between the launch and the line that takes the
-// server's pid, and one between the loop's test of a stop and its wait. A
-// stop is sent while the hold stands and the hold is released — the windows
-// are cases, and the first two run windowRuns times.
+// server's pid, and one right before the loop's wait. A stop is sent while
+// the hold stands and the hold is released — the windows are cases, and the
+// first two run windowRuns times.
 func TestStandaloneEntrypointStopPaths(t *testing.T) {
 	bash := bash4(t)
 
@@ -151,13 +151,13 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 		}
 	})
 
-	// A stop recorded between the loop's test of it and its wait: the signal
-	// was handled already, so it ends no wait. On the script before the
-	// sleeper the loop stood while the two lived — the server was not asked
-	// in ten seconds. The stop is answered as any other: the server is asked
-	// once, and its code is the container's.
+	// A stop recorded between the making of the wait's sleeper and the wait,
+	// and the sleeper gone before the wait began: the signal was handled
+	// already, so it ends no wait. The stop is answered within seconds — the
+	// copy's bound is one — as any other: the server is asked once, and its
+	// code is the container's.
 	t.Run("a stop just before the wait", func(t *testing.T) {
-		s := newEntrypointStand(t, bash, false, "wait")
+		s := newEntrypointStand(t, bash, true, "wait")
 		s.touch("hold-wait", "serve-traps-term")
 		s.write("serve-code", "7")
 		s.start(t)
@@ -167,6 +167,26 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 		s.release(t, "hold-wait")
 
 		require.Equal(t, 7, s.wait(t), "the server's code is the container's; stderr:\n%s", s.stderr())
+		require.Equal(t, 1, strings.Count(s.lines(), "serve term\n"), "the server is asked once")
+		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
+	})
+
+	// Every wait makes a sleeper of its own. Hundreds of waits leave none
+	// behind: at the 300th no child of the entrypoint is a zombie.
+	t.Run("no sleeper is left behind", func(t *testing.T) {
+		if _, err := os.Stat("/proc/self/stat"); err != nil {
+			t.Skip("no /proc here: the children of a process are read there")
+		}
+		s := newEntrypointStand(t, bash, false, "ticks")
+		s.touch("hold-ticks", "serve-traps-term")
+		s.start(t)
+		s.waitLine(t, "hold ticks")
+		require.Empty(t, s.zombies(), "a wait reaps the sleeper it made")
+
+		s.stop(t)
+		s.release(t, "hold-ticks")
+
+		require.Equal(t, 0, s.wait(t), "a stop is 0; stderr:\n%s", s.stderr())
 		require.Equal(t, 1, strings.Count(s.lines(), "serve term\n"), "the server is asked once")
 		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
 	})
@@ -247,7 +267,7 @@ func TestStandaloneEntrypointStopInAWord(t *testing.T) {
 			bin:    dir,
 			events: filepath.Join(dir, "events.log"),
 		}
-		require.NoError(t, os.WriteFile(s.copy, []byte(strings.Replace(string(raw), at, at+s.hold("piece"), 1)), 0o755))
+		require.NoError(t, os.WriteFile(s.copy, []byte(strings.Replace(string(raw), at, at+s.hold("piece", holdSeam{}), 1)), 0o755))
 		s.touch("hold-piece")
 		s.start(t)
 		s.waitLine(t, "hold piece")
@@ -327,9 +347,17 @@ func newEntrypointStand(t *testing.T, bash string, shortBound bool, holds ...str
 		replaced(t, &script, seam[0], seam[1])
 	}
 	for _, name := range holds {
-		at, ok := holdSeams[name]
+		seam, ok := holdSeams[name]
 		require.True(t, ok, "no hold is named %q", name)
-		replaced(t, &script, at, at+s.hold(name))
+		if seam.tick != "" {
+			replaced(t, &script, "readonly WAIT_TICK=1", "readonly WAIT_TICK="+seam.tick)
+		}
+		hold := s.hold(name, seam)
+		if seam.before {
+			replaced(t, &script, seam.at, hold+seam.at)
+		} else {
+			replaced(t, &script, seam.at, seam.at+hold)
+		}
 	}
 
 	require.NoError(t, os.Mkdir(s.bin, 0o755))
@@ -355,26 +383,77 @@ func replaced(t *testing.T, script *string, old, instead string) {
 	*script = strings.Replace(*script, old, instead, 1)
 }
 
-// The holds a case asks for by name: the line of the tree's script each
-// follows. `defaults` is the top of the function; `encode` the top of the
-// encoding of one piece of the address, which runs in a command substitution;
-// `launch` stands between the line that starts the server and the line that
-// takes its pid; `wait` between the loop's test of a stop and its wait.
-var holdSeams = map[string]string{
-	"defaults": "defaults() {\n",
-	"encode":   "urlencode() {\n",
-	"launch":   "\t\"$CAPSA\" serve &\n",
-	"wait":     "\t\talive \"$sleeper\" || { sleep \"$WAIT_TICK\" & sleeper=$!; }\n",
+// A hold a case asks for by name: the line of the tree's script it is put
+// at, after the line unless `before` is set. `until` is what else the hold
+// waits for, besides its knob: the seam is released only once that holds.
+// `from` is the pass through the line the hold waits from — a line of a loop
+// is passed many times — and such a hold runs the copy with a tick of
+// `tick`: a second a wait would keep a case for minutes.
+//
+// `defaults` is the top of the function; `encode` the top of the encoding of
+// one piece of the address, which runs in a command substitution; `launch`
+// stands between the line that starts the server and the line that takes its
+// pid; `wait` is the loop's wait itself, and its hold is released only once
+// a stop is recorded and the sleeper made for that wait is gone — the wait
+// began without it; `ticks` the wait as well, at its 300th pass.
+type holdSeam struct {
+	at     string
+	before bool
+	until  string
+	from   int
+	tick   string
 }
 
-// hold is the line put after a seam: while the knob stands the entrypoint
-// waits there, and it writes one line to the events file when it begins to —
-// a case waits for that line before it sends the stop. The wait is bounded,
-// two minutes, so a case that failed on its way ends by itself.
-func (s *entrypointStand) hold(name string) string {
+var holdSeams = map[string]holdSeam{
+	"defaults": {at: "defaults() {\n"},
+	"encode":   {at: "urlencode() {\n"},
+	"launch":   {at: "\t\"$CAPSA\" serve &\n"},
+	"wait": {at: "\t\t{ wait -n; } 2> /dev/null || :\n", before: true,
+		until: `[ "$stopping" = 1 ] && ! alive "$sleeper"`},
+	"ticks": {at: "\t\t{ wait -n; } 2> /dev/null || :\n", from: 300, tick: "0.01"},
+}
+
+// hold is the line put at a seam: while the knob stands the entrypoint waits
+// there, and it writes one line to the events file when it begins to — a
+// case waits for that line before it sends the stop. The wait is bounded, two
+// minutes, so a case that failed on its way ends by itself. A hold of a
+// loop's line is asked for from the `from` pass, and once.
+func (s *entrypointStand) hold(name string, seam holdSeam) string {
 	knob := shellQuote(filepath.Join(filepath.Dir(s.bin), "hold-"+name))
-	return "\tif [ -e " + knob + " ]; then echo 'hold " + name + "' >> " + shellQuote(s.events) +
+	keep := "[ -e " + knob + " ]"
+	count, once := "", ""
+	if seam.until != "" {
+		keep = "{ " + keep + " || ! { " + seam.until + "; }; }"
+	}
+	if seam.from > 0 {
+		seen := shellQuote(filepath.Join(filepath.Dir(s.bin), "seen-"+name))
+		count = "ticks=$((${ticks:-0} + 1)); "
+		keep = "[ \"$ticks\" -ge " + strconv.Itoa(seam.from) + " ] && " + keep
+		once = "[ ! -e " + seen + " ] && : > " + seen + " && "
+	}
+	return "\t" + count + "if " + keep + "; then " + once + "echo 'hold " + name + "' >> " + shellQuote(s.events) +
 		"; for ((i = 0; i < 6000; i++)); do [ -e " + knob + " ] || break; sleep 0.02; done; fi\n"
+}
+
+// zombies answers the children of the entrypoint that ended and were not
+// reaped — their state in /proc. A child that ended between the listing and
+// the reading is gone, so it is none.
+func (s *entrypointStand) zombies() []string {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(s.cmd.Process.Pid) + "/task/" + strconv.Itoa(s.cmd.Process.Pid) + "/children")
+	if err != nil {
+		return []string{"the children of the entrypoint are not read: " + err.Error()}
+	}
+	var found []string
+	for _, pid := range strings.Fields(string(raw)) {
+		stat, err := os.ReadFile("/proc/" + pid + "/stat")
+		if err != nil {
+			continue
+		}
+		if state := strings.SplitN(string(stat[strings.LastIndexByte(string(stat), ')')+1:]), " ", 3)[1]; state == "Z" {
+			found = append(found, pid)
+		}
+	}
+	return found
 }
 
 // release ends a hold: the knob goes.

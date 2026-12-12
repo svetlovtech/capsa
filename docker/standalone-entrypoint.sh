@@ -208,9 +208,12 @@ main() {
 			break
 		fi
 		# A stop recorded before the wait began is a signal handled already:
-		# it ends no wait. The sleeper ends this one within WAIT_TICK, so the
-		# test above is asked again; it is made again when it has ended.
-		alive "$sleeper" || { sleep "$WAIT_TICK" & sleeper=$!; }
+		# it ends no wait. A sleeper is made for every wait and never asked for
+		# life and kept: made right before its wait, it ends WAIT_TICK after it
+		# was forked, and the wait ends with it — the test above is asked again.
+		# The one of the wait before ended by itself and was reaped with it. A
+		# child's end and a signal still end the wait at once.
+		sleep "$WAIT_TICK" & sleeper=$!
 		{ wait -n; } 2> /dev/null || :
 	done
 	[ -z "$sleeper" ] || kill "$sleeper" 2> /dev/null || :
