@@ -387,6 +387,16 @@ none.
   then `DROP DATABASE … WITH (FORCE)`. The row goes first, so a row never names
   a database that is gone. A database the server refused to drop stands without
   its row, and the error says so.
+- **The backup and the restore.** `capsa backup` holds the home, every database
+  the configuration names and every base's database the registry names: the
+  registry is read in the home's own snapshot, so the archive holds the bases
+  that snapshot names and no second reading, whatever `CAPSA_DATABASE_PER_BASE`
+  says at the backup. A restore brings each back where the archive had it — on
+  the home's server, under its name, the home loaded first. One the server
+  lacks is made before anything is loaded, from the template, by a role with
+  `CREATEDB`; a template that is missing is stood first as a start stands it.
+  An archive that holds a base's database is refused where the setting is `off`
+  ([hardening.md](hardening.md)).
 - **A database dropped by hand.** Every path of the base answers 503 naming the
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.
