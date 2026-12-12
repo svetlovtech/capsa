@@ -125,3 +125,68 @@ test('a member below owner reads a base in the order of every screen — the hea
   assert.match(page.slice(0, catalogue), /\{given && \(\s*<>\s*$/m)
   assert.match(page, /<Link to="\/base">All bases<\/Link>/)
 })
+
+test('the catalogue reads at its width: the filters are a row above the two panes, a row is a title, its chip at the right and its path on one line, and the document keeps its column', () => {
+  const css = source('browse.css')
+  const page = source('browse.jsx')
+  // The bar — the base's name and the filters — stands before the two panes.
+  const bar = page.indexOf('<div className="cat-bar">')
+  const panes = page.indexOf('<Panes', bar)
+  assert.ok(bar >= 0 && panes > bar, 'the bar, then the panes')
+  assert.ok(page.indexOf('className="filters cat-filters"', bar) < panes, 'the filters are in the bar')
+  assert.match(page, /className="filters cat-filters"[^>]*onSubmit/, 'the filters stay a form: Enter applies the prefix')
+  // Path and Status share the first cell: the chip is never a column a narrow pane hides.
+  assert.match(page, /<td colSpan=\{2\}[^>]*>\s*<div className="cat-cell">\s*<Link[^>]*>[\s\S]*?<Chip status=\{c\.status\} type=\{c\.type\} \/>\s*<span className="cat-path mono"/)
+  const first = rule(css, '.catalogue-table td:first-child')
+  assert.match(first, /min-width: calc\(36ch \+ 2 \* var\(--cell-pad\)\)/, 'the first cell holds thirty-six characters of the mono')
+  assert.match(first, /font-family: var\(--font-mono\)/)
+  assert.match(rule(css, '.catalogue-table .cat-cell > a'), /font-family: var\(--font-body\)[\s\S]*font-size: 1rem/, 'a title is in the sans at the root size')
+  assert.match(rule(css, '.catalogue-table .cat-path'), /font-size: var\(--text-base\)[\s\S]*white-space: nowrap/, 'a path is in the mono, on one line')
+  assert.match(rule(css, '.catalogue-table .cat-cell > .chip'), /justify-self: end/, 'the chip at the row\u2019s right')
+  assert.match(rule(css, '.cat-cell'), /line-height: 1\.3/, 'the two lines of a row')
+  // A row is 43.7px: the cell's padding is the small one, and the rule stands over the shared cell's.
+  assert.match(rule(css, '.catalogue-table.table td'), /padding-top: var\(--space-1\)/)
+  // Version goes first, then Type: the last two cells, in the head and in a row alike.
+  assert.match(css, /@container \(width < [\d.]+rem\) \{\s*\.catalogue-table tr > :last-child \{\s*display: none/)
+  assert.match(css, /@container \(width < [\d.]+rem\) \{\s*\.catalogue-table tr > :nth-last-child\(2\) \{\s*display: none/)
+  // The list takes its width from the page's left margin: the document's column is as it was.
+  assert.match(css, /\.catalogue-frame \.panes \{[^}]*margin-left: calc\(-1 \* var\(--cat-out\)\)/)
+  assert.match(css, /grid-template-columns:\s*minmax\(min\(22rem, 30vw\), calc\(25% \+ 0\.75 \* var\(--cat-out\) - 0\.25 \* var\(--space-5\)\)\)\s*minmax\(0, 1fr\)/)
+  // «Current only»: the box beside its label, as the rule of the checkbox says everywhere.
+  assert.match(rule(css, '.catalogue-frame .filters .check'), /display: inline-flex/)
+})
+
+test('the base at a glance is the right pane on arrival: the record, the counts, the folders and the last changes — a folder’s line sets the prefix, and nothing is asked of a base the session is not given', () => {
+  const page = source('browse.jsx')
+  const css = source('browse.css')
+  // The glance is the catalogue’s child: drawn for a base the session holds alone, as a function of the rows read.
+  const catalogue = page.indexOf('{given && <Catalogue')
+  assert.ok(catalogue >= 0 && /\{main\}<\/Catalogue>/.test(page.slice(catalogue)), 'the pane is the catalogue’s child')
+  assert.match(page, /children\(q\.data \? read : null, goFolder, prefix\)/, 'the rows are null while the listing is unread or failed')
+  assert.match(page, /main = \(rows, goFolder, prefix\) => \(\s*<Glance/)
+  // «Nothing open» is the line of a base the session is not given alone.
+  assert.match(page, /else if \(!given\)\s*main = \(\s*<div className="doc-placeholder">/)
+  assert.equal((page.match(/Nothing open/g) || []).length, 1, 'arrival at a base that is given is a way in')
+  // What it reads: the record and the base’s own five changes — routes the console already asks.
+  assert.match(page, /useFetch\('\/api\/admin\/bundles', refreshKey\)/)
+  assert.match(page, /`\/api\/admin\/changes\?newest&limit=\$\{GLANCE_CHANGES\}&bundle=\$\{enc\(slug\)\}`/)
+  assert.equal(page.match(/const GLANCE_CHANGES = (\d+)/)[1], '5')
+  assert.match(page, /lines=\{byType\(rows\)\}/)
+  assert.match(page, /lines=\{byStatus\(rows, statusWord\)\}/)
+  assert.match(page, /const folders = foldersOf\(rows \?\? \[\], prefix\)/, 'the folders are those under the prefix asked')
+  assert.equal(page.match(/const GLANCE_FOLDERS = (\d+)/)[1], '12', 'the lines are cut at twelve, with the way to the rest')
+  // The order of the pane: the record, the counts, the folders, the changes.
+  const glance = page.slice(page.indexOf('function Glance('), page.indexOf('// Bundle is one bundle'))
+  const order = ['aria-labelledby="glance-title"', 'glance-type-title', 'glance-folders-title', 'glance-changes-title'].map((id) => glance.indexOf(id))
+  assert.ok(order.every((at) => at >= 0) && order.every((at, i) => i === 0 || at > order[i - 1]), 'the record, the counts, the folders, the changes')
+  // A folder’s line is a button that sets the prefix; its depth is a class, never a style.
+  assert.match(glance, /className="glance-folder"[\s\S]*?onClick=\{\(\) => goFolder\(f\.prefix\)\}/)
+  assert.match(glance, /goFolder\(''\)/, 'the way back to the whole base')
+  assert.doesNotMatch(glance, /\sstyle=/)
+  // A read that failed is one line of its own, with the way to read it again.
+  assert.match(glance, /\{record\.error && <Unread what="The record of the base"/)
+  assert.match(glance, /\{changes\.error && <Unread what="The last changes"/)
+  // A folder’s line is a target of 24px or more.
+  assert.match(rule(css, '.glance-folder'), /min-height: 28px/)
+  assert.match(rule(css, '.glance h3'), /text-transform: uppercase/)
+})
