@@ -11,7 +11,7 @@ import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'r
 import { api, ApiError } from './api.js'
 import { isAdmin, levelOn, mayUse, NO_BASE, notGiven, refused } from './access.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
-import { byStatus, byType, outlineOf } from './glance-data.js'
+import { byStatus, byType, foldersOf } from './glance-data.js'
 import { targetOf } from './logs.jsx'
 import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
@@ -895,17 +895,17 @@ function Catalogue({ slug, current, refreshKey, head, children }) {
 // Glance is the base at a glance: the right pane on arrival, where nothing is
 // open — a way in, never a dead end. Three reads stand in it. The record is
 // the base's row of /api/admin/bundles, its title and its description; the
-// counts by type and by status and the folders as an outline are the rows the
-// catalogue read (glance-data.js) — with a prefix in the address, the
-// folder's, and the line above them says so and is the way to the whole base;
-// the last changes are the base's five of the change feed. A folder's line
-// sets the prefix. rows is null while the listing is read or has failed: its
-// line is the list's own. A read of the glance that fails is one line of its
+// counts by type and by status and the folders are the rows the catalogue
+// read (glance-data.js), a level at a time: a folder's line sets the prefix,
+// and under a prefix the lines are that folder's own — the line above them
+// says so and is the way to the whole base; the last changes are the base's
+// five of the change feed. rows is null while the listing is read or has
+// failed: its line is the list's own. A read of the glance that fails is one line of its
 // own; the pane stands. Nothing here is asked of a base the session is not
 // given: the glance is the catalogue's child, and the catalogue is drawn for
 // a base the session holds alone.
 const GLANCE_CHANGES = 5
-const GLANCE_FOLDERS = 10
+const GLANCE_FOLDERS = 12
 
 // Unread is a read of the glance that failed: one line — the status, the
 // API's detail, and the way to read it again.
@@ -942,10 +942,9 @@ function Glance({ slug, rows, prefix, goFolder, may, why, onNew, refreshKey }) {
   // The route answers the list itself; a base it does not carry stands by its slug.
   const row = Array.isArray(record.data) ? record.data.find((b) => b.slug === slug) : null
   const title = row?.title || slug
-  const folders = outlineOf(rows ?? [])
+  const folders = foldersOf(rows ?? [], prefix)
   const shown = more || folders.length <= GLANCE_FOLDERS ? folders : folders.slice(0, GLANCE_FOLDERS)
   const changesRows = Array.isArray(changes.data?.changes) ? changes.data.changes : []
-  const nameOf = (f) => `${f.prefix.split('/').filter(Boolean).pop()}/`
   return (
     <article className="glance" aria-labelledby="glance-title">
       <header className="doc-head">
@@ -986,21 +985,19 @@ function Glance({ slug, rows, prefix, goFolder, may, why, onNew, refreshKey }) {
               <Counts lines={byStatus(rows, statusWord)} />
             </section>
           </div>
+        </>
+      )}
+      <div className="glance-pair">
+        {rows && rows.length > 0 && (
           <section aria-labelledby="glance-folders-title">
             <h3 id="glance-folders-title">Folders</h3>
-            {folders.length === 0 && <p className="state">Every concept stands at the root of the base.</p>}
+            {folders.length === 0 && <p className="state">{prefix ? 'No folder below this one.' : 'Every concept stands at the root of the base.'}</p>}
             {folders.length > 0 && (
-              <ol className="glance-outline">
+              <ol className="glance-folders">
                 {shown.map((f) => (
-                  <li key={f.prefix} className={`glance-d${f.depth}`}>
-                    <button
-                      type="button"
-                      className="glance-folder"
-                      aria-current={f.prefix === prefix ? 'true' : undefined}
-                      title={f.prefix}
-                      onClick={() => goFolder(f.prefix)}
-                    >
-                      <span className="mono">{nameOf(f)}</span>
+                  <li key={f.prefix}>
+                    <button type="button" className="glance-folder" title={f.prefix} onClick={() => goFolder(f.prefix)}>
+                      <span className="mono">{f.name}/</span>
                       <span className="num">{f.count}</span>
                     </button>
                   </li>
@@ -1013,33 +1010,33 @@ function Glance({ slug, rows, prefix, goFolder, may, why, onNew, refreshKey }) {
               </button>
             )}
           </section>
-        </>
-      )}
-      <section aria-labelledby="glance-changes-title">
-        <div className="glance-head">
-          <h3 id="glance-changes-title">Last changes</h3>
-          <Link to="/logs" className="text-action">
-            Every change
-          </Link>
-        </div>
-        {changes.error && <Unread what="The last changes" error={changes.error} retry={changes.reload} />}
-        {changes.data && changesRows.length === 0 && <p className="state">Nothing changed yet: the first write is a row here.</p>}
-        {changesRows.length > 0 && (
-          <ol className="glance-changes">
-            {changesRows.map((c) => {
-              const to = targetOf(c)
-              return (
-                <li key={c.cursor}>
-                  {to ? <Link to={to}>{c.path || 'the whole base'}</Link> : <span>{c.path || 'the whole base'}</span>}
-                  <span className="glance-meta">
-                    <When at={c.at} /> · <span className="mono">{c.kind}</span> · <span className="mono">{c.actor || '—'}</span>
-                  </span>
-                </li>
-              )
-            })}
-          </ol>
         )}
-      </section>
+        <section aria-labelledby="glance-changes-title">
+          <div className="glance-head">
+            <h3 id="glance-changes-title">Last changes</h3>
+            <Link to="/logs" className="text-action">
+              Every change
+            </Link>
+          </div>
+          {changes.error && <Unread what="The last changes" error={changes.error} retry={changes.reload} />}
+          {changes.data && changesRows.length === 0 && <p className="state">Nothing changed yet: the first write is a row here.</p>}
+          {changesRows.length > 0 && (
+            <ol className="glance-changes">
+              {changesRows.map((c) => {
+                const to = targetOf(c)
+                return (
+                  <li key={c.cursor}>
+                    {to ? <Link to={to}>{c.path || 'the whole base'}</Link> : <span>{c.path || 'the whole base'}</span>}
+                    <span className="glance-meta">
+                      <When at={c.at} /> · <span className="mono">{c.kind}</span> · <span className="mono">{c.actor || '—'}</span>
+                    </span>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </section>
+      </div>
     </article>
   )
 }

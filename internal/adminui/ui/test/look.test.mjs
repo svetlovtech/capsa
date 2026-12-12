@@ -171,7 +171,8 @@ test('the base at a glance is the right pane on arrival: the record, the counts,
   assert.equal(page.match(/const GLANCE_CHANGES = (\d+)/)[1], '5')
   assert.match(page, /lines=\{byType\(rows\)\}/)
   assert.match(page, /lines=\{byStatus\(rows, statusWord\)\}/)
-  assert.match(page, /const folders = outlineOf\(rows \?\? \[\]\)/)
+  assert.match(page, /const folders = foldersOf\(rows \?\? \[\], prefix\)/, 'the folders are those under the prefix asked')
+  assert.equal(page.match(/const GLANCE_FOLDERS = (\d+)/)[1], '12', 'the lines are cut at twelve, with the way to the rest')
   // The order of the pane: the record, the counts, the folders, the changes.
   const glance = page.slice(page.indexOf('function Glance('), page.indexOf('// Bundle is one bundle'))
   const order = ['aria-labelledby="glance-title"', 'glance-type-title', 'glance-folders-title', 'glance-changes-title'].map((id) => glance.indexOf(id))

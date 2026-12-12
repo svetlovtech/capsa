@@ -25,20 +25,22 @@ export const byType = (rows) => countBy(rows, (c) => c.type || '—')
 // (statusWord), and a task's is its lifecycle.
 export const byStatus = (rows, statusOf) => countBy(rows, (c) => statusOf(c.status, c.type))
 
-// outlineOf is the folders of the rows as an outline, depth levels deep: a
-// folder's line carries its prefix, its depth and how many rows stand under it
-// — a row of a folder below is counted in every folder above it. A concept at
-// the root makes no folder. The lines are in the order of the prefixes.
-export function outlineOf(rows, depth = 2) {
+// foldersOf is the folders directly under a prefix, a level at a time: a
+// line carries the folder's name, its prefix under the base (the prefix
+// asked and the name) and how many rows stand under it — a row of a folder
+// below is counted in the folder above it. A concept standing in the prefix
+// itself makes no folder, and a row outside it is not counted. The lines are
+// in the order of their names.
+export function foldersOf(rows, prefix = '') {
   const counts = new Map()
   for (const row of rowsOf(rows)) {
-    const parts = String(row.path ?? '').split('/').slice(0, -1)
-    parts.slice(0, depth).forEach((_, i) => {
-      const prefix = `${parts.slice(0, i + 1).join('/')}/`
-      counts.set(prefix, (counts.get(prefix) || 0) + 1)
-    })
+    const path = String(row.path ?? '')
+    if (prefix && !path.startsWith(prefix)) continue
+    const name = path.slice(prefix.length).split('/').slice(0, -1)[0]
+    if (!name) continue
+    counts.set(name, (counts.get(name) || 0) + 1)
   }
   return [...counts]
     .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([prefix, count]) => ({ prefix, count, depth: prefix.split('/').length - 2 }))
+    .map(([name, count]) => ({ name, prefix: `${prefix}${name}/`, count }))
 }

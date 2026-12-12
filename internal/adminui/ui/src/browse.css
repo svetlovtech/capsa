@@ -109,7 +109,36 @@
 }
 
 .catalogue-frame .pane-side {
-  padding: var(--space-4);
+  padding: var(--space-2);
+}
+
+/* A line of state in the list keeps a space of its own from the card's edge,
+   where the table's cells carry their padding. */
+.catalogue > .state,
+.catalogue > .btn {
+  margin: var(--space-2) var(--space-3);
+}
+
+/* The list scrolls inside its pane: a base of many rows never carries the
+   page down with it, and the filters above stand where they are. The bound is
+   the viewport's below what stands over the list: the list's top is 245px at
+   1440×900 and 362px at 390×844 and 360×780, and the card ends inside the
+   first screen at the three (measured 2026-12-12). While a document is read
+   and the page scrolls, the pane stays in view. */
+.catalogue .table-wrap {
+  max-height: max(22rem, calc(100vh - 27.5rem));
+  overflow: auto;
+}
+
+@media (min-width: 961px) {
+  .catalogue .table-wrap {
+    max-height: max(22rem, calc(100vh - 19rem));
+  }
+
+  .catalogue-frame .pane-side {
+    position: sticky;
+    top: var(--space-4);
+  }
 }
 
 .catalogue {
@@ -123,14 +152,17 @@
 /* The table fits its pane: a column the pane cannot hold whole is not shown —
    Version, then Type — and what a row is, its chip and its path are never the
    ones hidden. The bounds are the table's least widths with a margin for
-   another platform's fonts, in rem of the console's 14px root. */
-@container (width < 27rem) {
+   another platform's fonts, in rem of the console's 14px root, measured in
+   headless Chromium on the stand (2026-12-12; the mono is 12.25px): the first
+   cell alone — thirty-six characters of the mono and its side padding — is
+   288px, with Type 368px, with Version 432px. */
+@container (width < 31.5rem) {
   .catalogue-table tr > :last-child {
     display: none;
   }
 }
 
-@container (width < 22.6rem) {
+@container (width < 27.5rem) {
   .catalogue-table tr > :nth-last-child(2) {
     display: none;
   }
@@ -334,19 +366,19 @@
 /* ---------- the base at a glance ---------- */
 
 /* The right pane on arrival (Glance): the base's record, its counts by type
-   and by status, its folders as an outline and its last changes — a way in,
-   where «Nothing open» stood. A section stands a section's space from the one
-   before it; its heading is a label in the capitals. */
+   and by status, its folders and its last changes — a way in, where «Nothing
+   open» stood. A section stands a section's space from the one before it;
+   its heading is a label in the capitals. */
 .glance {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
   min-width: 0;
-  container-type: inline-size;
 }
 
 .glance section,
-.glance-counts {
+.glance-counts,
+.glance-pair {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -364,14 +396,23 @@
   color: var(--color-muted);
 }
 
+/* The two counts, and the folders beside the last changes: two columns where
+   the pane holds both, one under the other where it does not. */
 .glance-counts {
   flex-direction: row;
   flex-wrap: wrap;
   gap: var(--space-5) var(--space-7);
 }
 
+.glance-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+
 .glance-counts > section {
-  flex: 1 1 14rem;
+  flex: 1 1 12rem;
 }
 
 .glance-head {
@@ -386,7 +427,7 @@
 /* A count is a row: the name at the left, how many in the mono at the right,
    a light rule under it. */
 .glance-list,
-.glance-outline,
+.glance-folders,
 .glance-changes {
   width: 100%;
   margin: 0;
@@ -403,8 +444,7 @@
 }
 
 /* A folder is a line that sets the prefix: its name in the mono, how many at
-   the right, a line below its folder indented by a space's width. Where the
-   pane holds two columns the outline reads down the first, then the second. */
+   the right — a target of 28px. */
 .glance-folder {
   display: flex;
   justify-content: space-between;
@@ -423,25 +463,6 @@
 
 .glance-folder:hover {
   background: var(--color-surface);
-}
-
-.glance-folder[aria-current='true'] {
-  background: var(--color-accent-soft);
-}
-
-.glance-d1 {
-  padding-inline-start: var(--space-5);
-}
-
-@container (width >= 40rem) {
-  .glance-outline {
-    columns: 2;
-    column-gap: var(--space-5);
-  }
-
-  .glance-outline li {
-    break-inside: avoid;
-  }
 }
 
 /* A change is a path and, under it, when, what and who — in the mono, muted. */

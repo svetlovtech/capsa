@@ -1,7 +1,7 @@
 // The base at a glance over the rows the catalogue read — run by `npm test`.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { byStatus, byType, outlineOf } from '../src/glance-data.js'
+import { byStatus, byType, foldersOf } from '../src/glance-data.js'
 
 // Every path and type below is invented for the test.
 const rows = [
@@ -28,16 +28,14 @@ test('the counts by type and by status are the rows’ own: the many first, then
   assert.deepEqual(byStatus(undefined, (s) => s), [])
 })
 
-test('the folders are an outline two levels deep, in the order of their prefixes; a row of a folder below is counted above it, and a concept at the root makes no folder', () => {
-  assert.deepEqual(outlineOf(rows), [
-    { prefix: 'decisions/', count: 1, depth: 0 },
-    { prefix: 'howto/', count: 2, depth: 0 },
-    { prefix: 'howto/run/', count: 1, depth: 1 },
+test('the folders are those directly under a prefix, a level at a time, in the order of their names: a row of a folder below is counted in the folder above it, a concept standing in the prefix makes no folder, and a row outside the prefix is not counted', () => {
+  assert.deepEqual(foldersOf(rows), [
+    { name: 'decisions', prefix: 'decisions/', count: 1 },
+    { name: 'howto', prefix: 'howto/', count: 2 },
   ])
-  assert.deepEqual(outlineOf(rows, 1), [
-    { prefix: 'decisions/', count: 1, depth: 0 },
-    { prefix: 'howto/', count: 2, depth: 0 },
-  ])
-  assert.deepEqual(outlineOf([]), [])
-  assert.deepEqual(outlineOf('not a list'), [])
+  // Under a folder: its own folders; a concept standing in the folder makes no line.
+  assert.deepEqual(foldersOf(rows, 'howto/'), [{ name: 'run', prefix: 'howto/run/', count: 1 }])
+  assert.deepEqual(foldersOf(rows, 'nothing/'), [])
+  assert.deepEqual(foldersOf([]), [])
+  assert.deepEqual(foldersOf('not a list'), [])
 })
