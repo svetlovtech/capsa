@@ -52,6 +52,8 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | --- | --- | --- | --- |
 | **search** | `GET /search` (`?q=` — over 8,192 characters it is searched as its first 8,192, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off`, `?path_prefix=`, `?stale=`, `?created_after=`, `?created_before=`) | `read` | the `memory_search` answer itself: `mode` (`vector`, or `fts` when the words answered), `hits`, `low_confidence`, `fallback_reason`, `query_runes` (the query's length when it was over the bound and was cut) — none of the console's explanation |
 | **bundles** | `GET /bundles` | `read` | the bundles the token may see, with `concepts`, `chunks`, `indexed`, `pending_chunks` |
+| | `POST /bundles/{slug}/import` — `application/gzip`: a tar archive of the bundle directory (`?prune=`, `?wrap=`, `?yes=`, `?allow-secrets=`, `?exclude=` — it repeats) | `write` | the import's counts, as `capsa import` prints them: `concepts`, `created`, `updated`, `removed`, `edges`, `complete`, `lint`, …; **200** also when a prune waits for `yes` (`prune.needs_yes`, `prune.would_delete`): the files are stored, nothing was deleted — [below](#a-bundle-in-and-out) |
+| | `GET /bundles/{slug}/export` (`?since=`) | `read` | `application/gzip`: the same bundle as a tar archive, streamed — `.capsa/export.json` first, then the files as `capsa export` writes them — [below](#a-bundle-in-and-out) |
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`; asked by reads — `?sort=use|opened|shown|last_read|path`, `?order=`, `?unopened=true`, `?unshown=true`, `?limit=`, `?cursor=` — each row carries `reads` and a cut page `next_cursor`; a cursor of another listing is 400) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors`, `reads` — each GET is one opening |
 | | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
@@ -97,12 +99,13 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 
 | Status | When |
 | --- | --- |
-| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`, an empty query), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an `expected_version` under `0` |
+| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`, an empty query, `since` that is not a cursor), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an `expected_version` under `0`; an import's archive that is not one or that ends early, an entry that is not a regular file or a directory, a name that is not plain — and the secret gate: the archive holds a line that looks like a secret (`allow-secrets` stores it as written) |
 | 401 | no `Authorization` header — a session cookie alone is 401 here: the door reads no cookie |
 | 403 | an inactive or unknown token; a token without the route's scope; a bundle made read-only by its manifest; a write to a task another token's lease holds |
 | 404 | a bundle or a concept not there — or a bundle outside the token's restriction, on a read and on a write: the same answer; a heading an edit names that the body has not |
 | 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
-| 413 / 422 | a body over 4 MiB / a malformed one |
+| 413 / 422 | a JSON body over 4 MiB / a malformed one; an import's archive over one of its bounds ([below](#a-bundle-in-and-out)) |
+| 415 | an import's body of another content type than `application/gzip` |
 | 503 | the token store or the database is not answering — the token is fine, try again |
 
 ## The document, and how it is kept true
@@ -182,3 +185,59 @@ curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" \
 ```
 
 A task is claimed only when one is ready: `POST /bundles/{slug}/tasks` makes it first.
+
+## A bundle in and out
+
+MCP is where an agent reads and writes concepts; a whole directory is carried by this door. The two
+routes take and give **a tar archive in gzip** — the standard library's `tar` and `gzip`, nothing
+else — and nothing else about the bundle changes: **an import over HTTP is a local import**, run on
+the archive's files, and **an export over HTTP is what `capsa export` writes into a directory**.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: application/gzip' \
+  --data-binary @smoke.tar.gz 'http://127.0.0.1:8116/api/v1/bundles/smoke/import'
+curl -s -H "Authorization: Bearer $CAPSA_TOKEN" 'http://127.0.0.1:8116/api/v1/bundles/smoke/export' -o smoke.tar.gz
+```
+
+**The import.** The body is the bundle directory as `capsa export` writes it — the archive of an
+export goes back in as it is — or any directory packed the same way (`tar -czf smoke.tar.gz -C
+smoke .`). It holds regular files alone: each name relative to the root with `/`, no `..`, no
+absolute path, no empty name; a leading `./`, which `tar -C dir .` writes before every entry, is
+not part of the name; a directory entry may be listed and is ignored; an entry of any other type
+— a link, a device — is refused. The server unpacks the archive into a private temporary
+directory and runs the import a directory on the server's disk gets, under the token's name
+(`api:<token name>`): the lint and its secret gate, the three ways of a file (kept, stored,
+conflict), the lease rule, the prune and its `yes` are the local import's, and the audit row
+reads in the change feed as a local import's — a change of the whole bundle, naming no path. The
+query is the command's flags, a boolean `true` or `1` and false otherwise: `prune`, `wrap`, `yes`,
+`allow-secrets`, and `exclude` (it repeats). The answer is the import's counts (200). **A prune
+that would take more than a tenth of what an import gave is 200 too**: the files are stored and
+nothing was deleted; the answer carries `prune.needs_yes` and `prune.would_delete`, and the
+caller asks again with `yes`.
+
+**The bounds of an import** — constants of the package and of the document: the body at most
+256 MiB as it came and 256 MiB unpacked, at most 100,000 files, a name at most 1,024 bytes. Over
+one is **413**: nothing is stored and no row is written. A body that is not gzip, is not a tar
+archive or ends early is **400**, as is anything listed above that an archive must not hold: the
+lint's gate too — the secret gate refuses before the first write, and `allow-secrets` stores the
+archive as written.
+
+**The export.** The answer is the archive, `Content-Disposition: attachment;
+filename="<slug>.tar.gz"`, streamed with no temporary file. Unpacked, it is what `capsa export`
+writes into a directory: each concept's `<path>.md` exactly as the export writes it (a task
+carries its `x-capsa-rank`) and `index.md`, in path order. The vectors sidecar is not carried. The
+entries carry no time and the mode `0644`, so the archive of one bundle is the same bytes at every
+export until the bundle changes.
+
+The first entry, `.capsa/export.json`, is `{"since": …, "cursor": …, "whole": …, "removed": […]}`:
+
+- `since` — the cursor the export was asked for (`?since=`), `0` for a whole one. Without `since`
+  the archive holds every concept and `index.md`, and `removed` is empty.
+- `cursor` — the head of the change feed when it was read: where the next export starts.
+  `?since=<cursor>` gives what `capsa export --since` writes into an earlier export's directory —
+  the concepts the feed changed since, and every concept when the feed showed a change of the whole
+  bundle (`whole: true`, after an import) — and `index.md`.
+- `removed` — the paths of the concepts a delete took away since that cursor, whose files a
+  directory would lose; none in a whole export.
+
+The temporary directory of an import, and how it is protected, is [`SECURITY.md`](../SECURITY.md).

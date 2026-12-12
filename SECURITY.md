@@ -360,14 +360,30 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   directories `0750`): treat the directory as you treat the database.
   Its sidecar (`.capsa/vectors.jsonl.gz`, from `capsa export --vectors`) is derived
   from that text: treat it the same.
+  An export over the HTTP API (`GET /api/v1/bundles/{slug}/export`) answers the same
+  files as one archive in gzip: treat it the same.
   `capsa config export` writes an env file with the API keys in it: mode `0600`,
   never committed.
 - **Loopback by default.** `CAPSA_HTTP_ADDR` is `127.0.0.1:8116`. Bind another
   address only behind TLS.
-- **Limits:** JSON bodies are capped at 4 MiB, a concept
+- **Limits:** JSON bodies are capped at 4 MiB, an import's archive at 256 MiB as it came
+  and 256 MiB unpacked (100,000 files, a name of 1,024 bytes), a concept
   path at 500 characters, a bundle slug at 100 (`[a-z0-9_-]`). Nothing is rate
   limited but the console's login: put it in the reverse proxy if the endpoint
   is reachable by others.
+- **An import over HTTP** (`POST /api/v1/bundles/{slug}/import`) unpacks the
+  archive into a private directory under the server's temporary directory
+  (`TMPDIR`) for the length of the request and removes it at its end — on a
+  refusal, an error and a panic inside the request alike; a process killed
+  outright leaves it to the host's cleaning of its temporary directory, as
+  any program's. The directory is made by
+  the server's own user with mode `0700`: nobody else on the host reads what it
+  holds, and the disk it is on is kept as the database's is
+  ([docs/hardening.md](docs/hardening.md)). A file of the archive is written
+  through that directory's root under a plain name alone — no `..`, no
+  absolute path, no link — so nothing in the archive directs a write outside
+  it. The import that runs there is the one `capsa import` runs: the secret
+  gate stands before the first write.
 
 The store moves to PostgreSQL ([design.md](docs/design.md), §7). After the move
 the database is PostgreSQL: capsa's tables in its home database, in an
