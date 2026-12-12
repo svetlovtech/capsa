@@ -259,7 +259,7 @@ func TestHTMLIsReadAsMarkdown(t *testing.T) {
 		{"a table, a pipe in a cell escaped", "<table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>a</td><td>1 | 2</td></tr></tbody></table>", "| Name | Value |\n| --- | --- |\n| a | 1 \\| 2 |"},
 		{"a text that would open a block of its own is escaped", "<p>1. not a list<br>- not either<br>#hashtag a_b [c]</p>", "1\\. not a list\n\\- not either\n\\#hashtag a\\_b \\[c\\]"},
 		{"an image by its alternative text", `<p><img src="a b.png" alt="A picture"></p>`, "![A picture](a%20b.png)"},
-		{"a link without a href is its text", "<p><a>x</a> <a href=\"https://example.com\"></a></p>", "x <https://example.com>"},
+		{"a link without a href is its text, one with no text its target, an anchor with no text nothing", "<p><a>x</a> <a href=\"https://example.com\"></a> <a href=\"#here\"></a>ok</p>", "x <https://example.com> ok"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

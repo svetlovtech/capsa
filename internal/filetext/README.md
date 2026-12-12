@@ -14,6 +14,8 @@ it stands here.
 | `blue-4x2.jpg` | A plain colour, 4 × 2 pixels | ImageMagick's `convert`, from a colour | Apache-2.0 |
 | `yellow-2x5.gif` | A plain colour, 2 × 5 pixels | ImageMagick's `convert`, from a colour | Apache-2.0 |
 | `green-6x3.webp` | A plain colour, 6 × 3 pixels, lossless | `cwebp`, from a plain colour | Apache-2.0 |
+| `dom-spec.html.gz` | The DOM Standard, one real page of 94 headings — 2,689,339 bytes, packed in gzip with no name and no timestamp, so the file is the page byte for byte | <https://dom.spec.whatwg.org/>, read on 2026-12-12 | CC BY 4.0: «Copyright © WHATWG (Apple, Google, Mozilla, Microsoft). This work is licensed under a Creative Commons Attribution 4.0 International License» (<https://creativecommons.org/licenses/by/4.0/>); the code in it is BSD-3-Clause. Reproduced as it stands, changed nowhere; the test reads it packed and never rewrites it |
 
 A public document is added to the table the day it is added to the directory,
-with its licence and where it was read.
+with its licence and where it was read. A large one is packed in gzip as it was
+read, so the copy is byte for byte the document.

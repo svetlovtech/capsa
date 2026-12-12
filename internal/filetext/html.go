@@ -307,7 +307,11 @@ func link(text string, n *html.Node) string {
 	if title := escapeText(attr(n, "title")); title != "" {
 		href += " \"" + strings.ReplaceAll(title, "\"", "%22") + "\""
 	}
+	// A link with no text is an anchor the page gives its heading: nothing to write.
 	if text == "" {
+		if strings.HasPrefix(href, "#") {
+			return ""
+		}
 		return "<" + href + ">"
 	}
 	return "[" + text + "](" + href + ")"
