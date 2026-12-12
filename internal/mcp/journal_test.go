@@ -40,6 +40,7 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalMarked))
 	reader.fails(toolMemoryGet, `{"bundle":"notes","path":"gone"}`)
 	reader.fails(putTool.Name, `{"bundle":"notes","path":"other","content":"x"}`)
+	reader.fails(toolMemoryGet, `{}`) // the SDK refuses the missing arguments before the handler runs
 	unknown, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
 		"_meta": map[string]any{
 			"io.modelcontextprotocol/protocolVersion":    revision,
@@ -57,7 +58,7 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	zero := int64(0)
 	page, err := f.svc.JournalPage(t.Context(), &zero, "", "", "", 1000)
 	require.NoError(t, err)
-	require.Len(t, page.Journal, 7, "every call is a row, memory_whoami among them")
+	require.Len(t, page.Journal, 8, "every call is a row, memory_whoami among them")
 	rows := page.Journal
 	writerID, readerID := f.token(t, tokenWriter).ID, f.token(t, tokenReader).ID
 	want := []struct {
@@ -68,6 +69,7 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 		{toolMemoryGet, journalBundle, store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
 		{toolMemoryGet, journalBundle, store.JournalIsError, readerID, f.token(t, tokenReader).Name},
 		{putTool.Name, journalBundle, store.JournalRefused, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryGet, "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
 		{unknownTool, "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
 		{toolMemoryWhoami, "", store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
 	}
@@ -83,7 +85,7 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 		assert.False(t, row.At.IsZero(), "row %d: a time", i)
 		assert.Positive(t, row.Seq, "row %d: the page's cursor", i)
 	}
-	assert.Equal(t, rows[6].Seq, page.Next, "the page ends at its last row")
+	assert.Equal(t, rows[len(rows)-1].Seq, page.Next, "the page ends at its last row")
 	assert.False(t, page.HasMore)
 
 	raw, err := json.Marshal(page)
@@ -155,14 +157,16 @@ func TestJournalUnitReadsTheCall(t *testing.T) {
 		call    *gomcp.CallToolRequest
 		res     gomcp.Result
 		err     error
+		started bool
 	}{
-		{"a tool that answered", store.JournalAnswered, call(toolMemoryGet, `{}`), answered, nil},
-		{"a tool's own error", store.JournalIsError, call(toolMemoryGet, `{}`), failed, nil},
-		{"the protocol failed the call", store.JournalRefused, call(toolMemoryGet, `{}`), nil, assert.AnError},
-		{"an argument over its bound", store.JournalRefused, call(toolMemorySearch, `{"query":"long"}`), failed, nil},
-		{"a tool the scopes leave out", store.JournalRefused, call(putTool.Name, `{}`), failed, nil},
+		{"a tool that answered", store.JournalAnswered, call(toolMemoryGet, `{}`), answered, nil, true},
+		{"a tool's own error", store.JournalIsError, call(toolMemoryGet, `{}`), failed, nil, true},
+		{"the protocol failed the call", store.JournalRefused, call(toolMemoryGet, `{}`), nil, assert.AnError, false},
+		{"an argument over its bound", store.JournalRefused, call(toolMemorySearch, `{"query":"long"}`), failed, nil, false},
+		{"a tool the scopes leave out", store.JournalRefused, call(putTool.Name, `{}`), failed, nil, false},
+		{"the schema refused the arguments: a result in error, and no handler ran", store.JournalRefused, call(toolMemoryGet, `{}`), failed, nil, false},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.outcome, journalOutcome(c.call, c.res, c.err, skipped, bounds), c.name)
+		assert.Equal(t, c.outcome, journalOutcome(c.call, c.res, c.err, skipped, bounds, c.started), c.name)
 	}
 }

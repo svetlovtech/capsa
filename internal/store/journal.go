@@ -13,8 +13,8 @@ const (
 )
 
 // A tool call's outcome: the handler answered, answered with an error of the tool's own, or was refused
-// by the gate before the tool's work began — a scope, a bound, an unknown tool. A route's outcome is the
-// three digits of its status.
+// by the gate before the tool's work began — a scope, a bound, an unknown tool, or a schema the arguments
+// failed. A route's outcome is the three digits of its status.
 const (
 	JournalAnswered = "answered"
 	JournalIsError  = "is_error"

@@ -451,7 +451,7 @@ func addTool[In, Out any](order *[]string, bounds argumentBounds, sdk *gomcp.Ser
 			t.OutputSchema = schema
 		}
 	}
-	gomcp.AddTool(sdk, t, h)
+	gomcp.AddTool(sdk, t, markStarted(h))
 	*order = append(*order, t.Name)
 }
 
