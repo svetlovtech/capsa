@@ -244,7 +244,10 @@ type searchOutput struct {
 	Hits          []hitView `json:"hits"`
 	LowConfidence bool      `json:"low_confidence"`
 	Fallback      string    `json:"fallback_reason,omitempty"`
-	Reranker      string    `json:"reranker,omitempty"`
+	// Similar names the fallback that answered, "similar": the word search found no row and the
+	// chunks nearest to the query answer in their place. Absent when a search answered.
+	Similar  string `json:"fallback,omitempty"`
+	Reranker string `json:"reranker,omitempty"`
 	// Truncated says the answer was cut to fit the byte budget.
 	Truncated bool `json:"truncated,omitempty"`
 	// HitsDropped is how many of the lowest-ranked hits were left out; a
@@ -556,7 +559,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
-	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
+	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
 	keep := projection(in.Fields)
 	for i := range r.Hits {
 		out.Hits = append(out.Hits, hitView{Hit: r.Hits[i], keep: keep})
