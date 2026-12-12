@@ -1,0 +1,177 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// Who may make a token for whom. A token made for an account is never above it: the mint asks that the
+// account holds each scope, base and tool group the token names, before anything is written, and the cut
+// of a request (token_account.go) holds it there afterwards.
+
+// MintRequest is a token as asked for. For is the login of the account it is made for: empty is oneself for
+// a session, and the installation's — an administrator's alone — for the command line and a bearer.
+type MintRequest struct {
+	For       string
+	Name      string
+	Scopes    []string
+	Bundles   []string
+	Tools     []string
+	ExpiresAt *time.Time
+}
+
+// MintToken makes a token under the ruling:
+//   - anyone for themselves, a session's, within their own rights;
+//   - an owner for a member of their base at read or at write: the token is restricted to the bases named,
+//     each one the minter owns, and never admin; a member who is an owner on one of them is refused, as
+//     equal powers are;
+//   - an administrator — a session's, the command line (minter nil) or a bearer of the admin scope — for
+//     any account but another administrator, and for the installation when none is named.
+//
+// The minter is the session the request came with; nil is an administrator's. A scope, a base or a tool
+// group the account does not hold is ErrForbidden before anything is written; a base that is no bundle is
+// ErrNoBundle, and to an owner one they are not given is the same. The value is returned once. The audit
+// row carries the account's id and, for a token made for another, who made it — never a value.
+func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor string, asked *MintRequest) (string, *store.Token, error) {
+	req := *asked
+	if req.For == "" {
+		if minter == nil || minter.Role == store.RoleAdmin {
+			return s.CreateTokenWithExpiry(ctx, actor, req.Name, req.Scopes, req.Bundles, req.Tools, req.ExpiresAt)
+		}
+		req.For = minter.UserLogin
+	}
+	acc, err := s.userByLogin(ctx, req.For)
+	if err != nil {
+		return "", nil, wrap("mint token", err)
+	}
+	name, err := validTokenName(req.Name)
+	if err != nil {
+		return "", nil, err
+	}
+	scopes, err := tokenScopes(req.Scopes)
+	if err != nil {
+		return "", nil, err
+	}
+	tools, err := normalizeToolGroups(req.Tools)
+	if err != nil {
+		return "", nil, err
+	}
+	expiresAt, err := s.tokenExpiry(req.ExpiresAt)
+	if err != nil {
+		return "", nil, err
+	}
+	ids, err := s.tokenBundles(ctx, req.Bundles)
+	if err != nil {
+		return "", nil, err
+	}
+	self := minter != nil && acc.ID == minter.UserID
+	if !self {
+		if err := mintForAnother(minter, acc, ids, tools); err != nil {
+			return "", nil, err
+		}
+	}
+	// An administrator's account gives all, as the installation's token does. Any other is asked to hold
+	// each base, scope and tool group the token names — over the bases named, or all its own when none is.
+	if acc.Role != store.RoleAdmin {
+		view := slices.Clone(acc.Bundles)
+		if len(ids) > 0 {
+			view = slices.DeleteFunc(view, func(g store.Grant) bool { return !slices.Contains(ids, g.ID) })
+		}
+		if len(view) < len(ids) {
+			return "", nil, fmt.Errorf("%w: the account %s holds no grant on a base the token names", ErrForbidden, acc.Login)
+		}
+		if err := rightsHeld(acc.Login, view, scopes, tools); err != nil {
+			return "", nil, err
+		}
+	}
+	plaintext, err := mintToken()
+	if err != nil {
+		return "", nil, err
+	}
+	extra := map[string]any{"scopes": scopes, "bundles": ids, "prefix": plaintext[:mintPrefixLen], "user_id": acc.ID}
+	if minter != nil && !self {
+		extra["by"] = minter.UserID // who made it: an identifier, as the account's; the actor names the command line's
+	}
+	if len(tools) > 0 {
+		extra["tools"] = tools
+	}
+	if expiresAt != nil {
+		extra["expires_at"] = expiresAt.Format(time.RFC3339)
+	}
+	tok, err := s.mintUnderName(ctx, name, func() (*store.Token, error) {
+		return s.repo.CreateTokenFor(ctx, acc.ID, name, hashToken(plaintext), plaintext[:mintPrefixLen], scopes, ids, tools, expiresAt,
+			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
+	})
+	if err != nil {
+		return "", nil, mintRefused(name, err)
+	}
+	tok.UserLogin = acc.Login
+	return plaintext, tok, nil
+}
+
+// mintForAnother asks who may make a token for another account: an administrator for any but another
+// administrator — equal powers — and an owner for a member of their base, on the bases named and each one
+// owned, where the member is at read or at write and not an owner, and with no tool group the owner lacks.
+func mintForAnother(minter *store.Session, acc *store.User, ids, tools []string) error {
+	if minter == nil || minter.Role == store.RoleAdmin {
+		if acc.Role == store.RoleAdmin {
+			return fmt.Errorf("%w: an administrator makes no token for another administrator", ErrForbidden)
+		}
+		return nil
+	}
+	if len(ids) == 0 {
+		return fmt.Errorf("%w: an owner names the base a token for a member is made for", ErrForbidden)
+	}
+	for _, id := range ids {
+		i := slices.IndexFunc(minter.Grants, func(g store.Grant) bool { return g.ID == id })
+		// A base the minter is not given, or is given below owner, is as an unknown one to them.
+		if i < 0 || minter.Grants[i].Level != store.LevelOwner {
+			return fmt.Errorf("%w: a base the token names", ErrNoBundle)
+		}
+		own := minter.Grants[i]
+		if levelOn(acc, id) == store.LevelOwner {
+			return fmt.Errorf("%w: %s is an owner on a base the token names, and no token is made for an equal", ErrForbidden, acc.Login)
+		}
+		for _, name := range tools {
+			if len(own.Groups) > 0 && !holdsGroup(own.Groups, name) {
+				return fmt.Errorf("%w: the owner holds no base named with the tool group %q", ErrForbidden, name)
+			}
+		}
+	}
+	return nil
+}
+
+// levelOn is the account's level on a base they hold, and "" where they hold none.
+func levelOn(acc *store.User, id string) string {
+	for _, g := range acc.Bundles {
+		if g.ID == id {
+			return g.Level
+		}
+	}
+	return ""
+}
+
+// rightsHeld asks that the grants in view give each scope and each tool group the token names: read is
+// everywhere, write where a base in view is at write or at owner, and admin nowhere — a token made for an
+// account is never an administrator's. A tool group is held where a grant names it or names none.
+func rightsHeld(login string, view []store.Grant, scopes, tools []string) error {
+	for _, sc := range scopes {
+		if sc == store.ScopeAdmin {
+			return fmt.Errorf("%w: a token made for an account is never admin", ErrForbidden)
+		}
+		if sc == store.ScopeWrite && !slices.ContainsFunc(view, func(g store.Grant) bool { return g.Level != store.LevelRead }) {
+			return fmt.Errorf("%w: %s holds no base at write", ErrForbidden, login)
+		}
+	}
+	for _, name := range tools {
+		held := slices.ContainsFunc(view, func(g store.Grant) bool { return len(g.Groups) == 0 || holdsGroup(g.Groups, name) })
+		if !held {
+			return fmt.Errorf("%w: %s holds no base with the tool group %q", ErrForbidden, login, name)
+		}
+	}
+	return nil
+}

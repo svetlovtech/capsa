@@ -111,12 +111,9 @@ func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string,
 	if err != nil {
 		return "", nil, err
 	}
-	if expiresAt != nil {
-		if expiresAt.Before(s.now()) {
-			return "", nil, fmt.Errorf("%w: a token's expires_at must be a moment still to come", ErrInvalidTime)
-		}
-		at := expiresAt.UTC()
-		expiresAt = &at
+	expiresAt, err = s.tokenExpiry(expiresAt)
+	if err != nil {
+		return "", nil, err
 	}
 	ids, err := s.tokenBundles(ctx, bundles)
 	if err != nil {
@@ -143,6 +140,18 @@ func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string,
 	return plaintext, tok, nil
 }
 
+// tokenExpiry reads a token's life: nil is none; a moment that has passed is ErrInvalidTime.
+func (s *Service) tokenExpiry(expiresAt *time.Time) (*time.Time, error) {
+	if expiresAt == nil {
+		return nil, nil
+	}
+	if expiresAt.Before(s.now()) {
+		return nil, fmt.Errorf("%w: a token's expires_at must be a moment still to come", ErrInvalidTime)
+	}
+	at := expiresAt.UTC()
+	return &at, nil
+}
+
 // validTokenName is a token's name as stored: trimmed, 1..100 characters,
 // and not the form a revoked token's node takes.
 func validTokenName(name string) (string, error) {
@@ -156,15 +165,20 @@ func validTokenName(name string) (string, error) {
 	return name, nil
 }
 
-// storeMint stores a minted token. The name's unique index refuses a name that is taken; when its holder
-// is a token revoked before the revoke freed names — its node still has the plain name — the holder is
-// renamed and the create is sent once more. A live holder keeps the name: ErrTokenNameTaken stands. A
-// create refused twice is an error, never a loop.
+// storeMint stores a token made for the installation; mintUnderName holds the rule of a name that is taken.
 func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, expiresAt *time.Time, extra map[string]any) (*store.Token, error) {
-	mint := func() (*store.Token, error) {
+	return s.mintUnderName(ctx, name, func() (*store.Token, error) {
 		return s.repo.CreateTokenWithExpiry(ctx, name, hash, prefix, scopes, bundleIDs, tools, expiresAt,
 			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
-	}
+	})
+}
+
+// mintUnderName stores a minted token through mint — the installation's or an account's — under the rule of a
+// name that is taken: the name's unique index refuses a name that is taken; when its holder is a token
+// revoked before the revoke freed names — its node still has the plain name — the holder is renamed and the
+// create is sent once more. A live holder keeps the name: ErrTokenNameTaken stands. A create refused twice
+// is an error, never a loop.
+func (s *Service) mintUnderName(ctx context.Context, name string, mint func() (*store.Token, error)) (*store.Token, error) {
 	tok, refused := mint()
 	if !errors.Is(refused, store.ErrTokenNameTaken) {
 		return tok, refused
