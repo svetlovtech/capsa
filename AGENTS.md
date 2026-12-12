@@ -134,6 +134,7 @@ Run from the repo root. Tests come in four kinds (§5, rule 8). A skip is not a
 pass.
 
 ```bash
+make setup                         # a fresh clone: the modules, the database image the compose file pins, the binary
 go build ./... && go vet ./...
 go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/ ./internal/mcp/   # the unit packages: no server
 go test -race ./...                         # unit + server tests. testdb starts a PostgreSQL per test binary — from DATABASE_URL, PG_BIN or PG_IMAGE (Docker); without one they skip

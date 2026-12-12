@@ -478,6 +478,7 @@ The server answers the API's own OpenAPI document: `GET /api/openapi.yaml` and `
 ## Development
 
 ```bash
+make setup                         # a fresh clone: the modules, the database image the compose file pins, the binary
 go build ./... && go vet ./...
 golangci-lint fmt --diff ./...     # gofmt + goimports: exits 1 on a file it would rewrite
 golangci-lint run ./...            # .golangci.yml; the CI gate (new code is linted against origin/main)
