@@ -234,8 +234,8 @@ func TestWatchOnceSendsTheFolderWhenItDiffers(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stderr, "watch kb: 1 sent, 1 unchanged, 0 failed, ")
 
-	// A file removed: gone, counted, and nothing deprecated — no request without --prune. The file edited
-	// before was never sent for: the dry run sent nothing, so it goes now.
+	// A file removed: gone, counted, and nothing deprecated — no request without --prune. The edit the
+	// dry run reported went with it: nothing of it was sent for.
 	st.put(t, map[string]string{"notes/b.md": ""})
 	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 	require.Equal(t, exitOK, code, out.stderr)
