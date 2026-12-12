@@ -305,6 +305,15 @@ log "search: $(jq -c '{mode, hits: (.hits | map(.path))}' <<<"$RESULT")"
 status="$(mcp "" tools/call '{"name":"memory_search","arguments":{"query":"x","bundle":"smoke"}}')" \
   || die "the request to $BASE/mcp failed"
 [ "$status" = 401 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "a request without a token got HTTP $status, want 401"; }
+
+# /metrics answers the counts of the process as Prometheus reads them: on loopback alone, with no token.
+status="$(curl -sS --max-time 20 -o "$SMOKE_TMP/metrics.body" -w '%{http_code}' "$BASE/metrics")" \
+  || die "the request to $BASE/metrics failed"
+[ "$status" = 200 ] || { cat "$SMOKE_TMP/metrics.body" >&2; die "/metrics answered HTTP $status, want 200"; }
+first="$(head -n 1 "$SMOKE_TMP/metrics.body")"
+[ "$first" = "# HELP capsa_go_goroutines Number of goroutines that currently exist." ] \
+  || { head -n 3 "$SMOKE_TMP/metrics.body" >&2; die "/metrics did not begin with the goroutines' HELP"; }
+log "metrics: $first"
 log "no token: HTTP 401"
 
 # ---------------------------------------------------------------------------

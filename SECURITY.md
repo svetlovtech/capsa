@@ -210,7 +210,11 @@ status, body and `Content-Type` an unknown path gets, so a hidden route is never
 named by a 405. The name must be `localhost` or a loopback address, with or
 without a port: a site on another name that resolves to loopback (DNS
 rebinding) is served nothing, and a proxy on the loopback must send a loopback
-`Host`. Access from outside is the operator's tunnel or proxy. A refusal is one
+`Host`. Access from outside is the operator's tunnel or proxy. `/metrics` is
+one more of these routes: it answers the counts of the process — identifiers from
+fixed sets and numbers, never a slug, a login, a token, a query or a concept's
+text — to a loopback peer under a loopback name alone, and is written by capsa
+with no client library ([docs/hardening.md](docs/hardening.md), Scraping). A refusal is one
 line in the server's log at `warn` — the peer's address and the route's name,
 identifiers only — at most one line a minute for each kind, by the peer and by
 the name. Every sentence of this section is held by a test, in

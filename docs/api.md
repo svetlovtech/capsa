@@ -168,6 +168,8 @@ concept — has no twin there, and the door answers 405 as it is.
   the login, status, stats, the query log, the audit log, the pulse, a bundle's link graph (the Map's read),
   the task board and its move, the reorder, and the creating and the deleting of a bundle.
 - **The lease route** (`GET …/lease/{path}`): the answer is the task's own through a claim.
+- **`GET /metrics`**, as the login's routes: outside the OpenAPI document. It answers the
+  process's counts to a loopback peer alone ([docs/hardening.md](hardening.md), Scraping).
 
 ## Three calls
 
