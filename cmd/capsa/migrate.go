@@ -1,0 +1,60 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/spf13/cobra"
+)
+
+// migrateActor is the audit actor of capsa migrate-bases.
+const migrateActor = "cli:migrate-bases"
+
+// newMigrateBasesCmd is capsa migrate-bases: the home's bases move into a database each. An installation that turns
+// CAPSA_DATABASE_PER_BASE on runs it once — a base made from then on takes a database of its own by its first write.
+// Without --yes it is a dry run (AGENTS.md rule 4): what would move is answered and nothing is written.
+func newMigrateBasesCmd(c *cli) *cobra.Command {
+	var slugs string
+	var dryRun, yes bool
+	cmd := &cobra.Command{
+		Use:   "migrate-bases",
+		Short: "Move the home's bases into a database of their own, one at a time",
+		Long: `Move the bases of the home database into a database of their own, one at a time, in the registry's order.
+
+An installation that turns CAPSA_DATABASE_PER_BASE on runs this once: a base made from then on takes a database
+of its own by its first write, and a base made before stands in the home until it is moved. The bases' rows —
+the concepts, the chunks with their vectors, the versions, the links, the notes, the leases and the audit rows —
+are read in the home under a lock no write passes, written into the new database, verified there by their counts,
+and only then forgotten by the home. A move's audit row stands in both logs under one number, so a change feed's
+cursor held before the move resumes right after it. A base that already has a database is named and left.
+
+Without --yes nothing is written: the command answers what would move — a base, its rows by table, the database
+it would take — and exits 0. The command refuses while CAPSA_DATABASE_PER_BASE is off.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if yes && dryRun {
+				return usagef("--yes and --dry-run say opposite things: name one")
+			}
+			svc, err := c.service()
+			if err != nil {
+				return err
+			}
+			out, err := svc.MigrateBases(cmd.Context(), migrateActor, split(slugs), yes)
+			// A run that stopped answers its document first: it says how far the run went.
+			if out != nil {
+				printJSON(out)
+			}
+			if err != nil {
+				return fmt.Errorf("migrate bases: %w", err)
+			}
+			if !out.Complete {
+				return errors.New("migrate bases: the run stopped; the document names the base")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&slugs, "slug", "s", "", "bases to move, comma-separated (default: every base of the home that has no database of its own)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "answer what would move and write nothing — the default without --yes")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "move the bases")
+	return cmd
+}

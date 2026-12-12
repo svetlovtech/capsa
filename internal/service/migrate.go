@@ -1,0 +1,201 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// ErrPerBaseOff: the move of the home's bases is for an installation that turned a base's database of its own on
+// (CAPSA_DATABASE_PER_BASE). With it off no base has a database, and a registry row naming one would make the base
+// invisible. Nothing is read.
+var ErrPerBaseOff = errors.New("capsa: the move is for an installation with a base's database of its own on")
+
+// The states of one base in a BasesMigration.
+const (
+	// MovePlanned: a dry run — the base would move into the database named.
+	MovePlanned = "would_move"
+	// MoveDone: the base moved.
+	MoveDone = "moved"
+	// MoveHas: the base has a database of its own — moved before, or made there by its first write — and is left.
+	MoveHas = "has_database"
+)
+
+// baseMigrateAction is the audit action of a base's move out of the home: one row in both logs, under one number.
+const baseMigrateAction = "bundle.migrate"
+
+// BaseMove is one base's line in the answer of MigrateBases: identifiers and counts, never a text.
+type BaseMove struct {
+	// Bundle is the base's slug.
+	Bundle string `json:"bundle"`
+	// State is MovePlanned, MoveDone or MoveHas.
+	State string `json:"state"`
+	// Database is the database the base would take, took, or has.
+	Database string `json:"database"`
+	// Rows is how many rows of the base stood in each table that holds a base's rows — the home's in a dry run,
+	// the same on both sides of a move.
+	Rows map[string]int64 `json:"rows,omitempty"`
+	// Head is the number of the move's row in both logs: every row the base writes after the move stands above it.
+	Head int64 `json:"head,omitempty"`
+	// Stray says that the database of an earlier run stood, registered for no base, and was dropped first.
+	Stray bool `json:"stray,omitempty"`
+}
+
+// BasesMigration is the answer of MigrateBases.
+type BasesMigration struct {
+	// Apply says whether the bases were moved (true) or the answer is the plan of the move, read with nothing written.
+	Apply bool `json:"apply"`
+	// Bases are the bases asked for, in the registry's order: moved, planned, or named as left in a database of their own.
+	Bases []BaseMove `json:"bases"`
+	// Moved is how many bases the run moved.
+	Moved int `json:"moved"`
+	// Complete is false when the run failed after it moved a base: the base named by Stopped did not move, and the
+	// bases after it were not asked. A failure before anything moved is complete — nothing stands half-way.
+	Complete bool `json:"complete"`
+	// Stopped names the base whose move failed, when one did.
+	Stopped string `json:"stopped,omitempty"`
+}
+
+// MigrateBases moves bases of the home — the database the registry is in — into a database of their own, one at a
+// time, in the registry's order. slugs names them; empty, every base of the home that has no database of its own. A
+// base that has one is named and left. Without apply nothing is written: the answer says what would move — a base,
+// its rows by table, the database it would take. With apply each base is one request of the store's: its rows are
+// read in the home under a lock that no write passes, written into its database and verified there, and the home
+// forgets them, names the database and writes the audit row in one commit. A base whose move fails takes nothing
+// back but the database it made; the run stops there and answers the document with the error, so a caller says how
+// far it went.
+func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string, apply bool) (*BasesMigration, error) {
+	if !s.cfg.DatabasePerBase {
+		return nil, fmt.Errorf("%w: turn CAPSA_DATABASE_PER_BASE on first — with it off no base has a database, and a registry row naming one would make a base invisible", ErrPerBaseOff)
+	}
+	if s.cfg.OpenDatabase == nil {
+		return nil, errors.New("capsa: no opener of a base's database is configured; the move cannot open one")
+	}
+	rows, err := s.repo.ListBundles(ctx, "")
+	if err != nil {
+		return nil, fmt.Errorf("list bundles: %w", err)
+	}
+	home, err := basesNamed(rows, slugs)
+	if err != nil {
+		return nil, err
+	}
+	out := &BasesMigration{Apply: apply, Complete: true, Bases: make([]BaseMove, 0, len(home))}
+	for i := range home {
+		b := &home[i]
+		if b.Database != "" {
+			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: b.Database})
+		}
+	}
+	if !apply {
+		for i := range home {
+			b := &home[i]
+			if b.Database != "" {
+				continue
+			}
+			counts, err := s.repo.CountBaseRows(ctx, b.ID)
+			if err != nil {
+				return nil, fmt.Errorf("count the rows of the base %s: %w", b.Slug, err)
+			}
+			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MovePlanned, Database: store.DatabaseName(b.ID, b.Slug), Rows: counts})
+		}
+		return out, nil
+	}
+	if err := s.moveBases(ctx, actor, home, out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// moveBases is the applied run: the role's right is asked once, before the first base that would move; then each
+// base of the home is moved, one at a time. A base that names a database is named and left — before the run and
+// when another process moved it meanwhile (the store's ErrMoved). The first failure stops the run.
+func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bundle, out *BasesMigration) error {
+	asked := false
+	for i := range home {
+		b := &home[i]
+		if b.Database != "" {
+			continue
+		}
+		if !asked {
+			if err := s.mayCreateDatabase(ctx); err != nil {
+				return fmt.Errorf("move the bases: %w", err)
+			}
+			asked = true
+		}
+		moved, err := s.repo.MigrateBase(ctx, b, s.cfg.HomeURL, store.OpenDatabase(s.cfg.OpenDatabase), store.AuditRow{Actor: actor, Action: baseMigrateAction})
+		if errors.Is(err, store.ErrMoved) {
+			// The registry named a database between the listing and the move: another process moved the base.
+			current, readErr := s.bundle(ctx, b.Slug)
+			database := ""
+			if readErr == nil {
+				database = current.Database
+			}
+			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: database})
+			continue
+		}
+		if err != nil {
+			out.Complete = out.Moved == 0
+			out.Stopped = b.Slug
+			return s.templateStood(ctx, fmt.Errorf("move the base %s: %w", b.Slug, err))
+		}
+		out.Bases = append(out.Bases, BaseMove{Bundle: moved.Bundle, State: MoveDone, Database: moved.Database, Rows: moved.Rows, Head: moved.Head, Stray: moved.Stray})
+		out.Moved++
+	}
+	return nil
+}
+
+// mayCreateDatabase asks the role's CREATEDB — what the making of a base's database needs, a first write's and a
+// move's alike. Without it the move is refused before anything is written, naming the grant an administrator runs.
+func (s *Service) mayCreateDatabase(ctx context.Context) error {
+	role, may, err := s.repo.CreateDatabaseRight(ctx)
+	if err != nil {
+		return fmt.Errorf("create database: %w", err)
+	}
+	if !may {
+		return fmt.Errorf("%w: the role %s; an administrator runs ALTER ROLE %s CREATEDB", ErrNoCreatedB, role, role)
+	}
+	return nil
+}
+
+// templateStood names the service's refusal when a move failed with the template still missing: the store stands a
+// missing template itself when the role may, so one that is not there after the attempt is the refusal that names
+// the statements an administrator runs. The cause stays beside it. A template that stands leaves the error as it is.
+func (s *Service) templateStood(ctx context.Context, err error) error {
+	stands, askErr := s.repo.HasDatabase(ctx, store.TemplateDatabase)
+	if askErr != nil || stands {
+		return err
+	}
+	return errors.Join(fmt.Errorf("%w: the template could not be stood; an administrator runs %s — %s",
+		ErrNoTemplate, store.TemplateStatements, store.TemplateOwnership), err)
+}
+
+// basesNamed picks from the registry's listing, in its order, the bases slugs names — every one when slugs is
+// empty. A slug repeated is asked for once. A slug no base answers is ErrNoBundle, the first of them as given.
+func basesNamed(rows []store.BundleWithCount, slugs []string) ([]store.Bundle, error) {
+	if len(slugs) == 0 {
+		out := make([]store.Bundle, 0, len(rows))
+		for i := range rows {
+			out = append(out, rows[i].Bundle)
+		}
+		return out, nil
+	}
+	wanted := make(map[string]bool, len(slugs))
+	for _, slug := range slugs {
+		wanted[slug] = true
+	}
+	var out []store.Bundle
+	for i := range rows {
+		if wanted[rows[i].Slug] {
+			out = append(out, rows[i].Bundle)
+			delete(wanted, rows[i].Slug)
+		}
+	}
+	for _, slug := range slugs {
+		if wanted[slug] {
+			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+		}
+	}
+	return out, nil
+}
