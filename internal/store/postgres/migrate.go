@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -162,6 +163,54 @@ func copyBaseTable(ctx context.Context, home, dst *sql.Conn, t baseTable) (int64
 		return 0, fmt.Errorf("copy %s: %w", t.name, err)
 	}
 	return rows, nil
+}
+
+// setBaseSequences puts every identity sequence of the tables a copy wrote one past the greatest id they hold in the
+// database it runs in — a COPY takes an id as written and moves no sequence —, or back to its first number when the
+// table is empty. The next row written there takes a number no moved row has.
+func setBaseSequences(ctx context.Context, tx *sql.Tx) error {
+	columns, err := identityColumns(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, c := range columns {
+		table, column := pgx.Identifier{c[0]}.Sanitize(), pgx.Identifier{c[1]}.Sanitize()
+		// A sequence is named as text for pg_get_serial_sequence; the greatest id is read from the table by its name.
+		greatest := `GREATEST((SELECT COALESCE(max(` + column + `), 0) FROM ` + table + `), 1), EXISTS (SELECT 1 FROM ` + table + `)`
+		if _, err := tx.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence($1, $2), `+greatest+`)`, c[0], c[1]); err != nil { //nolint:gosec // G202: the schema's own names, read from its catalog and quoted
+			return fmt.Errorf("the sequence of %s: %w", c[0], mapErr(err))
+		}
+	}
+	return nil
+}
+
+// identityColumns is every identity column of the tables that hold a base's rows: the table and the column, in the
+// order of the tables' names.
+func identityColumns(ctx context.Context, q querier) ([][2]string, error) {
+	names := make([]string, len(baseTables))
+	for i, t := range baseTables {
+		names[i] = t.name
+	}
+	rows, err := q.QueryContext(ctx, `SELECT c.relname, a.attname FROM pg_attribute a
+		JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[]) AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity <> ''
+		ORDER BY c.relname`, names)
+	if err != nil {
+		return nil, fmt.Errorf("the identity columns of a base's tables: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	var out [][2]string
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			return nil, fmt.Errorf("the identity columns of a base's tables: %w", mapErr(err))
+		}
+		out = append(out, [2]string{table, column})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("the identity columns of a base's tables: %w", mapErr(err))
+	}
+	return out, nil
 }
 
 // tableColumns is a table's columns in their order, as a copy names them on both sides: a column a migration added is

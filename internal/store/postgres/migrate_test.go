@@ -69,6 +69,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 	require.NoError(t, err)
 	got, err := copyBase(ctx, conn, tx, "b1", dconn)
 	require.NoError(t, err)
+	require.NoError(t, setBaseSequences(ctx, dtx))
 	require.NoError(t, dtx.Commit())
 
 	before, err := baseRowCounts(ctx, db, "b1")
@@ -106,4 +107,14 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n))
 		assert.Equal(t, still[table], n, table+" in the home")
 	}
+
+	// The sequences stand one past the greatest id moved: the next row of each takes a number no moved row has.
+	var next int64
+	require.NoError(t, ddb.QueryRowContext(ctx, `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, data, created_at, updated_at)
+		VALUES ('b1', 'n', 'one/n', 'Concept', 'stable', 1, 'h', '{}'::jsonb, now(), now()) RETURNING id`).Scan(&next))
+	assert.EqualValues(t, 9, next, "a concept")
+	require.NoError(t, ddb.QueryRowContext(ctx, `INSERT INTO tags (name) VALUES ('v') RETURNING id`).Scan(&next))
+	assert.EqualValues(t, 12, next, "a tag")
+	require.NoError(t, ddb.QueryRowContext(ctx, `INSERT INTO task_notes (concept_id, at, data) VALUES (7, now(), '{}'::jsonb) RETURNING id`).Scan(&next))
+	assert.EqualValues(t, 22, next, "a note")
 }
