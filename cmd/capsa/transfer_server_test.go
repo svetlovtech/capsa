@@ -59,6 +59,10 @@ func trCursor(t *testing.T, stdout string) string {
 // service, and its copy imported and exported by the commands through the real handlers under the bearer.
 // The two exported directories are equal file for file, and each concept's file equals the directory that was
 // imported. A directory that is not empty, and a directory with a link, are refused before any request.
+//
+// The door is read as `capsa mcp` reads it: the commands first walk through the environment's two values, then
+// through a file's — the server and the token in an env file alone — and the round trip is the same bytes by
+// both. What the commands store and give did not move when their door was made the bridge's.
 func TestTransferCommandsAgainstTheDoor(t *testing.T) {
 	st := teststore.Store(t) // skips without a server
 	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
@@ -102,6 +106,21 @@ func TestTransferCommandsAgainstTheDoor(t *testing.T) {
 	}
 	assert.Equal(t, source, trUnranked(trWithout(exported, "index.md")), "each concept's file equals the directory that was imported")
 	since := trCursor(t, out.stdout)
+
+	// The door read from a file: the server and the token in an env file alone, the environment naming
+	// neither. What stands goes on through it — the same round trip, the same bytes.
+	named := filepath.Join(t.TempDir(), "client.env")
+	require.NoError(t, os.WriteFile(named, []byte("CAPSA_SERVER_URL="+srv.URL+"\nCAPSA_TOKEN="+plain+"\n"), 0o600))
+	t.Setenv("ENV_FILE", named)
+	t.Setenv(serverEnv, "")
+	t.Setenv(tokenEnv, "")
+	byFile := filepath.Join(t.TempDir(), "out")
+	code, out = runArgs(t, "export", "--slug", "remote", "--dir", byFile)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, trUnranked(trRead(t, remote)), trUnranked(trRead(t, byFile)), "a file's door gives the bytes the environment's did")
+	code, out = runArgs(t, "import", "--dir", dir, "--slug", "remote")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, float64(0), trDoc(t, out.stdout)["created"], "and stores nothing more over what stands")
 
 	// --since after one concept changed by a write: that file alone is written again.
 	changed := trFiles["guides/deploy/harbor.md"] + "\n2. Stop it.\n"

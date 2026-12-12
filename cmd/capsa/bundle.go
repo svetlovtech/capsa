@@ -20,6 +20,7 @@ func newImportCmd(c *cli) *cobra.Command {
 	var dir, slug, from string
 	var exclude []string
 	var prune, index, wrap, yes, allowSecrets, dryRun bool
+	var plan door
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "Store an OKF bundle directory in the database",
@@ -31,10 +32,13 @@ x-capsa-write), is kept in the bundle's settings: the last import's file says wh
 A file is not stored over a change made in capsa since the last import: the import counts it kept when
 the file did not change, a conflict when it did. --yes takes the files of a conflict.
 
-With CAPSA_SERVER_URL set and no database the import goes to that server (/api/v1): the same flags, the
-same document, the token in CAPSA_TOKEN. The directory is sent as the scan reads it — a symbolic link is
-refused — the sidecar's vectors are not carried, and the chunks left pending are the server's worker's.
---from obsidian is refused there (exit 2): the conversion runs where the database is.
+With a server named the import goes to that server (/api/v1): the same flags, the same document.
+The door is read as capsa mcp reads it: the process's environment first, else an env file, and the
+token from the same source; a database an env file names beside the environment's server is no second
+door. With no server named anywhere the import opens the database. The directory is sent as the scan
+reads it — a symbolic link is refused — the sidecar's vectors are not carried, and the chunks left
+pending are the server's worker's. --from obsidian is refused against a server (exit 2): the
+conversion runs where the database is.
 
 --dry-run answers what the import would change — its counts, and the paths by what it does with them —
 and writes nothing. It exits 1 when something would change, as lint --fix does without --yes; with --from obsidian it is refused (exit 2): a vault is converted at the import, not read as it stands.
@@ -56,7 +60,10 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 			if dryRun && from != "" {
 				return usagef("--dry-run reads a directory as it stands: it does not convert a vault, so it goes with no --from")
 			}
-			return cmd.Parent().PersistentPreRunE(cmd, nil)
+			// The door is read before the root's hook reads a file, as `capsa mcp` reads it.
+			var err error
+			plan, err = c.throughDoor(func() error { return cmd.Parent().PersistentPreRunE(cmd, nil) })
+			return err
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
@@ -69,7 +76,7 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 					return usagef("--from obsidian needs the database: the conversion runs where the database is — "+
 						"run the import there (unset %s, name %s)", serverEnv, databaseEnv)
 				}
-				return importRemote(cmd, c, dir, slug,
+				return importRemote(cmd, c, plan, dir, slug,
 					service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
 			}
 			svc, err := c.service()
@@ -372,6 +379,7 @@ func exportBundle(cmd *cobra.Command, svc *service.Service, slug, dir string, ye
 func newExportCmd(c *cli) *cobra.Command {
 	var dir, slug, since string
 	var yes, vectors bool
+	var plan door
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "Write a bundle back as an OKF directory",
@@ -380,9 +388,18 @@ func newExportCmd(c *cli) *cobra.Command {
 The generated index.md carries the bundle's manifest in its frontmatter (x-capsa-links, x-capsa-write),
 so an import of the directory keeps it.
 
-With CAPSA_SERVER_URL set and no database the bundle comes from that server (/api/v1): the same flags,
-the same document, the token in CAPSA_TOKEN. --vectors is not carried: it needs the database.`,
+With a server named the bundle comes from that server (/api/v1): the same flags, the same document.
+The door is read as capsa mcp reads it: the process's environment first, else an env file, and the
+token from the same source; a database an env file names beside the environment's server is no second
+door. With no server named anywhere the export opens the database. --vectors is not carried against
+a server: it needs the database.`,
 		Args: cobra.NoArgs,
+		// The door is read before the root's hook reads a file, as `capsa mcp` reads it.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			var err error
+			plan, err = c.throughDoor(func() error { return cmd.Parent().PersistentPreRunE(cmd, nil) })
+			return err
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("export needs --dir and --slug")
@@ -397,7 +414,7 @@ the same document, the token in CAPSA_TOKEN. --vectors is not carried: it needs 
 				from = n
 			}
 			if c.cfg.ServerURL != "" {
-				return exportRemote(cmd, c, slug, dir, from, since != "", yes, vectors)
+				return exportRemote(cmd, c, plan, slug, dir, from, since != "", yes, vectors)
 			}
 			svc, err := c.service()
 			if err != nil {
