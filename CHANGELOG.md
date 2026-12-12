@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **adminui** — the compare of a concept's versions answers what moved: a version chosen in the list is «from» and the current is «to», two picks choose both again, and beside «Side by side» the way «Changes» is a line diff — the frontmatter and the body apart, every line added and every line removed signed in the margin and named to a screen reader, the lines that stand in both folded — with the facts above («v2 → v3 · +4 −1», and which is the newer). Computed in the page, by no model and no dependency; no route of the server changes, and a reader of a base is offered no restore.
+
 ### Changed
 
 - **skills** — `capsa-curate` starts from one read: `memory_health` with `review: "all"` answers a bundle's candidates ranked by reason, and the pass works through them — a candidate is read once by its reason (an island from its three nearest, in the one `memory_get` with `near: true`; a loop or a link to the deprecated by `okf_lint` with its path; a missing target by a search), where it read the linter's page by rule and an island cost a search and two gets. `okf_lint` is read for what it alone has: the errors and the line edits. On the test's litter the pass to the plan is seven reads from eleven, and fewer bytes; an agent's tokens are not measured. The skill is 90 lines, from 95 ([skills/capsa-curate/SKILL.md](../skills/capsa-curate/SKILL.md)).
