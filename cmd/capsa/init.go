@@ -174,6 +174,11 @@ type initOptions struct {
 	yes              bool
 	// asked says the setup of a terminal ran: the flags' values came from its answers.
 	asked bool
+	// clients are the clients the setup chose on this machine, in the order chosen: each gets the bridge's
+	// entry as --client, --transport stdio and --apply would give it; plugin says Claude Code's plugin was
+	// asked for.
+	clients []chosenClient
+	plugin  bool
 	// decided are the keys the questions of a provider settled, and answers their values as the env file
 	// holds them: a key is among them, and reaches no flag, no output and no log.
 	decided map[string]bool
@@ -929,9 +934,28 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 			return err
 		}
 	}
+	for _, cl := range in.clients {
+		// The setup's client: the bridge's entry, written now by the client's own command when the person said so.
+		in.client, in.transport, in.apply = cl.name, transportStdio, cl.writeNow
+		if err := c.initClient(ctx, in, agentToken, doc); err != nil {
+			return stop("client", err)
+		}
+		doc.Clients = append(doc.Clients, *doc.Client)
+		doc.Client = nil
+	}
 	if in.client != "" {
 		if err := c.initClient(ctx, in, agentToken, doc); err != nil {
 			return stop("client", err)
+		}
+	}
+	if in.plugin {
+		// Asked for, never forced: a command that fails is said with its exit status, and the run goes on.
+		w := cmd.ErrOrStderr()
+		if err := initPluginInstall(ctx, w); err != nil {
+			_, _ = fmt.Fprintf(w, "plugin: not installed — %v; by hand: claude plugin marketplace add %s && claude plugin install %s\n",
+				err, initPluginMarketplace, initPluginName)
+		} else {
+			_, _ = fmt.Fprintf(w, "plugin: capsa's plugin is installed for Claude Code (%s)\n", initPluginName)
 		}
 	}
 	printInitDoc(cmd, doc)
@@ -1184,9 +1208,11 @@ type initDoc struct {
 	Password           string            `json:"password,omitempty"`
 	Tokens             []initTokenView   `json:"tokens"`
 	Client             *clientConfig     `json:"client,omitempty"`
-	Applied            *applied          `json:"applied,omitempty"`
-	Imports            []initImportView  `json:"imports"`
-	Stopped            string            `json:"stopped,omitempty"`
+	// Clients are the entries the setup wrote for the clients it found, in the order they were chosen.
+	Clients []clientConfig   `json:"clients,omitempty"`
+	Applied *applied         `json:"applied,omitempty"`
+	Imports []initImportView `json:"imports"`
+	Stopped string           `json:"stopped,omitempty"`
 }
 
 // initProviderView is a provider the env file names: its host, and whether a key is set for it.
