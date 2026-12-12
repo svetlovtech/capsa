@@ -19,7 +19,7 @@ Tick a box when the call answered and its answer was read.
 - [ ] The bundle: `memory_whoami`, no arguments — `bundles` lists the ones this token may read.
   - Take the bundle the user names; else ask, naming `bundles`.
 - [ ] The figures: `memory_health` with `bundle`.
-  - `islands`, `shared_titles`, `stale`, `dangling_links` and `giants` are the numbers the pass works through; `by_folder` says where they are.
+  - `islands`, `shared_titles`, `stale`, `dangling_links` and `giants` are the numbers the pass works through; `supersession_loops` and `links_to_deprecated` it reads and no step below acts on; `by_folder` says where they are.
   - `errors` above zero: the linter's box comes first. A bundle that is not conformant is fixed before it is tidied.
 - [ ] The findings: `okf_lint` with `bundle` and `fix: "none"`.
   - Read `findings` by rule: `CAPSA-I015` names the concepts without a link, `OKF-I005` the stale ones, `CAPSA-I017` the pairs on one title, `OKF-I007` the links to a concept nobody wrote.

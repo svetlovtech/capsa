@@ -421,7 +421,7 @@ func TestLintStoredHygiene(t *testing.T) {
 	require.NotEqual(t, -1, i, "the verdict line comes before the block")
 	block := out[i:]
 	assert.Contains(t, block, "Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, "+
-		"shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.\n")
+		"shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.\n")
 	assert.Contains(t, block, "unknown keys most used: owner (2 concepts), priority (1 concept)\n")
 	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference)\n")
 	assert.Equal(t, 1, strings.Count(out, "nobody wrote"), "the line is in the block, not printed twice")
@@ -496,7 +496,7 @@ func TestLintDirectoryHygiene(t *testing.T) {
 	last := block[strings.LastIndex(strings.TrimSuffix(block, "\n"), "\n")+1:]
 	assert.True(t, strings.HasPrefix(last, "  agent:a "), "the block ends with the writer table")
 	assert.Contains(t, block, "Hygiene of "+root+": 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, "+
-		"shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.\n")
+		"shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.\n")
 	assert.Contains(t, block, "unknown keys most used: owner (2 concepts), priority (1 concept)\n")
 	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference)\n")
 	assert.Equal(t, 1, strings.Count(out, "nobody wrote"), "the line is in the block, not printed twice")

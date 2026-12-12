@@ -34,6 +34,10 @@ const (
 	ruleStale         = "OKF-I005"
 	ruleDanglingLink  = "OKF-I007"
 	ruleMappedMissing = "CAPSA-W009"
+	// ruleSupersessionLoop and ruleLinkToDeprecated are the lifecycle's: a supersession that reaches no current
+	// concept, and a current concept's link or mapped field to a deprecated one.
+	ruleSupersessionLoop = "OKF-W024"
+	ruleLinkToDeprecated = "OKF-I015"
 )
 
 // unknownKeyPrefix is how a CAPSA-W005 message begins: the key's name, quoted, comes first.
@@ -95,7 +99,7 @@ type HygieneSummary struct {
 	Errors   int `json:"errors"`
 	Warnings int `json:"warnings"`
 	Infos    int `json:"infos"`
-	// Islands, Giants, OneWordTitles, SharedTitles, NoDescription, Unverified, Stale and DanglingLinks count the findings of each rule.
+	// Islands, Giants, OneWordTitles, SharedTitles, NoDescription, Unverified, Stale, SupersessionLoops, LinksToDeprecated and DanglingLinks count the findings of each rule.
 	Islands int `json:"islands"`
 	// UnknownKeys is how many CAPSA-W005 findings there are — a concept with two unknown keys counts two; Keys names them.
 	UnknownKeys   int `json:"unknown_keys"`
@@ -105,6 +109,9 @@ type HygieneSummary struct {
 	NoDescription int `json:"no_description"`
 	Unverified    int `json:"unverified"`
 	Stale         int `json:"stale"`
+	// SupersessionLoops is how many findings of OKF-W024 there are — one on each deprecated concept of a loop; LinksToDeprecated is how many of OKF-I015 — one on each current concept's link or mapped field.
+	SupersessionLoops int `json:"supersession_loops"`
+	LinksToDeprecated int `json:"links_to_deprecated"`
 	// DanglingLinks is how many findings of a broken link (OKF-I007) and of a mapped field that names no concept (CAPSA-W009) there are; MissingTargets is how many targets they resolve to, MostWanted the first five.
 	DanglingLinks  int             `json:"dangling_links"`
 	MissingTargets int             `json:"missing_targets"`
@@ -226,6 +233,10 @@ func (h *HygieneSummary) count(rule string) {
 		h.Unverified++
 	case ruleStale:
 		h.Stale++
+	case ruleSupersessionLoop:
+		h.SupersessionLoops++
+	case ruleLinkToDeprecated:
+		h.LinksToDeprecated++
 	case ruleDanglingLink, ruleMappedMissing:
 		h.DanglingLinks++
 	}

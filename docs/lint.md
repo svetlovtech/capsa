@@ -134,6 +134,8 @@ counts.
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
 | `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each. |
 | `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is neither `x-capsa-links` nor `x-capsa-write`. |
+| `OKF-W024` | A deprecated concept whose `superseded_by` reaches no current concept — itself, or a chain that closes on itself. It counts under `supersession_loops`, one finding on each deprecated concept of the loop. |
+| `OKF-I015` | A current concept's link or mapped field that resolves to a deprecated one. It counts under `links_to_deprecated`, one finding on the current concept. |
 
 `LintReport.MissingTargets` counts each link target that is not in the bundle,
 with how many links point at it, the most wanted first. An absent list means
@@ -157,7 +159,7 @@ A bundle the linter calls clean can still be a mess. Both doors answer where,
 in one block printed after the verdict:
 
 ```
-Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, shared_titles 0, no_description 2, unverified 2, stale 0, dangling_links 1, missing_targets 1.
+Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.
 unknown keys most used: owner (2 concepts), priority (1 concept)
 1 link target nobody wrote; the most wanted: run/gone.md (1 reference)
 by folder (concepts, islands, unknown_keys, giants, one_word_titles, no_description):
@@ -174,8 +176,9 @@ by writer (concepts, islands, unknown_keys, giants, one_word_titles, no_descript
 One count a signal: the findings of `CAPSA-I015` (islands), `CAPSA-W005`
 (unknown keys — the keys most used, ten at a time), `CAPSA-W006` (giants),
 `CAPSA-I016` (one-word titles), `CAPSA-I017` (shared titles), `OKF-I002` (no
-description), `OKF-I003` (unverified), `OKF-I005` (stale), `OKF-I007` and
-`CAPSA-W009` (dangling links). The same counts come by folder (the first segment of the
+description), `OKF-I003` (unverified), `OKF-I005` (stale), `OKF-W024`
+(supersession loops), `OKF-I015` (links to a deprecated concept), `OKF-I007`
+and `CAPSA-W009` (dangling links). The same counts come by folder (the first segment of the
 path), by type and by writer (`generated.by`), ten rows at a time, the most
 first; a row carries its concepts, so a reader sees which folder's concepts
 are mostly islands.
