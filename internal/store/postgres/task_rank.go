@@ -96,6 +96,11 @@ func (s *Store) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID 
 		return fmt.Errorf("set task rank: %w", err)
 	}
 	err = s.transact(ctx, func(tx *sql.Tx) error {
+		// The registry's row FOR SHARE to the end: a move of the base takes it first, and a reorder that waited
+		// for one answers ErrMoved.
+		if err := holdBase(ctx, tx, bundleID); err != nil {
+			return fmt.Errorf("set task rank: %w", err)
+		}
 		res, err := tx.ExecContext(ctx, setRank, conceptID, bundleID, path, tokenID, rank)
 		if err != nil {
 			return fmt.Errorf("set task rank: %w", mapErr(err))
@@ -125,6 +130,11 @@ func (s *Store) RenumberTaskRanks(ctx context.Context, ranks []store.TaskRank) (
 	}
 	written := 0
 	err := s.transact(ctx, func(tx *sql.Tx) error {
+		// The column is one base's: its registry's row is held FOR SHARE to the end, as the rank's own write holds
+		// it. A task that stands in no base is gone, and its rank is not written below.
+		if err := holdConceptBase(ctx, tx, ranks[0].ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("renumber task ranks: %w", err)
+		}
 		for _, tr := range ranks {
 			var was int64
 			if tr.Was != nil {

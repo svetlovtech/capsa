@@ -359,6 +359,25 @@ func holdBase(ctx context.Context, tx *sql.Tx, id string) error {
 	return nil
 }
 
+// holdConceptBase is holdBase for a write that knows a concept and not its base: the registry's row of the base
+// the concept stands in is found and taken FOR SHARE by one statement, and nothing of the concept is locked. A
+// concept that stands in no base answers ErrNotFound — the write's own answer for one that is gone.
+func holdConceptBase(ctx context.Context, tx *sql.Tx, conceptID int64) error {
+	var named *string
+	err := tx.QueryRowContext(ctx, `SELECT b.database FROM bundles b JOIN concepts c ON c.bundle_id = b.id
+		WHERE c.id = $1 FOR SHARE OF b`, conceptID).Scan(&named)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	if err != nil {
+		return mapErr(err)
+	}
+	if named != nil {
+		return fmt.Errorf("%w: it names the database %s", store.ErrMoved, *named)
+	}
+	return nil
+}
+
 // dropUnregistered drops a database while the registry names it for no base, and says whether it did: the database
 // of a move that did not end, which nothing was routed into. One a base is registered in is never dropped here.
 func (s *Store) dropUnregistered(ctx context.Context, name string) (bool, error) {
