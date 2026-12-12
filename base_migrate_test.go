@@ -128,3 +128,63 @@ func TestWithTheSettingOnAMovedBaseAnswersAsItDidInTheHome(t *testing.T) {
 		assert.Equal(t, "has_database", b.State)
 	}
 }
+
+// A pass of the worker in flight while a base moved wrote its share into the home and lost it there; the pass after
+// the move closes the loss in the base's database. The chunks are pending in the copy, as an installation without an
+// embeddings endpoint imported them — a vector the window lost is the same — and a lease the janitor did not release
+// is set by hand: the indexer embeds the chunks in the base's database and the janitor releases the lease there, and
+// the home holds none of it.
+func TestWithTheSettingOnThePassAfterAMoveClosesWhatItsWindowLost(t *testing.T) {
+	p := doorDatabase(t)
+	dropDatabases(t, p, `capsa_template`)
+	t.Cleanup(func() {
+		dropDatabases(t, p, `b\_%`)
+		dropDatabases(t, p, `capsa_template`)
+	})
+	ctx := t.Context()
+	off := doorConfig(p.URL)
+	off.EmbeddingsBaseURL, off.EmbeddingsModel = "http://127.0.0.1:1/v1", "fake"
+	home, _, _, err := off.NewStore(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = home.Close() })
+	on := doorConfig(p.URL)
+	on.DatabasePerBase = true
+	on.EmbeddingsBaseURL, on.EmbeddingsModel = off.EmbeddingsBaseURL, off.EmbeddingsModel
+	on.EnsureTemplate(ctx, home, slog.Default())
+	model := embed.NewFake(store.VectorDim)
+	older, err := off.NewService(home, model, slog.Default())
+	require.NoError(t, err)
+	svc, err := on.NewService(home, model, slog.Default())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	tok := &store.Token{ID: "tok-pass", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, err = older.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "older", service.ImportOptions{})
+	require.NoError(t, err)
+	_, err = svc.TaskCreate(ctx, tok, "older", service.TaskInput{Path: "tasks/one", Title: "One", Description: "The first task"})
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(ctx, tok, "older", "tasks/one", "worker")
+	require.NoError(t, err)
+	_, err = svc.MigrateBases(ctx, "cli:migrate-bases", nil, true)
+	require.NoError(t, err)
+	b, err := home.GetBundle(ctx, "older")
+	require.NoError(t, err)
+	own := ownDatabase(t, p, b)
+
+	const (
+		unembedded = `SELECT count(*) FROM chunks WHERE embedding IS NULL`
+		ranOut     = `UPDATE concepts SET lease_until = now() - interval '1 hour' WHERE key = 'older/tasks/one'`
+		standing   = `SELECT count(*) FROM concepts WHERE key = 'older/tasks/one' AND lease_until IS NULL`
+	)
+	require.Positive(t, rowsOf(ctx, t, own, unembedded), "the chunks are pending in the copy")
+	_, err = own.ExecContext(ctx, ranOut)
+	require.NoError(t, err)
+	require.Zero(t, rowsOf(ctx, t, own, standing), "the lease still names its holder")
+
+	_, err = svc.IndexPass(ctx, 64)
+	require.NoError(t, err)
+	assert.Zero(t, rowsOf(ctx, t, own, unembedded), "the chunks are embedded in the base's database")
+	_, err = svc.ReleaseExpiredTasks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, rowsOf(ctx, t, own, standing), "the lease is released in the base's database")
+	assert.Zero(t, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM chunks`), "and the home holds no chunk of the base: nothing was embedded into it")
+}
