@@ -32,6 +32,7 @@ Tick a box when its command ran and its output was read. Ask the user only where
 - [ ] Say that `capsa serve` asks GitHub once a day whether a newer release is out — the running version in its `User-Agent`, nothing else; `CAPSA_UPDATE_CHECK=off` in the env file turns it off.
 - [ ] A price for the providers' tokens — optional: `CAPSA_EMBEDDINGS_USD_PER_MTOK` and `CAPSA_RERANK_USD_PER_MTOK`, the operator's figures in USD per million tokens — capsa knows no provider's price; with one set, `/api/admin/usage` estimates the dollars beside the tokens it counted; unset, the tokens stand alone.
 - [ ] Other databases of the installation — optional: `CAPSA_DATABASES` names each, `name=address` apart by commas (a name is 1 to 32 of `a-z`, `0-9`, `-` and `_`, never `home`; an address is a PostgreSQL connection string in the URL form, with that database's own role and password) — the database `CAPSA_DATABASE_URL` names is the home, with the tokens and the users. `capsa config check` asks each of them after the home.
+- [ ] The first administrator — optional: `CAPSA_ADMIN_LOGIN` (default `admin`) with `CAPSA_ADMIN_PASSWORD` in the env file. With the password set, every start asserts the account — it exists, is an enabled admin and holds that password — and no hand changes it: `capsa user add`, `user passwd`, `user role` and `user disable` refuse on that login, naming the setting; `user enable` succeeds as a no-op. An unset password asserts nothing: `capsa user add` makes the first account.
 
 ## 2. Install — `capsa init`
 
@@ -42,8 +43,7 @@ A person at a terminal: `capsa init` alone asks the way (the database, the port,
 - `--database URL` — an existing PostgreSQL instance, as the superuser's connection string, given once: nothing is started, and a systemd user unit is written where systemd answers (not enabled).
 - `--home DIR`, `--http-port N` — the home (default `~/.config/capsa`), and capsa's port, 8116 on `127.0.0.1`.
 - `--local-embeddings` — also start the local embeddings model (a 5 GB image is pulled).
-- `--login NAME` — the console's login, the OS user's name by default; `--password-stdin` reads the
-  password from the first line of the input, without it a terminal asks twice.
+- `--login NAME` — the console's login, the OS user's name by default; `--password-stdin` reads the password from the first line of the input, without it a terminal asks twice.
 - `--bundle DIR --slug SLUG` — import this OKF bundle too (`--exclude` and the gate: step 4).
 - `--client NAME [--transport stdio] --apply` — the agent token's entry for a client, added by the
   client's own command (step 5).
@@ -115,7 +115,7 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
 |---|---|---|
 | `docker compose ps`, then `ss -ltn \| grep -E ':(8116\|5432) '` | `127.0.0.1:8116->8116/tcp` and `127.0.0.1:5432->5432/tcp`; on `ss`, `127.0.0.1` as the local address of each | A local address of `[::]`, a star, or any but `127.0.0.1` is a port other machines reach: capsa binds loopback (`CAPSA_HTTP_ADDR=127.0.0.1:8116`) and the compose file publishes the database's port on loopback alone; capsa goes behind TLS — [docs/hardening.md](../../docs/hardening.md). |
 | `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, `--bundles <slug>` for one knowledge base, the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
-| `capsa user list` | The console's login is there, with its role | `capsa user add --login NAME`. A second person who works in one knowledge base alone: `capsa user add --login NAME --role user --bundles <slug>` (`capsa user role`, `capsa user bundles` change it later). A grant carries a level — read, write or owner: write `slug:read` instead of a bare slug, which is at write. |
+| `capsa user list` | The console's login is there, with its role | `capsa user add --login NAME`. A second person who works in one knowledge base alone: `capsa user add --login NAME --role user --bundles <slug>` (`capsa user role`, `capsa user bundles` change it later). A grant carries a level — read, write or owner: write `slug:read` instead of a bare slug, which is at write — and may name the tool groups the member may use there: `slug:write:tasks,lint`. Or name the first administrator in the env file — `CAPSA_ADMIN_LOGIN` with `CAPSA_ADMIN_PASSWORD`: every start asserts the account, and no hand changes it while the settings name it. |
 | `capsa doctor`: its `storage` row | No `warn`: the database's storage has fsync on | Acknowledged writes may be lost at a crash or a power cut: move the database's storage to durable storage, and back it up: `capsa backup` writes one file with the whole store, mode `0600` — keep it as the database's own disk is kept; `capsa restore FILE` loads it into empty databases ([the guide](../../docs/hardening.md)). |
 | `capsa doctor`, then `capsa ready` | `"ready": true`, no `warn` row; `ok` | Read the row's `fix`; [docs/troubleshooting.md](../../docs/troubleshooting.md) has the rest. |
 

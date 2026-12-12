@@ -112,6 +112,50 @@ func TestAGrantWithNoLevelRecordedIsAtWrite(t *testing.T) {
 	assert.Error(t, err, "nor made with a user")
 }
 
+// A grant made as the tenth migration made one — with no column for the groups — has every group after the
+// upgrade: the column's default is the absence of the property, and nobody loses what the grant gave. The user's
+// row and the user's session answer it with nil groups, and a name outside the five is refused where it is named.
+// The store carries the groups of a grant: written by a user's making and by the list that replaces it.
+func TestAGrantWithNoGroupsRecordedHasEveryGroup(t *testing.T) {
+	r, pg := usersStore(t)
+	ctx := t.Context()
+	db := pg.DB(t)
+	_, err := db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at, role) VALUES ('u1', 'ada', 'held', now(), 'user')`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
+		VALUES ('b1', 'ops', '{}'::jsonb, now(), now()), ('b2', 'docs', '{}'::jsonb, now(), now())`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id, level) VALUES ('u1', 'b1', 'read')`) // as 0010 made one
+	require.NoError(t, err)
+
+	want := []store.Grant{{ID: "b1", Slug: "ops", Level: store.LevelRead}}
+	got, err := r.GetUser(ctx, "u1")
+	require.NoError(t, err)
+	assert.Equal(t, want, got.Bundles, "a grant with no group recorded has every group")
+	made, err := r.CreateSession(ctx, "u1", sessionHashOf(41), time.Hour, nil)
+	require.NoError(t, err)
+	read, err := r.GetSession(ctx, made.Hash)
+	require.NoError(t, err)
+	assert.Equal(t, want, read.Grants, "the session answers it with the slug, the level and no group")
+
+	// The check names the five: nothing else is written, by a statement or through the store.
+	_, err = db.ExecContext(ctx, `INSERT INTO user_bundles (user_id, bundle_id, level, tool_groups) VALUES ('u1', 'b2', 'read', '{skills}')`)
+	assert.Error(t, err, "a name outside the five is not made")
+	_, err = db.ExecContext(ctx, `UPDATE user_bundles SET tool_groups = '{skills}' WHERE user_id = 'u1'`)
+	assert.Error(t, err, "and is not set")
+
+	named := []store.Grant{{ID: "b1", Level: store.LevelWrite, Groups: []string{"tasks", "lint"}}}
+	_, err = r.CreateUserAs(ctx, "bob", hashHeld, store.RoleUser, named, nil)
+	require.NoError(t, err)
+	bob, err := r.GetUserByLogin(ctx, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, []store.Grant{{ID: "b1", Slug: "ops", Level: store.LevelWrite, Groups: []string{"tasks", "lint"}}}, bob.Bundles)
+	require.NoError(t, r.SetUserBundles(ctx, "u1", []store.Grant{{ID: "b1", Level: store.LevelRead, Groups: []string{"lint"}}}, nil))
+	got, err = r.GetUser(ctx, "u1")
+	require.NoError(t, err)
+	assert.Equal(t, []store.Grant{{ID: "b1", Slug: "ops", Level: store.LevelRead, Groups: []string{"lint"}}}, got.Bundles, "a list that names groups writes them")
+}
+
 // usersStore is the store on an empty database, and the database: a test that holds a connection of its own
 // beside the store's asks for both.
 func usersStore(t *testing.T) (store.Store, *testdb.PG) {
@@ -267,7 +311,7 @@ func TestNeitherHashReachesAnErrorOrAnAuditRow(t *testing.T) {
 		func() error { _, err := r.GetUserByLogin(ctx, "nobody"); return err }(),
 		func() error { _, err := r.GetSession(ctx, sessionHashOf(12)); return err }(),
 		func() error { return r.DeleteSession(ctx, sessionHashOf(12), nil) }(),
-		func() error { return r.SetUserPassword(ctx, "nobody", hashHeld, nil) }(),
+		func() error { _, err := r.SetUserPassword(ctx, "nobody", hashHeld, false, nil); return err }(),
 		func() error { return r.SetUserDisabled(ctx, "nobody", true, nil) }(),
 		func() error { _, err := r.CreateSession(ctx, "nobody", sessionHashOf(13), time.Hour, nil); return err }(),
 	} {
@@ -278,7 +322,9 @@ func TestNeitherHashReachesAnErrorOrAnAuditRow(t *testing.T) {
 	assert.NotContains(t, text, session)
 	assert.NotContains(t, text, hashHeld)
 
-	require.NoError(t, r.SetUserPassword(ctx, ada.ID, hashHeld, &store.AuditRow{Actor: "cli", Action: "user.password"}))
+	// The sessions are kept: the one made above is logged out below.
+	_, err = r.SetUserPassword(ctx, ada.ID, hashHeld, true, &store.AuditRow{Actor: "cli", Action: "user.password"})
+	require.NoError(t, err)
 	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, nil))
 	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, false, nil))
 	require.NoError(t, r.DeleteSession(ctx, session, &store.AuditRow{Actor: "user:ada", Action: "session.logout"}))

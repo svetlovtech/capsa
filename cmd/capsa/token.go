@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -50,7 +52,7 @@ const loopbackHost = "127.0.0.1"
 
 // newTokenCmd is `capsa token create|list|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
-	var tokenName, tokenScopes, tokenBundles, tokenTools string
+	var tokenName, tokenScopes, tokenBundles, tokenTools, tokenExpires string
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Create, list and revoke bearer tokens",
@@ -69,7 +71,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			"adds the entry: the answer says what ran and how it ended.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools, apply)
+			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools, tokenExpires, apply)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var entry *clientEntry
@@ -85,7 +87,14 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			plaintext, tok, err := svc.CreateTokenWithGroups(cmd.Context(), "cli", tokenName, split(tokenScopes), split(tokenBundles), split(tokenTools))
+			var expiresAt *time.Time
+			if life, err := tokenLife(tokenExpires); err != nil {
+				return err
+			} else if life > 0 {
+				at := time.Now().Add(life).UTC()
+				expiresAt = &at
+			}
+			plaintext, tok, err := svc.CreateTokenWithExpiry(cmd.Context(), "cli", tokenName, split(tokenScopes), split(tokenBundles), split(tokenTools), expiresAt)
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
 			}
@@ -111,6 +120,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
 	create.Flags().StringVarP(&tokenTools, "tools", "g", "", "comma-separated tool groups of the token's own: "+strings.Join(service.TokenGroups, ", ")+
 		" (core is the tools every agent needs; empty = the server's CAPSA_TOOLS)")
+	create.Flags().StringVarP(&tokenExpires, "expires", "e", "", "how long the token lives: a number and one of the clock's units — 30d, 12h, 90m (empty: until it is revoked)")
 	create.Flags().StringVarP(&clientName, "client", "c", "", "also print the client's configuration for this token: "+strings.Join(clientNames(), ", "))
 	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (the capsa mcp process); with --client")
 	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http")
@@ -166,6 +176,7 @@ type tokenLine struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 }
 
 // allBundles is what an unrestricted token's `bundles` says in the listing.
@@ -177,7 +188,7 @@ func tokenLines(tokens []store.Token) []tokenLine {
 		t := &tokens[i]
 		line := tokenLine{
 			Name: t.DisplayName(), ID: t.ID, Scopes: t.Scopes, Bundles: t.BundleIDs, ToolGroups: t.ToolGroups,
-			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt,
+			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt, ExpiresAt: t.ExpiresAt,
 		}
 		if t.AllBundles {
 			line.Bundles = allBundles
@@ -188,7 +199,7 @@ func tokenLines(tokens []store.Token) []tokenLine {
 }
 
 // tokenCreatePreRun answers a mistake in the flags before any configuration is read.
-func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools string, apply bool) error {
+func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools, tokenExpires string, apply bool) error {
 	if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
 		return err
 	}
@@ -197,6 +208,9 @@ func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *strin
 	}
 	if err := checkToolGroups(tokenTools); err != nil {
 		return err
+	}
+	if _, err := tokenLife(tokenExpires); err != nil {
+		return usagef("%v", err)
 	}
 	if *transport == transportStdio {
 		if _, err := stdioEnvFile(); err != nil {
@@ -212,6 +226,9 @@ func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, a
 		"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
 	if tok.ToolGroups != nil {
 		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
+	}
+	if tok.ExpiresAt != nil {
+		out["expires_at"] = tok.ExpiresAt // absent: the token lives until it is revoked
 	}
 	if entry != nil {
 		out["client_config"] = entry.forToken(plaintext)
@@ -560,6 +577,30 @@ func appliedNames() []string {
 		}
 	}
 	return names
+}
+
+// errExpiryForm is --expires in a form the flag does not take.
+var errExpiryForm = errors.New("--expires is a number and one of the clock's units — 30d, 12h, 90m — and more than zero")
+
+// expiryUnits are the units --expires reads, each as long as it lasts: a day, an hour, a minute, a second.
+var expiryUnits = map[byte]time.Duration{'d': 24 * time.Hour, 'h': time.Hour, 'm': time.Minute, 's': time.Second}
+
+// tokenLife reads --expires: a number and one of the clock's units. Empty is no expiry. A wrong form, zero or
+// less is the usage error, so nothing is minted under it.
+func tokenLife(flag string) (time.Duration, error) {
+	flag = strings.TrimSpace(flag)
+	if flag == "" {
+		return 0, nil
+	}
+	unit, ok := expiryUnits[flag[len(flag)-1]]
+	if !ok {
+		return 0, errExpiryForm
+	}
+	n, err := strconv.ParseFloat(strings.TrimSuffix(flag, flag[len(flag)-1:]), 64)
+	if err != nil || n <= 0 || math.IsNaN(n) || math.IsInf(n, 0) || n*float64(unit) > float64(math.MaxInt64) {
+		return 0, errExpiryForm
+	}
+	return time.Duration(n * float64(unit)), nil
 }
 
 // checkToolGroups refuses an unknown tool group as a usage error, before a token is minted.

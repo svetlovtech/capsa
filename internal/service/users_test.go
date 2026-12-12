@@ -410,6 +410,143 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 	assertNoPassword(t, rows, testPassword, "wrong password", "nobody")
 }
 
+// newEnvAdminService is a service whose settings name login the first administrator: the account
+// every hand's change is refused on.
+func newEnvAdminService(t *testing.T, login string) (*Service, store.Store) {
+	t.Helper()
+	repo := teststore.Store(t)
+	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{EnvAdmin: login})
+	return svc, repo
+}
+
+// The start's assertion: the account the environment names is made, promoted, enabled, given the
+// setting's password — and an account already as the settings say writes no row. The refusals write
+// no row either.
+func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+
+	// A missing account is made: an admin with no bundle, its login stored in lowercase.
+	require.NoError(t, svc.AssertEnvAdmin(ctx, " Root ", testPassword))
+	users, err := svc.ListUsers(ctx)
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	require.Equal(t, "root", users[0].Login)
+	require.Equal(t, RoleAdmin, users[0].Role)
+	require.Empty(t, users[0].Bundles)
+	rows := recentRows(t, repo, 10)
+	require.Len(t, rows, 1)
+	require.Equal(t, "user.add", rows[0].Action)
+	require.Equal(t, envAdminActor, rows[0].Actor)
+	assertNoPassword(t, rows, testPassword)
+
+	// Asserted again, the unchanged account writes no row.
+	n := len(recentRows(t, repo, 10))
+	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	require.Len(t, recentRows(t, repo, 10), n, "an unchanged account writes no row")
+
+	// The start also fixes a demoted, disabled account with a password of its own: three rows, in the
+	// order the contract names them — the role, the enabling, the password. A second admin first, so
+	// the last-admin rule keeps its hands off the demotion, and the demoted user holds a bundle.
+	_, err = svc.CreateBundle(ctx, "cli:user", "ops", "", "")
+	require.NoError(t, err)
+	_, err = svc.AddUserAs(ctx, "cli:user", "carol", "carol's own password", RoleUser, []string{"ops"})
+	require.NoError(t, err)
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "carol", RoleAdmin))
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "root", []string{"ops"}))
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "root", RoleUser))
+	_, err = svc.SetUserDisabled(ctx, "cli:user", "root", true)
+	require.NoError(t, err)
+	require.NoError(t, func() error {
+		_, err := svc.SetUserPassword(ctx, "cli:user", "root", "carol's own password", false)
+		return err
+	}())
+	n = len(recentRows(t, repo, 30))
+	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	rows = recentRows(t, repo, 30)
+	require.Len(t, rows, n+3)
+	actions := make([]string, 0, 3)
+	for _, row := range rows[:3] {
+		actions = append(actions, row.Action)
+		require.Equal(t, envAdminActor, row.Actor)
+	}
+	require.Equal(t, []string{"user.passwd", "user.enable", "user.role"}, actions, "newest first")
+	assertNoPassword(t, rows, testPassword, "carol's own password")
+
+	// The account is an enabled admin whose password is the setting's; carol stands beside it.
+	_, _, err = svc.Login(ctx, "root", "carol's own password", "10.0.0.1")
+	require.ErrorIs(t, err, ErrBadLogin)
+	_, _, err = svc.Login(ctx, "root", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	users, err = svc.ListUsers(ctx)
+	require.NoError(t, err)
+	require.Len(t, users, 2)
+	for _, u := range users {
+		if u.Login == "root" {
+			require.Equal(t, RoleAdmin, u.Role)
+			require.Nil(t, u.DisabledAt)
+		}
+	}
+}
+
+// While the settings name the account, every hand's change is refused with ErrEnvAdmin and no row;
+// the same calls succeed once the password is unset again.
+func TestTheAdministratorTheEnvironmentNamesIsProtected(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	// A second admin stands beside it: the protection is not the last admin's rule.
+	addUser(t, svc, "alice")
+
+	protected, _ := newEnvAdminService(t, "root")
+	require.ErrorIs(t, func() error {
+		_, err := protected.SetUserPassword(ctx, "cli:user", "ROOT", testPassword, false)
+		return err
+	}(), ErrEnvAdmin)
+	require.ErrorIs(t, protected.SetUserRole(ctx, "cli:user", "root", RoleUser), ErrEnvAdmin)
+	require.ErrorIs(t, protected.SetUserRole(ctx, "cli:user", "root", RoleAdmin), ErrEnvAdmin, "both directions")
+	n, err := protected.SetUserDisabled(ctx, "cli:user", "root", true)
+	require.ErrorIs(t, err, ErrEnvAdmin)
+	require.Zero(t, n)
+	n, err = protected.SetUserDisabled(ctx, "cli:user", "root", false)
+	require.NoError(t, err, "enable is a no-op success")
+	require.Zero(t, n)
+	_, err = protected.AddUserAs(ctx, "cli:user", "root", testPassword, RoleAdmin, nil)
+	require.ErrorIs(t, err, ErrEnvAdmin, "the login the settings name is not made again")
+	require.ErrorIs(t, func() error {
+		_, err := protected.SetUserPassword(ctx, "cli:user", "root", "another long password", false)
+		return err
+	}(), ErrEnvAdmin)
+	// An unknown login is refused as it always was: the protection is read from the settings.
+	require.ErrorIs(t, func() error {
+		_, err := protected.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
+		return err
+	}(), store.ErrNotFound)
+
+	rows := recentRows(t, repo, 30)
+	require.Len(t, rows, 2, "a refusal writes no row: the account's and the second admin's")
+	assertNoPassword(t, rows, testPassword)
+
+	// The same calls on an ordinary account stand beside the protected one: the refusal is the
+	// login's, not the service's — alice is made and changed while the settings name root.
+	addUser(t, protected, "alice")
+	require.NoError(t, func() error {
+		_, err := protected.SetUserPassword(ctx, "cli:user", "alice", "another long password", false)
+		return err
+	}())
+
+	// With the password unset again, the account is an ordinary administrator: the password and the
+	// role are the hand's again. A user of role user holds a bundle, so root is given one first.
+	_, err = svc.CreateBundle(ctx, "cli:user", "ops", "", "")
+	require.NoError(t, err)
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "root", []string{"ops"}))
+	require.NoError(t, func() error {
+		_, err := svc.SetUserPassword(ctx, "cli:user", "root", "another long password", false)
+		return err
+	}())
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "root", RoleUser))
+}
+
 func TestUsersFromTheCommandLine(t *testing.T) {
 	svc, _ := newService(t, nil)
 	ctx := context.Background()
@@ -430,23 +567,27 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 		require.Empty(t, u.PasswordHash)
 	}
 
-	// A new password: the old one is refused, the new one opens.
+	// A new password: the old one is refused, the new one opens — and the session the old
+	// one opened is ended with it.
 	bobToken, _, err := svc.Login(ctx, "bob", testPassword, "10.0.0.1")
 	require.NoError(t, err)
-	require.ErrorIs(t, svc.SetUserPassword(ctx, "cli:user", "bob", "short"), ErrBadPassword)
-	require.NoError(t, svc.SetUserPassword(ctx, "cli:user", "bob", "another long password"))
+	_, err = svc.SetUserPassword(ctx, "cli:user", "bob", "short", false)
+	require.ErrorIs(t, err, ErrBadPassword)
+	n, err := svc.SetUserPassword(ctx, "cli:user", "bob", "another long password", false)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the session the old password opened")
 	_, _, err = svc.Login(ctx, "bob", testPassword, "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
 	_, _, err = svc.Login(ctx, "bob", "another long password", "10.0.0.1")
 	require.NoError(t, err)
 	_, err = svc.SessionToken(ctx, bobToken)
-	require.NoError(t, err, "a password change ends no session")
+	require.ErrorIs(t, err, store.ErrNotFound, "a password changed ends the sessions it opened")
 
 	// A disabled user: the sessions go in the same call, the login is
 	// refused; enabled again, the new password opens.
-	n, err := svc.SetUserDisabled(ctx, "cli:user", "bob", true)
+	n, err = svc.SetUserDisabled(ctx, "cli:user", "bob", true)
 	require.NoError(t, err)
-	require.Equal(t, 2, n)
+	require.Equal(t, 1, n, "the password change took the first")
 	_, err = svc.SessionToken(ctx, bobToken)
 	require.ErrorIs(t, err, store.ErrNotFound)
 	_, _, err = svc.Login(ctx, "bob", "another long password", "10.0.0.1")
@@ -461,10 +602,12 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 	require.NoError(t, err)
 
 	// An unknown login is not an error of the database.
-	require.ErrorIs(t, svc.SetUserPassword(ctx, "cli:user", "nobody", testPassword), store.ErrNotFound)
+	_, err = svc.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
+	require.ErrorIs(t, err, store.ErrNotFound)
 	_, err = svc.SetUserDisabled(ctx, "cli:user", "nobody", true)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	require.ErrorIs(t, svc.SetUserPassword(ctx, "cli:user", "bad login!", testPassword), ErrBadLoginName)
+	_, err = svc.SetUserPassword(ctx, "cli:user", "bad login!", testPassword, false)
+	require.ErrorIs(t, err, ErrBadLoginName)
 
 	rows := recentRows(t, svc.repo, 30)
 	actions := make([]string, 0, len(rows))
@@ -482,6 +625,81 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 		auditUserAdd, auditUserAdd,
 	}, actions)
 	assertNoPassword(t, rows, testPassword, "another long password", bobToken)
+}
+
+// A password changed ends every session of the user — two of theirs, and the session of another user
+// stands — unless it is kept, as `--keep-sessions` keeps it for a rotation by a script. A change that is
+// refused ends none, and the one row of a change carries the count and the flag: never a password.
+func TestAPasswordChangedEndsTheUsersSessions(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	alice := addUser(t, svc, fixtureAlice)
+	addUser(t, svc, "bob")
+	signIn := func(login string) string {
+		token, _, err := svc.Login(ctx, login, testPassword, "10.0.0.1")
+		require.NoError(t, err)
+		return token
+	}
+	admitted := func(token string) bool {
+		_, err := svc.SessionToken(ctx, token)
+		return err == nil
+	}
+	one, two, bobs := signIn(fixtureAlice), signIn(fixtureAlice), signIn("bob")
+	const second, third = "a second long password", "a third long password"
+
+	// A refused change ends none: the bounds, a login outside the grammar, an unknown login.
+	for _, refused := range []struct{ login, password string }{
+		{fixtureAlice, "short"}, {"bad login!", testPassword}, {"nobody", testPassword},
+	} {
+		_, err := svc.SetUserPassword(ctx, "cli:user", refused.login, refused.password, false)
+		require.Error(t, err)
+	}
+	rows := recentRows(t, repo, 10)
+	changes := rowsOfAction(rows, "user.passwd")
+	require.Empty(t, changes, "a refused change writes no row")
+
+	// Kept: every session stands, and the count is zero.
+	n, err := svc.SetUserPassword(ctx, "cli:user", fixtureAlice, second, true)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	for _, token := range []string{one, two, bobs} {
+		require.True(t, admitted(token), "a kept session is admitted")
+	}
+
+	// The default: the user's two sessions go, another user's stands, and the password changed.
+	n, err = svc.SetUserPassword(ctx, "cli:user", fixtureAlice, third, false)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	assert.False(t, admitted(one))
+	assert.False(t, admitted(two))
+	assert.True(t, admitted(bobs), "another user's session stands")
+	_, _, err = svc.Login(ctx, fixtureAlice, second, "10.0.0.1")
+	require.ErrorIs(t, err, ErrBadLogin)
+	_, _, err = svc.Login(ctx, fixtureAlice, third, "10.0.0.1")
+	require.NoError(t, err)
+
+	// The two rows, newest first: the actor, the user by its id, the count and the flag.
+	rows = recentRows(t, repo, 10)
+	changes = rowsOfAction(rows, "user.passwd")
+	require.Len(t, changes, 2)
+	assert.JSONEq(t, `{"keep_sessions":false,"sessions_ended":2}`, string(changes[0].Detail))
+	assert.JSONEq(t, `{"keep_sessions":true,"sessions_ended":0}`, string(changes[1].Detail))
+	for _, row := range changes {
+		assert.Equal(t, "cli:user", row.Actor)
+		assert.Equal(t, alice.ID, row.Path)
+	}
+	assertNoPassword(t, rows, testPassword, second, third, one, two, bobs)
+}
+
+// rowsOfAction keeps the rows of one action, in their order.
+func rowsOfAction(rows []store.AuditEntry, action string) []store.AuditEntry {
+	kept := make([]store.AuditEntry, 0, len(rows))
+	for _, row := range rows {
+		if row.Action == action {
+			kept = append(kept, row)
+		}
+	}
+	return kept
 }
 
 func TestExpireSessionsByTheJanitor(t *testing.T) {
@@ -998,4 +1216,94 @@ func TestALevelIsGivenMovedAndAudited(t *testing.T) {
 	grants, err = svc.UserGrants(ctx, "bob")
 	require.NoError(t, err)
 	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelOwner}}, grants)
+}
+
+// A grant names the tool groups a member may use on its base. A command gives them as the third field of a
+// grant, and they are printed so; the service stores them, the session's token carries them and the door —
+// HoldsGroup — holds them to a route's group. A group outside the five is refused before anything is written.
+func TestAGrantNamesItsToolGroups(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	for _, slug := range []string{"ops", "docs"} {
+		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
+		require.NoError(t, err)
+	}
+
+	// As a command gives them: a bare slug and slug:level name every group — nil, printed without them;
+	// slug:level:groups names some, in the catalog's order whatever order the command gave them in.
+	grants, err := ParseGrants([]string{"ops", "docs:read:lint,tasks", "art:write:tasks,lint,lint"})
+	require.NoError(t, err)
+	assert.Equal(t, []Grant{
+		{Slug: "ops", Level: LevelWrite},
+		{Slug: "docs", Level: LevelRead, Groups: []string{"tasks", "lint"}},
+		{Slug: "art", Level: LevelWrite, Groups: []string{"tasks", "lint"}},
+	}, grants)
+	assert.Equal(t, "ops:write", grants[0].String())
+	assert.Equal(t, "docs:read:tasks,lint", grants[1].String())
+	_, err = ParseGrants([]string{"ops:write:skills"})
+	require.ErrorIs(t, err, ErrBadToolGroup)
+
+	// Stored by a make, and by the list that replaces it; refused before anything is written.
+	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:write:skills"})
+	require.ErrorIs(t, err, ErrBadToolGroup)
+	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops:write:tasks,lint", "docs:read"})
+	require.NoError(t, err)
+	grants, err = svc.UserGrants(ctx, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelWrite, Groups: []string{"tasks", "lint"}}}, grants)
+	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:skills"}), ErrBadToolGroup)
+
+	// The audit row carries them, with the level: identifiers alone, in slug order.
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks", "docs:read:tasks"}))
+	all := recentRows(t, repo, 100) // newest first
+	var last *store.AuditEntry
+	for i := range all {
+		if all[i].Action == "user.bundles" {
+			last = &all[i]
+			break
+		}
+	}
+	require.NotNil(t, last)
+	assert.JSONEq(t, `{"login":"bob","bundles":["docs:read:tasks","ops:write:tasks"]}`, string(last.Detail))
+
+	// The session's token carries them: the grant's on a route naming its base; every group where the grant
+	// names none; on a route naming none, what the grants share — and where any names none, every group.
+	token, _, err := svc.Login(ctx, "bob", testPassword, "127.0.0.1:4000")
+	require.NoError(t, err)
+	on, _, err := svc.SessionOn(ctx, token, "ops")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks"}, on.ToolGroups)
+	assert.True(t, svc.HoldsGroup(on, "tasks"))
+	assert.False(t, svc.HoldsGroup(on, "lint"), "the grant leaves lint out")
+	assert.True(t, svc.HoldsGroup(on, "memory"), "memory is never refused")
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks", "docs:read"}))
+	on, _, err = svc.SessionOn(ctx, token, "docs")
+	require.NoError(t, err)
+	assert.Nil(t, on.ToolGroups, "a grant that names no group has every group")
+	assert.True(t, svc.HoldsGroup(on, "lint"))
+	anywhere, _, err := svc.SessionOn(ctx, token, "")
+	require.NoError(t, err)
+	assert.Nil(t, anywhere.ToolGroups, "a grant that names none limits nothing")
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks,lint", "docs:write:lint,tasks"}))
+	anywhere, _, err = svc.SessionOn(ctx, token, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks", "lint"}, anywhere.ToolGroups, "what the grants share")
+
+	// The same door for a token's own groups: met with the installation's, and memory never refused.
+	lean := &store.Token{ToolGroups: []string{"lint"}}
+	assert.False(t, svc.HoldsGroup(lean, "tasks"))
+	assert.True(t, svc.HoldsGroup(lean, "lint"))
+	assert.True(t, svc.HoldsGroup(lean, "core"), "a list that holds memory holds core")
+	narrowed := &store.Token{ToolGroups: []string{"core"}}
+	assert.True(t, svc.HoldsGroup(narrowed, "memory"), "memory is never refused to a token")
+	assert.False(t, svc.HoldsGroup(narrowed, "lint"))
+
+	// An administrator's session: every group.
+	_, err = svc.AddUser(ctx, "cli:user", "root", testPassword)
+	require.NoError(t, err)
+	admin, _, err := svc.Login(ctx, "root", testPassword, "127.0.0.1:4000")
+	require.NoError(t, err)
+	on, _, err = svc.SessionOn(ctx, admin, "ops")
+	require.NoError(t, err)
+	assert.Nil(t, on.ToolGroups)
 }
