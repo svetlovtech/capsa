@@ -300,6 +300,50 @@ func TestTheAnswersOfSeveralDatabasesMergeByTheScoreOfTheirMode(t *testing.T) {
 	assert.EqualError(t, err, "search over several databases: vector search failed: x; word search failed: y")
 }
 
+// The nearest words answer in a database whose legs found no row. In the union they stand while no database found a
+// row, and the union keeps their mark; a row found anywhere sends them back to nothing, as in one database, where
+// they are not asked then.
+func TestTheNearestWordsStandInTheUnionWhileNoDatabaseFoundARow(t *testing.T) {
+	type noStore struct{ store.Store }
+	home, own := &noStore{}, &noStore{}
+	hit := func(bundle string, concept int64, score float32) store.Hit {
+		return store.Hit{BundleID: bundle, ConceptID: concept, Score: score}
+	}
+	named := func(hits []store.Hit) []string {
+		out := make([]string, 0, len(hits))
+		for _, h := range hits {
+			out = append(out, fmt.Sprintf("%s%d#%d:%.2f", h.BundleID, h.ConceptID, h.Ord, h.Score))
+		}
+		return out
+	}
+	nearHome := searchState{mode: modeFTS, similar: true, hits: []store.Hit{hit("h", 1, 0.67)}}
+	nearOwn := searchState{mode: modeFTS, similar: true, hits: []store.Hit{hit("o", 1, 0.66)}}
+	st, err := mergeStates([]searchState{nearHome, nearOwn}, []store.Store{home, own})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"h1#0:0.67", "o1#0:0.66"}, named(st.hits), "each database answers by its similarity")
+	assert.True(t, st.similar, "the union keeps the mark")
+	assert.Equal(t, home, st.stores["h"], "a hit keeps the store of its base")
+	assert.Equal(t, own, st.stores["o"])
+
+	st, err = mergeStates([]searchState{nearHome, {mode: modeFTS}}, []store.Store{home, own})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"h1#0:0.67"}, named(st.hits))
+	assert.True(t, st.similar, "a database that answered nothing does not unmark its neighbour's answer")
+
+	found := searchState{mode: modeFTS, hits: []store.Hit{hit("w", 1, 7)}}
+	st, err = mergeStates([]searchState{nearHome, found}, []store.Store{home, own})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"w1#0:7.00"}, named(st.hits), "a row the words found in a database stands alone")
+	assert.False(t, st.similar, "and the answer names no fallback")
+
+	// Two modes: the vectors failed in one database and its nearest words answered; the other fused by its vectors.
+	byVectors := searchState{mode: ModeHybrid, hits: []store.Hit{hit("f", 1, 0.03)}, vectors: []store.Hit{hit("f", 1, 0.9)}}
+	st, err = mergeStates([]searchState{nearHome, byVectors}, []store.Store{home, own})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"h1#0:0.67"}, named(st.hits), "the words found nothing anywhere: the nearest words answer")
+	assert.True(t, st.similar, "and the union of two modes keeps the mark")
+}
+
 // No figure of the benchmark moves with the rule. A hit that is the first of its concept
 // is never skipped — under both rules — so the distinct paths of a list stand in the
 // search's own order under both, at the benchmark's limit (50) and at a smaller one.

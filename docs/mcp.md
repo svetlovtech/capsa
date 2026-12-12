@@ -220,7 +220,9 @@ deprecated or rewritten by a count.
 database asked, each is asked for the candidate width with the one filter, and the lists merge into one page, cut once — by the cosine in
 `vector`, by the BM25 score in `fts`, by the fused score in `hybrid`, where each database answers its own fused list. `score` puts a hit of one
 database beside a hit of another by the number its mode gives, and BM25's figure is each database's own: honest only where their statistics are
-alike. A hit says its base by its slug, and `memory_get` of it names that base. A base whose database cannot be opened is left out of the answer
+alike. A hit says its base by its slug, and `memory_get` of it names that base. The nearest words answer in a database whose legs found no
+row, as in one database; they stand in the page while no database found a row, and the page keeps `fallback: "similar"` — a hit found
+anywhere sends them back to nothing. A base whose database cannot be opened is left out of the answer
 and named in the server's log. The query log takes one row for the search, in the home database. With the setting off every base is the home's,
 and nothing changes.
 

@@ -337,7 +337,10 @@ that answered — in `hybrid` each database answers its fused list — and the
 union is cut once into one page. The vectors compare, since one model, one
 recipe and one width are the installation's. **BM25's figure is each database's
 own**: its statistics are its index's, so the words' scores are honest only
-where two databases are alike. The figures of a base — its concepts, its
+where two databases are alike. The nearest words (`SearchSimilar`) answer
+in a database whose legs found no row and merge by their similarity; the
+union keeps their mark while no database found a row, and a row found
+anywhere sends them back to nothing. The figures of a base — its concepts, its
 chunks, what a row carries — are read in its own database, and the pulse sums
 the ticks of one day over them. The merge is the service's, in the process: a
 `store.Store` stays one database's and every query is the store's. Each

@@ -604,6 +604,52 @@ func TestWithTheSettingOnASearchOverEveryBaseStandsWithoutADroppedDatabase(t *te
 	assert.NotContains(t, logs.String(), "canary", "and never the query")
 }
 
+// With the setting on, a search that names no base asks the nearest words of every database whose legs found no
+// row, and the union keeps their mark while no database found a row: a word one letter off is answered from the
+// home and from a base's own database at once, and the answer says the fallback. A row the words found in one
+// database sends the nearest words of another back to nothing, as in one database, where they are not asked then.
+func TestWithTheSettingOnTheNearestWordsAnswerOverEveryBaseTheTokenMayRead(t *testing.T) {
+	s := ownBaseOf(t, func(c *Config) { c.FTSNorm = true })
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	// Two concepts of the home, their words normalised, and one of a base in a database of its own.
+	off := doorConfig(p.URL)
+	off.FTSNorm = true
+	plain, err := off.NewService(home, nil, slog.Default())
+	require.NoError(t, err)
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", "---\ntype: Note\n---\nThe canary vault is kept here.\n")
+	require.NoError(t, err)
+	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/second", "---\ntype: Note\n---\nThe word backp is the canary here.\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, tok, "own", "a/first", "---\ntype: Note\n---\nnightly backup of the vault\n")
+	require.NoError(t, err)
+	spy := &registrySpy{Store: home}
+	on := doorConfig(p.URL)
+	on.DatabasePerBase, on.FTSNorm = true, true
+	svc, err = on.NewService(spy, nil, slog.Default())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+
+	res, err := svc.Search(ctx, tok, &service.Query{Text: "vauult", Mode: service.ModeWord})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 2, "no database found the word: the nearest words answer in each")
+	named := make([]string, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		named = append(named, h.Bundle)
+	}
+	assert.ElementsMatch(t, []string{"own", "inhome"}, named, "and each hit says its base")
+	assert.Equal(t, service.FallbackSimilar, res.Similar, "the union keeps the mark")
+
+	res, err = svc.Search(ctx, tok, &service.Query{Text: "backp", Mode: service.ModeWord})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1, "a row the words found stands alone: the nearest words of another database are not added")
+	assert.Equal(t, "inhome", res.Hits[0].Bundle)
+	assert.Equal(t, "a/second", res.Hits[0].Path)
+	assert.Empty(t, res.Similar, "and the answer names no fallback")
+	assert.Equal(t, 2, spy.lists, "the registry is read once a search")
+}
+
 // With the setting off, through the same wiring, no path changes: a search that names no base reads the home's
 // store alone — the registry is not read for it — and answers as it always did.
 func TestWithTheSettingOffASearchThatNamesNoBaseReadsTheHomeAlone(t *testing.T) {
