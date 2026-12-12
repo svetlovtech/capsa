@@ -44,6 +44,10 @@ type ConceptView struct {
 	// version. False for a write that changed nothing, which is a success, and
 	// an agent must see it as one. A read leaves it empty.
 	Changed bool `json:"changed,omitempty"`
+	// Created says whether the write that returns this view made the path: true of a create, false of
+	// an update and of a write that changed nothing. Never answered — a tool's answer says it where
+	// it belongs.
+	Created bool `json:"-"`
 }
 
 func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (*ConceptView, error) {

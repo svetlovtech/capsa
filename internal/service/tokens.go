@@ -111,12 +111,9 @@ func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string,
 	if err != nil {
 		return "", nil, err
 	}
-	if expiresAt != nil {
-		if expiresAt.Before(s.now()) {
-			return "", nil, fmt.Errorf("%w: a token's expires_at must be a moment still to come", ErrInvalidTime)
-		}
-		at := expiresAt.UTC()
-		expiresAt = &at
+	expiresAt, err = s.tokenExpiry(expiresAt)
+	if err != nil {
+		return "", nil, err
 	}
 	ids, err := s.tokenBundles(ctx, bundles)
 	if err != nil {
@@ -143,6 +140,18 @@ func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string,
 	return plaintext, tok, nil
 }
 
+// tokenExpiry reads a token's life: nil is none; a moment that has passed is ErrInvalidTime.
+func (s *Service) tokenExpiry(expiresAt *time.Time) (*time.Time, error) {
+	if expiresAt == nil {
+		return nil, nil
+	}
+	if expiresAt.Before(s.now()) {
+		return nil, fmt.Errorf("%w: a token's expires_at must be a moment still to come", ErrInvalidTime)
+	}
+	at := expiresAt.UTC()
+	return &at, nil
+}
+
 // validTokenName is a token's name as stored: trimmed, 1..100 characters,
 // and not the form a revoked token's node takes.
 func validTokenName(name string) (string, error) {
@@ -156,15 +165,20 @@ func validTokenName(name string) (string, error) {
 	return name, nil
 }
 
-// storeMint stores a minted token. The name's unique index refuses a name that is taken; when its holder
-// is a token revoked before the revoke freed names — its node still has the plain name — the holder is
-// renamed and the create is sent once more. A live holder keeps the name: ErrTokenNameTaken stands. A
-// create refused twice is an error, never a loop.
+// storeMint stores a token made for the installation; mintUnderName holds the rule of a name that is taken.
 func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, expiresAt *time.Time, extra map[string]any) (*store.Token, error) {
-	mint := func() (*store.Token, error) {
+	return s.mintUnderName(ctx, name, func() (*store.Token, error) {
 		return s.repo.CreateTokenWithExpiry(ctx, name, hash, prefix, scopes, bundleIDs, tools, expiresAt,
 			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
-	}
+	})
+}
+
+// mintUnderName stores a minted token through mint — the installation's or an account's — under the rule of a
+// name that is taken: the name's unique index refuses a name that is taken; when its holder is a token
+// revoked before the revoke freed names — its node still has the plain name — the holder is renamed and the
+// create is sent once more. A live holder keeps the name: ErrTokenNameTaken stands. A create refused twice
+// is an error, never a loop.
+func (s *Service) mintUnderName(ctx context.Context, name string, mint func() (*store.Token, error)) (*store.Token, error) {
 	tok, refused := mint()
 	if !errors.Is(refused, store.ErrTokenNameTaken) {
 		return tok, refused
@@ -231,6 +245,9 @@ func (s *Service) tokenBundles(ctx context.Context, bundles []string) ([]string,
 			return nil, err
 		}
 		ids = append(ids, b.ID)
+		if slices.Contains(ids[:len(ids)-1], b.ID) {
+			ids = ids[:len(ids)-1] // a base named twice is named once
+		}
 	}
 	return ids, nil
 }
@@ -277,7 +294,10 @@ func normalizeToolGroups(tools []string) ([]string, error) {
 
 // Authenticate resolves a bearer token; an unknown token is store.ErrNotFound,
 // a revoked one ErrForbidden and a token whose life has passed the same, on
-// this process's clock.
+// this process's clock. A token made for an account comes with it from the
+// store's one statement and is never above it (cutToAccount): a disabled
+// account's is refused as a revoked one is, and one whose cut leaves it no
+// base is refused the same way — never a window into a base the account lost.
 func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.Token, error) {
 	plaintext = strings.TrimSpace(plaintext)
 	if plaintext == "" {
@@ -293,6 +313,14 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.To
 	if tok.Expired(s.now()) {
 		return nil, fmt.Errorf("%w: token %s has run out", ErrForbidden, tok.DisplayName())
 	}
+	if tok.Account != nil {
+		if tok.Account.Disabled {
+			return nil, fmt.Errorf("%w: token %s belongs to a disabled account", ErrForbidden, tok.DisplayName())
+		}
+		if !cutToAccount(tok) {
+			return nil, fmt.Errorf("%w: token %s: its account holds no base it reaches", ErrForbidden, tok.DisplayName())
+		}
+	}
 	return tok, nil
 }
 
@@ -303,9 +331,40 @@ func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
 	return tokens, wrap("list tokens", err)
 }
 
-// RevokeToken revokes a token. The name it held is free from here on.
+// ListTokensAs is the listing as the session the request came with: an administrator's session — and no
+// session at all, the command line's and a bearer's — sees every token; any other account its own alone. A
+// token an owner made for a member is the member's: not the owner's to see, as it is not the owner's to
+// revoke.
+func (s *Service) ListTokensAs(ctx context.Context, sess *store.Session) ([]store.Token, error) {
+	tokens, err := s.ListTokens(ctx)
+	if err != nil || sess == nil || sess.Role == store.RoleAdmin {
+		return tokens, err
+	}
+	return slices.DeleteFunc(tokens, func(t store.Token) bool { return t.UserID != sess.UserID }), nil
+}
+
+// RevokeToken revokes a token as an administrator — the command line's, a bearer of the admin scope —
+// to whom every token's revoke is open. The name it held is free from here on.
 func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
-	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke"}))
+	return s.RevokeTokenAs(ctx, nil, actor, id)
+}
+
+// RevokeTokenAs revokes a token as the session the request came with: an account revokes its own tokens, and
+// nobody revokes another's but an administrator — minter nil is one. The installation's tokens are an
+// administrator's alone to revoke. The audit row carries the account's id, never a value.
+func (s *Service) RevokeTokenAs(ctx context.Context, minter *store.Session, actor, id string) error {
+	tok, err := s.repo.GetToken(ctx, id)
+	if err != nil {
+		return wrap("revoke token", err)
+	}
+	if minter != nil && minter.Role != store.RoleAdmin && tok.UserID != minter.UserID {
+		return fmt.Errorf("%w: the token is another account's, and an administrator's alone to revoke", ErrForbidden)
+	}
+	var extra map[string]any
+	if tok.UserID != "" {
+		extra = map[string]any{"user_id": tok.UserID}
+	}
+	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke", Extra: extra}))
 }
 
 // RevokeTokenByName revokes the live token with that name. A name a token was revoked under is a
