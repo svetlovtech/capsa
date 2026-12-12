@@ -10,12 +10,15 @@ One database holds all of it. The tables, search by meaning (pgvector) and searc
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh
-capsa init --docker --bundle <an OKF directory> --slug kb --client opencode --apply
+capsa example --dir ~/kb
+capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the agent's token to the client. Its document names `env_file`, which every later command reads. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr, and stdout stays the document alone.
+`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. The flags are for an agent: at a terminal, `capsa init` with neither `--docker` nor `--database` asks a person the way first, on stderr, and stdout stays the document alone.
 
-Without a directory to import, drop `--bundle` and `--slug`. With a database that exists, `--docker` gives way to `--database URL`. Without Docker and without a database, step 2 of [the setup skill](skills/capsa-setup/SKILL.md) starts one.
+The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
+
+Your own directory takes `--bundle` too. With a database that exists, `--docker` gives way to `--database URL`.
 
 Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. With Docker, `--local-embeddings` starts a local model. Without an endpoint the word search answers.
 
@@ -36,7 +39,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. `codex` over `--transport stdio` has no reference: there the token is in both. On macOS and Windows the binary is a client: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to a server. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. `codex` over `--transport stdio` has no reference: there the token is in both. On macOS and Windows the binary is a client: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to a server, and `capsa import` and `capsa export` a bundle. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {

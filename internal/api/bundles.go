@@ -3,11 +3,23 @@ package api
 import (
 	"net/http"
 
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // The bundle routes of the admin API: the listing answers a restricted token
 // its bundles alone, and making one is whole-installation data.
+
+// bundleRow is a base as the listing answers it to a session's cookie: the base, the caller's level on it —
+// the level of their grant, absent under an admin's session, who holds every base — and the groups their grant
+// names, absent where it names none, which is every group. A bearer never sees either: a token holds neither a
+// level nor a grant, and its answer is the base alone.
+type bundleRow struct {
+	service.BundleInfo
+	Level  string   `json:"level,omitempty"`
+	Groups []string `json:"groups,omitempty"`
+}
 
 func (h *Handler) listBundles(w http.ResponseWriter, r *http.Request) {
 	out, err := h.svc.ListBundles(r.Context())
@@ -23,6 +35,22 @@ func (h *Handler) listBundles(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out = visible
+	}
+	if sess := bearer.SessionOf(r.Context()); sess != nil {
+		rows := make([]bundleRow, 0, len(out))
+		for i := range out {
+			var row bundleRow
+			for _, g := range sess.Grants {
+				if g.ID == out[i].ID {
+					row.Level, row.Groups = g.Level, g.Groups
+					break
+				}
+			}
+			row.BundleInfo = out[i]
+			rows = append(rows, row)
+		}
+		respond(w, rows, nil)
+		return
 	}
 	respond(w, out, nil)
 }

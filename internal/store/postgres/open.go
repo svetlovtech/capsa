@@ -6,8 +6,9 @@ import (
 	"errors"
 	"net/url"
 
+	"github.com/jackc/pgx/v5"
 	// The driver of every statement: pgx under database/sql, as the tests' server opens a database.
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // driver is pgx registered under database/sql.
@@ -52,6 +53,22 @@ func Open(dsn string) (*sql.DB, error) {
 		return nil, ErrNotURL
 	}
 	return db, nil
+}
+
+// OpenWithNotices is Open with the server's notices read: a pool of it hands each to the store's reader, which
+// logs the notice of an index build whose graph no longer fits its memory (logBuildNotice) and keeps no other —
+// as a pool opened by Open keeps them all. The string is read by the driver here, at the open — not at the first
+// statement — and its error is the same ErrNotURL: the driver's quotes the string, and one carries a password.
+func OpenWithNotices(dsn string) (*sql.DB, error) {
+	if err := CheckURL(dsn); err != nil {
+		return nil, err
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, ErrNotURL
+	}
+	cfg.OnNotice = logBuildNotice
+	return sql.OpenDB(stdlib.GetConnector(*cfg)), nil
 }
 
 // Close releases the store's connections to the database: a process's end. The statements sent unawaited are not

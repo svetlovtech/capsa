@@ -12,8 +12,10 @@ GO         := go
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS    := -ldflags "-s -w -X main.version=$(VERSION) -X github.com/svetlovtech/capsa.Version=$(VERSION)"
 GOLANGCI   := golangci-lint
+# The database image the compose file pins, by its digest: `make setup` pulls it.
+DB_IMAGE   := $(shell sed -n 's|.*image: \(ghcr.io/svetlovtech/capsa-db@sha256:[0-9a-f]*\).*|\1|p' docker-compose.yml)
 # Coverage floor of `make coverage-gate`, the same as CI.
-COVERAGE_MIN := 65
+COVERAGE_MIN := 70
 
 # Test and smoke settings pass through to the tools: `make test PG_BIN=…`.
 export DATABASE_URL PG_BIN PG_IMAGE
@@ -21,8 +23,15 @@ export SMOKE_DATABASE_URL SMOKE_DATABASE_IMAGE
 export GOWORK := off
 
 .DEFAULT_GOAL := build
-.PHONY: help build test test-race coverage-gate cover lint fmt vet fuzz tidy smoke run \
+.PHONY: help setup build test test-race coverage-gate cover lint fmt vet fuzz tidy smoke run \
          image up down clean
+
+## setup: ready a fresh clone — download the modules, pull the database image the compose file pins, build the binary
+setup:
+	@test -n "$(DB_IMAGE)" || { echo "no capsa-db image pinned by digest in docker-compose.yml" >&2; exit 1; }
+	$(GO) mod download
+	docker pull $(DB_IMAGE)
+	$(MAKE) build
 
 ## build: build bin/capsa with the version from git
 build:
@@ -36,7 +45,7 @@ test:
 ## test-race: the CI gate — race detector, shuffled order, no cache
 test-race:
 	@test -n "$(DATABASE_URL)$(PG_BIN)$(PG_IMAGE)" || echo "No store server is set (DATABASE_URL, PG_BIN or PG_IMAGE): the tests that need a server will skip themselves" >&2
-	$(GO) test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+	$(GO) test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
 
 ## coverage-gate: the CI gate in one target — test-race, then fail below $(COVERAGE_MIN)%
 coverage-gate: test-race

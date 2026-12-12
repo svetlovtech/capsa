@@ -59,6 +59,7 @@ func newRootCmd() *cobra.Command {
 		newIndexCmd(c), newStatsCmd(c), newVersionCmd(),
 		newLintCmd(c), newMCPCmd(c), newConfigCmd(c), newEvalCmd(c),
 		newUserCmd(c), newInitCmd(c), newHookCmd(c),
+		newBackupCmd(c), newRestoreCmd(c), newExampleCmd(c),
 	)
 	return root
 }
@@ -85,7 +86,7 @@ func (c *cli) service() (*service.Service, error) {
 		return c.svc, nil
 	}
 	if c.cfg.DatabaseURL == "" {
-		return nil, fmt.Errorf("this command opens the database: it runs where the database is (CAPSA_DATABASE_URL); with %s set, capsa mcp alone is the server's client", serverEnv)
+		return nil, fmt.Errorf("this command opens the database: it runs where the database is (CAPSA_DATABASE_URL); with %s set, capsa mcp, capsa import and capsa export are the server's clients", serverEnv)
 	}
 	st, _, _, err := c.cfg.NewStore(context.Background())
 	if err != nil {

@@ -404,6 +404,83 @@ measured at one scale, 5,758 chunks; nothing is claimed at a greater one.
 The plan is the planner's. On a small installation it may choose an exact scan
 with a sort over the index; nothing is forced either way.
 
+### The index of the vector search: its build's memory
+
+The index is built when a store opens and the database has none at the width
+of the model in use. Over a table that already holds many vectors the build's
+time follows one setting of the server, `maintenance_work_mem`: pgvector
+builds the graph inside that memory while it fits, and more slowly once it
+does not. A notice then says after how many tuples the graph outgrew it, with
+the hint to raise the setting (pgvector's README at v0.8.7, «Index Build
+Time», read 2026-12-11:
+<https://github.com/pgvector/pgvector/blob/v0.8.7/README.md#index-build-time>).
+
+`CAPSA_INDEX_BUILD_MEM` gives the build that memory for itself alone: a size
+with its unit (`64MB`, `512mb`, `1GB`); a unit is read in any case and sent
+as the server spells it, and the server refuses any other shape. The build
+runs in a transaction of its own, and the value is set there as `SET LOCAL`
+sets one — `set_config(…, true)`, the value a parameter — so it ends with
+the transaction and no other statement of the server is given it. Unset, the
+server's own value stands (64MB on a default server). The number of parallel
+workers stays the server's too (`max_parallel_maintenance_workers`, 2 by
+default): the README names more workers as a second way to a faster build,
+and how many a server can spare is its operator's, as with the memory.
+
+The lock over the writes is the one `CREATE INDEX` holds, from the statement
+to the commit, which follows at once; a start stands in it for the build's
+whole time, which is the table's time. The index that stood goes first, in a
+statement of its own, because a lock taken inside a transaction is held to
+its end — over the reads too. The notice of the build is one `warn` line of
+the start, as the server says it, with the count of the tuples and the name of
+the setting to raise.
+
+Measured on the image of §1 (PostgreSQL 17, pgvector 0.8.7, 4 CPUs,
+2026-12-11) with synthetic vectors, unit-normalised by a fixed seed. Each
+build is the store's sequence of statements — the old index in a statement of
+its own, then a transaction with `SET LOCAL` and `CREATE INDEX` — on a table
+of one column of that width. The time is that of `CREATE INDEX` alone.
+
+| Width | Rows | Memory | Docker's default shared memory | `--shm-size=2g` | The index |
+| --- | --- | --- | --- | --- | --- |
+| 1024 | 5,758 | 64MB | 9.0 s | — | 45 MB |
+| 1024 | 5,758 | 512MB | 8.8 s | 8.0 s | 45 MB |
+| 1024 | 5,758 | 1GB | 8.3 s | — | 45 MB |
+| 1024 | 50,000 | 64MB | 560.4 s, the notice after 13,933 tuples | — | 391 MB |
+| 1024 | 50,000 | 512MB | 130.3 s | — | 391 MB |
+| 1024 | 50,000 | 1GB | 138.3 s | — | 391 MB |
+| 384 | 5,758 | 64MB | 2.9 s | 3.1 s | 11 MB |
+| 384 | 5,758 | 512MB | a failure | 2.5 s | 11 MB |
+| 384 | 5,758 | 1GB | a failure | 5.8 s | 11 MB |
+| 384 | 50,000 | 64MB | 102.1 s, the notice after 28,363 tuples | 93.0 s, the notice after 28,360 tuples | 98 MB |
+| 384 | 50,000 | 512MB | a failure | 36.3 s | 98 MB |
+| 384 | 50,000 | 1GB | a failure | 45.7 s | 98 MB |
+
+What the table says. Until the graph outgrows it, the memory moves the build
+by a second. Once it does, the build is several times shorter with more
+memory: at 1024 wide and 50,000 rows 4.3 times from 64MB to 512MB, at 384
+wide 2.6 times. From 512MB to 1GB nothing was gained. A value is worth giving
+before a base grows past what 64MB holds, and the engine's notice names the
+moment. Nothing is given by default: the README asks not to set the memory so
+high that the server runs out of it, and capsa cannot see how much a server
+has.
+
+On the last stand a vector 1024 wide was built by one process and a vector
+384 wide by three, a leader and two workers. While those builds ran, another
+connection read the table 88 times and never waited; of its 88 writes 87
+waited for the build (SQLSTATE 55P03 under a lock timeout of half a second),
+and the one that went through was probed as a build began.
+
+In a container the shared memory matters as much. The README says, under
+Docker: «If you increase `maintenance_work_mem`, make sure `--shm-size` is at
+least that size to avoid an error with parallel HNSW index builds». Measured
+on the image with Docker's default, 64MB of shared memory: the builds at 384
+wide ended at once at 512MB and at 1GB, at both counts, in `could not resize
+shared memory segment "/PostgreSQL.…" to 533761504 bytes: No space left on
+device` — 1GB asked for 1070632416 bytes, the same error — while every build
+at 1024 wide stood at the same two memories. Under `--shm-size=2g` every
+build stood. A start that meets it answers the server's code alone, as every
+error of the store: on the stand SQLSTATE 53100.
+
 ### The word search
 
 The statement is the one the move was measured with. The query's text is a
@@ -659,7 +736,8 @@ deleted.
 A bearer token is one row of `tokens`. `name` and `hash` are columns under
 their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
 its instants. The rest is `data`, one jsonb: the prefix, the scopes, the
-bundle restriction, the tool groups and `called`. No `bundle_ids` is every
+bundle restriction, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
+when the token has one) and `called`. No `bundle_ids` is every
 bundle and no `tool_groups` the installation's groups. `created_at` is kept
 to the microsecond, so two tokens made one after the other are listed in
 that order; every other instant of the schema is kept to the millisecond.
@@ -780,14 +858,15 @@ day by role, kind, model and host.
 
 The console's login: fourteen methods on `users`, `sessions` and
 `user_bundles`. The first two are of the first migration; `0009_user_roles.sql`
-adds a user's role and the table of the bundles a user is given. A session's
+adds a user's role and the table of the bundles a user is given, and
+`0010_member_levels.sql` the level of a grant. A session's
 foreign key to its user and the indexes below serve every statement.
 
 | Index | What it serves |
 | --- | --- |
 | `users_by_login` (unique, `login`) | The read by a login, and the decision between creators of one login. |
 | `sessions_by_hash` (unique, `hash`) | The read of a session: one statement. |
-| `sessions_of_user` (`user_id`) | `DeleteUserSessions`: every session of a user goes together. |
+| `sessions_of_user` (`user_id`) | `DeleteUserSessions` and `SetUserPassword`: every session of a user goes together. |
 | `sessions_that_ran_out` (`expires_at`) | The janitor's page: `expires_at <= now()`, the earliest first, stopped by the limit. |
 | `user_bundles_pkey` (`user_id`, `bundle_id`) | The grants of one user: a session's read and a user's read take them by the user's id. |
 
@@ -798,7 +877,7 @@ error and no audit row carries either. An audit row names the user by its id.
 | Statement | Clock | Answer |
 | --- | --- | --- |
 | `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
-| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants, each with its slug and level | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
 | `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
 
 - `CreateUser` reads the login first. A creator that raced another is refused
@@ -807,22 +886,31 @@ error and no audit row carries either. An audit row names the user by its id.
   row, and `disabled_at` keeps its first time.
 - `DeleteSession` judges nothing. `DeleteUserSessions` writes one row, when
   something went.
+- `SetUserPassword` writes the hash and, unless it is told to keep them, deletes
+  the user's sessions in the same transaction, under one row whose detail
+  carries how many ended and `keep_sessions`: a row that cannot be written
+  takes the hash and the sessions back. An unknown user is `ErrNotFound` and
+  gets no row.
 - `ListUsers` has no bound: every user, in login order.
 - `users.role` is `admin` or `user` under a check, and its default is `admin`:
   a user made before the column stood is an admin. `user_bundles` stands under
   two foreign keys, `ON DELETE CASCADE` — a bundle deleted takes its grants, a
   user deleted takes theirs — with the pair as its primary key. It holds ids
-  alone.
+  alone. `user_bundles.level` is `read`, `write` or `owner` under a check, and
+  its default is `write`: a grant made before the column stood gives what it
+  gave.
 - `CreateUserAs` makes the user and its grants under one audit row. A role is
   never written outside the two: the check refuses it.
 - `SetUserRole` is one statement. Its `admins` CTE locks every admin in id order
   and counts them where they stand, so two admins demoting themselves at once
   leave one (`ErrLastAdmin`); a user is made only where a bundle is given
   (`ErrUserNoBundle`). A role already the user's moves nothing and writes no row.
-- `SetUserBundles` is one statement: a grant outside the list goes, one of the
-  list that stands not comes in, and the count of what moved decides the audit
-  row — the same list again writes none. A user of role `user` keeps at least
-  one: an empty list is `ErrUserNoBundle`; an admin's may be emptied.
+- `SetUserBundles` is one statement in three parts: a grant outside the list
+  goes, one of the list that stands not comes in, and a grant whose level moved
+  is a move — the count of what moved decides the audit row, so the same bases
+  at the same levels again write none and a level moved writes one. A user of
+  role `user` keeps at least one: an empty list is `ErrUserNoBundle`; an
+  admin's may be emptied.
 
 ## 9. The tasks and their leases
 

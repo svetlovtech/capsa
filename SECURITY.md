@@ -34,7 +34,7 @@ on loopback only), so the boundary is the network and the connection string:
 |---|---|
 | The database's port | On loopback or on a private network with capsa, never exposed. Where it must leave the host: `sslmode=verify-full` in `CAPSA_DATABASE_URL`, or `verify-ca` over a private CA. |
 | The database's storage | The database's own — fsync on, `capsa doctor` warns when it is off — on an encrypted volume, read by the host's own users alone. |
-| Backups | A dump by `pg_dump`: the whole store, as sensitive as the database itself, kept under a key. |
+| Backups | A file by `capsa backup`, or a dump by `pg_dump`: the whole store, as sensitive as the database itself. `capsa backup` writes its file with mode `0600` — on Windows, where a mode is the read-only attribute alone, the folder's access list is its protection; keep it as the database's own disk is kept. |
 | A key that slips into a bundle | A warning: the linter names a line that looks like a secret (`CAPSA-W007`, [docs/lint.md](docs/lint.md)) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given. |
 
 [docs/hardening.md](docs/hardening.md) has each recipe, run as written.
@@ -77,14 +77,14 @@ Structural columns (the filters, the listings and the pages need them):
 | `concepts` | `bundle_id`, `path`, `key`, `type`, `status`, `content_hash`, `near_queued`, timestamps; for a Task only: the seven lease columns (`lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, and who held it) | search filters, listings, version detection, the lease |
 | `chunks` | `embedding`, `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
 | `versions` | `content_hash`, `actor`, `created_at` | history |
-| `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 16 characters), `scopes`, `bundle_ids`, `tool_groups` | authentication and display |
+| `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 16 characters), `scopes`, `bundle_ids`, `tool_groups`, `expires_at` | authentication and display |
 | `audit_log` | `action`, `bundle_id`, `path`, `seq`, `at` | the audit trail, and the source of the change feed |
 | `query_log` | `mode`, `latency_ms`, `results`, `top_score`, `at`; `data`: the hit keys (at most eight `slug/path` — the concepts a search answered; identifiers, never a text) | "do the agents use it?" |
 | `usage` | `day`, `role`, `kind`, `model`, `host`, `calls`, `errors`, `texts`, `tokens`, `no_usage` | what the providers were asked, counted a day: a day, names and counts — `host` is hostname and port alone, never the user info of an address |
 | `concept_reads` | `concept_id`, `shown_vector`, `shown_word`, `shown_w`, `opened`, `last_shown_at`, `last_opened_at` | a concept's reads: how many times a search's answer showed it by each leg and at what places, how many times it was opened directly, and when each last happened — counts and stamps, no text; no search reads them |
 | `users` | `login`, `password_hash`, `created_at`, `disabled_at`, `role` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index; `role` is `admin` or `user` |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
-| `user_bundles` | `user_id`, `bundle_id` | the bundles a console user is given: ids alone, no text; a row goes with its user or its bundle |
+| `user_bundles` | `user_id`, `bundle_id`, `level`, `tool_groups` | the bases a console user is given, the level of each grant (`read`, `write` or `owner`) and the tool groups it names (empty: every group): ids and the groups' names alone, no text; a row goes with its user or its bundle |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
 A concept of `type: Skill` is an ordinary concept, served by nothing.
@@ -151,7 +151,12 @@ itself, so a chunk is findable by its words from the moment it is written.
 - Revocation: `capsa token revoke --name X` or `DELETE /api/admin/tokens/{id}`;
   a revoked token answers 403 from then on. Revoking twice is not an error,
   and the name is free again: the next token may take it.
-  There is no expiry — revoke tokens you no longer need.
+  A token has no expiry unless one is given at its creation (`capsa token
+  create --expires 30d`, the admin API's `expires_at`): from its moment on it
+  answers as a revoked one does, 403, and nothing is deleted — the listing
+  shows when it ran out, and its name stays its holder's until the token is
+  revoked. An expiry is never edited: revoke the token and create it again.
+  Revoke the tokens you no longer need.
 - The MCP endpoint (`/mcp`, stateless) accepts any valid token at the gate; each
   tool then checks its own scope (`internal/mcp`, `require`) and answers an
   `isError` result naming the scope it lacks. A token's `tools/list` holds only
@@ -233,15 +238,23 @@ the name. Every sentence of this section is held by a test, in
   console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin`
   whose host is `Host`) from a loopback peer — and there it acts as a token with
   the user's role: an admin's with the `admin` scope and no bundle restriction; a
-  user's with `read` and `write` over the bundles they are given and no `admin`.
-  `/mcp` reads no cookie, and `/api/v1` reads none: it takes a bearer alone.
-- **A user has a role, `admin` or `user`** (`capsa user add --role`,
-  `capsa user role`). A user works in the bundles they are given
-  (`capsa user bundles`): reads and writes there, and a bundle they are not
-  given is 404, as an unknown one; every route of the whole installation —
-  tokens, users, status, logs, the making and the deleting of a bundle — is 403.
-  The grants are read at each request, so one given or taken is seen at the
-  next request. A user is given at least one bundle, and the last admin is never
+  user's with the scopes of their level on the base a route names — `read`, or
+  `read` and `write` — or the union of their grants where it names none, and
+  never `admin`. `/mcp` reads no cookie, and `/api/v1` reads none: it takes a
+  bearer alone.
+- **A user has a role, `admin` or `user`, and a grant on a base carries a
+  level, `read`, `write` or `owner`** (`capsa user add --role`,
+  `capsa user role`, `capsa user bundles`). A user works in the bases they are
+  given, each at their level: a bundle they are not given is 404, as an unknown
+  one; every route of the whole installation — tokens, users, status, logs, the
+  making and the deleting of a bundle — is 403. The matrix — who may do what,
+  and what is not built — is [docs/roles.md](docs/roles.md).
+  The grants are read at each request, so one given, taken or moved is seen at
+  the next request. A grant names too the tool groups the member may use on its
+  base; one door holds a caller's groups — a token's own or a grant's — to every
+  route of the admin API and of `/api/v1`: a route of a group they do not hold is
+  403, `memory` is never refused, and an admin's session has every group.
+  A user is given at least one bundle, and the last admin is never
   demoted: one statement guards it, so two admins demoting themselves at once
   leave one. A user made before the role was recorded is an admin. A user whose
   last bundle is deleted is closed out: the next request of a live session of
@@ -255,8 +268,13 @@ the name. Every sentence of this section is held by a test, in
 - **Revocation.** A logout deletes the session, with its audit row, and clears
   the cookie; `capsa user disable` deletes every session of the user in the same
   call; a session that ran out, or one of a disabled user, is refused at the
-  gate with the cookie cleared. **A password change ends no session**: `capsa
-  user disable` is what ends sessions.
+  gate with the cookie cleared. **A password changed ends every session of the
+  user**: `capsa user passwd` writes the new hash and deletes the sessions in one
+  transaction, so a password changed for fear of a leak closes what the old one
+  opened. `--keep-sessions` keeps them, for a rotation by a script. The audit row
+  of the change carries how many sessions ended and whether they were kept —
+  never a password, never a hash. No route changes a password: the command line
+  is the door.
 - **The sign-in is throttled.** The fifth failed login of one login name, or of
   one peer, inside a minute is 429 for the rest of the minute, the right
   password included. The count is in the memory of one process, so replicas
@@ -272,7 +290,18 @@ the name. Every sentence of this section is held by a test, in
   when the login exists — a password typed into the login's field reaches no row.
   `user.add`, `user.role` and `user.bundles` carry the login, the role and the
   slugs of the grant.
-- **The first user comes from `capsa user add` alone.** No route makes one, and
+- **The first administrator can be named by the environment.** With `CAPSA_ADMIN_PASSWORD` set, every
+  start asserts the account of `CAPSA_ADMIN_LOGIN` (default `admin`): it exists, it is an enabled
+  admin, and its stored hash verifies against the setting — a missing account is made, a `user` is
+  promoted, a disabled one is enabled, a password that does not verify is replaced, each with its
+  audit row under the actor `env:admin`. While the settings name it, no hand changes it: a command or
+  a route that would set its password, change its role, disable it or make a user on its login again
+  is refused, naming the setting, before anything is written and without an audit row; `user enable`
+  succeeds as a no-op. The protection is read from the configuration at the call — with the password
+  unset again, the account is an ordinary administrator. The password is a setting like the database's
+  address: it comes from the environment or the env file, `capsa config show` masks it, and no log
+  line and no error carries it.
+- **The first user comes from `capsa user add` or from the environment.** No route makes one, and
   while none exists every login answers 401 and nothing of the admin API is open.
 
 ## The audit log, the change feed and the trust tier
@@ -344,21 +373,38 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
 - **The database's storage is durable by default.** `capsa doctor` warns when
   its storage has fsync off (`storage`): acknowledged writes may be lost at a
   crash or a power cut.
-- **Backups:** a dump of the database (`pg_dump`) is the knowledge base
-  itself — as sensitive as the database — keep it under a key
-  ([the backup and the restore](docs/hardening.md)).
+- **Backups:** a file by `capsa backup`, or a dump by `pg_dump`, is the
+  knowledge base itself — as sensitive as the database. `capsa backup`
+  writes its file with mode `0600` — on Windows the folder's access list alone; keep it
+  as the database's own disk is kept ([the backup and the restore](docs/hardening.md)).
   `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`,
   directories `0750`): treat the directory as you treat the database.
   Its sidecar (`.capsa/vectors.jsonl.gz`, from `capsa export --vectors`) is derived
   from that text: treat it the same.
+  An export over the HTTP API (`GET /api/v1/bundles/{slug}/export`) answers the same
+  files as one archive in gzip: treat it the same.
   `capsa config export` writes an env file with the API keys in it: mode `0600`,
   never committed.
 - **Loopback by default.** `CAPSA_HTTP_ADDR` is `127.0.0.1:8116`. Bind another
   address only behind TLS.
-- **Limits:** JSON bodies are capped at 4 MiB, a concept
+- **Limits:** JSON bodies are capped at 4 MiB, an import's archive at 256 MiB as it came
+  and 256 MiB unpacked (100,000 files, a name of 1,024 bytes), a concept
   path at 500 characters, a bundle slug at 100 (`[a-z0-9_-]`). Nothing is rate
   limited but the console's login: put it in the reverse proxy if the endpoint
   is reachable by others.
+- **An import over HTTP** (`POST /api/v1/bundles/{slug}/import`) unpacks the
+  archive into a private directory under the server's temporary directory
+  (`TMPDIR`) for the length of the request and removes it at its end — on a
+  refusal, an error and a panic inside the request alike; a process killed
+  outright leaves it to the host's cleaning of its temporary directory, as
+  any program's. The directory is made by
+  the server's own user with mode `0700`: nobody else on the host reads what it
+  holds, and the disk it is on is kept as the database's is
+  ([docs/hardening.md](docs/hardening.md)). A file of the archive is written
+  through that directory's root under a plain name alone — no `..`, no
+  absolute path, no link — so nothing in the archive directs a write outside
+  it. The import that runs there is the one `capsa import` runs: the secret
+  gate stands before the first write.
 
 The store moves to PostgreSQL ([design.md](docs/design.md), §7). After the move
 the database is PostgreSQL: capsa's tables in its home database, in an
@@ -367,10 +413,12 @@ database that the table of named databases points to in the same instance or
 beside it. The boundary is the one this policy draws today
 ([hardening.md](docs/hardening.md)): a server on loopback or behind the
 operator's proxy, an encrypted volume, encrypted backups — the operator's
-trade-off, promised as nothing. The backup of an installation is `pg_dump` of
-its home database and of each content database it names: together they hold
-the installation's tokens, users, versions and audit log, and its content. A
-dump is as sensitive as the database: keep it under a key.
+trade-off, promised as nothing. The backup of an installation is one file by
+`capsa backup`, or a dump by `pg_dump` of its home database and of each
+content database it names: either holds the installation's tokens, users,
+versions and audit log, and its content. It is as sensitive as the database:
+`capsa backup` writes its file with mode `0600`, on Windows the folder's access list alone,
+and it is kept as the database's own disk is kept.
 The address of the database may carry a password: it is masked wherever capsa
 quotes it. The two extensions are packages of PostgreSQL's own repositories;
 installing them on a server and `CREATE EXTENSION` are an administrator's,

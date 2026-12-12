@@ -6,6 +6,37 @@ Why capsa is the way it is: what it stores, how a search is answered, how the
     [README](../README.md), and the server's contract is [mcp.md](mcp.md). A
     number here is measured and names its day.
 
+## The components
+
+```mermaid
+flowchart LR
+    agents["The agents' clients — an MCP client over<br>Streamable HTTP, or a stdio client through<br>capsa mcp, the bridge (CAPSA_SERVER_URL, CAPSA_TOKEN)"]
+    console["The console — a browser on loopback"]
+    proxy["The reverse proxy"]
+    capsa["capsa serve — one listener,<br>loopback by default (CAPSA_HTTP_ADDR)<br>/mcp · /api/admin · /api/v1 · /admin/<br>/healthz · /readyz"]
+    db["PostgreSQL — the store's tables<br>HNSW over the vectors (pgvector)<br>BM25 over the words (pg_textsearch)"]
+    embed["The embeddings endpoint —<br>an OpenAI-compatible model,<br>local or hosted, with a mirror<br>(CAPSA_EMBEDDINGS_FALLBACK_URL)"]
+    rerank["The reranker (optional)"]
+
+    agents -- "CAPSA_TOKEN as a bearer" --> capsa
+    console -- "the session's cookie,<br>which the admin API alone reads" --> capsa
+    proxy -. "TLS is spoken here,<br>when capsa is reached from another machine" .-> capsa
+    capsa -- "CAPSA_DATABASE_URL" --> db
+    capsa -- "CAPSA_EMBEDDINGS_BASE_URL" --> embed
+    capsa -- "CAPSA_RERANK_BASE_URL" --> rerank
+```
+
+The bridge carries its client's stdio to the same `/mcp` and sends the token
+    as a bearer, as the HTTP client does. The proxy stands only where capsa is
+    reached from another machine; on the host itself the console reaches the
+    loopback listener directly. The database's rows are the host's to protect
+    ([hardening.md](hardening.md)); who may call what is the token's scopes and
+    the loopback rule ([SECURITY.md](../SECURITY.md)).
+
+The diagram does not show the server's background worker — the lease janitor,
+    the pending chunks' vectors and words, the near edges — nor the journals
+    beside the store (the audit trail, the query log).
+
 ## One server holds all of it
 
 - One PostgreSQL 17 server holds the store (its tables), search by meaning
@@ -324,10 +355,24 @@ version on record is stored as before (`taken_unknown_base`), so that a store fr
 versions were kept is not a wall. A bundle that must stay a mirror of its files says
 `x-capsa-write: read_only`, and every write but the import's is refused.
 
+2026-12-12: an Obsidian vault is an adapter at the door, not a format of storage.
+`capsa import --from obsidian` converts a vault once, in memory, into OKF — a wikilink
+becomes a link, a tag of the body goes into the frontmatter, a note without a type is a
+`Document` — and what is stored is OKF, as for any bundle. The round trip is idempotent
+and not byte for byte: the same vault imported again changes nothing, and so does what an
+export wrote; the adapter reads no clock. A link resolves by name over the whole vault,
+without regard to case: an ambiguous name goes to the shortest path and then to the first
+in byte order, and is counted; an unresolved one stays as written and is no edge, and no
+stub is made for a note nobody wrote. Not built, and why: a live two-way sync (a conflict
+and a deletion have no end, and the store of record would be two things), the storage of
+attachments (capsa takes Markdown alone: the path is written, the file is not stored), an
+Obsidian plugin, and the semantics of Dataview and Canvas. A rename in Obsidian is a delete
+and a create.
+
 Rejected outright: typed relations, MCP resources as a second read path for concepts
 (the `io.modelcontextprotocol/skills` extension alone may narrow this, if anyone
     asks for it, with a commit that says why), an LLM gateway and agent-issued
-    queries.
+    queries, and a two-way sync with a vault on disk.
 
 **A concept's reads (2026-12-11).** capsa keeps, for each concept, how many
 times a search's answer showed it — by the leg that placed the hit, and with

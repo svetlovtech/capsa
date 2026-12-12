@@ -111,16 +111,65 @@ jobs:
           test -n "$PG_IMAGE" || test -n "$PG_BIN" || test -n "$DATABASE_URL"
 
       - name: Test
-        run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+        run: go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
 
       # The store's suite runs on PostgreSQL, which is configured above:
-      # a skip in it is a defect, not a pass. The count is printed with the run.
+      # a skip in it is a defect, not a pass. The count is printed with the
+      # run. On a failure the job names the failing tests and prints each
+      # one's own lines — never only the tail of the whole run.
       - name: No test of the stores skipped
         run: |
           packages=(./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/)
           go test -race -count=1 -p 1 -json "${packages[@]}" > stores.json || {
+            # The failing tests' names first, the package before the test's
+            # name; then each one's own output, the subtests' lines included,
+            # and the packages' summary lines. The tests that skipped are
+            # named with their lines: a skip is a defect here as well. The
+            # tail of the whole run is printed only when none of these was
+            # found in the run's JSON (ruling of 2026-12-11: the tail printed
+            # the passing tests of the last package, and the failing test's
+            # name was in no log).
             echo "::error::a test of the stores failed:"
-            jq -r 'select(.Action == "output") | .Output' stores.json | tail -n 80
+            jq -r 'select(.Action == "fail" and .Test != null) | "\(.Package) \(.Test)"' stores.json > stores-failed.txt || true
+            jq -r 'select(.Action == "skip" and .Test != null) | "\(.Package) \(.Test)"' stores.json > stores-skipped.txt || true
+            {
+              jq -r 'select(.Action == "output" and .Test == null and ((.Output // "") | test("^(FAIL|panic|--- FAIL|# )"))) | .Output' stores.json || true
+              jq -r 'select(.Action == "build-output") | .Output' stores.json || true
+              jq -r 'select(.Action == "build-fail") | "build failed: \(.ImportPath // .Package)\n"' stores.json || true
+            } > stores-summary.txt
+            test_lines() {
+              # One test's own output: sixty lines, then the count of the rest.
+              while IFS=" " read -r pkg tst; do
+                echo "== $pkg $tst"
+                jq -r --arg p "$pkg" --arg t "$tst" 'select(.Action == "output" and .Package == $p and (.Test == $t or (.Test != null and (.Test | startswith($t + "/"))))) | .Output' stores.json > stores-test.out || true
+                lines=$(wc -l < stores-test.out)
+                if test "$lines" -gt 60; then
+                  head -n 60 stores-test.out
+                  echo "… $((lines - 60)) more lines of $tst not printed"
+                else
+                  cat stores-test.out
+                fi
+              done
+            }
+            if test -s stores-failed.txt; then
+              echo "== the failing tests:"
+              cat stores-failed.txt
+              echo "== the failing tests' output:"
+              test_lines < stores-failed.txt
+            fi
+            if test -s stores-summary.txt; then
+              echo "== the packages' summary lines:"
+              cat stores-summary.txt
+            fi
+            if test -s stores-skipped.txt; then
+              echo "== the tests that skipped (a skip is a defect here):"
+              cat stores-skipped.txt
+              test_lines < stores-skipped.txt
+            fi
+            if ! test -s stores-failed.txt && ! test -s stores-summary.txt && ! test -s stores-skipped.txt; then
+              echo "no failing test, no summary line and no skip was found in the run's JSON — the tail of the whole run:"
+              jq -r 'select(.Action == "output") | .Output' stores.json | tail -n 80 || true
+            fi
             exit 1
           }
           jq -r 'select(.Action == "skip" and .Test != null) | .Test' stores.json > skipped.txt
@@ -131,15 +180,16 @@ jobs:
             exit 1
           fi
 
-      # 65 %, not 70: the store's suite (internal/store/storetest) runs from the
-      # postgres package's tests, where the profile does not count its statements
-      # as covered, so the total under-reads the tree.
-      - name: Coverage gate (>= 65%)
+      # The profile instruments every package (-coverpkg): a package's
+      # statements count as covered when any test executes them, so the
+      # suite of the store, which runs from the postgres package's tests,
+      # is counted where it executes and the total is the tree measured.
+      - name: Coverage gate (>= 70%)
         run: |
           total="$(go tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $3); print $3 }')"
           echo "total coverage: ${total}%"
           awk -v t="$total" 'BEGIN {
-            if (t < 65) { printf "::error::total coverage %s%% is below the 65%% gate\n", t; exit 1 }
+            if (t < 70) { printf "::error::total coverage %s%% is below the 70%% gate\n", t; exit 1 }
           }'
 
       # The profile goes to Codecov for the trend over time and the PR
@@ -207,7 +257,7 @@ jobs:
           cache: true
 
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go tool govulncheck ./...
 
   # -------------------------------------------------------------------------
   # The GoReleaser config, so a broken one fails on the PR and not on the tag.
@@ -319,7 +369,7 @@ jobs:
       # end cleanly is red too.
       - name: Test and count
         run: |
-          packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/)
+          packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/mcp/)
           status=0
           # No server is configured. Where Docker is (the Linux control) a test that needs one would start a
           # container of the default image instead of skipping: for the tests alone every directory of the PATH

@@ -98,6 +98,8 @@ type Store interface {
 	ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error)
 	CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error)
 	CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error)
+	// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt nil is no expiry.
+	CreateTokenWithExpiry(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, expiresAt *time.Time, audit *AuditRow) (*Token, error)
 	GetTokenByHash(ctx context.Context, hash string) (*Token, error)
 	GetTokenByName(ctx context.Context, name string) (*Token, error)
 	ListTokens(ctx context.Context) ([]Token, error)
@@ -113,13 +115,15 @@ type Store interface {
 	ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]Reads, error)
 	ListConceptsByReads(ctx context.Context, slug string, q ReadQuery, after ReadCursor, limit int) ([]ConceptWithReads, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
-	CreateUserAs(ctx context.Context, login, passwordHash, role string, bundleIDs []string, audit *AuditRow) (*User, error)
+	CreateUserAs(ctx context.Context, login, passwordHash, role string, grants []Grant, audit *AuditRow) (*User, error)
 	SetUserRole(ctx context.Context, id, role string, audit *AuditRow) error
-	SetUserBundles(ctx context.Context, id string, bundleIDs []string, audit *AuditRow) error
+	SetUserBundles(ctx context.Context, id string, grants []Grant, audit *AuditRow) error
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)
-	SetUserPassword(ctx context.Context, id, passwordHash string, audit *AuditRow) error
+	// SetUserPassword replaces a user's password and ends the user's sessions — in one transaction, under
+	// one audit row — unless keepSessions is set. It answers how many sessions ended.
+	SetUserPassword(ctx context.Context, id, passwordHash string, keepSessions bool, audit *AuditRow) (int, error)
 	SetUserDisabled(ctx context.Context, id string, disabled bool, audit *AuditRow) error
 	CreateSession(ctx context.Context, userID, hash string, ttl time.Duration, audit *AuditRow) (*Session, error)
 	GetSession(ctx context.Context, hash string) (*Session, error)

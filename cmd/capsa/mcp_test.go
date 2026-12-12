@@ -107,5 +107,5 @@ func TestMCPCmdServerAlone(t *testing.T) {
 	code, out = runArgs(t, "stats")
 	assert.Equal(t, exitFail, code, out.stderr)
 	assert.Contains(t, out.stderr, "this command opens the database")
-	assert.Contains(t, out.stderr, "capsa mcp alone is the server's client")
+	assert.Contains(t, out.stderr, "capsa mcp, capsa import and capsa export are the server's clients")
 }

@@ -1,0 +1,134 @@
+/* The API page: a block a group of the document's routes, each with its
+   parameters and its schemas, and the call «Try it» sends. A block is a
+   card with a border and the one radius; the method is said by its word,
+   never by its colour alone. */
+
+/* The page's filter: one field the width of a sentence. */
+.api-filter {
+  max-width: 36rem;
+}
+
+/* A group stands a step apart from the one before it. */
+.api-group-title {
+  margin: var(--space-6) 0 var(--space-3);
+}
+
+.api-op {
+  margin-bottom: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+}
+
+/* The method's word, then the path: the path wraps anywhere — a route with
+   three parameters is longer than a narrow screen. */
+.api-op-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.api-method {
+  min-width: 4.25rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* A write or a delete carries the accent's ground: the word says it, the
+   ground is the second signal. */
+.method-post,
+.method-put,
+.method-patch,
+.method-delete {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.api-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.api-summary {
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+/* A part's name — Parameters, Body, an answer's status — above its rows. */
+.api-part {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* The rows of a schema or of a list of parameters: the name and its type on
+   one line, what the document says of it under it. */
+.api-fields {
+  margin: 0;
+}
+
+.api-fields dt + dd,
+.api-fields dd + dt {
+  margin-top: var(--space-1);
+}
+
+.api-fields dd + dt {
+  margin-top: var(--space-2);
+}
+
+.api-type {
+  margin-left: var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+/* The call's form: the parameters, the body, the button, then the answer. */
+.api-try {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.api-try textarea {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.api-try .btn-primary {
+  justify-self: start;
+}
+
+/* The answer: its status and its content type, then the body as it came. */
+.api-answer-head {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.api-answer pre {
+  max-height: 24rem;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+}

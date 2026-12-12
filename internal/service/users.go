@@ -49,6 +49,9 @@ const (
 	// throttleCap is where the map takes no new key: a caller that keeps
 	// inventing login names cannot grow the map past it.
 	throttleCap = 4096
+	// envAdminActor is the audit actor of the rows the start's assertion writes: the settings' hand,
+	// not a person's and not the command line's.
+	envAdminActor = "env:admin"
 )
 
 var (
@@ -62,6 +65,13 @@ var (
 	ErrLoginThrottled = errors.New("capsa: too many failed logins; try again in a minute")
 	// ErrBadRole marks a role outside the two, admin and user.
 	ErrBadRole = errors.New("capsa: a role is admin or user")
+	// ErrEnvAdmin marks a hand's change to the administrator the environment names, while the settings name one:
+	// the account is the setting's to change, and the refusal says which setting.
+	ErrEnvAdmin = errors.New("capsa: the administrator named by CAPSA_ADMIN_LOGIN is set by the environment: change the setting")
+	// ErrBadLevel marks a level outside the three, read, write and owner.
+	ErrBadLevel = errors.New("capsa: a level is read, write or owner")
+	// ErrBadToolGroup marks a grant's tool group outside the five of TokenGroups.
+	ErrBadToolGroup = errors.New("capsa: a tool group is memory, tasks, lint, core or literal")
 )
 
 // RoleAdmin and RoleUser name the two roles of a console user: an admin sees the whole installation; a user
@@ -73,6 +83,104 @@ const (
 
 // ValidRole tells whether role is one of the two a user has.
 func ValidRole(role string) bool { return role == RoleAdmin || role == RoleUser }
+
+// LevelRead, LevelWrite and LevelOwner name the three levels of a member's grant on a base: at read the base
+// is read; at write it is stored in too; at owner it is written and managed.
+const (
+	LevelRead  = store.LevelRead
+	LevelWrite = store.LevelWrite
+	LevelOwner = store.LevelOwner
+)
+
+// ValidLevel tells whether level is one of the three a grant has.
+func ValidLevel(level string) bool {
+	return level == LevelRead || level == LevelWrite || level == LevelOwner
+}
+
+// Grant is a member's grant on a base as a command gives it: the base by its slug, the level on it and the tool
+// groups they may use there — Groups, empty when the grant names none, which is every group of the installation.
+type Grant struct {
+	Slug   string   `json:"slug"`
+	Level  string   `json:"level"`
+	Groups []string `json:"groups,omitempty"`
+}
+
+// String is a grant as a command takes it and prints it: `slug:level` when it names every group, and
+// `slug:level:<groups>` — apart by commas, in the order of the catalog — when it names some.
+func (g Grant) String() string {
+	out := g.Slug + ":" + g.Level
+	if len(g.Groups) > 0 {
+		out += ":" + strings.Join(g.Groups, ",")
+	}
+	return out
+}
+
+// ParseGrants reads the bases a user is given as a command gives them: each a slug, a bare one at write — the
+// default —, `slug:level` or `slug:level:groups`, the groups apart by commas; trimmed, without a repeat and
+// without the empty ones, in their order. A grant's groups are in the order of the catalog. A level outside the
+// three is ErrBadLevel, and a tool group outside the five is ErrBadToolGroup.
+func ParseGrants(list []string) ([]Grant, error) {
+	out := make([]Grant, 0, len(list))
+	for _, item := range list {
+		slug, rest, _ := strings.Cut(strings.TrimSpace(item), ":")
+		if slug == "" {
+			continue
+		}
+		level, groups, named := strings.Cut(rest, ":")
+		if level == "" {
+			level = LevelWrite
+		}
+		if !ValidLevel(level) {
+			return nil, fmt.Errorf("%w, not %q", ErrBadLevel, level)
+		}
+		if !slices.ContainsFunc(out, func(g Grant) bool { return g.Slug == slug }) {
+			own, err := grantGroups(groups, named)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, Grant{Slug: slug, Level: level, Groups: own})
+		}
+	}
+	return out, nil
+}
+
+// grantGroups reads the groups of a grant as a command gives them: apart by commas, trimmed, the empty names
+// dropped, without a repeat and in the order of the catalog; nil — every group — where none is named. A name
+// outside the five is ErrBadToolGroup.
+func grantGroups(groups string, named bool) ([]string, error) {
+	if !named || strings.TrimSpace(groups) == "" {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	for name := range strings.SplitSeq(groups, ",") {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		if !slices.Contains(TokenGroups, name) {
+			return nil, fmt.Errorf("%w, not %q", ErrBadToolGroup, name)
+		}
+		seen[name] = true
+	}
+	var out []string
+	for _, name := range TokenGroups { // the catalog's order, whatever order the command gave them in
+		if seen[name] {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// grantNames is a list of grants in the form a command prints them, in slug order: the same bases given in
+// another order read the same in an audit row.
+func grantNames(grants []Grant) []string {
+	sorted := slices.Clone(grants)
+	slices.SortFunc(sorted, func(a, b Grant) int { return strings.Compare(a.Slug, b.Slug) })
+	out := make([]string, 0, len(sorted))
+	for _, g := range sorted {
+		out = append(out, g.String())
+	}
+	return out
+}
 
 // hashPassword makes what the store holds for a password:
 // `pbkdf2-sha256$<iterations>$<salt>$<key>`, salt and key base64url.
@@ -334,27 +442,103 @@ func newSessionToken() (string, error) {
 }
 
 // SessionToken resolves what a cookie carries into the token the admin API admits: ONE read, on the
-// server's clock. The token is named by the session's user as the session carries it — the login.
+// server's clock. The token is named by the session's user as the session carries it — the login. A route
+// naming no base, it is the union of the member's grants; SessionOn is the read a route's own base narrows.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
+	tok, _, err := s.SessionOn(ctx, token, "")
+	return tok, err
+}
+
+// SessionOn resolves what a cookie carries for a request: ONE read, on the server's clock — the token the
+// admin API admits and the session it was built from. The token is built with the route's base in view. A
+// route naming a base (slug, from its path) gets the member's level on that base: the scopes of the level over
+// that base alone, and ErrNoBundle when the member is not given it — as an unknown base is, so the token
+// learns no slug it was not given. A route naming none gets the union: read always, write when some grant is
+// at write or owner, over the granted bases. The token carries the
+// caller's tool groups — the grant's on a route naming a base, what the grants share on one naming none, every
+// group for an admin — and HoldsGroup is the door that holds them to a route's. An admin's session is the admin scope over every base, whatever
+// the route names. Read at every request, so a level or the groups changed are seen at the next one.
+func (s *Service) SessionOn(ctx context.Context, token, slug string) (*store.Token, *store.Session, error) {
 	const op = "session"
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return nil, store.ErrNotFound
+		return nil, nil, store.ErrNotFound
 	}
 	sess, err := s.repo.GetSession(ctx, hashToken(token))
 	if err != nil {
-		return nil, wrap(op, err)
+		return nil, nil, wrap(op, err)
 	}
-	if sess.Role == store.RoleUser && len(sess.BundleIDs) == 0 {
-		return nil, wrap(op, store.ErrUserDisabled) // closed out: an empty list is every bundle, and is never one
+	if sess.Role == store.RoleUser && len(sess.Grants) == 0 {
+		return nil, nil, wrap(op, store.ErrUserDisabled) // closed out: an empty list is every bundle, and is never one
 	}
-	return sessionToken(sess), nil
+	tok := sessionToken(sess)
+	if slug != "" {
+		tok, err = tokenOn(tok, sess, slug)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return tok, sess, nil
+}
+
+// tokenOn narrows a session's token to the base a route names: the member's level and the grant's tool groups
+// on it, over that base alone. An admin's token stands as it is: every base is theirs, and every group.
+func tokenOn(tok *store.Token, sess *store.Session, slug string) (*store.Token, error) {
+	if tok.HasScope(store.ScopeAdmin) {
+		return tok, nil
+	}
+	for _, g := range sess.Grants {
+		if g.Slug != slug {
+			continue
+		}
+		tok.Scopes, tok.AllBundles, tok.BundleIDs = scopesOfLevel(g.Level), false, []string{g.ID}
+		tok.ToolGroups = groupsOf(g)
+		return tok, nil
+	}
+	return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+}
+
+// scopesOfLevel is what a level lets a member do on a base, in the names of the scopes: read at read; read
+// and write at write and at owner.
+func scopesOfLevel(level string) []string {
+	switch level {
+	case store.LevelWrite, store.LevelOwner:
+		return []string{store.ScopeRead, store.ScopeWrite}
+	default:
+		return []string{store.ScopeRead}
+	}
+}
+
+// groupsOf is a grant's groups as the token carries them: nil — every group — where the grant names none.
+func groupsOf(g store.Grant) []string {
+	if len(g.Groups) == 0 {
+		return nil
+	}
+	return g.Groups
+}
+
+// groupsShared is what the grants of a session share, for a route that names no base: a group every grant
+// names. A grant that names none limits nothing — the answer is nil, every group; grants that share no group
+// answer an empty list, which is none but memory, never nil.
+func groupsShared(grants []store.Grant) []string {
+	var out []string
+	for i, g := range grants {
+		if len(g.Groups) == 0 {
+			return nil
+		}
+		if i == 0 {
+			out = slices.Clone(g.Groups)
+			continue
+		}
+		out = slices.DeleteFunc(out, func(name string) bool { return !slices.Contains(g.Groups, name) })
+	}
+	return out
 }
 
 // sessionToken is what a session's cookie becomes — the session is a token, read with the user's grants at
-// every request. An admin's: the admin scope alone and no bundle restriction. A user's: the read and write
-// scopes over the user's bundles alone, and no admin — every check that holds for a bundle-restricted token
-// holds for it. Its id is the session's, so a task a session claims is held by that session. It is named
+// every request. An admin's: the admin scope alone and no bundle restriction, and every group. A user's: the
+// read and write scopes over the user's bundles alone, and no admin — every check that holds for a
+// bundle-restricted token holds for it — with the tool groups the grants share. Its id is the session's, so a task a session claims is held by that session. It is named
 // `user:<login>` when the session carries its user's login and `user:<uuid>` when it does not: the
 // absence of the property is the default.
 func sessionToken(sess *store.Session) *store.Token {
@@ -367,9 +551,49 @@ func sessionToken(sess *store.Session) *store.Token {
 		Scopes: []string{store.ScopeAdmin}, AllBundles: true,
 	}
 	if sess.Role == store.RoleUser {
-		tok.Scopes, tok.AllBundles, tok.BundleIDs = []string{store.ScopeRead, store.ScopeWrite}, false, sess.BundleIDs
+		ids := make([]string, 0, len(sess.Grants))
+		scopes := []string{store.ScopeRead}
+		for _, g := range sess.Grants {
+			ids = append(ids, g.ID)
+			if g.Level != store.LevelRead {
+				scopes = []string{store.ScopeRead, store.ScopeWrite}
+			}
+		}
+		tok.Scopes, tok.AllBundles, tok.BundleIDs, tok.ToolGroups = scopes, false, ids, groupsShared(sess.Grants)
 	}
 	return tok
+}
+
+// HoldsGroup is the door of the tool groups on the HTTP API — the one for a bearer token and for a session:
+// whether the caller may use a route of the group. memory is never refused: a caller that holds a base reads
+// it. Another group is held when the installation's groups and the caller's own — a token's ToolGroups, the
+// groups of a session's grant — both name it: a grant may name a group CAPSA_TOOLS leaves out, and at the door
+// it is as a token's, which is shown no tool of a group the installation has off. A caller's own list that is
+// empty is every group of the installation. A route of no group — the console's own — refuses nobody.
+func (s *Service) HoldsGroup(tok *store.Token, group string) bool {
+	if group == "" || group == groupMemory {
+		return true
+	}
+	if !holdsGroup(s.ToolGroups(), group) {
+		return false
+	}
+	if tok == nil || tok.ToolGroups == nil {
+		return true
+	}
+	return holdsGroup(tok.ToolGroups, group)
+}
+
+// holdsGroup says whether a list of groups names group: a list that holds memory holds core, and memory is in
+// every list but the one narrowed to core.
+func holdsGroup(list []string, group string) bool {
+	memory := slices.Contains(list, groupMemory) || !slices.Contains(list, groupCore)
+	switch group {
+	case groupMemory:
+		return memory
+	case groupCore:
+		return memory || slices.Contains(list, groupCore)
+	}
+	return slices.Contains(list, group)
 }
 
 // UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
@@ -401,16 +625,29 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: "session.logout"}))
 }
 
+// isEnvAdmin says whether login is the administrator the environment names, while the settings name one:
+// CAPSA_ADMIN_PASSWORD set and the login theirs. It is read from the configuration at the call — a mark is
+// stored nowhere — so with the password unset again the account is an ordinary administrator.
+func (s *Service) isEnvAdmin(login string) bool {
+	return s.cfg.EnvAdmin != "" && normalizeLogin(login) == s.cfg.EnvAdmin
+}
+
 // AddUser makes a user as an admin, given no bundle: the way every user was made before roles were recorded.
 func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
 	return s.AddUserAs(ctx, actor, login, password, store.RoleAdmin, nil)
 }
 
-// AddUserAs makes a user with a role and the bundles it is given, by slug. The login is stored in lowercase;
-// one that is taken is store.ErrLoginTaken. A role outside the two is ErrBadRole, a slug that is no bundle is
-// ErrNoBundle, and a user of role user with no bundle is store.ErrUserNoBundle — each before anything is
-// written. The audit row is `user.add`, with the role and the slugs.
+// AddUserAs makes a user with a role and the bases it is given — each a slug, or `slug:level`; a bare slug is
+// at write. The login is stored in lowercase; one that is taken is store.ErrLoginTaken. A role outside the two
+// is ErrBadRole, a level outside the three is ErrBadLevel, a tool group outside the five is ErrBadToolGroup, a
+// slug that is no bundle is ErrNoBundle, and a user of role user with no bundle is store.ErrUserNoBundle — each
+// before anything is written. The audit row is `user.add`, with the role and the bases, each with its level and
+// the groups it names. The login the environment names the first administrator by, while CAPSA_ADMIN_PASSWORD is
+// set, is refused with ErrEnvAdmin: the start's assertion makes that account, and no hand makes it again.
 func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role string, slugs []string) (*store.User, error) {
+	if s.isEnvAdmin(login) {
+		return nil, ErrEnvAdmin
+	}
 	if !ValidLogin(login) {
 		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
 	}
@@ -420,7 +657,11 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 	if !ValidRole(role) {
 		return nil, ErrBadRole
 	}
-	ids, err := s.bundlesBySlug(ctx, role, slugs)
+	grants, err := ParseGrants(slugs)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := s.grantsBySlug(ctx, role, grants)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +670,7 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 		return nil, err
 	}
 	u, err := s.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: "user.add",
-		Extra: map[string]any{"login": normalizeLogin(login), "role": role, "bundles": slugList(slugs)}})
+		Extra: map[string]any{"login": normalizeLogin(login), "role": role, "bundles": grantNames(grants)}})
 	if err != nil {
 		return nil, wrap("add user", err)
 	}
@@ -439,8 +680,12 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 
 // SetUserRole sets a user's role, admin or user; the audit row `user.role` rides the request, with the login
 // and the role. A user given no bundle is not made a user (store.ErrUserNoBundle) and the last admin is never
-// demoted (store.ErrLastAdmin). A role already the user's writes nothing and no row.
+// demoted (store.ErrLastAdmin). A role already the user's writes nothing and no row. The administrator the
+// environment names is refused in both directions, its role being the setting's (ErrEnvAdmin).
 func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) error {
+	if s.isEnvAdmin(login) {
+		return ErrEnvAdmin
+	}
 	if !ValidRole(role) {
 		return ErrBadRole
 	}
@@ -455,29 +700,49 @@ func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) er
 		Extra: map[string]any{"login": u.Login, "role": role}}))
 }
 
-// SetUserBundles replaces the bundles a user is given, by slug; the audit row `user.bundles` rides the
-// request, with the login and the slugs. A slug that is no bundle is ErrNoBundle, before anything is written.
-// A user of role user keeps at least one: an empty list is store.ErrUserNoBundle. An admin's list may be
-// emptied. A grant is read at the next request of a live session: nobody signs in again.
+// SetUserBundles replaces the bases a user is given — each a slug, `slug:level` or `slug:level:groups`; a bare
+// slug is at write; the audit row `user.bundles` rides the request, with the login and the bases, each with its
+// level and the groups it names. The same list with the same levels and the same groups again moves nothing and
+// writes no row. A slug that is no bundle is ErrNoBundle, a level outside the three is ErrBadLevel and a tool
+// group outside the five is ErrBadToolGroup, before anything is written. A user of role user keeps at least
+// one: an empty list is store.ErrUserNoBundle. An admin's list may be emptied. A grant is read at the next
+// request of a live session: nobody signs in again.
 func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs []string) error {
+	grants, err := ParseGrants(slugs)
+	if err != nil {
+		return err
+	}
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
 		return err
 	}
-	ids, err := s.bundlesBySlug(ctx, u.Role, slugs)
+	ids, err := s.grantsBySlug(ctx, u.Role, grants)
 	if err != nil {
 		return err
 	}
 	return wrap("set user bundles", s.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: "user.bundles",
-		Extra: map[string]any{"login": u.Login, "bundles": slugList(slugs)}}))
+		Extra: map[string]any{"login": u.Login, "bundles": grantNames(grants)}}))
 }
 
-// bundlesBySlug resolves the slugs of a grant to the bundles' ids. A slug that is no bundle is ErrNoBundle,
-// and a user of role user given none is store.ErrUserNoBundle — both before anything is written. The list
-// is read once, whole: a slug is found by it as a token's is.
-func (s *Service) bundlesBySlug(ctx context.Context, role string, slugs []string) ([]string, error) {
-	slugs = slugList(slugs)
-	if len(slugs) == 0 {
+// UserGrants answers the bases a user is given with the level and the tool groups on each, in slug order: what
+// `capsa user bundles LOGIN` lists.
+func (s *Service) UserGrants(ctx context.Context, login string) ([]Grant, error) {
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Grant, 0, len(u.Bundles))
+	for _, g := range u.Bundles {
+		out = append(out, Grant{Slug: g.Slug, Level: g.Level, Groups: g.Groups})
+	}
+	return out, nil
+}
+
+// grantsBySlug resolves the bases of a grant to the bundles' ids, each with its level and its tool groups. A slug that is no
+// bundle is ErrNoBundle, and a user of role user given none is store.ErrUserNoBundle — both before anything
+// is written. The list is read once, whole: a slug is found by it as a token's is.
+func (s *Service) grantsBySlug(ctx context.Context, role string, grants []Grant) ([]store.Grant, error) {
+	if len(grants) == 0 {
 		if role == store.RoleUser {
 			return nil, store.ErrUserNoBundle
 		}
@@ -487,33 +752,21 @@ func (s *Service) bundlesBySlug(ctx context.Context, role string, slugs []string
 	if err != nil {
 		return nil, fmt.Errorf("resolve the bundles of a user: %w", err)
 	}
-	ids := make([]string, 0, len(slugs))
-	for _, slug := range slugs {
+	ids := make([]store.Grant, 0, len(grants))
+	for _, g := range grants {
 		found := false
 		for i := range bundles {
-			if bundles[i].Slug == slug {
-				ids = append(ids, bundles[i].ID)
+			if bundles[i].Slug == g.Slug {
+				ids = append(ids, store.Grant{ID: bundles[i].ID, Level: g.Level, Groups: g.Groups})
 				found = true
 				break
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+			return nil, fmt.Errorf("%w: %s", ErrNoBundle, g.Slug)
 		}
 	}
 	return ids, nil
-}
-
-// slugList is a list of slugs as a command gives it: trimmed, without a repeat and without the empty ones,
-// in their order.
-func slugList(slugs []string) []string {
-	out := make([]string, 0, len(slugs))
-	for _, slug := range slugs {
-		if slug = strings.TrimSpace(slug); slug != "" && !slices.Contains(out, slug) {
-			out = append(out, slug)
-		}
-	}
-	return out
 }
 
 // ListUsers answers every user, in login order, without a hash.
@@ -528,26 +781,42 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 	return users, nil
 }
 
-// SetUserPassword replaces a user's password; the audit row `user.passwd` rides the request. The user's
-// sessions live on: `capsa user disable` is what ends them.
-func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string) error {
+// SetUserPassword replaces a user's password and ends every session of the user — in the same transaction
+// as the hash, so a password changed for fear of a leak closes what the old one opened — unless
+// keepSessions is set: a rotation by a script keeps them. The audit row `user.passwd` rides the request and
+// carries how many sessions ended and `keep_sessions`: never a password, never a hash. It answers how many
+// sessions ended. The password of the administrator the environment names is the setting's, refused with
+// ErrEnvAdmin.
+func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string, keepSessions bool) (int, error) {
+	if s.isEnvAdmin(login) {
+		return 0, ErrEnvAdmin
+	}
 	if !ValidPassword(password) {
-		return ErrBadPassword
+		return 0, ErrBadPassword
 	}
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	h, err := hashPassword(password)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return wrap("set user password", s.repo.SetUserPassword(ctx, u.ID, h, &store.AuditRow{Actor: actor, Action: "user.passwd"}))
+	n, err := s.repo.SetUserPassword(ctx, u.ID, h, keepSessions, &store.AuditRow{Actor: actor, Action: "user.passwd"})
+	return n, wrap("set user password", err)
 }
 
 // SetUserDisabled disables a user or enables it again; a disabled user's sessions are deleted in the
-// same call, each with a row of its own. It answers how many sessions went.
+// same call, each with a row of its own. It answers how many sessions went. Disabling the
+// administrator the environment names is refused with ErrEnvAdmin; enabling it is a no-op success —
+// the start's assertion keeps the account enabled, and a hand's enable has nothing to do.
 func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disabled bool) (int, error) {
+	if s.isEnvAdmin(login) {
+		if !disabled {
+			return 0, nil
+		}
+		return 0, ErrEnvAdmin
+	}
 	u, err := s.userByLogin(ctx, login)
 	if err != nil {
 		return 0, err
@@ -564,6 +833,61 @@ func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disa
 	}
 	n, err := s.repo.DeleteUserSessions(ctx, u.ID, &store.AuditRow{Actor: actor, Action: "session.delete"})
 	return n, wrap("delete user sessions", err)
+}
+
+// AssertEnvAdmin asserts the administrator the environment names, at a start: the account of that login
+// exists, is an enabled admin, and its stored hash verifies against the password. A missing account is
+// made, a user is made an admin, a disabled one is enabled, and a password that does not verify is
+// replaced — the PBKDF2 computed only then. The rows carry the actor env:admin; an account already as
+// the settings say writes no row. A store that refuses one of these fails the start with its error:
+// the operator asked for the account by the setting.
+func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) error {
+	const op = "assert the administrator of the environment"
+	if !ValidLogin(login) {
+		return fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
+	}
+	if !ValidPassword(password) {
+		return ErrBadPassword
+	}
+	login = normalizeLogin(login)
+	u, err := s.repo.GetUserByLogin(ctx, login)
+	if errors.Is(err, store.ErrNotFound) {
+		h, err := hashPassword(password)
+		if err != nil {
+			return wrap(op, err)
+		}
+		if _, err := s.repo.CreateUserAs(ctx, login, h, store.RoleAdmin, nil, &store.AuditRow{Actor: envAdminActor,
+			Action: "user.add", Extra: map[string]any{"login": login, "role": store.RoleAdmin, "bundles": grantNames(nil)}}); err != nil {
+			return wrap(op, err)
+		}
+		return nil
+	}
+	if err != nil {
+		return wrap(op, err)
+	}
+	if u.Role != store.RoleAdmin {
+		if err := s.repo.SetUserRole(ctx, u.ID, store.RoleAdmin, &store.AuditRow{Actor: envAdminActor, Action: "user.role",
+			Extra: map[string]any{"login": u.Login, "role": store.RoleAdmin}}); err != nil {
+			return wrap(op, err)
+		}
+	}
+	if u.DisabledAt != nil {
+		if err := s.repo.SetUserDisabled(ctx, u.ID, false, &store.AuditRow{Actor: envAdminActor, Action: "user.enable"}); err != nil {
+			return wrap(op, err)
+		}
+	}
+	// The verification is one PBKDF2 of its own; the hash for the store is made only where it refused.
+	if !verifyPassword(u.PasswordHash, password) {
+		h, err := hashPassword(password)
+		if err != nil {
+			return wrap(op, err)
+		}
+		// The sessions of that account end with the password, as a password changed by a hand ends them.
+		if _, err := s.repo.SetUserPassword(ctx, u.ID, h, false, &store.AuditRow{Actor: envAdminActor, Action: "user.passwd"}); err != nil {
+			return wrap(op, err)
+		}
+	}
+	return nil
 }
 
 // ExpireSessions is the janitor's pass: the sessions whose end has passed are removed, at most a page of them.

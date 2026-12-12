@@ -99,11 +99,13 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// meView is who the session belongs to: the console asks it first. The bundles the session may see are
-// GET /api/admin/bundles, which answers a restricted session its bundles alone.
+// meView is who the session belongs to: the console asks it first. The bases are the user's grants, each with
+// its level on it — absent under one who holds none. The bases the session may see are GET /api/admin/bundles,
+// which answers a member their bases alone, each with the caller's level.
 type meView struct {
-	Login string `json:"login"`
-	Role  string `json:"role"`
+	Login string          `json:"login"`
+	Role  string          `json:"role"`
+	Bases []service.Grant `json:"bases,omitempty"`
 }
 
 // me answers the login and the role of the session the cookie carries, a user's as an admin's. A bearer
@@ -128,5 +130,9 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, meView{Login: u.Login, Role: u.Role})
+	bases := make([]service.Grant, 0, len(u.Bundles))
+	for _, g := range u.Bundles {
+		bases = append(bases, service.Grant{Slug: g.Slug, Level: g.Level, Groups: g.Groups})
+	}
+	httpx.WriteJSON(w, http.StatusOK, meView{Login: u.Login, Role: u.Role, Bases: bases})
 }

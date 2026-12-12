@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -18,7 +19,7 @@ import (
 // console's session cookie: a bearer token has no place in a browser. The token's bundle restriction
 // holds on every route: a foreign bundle answers 404 on a read and on a write, like an unknown one.
 // What the API has is the table below (routes), the document built from it (docs/api/openapi.yaml,
-// openapi.go) and the index a token reads first.
+// openapi.go; served at two paths, openapi_serve.go) and the index a token reads first.
 
 // V1Prefix is where the HTTP API for automations is mounted.
 const V1Prefix = "/api/v1"
@@ -53,9 +54,10 @@ func withComma(n int) string {
 // paramLimit is the query parameter every page has: its size.
 const paramLimit = "limit"
 
-// route is one line of the table: a method, a pattern under a prefix, the handler, and where the line
-// is mounted: under /api/admin behind the admin scope, under /api/v1 behind the least scope that fits
-// it, or under both. A planned line (none today) is in the table and in the document and mounted nowhere.
+// route is one line of the table: a method, a pattern under a prefix, the handler, where the line
+// is mounted — under /api/admin behind the admin scope, under /api/v1 behind the least scope that fits
+// it, or under both — and the tool group the line belongs to. A planned line (none today) is in the table and
+// in the document and mounted nowhere.
 type route struct {
 	method, pattern string
 	scope           string
@@ -63,22 +65,33 @@ type route struct {
 	admin, v1       bool
 	planned         bool
 	doc             *opDoc
+	// group is the tool group the line is the HTTP face of, and the door of the tool groups holds a caller's
+	// groups to it (holding): memory unless the line says otherwise.
+	group string
 }
 
-// adminOnly is a line of the admin API alone.
+// adminOnly is a line of the admin API alone, of the memory group unless of says otherwise.
 func adminOnly(method, pattern string, h http.HandlerFunc) route {
-	return route{method: method, pattern: pattern, h: h, admin: true}
+	return route{method: method, pattern: pattern, h: h, admin: true, group: mcp.GroupMemory}
 }
 
 // both is a line mounted on both APIs: /api/admin behind the admin scope, /api/v1 behind scope, with
 // the document's d (never nil).
 func both(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
-	return route{method: method, pattern: pattern, scope: scope, h: h, admin: true, v1: true, doc: d}
+	return route{method: method, pattern: pattern, scope: scope, h: h, admin: true, v1: true, doc: d, group: mcp.GroupMemory}
 }
 
 // v1Only is a line of /api/v1 alone.
 func v1Only(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
-	return route{method: method, pattern: pattern, scope: scope, h: h, v1: true, doc: d}
+	return route{method: method, pattern: pattern, scope: scope, h: h, v1: true, doc: d, group: mcp.GroupMemory}
+}
+
+// of is the line as the tool group's: the door holds a caller to the group on this line and nowhere else —
+// a second list of routes by group is never written. A line is a value of the table's literal: no pointer
+// names it there.
+func (rt route) of(group string) route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
+	rt.group = group
+	return rt
 }
 
 // routes is the one table of routes: /api/admin mounts every line of its own; /api/v1 mounts the lines
@@ -88,6 +101,15 @@ func (h *Handler) routes() []route {
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
 		adminOnly("DELETE", "/bundles/{slug}", h.deleteBundle),
+		both("POST", "/bundles/{slug}/import", store.ScopeWrite, h.importBundle, &opDoc{summary: "A bundle imported: a tar archive in gzip in the body, unpacked and imported as a directory on the server would be", kind: "bundles", archive: true,
+			answer: reflect.TypeFor[*service.ImportStats](),
+			query: []queryDoc{{"prune", typeBoolean, "remove the concepts the archive no longer holds: true or 1"}, {"wrap", typeBoolean, "turn the plain markdown files (no type) into concepts: true or 1"},
+				{"yes", typeBoolean, "let prune delete more than a tenth of what an import gave, and store a file that conflicts with what capsa holds: true or 1"},
+				{"allow-secrets", typeBoolean, "store the archive although a line of it looks like a secret: true or 1"}, {"exclude", typeString, "a name at any depth or a directory with its tree, left out; repeats"}},
+			refuses: "an archive that is not one or that ends early, an entry that is not a regular file or a directory, a name that is not a plain relative path, an exclude the scan cannot read, a bundle whose line looks like a secret (allow-secrets stores it as written); 415 a body of another content type"}),
+		both("GET", "/bundles/{slug}/export", store.ScopeRead, h.exportBundle, &opDoc{summary: "A bundle as a tar archive in gzip, streamed: what capsa export writes into a directory", kind: "bundles", archive: true,
+			query:   []queryDoc{{"since", typeInteger, "the cursor of an earlier export: only what the change feed named since; absent is the whole bundle"}},
+			refuses: "a since that is not a cursor"}),
 		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts", kind: kindConcepts, answer: reflect.TypeFor[conceptListView](),
 			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", typeBoolean, "deprecated concepts too: true"},
 				{"sort", typeString, "orders the listing by a concept's reads — use, opened, shown (the two legs together), last_read (the later of the two stamps) or path — and pages it; each row then carries reads. use is a key to sort by, never a verdict"},
@@ -121,36 +143,36 @@ func (h *Handler) routes() []route {
 		// The release check: what the last check read, and one asked now.
 		adminOnly("GET", "/update", h.update),
 		adminOnly("POST", "/update/check", h.checkUpdate),
-		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, &opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}),
+		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, &opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}).of(mcp.GroupLint),
 		both("POST", "/bundles/{slug}/lint/fix", store.ScopeWrite, h.lintFix, &opDoc{summary: "The safe fixes: a dry run unless the body says apply", kind: "lint",
-			body: reflect.TypeFor[lintFixBody](), answer: reflect.TypeFor[lintFixView]()}),
+			body: reflect.TypeFor[lintFixBody](), answer: reflect.TypeFor[lintFixView]()}).of(mcp.GroupLint),
 		both("GET", "/bundles/{slug}/hygiene", store.ScopeRead, h.bundleHygiene, &opDoc{summary: "The hygiene of a stored bundle: where its mess is, by folder, type and writer", kind: "lint",
-			answer: reflect.TypeFor[hygieneView]()}),
+			answer: reflect.TypeFor[hygieneView]()}).of(mcp.GroupLint),
 		both("GET", "/bundles/{slug}/tasks", store.ScopeRead, h.listTasks, &opDoc{summary: "A bundle's tasks, one page", kind: kindTasks, answer: reflect.TypeFor[taskListView](),
-			query: []queryDoc{{keyStatus, typeString, "one status"}, {"prefix", typeString, "the paths under it"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped"}}}),
-		adminOnly("GET", "/bundles/{slug}/tasks/board", h.taskBoard),
-		adminOnly("POST", "/bundles/{slug}/tasks/move", h.taskMove),
-		adminOnly("GET", "/bundles/{slug}/tasks/edit", h.taskForm),
-		adminOnly("POST", "/bundles/{slug}/tasks/edit", h.taskEdit),
+			query: []queryDoc{{keyStatus, typeString, "one status"}, {"prefix", typeString, "the paths under it"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped"}}}).of(mcp.GroupTasks),
+		adminOnly("GET", "/bundles/{slug}/tasks/board", h.taskBoard).of(mcp.GroupTasks),
+		adminOnly("POST", "/bundles/{slug}/tasks/move", h.taskMove).of(mcp.GroupTasks),
+		adminOnly("GET", "/bundles/{slug}/tasks/edit", h.taskForm).of(mcp.GroupTasks),
+		adminOnly("POST", "/bundles/{slug}/tasks/edit", h.taskEdit).of(mcp.GroupTasks),
 		both("POST", "/bundles/{slug}/tasks", store.ScopeWrite, h.createTask, &opDoc{summary: "A task created", kind: kindTasks, status: http.StatusCreated,
-			body: reflect.TypeFor[taskCreateBody](), answer: reflect.TypeFor[taskCreatedView]()}),
+			body: reflect.TypeFor[taskCreateBody](), answer: reflect.TypeFor[taskCreatedView]()}).of(mcp.GroupTasks),
 		// A transition names its action in the path and the task in the body:
 		// a task's path cannot be followed by a literal.
-		both("POST", "/bundles/{slug}/tasks/claim", store.ScopeWrite, h.claimTask, &opDoc{summary: "A task claimed, and the lease renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}),
+		both("POST", "/bundles/{slug}/tasks/claim", store.ScopeWrite, h.claimTask, &opDoc{summary: "A task claimed, and the lease renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}).of(mcp.GroupTasks),
 		both("POST", "/bundles/{slug}/tasks/claim-next", store.ScopeWrite, h.claimNextTask, &opDoc{summary: "The next ready task claimed; task null when none is", kind: kindTasks,
-			body: reflect.TypeFor[claimNextBody](), answer: reflect.TypeFor[claimView]()}),
-		both("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, h.renewTask, &opDoc{summary: "The lease of a claimed task renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}),
-		both("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, h.completeTask, &opDoc{summary: "A claimed task completed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		both("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, h.failTask, &opDoc{summary: "A claimed task failed, with its reason", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{summary: "A claimed task released; an optional handoff is left in its journal", kind: kindTasks, body: reflect.TypeFor[taskReleaseBody](), answer: reflect.TypeFor[taskReleaseView]()}),
-		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, &opDoc{summary: "An open task cancelled", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, &opDoc{summary: "A closed task reopened", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}),
-		adminOnly("POST", "/bundles/{slug}/tasks/reorder", h.reorderTask),
+			body: reflect.TypeFor[claimNextBody](), answer: reflect.TypeFor[claimView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, h.renewTask, &opDoc{summary: "The lease of a claimed task renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, h.completeTask, &opDoc{summary: "A claimed task completed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, h.failTask, &opDoc{summary: "A claimed task failed, with its reason", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{summary: "A claimed task released; an optional handoff is left in its journal", kind: kindTasks, body: reflect.TypeFor[taskReleaseBody](), answer: reflect.TypeFor[taskReleaseView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, &opDoc{summary: "An open task cancelled", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, &opDoc{summary: "A closed task reopened", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
+		adminOnly("POST", "/bundles/{slug}/tasks/reorder", h.reorderTask).of(mcp.GroupTasks),
 		// The journal of a task: the path is in the query and in the body.
 		both("GET", "/bundles/{slug}/tasks/notes", store.ScopeRead, h.listTaskNotes, &opDoc{summary: "A page of a task's journal, the newest note first", kind: kindTasks, answer: reflect.TypeFor[taskNotesView](),
-			query: []queryDoc{{keyPath, typeString, "the task's path"}, {"before", typeInteger, "the id of the note the page follows; 0 the head"}, {paramLimit, typeInteger, defaultPageDoc}}}),
+			query: []queryDoc{{keyPath, typeString, "the task's path"}, {"before", typeInteger, "the id of the note the page follows; 0 the head"}, {paramLimit, typeInteger, defaultPageDoc}}}).of(mcp.GroupTasks),
 		both("POST", "/bundles/{slug}/tasks/notes", store.ScopeWrite, h.addTaskNote, &opDoc{summary: "A note appended to a task's journal", kind: kindTasks, status: http.StatusCreated,
-			body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskNoteView]()}),
+			body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskNoteView]()}).of(mcp.GroupTasks),
 		adminOnly("GET", "/tokens", h.listTokens),
 		adminOnly("POST", "/tokens", h.createToken),
 		adminOnly("DELETE", "/tokens/{id}", h.revokeToken),
@@ -187,16 +209,22 @@ func viaV1(r *http.Request) bool {
 	return door == APIVersion
 }
 
-// v1IndexView is the index's answer: the version, and the routes the calling
+// v1IndexView is the index's answer: the version, the routes the calling
 // token may call — a method, a path and a scope each. A scope absent is a
-// route of every active token. The document itself is in the repository
-// (docs/api/openapi.yaml): no route serves it.
+// route of every active token — and the two paths the document of them is
+// served at, to the same callers (openapi_serve.go).
 type v1IndexView struct {
-	Version string        `json:"version"`
-	Routes  []v1RouteView `json:"routes"`
-	Planned []v1RouteView `json:"planned,omitempty"`
+	Version  string        `json:"version"`
+	Routes   []v1RouteView `json:"routes"`
+	Planned  []v1RouteView `json:"planned,omitempty"`
+	Document []string      `json:"document"`
 	// NotInV1 names what the door has not ...
 	NotInV1 []string `json:"not_in_v1"`
+}
+
+// openAPIPaths is where the document of /api/v1 is served, in the index.
+func openAPIPaths() []string {
+	return []string{OpenAPIYAMLPath, OpenAPIJSONPath}
 }
 
 // v1RouteView is one route of the index.
@@ -211,7 +239,7 @@ type v1RouteView struct {
 // allow, and the ones planned that it would be allowed once they are built.
 func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
-	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{},
+	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
 			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the pulse, the link graph, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {
@@ -219,6 +247,9 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if tok != nil && rt.scope != "" && !tok.HasScope(rt.scope) {
+			continue
+		}
+		if !h.svc.HoldsGroup(tok, rt.group) { // the door answers a route of a group the token lacks 403
 			continue
 		}
 		line := v1RouteView{Method: rt.method, Path: publicPath(rt.pattern), Scope: rt.scope, Summary: rt.doc.summary}

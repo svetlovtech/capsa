@@ -89,8 +89,10 @@ func (in *initOptions) asking() bool {
 }
 
 // setup asks the way of this home and sets what the flags would have set: --yes over a home that
-// holds an env file, the port, and --docker or --database. It runs before anything is read of the
-// home and written: a quit leaves nothing behind, and an address built here is in memory alone.
+// holds an env file, the port, --docker or --database, the embeddings and the reranker, and the clients found
+// on this machine. It runs before
+// anything is read of the home and written: a quit leaves nothing behind, and an address or a key built
+// here is in memory alone.
 func (in *initOptions) setup(ctx context.Context, r initRunner, envPath string, changed func(string) bool) error {
 	feed, stop := initInterrupt()
 	defer stop()
@@ -110,7 +112,13 @@ func (in *initOptions) setup(ctx context.Context, r initRunner, envPath string, 
 			return err
 		}
 	}
-	return in.askDatabase(ask, offered)
+	if err := in.askDatabase(ask, offered); err != nil {
+		return err
+	}
+	if err := in.askProviders(ctx, ask); err != nil {
+		return err
+	}
+	return in.askClients(ask)
 }
 
 // askAgain asks over a home that holds an env file: a yes is --yes's rule, a no ends the setup.
@@ -393,27 +401,28 @@ func (a *lineAsker) secret(question string) (string, error) {
 }
 
 func (a *lineAsker) confirm(question string, def bool) (bool, error) {
-	hint := "y/N"
-	if def {
-		hint = "Y/n"
+	for {
+		hint := "y/N"
+		if def {
+			hint = "Y/n"
+		}
+		_, _ = fmt.Fprintf(a.out, "%s [%s]: ", question, hint)
+		line, err := a.answer()
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(line) {
+		case "":
+			return def, nil
+		case "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		case "q":
+			return false, initQuit("q")
+		}
+		a.say("answer y or n, or press Enter")
 	}
-	_, _ = fmt.Fprintf(a.out, "%s [%s]: ", question, hint)
-	line, err := a.answer()
-	if err != nil {
-		return false, err
-	}
-	switch strings.ToLower(line) {
-	case "":
-		return def, nil
-	case "y", "yes":
-		return true, nil
-	case "n", "no":
-		return false, nil
-	case "q":
-		return false, initQuit("q")
-	}
-	a.say("answer y or n, or press Enter")
-	return a.confirm(question, def)
 }
 
 // answer reads a line while the interrupt is watched. A read the interrupt leaves waits for the

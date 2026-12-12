@@ -76,6 +76,16 @@ const envDatabaseURL = "CAPSA_DATABASE_URL"
 // bridge from stdio to its /mcp, and no database is opened. It is no secret: it may not carry user information.
 const envServerURL = "CAPSA_SERVER_URL"
 
+// The first administrator is a setting: CAPSA_ADMIN_LOGIN (admin by default) names the account and
+// CAPSA_ADMIN_PASSWORD its password; at every start the server asserts the account against them. The
+// password unset names no account, and nothing is asserted.
+const (
+	envAdminLogin    = "CAPSA_ADMIN_LOGIN"
+	envAdminPassword = "CAPSA_ADMIN_PASSWORD"
+	// defaultAdminLogin is the login the assertion uses when the setting names none.
+	defaultAdminLogin = "admin"
+)
+
 // Database is one PostgreSQL database of the table, meant for content. The home is not among them.
 type Database struct {
 	// Name is how a bundle's slug names it: 1 to 32 runes of a-z, 0-9, - and _, and never "home".
@@ -115,6 +125,15 @@ type Config struct {
 	// credentials. The home — the database CAPSA_DATABASE_URL names, which holds the installation — is not among
 	// them; nil when none is named.
 	Databases []Database
+	// AdminLogin is the login of the first administrator (CAPSA_ADMIN_LOGIN): the login the start's
+	// assertion works on, "admin" when the setting names none. AdminPassword decides whether the
+	// account is named at all.
+	AdminLogin string
+	// AdminPassword is the password of the first administrator (CAPSA_ADMIN_PASSWORD): set, the start
+	// asserts the account of AdminLogin against it and the account's hand changes are refused; empty,
+	// nothing is asserted and nothing is protected. A secret: masked wherever capsa shows it, and in
+	// no log line.
+	AdminPassword string
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR): loopback by default, exposed deliberately, behind TLS.
 	HTTPAddr string
 	// LogLevel is debug, info, warn or error; LogFormat is text or json.
@@ -153,6 +172,10 @@ type Config struct {
 	// chunk's words are normalised at the write into `text_norm`, under an index of their
 	// own. Off is the word search over a chunk's text as it was written.
 	FTSNorm bool
+	// IndexBuildMem is the memory the build of the vector index takes for itself alone
+	// (CAPSA_INDEX_BUILD_MEM): a size with its unit spelled — 64MB, 512mb, 1GB — read in
+	// any case and sent as the server spells it. Unset, the server's own value stands.
+	IndexBuildMem string
 	// UpdateCheck is whether `capsa serve` asks GitHub whether a newer release is
 	// out (CAPSA_UPDATE_CHECK=off turns it off): the one call capsa makes on its
 	// own to a third party — a GET that carries its version and nothing else.
@@ -372,6 +395,8 @@ func defaultConfig() Config {
 	return Config{
 		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
 		ServerURL:                  strings.TrimSpace(os.Getenv(envServerURL)),
+		AdminLogin:                 envOr(envAdminLogin, defaultAdminLogin),
+		AdminPassword:              os.Getenv(envAdminPassword),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
 		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
@@ -444,6 +469,26 @@ func (c *Config) readEmbeddings() error {
 	return nil
 }
 
+// indexBuildMemUnits are the units CAPSA_INDEX_BUILD_MEM takes, each by the server's own spelling: the server reads
+// a unit by case — `512mb` and `64KB` it refuses (PostgreSQL 17, 2026-12-11) — so capsa reads one in any case and
+// gives the build the server's.
+var indexBuildMemUnits = map[string]string{"kb": "kB", "mb": "MB", "gb": "GB", "tb": "TB"}
+
+// indexBuildMem is the value of CAPSA_INDEX_BUILD_MEM as the build sends it: empty — the server's own value stands —
+// or a number and its unit. ok is false for any other shape, and the value is given back as written: a number alone
+// is kilobytes to the server. The value reaches it as a parameter, never as a piece of a statement.
+func indexBuildMem(v string) (value string, ok bool) {
+	digits := len(v) - len(strings.TrimLeft(v, "0123456789"))
+	if digits == 0 || digits == len(v) {
+		return v, v == ""
+	}
+	unit, known := indexBuildMemUnits[strings.ToLower(v[digits:])]
+	if !known {
+		return v, false
+	}
+	return v[:digits] + unit, true
+}
+
 // readSearch reads the word search's normalisation: on until CAPSA_FTS_NORM turns it off.
 func (c *Config) readSearch() error {
 	c.FTSNorm = true
@@ -457,9 +502,11 @@ func (c *Config) readSearch() error {
 	return nil
 }
 
-// readWorker reads the settings of the worker's passes: the interval, the task lease and the query log's retention.
+// readWorker reads the settings of the worker's passes: the interval, the task lease and the query log's retention
+// — and the memory the build of the vector index takes, which stands with them under CAPSA_INDEX_.
 func (c *Config) readWorker() error {
 	var err error
+	c.IndexBuildMem, _ = indexBuildMem(os.Getenv("CAPSA_INDEX_BUILD_MEM"))
 	if c.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
 		return err
 	}
@@ -571,6 +618,28 @@ func (c *Config) readDatabases() error {
 	return c.validateDatabases()
 }
 
+// validateAdmin: the first administrator's settings are inside their rules — the login a login can be, and,
+// when the password is set, a password in its bounds. A password's value is never echoed, and an unset one
+// asserts nothing.
+func (c *Config) validateAdmin() error {
+	if c.AdminLogin != "" && !service.ValidLogin(c.AdminLogin) {
+		return fmt.Errorf("%s must be a login of 1 to 64 bytes of letters, digits, '.', '_', '@' and '-'", envAdminLogin)
+	}
+	if c.AdminPassword != "" && !service.ValidPassword(c.AdminPassword) {
+		return fmt.Errorf("%s must be 8 to 1024 bytes", envAdminPassword)
+	}
+	return nil
+}
+
+// EnvAdminLogin is the login of the first administrator: the setting's value, or the default when it names
+// none. The password decides whether the account is named at all.
+func (c *Config) EnvAdminLogin() string {
+	if c.AdminLogin == "" {
+		return defaultAdminLogin
+	}
+	return c.AdminLogin
+}
+
 // validateDatabases: each name, no name twice and each address a connection string in the URL form — the rule a
 // load holds, so a Config built by hand is held to it too.
 func (c *Config) validateDatabases() error {
@@ -645,6 +714,9 @@ func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 
 // Validate refuses a configuration the server cannot run with.
 func (c *Config) Validate() error {
+	if err := c.validateAdmin(); err != nil {
+		return err
+	}
 	if err := c.validateDatabases(); err != nil {
 		return err
 	}
@@ -761,11 +833,14 @@ func removedSettings() []string {
 }
 
 // validateDatabase: the width is in the range a provider takes, and one the
-// vector index can be built at.
+// vector index can be built at; the memory of its build is a size.
 func (c *Config) validateDatabase() error {
 	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d: the vector index takes up to 2,000 dimensions — ask the model for fewer",
 			minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
+	}
+	if _, ok := indexBuildMem(c.IndexBuildMem); !ok {
+		return fmt.Errorf("CAPSA_INDEX_BUILD_MEM must be a size with its unit — kB, MB, GB, TB — or empty, got %q", c.IndexBuildMem)
 	}
 	return nil
 }
@@ -931,11 +1006,13 @@ const startTimeout = 2 * time.Minute
 // the setting's name, and no error carries the address: the server's message is left at the store, and its code
 // alone stands in its place.
 func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, ReadLedger, error) {
-	db, err := postgres.Open(c.DatabaseURL)
+	db, err := postgres.OpenWithNotices(c.DatabaseURL)
 	if err != nil {
 		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", envDatabaseURL, err)
 	}
-	st, facts, err := openStore(ctx, db, c.VectorWidth())
+	// A Config built by hand may carry a unit in any case: the build is given the server's spelling.
+	buildMem, _ := indexBuildMem(c.IndexBuildMem)
+	st, facts, err := openStore(ctx, db, c.VectorWidth(), postgres.Options{IndexBuildMem: buildMem})
 	if err != nil {
 		_ = db.Close()
 		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", envDatabaseURL, doorWord(err))
@@ -964,12 +1041,12 @@ type ReadLedger func(ctx context.Context) (applied, pending []int, err error)
 
 // openStore is NewStore on an open database: what a start asks of it, then the ledger and the index of the
 // vector search at the width given — none built with no width, as without an embeddings provider.
-func openStore(ctx context.Context, db *sql.DB, width uint) (store.Store, postgres.Facts, error) {
+func openStore(ctx context.Context, db *sql.DB, width uint, opts postgres.Options) (store.Store, postgres.Facts, error) {
 	facts, err := reachDatabase(ctx, db)
 	if err != nil {
 		return nil, postgres.Facts{}, err
 	}
-	st, err := toSchema(ctx, db, width)
+	st, err := toSchemaWith(ctx, db, width, opts)
 	if err != nil {
 		return nil, postgres.Facts{}, err
 	}
@@ -995,9 +1072,14 @@ func reachDatabase(ctx context.Context, db *sql.DB) (postgres.Facts, error) {
 // toSchema brings the database to the schema this binary carries and builds the index of the vector search at
 // the width given, under one bound: a statement left half-way by its end is taken back with its transaction.
 func toSchema(ctx context.Context, db *sql.DB, width uint) (store.Store, error) {
+	return toSchemaWith(ctx, db, width, postgres.Options{})
+}
+
+// toSchemaWith is toSchema with what a store is opened with: the memory of the vector index's build.
+func toSchemaWith(ctx context.Context, db *sql.DB, width uint, opts postgres.Options) (store.Store, error) {
 	start, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
-	st, err := postgres.NewDim(start, db, width)
+	st, err := postgres.NewDimWith(start, db, width, opts)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // as reachDatabase's
 	}
@@ -1095,19 +1177,25 @@ func httpURL(raw string) error {
 
 // NewService builds the service the server and the CLI share, so that a search
 // or a claim over stdio is what it is over HTTP. It holds the store as the interface: whatever door it came by.
+// With CAPSA_ADMIN_PASSWORD set the service protects the account of CAPSA_ADMIN_LOGIN from every
+// hand's change; with it unset no account is named and none is protected.
 func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
 	reranker, err := c.NewReranker()
 	if err != nil {
 		return nil, err
 	}
-	return service.New(st, provider, logger, service.Config{
+	svcCfg := service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
 		Tools:                c.Tools,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
-	}), nil
+	}
+	if c.AdminPassword != "" {
+		svcCfg.EnvAdmin = c.EnvAdminLogin()
+	}
+	return service.New(st, provider, logger, svcCfg), nil
 }
 
 // NewProvider builds the embeddings provider: nil (no vector search) when no
