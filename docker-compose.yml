@@ -75,12 +75,11 @@
 services:
   capsa-db:
     # The database capsa runs in: PostgreSQL 17 with pgvector and pg_textsearch
-    # (Dockerfile.db builds it; the image db-image.yml publishes as
-    # ghcr.io/svetlovtech/capsa-pg, whose alias is the name pinned here until
-    # the first list under the new name). Pinned by its digest, never a moving
+    # (Dockerfile.db builds it; db-image.yml publishes it as
+    # ghcr.io/svetlovtech/capsa-pg). Pinned by its digest, never a moving
     # tag. The data is kept on a named volume mounted
     # where the image has its own directory, /var/lib/postgresql/data.
-    image: ghcr.io/svetlovtech/capsa-db@sha256:4d33dbef33730499f5f5cb8e953dd4dc8a1ba4d1b80d1062effcffb09608db23
+    image: ghcr.io/svetlovtech/capsa-pg@sha256:c1b6c601b1d5aa64476d9f9f439f26125406e117710986ec35f267a2dbab3add
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
