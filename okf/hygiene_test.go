@@ -88,6 +88,8 @@ func TestHygieneOf(t *testing.T) {
 	assert.Equal(t, 3, h.NoDescription, "joy, deploy, notes")
 	assert.Equal(t, 4, h.Unverified, "deploy, notes, the glossary, the task")
 	assert.Equal(t, 1, h.Stale)
+	assert.Zero(t, h.SupersessionLoops, "nothing in the bundle is deprecated")
+	assert.Zero(t, h.LinksToDeprecated)
 	assert.Equal(t, 1, h.DanglingLinks)
 	assert.Equal(t, 1, h.MissingTargets)
 	assert.Equal(t, []MissingTarget{{Target: "run/gone.md", References: 1}}, h.MostWanted)
@@ -116,6 +118,25 @@ func TestHygieneOf(t *testing.T) {
 	assert.Equal(t, h, again)
 }
 
+// A supersession that reaches no current concept and a current concept's link to a deprecated one are counted by
+// their rules: a finding on each deprecated concept of the loop, one on the current concept that links there, and
+// none for a chain that ends in a current concept.
+func TestHygieneCountsASupersession(t *testing.T) {
+	files := map[string]string{
+		aName: concept(retired("A retired note", "b.md"), "# A\n"),
+		bName: concept(retired("Another retired note", "a.md"), "# B\n"),
+		cName: concept(retired("A note moved twice", "d.md"), "# C\n"),
+		dName: concept(titled("Where the note moved"), "# D\n\nSee [the first place](a.md).\n"),
+	}
+	b, err := ScanBundleWith(writeBundle(t, files), ScanBundleOptions{Lenient: true})
+	require.NoError(t, err)
+	rep, err := LintBundle(b, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	h := HygieneOf("kb", rep, FactsOf(b.Concepts))
+	assert.Equal(t, 2, h.SupersessionLoops, "a and b close on each other; c's chain ends in d, which is current")
+	assert.Equal(t, 1, h.LinksToDeprecated, "d's link to a")
+}
+
 // An empty bundle and a nil report answer an empty summary: every list is a list, never null, and nothing carries a body, a title or a key's value.
 func TestHygieneOfNothing(t *testing.T) {
 	h := HygieneOf("empty", &LintReport{}, nil)
@@ -127,7 +148,7 @@ func TestHygieneOfNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"bundle":"empty","concepts":0,"current":0,"errors":0,"warnings":0,"infos":0,"islands":0,
 		"unknown_keys":0,"giants":0,"one_word_titles":0,"shared_titles":0,"no_description":0,"unverified":0,
-		"stale":0,"dangling_links":0,"missing_targets":0,"most_wanted":[],"keys":[],"by_folder":[],"by_type":[],"by_writer":[]}`, string(raw))
+		"stale":0,"supersession_loops":0,"links_to_deprecated":0,"dangling_links":0,"missing_targets":0,"most_wanted":[],"keys":[],"by_folder":[],"by_type":[],"by_writer":[]}`, string(raw))
 }
 
 // The summary's JSON is the shape the service answers, in its key order; the backlog is not in it, the store adds that.
@@ -136,8 +157,8 @@ func TestHygieneSummaryJSON(t *testing.T) {
 	raw, err := json.Marshal(HygieneOf("kb", rep, FactsOf(b.Concepts)))
 	require.NoError(t, err)
 	keys := []string{"bundle", "concepts", "current", "errors", "warnings", "infos", "islands", "unknown_keys", "giants",
-		"one_word_titles", "shared_titles", "no_description", "unverified", "stale", "dangling_links", "missing_targets",
-		"most_wanted", "keys", "by_folder", "by_type", "by_writer"}
+		"one_word_titles", "shared_titles", "no_description", "unverified", "stale", "supersession_loops", "links_to_deprecated",
+		"dangling_links", "missing_targets", "most_wanted", "keys", "by_folder", "by_type", "by_writer"}
 	var doc map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(raw, &doc))
 	for _, k := range keys {

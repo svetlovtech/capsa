@@ -1417,6 +1417,10 @@ paths:
                     type: integer
                   stale:
                     type: integer
+                  supersession_loops:
+                    type: integer
+                  links_to_deprecated:
+                    type: integer
                   dangling_links:
                     type: integer
                   missing_targets:

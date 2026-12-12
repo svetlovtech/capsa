@@ -1011,7 +1011,8 @@ func TestHealthTool(t *testing.T) {
 	f.put(t, opsBundle, "howto/old", "---\ntype: How-to\ntitle: An old file\ndescription: D.\nstale_after: 2020-01-01\n---\n# Old\n\nSee [clean](clean.md).\n")
 	f.put(t, opsBundle, "notes/giant", "---\ntype: Note\ntitle: A giant\ndescription: D.\n---\n# Giant\n\n"+strings.Repeat("x", okf.GiantBodyBytes)+"\n")
 	f.put(t, opsBundle, "notes/orphan", "---\ntype: Note\ntitle: An orphan\ndescription: D.\n---\n# Orphan\n\nAlone.\n")
-	figures := map[string]any{"concepts": 6, "current": 6, "islands": 2, "giants": 1, "dangling_links": 1, "missing_targets": 1, "stale": 1, "no_description": 1}
+	figures := map[string]any{"concepts": 6, "current": 6, "islands": 2, "giants": 1, "dangling_links": 1, "missing_targets": 1, "stale": 1, "no_description": 1,
+		"supersession_loops": 0, "links_to_deprecated": 0}
 	lineFigures := []string{"concepts", "current", "islands", "giants", "dangling_links", "missing_targets", "stale"}
 	block := e.must(toolMemoryHealth, `{"bundle":"ops"}`)
 	hyg := block["hygiene"].(map[string]any)
@@ -1043,6 +1044,7 @@ func TestHealthTool(t *testing.T) {
 	for _, k := range lineFigures {
 		assert.Equal(t, hyg[k], line[k], "a line carries %s", k)
 	}
+	assert.NotContains(t, line, "supersession_loops", "a line carries the figures it always did: the lifecycle's two counts are the summary's alone")
 	assert.NotContains(t, line, "by_folder", "the figures alone")
 	assert.NotContains(t, list, "hygiene")
 
