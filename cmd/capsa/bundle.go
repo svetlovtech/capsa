@@ -181,7 +181,7 @@ type importReport struct {
 	// or when the import went to a server, where the statistics are not this command's to make.
 	Analyzed bool `json:"analyzed"`
 	// Indexing is who embeds the chunks left pending: "server" for an import that went to a server — its
-	// worker's — and absent when the command embedded them itself or left them (--no-index).
+	// worker's — and absent when the command embedded them itself or was told to leave them (--index=false).
 	Indexing string `json:"indexing,omitempty"`
 	// Error is set when the run stopped: what was stored stands.
 	Error string `json:"error,omitempty"`

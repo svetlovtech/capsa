@@ -65,9 +65,12 @@ type remote struct {
 	token string
 }
 
-// clientOf is the door of the server for a command that walks through it — the configuration named it.
-// A token is required, as `capsa mcp` requires one.
+// clientOf is the door of the server for a command that walks through it: one door at a time — a database
+// and a server both named is refused, as `capsa mcp` refuses it — and a token, as `capsa mcp` requires one.
 func (c *cli) clientOf() (*remote, error) {
+	if err := c.cfg.OneDoor(); err != nil {
+		return nil, usagef("%s", err)
+	}
 	plain := strings.TrimSpace(os.Getenv(tokenEnv))
 	if plain == "" {
 		return nil, usagef("%s is required against a server: mint a token where the database is "+
@@ -148,8 +151,8 @@ func importRemote(cmd *cobra.Command, c *cli, dir, slug string, opts service.Imp
 		return fmt.Errorf("import: %w", err)
 	}
 	if links > 0 {
-		return fmt.Errorf("import: the directory holds %d symbolic link(s): over HTTP an import carries files alone — "+
-			"import it where the database is, or remove the link(s)", links)
+		return fmt.Errorf("import: over HTTP an import carries files alone: import it where the database is, "+
+			"or remove the link — the directory holds %d", links)
 	}
 	st, err := cl.postArchive(cmd, slug, importQuery(opts), dir)
 	if err != nil {
