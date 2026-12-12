@@ -13,7 +13,8 @@ import (
 
 // The searches' suite over the PostgreSQL store: the vector search, the word search, the literal lookup, the
 // word search's opt-in normalisation, whose index the store builds at its switch, the created range, the updated
-// range, the frontmatter filter, the tags' two ways and a store at another width.
+// range, the frontmatter filter, the tags' two ways, a store at another width and a change of the width under one
+// model.
 func TestSuiteSearch(t *testing.T) {
 	storetest.Search(t, newEmptyStore)
 	storetest.NormalisedWords(t, newEmptyStore)
@@ -23,6 +24,24 @@ func TestSuiteSearch(t *testing.T) {
 	storetest.WhereSuite(t, newEmptyStore)
 	storetest.TagsSuite(t, newEmptyStore)
 	storetest.AnotherWidth(t, atWidth)
+	storetest.WidthSwitch(t, aDatabase)
+}
+
+// aDatabase is one empty database and its doors: the store at each width asked for, on that database alone.
+func aDatabase(tb testing.TB) storetest.Doors {
+	tb.Helper()
+	db := newEmptyDB(tb)
+	return func(dims ...uint) []store.Store {
+		out := make([]store.Store, 0, len(dims))
+		for _, dim := range dims {
+			s, err := postgres.NewDim(tb.Context(), db, dim)
+			if err != nil {
+				tb.Fatalf("the store on PostgreSQL at %d: %v", dim, err)
+			}
+			out = append(out, s)
+		}
+		return out
+	}
 }
 
 // newEmptyDB is an empty database of the test's with the schema applied and the two extensions the schema and the
