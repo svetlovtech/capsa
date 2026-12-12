@@ -26,6 +26,7 @@
 // Every string of the API is a text node.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin } from './access.js'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
@@ -107,7 +108,8 @@ function useVisible() {
 // log moves every board reads again. A failed poll is a status with its reason and a retry —
 // never a silent stop; a 403 on the audit is a restricted token, and the poll stays off. Its
 // two callbacks are stable: a board keeps them in the dependencies of its reads.
-function useBoards(slugs) {
+// useBoards reads the boards of `slugs` and keeps them current. The poll is woken by the audit log — the installation's, an administrator's to read: without `admin` it is never asked and the line says the board is not kept current.
+function useBoards(slugs, admin) {
   const list = slugs.join('\n')
   const slugsRef = useRef(slugs)
   slugsRef.current = slugs
@@ -117,7 +119,7 @@ function useBoards(slugs) {
   const [updatedAt, setUpdatedAt] = useState(null)
   const [ready, setReady] = useState(false)
   const [pollError, setPollError] = useState(null)
-  const [pollOff, setPollOff] = useState(false)
+  const [pollOff, setPollOff] = useState(!admin)
   const [pollNow, setPollNow] = useState(0)
   const visible = useVisible()
 
@@ -129,10 +131,10 @@ function useBoards(slugs) {
     for (const slug of [...answers.current.keys()]) if (!keep.has(slug)) answers.current.delete(slug)
     lastSeen.current = null
     setReady(names.length > 0 && names.every((s) => answers.current.has(s)))
-    setPollOff(false)
+    setPollOff(!admin)
     // The list alone: names is derived from it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list])
+  }, [list, admin])
 
   // onRead is a board's answer: the moment of its read and the cards it shows — null when
   // the read failed.
@@ -226,7 +228,12 @@ function Updated({ at, error, off, onRetry }) {
     const timer = setInterval(() => setTick((n) => n + 1), 1000)
     return () => clearInterval(timer)
   }, [])
-  if (off) return <p className="board-live">Not kept current: the audit needs an unrestricted token. A board is read again after a move on it, and when the page is opened.</p>
+  if (off)
+    return (
+      <p className="board-live">
+        Not kept current: the audit log that wakes the poll is an administrator’s to read. A board is read again after a write on it, and when the page is opened.
+      </p>
+    )
   if (error)
     return (
       <p className="board-live board-live-failed" role="status">
@@ -837,9 +844,9 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote }) {
 }
 
 // BundlePage is /board/<slug>: the bundle's board alone, the page's live line in its head.
-function BundlePage({ slug }) {
+function BundlePage({ slug, admin }) {
   const one = useMemo(() => [slug], [slug])
-  const boards = useBoards(one)
+  const boards = useBoards(one, admin)
   return (
     <View title={`Board · ${slug}`}>
       <p className="lede">
@@ -863,7 +870,7 @@ function BundlePage({ slug }) {
 }
 
 // BoardHead is /board: every bundle's tasks in the same lanes.
-function BoardHead() {
+function BoardHead({ admin }) {
   const [bundles, setBundles] = useState(null)
   const [error, setError] = useState(null)
   const [tick, setTick] = useState(0)
@@ -880,7 +887,7 @@ function BoardHead() {
     }
   }, [tick])
   const rows = useMemo(() => (Array.isArray(bundles) ? bundles : []), [bundles])
-  const boards = useBoards(useMemo(() => rows.map((b) => b.slug), [rows]))
+  const boards = useBoards(useMemo(() => rows.map((b) => b.slug), [rows]), admin)
   if ((!bundles && !error) || (bundles && !Array.isArray(bundles))) {
     return (
       <View title="Board">
@@ -1359,8 +1366,9 @@ function Handoff({ card, locked, error, onClose, onRelease }) {
   )
 }
 
-export default function BoardScreen({ route }) {
+export default function BoardScreen({ route, me }) {
   const parts = route.split('/')
   const slug = parts.length > 2 && parts[2] ? decodeURIComponent(parts[2]) : ''
-  return slug ? <BundlePage key={slug} slug={slug} /> : <BoardHead />
+  const admin = isAdmin(me)
+  return slug ? <BundlePage key={slug} slug={slug} admin={admin} /> : <BoardHead admin={admin} />
 }
