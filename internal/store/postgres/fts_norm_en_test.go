@@ -62,7 +62,8 @@ func TestStemEN(t *testing.T) {
 		{"gaps", "gap"}, {"gas", "gas"}, {"this", "this"}, {"kiwis", "kiwi"}, {"ties", "tie"}, {"cries", "cri"},
 		{"pluses", "pluse"}, {"caresses", "caress"},
 		// Step 1b: eed in R1, and its three exceptions.
-		{"agreed", "agre"}, //nolint:misspell // the stem the page publishes{"feed", "feed"}, {"succeed", "succeed"}, {"exceed", "exceed"}, {"proceed", "proceed"},
+		{"agreed", "agre"}, //nolint:misspell // the stem the page publishes
+		{"feed", "feed"}, {"succeed", "succeed"}, {"exceed", "exceed"}, {"proceed", "proceed"},
 		{"plastered", "plaster"}, {"motoring", "motor"}, {"sing", "sing"}, {"conflated", "conflat"},
 		{"troubled", "troubl"}, {"hopping", "hop"}, {"tanned", "tan"}, {"falling", "fall"}, {"hissing", "hiss"},
 		{"add", "add"}, {"egg", "egg"}, {"off", "off"},
@@ -91,7 +92,8 @@ func TestStemEN(t *testing.T) {
 		{"communism", "communism"}, {"activate", "activ"}, {"effective", "effect"}, {"bowdlerize", "bowdler"},
 		{"section", "section"}, {"liquid", "liquid"},
 		// Step 5.
-		{"probate", "probat"}, {"rate", "rate"}, {"cease", "ceas"}, {"controll", "control"}, //nolint:misspell // the stem the page publishes{"roll", "roll"},
+		{"probate", "probat"}, {"rate", "rate"}, {"cease", "ceas"}, {"controll", "control"}, //nolint:misspell // the stem the page publishes
+		{"roll", "roll"},
 		{"same", "same"}, {"ohme", "ohm"}, {"love", "love"}, {"move", "move"}, {"home", "home"},
 		// The order of the steps: what one gives, a later one takes.
 		{"operator", "oper"}, {"rationalism", "ration"}, {"organization", "organiz"},
