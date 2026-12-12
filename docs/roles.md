@@ -58,7 +58,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 
 | Action on a base | An admin's session | A session at `owner` | A session at `write` | A session at `read` | A token |
 |---|---|---|---|---|---|
-| Concepts, versions and chunks; the lint report; hygiene; tasks; the task's journal; the change feed of the base; the base exported as an archive | yes | yes | yes | yes | `read` |
+| Concepts, versions and chunks; the lint report; hygiene; the review of the base; tasks; the task's journal; the change feed of the base; the base exported as an archive | yes | yes | yes | yes | `read` |
 | Search inside the base | yes (`GET /api/v1/search`, `GET /api/admin/search`) | yes: over the bases they are given | yes: over the bases they are given | yes: over the bases they are given | `read`; on `/api/admin/search` also `admin` |
 | Store, edit and deprecate a concept; a task's transitions and its notes; the lint's fixes; a base imported from an archive | yes | yes | yes | no (403, naming `write`) | `write` |
 | A lease, the map of a base, the board, the form of a task | yes | yes | yes | yes | `read`, or `admin` |
@@ -131,7 +131,7 @@ cookie is answered on the admin API:
 |---|---|---|
 | The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the query log, the audit log, the journal, the users' six routes |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base |
-| A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
+| A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the lint report, the hygiene, the review, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a task's writes, the lint's fixes, the notes, an import of a base; the console's: the move, the edit and the reorder of a task |
 | The union | every member given a base | `GET /bundles`, `GET /changes`; the console's: `GET /search`, `GET /pulse` |
 | A token route | every session, a reader's included; one whose grants are gone is closed out (401). What the session may do there is the service's to rule | `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` |
@@ -191,7 +191,7 @@ the default. A grant may name a group `CAPSA_TOOLS` leaves out; at the door it i
 no tool of a group the installation has off.
 
 - **One door decides for a token and for a session.** A route's line in the table of the routes names the
-  group it belongs to — `tasks` for the task routes, `lint` for the lint, its fixes and the hygiene, `memory`
+  group it belongs to — `tasks` for the task routes, `lint` for the lint, its fixes, the hygiene and the review, `memory`
   for every other — and the caller's groups, a token's own or the grant's, are held to it on `/api/admin` and on
   `/api/v1`. A route of a group the caller does not hold is 403, naming the group. The scope is asked first.
 - **`memory` is never refused** to a token or a grant that holds the base. An administrator's session has every
