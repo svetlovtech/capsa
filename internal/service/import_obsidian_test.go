@@ -105,8 +105,9 @@ func TestConvertVaultGolden(t *testing.T) {
 	for _, c := range b.Concepts {
 		want["concepts/"+c.ID+".md"] = c.Content
 	}
-	var edges []string
-	for _, e := range b.Edges() {
+	list := b.Edges()
+	edges := make([]string, 0, len(list))
+	for _, e := range list {
 		edges = append(edges, e.From+" -> "+e.To)
 	}
 	slices.Sort(edges)
