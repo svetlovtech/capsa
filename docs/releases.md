@@ -10,6 +10,7 @@ A release starts with a tag `vX.Y.Z` on `main`; `.github/workflows/release.yml` 
 | --- | --- | --- |
 | GoReleaser | six archives (`capsa_X.Y.Z_{linux,darwin,windows}_{amd64,arm64}`; `.zip` on Windows), each holding `capsa`, `LICENSE`, `README.md`, `THIRD-PARTY.md` and the reproduced `NOTICE` files; `checksums.txt`; an SBOM an archive; six Linux packages (`capsa_X.Y.Z_linux_{amd64,arm64}.{deb,rpm,apk}`: the binary in `/usr/bin`, the docs under `/usr/share/doc/capsa`); the release notes | the GitHub Release; the Scoop manifest (`capsa.json`) and the Homebrew cask (`Casks/capsa.rb`) are committed back to `main` with `[skip ci]` |
 | Image | `ghcr.io/svetlovtech/capsa-server:X.Y.Z`, `:X.Y`, `:X`, `:latest`, `:sha-<commit>` — linux/amd64 and linux/arm64, with provenance, an SBOM, `THIRD-PARTY.md` under `/usr/share/doc/capsa` and the label `io.modelcontextprotocol.server.name=io.github.svetlovtech/capsa` | GHCR; a push to `main` publishes the same image as `:edge` |
+| All-in-one image | `ghcr.io/svetlovtech/capsa-standalone:X.Y.Z`, `:X.Y`, `:X`, `:latest`, `:sha-<commit>` — the database and the server in one container, linux/amd64 and linux/arm64 | GHCR; the same tag runs the all-in-one image's own workflow, whose legs are built once ([below](#the-all-in-one-image)) |
 | MCP Registry | `server.json` at the repository root, stamped with the version and the image tag | registry.modelcontextprotocol.io, namespace `io.github.svetlovtech`, the workflow's OIDC token (no stored secret) |
 
 `THIRD-PARTY.md` is generated for the tree it is built from
@@ -18,8 +19,9 @@ on a licence it does not know or a `NOTICE` file left unreproduced
 ([`docs/licenses/`](licenses/README.md)).
 
 A pre-release tag (`v1.2.3-rc1`) builds the archives, the packages, the
-SBOMs, `checksums.txt` and the image tags `X.Y.Z-rc1` and `sha-<commit>`; the
-Scoop manifest, the cask, `:latest` and the registry entry are skipped.
+SBOMs, `checksums.txt` and the image tags `X.Y.Z-rc1` and `sha-<commit>` —
+the all-in-one image takes the same rule under its name; the Scoop manifest,
+the cask, `:latest` and the registry entry are skipped.
 
 ## The database's image
 
@@ -37,13 +39,26 @@ release does not move it.
 `.github/workflows/standalone-image.yml` builds
 `ghcr.io/svetlovtech/capsa-standalone` — the database's image by its digest
 and the server's binary in one container ([docs/postgresql.md](postgresql.md)
-§1) — and pushes two tags, `sha-<commit>` and `17`, when the image's own
-files change on `main`, when the server does, and by hand. On a pull request
-each leg builds its image, proves it and pushes nothing. **No version tag is
-made here**: `capsa-standalone:X.Y.Z` is the release workflow's to add, the
-day a release builds it — the standalone carries the server's version as much
-as the server's image does. Until then the tags of `main` carry the server
-`main` has.
+§1) — for linux/amd64 and linux/arm64, each on the processor it runs on,
+and proves each leg on its own runner. Its legs are written once, in that
+file.
+
+- **A release publishes its tags.** A `vX.Y.Z` tag runs this workflow beside
+  the Release workflow — no job of it: the legs are written once, here — and
+  the tags job puts the server's image's tags under this name: `X.Y.Z`,
+  `X.Y`, `X`, `latest` and `sha-<commit>`. The same action reads the same
+  tag with the same patterns, so a pre-release gets its version alone and
+  never `latest`; the binary in the image prints the release's version. Each
+  leg pushes its platform by digest, and one command puts every tag on the
+  one image once both stand.
+- **`main` keeps `sha-<commit>` and `17`**, when the image's own files change
+  there or the server does, and by hand. A release does not move them.
+- **A pull request** builds each leg, proves it and pushes nothing.
+
+The all-in-one image is not in the registry job's `needs`: an entry of the
+server's is not held back by it. Until a release has published `latest` under
+this name, the install commands here and in the README name `17`; the first
+release after `v0.5.2` moves them.
 
 ## The two names, and the two they had first
 
@@ -111,11 +126,14 @@ git add CHANGELOG.md && git commit -m "docs: changelog for X.Y.Z"
 # 3. the tag, annotated, pushed
 git tag -a vX.Y.Z -m "capsa X.Y.Z — one line about what is in it"
 git push origin main vX.Y.Z
-# 4. watch: GoReleaser, the image, the registry
+# 4. watch: GoReleaser, the image, the registry — then the all-in-one image's
+#    run on the same tag: its two legs and its tags
 gh run watch --workflow Release
-# 5. verify like a user: the script, a package, the image, the registry entry
+gh run watch --workflow "All-in-one image"
+# 5. verify like a user: the script, a package, the two images, the registry entry
 curl "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.svetlovtech%2Fcapsa/versions/X.Y.Z"
 go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z && capsa version
+docker pull ghcr.io/svetlovtech/capsa-standalone:X.Y.Z
 ~~~
 
 The registry path has the server's slash as `%2F`, as the registry's
