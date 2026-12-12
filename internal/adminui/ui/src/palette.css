@@ -9,7 +9,7 @@
   border-bottom-width: 2px;
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--type-label);
   line-height: 1.5;
   color: var(--color-muted);
 }
@@ -37,7 +37,7 @@
 .palette .dialog-body h2 {
   margin: 0 0 var(--space-2);
   font-family: var(--font-body);
-  font-size: var(--text-xs);
+  font-size: var(--type-label);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -53,7 +53,7 @@
   background: var(--color-raised);
   color: var(--color-fg);
   font-family: var(--font-body);
-  font-size: var(--text-md);
+  font-size: var(--type-control);
 }
 
 /* The list scrolls inside the dialog; the page never does. */
@@ -65,7 +65,7 @@
 
 .palette-group {
   margin: var(--space-3) 0 var(--space-1);
-  font-size: var(--text-xs);
+  font-size: var(--type-label);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -122,7 +122,7 @@
 
 .palette-status {
   margin: var(--space-3) 0 0;
-  font-size: var(--text-sm);
+  font-size: var(--type-body);
   color: var(--color-muted);
 }
 
@@ -136,7 +136,7 @@
 
 .palette-hint {
   margin: 0;
-  font-size: var(--text-sm);
+  font-size: var(--type-body);
   color: var(--color-muted);
 }
 
