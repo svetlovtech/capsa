@@ -48,13 +48,16 @@ func (m *QueryMiss) Cursor() QueryMissCursor {
 }
 
 // QueryMisses is one read of the list: the counts of the window and one page of its rows, oldest place last.
-// Searches is every logged search of the window, found or not; Empty and Weak count the lines of the list by
-// their newest ask; Since is the oldest row the window holds, nil when it holds none — a retention shorter
-// than the window moves it. More is true when rows follow the page.
+// Searches is every logged search of the window, found or not; Empty and Weak are the searches behind the
+// lines of the list — how often each was asked, summed — by their newest ask, so that Empty + Weak is at most
+// Searches whatever page is read; Words is the count of the list's lines in the window, a page's or not.
+// Since is the oldest row the window holds, nil when it holds none — a retention shorter than the window
+// moves it. More is true when rows follow the page.
 type QueryMisses struct {
 	Searches int
 	Empty    int
 	Weak     int
+	Words    int
 	Since    *time.Time
 	Rows     []QueryMiss
 	More     bool

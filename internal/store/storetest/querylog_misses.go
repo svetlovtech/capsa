@@ -56,8 +56,9 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"rollback", "deploys", "every", "foreign", "secrets"}, missesWords(out))
 		assert.Equal(t, 12, out.Searches, "every logged search of the window, found or not")
-		assert.Equal(t, 4, out.Empty)
+		assert.Equal(t, 7, out.Empty, "the searches behind the empty lines: deploys twice, rollback three times")
 		assert.Equal(t, 1, out.Weak)
+		assert.Equal(t, 5, out.Words, "the lines of the list in the window")
 		assert.False(t, out.More)
 		require.NotNil(t, out.Since)
 		assert.True(t, out.Since.After(from))
@@ -110,12 +111,13 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"rollback", "deploys", "secrets"}, missesWords(out))
 		assert.Equal(t, 10, out.Searches)
-		assert.Equal(t, 2, out.Empty)
+		assert.Equal(t, 5, out.Empty)
 		assert.Equal(t, 1, out.Weak)
+		assert.Equal(t, 3, out.Words)
 		out, err = r.QueryMisses(t.Context(), from, []string{"b"}, nil, 20)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"foreign"}, missesWords(out))
-		assert.Equal(t, []int{1, 1, 0}, []int{out.Searches, out.Empty, out.Weak})
+		assert.Equal(t, []int{1, 1, 0, 1}, []int{out.Searches, out.Empty, out.Weak, out.Words})
 	})
 
 	t.Run("the window keeps out what was asked before it", func(t *testing.T) {
@@ -123,7 +125,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		out, err := r.QueryMisses(t.Context(), time.Now().Add(time.Hour), nil, nil, 20)
 		require.NoError(t, err)
 		assert.Empty(t, out.Rows)
-		assert.Equal(t, []int{0, 0, 0}, []int{out.Searches, out.Empty, out.Weak})
+		assert.Equal(t, []int{0, 0, 0, 0}, []int{out.Searches, out.Empty, out.Weak, out.Words})
 		assert.Nil(t, out.Since)
 	})
 
@@ -138,7 +140,9 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"secrets"}, missesWords(second))
 		assert.False(t, second.More)
-		assert.Equal(t, first.Searches, second.Searches, "the counts are of the window, not of the page")
+		assert.Equal(t, []int{10, 5, 1, 3}, []int{first.Searches, first.Empty, first.Weak, first.Words}, "the counts of a page are the window's")
+		assert.Equal(t, [4]int{first.Searches, first.Empty, first.Weak, first.Words}, [4]int{second.Searches, second.Empty, second.Weak, second.Words},
+			"the sums are the same from page to page")
 		none, err := r.QueryMisses(t.Context(), from, []string{"a"}, nil, 0)
 		require.NoError(t, err)
 		assert.Empty(t, none.Rows)
@@ -164,7 +168,7 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		before, err := r.QueryMisses(t.Context(), from, nil, nil, 20)
 		require.NoError(t, err)
 		require.NotNil(t, before.Since)
-		assert.Equal(t, 3, before.Searches)
+		assert.Equal(t, []int{3, 3, 0, 3}, []int{before.Searches, before.Empty, before.Weak, before.Words})
 		later := time.Now().Add(time.Hour)
 		folded, err := r.FoldQueryLog(t.Context(), 1, later)
 		require.NoError(t, err)
@@ -176,8 +180,28 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		require.NotNil(t, after.Since)
 		assert.True(t, after.Since.After(*before.Since), "the oldest row the window holds is a newer one: %s then %s", before.Since, after.Since)
-		assert.Equal(t, 2, after.Searches)
+		assert.Equal(t, []int{2, 2, 0, 2}, []int{after.Searches, after.Empty, after.Weak, after.Words})
 		assert.ElementsMatch(t, []string{"second", "third"}, missesWords(after))
+	})
+
+	t.Run("the counts are of searches, the list of lines", func(t *testing.T) {
+		// A word asked five times with nothing found counts five in empty and one in words: a popular wording
+		// is five searches behind one line of the list.
+		r := newStore(t)
+		for range 5 {
+			ask(t, r, "deploys", "a", 0, new(false))
+		}
+		for range 2 {
+			ask(t, r, "secrets", "a", 2, new(true))
+		}
+		ask(t, r, "backups", "a", 4, new(false))
+		out, err := r.QueryMisses(t.Context(), from, nil, nil, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []int{8, 5, 2, 2}, []int{out.Searches, out.Empty, out.Weak, out.Words}, "a page of one row, the counts of the window")
+		require.Len(t, out.Rows, 1)
+		assert.Equal(t, "deploys", out.Rows[0].Query)
+		assert.Equal(t, 5, out.Rows[0].Times)
+		assert.True(t, out.More)
 	})
 
 	t.Run("a row carries the words and the counts alone", func(t *testing.T) {

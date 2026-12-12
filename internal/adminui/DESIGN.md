@@ -138,7 +138,10 @@ days whose newest ask found nothing (`results` at zero) or found weakly — the
 search's own `low_confidence` on the row, never a threshold of the page's — the
 empty first, at most five, from `GET /api/admin/queries/misses`. A row: the
 words, the base as a way to its catalogue, «asked N times», what was found and
-how long ago. The words are the way to read what the search answered: Search
+how long ago. The line above the rows says the searches of the window and how
+many of them are on the list: the counts are of searches, so a wording asked
+five times is five of them behind one row, and the sentence reads true beside
+the hook's. The words are the way to read what the search answered: Search
 opens with them in its field and runs them there — the words travel in the
 page's memory, never in the address. «Every one» goes to the whole list, whose
 one home is Search. The card stands beside the changes, in sight at 1440×900

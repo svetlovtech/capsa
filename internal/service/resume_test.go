@@ -163,7 +163,7 @@ func TestResumeNamesTheUnanswered(t *testing.T) {
 	require.NotNil(t, b.Unanswered)
 	assert.Equal(t, 7, b.Unanswered.Days)
 	assert.Equal(t, 4, b.Unanswered.Searches)
-	assert.Equal(t, 1, b.Unanswered.Empty)
+	assert.Equal(t, 3, b.Unanswered.Empty, "the searches behind the line: deploys was asked three times")
 	assert.Equal(t, 1, b.Unanswered.Weak)
 	require.Len(t, b.Unanswered.Rows, 2)
 	assert.Equal(t, "deploys", b.Unanswered.Rows[0].Query)
@@ -173,7 +173,7 @@ func TestResumeNamesTheUnanswered(t *testing.T) {
 	// the words alone: no token's id, no hit, no latency
 	raw, err := json.Marshal(b)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"unanswered":{"days":7,"searches":4,"empty":1,"weak":1,"rows":[`)
+	assert.Contains(t, string(raw), `"unanswered":{"days":7,"searches":4,"empty":3,"weak":1,"rows":[`)
 	part, err := json.Marshal(b.Unanswered)
 	require.NoError(t, err)
 	for _, kept := range []string{"token_id", "latency", "hits"} {

@@ -113,15 +113,14 @@ export function MissList({ data, onAsk }) {
   if (data.rows.length === 0) {
     return <p className="muted">Every search of the last {days} days found something — {data.searches.toLocaleString()} of them</p>
   }
-  // The counts are the list's lines — a wording, a tool, a mode and a base —
-  // said as questions, beside the searches of the window: a line is asked
-  // more than once.
+  // The counts are of searches: a line — a wording, a tool, a mode and a
+  // base — asked five times is five of them, so the sentence beside the
+  // searches of the window says how many of those are on the list.
   return (
     <>
       <p className="miss-counts">
         <span className="num">{data.searches.toLocaleString()}</span> searches ·{' '}
-        <span className="num">{(data.empty + data.weak).toLocaleString()}</span> question
-        {data.empty + data.weak === 1 ? '' : 's'} with nothing or a weak answer
+        <span className="num">{(data.empty + data.weak).toLocaleString()}</span> with nothing or a weak answer
       </p>
       <ol className="misses">
         {data.rows.map((row) => (

@@ -489,7 +489,7 @@ A token may be made for an account, and **it is never above the account's rights
 
 ## An HTTP API for automations
 
-A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each. `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer. `GET /api/v1/queries/misses` is what the agents asked and did not find: the searches whose newest ask in the window found nothing or weakly, the empty first, with the counts of the window — over the bases the token is given, by `days` (1 to 31), `limit`, `cursor` and `bundle`.
+A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each. `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer. `GET /api/v1/queries/misses` is what the agents asked and did not find: the searches whose newest ask in the window found nothing or weakly, the empty first, with the counts of the window — of searches: `empty` and `weak` are the searches behind the list's lines and `words` its lines — over the bases the token is given, by `days` (1 to 31), `limit`, `cursor` and `bundle`.
 
 The server answers the API's own OpenAPI document: `GET /api/openapi.yaml` and `GET /api/openapi.json` answer it to any active token and to a signed-in session of the console. The console's page **API** (`/admin/api`) renders that document as the server serves it — a block a group of routes, its parameters and the schema of its body and its answers — and sends a call with the session; a write or a delete asks first.
 

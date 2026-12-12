@@ -46,7 +46,9 @@ type QueryMissView struct {
 
 // QueryMisses is one read of the list. Since is the oldest row the window holds — nil when it holds none — and
 // says when a retention shorter than the window cut it. Searches is every logged search of the window and of the
-// caller's reach; Empty and Weak count the lines of the list. NextCursor continues the page; empty at the end.
+// caller's reach; Empty and Weak are the searches behind the lines of the list, how often each was asked;
+// Words is the count of the list's lines in the window — a page is some of them. NextCursor continues the
+// page; empty at the end.
 type QueryMisses struct {
 	Days       int             `json:"days"`
 	From       time.Time       `json:"from"`
@@ -54,6 +56,7 @@ type QueryMisses struct {
 	Searches   int             `json:"searches"`
 	Empty      int             `json:"empty"`
 	Weak       int             `json:"weak"`
+	Words      int             `json:"words"`
 	Rows       []QueryMissView `json:"rows"`
 	NextCursor string          `json:"next_cursor"`
 }
@@ -91,7 +94,7 @@ func (s *Service) QueryMisses(ctx context.Context, tok *store.Token, days int, b
 	if err != nil {
 		return nil, fmt.Errorf("query misses: %w", err)
 	}
-	out := &QueryMisses{Days: days, From: from, Since: asked.Since, Searches: asked.Searches, Empty: asked.Empty, Weak: asked.Weak,
+	out := &QueryMisses{Days: days, From: from, Since: asked.Since, Searches: asked.Searches, Empty: asked.Empty, Weak: asked.Weak, Words: asked.Words,
 		Rows: make([]QueryMissView, 0, len(asked.Rows))}
 	names, err := s.missNames(ctx, asked.Rows)
 	if err != nil {

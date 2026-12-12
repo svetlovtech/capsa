@@ -276,7 +276,7 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/queries", h.queries),
 		adminOnly("GET", "/queries/{id}", h.query),
 		// What the agents asked and did not find: a read of content, on both doors (misses.go).
-		both("GET", "/queries/misses", store.ScopeRead, h.queryMisses, &opDoc{summary: "What the agents asked and did not find: the searches whose newest ask found nothing or weakly", kind: "queries",
+		both("GET", "/queries/misses", store.ScopeRead, h.queryMisses, &opDoc{summary: "What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches", kind: "queries",
 			answer: reflect.TypeFor[*service.QueryMisses](),
 			query: []queryDoc{{"days", typeInteger, "the window in days, 1 to 31; absent is 7"}, {paramLimit, typeInteger, "the rows of a page, 1 to 100; absent is 20"},
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another window is refused"},

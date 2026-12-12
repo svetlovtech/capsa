@@ -30,6 +30,7 @@ type misses struct {
 	Searches   int        `json:"searches"`
 	Empty      int        `json:"empty"`
 	Weak       int        `json:"weak"`
+	Words      int        `json:"words"`
 	Rows       []missWord `json:"rows"`
 	NextCursor string     `json:"next_cursor"`
 }
@@ -66,8 +67,9 @@ func TestQueryMissesAnswersTheList(t *testing.T) {
 	out := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses", admin, ""))
 	assert.Equal(t, 7, out.Days)
 	assert.Equal(t, 6, out.Searches)
-	assert.Equal(t, 2, out.Empty)
+	assert.Equal(t, 5, out.Empty, "the searches behind the empty lines, not the lines")
 	assert.Equal(t, 1, out.Weak)
+	assert.Equal(t, 3, out.Words, "the lines of the list in the window")
 	assert.Equal(t, []missWord{
 		{Query: "rollback", Bundle: "alpha", Mode: "fts", Tool: "memory_search", Times: 3},
 		{Query: "deploys", Bundle: "alpha", Mode: "fts", Tool: "memory_search", Times: 2},

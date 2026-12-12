@@ -2595,7 +2595,7 @@ paths:
     get:
       operationId: get-queries-misses
       summary: >-
-        What the agents asked and did not find: the searches whose newest ask found nothing or weakly
+        What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches
       tags:
         - queries
       security:
@@ -2630,7 +2630,7 @@ paths:
       responses:
         "200":
           description: >-
-            What the agents asked and did not find: the searches whose newest ask found nothing or weakly
+            What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches
           content:
             application/json:
               schema:
@@ -2651,6 +2651,8 @@ paths:
                   empty:
                     type: integer
                   weak:
+                    type: integer
+                  words:
                     type: integer
                   rows:
                     type:

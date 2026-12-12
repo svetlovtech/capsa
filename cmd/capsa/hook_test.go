@@ -120,10 +120,11 @@ func TestHookSessionStartPrintsTheBrief(t *testing.T) {
 // too long for a line.
 func TestUnansweredTextIsOneLine(t *testing.T) {
 	long := strings.Repeat("я", unansweredWord+10)
-	got := unansweredText(&service.UnansweredBrief{Days: 7, Searches: 12, Empty: 2, Weak: 1, Rows: []service.QueryMissView{
+	// The counts are of searches: a word asked four times with nothing found is four of them behind one line.
+	got := unansweredText(&service.UnansweredBrief{Days: 7, Searches: 12, Empty: 5, Weak: 1, Rows: []service.QueryMissView{
 		{Query: "deploys", Times: 4}, {Query: long, Times: 1},
 	}})
-	assert.Equal(t, "unanswered, last 7 days: 3 of 12 searches (2 found nothing, 1 weakly); deploys ×4; "+strings.Repeat("я", unansweredWord)+"… ×1", got)
+	assert.Equal(t, "unanswered, last 7 days: 6 of 12 searches (5 found nothing, 1 weakly); deploys ×4; "+strings.Repeat("я", unansweredWord)+"… ×1", got)
 	assert.Equal(t, "unanswered, last 1 day: 1 of 1 searches (1 found nothing, 0 weakly)",
 		unansweredText(&service.UnansweredBrief{Days: 1, Searches: 1, Empty: 1}))
 	assert.Equal(t, "short", cutWord("short"))
@@ -135,7 +136,7 @@ func TestResumeTextWithTheUnansweredFitsItsLines(t *testing.T) {
 	now := time.Date(2026, 12, 9, 6, 0, 0, 0, time.UTC)
 	at := now.Add(-3 * time.Hour)
 	b := &service.ResumeBrief{Token: service.ResumeToken{Name: "agent"}, Unread: []string{"tasks: no bundle named"},
-		Unanswered: &service.UnansweredBrief{Days: 7, Searches: 12, Empty: 2, Weak: 1, Rows: []service.QueryMissView{{Query: "deploys", Times: 4}}}}
+		Unanswered: &service.UnansweredBrief{Days: 7, Searches: 12, Empty: 4, Weak: 1, Rows: []service.QueryMissView{{Query: "deploys", Times: 4}}}}
 	for i := range 40 {
 		b.Tasks = append(b.Tasks, service.ResumeTask{Path: fmt.Sprintf("tasks/%02d", i), Status: "open", ChangedAt: &at})
 		b.Changes = append(b.Changes, store.Change{At: at, Kind: "concept.put", Bundle: "kb", Path: fmt.Sprintf("concepts/%02d", i)})
@@ -143,7 +144,7 @@ func TestResumeTextWithTheUnansweredFitsItsLines(t *testing.T) {
 
 	got := strings.Split(strings.TrimSuffix(resumeText(b, service.MaxResumeLimit, now), "\n"), "\n")
 	assert.LessOrEqual(t, len(got), hookLines)
-	assert.Equal(t, "unanswered, last 7 days: 3 of 12 searches (2 found nothing, 1 weakly); deploys ×4", got[len(got)-3])
+	assert.Equal(t, "unanswered, last 7 days: 5 of 12 searches (4 found nothing, 1 weakly); deploys ×4", got[len(got)-3])
 	assert.Equal(t, "not read: tasks: no bundle named", got[len(got)-2])
 	assert.Equal(t, hookResumeLine, got[len(got)-1])
 }
