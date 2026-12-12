@@ -11,6 +11,7 @@
 // same frame as text.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
+import { isAdmin } from './access.js'
 import { StarReader } from './map.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
@@ -85,19 +86,19 @@ function useBundles() {
 }
 
 // useReplay is the screen's one read of the model, and its retry.
-function useReplay(slug, days) {
+function useReplay(slug, days, admin) {
   const [st, setSt] = useState({ data: null, error: null, tick: 0 })
   useEffect(() => {
     let live = true
     setSt((s) => ({ ...s, data: null, error: null }))
-    loadReplay(slug, days).then(
+    loadReplay(slug, days, { searches: admin }).then(
       (d) => live && setSt((s) => ({ ...s, data: d })),
       (e) => live && setSt((s) => ({ ...s, error: e })),
     )
     return () => {
       live = false
     }
-  }, [slug, days, st.tick])
+  }, [slug, days, admin, st.tick])
   return { data: st.data, error: st.error, reload: () => setSt((s) => ({ ...s, tick: s.tick + 1 })) }
 }
 
@@ -707,9 +708,9 @@ function Controls({ slug, clock, events, at }) {
 }
 
 // Replay is /replay/<slug>: the field, its clock and controls, the list.
-function Replay({ slug }) {
+function Replay({ slug, admin }) {
   const [days, setDays] = useState(30)
-  const q = useReplay(slug, days)
+  const q = useReplay(slug, days, admin)
   const model = q.data
   const [layout, setLayout] = useState(null) // {x, y}: the stars at rest
   const field = useRef(null) // the same arrays, for a canvas that changes its width
@@ -903,6 +904,11 @@ function Replay({ slug }) {
               </select>
             </label>
           </div>
+          {model.noSearches && (
+            <p className="state">
+              The query log is the whole installation&apos;s, a user is not answered it: the writes alone are played here.
+            </p>
+          )}
           {(model.cut.changes || model.cut.queries || model.truncated) && (
             <p className="state">
               Played on the newest the logs answer at once
@@ -979,7 +985,7 @@ function Replay({ slug }) {
 }
 
 // ReplayScreen is the section's screen: /replay (the bundles) or /replay/<slug>.
-export default function ReplayScreen({ route }) {
+export default function ReplayScreen({ route, me }) {
   const part = route.split('/')[2]
   let slug = ''
   try {
@@ -987,5 +993,5 @@ export default function ReplayScreen({ route }) {
   } catch {
     slug = ''
   }
-  return slug ? <Replay key={slug} slug={slug} /> : <ReplayHead />
+  return slug ? <Replay key={slug} slug={slug} admin={isAdmin(me)} /> : <ReplayHead />
 }
