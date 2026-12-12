@@ -215,11 +215,16 @@ func basesNamed(rows []store.BundleWithCount, slugs []string) ([]store.Bundle, e
 // movedTo is where a write goes when its base was moved while the write waited at the registry's row: the store
 // answered ErrMoved, nothing landed, and the row — read again — names the database now. The base's row and the
 // store of its database are answered, and the caller reads and decides again there, once. A row that names no
-// database is the refusal as it was.
+// database is the refusal as it was. The row read again is the base the write was allowed to, by its id and never
+// by its slug alone: one deleted and made again under the same slug between the store's answer and this read is
+// another base, and answers as an unknown one — nothing of the write reaches it.
 func (s *Service) movedTo(ctx context.Context, b *store.Bundle) (*store.Bundle, store.Store, error) {
 	current, err := s.bundle(ctx, b.Slug)
 	if err != nil {
 		return nil, nil, err
+	}
+	if current.ID != b.ID {
+		return nil, nil, fmt.Errorf("%w: %s", ErrNoBundle, b.Slug)
 	}
 	if current.Database == "" {
 		return nil, nil, fmt.Errorf("the base %s: %w", b.Slug, store.ErrMoved)
@@ -242,6 +247,26 @@ func onMoved[T any](ctx context.Context, s *Service, b *store.Bundle, run func(c
 		return zero, err
 	}
 	return run(ctx, current, repo)
+}
+
+// askMoved is asked when a decision read nothing where the home held the concept: the base may have moved between
+// the store the service chose and the read, and what the home answers now is what a move leaves behind. The
+// registry is read once while the write has not moved and the base stood in the home — a base in a database of
+// its own is never moved again. A base the registry names a database for is answered with its store; one that
+// names none, or that could not be read, leaves the decision's own refusal. A base that is gone, or another one
+// under the same slug, is the error: the write answers as an unknown bundle.
+func (s *Service) askMoved(ctx context.Context, b *store.Bundle, moved bool) (*store.Bundle, store.Store, error) {
+	if moved || b.Database != "" {
+		return nil, nil, nil
+	}
+	current, repo, err := s.movedTo(ctx, b)
+	if err != nil {
+		if errors.Is(err, ErrNoBundle) {
+			return nil, nil, err
+		}
+		return nil, nil, nil
+	}
+	return current, repo, nil
 }
 
 // releaseMoved releases a task's lease in the database the registry names for the base the task stands in: the
