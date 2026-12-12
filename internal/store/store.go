@@ -42,6 +42,9 @@ type Store interface {
 	MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error)
 	UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error)
 	UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error)
+	// UpsertConceptsIn is UpsertConceptIn for a list: every concept in ONE transaction, each under the options of
+	// its own write. refused is the place in the list of the write whose answer the error is (−1 when none).
+	UpsertConceptsIn(ctx context.Context, ws []ConceptWrite, b *Bundle, actor string) (res []UpsertConceptResult, refused int, err error)
 	FillTextNorm(ctx context.Context, after string, limit int, opts ...SendOption) (made int, last string, more bool, err error)
 	CountChunksWithoutNorm(ctx context.Context) (int, error)
 	BundleGraph(ctx context.Context, bundleID string, opts GraphOptions) (nodes []GraphNode, links []GraphLink, near []GraphNearEdge, err error)

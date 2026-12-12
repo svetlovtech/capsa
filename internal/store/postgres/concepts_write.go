@@ -148,6 +148,28 @@ func (s *Store) writeConcept(ctx context.Context, c *store.Concept, b *store.Bun
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, err error) {
+	err = s.transact(ctx, func(tx *sql.Tx) error {
+		res, read, err = s.writeIn(ctx, tx, c, &b, draft, actor, o, handoff)
+		return err
+	})
+	if o.Audit != nil {
+		// A refused write carries its audit row too (the row is the request's last entry, under
+		// the same condition), so it changed the feed as a landed write did.
+		s.wakeFeed()
+	}
+	return res, read, err
+}
+
+// writeIn is one concept written in a transaction the caller owns — writeOnce's own, or a list's
+// (UpsertConceptsIn). The bundle as it stands when the write returns is *bp: a draft is made by the first
+// write of the transaction, and the next ones write into it. Everything else is as alone: the write's
+// guards refuse it under the caller's roof, and nothing of it stands when a later write of the same
+// transaction does.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, err error) {
+	b := *bp
+	defer func() { *bp = b }()
 	key := b.Slug + "/" + c.Path
 	d := conceptDataOf(c, linkPaths(o.Links))
 	isTask := c.Type == okf.TaskType
@@ -156,20 +178,20 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		rank = c.Rank
 	}
 	var left *store.TaskNote
-	err = s.transact(ctx, func(tx *sql.Tx) error {
+	{
 		stored, chunks, err := readStored(ctx, tx, key)
 		if err != nil {
-			return fmt.Errorf("upsert concept: %w", err)
+			return res, read, fmt.Errorf("upsert concept: %w", err)
 		}
 		if handoff != "" && stored == nil {
 			// A handoff goes with the write that changes a stored task: nothing under the key leaves none.
-			return fmt.Errorf("upsert concept: the task of the handoff is not there: %w", store.ErrNotFound)
+			return res, read, fmt.Errorf("upsert concept: the task of the handoff is not there: %w", store.ErrNotFound)
 		}
 		switch {
 		case stored == nil && o.ExpectedVersion > 0:
-			return &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
+			return res, read, &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
 		case stored != nil && o.MustNotExist:
-			return &store.VersionConflictError{Path: c.Path, Stored: stored.Version, MustNotExist: true}
+			return res, read, &store.VersionConflictError{Path: c.Path, Stored: stored.Version, MustNotExist: true}
 		}
 		stands := !draft
 		if draft {
@@ -180,7 +202,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 			case err == nil:
 				b, stands = &store.Bundle{ID: id, Slug: b.Slug}, true
 			case !errors.Is(err, sql.ErrNoRows):
-				return fmt.Errorf("upsert concept: %w", mapErr(err))
+				return res, read, fmt.Errorf("upsert concept: %w", mapErr(err))
 			}
 		}
 		if stored != nil {
@@ -192,32 +214,32 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 			// The create lane: nothing under the key, and a bundle to hang it in.
 			made, bundle, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, s.writeRule())
 			if err != nil {
-				return err
+				return res, read, err
 			}
 			id, b = made, bundle
 		case stored.ContentHash == c.ContentHash && o.ExpectedVersion > 0 && read < o.ExpectedVersion:
-			return &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+			return res, read, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
 		case stored.ContentHash == c.ContentHash:
 			// Unchanged, at or past the version the caller read: nothing is written but the row.
 			if o.Audit != nil {
 				if err := auditRow(ctx, tx, *o.Audit, b, c.Path, writeDetail(o, false, false, read, c.ContentHash)); err != nil {
-					return fmt.Errorf("upsert concept: %w", err)
+					return res, read, fmt.Errorf("upsert concept: %w", err)
 				}
 			}
 			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read}
-			return nil
+			return res, read, nil
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
-			return &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+			return res, read, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
 		default:
 			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.writeRule()); err != nil {
-				return err
+				return res, read, err
 			}
 			id = stored.ID
 			if handoff != "" {
 				// After the version, before the audit row: the write's guards are the note's.
 				note, err := addHandoff(ctx, tx, id, o.Audit.TokenID, handoff)
 				if err != nil {
-					return fmt.Errorf("upsert concept: %w", err)
+					return res, read, fmt.Errorf("upsert concept: %w", err)
 				}
 				left = note
 			}
@@ -228,18 +250,80 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		}
 		if o.Audit != nil {
 			if err := auditRow(ctx, tx, *o.Audit, b, c.Path, writeDetail(o, created, true, version, c.ContentHash)); err != nil {
-				return fmt.Errorf("upsert concept: %w", err)
+				return res, read, fmt.Errorf("upsert concept: %w", err)
 			}
 		}
 		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left}
+	}
+	return res, read, nil
+}
+
+// UpsertConceptsIn is UpsertConceptIn for a list: every concept with what hangs under it and its own audit
+// row, in ONE transaction — everything lands or nothing does. Each concept is under the options of its own
+// write, as it would be alone, and one refused refuses the list with that concept's answer. A round a
+// single write takes again — a concept that moved on under an unchecked write, a cycle of locks the server
+// broke — is taken by the whole list or not at all; a checked write that conflicts is the list's answer. A
+// base the request itself makes is made by the request, once: a refused list leaves no empty base behind.
+//
+//nolint:gocritic // hugeParam: the list's WriteOptions travel as the single write's do
+func (s *Store) UpsertConceptsIn(ctx context.Context, ws []store.ConceptWrite, b *store.Bundle, actor string) (res []store.UpsertConceptResult, refused int, err error) {
+	draft := b.CreatedAt.IsZero()
+	texts, audited := make([]string, len(ws)), false
+	for i := range ws {
+		handoff, err := handoffOf(&ws[i].Options, ws[i].Concept, b)
+		if err != nil {
+			return nil, i, err
+		}
+		texts[i], audited = handoff, audited || ws[i].Options.Audit != nil
+	}
+	wake := func() {
+		// A refused write carries its audit row too (writeOnce), so it changed the feed as a landed one did.
+		if audited {
+			s.wakeFeed()
+		}
+	}
+	refused = -1
+	var moved, read int
+	var last error
+	for range writeRounds {
+		res, at, saw, err := s.writeListOnce(ctx, ws, b, draft, actor, texts)
+		if err == nil {
+			wake()
+			return res, -1, nil
+		}
+		if !errors.Is(err, errWriteAgain) && !race(err) {
+			wake()
+			return nil, at, err // the list's answer: a conflict, a lease, a failure — never a round again
+		}
+		moved, read, last = at, saw, err
+	}
+	wake()
+	if moved < 0 || race(last) {
+		// The last round's error is the server's, not a concept's move: the write answers it.
+		return nil, moved, last
+	}
+	return nil, moved, &store.VersionConflictError{Path: ws[moved].Concept.Path, Stored: read, Expected: ws[moved].Options.ExpectedVersion}
+}
+
+// writeListOnce is one round of a list: every concept written in one transaction. at is the place in the list
+// of the write that answered the error (−1 when none did: the commit's own failure) and saw the version its
+// read met, for the conflict the list answers when every round moved on.
+func (s *Store) writeListOnce(ctx context.Context, ws []store.ConceptWrite, b *store.Bundle, draft bool, actor string, texts []string) (res []store.UpsertConceptResult, at, saw int, err error) {
+	res, at = make([]store.UpsertConceptResult, len(ws)), -1
+	err = s.transact(ctx, func(tx *sql.Tx) error {
+		for i := range ws {
+			r, read, err := s.writeIn(ctx, tx, ws[i].Concept, &b, draft, actor, ws[i].Options, texts[i])
+			res[i] = r
+			if err != nil {
+				at, saw = i, read
+			}
+			if err != nil {
+				return err
+			}
+		}
 		return nil
 	})
-	if o.Audit != nil {
-		// A refused write carries its audit row too (the row is the request's last entry, under
-		// the same condition), so it changed the feed as a landed write did.
-		s.wakeFeed()
-	}
-	return res, read, err
+	return res, at, saw, err
 }
 
 // createConcept is the create lane: the bundle — made by this write when b is a draft, the caller's when it
