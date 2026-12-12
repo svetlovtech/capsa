@@ -109,7 +109,8 @@ itself, so a chunk is findable by its words from the moment it is written.
   `memory_get`, `memory_list`, `memory_changes`, `task_list`, and
   the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
   `memory_deprecate`, the task tools,
-  and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route. A
+  and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route, and
+  nine of its routes take besides the scope they name (the console's, below). A
   token with no scope given gets `read`; an unknown scope is refused. The scope
   `skills` is refused as removed; a token whose stored scopes still carry it is
   not locked out — the gate ignores a scope that no longer exists.
@@ -130,8 +131,16 @@ itself, so a chunk is findable by its words from the moment it is written.
     deleted, and `GET /api/admin/search` (with the admin token as the caller, so
     the restriction holds whether or not the request names a bundle) all work
     inside them.
+  - **The console's lines:** `GET /api/admin/search` and `/pulse`, a base's map
+    (`/bundles/{slug}/graph`), a task's lease, the board and a task's form
+    behind `read`; a task's move, edit and reorder behind `write`. A bearer
+    with `read` or `write` reads and works in the bundles it may through them —
+    what `/api/v1` already answers it — and a base outside its restriction is
+    404, as an unknown one, on a read and on a write alike; the search and the
+    pulse name no bundle, and answer over the bundles of the restriction.
   - **The whole installation — 403:** `GET /api/admin/status`, `/stats`,
-    `/queries`, `/audit`, `/tokens` (listing, creating, revoking), and `POST
+    `/usage`, `/queries`, `/audit`, `/journal`, `/tokens` (listing, creating,
+    revoking), the six routes of `/api/admin/users`, and `POST
     /api/admin/bundles`.
 
   A restricted admin token never sees another bundle's slug, title or
@@ -186,8 +195,9 @@ itself, so a chunk is findable by its words from the moment it is written.
   reads no cookie and sends no CORS header. The bundle restriction holds on
   every route; `GET /api/v1` names the routes the calling token may call and
   nobody else's; a write is audited as `api:<token name>`. A token with `read`
-  and `write` and no `admin` reaches nothing of `/api/admin`, so an automation
-  is given that token, never the admin one. `docs/api/openapi.yaml` is generated
+  and `write` and no `admin` reaches, of `/api/admin`, the console's nine lines
+  alone — which carry what `/api/v1` carries — and no route of the whole
+  installation; so an automation is given that token, never the admin one. `docs/api/openapi.yaml` is generated
   from the handlers' own types (`TestOpenAPIDocument`).
 - **`capsa mcp` acts as one token, read from `CAPSA_TOKEN`**: it is the bridge
   of a server, it sends the token as the bearer on every request, and it
@@ -220,6 +230,13 @@ itself, so a chunk is findable by its words from the moment it is written.
 ## The console's login and sessions
 
 A person signs in with a login and a password and gets a session in a cookie.
+An administrator manages the users from the command line or over the admin API:
+`GET` and `POST /api/admin/users`, and `PUT /api/admin/users/{login}/password`,
+`/role`, `/bundles` and `/disabled` answer an administrator's session or a
+bearer of the `admin` scope alone — a session of a `user` is 403 from all six.
+Each is one call of the service: the command line's refusals and audit rows,
+under the caller's name. A password sent to them reaches no log line, no error
+and no answer, and a user is never answered with a hash.
 The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the
 console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to
 the console from loopback) answer a peer that is not loopback, and a loopback
