@@ -224,9 +224,25 @@ another way has no line.
 reading subset of CommonMark, as DOM nodes only; two headings or more earn a
 table of contents. «Raw file» is the verbatim content. Under the facts: the
 chunks (a number, a heading, a size, the model or «pending» — never the text,
-never the vector) and the versions, newest first, one readable beside the current
-one; «Restore this version» asks once and writes a new version through the
-editor's path. A task in progress carries a `Lease` fact (who holds it, since
+never the vector) and the versions, newest first. The compare of the versions
+answers what moved between two of them: a version chosen in the list is «from»
+and the current is «to», and two picks — From, To — choose both again. It has
+two ways. **Side by side** is two whole texts, each under its version, who
+wrote it, when and how large. **Changes** is a line diff of the two: the
+frontmatter and the body apart, the frontmatter's first; a line added and a
+line removed each carry a sign in the margin — `+`, `−` — over a wash of the
+palette's (the accent's tint, the danger's), and are named to a screen reader
+by the word, «Added» or «Removed», never by the colour; a line that stands in
+both is the muted ink, and a long run of such lines is folded behind «… N lines
+the same …», which opens and closes it, three kept at each end. Above the diff
+stand the facts — «v2 → v3 · +4 −1» — and which is the newer version. The diff
+is computed in the page by `diff.js`, a pure function of two texts, with no
+model and no dependency. The states: a concept of one version says «v1 is the
+only version: nothing to compare» and asks nothing; a read of one version that
+fails is said in its column and the other column stands; two versions with no
+line between them say «No line changed between v2 and v3»; a version picked
+twice asks for another. «Restore this version» asks once and writes «from» as
+a new version through the editor's path. A task in progress carries a `Lease` fact (who holds it, since
 when, until when; never the token's id). The editor is the whole file in a
 `textarea`; Save and Ctrl+S send `expected_version`, the version the editor
 opened. A 409 is answered in place with two ways out, each asking once: load the
@@ -561,7 +577,9 @@ are whole on a 360 phone. A note's text is the row's full width; a figure and it
 reason stack; Pulse's timeline names its last day whole at every width. The
 Search screen's reranker control stands on a row of its own, its name above
 the select, which takes the row's width: a native select cannot wrap, and the
-first choice is a sentence.
+first choice is a sentence. «Changes» is one column — a line removed, then the
+line added under it — and from 40rem in its pane a line changed is the two on
+one row; «Side by side» stacks under 52rem, as it did.
 
 ```
 ≡ capsa   Menu · Tasks         Sign out
@@ -625,7 +643,8 @@ loading and the failure states, the two panes), `switcher.jsx` (a section's scre
 and the switcher), `palette.jsx` with `locator.js`, `app.jsx` (the session and the
 shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
 `search.jsx`, `browse.jsx` with `reader.jsx` (the catalogue, the reader and the
-editor), `map.jsx`, `hygiene.jsx`, `board.jsx`, `logs.jsx`,
+editor) and `diff.js` (the line diff of two texts, drawn by the compare of the
+versions), `map.jsx`, `hygiene.jsx`, `board.jsx`, `logs.jsx`,
 `pulse.jsx`, `state.jsx`, `tokens.jsx`. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces; a screen whose own pieces outgrow
 it has a stylesheet beside it.
