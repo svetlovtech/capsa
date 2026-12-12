@@ -484,7 +484,7 @@ func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleI
 		top = &st.hits[0].Score
 	}
 	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits), store.Unawaited())
-	_ = s.repo.TouchToken(ctx, tok.ID)
+	// The token's last use is the journal's note (TokenUsed): once a minute for a token, never a write a search.
 }
 
 // hitKeys are the concepts a search answered — the keys (`slug/path`) of its first

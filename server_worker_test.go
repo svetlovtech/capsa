@@ -308,6 +308,86 @@ func TestWorkerFoldsAndPrunesTheQueryLog(t *testing.T) {
 	}
 }
 
+// The worker keeps the journal as it keeps the query log: the retention deletes the rows older than
+// CAPSA_JOURNAL_RETENTION_DAYS, and at 0 nothing is deleted. The line says a count, never a call.
+func TestWorkerPrunesTheJournal(t *testing.T) {
+	const (
+		day       = 24 * time.Hour
+		tolerance = time.Minute
+		pruned    = "capsa: journal rows pruned count="
+		// The first pass's line on a database nobody can sign in to: it is written after the retention, in the
+		// one goroutine, so it says the pass came past the prune.
+		passed = "capsa: no user can sign in to the console"
+	)
+	type seed struct {
+		n   int
+		ago time.Duration
+	}
+	for _, tt := range []struct {
+		name          string
+		retention     int
+		seeded        []seed
+		lines         []string // the worker's lines, in order, each as it is
+		wantRows      int
+		wantOldestAge time.Duration
+	}{
+		{
+			name:          "90 days: a row 91 days old is deleted, one 89 days old and one written now stay",
+			retention:     defaultJournalRetentionDays,
+			seeded:        []seed{{3, 91 * day}, {3, 89 * day}, {1, 0}},
+			lines:         []string{pruned + "3"},
+			wantRows:      4,
+			wantOldestAge: 89 * day,
+		},
+		{
+			// A page of store.JournalPrunePage and ten pages a pass: a backlog over the cap is taken over
+			// two passes, and the second runs on the worker's next tick — the hour's wait begins once no
+			// expired row stands.
+			name:          "a backlog over the cap of one pass: the next tick goes on",
+			retention:     defaultJournalRetentionDays,
+			seeded:        []seed{{10*store.JournalPrunePage + 1, 91 * day}, {1, 0}},
+			lines:         []string{pruned + "10000", pruned + "1"},
+			wantRows:      1,
+			wantOldestAge: 0,
+		},
+		{
+			name:          "0 keeps every row: the prune is off",
+			retention:     0,
+			seeded:        []seed{{3, 91 * day}, {3, 89 * day}, {1, 0}},
+			lines:         []string{passed},
+			wantRows:      7,
+			wantOldestAge: 91 * day,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, _, _ := teststore.StoreOnDB(t)
+			srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond, JournalRetentionDays: tt.retention}, nil)
+			logs := logSignal(make(chan string, 64))
+			require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
+			for _, s := range tt.seeded {
+				for range s.n {
+					srv.svc.Journal(t.Context(), store.JournalEntry{At: time.Now().Add(-s.ago), TokenID: "tok_prune", Actor: "worker",
+						Kind: store.JournalTool, Name: "memory_search", Status: store.JournalAnswered})
+				}
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+			for _, line := range tt.lines {
+				logs.waitLog(t, line)
+			}
+			cancel()
+			<-done
+			rows, _, _, err := st.JournalPage(t.Context(), 0, 100, "", "", "")
+			require.NoError(t, err)
+			require.Len(t, rows, tt.wantRows, "rows left")
+			assert.WithinDuration(t, time.Now().Add(-tt.wantOldestAge), rows[0].At, tolerance, "the oldest row's age")
+			assert.WithinDuration(t, time.Now(), rows[len(rows)-1].At, tolerance, "the youngest row's age")
+		})
+	}
+}
+
 // The worker makes the normalised words of the chunks that wait for them — written while CAPSA_FTS_NORM was off —
 // at its start: the pass ends with no chunk waiting, and the statistics say so before and after. With the setting
 // off the pass is the service's first line and sends nothing (the service's own test holds it): the store is then

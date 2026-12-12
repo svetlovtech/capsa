@@ -160,7 +160,7 @@ class Stamp(TestCase):
                 pkg = stamped["packages"][0]
                 self.assertNotIn("version", pkg)
                 self.assertEqual(
-                    pkg["identifier"], "ghcr.io/svetlovtech/capsa:" + version
+                    pkg["identifier"], "ghcr.io/svetlovtech/capsa-server:" + version
                 )
                 # And the gate takes what the stamp wrote.
                 code, out = Gate().gate(stamped)

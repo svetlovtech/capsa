@@ -1,0 +1,140 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The journal: one row a call, of an MCP tool or of a route of the API, with identifiers alone. The write is
+// made after the call's work is done and never fails the call: its wait is bounded, and a row that is not
+// written is counted and said at debug.
+
+// journalWriteTimeout bounds one write the journal makes — a row, and a token's last use. The write stands
+// outside the call's own transaction, on a context the call's end does not cancel, and a store that is slow
+// holds the call this long at most.
+const journalWriteTimeout = 2 * time.Second
+
+// tokenUseInterval is how often a token's last use is written: on its first authenticated call, then at most
+// one write a minute for a token, however many calls it makes.
+const tokenUseInterval = time.Minute
+
+// ErrInvalidJournalKind refuses a kind that is neither a tool's nor a route's.
+var ErrInvalidJournalKind = errors.New("capsa: kind is tool or api")
+
+// JournalPage is one page of the journal: the rows after the cursor, oldest first, where the next page
+// starts, and whether older rows wait after this one.
+type JournalPage struct {
+	Journal []store.JournalEntry `json:"journal"`
+	Next    int64                `json:"next"`
+	HasMore bool                 `json:"has_more"`
+}
+
+// Journal writes one call's row. A row with no token is not written: a call refused before a token is known
+// writes nothing. The service returns no error: the call was answered, and a row the store could not take is
+// counted and one line at debug.
+func (s *Service) Journal(ctx context.Context, e store.JournalEntry) { //nolint:gocritic // a row is passed on to the store as it was made
+	if e.TokenID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalWriteTimeout)
+	defer cancel()
+	if err := s.repo.Journal(ctx, e); err != nil {
+		s.journalLost.Add(1)
+		s.logger.Debug("capsa: a row of the journal is not written", "kind", e.Kind, "error", err)
+	}
+}
+
+// JournalLost is how many rows of the journal this process could not write.
+func (s *Service) JournalLost() int64 { return s.journalLost.Load() }
+
+// JournalPage is the journal after the cursor since — the calls, oldest first — of the kind, the token and
+// the bundle named, each left out when empty. since nil is a baseline at the head: no rows, and Next the
+// head, as the change feed's baseline is; 0 is the beginning. limit 0 is a page of DefaultChangesLimit, at
+// most MaxChangesLimit. The token is named by its id.
+func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
+	if kind != "" && kind != store.JournalTool && kind != store.JournalAPI {
+		return nil, ErrInvalidJournalKind
+	}
+	limit = feedLimit(limit)
+	if since == nil {
+		_, head, _, err := s.repo.JournalPage(ctx, 0, 0, "", "", "")
+		if err != nil {
+			return nil, fmt.Errorf("journal: %w", err)
+		}
+		return &JournalPage{Journal: []store.JournalEntry{}, Next: head}, nil
+	}
+	rows, head, more, err := s.repo.JournalPage(ctx, max(*since, 0), limit, kind, tokenID, bundle)
+	if err != nil {
+		return nil, fmt.Errorf("journal: %w", err)
+	}
+	page := &JournalPage{Journal: rows, HasMore: more}
+	switch {
+	case more:
+		page.Next = rows[len(rows)-1].Seq // the next page starts right after the last row shown
+	case len(rows) > 0:
+		page.Next = max(head, rows[len(rows)-1].Seq)
+	default:
+		page.Next = head // an empty page ends at the head: a cursor past it comes back with the head
+	}
+	return page, nil
+}
+
+// PruneJournal deletes the journal's rows older than before — pages of store.JournalPrunePage while one
+// comes back full, at most prunePages — and returns how many it deleted, and whether the pass stopped at
+// its cap with a page still full: rows older than before may still stand, and the caller goes on. The
+// worker's retention.
+func (s *Service) PruneJournal(ctx context.Context, before time.Time) (deleted int, more bool, err error) {
+	for range prunePages {
+		n, err := s.repo.PruneJournal(ctx, before, store.JournalPrunePage)
+		if err != nil {
+			return deleted, false, wrap("the journal's prune", err)
+		}
+		deleted += n
+		if n < store.JournalPrunePage {
+			return deleted, false, nil
+		}
+	}
+	return deleted, true, nil
+}
+
+// TokenUsed notes an authenticated use of a token, on /mcp and on either door of the API: the token's
+// last_used_at is written at most once a minute, by a clock the process keeps, so a call costs no write of
+// its own. A write that fails is one line at debug, and the token's next call tries it again.
+func (s *Service) TokenUsed(ctx context.Context, tok *store.Token) {
+	if tok == nil || tok.ID == "" || tok.Prefix == "session" {
+		return // a session is no row of the tokens: its use is the audit log's
+	}
+	now := time.Now()
+	s.tokenUse.mu.Lock()
+	last, seen := s.tokenUse.at[tok.ID]
+	if seen && now.Sub(last) < tokenUseInterval {
+		s.tokenUse.mu.Unlock()
+		return
+	}
+	if s.tokenUse.at == nil {
+		s.tokenUse.at = map[string]time.Time{}
+	}
+	s.tokenUse.at[tok.ID] = now
+	s.tokenUse.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalWriteTimeout)
+	defer cancel()
+	if err := s.repo.TouchToken(ctx, tok.ID); err != nil {
+		s.tokenUse.mu.Lock()
+		if s.tokenUse.at[tok.ID].Equal(now) {
+			delete(s.tokenUse.at, tok.ID) // not written: the next call tries again
+		}
+		s.tokenUse.mu.Unlock()
+		s.logger.Debug("capsa: a token's last use is not written", "error", err)
+	}
+}
+
+// tokenUse is when each token's last use was last written: the process's own, never a table.
+type tokenUse struct {
+	mu sync.Mutex
+	at map[string]time.Time
+}

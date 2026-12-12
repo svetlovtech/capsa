@@ -13,7 +13,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/svetlovtech/capsa:0.5.2",
+      "identifier": "ghcr.io/svetlovtech/capsa-server:0.5.2",
       "runtimeHint": "docker",
       "packageArguments": [
         {

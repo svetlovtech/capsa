@@ -1,0 +1,183 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// journalMarked is the text no row of the journal may hold: a concept's path and a search's query carry it.
+const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
+
+// TestJournalKeepsACallOfTheAPI: a call of /api/v1 and of /api/admin is a row with the method and the route's
+// pattern — never the raw path — the slug, the status and a wall time; the journal's own read is no row; and
+// the route is the administrator's alone.
+func TestJournalKeepsACallOfTheAPI(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	// /api/v1 takes each route's least scope: a token of the three scopes walks both doors.
+	admin, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	concept := "/concepts/" + journalMarked + ".md"
+	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPut, "/api/v1/bundles/ops"+concept, admin, fmt.Sprintf(`{"content":%q}`, "---\ntype: Note\n---\n"+journalMarked+"\n")).status)
+	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/bundles/ops"+concept, admin, "").status)
+	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/v1/search?bundle=ops&q="+url.QueryEscape(journalMarked), admin, "").status)
+	// The path and the query are the client's: a `bundle` is kept on a route that reads it alone, and a
+	// value that is not a slug — in a query or in a {slug} — is never kept.
+	client := []struct{ name, path string }{
+		{"GET /api/v1/bundles", "/api/v1/bundles?bundle=private%20query"},                              // the route reads no bundle
+		{"GET /api/v1/search", "/api/v1/search?bundle=private%20query"},                                // a query that is not a slug
+		{"GET /api/v1/bundles/{slug}/concepts/{path...}", "/api/v1/bundles/private%20query" + concept}, // a {slug} that is not a slug
+	}
+	clientCalls := make([]int, len(client))
+	for i, c := range client {
+		clientCalls[i] = call(t, h, http.MethodGet, c.path, admin, "").status
+	}
+
+	// The journal's own read writes no row: a console that pages it does not fill it.
+	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/journal?since=0&limit=100", admin, "").status)
+	second := call(t, h, http.MethodGet, "/api/admin/journal?since=0&limit=100", admin, "")
+	require.Equal(t, http.StatusOK, second.status)
+	var page journalView
+	require.NoError(t, json.Unmarshal([]byte(second.raw), &page))
+	require.Len(t, page.Journal, 7, "seven calls, and the journal's own read among none")
+	want := []struct {
+		name, bundle, status, actor string
+	}{
+		{"POST /api/admin/bundles", "", "201", "admin:journal-writer"},
+		{"PUT /api/v1/bundles/{slug}/concepts/{path...}", "ops", "201", "api:journal-writer"},
+		{"GET /api/admin/bundles/{slug}/concepts/{path...}", "ops", "200", "admin:journal-writer"},
+		{"GET /api/v1/search", "ops", "200", "api:journal-writer"},
+	}
+	for i, w := range want {
+		row := page.Journal[i]
+		assert.Equal(t, w.name, row.Name, "row %d: the pattern as the table names it", i)
+		assert.Equal(t, w.bundle, row.Bundle, "row %d: the slug the call names", i)
+		assert.Equal(t, w.status, row.Status, "row %d", i)
+		assert.Equal(t, store.JournalAPI, row.Kind, "row %d", i)
+		assert.NotEmpty(t, row.TokenID, "row %d: the token of the call", i)
+		assert.Equal(t, w.actor, row.Actor, "row %d: the name the audit log gives the token on that door", i)
+		assert.GreaterOrEqual(t, row.Ms, 0, "row %d: a wall time", i)
+	}
+	for i, c := range client {
+		row := page.Journal[len(want)+i]
+		assert.Equal(t, c.name, row.Name, "row %d", i)
+		assert.Equal(t, "", row.Bundle, "row %d: no slug that is not one", i)
+		assert.Equal(t, strconv.Itoa(clientCalls[i]), row.Status, "row %d", i)
+	}
+	assert.NotContains(t, second.raw, journalMarked, "a concept's path and a query are in no column")
+	assert.NotContains(t, second.raw, "private", "a value that is not a slug is in no column")
+	assert.False(t, page.HasMore)
+	head := page.Next
+	require.Positive(t, head)
+
+	// since absent is a baseline at the head: no rows, and next the head.
+	base := call(t, h, http.MethodGet, "/api/admin/journal", admin, "")
+	require.NoError(t, json.Unmarshal([]byte(base.raw), &page))
+	assert.Empty(t, page.Journal)
+	assert.Equal(t, head, page.Next, "the page is the head alone")
+
+	// A page past its last row is an empty array, as the baseline is — never null.
+	past := call(t, h, http.MethodGet, "/api/admin/journal?since="+strconv.FormatInt(head, 10), admin, "")
+	assert.Contains(t, past.raw, `"journal":[]`, past.raw)
+
+	// The filters, and a kind that is neither a tool's nor a route's.
+	narrow := call(t, h, http.MethodGet, "/api/admin/journal?since=0&kind=api&bundle=ops", admin, "")
+	require.NoError(t, json.Unmarshal([]byte(narrow.raw), &page))
+	assert.Len(t, page.Journal, 3)
+	assert.Equal(t, http.StatusBadRequest, call(t, h, http.MethodGet, "/api/admin/journal?kind=other", admin, "").status)
+
+	// 401 without credentials, 403 without the scope and to a restricted token.
+	assert.Equal(t, http.StatusUnauthorized, call(t, h, http.MethodGet, "/api/admin/journal", "", "").status)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "journal-reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/journal", reader, "").status)
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/journal?since=0", restricted, "").status)
+}
+
+// cutResponse is a response whose client went away while the answer was being written: every write fails.
+type cutResponse struct {
+	header http.Header
+}
+
+func (w *cutResponse) Header() http.Header { return w.header }
+
+func (w *cutResponse) WriteHeader(int) {}
+
+func (w *cutResponse) Write([]byte) (int, error) {
+	return 0, errors.New("the client is gone")
+}
+
+// TestJournalKeepsACallThatAborted: an export whose client went away ends in the panic that cuts the answer —
+// and the call is one row all the same, with the status that went out, and its token's use is noted. The
+// recorder leaves the panic alone: the one that reaches the server is the handler's own.
+func TestJournalKeepsACallThatAborted(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	writer, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", writer, `{"slug":"ops","title":"Ops"}`).status)
+	// A token no call has used: its first authenticated call is the export, so the write of its use is due.
+	exporter, tok, err := svc.CreateToken(t.Context(), nameTest, "journal-exporter", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	lastUsed := func() bool {
+		listed := call(t, h, http.MethodGet, "/api/admin/tokens", admin, "")
+		require.Equal(t, http.StatusOK, listed.status)
+		for _, v := range listed.obj()["tokens"].([]any) {
+			if m := v.(map[string]any); m["id"] == tok.ID {
+				_, used := m["last_used_at"]
+				return used
+			}
+		}
+		t.Fatalf("the token is not in the list")
+		return false
+	}
+	require.False(t, lastUsed(), "a token no call has used")
+	rows := func() journalView {
+		page := call(t, h, http.MethodGet, "/api/admin/journal?since=0&limit=100", admin, "")
+		require.Equal(t, http.StatusOK, page.status)
+		var v journalView
+		require.NoError(t, json.Unmarshal([]byte(page.raw), &v))
+		return v
+	}
+	before := rows().Journal
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/bundles/ops/export", http.NoBody)
+	req.Header.Set("Authorization", "Bearer "+exporter)
+	panicked := func() (recovered any) {
+		defer func() { recovered = recover() }()
+		h.ServeHTTP(&cutResponse{header: http.Header{}}, req)
+		return nil
+	}()
+	require.Equal(t, http.ErrAbortHandler, panicked, "the panic that cuts the answer goes on to the server")
+
+	after := rows().Journal
+	require.Len(t, after, len(before)+1, "the aborted call is one row, and one alone")
+	row := after[len(after)-1]
+	assert.Equal(t, "GET /api/v1/bundles/{slug}/export", row.Name)
+	assert.Equal(t, "ops", row.Bundle)
+	assert.Equal(t, "200", row.Status, "the status that went out before the answer was cut")
+	assert.Equal(t, tok.ID, row.TokenID)
+	assert.Equal(t, "api:journal-exporter", row.Actor)
+	assert.Equal(t, store.JournalAPI, row.Kind)
+	assert.True(t, lastUsed(), "the call's token had its use noted")
+}
+
+// TestJournalRouteNameIsThePattern: a row names a route by its method and the table's pattern under the door's
+// prefix — the raw path, which holds a slug or a concept's path, never.
+func TestJournalRouteNameIsThePattern(t *testing.T) {
+	rt := adminOnly(http.MethodGet, "/bundles/{slug}/concepts/{path...}", nil)
+	assert.Equal(t, "GET /api/admin/bundles/{slug}/concepts/{path...}", routeName(Prefix, &rt))
+	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", routeName(V1Prefix, &rt))
+}

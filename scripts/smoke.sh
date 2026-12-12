@@ -34,8 +34,9 @@
 #   SMOKE_DATABASE_URL=postgres://capsa:pw@127.0.0.1:5432/capsa?sslmode=disable \
 #     CAPSA_BIN=/tmp/capsa scripts/smoke.sh
 #
-# Server: without SMOKE_DATABASE_URL a throwaway ghcr.io/svetlovtech/capsa-db
-# container — pinned by its digest, as docker-compose.yml pins it — is started
+# Server: without SMOKE_DATABASE_URL a throwaway ghcr.io/svetlovtech/capsa-pg
+# container (capsa-db, the name pinned below, is its alias) — pinned by its
+# digest, as docker-compose.yml pins it — is started
 # on a random loopback port and removed on exit. The preload line goes on the
 # server's command, and the first start's init script creates both extensions:
 # a superuser's act the container does, so no hand is wanted for it. Its data
