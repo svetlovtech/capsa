@@ -17,7 +17,7 @@ import (
 
 // newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
 func newImportCmd(c *cli) *cobra.Command {
-	var dir, slug string
+	var dir, slug, from string
 	var exclude []string
 	var prune, index, wrap, yes, allowSecrets, dryRun bool
 	cmd := &cobra.Command{
@@ -34,14 +34,27 @@ the file did not change, a conflict when it did. --yes takes the files of a conf
 With CAPSA_SERVER_URL set and no database the import goes to that server (/api/v1): the same flags, the
 same document, the token in CAPSA_TOKEN. The directory is sent as the scan reads it — a symbolic link is
 refused — the sidecar's vectors are not carried, and the chunks left pending are the server's worker's.
+--from obsidian is refused there (exit 2): the conversion runs where the database is.
 
 --dry-run answers what the import would change — its counts, and the paths by what it does with them —
-and writes nothing. It exits 1 when something would change, as lint --fix does without --yes.`,
+and writes nothing. It exits 1 when something would change, as lint --fix does without --yes; with --from obsidian it is refused (exit 2): a vault is converted at the import, not read as it stands.
+
+--from obsidian stores an Obsidian vault: a wikilink becomes a link, a tag of the body goes into the
+frontmatter, a note without a type is a Document. It converts once, at the door; a directory that holds
+.obsidian/ is imported without the flag as it is read, and the document says so.`,
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// The prune rule is answered before any configuration is read.
+			// The prune rule and --from are answered before any configuration is read.
 			if err := importPruneUsage(exclude, prune, yes); err != nil {
 				return err
+			}
+			if from != "" && from != service.FromObsidian {
+				return usagef("--from knows obsidian alone, not %q", from)
+			}
+			// The dry run reads an OKF directory as it stands; a vault is converted at the import: the two
+			// are refused together, before anything is read.
+			if dryRun && from != "" {
+				return usagef("--dry-run reads a directory as it stands: it does not convert a vault, so it goes with no --from")
 			}
 			return cmd.Parent().PersistentPreRunE(cmd, nil)
 		},
@@ -50,6 +63,12 @@ and writes nothing. It exits 1 when something would change, as lint --fix does w
 				return usagef("import needs --dir and --slug")
 			}
 			if c.cfg.ServerURL != "" {
+				// The conversion runs where the database is: against a server the flag is refused, never
+				// dropped — the directory would be stored as it is read.
+				if from != "" {
+					return usagef("--from obsidian needs the database: the conversion runs where the database is — "+
+						"run the import there (unset %s, name %s)", serverEnv, databaseEnv)
+				}
 				return importRemote(cmd, c, dir, slug,
 					service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
 			}
@@ -66,7 +85,7 @@ and writes nothing. It exits 1 when something would change, as lint --fix does w
 			// script reads stdout as one answer. An import is not atomic: a run that fails
 			// leaves what it wrote, and its stats come back with the error.
 			st, err := svc.ImportBundleWith(cmd.Context(), "cli", dir, slug,
-				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
+				service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes, From: from})
 			// A prune above a tenth of what an import gave is no failed import: the files are stored, the
 			// document is answered whole, and the refusal is the command's error.
 			refused, aboveLine := errors.AsType[*service.PruneNeedsYesError](err)
@@ -130,6 +149,7 @@ and writes nothing. It exits 1 when something would change, as lint --fix does w
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --prune: delete more than a tenth of what an import gave, and the concepts of the paths --exclude leaves out; and take a file that conflicts with a change made in capsa")
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import (the sidecar's vectors, .capsa/vectors.jsonl.gz, go in first); against a server nothing is embedded here: they are the server's worker's")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
+	cmd.Flags().StringVar(&from, "from", "", "what the directory is: obsidian stores an Obsidian vault, converted once (a wikilink becomes a link, a tag of the body goes into the frontmatter)")
 	cmd.Flags().BoolVar(&allowSecrets, "allow-secrets", false, "store the directory although a line looks like a secret (CAPSA-W007); the import refuses it otherwise, before anything is written")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list what the import would change — its counts and the paths, dry_run: true — and write nothing: no concept, no chunk, no audit row, no prune; exits 1 when something would change")
 	return cmd
