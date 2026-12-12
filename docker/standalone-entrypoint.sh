@@ -19,6 +19,8 @@ readonly START_BOUND=30
 readonly STOP_BOUND=30
 # Seconds the server is given to end once it is asked; its own bound is ten.
 readonly SERVER_BOUND=15
+# Seconds at most between two tests of a stop while the two live.
+readonly WAIT_TICK=1
 
 # The two processes: the postmaster and the server, as the entrypoint started them.
 pg_pid=''
@@ -198,15 +200,20 @@ main() {
 	# asked by reap_server — again when its first TERM was lost in the
 	# launch — and its code is the container's. Otherwise, whichever ended,
 	# the container ends with 1: never a container where one lives alone.
-	local code=0
+	local code=0 sleeper=''
 	while alive "$pg_pid" && alive "$cap_pid"; do
 		if [ "$stopping" = 1 ]; then
 			reap_server
 			{ wait "$cap_pid"; } 2> /dev/null && code=0 || code=$?
 			break
 		fi
+		# A stop recorded before the wait began is a signal handled already:
+		# it ends no wait. The sleeper ends this one within WAIT_TICK, so the
+		# test above is asked again; it is made again when it has ended.
+		alive "$sleeper" || { sleep "$WAIT_TICK" & sleeper=$!; }
 		{ wait -n; } 2> /dev/null || :
 	done
+	[ -z "$sleeper" ] || kill "$sleeper" 2> /dev/null || :
 	if ! alive "$pg_pid"; then
 		say "PostgreSQL ended: the container stops"
 		stop_server

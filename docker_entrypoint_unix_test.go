@@ -89,11 +89,12 @@ func bash4(t *testing.T) string {
 // stand-in of bash never can: the entrypoint starts it with `&` from a
 // non-interactive shell, where INT is ignored on entry and cannot be trapped),
 // — and three seams only: the rest of the script is the tree's, byte for byte.
-// Two more seams hold the entrypoint where a stop was once not answered well,
+// Three more seams hold the entrypoint where a stop was once not answered well,
 // each asked for by name and made exactly once like the rest: a hold at the
-// top of `defaults` and one between the launch and the line that takes the
-// server's pid. A stop is sent while the hold stands and the hold is released
-// — the two windows are cases, and each runs windowRuns times.
+// top of `defaults`, one between the launch and the line that takes the
+// server's pid, and one between the loop's test of a stop and its wait. A
+// stop is sent while the hold stands and the hold is released — the windows
+// are cases, and the first two run windowRuns times.
 func TestStandaloneEntrypointStopPaths(t *testing.T) {
 	bash := bash4(t)
 
@@ -148,6 +149,26 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 			require.Equal(t, 2, strings.Count(s.lines(), "serve term\n"), "the server is asked again once its first TERM is lost")
 			require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
 		}
+	})
+
+	// A stop recorded between the loop's test of it and its wait: the signal
+	// was handled already, so it ends no wait. The loop stood while the two
+	// lived — to the bound of this test on the script before the sleeper.
+	// The stop is answered as any other: the server is asked once, and its
+	// code is the container's.
+	t.Run("a stop just before the wait", func(t *testing.T) {
+		s := newEntrypointStand(t, bash, false, "wait")
+		s.touch("hold-wait", "serve-traps-term")
+		s.write("serve-code", "7")
+		s.start(t)
+		s.waitLine(t, "serve")
+		s.waitLine(t, "hold wait")
+		s.stop(t)
+		s.release(t, "hold-wait")
+
+		require.Equal(t, 7, s.wait(t), "the server's code is the container's; stderr:\n%s", s.stderr())
+		require.Equal(t, 1, strings.Count(s.lines(), "serve term\n"), "the server is asked once")
+		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
 	})
 
 	// The same stop inside a piece of the database's address: the trap runs
@@ -338,11 +359,12 @@ func replaced(t *testing.T, script *string, old, instead string) {
 // follows. `defaults` is the top of the function; `encode` the top of the
 // encoding of one piece of the address, which runs in a command substitution;
 // `launch` stands between the line that starts the server and the line that
-// takes its pid.
+// takes its pid; `wait` between the loop's test of a stop and its wait.
 var holdSeams = map[string]string{
 	"defaults": "defaults() {\n",
 	"encode":   "urlencode() {\n",
 	"launch":   "\t\"$CAPSA\" serve &\n",
+	"wait":     "\t\talive \"$sleeper\" || { sleep \"$WAIT_TICK\" & sleeper=$!; }\n",
 }
 
 // hold is the line put after a seam: while the knob stands the entrypoint
