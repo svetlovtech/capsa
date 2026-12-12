@@ -18,7 +18,8 @@ One kind of figure stands here, and it says who measured it and what a reader ca
 |---|---|---|---|---|---|
 | `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |
 | The word search over the normalised words, an identifier whole: the rule of every base made before | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |
-| The word search, the default: the normalised words, an identifier cut at its boundaries | 28.6 % | 51.4 % | **60.0 %** | 64.3 % | 0.420 |
+| The rule before an English word was stemmed: the normalised words, an identifier cut at its boundaries | 28.6 % | 51.4 % | 60.0 % | 64.3 % | 0.420 |
+| The word search, the default: the normalised words, an English word reduced to its stem — 2026-12-12 | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |
 
 R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): with `CAPSA_FTS_NORM=0`, 6 · 8 · 11 · 2 · 8 · 2; with the normalisation and an identifier whole, 7 · 10 · 11 · 2 · 7 · 4; with an identifier cut at its boundaries, the default, 7 · 10 · 11 · 3 · 7 · 4.
 
@@ -41,6 +42,19 @@ R@5 by category (hits, of 15 · 15 · 15 · 10 · 10 · 5): with `CAPSA_FTS_NORM
 Paired question by question (`capsa eval compare`, the default against the first row): at R@5, 205 questions found under both rules, 5 under the first alone and 697 under the default alone — **692 gained**. On the seventy-five (the table above), the default against the first rule: R@5 41 · 0 · 1 — none lost, one found — and at ten 45 · 1 · 0. Of the two rules the one with the digit boundary is the better on both sets. The case boundaries alone find at five 645 questions the first rule does not and lose 5 (R@5 79.3 %, MRR@10 0.617); on the seventy-five R@5 58.6 % and MRR@10 0.413 (41 · 0 · 0).
 
 **A base made by the first rule is made again by the pass:** the corpus imported by the binary of `main`, then `capsa index` — the words of 5,758 chunks made in 4.89 s, and in 6.15 s by the binary of the release on a host that ran another suite with it. Measured under the rule of the case boundaries alone, that base answers as one imported under it: R@5 79.4 % and MRR@10 0.618 on the 1,072, and on the seventy-five 58.6 % and 0.412 (R@5 41 · 0 · 0). Under the default, by the binary of the release: R@5 84.2 % and MRR@10 0.683 on the 1,072 — a fresh import under it answers 84.1 % and 0.683 — and on the seventy-five R@5 58.6 % and MRR@10 0.416, against the first rule R@5 40 · 1 · 1: one question under a fresh import, the rule's noise. Until the last chunk is made again, the word search reads a chunk's text.
+
+## An English word is reduced to its stem (2026-12-12)
+
+**Made, and kept: a stemmer lands only with its figure.** A term of Latin letters goes through the published Snowball English stemmer — written by hand beside the Russian one, no module added — and a query's terms by the same function; a mixed term, of letters and digits or of two scripts, is left as it was. **The rule, written before the measurement:** the stemmer lands when R@5 does not fall on the seventy-five, and a drop is not shipped. **R@5 stands and MRR@10 rises.** The conditions are those of [the words through the product](#the-word-search-through-the-product-2026-12-11), both runs on 2026-12-12: the same corpus and questions, `capsa eval run --mode fts` with `limit: 50`, no embeddings endpoint, no reranker, `ANALYZE` before each search. Before: the binary of `main`, the corpus imported whole. After: the stemmer's binary over that base, made again by `capsa index`.
+
+| The words through the product, on the seventy-five | R@1 | R@3 | R@5 | R@10 | MRR@10 |
+|---|---|---|---|---|---|
+| Before — an English word as it was written | 28.6 % | 51.4 % | 60.0 % | 64.3 % | 0.420 |
+| After — an English word reduced to its stem: the default | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |
+
+Paired question by question (`capsa eval compare`): at five, 42 questions found under both rules, none under the first alone and none under the second; at one, 20 · 0 · 1 — one found; the rank changed on 11 of the 70. R@5 by category is the third set of the line above, figure for figure. The row before reproduces the default's row of 2026-12-11.
+
+**The pass's cost.** A base made by the rule before is made again by the worker of `capsa serve` or by `capsa index`: the words of 5,758 chunks were made in 6.96 s wall — the command whole, with its `ANALYZE`, on a host that ran other lanes — 827 chunks a second. Until a chunk is made again, it is searched as it was.
 
 ## The words beside another bundle (2026-12-11)
 
