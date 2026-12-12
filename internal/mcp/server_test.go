@@ -1281,7 +1281,8 @@ func TestHealthReview(t *testing.T) {
 	// What the schema could not refuse: a review is of a bundle, and a cursor and a limit are a review's.
 	assert.Contains(t, e.fails(toolMemoryHealth, `{"review":"all"}`), "a review is of a bundle")
 	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ops","limit":3}`), "cursor and limit are a review's page")
-	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ops","review":"all","cursor":"bm90LWEgY3Vyc29y"}`), "not a cursor this server issued")
+	assert.Equal(t, "Error: memory_health: not a cursor this server issued; ask again without cursor",
+		e.fails(toolMemoryHealth, `{"bundle":"ops","review":"all","cursor":"bm90LWEgY3Vyc29y"}`), "an undecodable cursor's cause ends with what to do next")
 	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ops","review":"near"}`), "validating", "an unknown reason is refused by the schema")
 
 	// Without review the answer is as it was: no block of a review.

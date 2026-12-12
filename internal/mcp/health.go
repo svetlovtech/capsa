@@ -159,7 +159,7 @@ func reviewAfter(in *healthInput) (*cursor, *gomcp.CallToolResult) {
 	c, err := decodeCursor(in.Cursor)
 	switch {
 	case err != nil:
-		return nil, invalid("memory_health", "%w", err)
+		return nil, invalid("memory_health", "%w; ask again without cursor", err)
 	case c.Listing != listingReview || c.Bundle != in.Bundle || c.Review != in.Review:
 		return nil, invalid("memory_health", "the cursor belongs to another review (another bundle or reason); start again without it")
 	}
