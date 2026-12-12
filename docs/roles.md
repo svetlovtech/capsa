@@ -52,7 +52,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Status, stats, usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
 | The journal | yes: every row | their own calls and every row of a base they own; `bundle` narrows to one given | the same | the same | `admin`: every row; another scope 403 |
 | A search (`/api/admin/search`), the pulse | yes | yes: over the bases they are given | `read`, or `admin` |
-| The console | every screen | the routes answer them, at their level; the screens are an admin's as yet: **not built** for a member | — |
+| The console | every screen | the rail is drawn by the role and the grants; every screen asks what the session is answered, and a write is offered where the grant gives it. A member's own tokens, and an owner's own hand on a base — its members, its record and its tokens —, are **not built** in the console as yet | — |
 
 ## A base
 
