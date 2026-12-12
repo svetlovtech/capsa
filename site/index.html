@@ -320,38 +320,55 @@
             <button class="copy-request" type="button" data-copy="setup-request" aria-live="polite" hidden>Copy setup request</button>
           </div>
           <div class="commands">
-            <p class="manual-intro">Setting it up yourself? With Git and Docker Compose installed, run these commands to try the hiking guide in Claude Code. The third line writes a generated password to the clone’s <code>.env</code>: Compose refuses to start without one.</p>
+            <p class="manual-intro">Setting it up yourself? You need Docker Compose. These three commands install the binary, write a small example bundle — three fictional concepts — and start capsa and its database with that bundle imported.</p>
             <div class="shell">
               <div class="shell-bar">
                 <span>Terminal · Docker Compose</span
                 ><button type="button" data-copy="compose" aria-live="polite" hidden>Copy commands</button>
               </div>
-              <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
-cd capsa
-echo "CAPSA_DATABASE_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" > .env
-docker compose up -d --wait
-docker compose exec capsa /capsa ready
-docker compose cp site/example/. capsa:/tmp/guide
-docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
-docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code</code></pre>
+              <pre tabindex="0"><code id="compose">curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh
+capsa example --dir ~/kb
+capsa init --docker --bundle ~/kb --slug kb --client opencode --apply</code></pre>
             </div>
             <p>
-              Run the command printed in <code>client_config.command</code> to connect Claude Code. Start
-              a new chat and ask your connected assistant, “Which cover did we choose for the guide?” It can
-              now search the imported notes.
+              <code>capsa init</code> makes the console’s login and two tokens, <code>admin</code> and <code>agent</code> (shown once), imports the directory and hands the agent’s token to the client — <code>opencode</code> above; Claude Code, Codex and the other clients take the same flags. OpenCode reads the token from its environment: set <code>CAPSA_TOKEN</code> to the agent’s token before you ask.
+            </p>
+            <p>
+              Start a new chat and ask your assistant something the example holds. To save a new
+              decision, ask it to store it.
             </p>
             <details>
               <summary>Other ways to install</summary>
               <p>
-                The current release is on
-                <a href="https://github.com/svetlovtech/capsa/releases/latest">the releases page</a>: install it with Go 1.27 using
-                <code>go install github.com/svetlovtech/capsa/cmd/capsa@latest</code>, or run the
-                <code>ghcr.io/svetlovtech/capsa:latest</code> image alongside its PostgreSQL database.
-                From a binary, <code>capsa init</code> is the one-command way: the env file, a database,
-                the console’s login and two tokens, shown once.
-                <a href="https://github.com/svetlovtech/capsa#get-it">The Linux packages, Scoop and Homebrew are in the install table</a>.
-                An agent installs it from <a href="https://github.com/svetlovtech/capsa/blob/main/llms-install.md">the install page</a>.
+                From a binary, run <code>capsa init</code> alone and it asks the way: the database, the port when the one named is taken, a home that already holds an env file, the embeddings — a hosted provider, the local model through Docker, an OpenAI-compatible server that already runs on this machine, or none for now — a reranker, and which of the clients found on this machine should reach capsa. An agent passes the flags instead.
+                <a href="https://github.com/svetlovtech/capsa#get-it">The install table has every command</a>.
               </p>
+              <p>
+                With Docker, two images come from the repository: <code>ghcr.io/svetlovtech/capsa-pg</code> is PostgreSQL 17 with pgvector and pg_textsearch, and <code>ghcr.io/svetlovtech/capsa-server:latest</code> is capsa — the two together in the compose file, capsa on <code>http://127.0.0.1:8116</code>, or the server’s image against a database of your own. The compose file reads the database’s password, <code>CAPSA_DATABASE_PASSWORD</code>, from the shell’s environment or the <code>.env</code> beside it, and refuses to start without one.
+              </p>
+              <pre><code>curl -fsSL -o compose.yaml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml && docker compose up -d</code></pre>
+              <p>
+                <code>COMPOSE_PROFILES=local-embeddings docker compose up -d</code> starts one service more: an embeddings model on the CPU, with no key. Name the profile through <code>COMPOSE_PROFILES</code>, not <code>--profile</code>.
+              </p>
+              <p>
+                All in one, for a laptop or a demonstration: <code>ghcr.io/svetlovtech/capsa-standalone:17</code> is PostgreSQL 17 with the two extensions and capsa in one container. A server that matters stays on the compose file.
+              </p>
+              <p>
+                The binary comes by <code>go install github.com/svetlovtech/capsa/cmd/capsa@latest</code> (Go 1.27), as a Linux package, by the install script on Linux and macOS, by Scoop on Windows and by Homebrew on macOS. Each needs one PostgreSQL database, named by <code>CAPSA_DATABASE_URL</code>; <code>capsa init --database</code> prepares an existing instance. An agent installs it from <a href="https://github.com/svetlovtech/capsa/blob/main/llms-install.md">the install page</a>.
+              </p>
+            </details>
+            <details>
+              <summary>From the sources, with the weekend field guide</summary>
+              <p>
+                From a clone, the same two services and the weekend field guide, a larger example bundle. Write the database’s password, <code>CAPSA_DATABASE_PASSWORD</code>, into the clone’s <code>.env</code> first, or export it in the shell: Compose refuses to start without one.
+              </p>
+              <pre><code>git clone https://github.com/svetlovtech/capsa.git
+cd capsa
+docker compose up -d --wait        # the published image; nothing is built
+docker compose cp site/example/. capsa:/tmp/guide
+docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
+docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code</code></pre>
+              <p>Then run the <code>claude mcp add</code> command printed in <code>client_config.command</code> and ask your assistant something the guide holds.</p>
             </details>
             <details>
               <summary>Use a local embedding model</summary>
@@ -575,6 +592,12 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               One binary serves tools for knowledge, tasks and linting. Each agent sees the
               groups its server enables and the tools its token permits.
             </p>
+            <p>
+              Every call of a tool and of the HTTP API is one row of the journal: the token or the
+              signed-in account, the tool or the route, the base it named and how it ended — never a
+              query or a body. The console shows it under Activity, whole to an administrator, and to
+              a member as their own calls and those of a base they own.
+            </p>
             <a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md#6-the-tools"
               >See inputs and outputs<span class="out" aria-hidden="true"></span
             ></a>
@@ -615,13 +638,81 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             </details>
           </div>
         </section>
+        <section class="spread" id="anywhere" aria-labelledby="anywhere-title">
+          <div class="intro">
+            <h2 id="anywhere-title">A server on Linux. <em>Clients anywhere.</em></h2>
+            <p>
+              The server runs on Linux, on loopback or behind the proxy you run. On Windows and
+              macOS the binary is a client of that server. An agent reaches the same memory from any of them.
+            </p>
+            <a href="https://github.com/svetlovtech/capsa#connect-an-mcp-client"
+              >Connect a client<span class="out" aria-hidden="true"></span
+            ></a>
+          </div>
+          <div class="entries">
+            <div class="entry">
+              <h3>Over HTTP</h3>
+              <p>An MCP client that speaks Streamable HTTP sends one header to the server’s <code>/mcp</code>. The client needs nothing of capsa on its machine.</p>
+              <pre tabindex="0"><code>claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer sk-capsa-…"</code></pre>
+            </div>
+            <div class="entry">
+              <h3>Over stdio, through the bridge</h3>
+              <p>A client that runs a process starts <code>capsa mcp</code> on its own machine: the bridge carries stdio to the <code>/mcp</code> of the server named in <code>CAPSA_SERVER_URL</code>, as the token in <code>CAPSA_TOKEN</code>. It opens no database — where the database is, the server runs. <code>capsa init</code> writes the entry for a client it finds.</p>
+            </div>
+            <div class="entry">
+              <h3>By the HTTP API</h3>
+              <p>A script, a CI job or a cron calls <code>/api/v1</code> with a <code>read,write</code> token; <code>GET /api/v1</code> answers every route the token may call. The server answers its own OpenAPI document, <code>/api/openapi.yaml</code> and <code>/api/openapi.json</code>, to any active token and to a signed-in session of the console, whose page <strong>API</strong> renders it and sends a call with the session.</p>
+              <a href="https://github.com/svetlovtech/capsa/blob/main/docs/api.md"
+                >Every route, its parameters and an example of each answer<span class="out" aria-hidden="true"></span
+              ></a>
+            </div>
+          </div>
+        </section>
+        <section class="spread" id="people" aria-labelledby="people-title">
+          <div class="intro">
+            <h2 id="people-title">One server. <em>The people around it.</em></h2>
+            <p>
+              A person signs in with a login and a password; an agent comes with a token. Three
+              roles say who sees which base, and who gives what.
+            </p>
+            <a href="https://github.com/svetlovtech/capsa/blob/main/docs/roles.md"
+              >Who may do what<span class="out" aria-hidden="true"></span
+            ></a>
+          </div>
+          <div class="entries">
+            <dl class="three">
+              <div class="entry">
+                <dt>An administrator</dt>
+                <dd>The installation is theirs: every base and every screen of the console, the users with their roles and bases, and the tokens of the installation.</dd>
+              </div>
+              <div class="entry">
+                <dt>The owner of a base</dt>
+                <dd>Reads and stores in it, as a member at <code>write</code> does. On the console’s screen <strong>Bases</strong> they give a member <code>read</code> or <code>write</code>, take one off, change the base’s title and description, make a token for a member of it at <code>read</code> or at <code>write</code> — restricted to that base — and delete the base under its slug typed again.</dd>
+              </div>
+              <div class="entry">
+                <dt>A member at <code>read</code> or at <code>write</code></dt>
+                <dd>Works in the bases they are given, each at their level: at <code>read</code> the base is read, at <code>write</code> it is stored in too. A base they are not given is as good as unknown, and the console offers a write only where the grant gives it.</dd>
+              </div>
+            </dl>
+            <p class="note">
+              A token can be made for an account, and it is never above the account’s rights: at each
+              request its scopes, its bases and its tool groups are cut to what the account holds then,
+              so a member removed from a base loses it through every token on the very next request. An
+              administrator makes one for an account, and the owner of a base for a member of it. A
+              token is <code>sk-capsa-</code> plus 32 random characters, shown once.
+            </p>
+          </div>
+        </section>
         <section class="spread last" id="faq" aria-labelledby="faq-title">
           <div class="intro"><h2 id="faq-title">Before you connect.</h2></div>
           <div class="questions">
             <details id="sealed">
               <summary>Where does the data live?</summary>
               <p>
-                Your PostgreSQL database holds the knowledge and the vectors. Keep it on
+                Your PostgreSQL database holds the knowledge and the vectors. It is
+                PostgreSQL 17 with two extensions, pgvector and pg_textsearch, both under the
+                PostgreSQL Licence, like the database itself. ParadeDB’s <code>pg_search</code> was not
+                taken: it is under AGPL-3.0 (<a href="https://github.com/svetlovtech/capsa/blob/main/docs/design.md#7-decisions">why</a>). Keep it on
                 loopback or behind a trusted proxy, and protect its credentials, storage and backups.
                 <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md"
                   >Read the security model</a
@@ -659,6 +750,9 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               <p>
                 By choice, four things are not capsa’s. It takes text: Markdown goes in. A PDF, an image
                 or a binary is read by the agent with its own tools, and the agent stores what it learned.
+                Extraction differs from one production to the next, so no OCR engine is built in: a
+                tool of the operator’s writes Markdown and brings it to <code>capsa import</code>,
+                <code>memory_store</code> or the HTTP API.
                 TLS is what the reverse proxy in front of capsa speaks, and the rate limiting of the HTTP
                 routes is the proxy’s or the gateway’s. An old version is restored by the agent:
                 <code>memory_get</code> reads one (<code>version</code>), and a write stores what was read.
