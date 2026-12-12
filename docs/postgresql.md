@@ -788,7 +788,10 @@ a tool's name, or the method and the route's pattern with a space between;
 records use, not knowledge: no counter grows, no audit row is written and no
 feed carries it. No column can hold what a call carried — an argument, a query,
 a body, a concept's path or a token's value: the recorder of each door makes a
-row of identifiers it names itself, and reads one argument, the `bundle`.
+row of identifiers it names itself, and reads one argument, the `bundle` — of a
+tool whose schema defines it, of a route that reads it from its query — and
+keeps it only when it is a slug by the one grammar; a value that is not one is
+a client's text, and the path's `{slug}` is read the same way.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |

@@ -283,6 +283,10 @@ func validSlug(s string) bool {
 	return true
 }
 
+// ValidSlug says whether s is a slug — the one grammar, read by every door that keeps the identifier a
+// call names. A value that is not a slug is never kept: it may be any text a client sent.
+func ValidSlug(s string) bool { return validSlug(s) }
+
 func slugRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_'
 }

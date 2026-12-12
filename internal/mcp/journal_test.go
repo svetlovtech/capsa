@@ -124,19 +124,26 @@ func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
 // protocol, the gates and the handler answered.
 func TestJournalUnitReadsTheCall(t *testing.T) {
 	args := map[string]string{
-		`{"bundle":"notes","path":"x"}`:    journalBundle,
-		`{"bundles":["a"],"path":"notes"}`: "",
-		`{"bundle":5}`:                     "",
-		`[]`:                               "",
-		`{"bundle":""}`:                    "",
-		`{}`:                               "",
-		`{"bundle":"` + strings.Repeat("b", maxBundleArg+1) + `"}`: "",
+		`{"bundle":"notes","path":"x"}`: journalBundle,
+		`{"bundles":["a"],"path":"x"}`:  "",
+		`{"bundle":5}`:                  "",
+		`[]`:                            "",
+		`{"bundle":""}`:                 "",
+		`{}`:                            "",
+		// Anything that is not a slug is a client's text, and is never kept — for a listed tool as for the rest.
+		`{"bundle":"a private query"}`:                  "",
+		`{"bundle":"` + strings.Repeat("b", 101) + `"}`: "",
+		`{"bundle":"Notes"}`:                            "",
+		`{"bundle":"notes/concepts"}`:                   "",
 	}
+	bounded := argumentBounds{of: map[string]map[string]int{toolMemorySearch: {"query": 2}}, bundle: map[string]bool{toolMemoryGet: true}}
 	for raw, want := range args {
-		assert.Equal(t, want, bundleArg([]byte(raw)), "%s", raw)
+		assert.Equal(t, want, bundleArg([]byte(raw), toolMemoryGet, bounded), "%s", raw)
+		// A call of a tool whose schema defines no `bundle` names none, whatever it sent.
+		assert.Equal(t, "", bundleArg([]byte(raw), "no-such-tool", bounded), "%s", raw)
 	}
 	skipped := map[string]string{putTool.Name: store.ScopeWrite}
-	bounds := argumentBounds{toolMemorySearch: {"query": 2}}
+	bounds := bounded
 	call := func(name, rawArgs string) *gomcp.CallToolRequest {
 		return &gomcp.CallToolRequest{Params: &gomcp.CallToolParamsRaw{Name: name, Arguments: []byte(rawArgs)}}
 	}

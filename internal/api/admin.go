@@ -75,7 +75,7 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 // installation.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates)
-	index := journaled(h.svc, "GET "+V1Prefix, http.HandlerFunc(h.v1Index))
+	index := journaled(h.svc, "GET "+V1Prefix, false, http.HandlerFunc(h.v1Index))
 	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", throughV1(index)))
 	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
 	h.registerLogin(mux)   // the login's three routes, outside the bearer
@@ -121,7 +121,7 @@ func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 // the route's pattern as the table names it under the prefix. A route that keeps no row of its own is marked
 // so before its handler runs.
 func (h *Handler) recorder(prefix string, rt *route) http.Handler {
-	rec := journaled(h.svc, routeName(prefix, *rt), rt.h)
+	rec := journaled(h.svc, routeName(prefix, *rt), rt.bundleQuery, rt.h)
 	if rt.notJournaled {
 		rec = notJournaled(rec)
 	}

@@ -2,14 +2,12 @@ package api
 
 import (
 	"context"
-	"net/http"
-	"strconv"
-	"time"
-	"unicode/utf8"
-
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"net/http"
+	"strconv"
+	"time"
 )
 
 // The journal on the API: one recorder around every route of /api/v1 and /api/admin, inside the bearer gate —
@@ -18,10 +16,6 @@ import (
 // or a concept's path, and the slug alone is kept — the route's own {slug}, and where the route has none, the
 // bundle its query names (the search, the change feed). The actor is the token's name as the audit log carries
 // it on this door.
-
-// maxSlugArg is the longest slug a row keeps, in characters: a slug is short, and the rest of a path is
-// never read.
-const maxSlugArg = 128
 
 // journalMark is the mark of a request whose call is no row of the journal.
 type journalMark struct{}
@@ -35,8 +29,10 @@ func notJournaled(h http.HandlerFunc) http.HandlerFunc {
 
 // journaled is the recorder of one route: around the handler, inside the gate. The token's last use is noted
 // on every call the gate admitted; the row is written after the answer, with the status the handler wrote —
-// 200 when it wrote none.
-func journaled(svc *service.Service, name string, h http.HandlerFunc) http.HandlerFunc {
+// 200 when it wrote none. The row names the route's own {slug}, or the bundle of the query on a route that
+// reads one (bundleQuery) — and only a slug by the one grammar: the path and the query are the client's, and
+// a value that is not a slug is never kept.
+func journaled(svc *service.Service, name string, bundleQuery bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := adminToken(r)
 		if tok == nil {
@@ -51,10 +47,10 @@ func journaled(svc *service.Service, name string, h http.HandlerFunc) http.Handl
 			return
 		}
 		slug := r.PathValue("slug")
-		if slug == "" {
+		if slug == "" && bundleQuery {
 			slug = r.URL.Query().Get("bundle")
 		}
-		if utf8.RuneCountInString(slug) > maxSlugArg {
+		if !service.ValidSlug(slug) {
 			slug = ""
 		}
 		svc.Journal(r.Context(), store.JournalEntry{

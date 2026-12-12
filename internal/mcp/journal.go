@@ -3,12 +3,11 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"slices"
 	"time"
-	"unicode/utf8"
 
-	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
-
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -19,10 +18,6 @@ import (
 // unknownTool is what a row names when the call names no tool of the catalog: the name a client sends is
 // its own text, and a row holds identifiers alone.
 const unknownTool = "unknown"
-
-// maxBundleArg is the longest `bundle` argument a row keeps, in characters: a slug is short, and an argument
-// over its bound is refused by a gate that stands inside the recorder.
-const maxBundleArg = 128
 
 // journal is the recorder of the tool calls: around every gate and every handler. A call refused before a
 // token is known writes nothing. The token's last use is noted on every authenticated call.
@@ -43,7 +38,7 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			}
 			s.svc.Journal(ctx, store.JournalEntry{
 				At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalTool, Name: name,
-				Bundle: bundleArg(call.Params.Arguments), Ms: int(time.Since(start).Milliseconds()),
+				Bundle: bundleArg(call.Params.Arguments, call.Params.Name, bounds), Ms: int(time.Since(start).Milliseconds()),
 				Status: journalOutcome(call, res, err, skipped, bounds),
 			})
 			return res, err
@@ -77,10 +72,14 @@ func journalOutcome(call *gomcp.CallToolRequest, res gomcp.Result, err error, sk
 	return store.JournalAnswered
 }
 
-// bundleArg is the slug a call's arguments name: the `bundle` property alone, when it is a string within
-// maxBundleArg characters — never another property, an object that is not one, or a longer value. The
-// arguments are read as they came: no argument of any other name is decoded.
-func bundleArg(args json.RawMessage) string {
+// bundleArg is the slug a call's arguments name: the `bundle` property alone, when the tool's schema
+// defines it and the value is a slug by the one grammar — never another property, a value that is not a
+// slug (any text a client sent), or a call of a tool outside the catalog. The arguments are read as they
+// came: no argument of any other name is decoded.
+func bundleArg(args json.RawMessage, tool string, bounds argumentBounds) string {
+	if !bounds.bundle[tool] {
+		return ""
+	}
 	var object map[string]json.RawMessage
 	if json.Unmarshal(args, &object) != nil { //nolint:errchkjson // not an object: the SDK refuses the call
 		return ""
@@ -89,7 +88,7 @@ func bundleArg(args json.RawMessage) string {
 	if json.Unmarshal(object["bundle"], &slug) != nil { //nolint:errchkjson // not a string: the SDK refuses the call
 		return ""
 	}
-	if utf8.RuneCountInString(slug) > maxBundleArg {
+	if !service.ValidSlug(slug) {
 		return ""
 	}
 	return slug

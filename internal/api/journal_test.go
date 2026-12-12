@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,6 +30,17 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPut, "/api/v1/bundles/ops"+concept, admin, fmt.Sprintf(`{"content":%q}`, "---\ntype: Note\n---\n"+journalMarked+"\n")).status)
 	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/bundles/ops"+concept, admin, "").status)
 	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/v1/search?bundle=ops&q="+url.QueryEscape(journalMarked), admin, "").status)
+	// The path and the query are the client's: a `bundle` is kept on a route that reads it alone, and a
+	// value that is not a slug — in a query or in a {slug} — is never kept.
+	client := []struct{ name, path string }{
+		{"GET /api/v1/bundles", "/api/v1/bundles?bundle=private%20query"},                              // the route reads no bundle
+		{"GET /api/v1/search", "/api/v1/search?bundle=private%20query"},                                // a query that is not a slug
+		{"GET /api/v1/bundles/{slug}/concepts/{path...}", "/api/v1/bundles/private%20query" + concept}, // a {slug} that is not a slug
+	}
+	clientCalls := make([]int, len(client))
+	for i, c := range client {
+		clientCalls[i] = call(t, h, http.MethodGet, c.path, admin, "").status
+	}
 
 	// The journal's own read writes no row: a console that pages it does not fill it.
 	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/journal?since=0&limit=100", admin, "").status)
@@ -36,7 +48,7 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	require.Equal(t, http.StatusOK, second.status)
 	var page journalView
 	require.NoError(t, json.Unmarshal([]byte(second.raw), &page))
-	require.Len(t, page.Journal, 4, "four calls, and the journal's own read among none")
+	require.Len(t, page.Journal, 7, "seven calls, and the journal's own read among none")
 	want := []struct {
 		name, bundle, status, actor string
 	}{
@@ -55,7 +67,14 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 		assert.Equal(t, w.actor, row.Actor, "row %d: the name the audit log gives the token on that door", i)
 		assert.GreaterOrEqual(t, row.Ms, 0, "row %d: a wall time", i)
 	}
+	for i, c := range client {
+		row := page.Journal[len(want)+i]
+		assert.Equal(t, c.name, row.Name, "row %d", i)
+		assert.Equal(t, "", row.Bundle, "row %d: no slug that is not one", i)
+		assert.Equal(t, strconv.Itoa(clientCalls[i]), row.Status, "row %d", i)
+	}
 	assert.NotContains(t, second.raw, journalMarked, "a concept's path and a query are in no column")
+	assert.NotContains(t, second.raw, "private", "a value that is not a slug is in no column")
 	assert.False(t, page.HasMore)
 	head := page.Next
 	require.Positive(t, head)
