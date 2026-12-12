@@ -435,6 +435,29 @@ func TestReactSourcesTalkToTheAdminRoutes(t *testing.T) {
 	assert.NotContains(t, apiSource, `fetch("http`)
 }
 
+// TestTheUsersScreenAsksItsRoutesAlone: the Users screen asks the installation's
+// users and the list of the bundles, and no other route; a password is typed
+// unseen and never travels in an address.
+func TestTheUsersScreenAsksItsRoutesAlone(t *testing.T) {
+	text := sources(t, ".jsx")["ui/src/users.jsx"]
+	require.NotEmpty(t, text)
+	for _, part := range strings.Split(text, "/api/admin")[1:] {
+		call := part
+		if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+			call = call[:i]
+		}
+		switch {
+		case call == "/users", call == "/bundles", strings.HasPrefix(call, "/users/"):
+		default:
+			t.Errorf("the Users screen asks %q", "/api/admin"+call)
+		}
+	}
+	assert.Equal(t, 2, strings.Count(text, `type="password"`))
+	assert.Equal(t, 2, strings.Count(text, `autoComplete="new-password"`))
+	assert.NotContains(t, text, "/password?")
+	assert.NotContains(t, text, "?password")
+}
+
 // TestNoSourceShadowsAGlobal: a top-level function is its module's own name,
 // so under a `function Map` every `new Map(…)` of the file builds the screen,
 // not the collection — the map crashed on its first render until its screen
