@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -665,4 +666,43 @@ func TestAMovedBaseWhoseRereadFailedStopsTheRun(t *testing.T) {
 	assert.Equal(t, slug, out.Stopped)
 	assert.True(t, out.Complete, "nothing stands half-way")
 	assert.Zero(t, out.Moved)
+}
+
+// An export by --since of a base that moved after its cursor is refused, in one line that names the remedy: what
+// changed before the move left the feed the export reads, and an export that went on would pass it without writing
+// the file. Nothing is written into the directory, and a cursor at the move's number goes on.
+func TestAnExportSinceIsRefusedWhenTheBaseMovedAfterTheCursor(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	older := New(home, nil, logger, Config{})
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	b, err := older.CreateBundle(t.Context(), "agent", "older", "", "")
+	require.NoError(t, err)
+	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	_, _, err = older.PutConcept(t.Context(), writer, "older", "notes/one", noteOf("older", "one"))
+	require.NoError(t, err)
+	// The cursor of a whole export, and a change after it — the file the next export by --since was to write.
+	head, err := older.FeedHead(t.Context())
+	require.NoError(t, err)
+	_, _, err = older.PutConcept(t.Context(), writer, "older", "notes/one", noteOf("older", "one")+"\nChanged before the move.\n")
+	require.NoError(t, err)
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	moved, err := svc.MigrateBases(t.Context(), "cli:migrate-bases", []string{"older"}, true)
+	require.NoError(t, err)
+	move := moved.Bases[0].Head
+	require.Greater(t, move, head)
+
+	dir := t.TempDir()
+	_, err = svc.ExportBundleSince(t.Context(), "older", dir, head, true)
+	require.ErrorIs(t, err, ErrExportSinceMoved)
+	assert.Equal(t, 1, strings.Count(err.Error(), "\n")+1, "the refusal is one line")
+	assert.Contains(t, err.Error(), "export the whole base once")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "a refusal writes nothing")
+
+	_, err = svc.ExportBundleSince(t.Context(), "older", t.TempDir(), move, false)
+	require.NoError(t, err, "a cursor at the move's number goes on")
 }

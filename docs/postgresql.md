@@ -455,7 +455,11 @@ none.
   write, a list, a task's note, its claim, the renewal or the release of its
   lease, its rank, a count of a concept's reads, a relink — answers
   `ErrMoved`, and nothing lands in the home: the write is made again in the
-  database the registry names, and a count or a relink is skipped.
+  database the registry names, and a count or a relink is skipped — by its id,
+  the base the write was allowed to and no other one under the same slug. An
+  export with `--since` from a cursor below the move's number is refused,
+  naming the remedy: a whole export of the base, once — what changed before
+  the move is not in the feed an export reads.
 - **The guard of a write.** In the home every write of a base's rows holds the
   base's row in the registry in share mode for its transaction, so a move waits
   for every write in flight — its rows are in the copy — and a write that

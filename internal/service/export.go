@@ -360,12 +360,38 @@ func (s *Service) FeedHead(ctx context.Context) (int64, error) {
 	return head, nil
 }
 
+// ErrExportSinceMoved refuses an export by --since whose cursor stands below the number of the base's move out of
+// the home: what changed before the move left the feed the export reads.
+var ErrExportSinceMoved = errors.New("capsa: the base moved into a database of its own after the cursor")
+
+// moveNumber is the number of the base's move out of the home in the feed an export by --since reads, and whether
+// the base was moved. The home keeps of a moved base's log the move's row alone below what was written after it,
+// so the move's row is the oldest row of the base in that feed. A base made in a database of its own was never
+// moved: no row of a move is there.
+func (s *Service) moveNumber(ctx context.Context, b *store.Bundle) (move int64, moved bool, err error) {
+	zero := int64(0)
+	page, err := s.Changes(ctx, systemToken("cli:export"), &zero, b.Slug, DefaultChangesLimit)
+	if err != nil {
+		return 0, false, fmt.Errorf("export bundle: %w", err)
+	}
+	for i := range page.Changes {
+		if page.Changes[i].Kind == baseMigrateAction {
+			return page.Changes[i].Cursor, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
 // ExportBundleSince brings dir — an earlier export of the bundle — in step with the change feed since the
 // cursor: every concept the feed changed is written as it is stored now, and a file already there with the
 // same bytes is not rewritten. A concept the feed deleted has its file removed, and the directories that
 // empties. index.md is made again from the bundle as it is now, and left alone when its bytes are the same.
 // The feed naming a change of the whole bundle (an import: its row names no concept) means every concept is
 // compared, and only a differing file is written.
+//
+// A base that moved into a database of its own after the cursor is refused with ErrExportSinceMoved: what
+// changed before the move is not in the feed, and an export that went on would pass it without writing the
+// file. The remedy is a whole export of the base, once.
 //
 // The folder ends as a whole export into an empty one would write it, for what the feed shows: a path the
 // feed does not name is not looked at. The directory rule is the export's (ExportBundle): not empty needs
@@ -374,6 +400,16 @@ func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
+	}
+	if b.Database != "" {
+		move, moved, err := s.moveNumber(ctx, b)
+		if err != nil {
+			return nil, err
+		}
+		if moved && since < move {
+			return nil, fmt.Errorf("%w: the base %s moved at %d and the cursor is %d — what changed before the move is not in this feed; export the whole base once, without --since, and export by --since from there",
+				ErrExportSinceMoved, b.Slug, move, since)
+		}
 	}
 	if err := exportDirState(dir, overwrite); err != nil {
 		return nil, err // worded for the caller, who names the command
