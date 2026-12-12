@@ -157,7 +157,7 @@ var registry = []Rule{
 	{ID: "CAPSA-W002", Name: "task-status", Severity: SeverityWarning, Section: sectionTask,
 		Description: "A Task status is not one of open, in_progress, done, failed, cancelled."},
 	{ID: "CAPSA-W003", Name: "task-depends-on", Severity: SeverityWarning, Section: sectionTask,
-		Description: "x-capsa-depends-on names a concept that is missing from the bundle, one that is not a Task, or a deprecated Task: only done satisfies a dependency, so the dependent is never ready."},
+		Description: "x-capsa-depends-on names a concept that is missing from the bundle, one that is not a Task, or a deprecated Task. A deprecated Task is never done, so its dependent stays out of the queue while the dependency stands; a dependency the bundle does not hold makes no edge, and the queue does not wait for it."},
 	{ID: "CAPSA-W004", Name: "task-rank", Severity: SeverityWarning, Section: sectionTask,
 		Description: "A Task's x-capsa-rank is not an integer."},
 	{ID: "CAPSA-W005", Name: "frontmatter-unknown-key", Severity: SeverityWarning, Section: "§4.1",

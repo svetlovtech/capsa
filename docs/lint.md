@@ -81,7 +81,7 @@ each edit is kept only when the result parses and holds the intended value.
 | `OKF-W021` | warning | §4.1, §11.2 | tags is a scalar, not a YAML list: it reads as one tag and is never split at commas. |  |
 | `OKF-W022` | warning | §5.1 | Two sources entries share an id, so a footnote cannot tell them apart. |  |
 | `OKF-W023` | warning | §10.3 | An Attested Computation has neither a computation path nor a fenced block in its Computation section. |  |
-| `OKF-W024` | warning | §5.4 | `superseded_by` names the concept itself, or a chain of `superseded_by` that closes on itself: a consumer that follows it finds no replacement. The finding is on each deprecated concept of the chain and names the chain from there. A chain that ends in a current concept is no finding. |  |
+| `OKF-W024` | warning | §5.4 | `superseded_by` names the concept itself, or a chain of `superseded_by` that closes on itself: a consumer that follows it finds no replacement. The finding is on each deprecated concept whose chain reaches a loop — a concept that only leads into the loop, and is no member of it, among them — and names the chain from there. A chain that ends in a current concept is no finding. |  |
 | `OKF-I001` | info | §4.1 | No title: capsa shows the filename. | `title` from the first heading, else the filename |
 | `OKF-I002` | info | §4.1 | No description: search snippets and index entries have nothing to show. | `description` from the first prose line |
 | `OKF-I003` | info | §5.2, §5.3 | No generated: the concept is unverified by construction. |  |
@@ -98,7 +98,7 @@ each edit is kept only when the result parses and holds the intended value.
 | `OKF-I014` | info | §3.2 | A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_store refuses it. |  |
 | `OKF-I015` | info | §5.4, §6.4 | A current concept's body link or mapped field points at a deprecated concept: the edge stands, and a reader is sent to what was replaced. The finding is on the current concept and names the target's path; a deprecated concept's own links are no findings. |  |
 | `CAPSA-W002` | warning | capsa: Task | A Task status is not one of open, in_progress, done, failed, cancelled. |  |
-| `CAPSA-W003` | warning | capsa: Task | `x-capsa-depends-on` names a concept that is missing from the bundle, one that is not a Task, or a Task that is deprecated: only `done` satisfies a dependency, so the dependent is never ready. |  |
+| `CAPSA-W003` | warning | capsa: Task | `x-capsa-depends-on` names a concept that is missing from the bundle, one that is not a Task, or a Task that is deprecated. A deprecated Task is never `done`, so its dependent stays out of the queue while the dependency stands; a dependency the bundle does not hold makes no edge, and the queue does not wait for it. |  |
 | `CAPSA-W004` | warning | capsa: Task | A Task's x-capsa-rank is not an integer. |  |
 | `CAPSA-W005` | warning | §4.1 | A top-level frontmatter key is neither in OKF v0.3's vocabulary nor x-prefixed: capsa keeps it as written and never reads it. |  |
 | `CAPSA-W006` | warning | capsa: hygiene | The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts. |  |
@@ -134,7 +134,7 @@ counts.
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
 | `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each. |
 | `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is neither `x-capsa-links` nor `x-capsa-write`. |
-| `OKF-W024` | A deprecated concept whose `superseded_by` reaches no current concept — itself, or a chain that closes on itself. It counts under `supersession_loops`, one finding on each deprecated concept of the loop. |
+| `OKF-W024` | A deprecated concept whose `superseded_by` reaches no current concept — itself, or a chain that closes on itself. It counts under `supersession_loops`: one finding on each deprecated concept whose chain reaches a loop, a concept that only leads into the loop among them — one concept leading into a loop of two counts three. |
 | `OKF-I015` | A current concept's link or mapped field that resolves to a deprecated one. It counts under `links_to_deprecated`, one finding on the current concept. |
 
 `LintReport.MissingTargets` counts each link target that is not in the bundle,
@@ -178,10 +178,13 @@ One count a signal: the findings of `CAPSA-I015` (islands), `CAPSA-W005`
 `CAPSA-I016` (one-word titles), `CAPSA-I017` (shared titles), `OKF-I002` (no
 description), `OKF-I003` (unverified), `OKF-I005` (stale), `OKF-W024`
 (supersession loops), `OKF-I015` (links to a deprecated concept), `OKF-I007`
-and `CAPSA-W009` (dangling links). The same counts come by folder (the first segment of the
+and `CAPSA-W009` (dangling links). Of these, islands, unknown keys, giants,
+one-word titles and no description come by folder (the first segment of the
 path), by type and by writer (`generated.by`), ten rows at a time, the most
 first; a row carries its concepts, so a reader sees which folder's concepts
-are mostly islands.
+are mostly islands. The other counts — shared titles, unverified, stale,
+`supersession_loops`, `links_to_deprecated` and dangling links — are the
+summary's alone: a grouped row has no field for them.
 
 Counts and identifiers alone leave the service — a folder, a type, a key's
 name and a writer, never a body, a title or a description:
