@@ -1019,19 +1019,16 @@ func (c *cli) initClient(ctx context.Context, in *initOptions, agentToken string
 	return err
 }
 
-// planInitClient is the client's entry of `capsa init`. Over HTTP it is `capsa token create`'s. A
-// stdio entry is pointed at the file this run wrote when --home named another: the default home's file
-// every command reads by itself, so its entry carries no ENV_FILE.
-func planInitClient(in *initOptions, doc *initDoc, c *cli) (*clientEntry, error) {
+// planInitClient is the client's entry of `capsa init`. Over HTTP it is `capsa token create`'s. A stdio
+// entry is the bridge's: `capsa mcp` carried to the server the home's env file names, as the token — no
+// ENV_FILE, so the entry of the direct database door is not written here.
+func planInitClient(in *initOptions, _ *initDoc, c *cli) (*clientEntry, error) {
 	if in.transport != transportStdio {
 		return planClientEntry(in.client, in.transport, "", c)
 	}
 	cl, _ := clientByName(in.client)
 	e := &clientEntry{client: cl, transport: transportStdio}
-	if doc.defaultHome {
-		return e.pointedAt("")
-	}
-	return e.pointedAt(doc.EnvFile)
+	return e.bridgedTo(bridgeAddress(c.cfg.HTTPAddr))
 }
 
 // initPassword is the console's password: read as `user add` reads it at a
