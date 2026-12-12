@@ -238,6 +238,26 @@ func TestWithTheSettingOnTheNearestWordsAreAskedOfTheBaseDatabase(t *testing.T) 
 	assert.Equal(t, service.FallbackSimilar, res.Similar, "and the answer names the fallback")
 }
 
+// With the setting on, the nearest paths are asked of the base's own database: a path a letter short is answered by
+// the path of a concept that lives outside the home.
+func TestWithTheSettingOnTheNearestPathsAreAskedOfTheBaseDatabase(t *testing.T) {
+	s := ownBaseOf(t)
+	svc, home, p := s.svc, s.home, s.p
+	ctx := t.Context()
+	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, _, err := svc.PutConcept(ctx, tok, "draft-notes", "nightly-backup", "---\ntype: Playbook\n---\nbackup of the vault at night\n")
+	require.NoError(t, err)
+	b, err := home.GetBundle(ctx, "draft-notes")
+	require.NoError(t, err)
+	require.NotEmpty(t, b.Database)
+	assert.Zero(t, rowsOf(ctx, t, p.DB(t), `SELECT count(*) FROM concepts WHERE bundle_id = $1`, b.ID), "the concept is not in the home")
+
+	near, err := svc.NearestPaths(ctx, tok, "draft-notes", "nightly-backu", 3)
+	require.NoError(t, err)
+	require.Len(t, near, 1, "the nearest path is asked of the base's database")
+	assert.Equal(t, "nightly-backup", near[0].Path)
+}
+
 // With the setting on, a base whose database was dropped by hand — the server drops it here, as a hand would —
 // answers ErrBaseDatabase naming the base on every path that names it, a read, a write, a search, a lint, an export
 // and an import: nothing is written into it, and its row stands in the registry.
