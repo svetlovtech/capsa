@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -238,8 +239,30 @@ func TestInitSetupHandsCapsaToTheClients(t *testing.T) {
 
 	// No client, the plugin asked for, and its command fails: said with its exit status, and the run ends well.
 	doc, stderr, args, _ = run(t, "claude", "1\n\n\n\ny\n", "4")
-	assert.Empty(t, doc.Clients)
-	assert.Contains(t, stderr, "left: no client has capsa's entry yet - `capsa token create --client NAME` prints one with a new token\n")
+	// No client chosen: the document carries the entry of the agent token for the client found on this machine,
+	// with that token alone — not the admin's — and nothing of a token is on stderr.
+	require.Len(t, doc.Clients, 1, "the agent token's entry is in the document")
+	entry := doc.Clients[0]
+	assert.Equal(t, "claude-code", entry.Client)
+	assert.Equal(t, transportStdio, entry.Transport)
+	var agent, admin string
+	for _, tk := range doc.Tokens {
+		switch tk.Name {
+		case initAgentToken:
+			agent = tk.Token
+		case initAdminToken:
+			admin = tk.Token
+		}
+	}
+	require.NotEmpty(t, agent)
+	require.NotEmpty(t, admin)
+	raw, err := json.Marshal(entry)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), agent, "the entry carries the token init made")
+	assert.NotContains(t, string(raw), admin, "and nothing else: not the admin token")
+	assert.Contains(t, stderr, "left: Claude Code's entry is in the document on stdout (clients) - add it by hand\n")
+	assert.NotContains(t, stderr, "no client has capsa's entry yet")
+	assert.NotContains(t, stderr, agent, "a token is on stderr never")
 	assert.Equal(t, "plugin\nmarketplace\nadd\nsvetlovtech/capsa\n", args, "the marketplace first, and the plugin never")
 	assert.Contains(t, stderr, "plugin: not installed — `claude plugin marketplace add svetlovtech/capsa` exited 4; "+
 		"by hand: claude plugin marketplace add svetlovtech/capsa && claude plugin install capsa@capsa\n")

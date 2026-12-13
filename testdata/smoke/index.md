@@ -1,11 +1,11 @@
 ---
 okf_version: "0.3"
-title: "Capsa smoke bundle"
-description: "A tiny OKF bundle for the end-to-end smoke test: three concepts about the fictional Harbor monitoring stack."
+title: "Harbor: a starter project"
+description: "Three concepts of a fictional monitoring stack, as a first project writes them: a service, a playbook in draft and a convention."
 ---
 
-# Capsa smoke bundle
+# Harbor: a starter project
 
-- [Harbor Lighthouse](concepts/harbor-lighthouse.md)
-- [Telemetry pipeline](concepts/telemetry-pipeline.md)
-- [Deploys](concepts/deploys.md)
+- [Harbor Lighthouse](concepts/harbor-lighthouse.md) — the beacon service every deployed instance registers with.
+- [Telemetry pipeline](concepts/telemetry-pipeline.md) — a playbook in draft: how metrics reach the warehouse.
+- [Rollout convention](concepts/deploys.md) — canary first, then the fleet; how a rollback goes.
