@@ -113,7 +113,7 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 	var created, updated, unchanged, kept, conflicts, left []string
 	for i, row := range rows {
 		// A file that says what its concept stores is sent and changes nothing: no lease refuses it.
-		if s, ok := stored[row.Path]; ok && !differs(s, row) {
+		if s, ok := stored[row.Path]; ok && !fileDiffers(s, row) {
 			unchanged = append(unchanged, row.Path)
 			continue
 		}

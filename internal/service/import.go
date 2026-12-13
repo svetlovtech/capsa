@@ -318,7 +318,7 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	}
 	paths, left, err := r.storeConcepts(ctx, concepts, sourceHashes, opts.Yes)
 	if err != nil {
-		return r.fail(ctx, err)
+		return r.recordFailure(ctx, err)
 	}
 	if fresh(bundle) {
 		// A bundle is created by the run's first stored concept; an import that
@@ -329,7 +329,7 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 			return nil, err
 		}
 	}
-	return r.end(ctx, paths, left, opts)
+	return r.finish(ctx, paths, left, opts)
 }
 
 // importConcepts is what the import stores: the bundle's concepts and the wrapped plain files, each with
@@ -493,9 +493,9 @@ func (p *prunePlan) named() []string { return p.missing[:min(pruneNamed, len(p.m
 // namedNative is the first native paths a warning names: identifiers, at most pruneNamed.
 func (p *prunePlan) namedNative() []string { return p.native[:min(pruneNamed, len(p.native))] }
 
-// fail ends a run that failed after it changed something: what it wrote stands, and its row says so.
-// A change is what isChange names: a link the run made an edge before the failure counts.
-func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
+// recordFailure ends a run that failed after it changed something: what it wrote stands, and its row says
+// so. A change is what isChange names: a link the run made an edge before the failure counts.
+func (r *importRun) recordFailure(ctx context.Context, err error) (*ImportStats, error) {
 	return importFailed(ctx, r.repo, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, r.isChange(), err)
 }
 
@@ -539,10 +539,10 @@ type changedFile struct {
 	storedHash string
 }
 
-// ways is, for each concept of the directory, what the import does with its file. Two reads answer it:
+// decideWays is, for each concept of the directory, what the import does with its file. Two reads answer it:
 // the bundle's stored concepts, and the base of each whose content differs. A concept that is not stored,
 // or whose file says what it stores, is taken as it always was.
-func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWay, error) {
+func (r *importRun) decideWays(ctx context.Context, rows []*store.Concept) ([]importWay, error) {
 	stored, err := r.repo.StoredHashes(ctx, r.bundle.ID)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
@@ -550,16 +550,16 @@ func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWa
 	return waysUnder(ctx, r.repo, stored, rows)
 }
 
-// differs says whether a file says something else than its concept stores: what wayOf is asked of, and what
+// fileDiffers says whether a file says something else than its concept stores: what wayOf is asked of, and what
 // the import's write would change.
-func differs(s store.StoredConcept, row *store.Concept) bool { return s.Hash != row.ContentHash }
+func fileDiffers(s store.StoredConcept, row *store.Concept) bool { return s.Hash != row.ContentHash }
 
 // waysUnder is ways over the bundle's stored concepts as StoredHashes answers them.
 func waysUnder(ctx context.Context, repo store.Store, stored map[string]store.StoredConcept, rows []*store.Concept) ([]importWay, error) {
 	ways := make([]importWay, len(rows))
 	changed := make([]changedFile, 0, len(rows))
 	for i, row := range rows {
-		if s, ok := stored[row.Path]; ok && differs(s, row) {
+		if s, ok := stored[row.Path]; ok && fileDiffers(s, row) {
 			changed = append(changed, changedFile{row: i, id: s.ID, fileHash: row.ContentHash, storedHash: s.Hash})
 		}
 	}
@@ -588,7 +588,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 	for _, c := range concepts {
 		paths = append(paths, c.ID)
 	}
-	ways, err := r.ways(ctx, rows)
+	ways, err := r.decideWays(ctx, rows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -656,21 +656,21 @@ func (s *Service) importRows(bundleID string, concepts []*okf.Concept, sourceHas
 	return rows
 }
 
-// end is the run after its writes: the prune when it was asked for, what follows the stored files, the row
+// finish is the run after its writes: the prune when it was asked for, what follows the stored files, the row
 // of the import and its log line. A prune above the line without Yes deletes nothing and is the run's
 // error; the files are stored and what changed is written all the same.
-func (r *importRun) end(ctx context.Context, paths, left []string, opts ImportOptions) (*ImportStats, error) {
+func (r *importRun) finish(ctx context.Context, paths, left []string, opts ImportOptions) (*ImportStats, error) {
 	r.st.ClaimedLeft = len(left)
 	refused := r.decidePrune(opts)
 	if opts.Prune && refused == nil {
 		if err := r.prune(ctx, paths, left); err != nil {
-			return r.fail(ctx, err)
+			return r.recordFailure(ctx, err)
 		}
 	}
-	if err := r.follow(ctx); err != nil {
-		return r.fail(ctx, err)
+	if err := r.relink(ctx); err != nil {
+		return r.recordFailure(ctx, err)
 	}
-	if st, err := r.row(ctx); err != nil {
+	if st, err := r.writeRow(ctx); err != nil {
 		return st, err
 	}
 	r.s.importLeftAlone(r.slug, r.st, left)
@@ -702,14 +702,14 @@ func (r *importRun) prune(ctx context.Context, paths, left []string) error {
 	return nil
 }
 
-// follow is what follows the stored files: their links, made again from what each stores, and the chunks
+// relink makes the links of the stored files again, from what each stores, and counts the chunks
 // still without a vector.
 //
 // The pass answers how many links are edges now, not how many it made. A run that changed nothing so far
 // asks that: the bundle's edges are counted before the pass, and a link that became an edge is a change,
 // whose row follows. No row is certain then, so the pass ends with its own awaited request: nothing of
 // the run is left to the next awaited write of another.
-func (r *importRun) follow(ctx context.Context) error {
+func (r *importRun) relink(ctx context.Context) error {
 	mode := []store.SendOption{store.Unawaited()}
 	var before int
 	if !r.isChange() {
@@ -733,10 +733,10 @@ func (r *importRun) follow(ctx context.Context) error {
 	return nil
 }
 
-// row is the import's row, the sequence's one awaited write: what the run wrote unawaited is durable
+// writeRow is the import's row, the sequence's one awaited write: what the run wrote unawaited is durable
 // with it. It is written when the run changed something, and then only: the change feed is a log of
 // changes. A row the store refuses answers the stats with the error.
-func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
+func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 	if r.isChange() {
 		detail, err := r.st.row(true)
 		if err != nil {
