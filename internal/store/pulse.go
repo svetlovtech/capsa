@@ -16,11 +16,13 @@ type ChangeTick struct {
 }
 
 // QueryTick is what the pulse reads of a query-log row: when, the latency,
-// the result count and the bundle searched ("" for every bundle). Never the
-// query's text.
+// the result count, the bundle searched ("" for every bundle) and whose
+// search it was — the token's identifier, "" when the row carries none.
+// Never the query's text.
 type QueryTick struct {
 	At        time.Time
 	LatencyMs int
 	Results   int
 	BundleID  string
+	TokenID   string
 }
