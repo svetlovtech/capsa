@@ -298,34 +298,6 @@ func TestChangePageWritesOneLogAsItAlwaysDid(t *testing.T) {
 	assert.NotContains(t, string(raw), `"next":`)
 }
 
-func TestOneLogSinceReadsACursorAsTheLogsNumber(t *testing.T) {
-	five := int64(5)
-	pos := FeedPosition{}
-	pos.set("", 410)
-	pos.set("b_ops_9f1c2e3", 57)
-	encoded, err := pos.encode()
-	require.NoError(t, err)
-
-	since, err := oneLogSince(&five, "")
-	require.NoError(t, err)
-	require.NotNil(t, since)
-	assert.Equal(t, int64(5), *since, "a number is the log's")
-
-	since, err = oneLogSince(nil, encoded)
-	require.NoError(t, err)
-	require.NotNil(t, since)
-	assert.Equal(t, int64(410), *since, "the home's entry; the other logs' are not this log's")
-
-	since, err = oneLogSince(nil, "")
-	require.NoError(t, err)
-	assert.Nil(t, since)
-
-	_, err = oneLogSince(&five, encoded)
-	require.ErrorIs(t, err, ErrFeedTwoCursors)
-	_, err = oneLogSince(nil, "bm90LWEtcG9zaXRpb24")
-	require.ErrorIs(t, err, ErrBadFeedCursor)
-}
-
 // The encoder and the decoder share one bound: a position of so many logs that its cursor would stand past
 // MaxFeedCursorBytes is refused by the encoder, naming the bound and the count of the logs — never answered for
 // the decoder to refuse on the next call.
@@ -382,4 +354,32 @@ func TestAStepBackOfTheClockLosesNoRow(t *testing.T) {
 	}
 	seen, _ := feedEvery(logs, FeedPosition{}, 1)
 	assert.Equal(t, []string{"one/1", "home/1", "home/2", "two/1", "home/3", "home/4", "home/5"}, places(seen))
+}
+
+func TestOneLogSinceReadsACursorAsTheLogsNumber(t *testing.T) {
+	five := int64(5)
+	pos := FeedPosition{}
+	pos.set("", 410)
+	pos.set("b_ops_9f1c2e3", 57)
+	encoded, err := pos.encode()
+	require.NoError(t, err)
+
+	since, err := oneLogSince(&five, "")
+	require.NoError(t, err)
+	require.NotNil(t, since)
+	assert.Equal(t, int64(5), *since, "a number is the log's")
+
+	since, err = oneLogSince(nil, encoded)
+	require.NoError(t, err)
+	require.NotNil(t, since)
+	assert.Equal(t, int64(410), *since, "the home's entry; the other logs' are not this log's")
+
+	since, err = oneLogSince(nil, "")
+	require.NoError(t, err)
+	assert.Nil(t, since)
+
+	_, err = oneLogSince(&five, encoded)
+	require.ErrorIs(t, err, ErrFeedTwoCursors)
+	_, err = oneLogSince(nil, "bm90LWEtcG9zaXRpb24")
+	require.ErrorIs(t, err, ErrBadFeedCursor)
 }

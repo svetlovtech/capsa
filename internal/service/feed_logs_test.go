@@ -341,3 +341,80 @@ func TestTheSeekOverSeveralLogsReadsTheHeadBeforeTheSeek(t *testing.T) {
 		})
 	}
 }
+
+// A cursor that holds several logs, with a base named: the entry the page is read after is the base's own log's —
+// the database of its own —, never the home's; absent from the position, the log is read from its beginning. Where
+// the position knows more than the home, the page answers it again in next_cursor — that entry moved to where the
+// page ended, the others as they were. Over the home's log alone the answer is the integers, as it always was.
+func TestABaseNamedWithACursorOfSeveralLogsReadsAfterItsOwnEntry(t *testing.T) {
+	svc, _, _, own, _ := twoLogs(t)
+	ctx := t.Context()
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+	st, err := svc.storeOf(ctx, own)
+	require.NoError(t, err)
+	ownRows, _, err := st.Changes(ctx, 0, 100, []string{own.ID})
+	require.NoError(t, err)
+	require.Len(t, ownRows, 4)
+
+	pos := FeedPosition{}
+	pos.set("", 410)
+	pos.set(own.Database, ownRows[1].Cursor-1)
+	cursor, err := pos.encode()
+	require.NoError(t, err)
+	page, err := svc.ChangesCursor(ctx, reader, nil, cursor, "ops", "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ops/notes/two", "ops/notes/three", "ops/notes/four"}, rowPlaces(page), "after the base's own entry, 57 of its log")
+	assert.False(t, page.HasMore)
+	raw, err := json.Marshal(page)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"next":`, "next is no number here, and is not written")
+	p, err := decodeFeedPosition(page.NextCursor)
+	require.NoError(t, err)
+	assert.Equal(t, int64(410), p.after(""), "the home's entry as it was")
+	assert.Equal(t, ownRows[3].Cursor, p.after(own.Database), "the base's own, moved to its last row")
+
+	// The log absent from the position: read from its beginning.
+	pos = FeedPosition{}
+	pos.set("", 410)
+	cursor, err = pos.encode()
+	require.NoError(t, err)
+	page, err = svc.ChangesCursor(ctx, reader, nil, cursor, "ops", "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ops/notes/one", "ops/notes/two", "ops/notes/three", "ops/notes/four"}, rowPlaces(page))
+
+	// Over the home's log alone the cursor is the log's number, and the answer is the integers.
+	b, err := svc.bundle(ctx, "home-base")
+	require.NoError(t, err)
+	homeRows, head, err := svc.repo.Changes(ctx, 0, 100, []string{b.ID})
+	require.NoError(t, err)
+	require.Len(t, homeRows, 2)
+	pos = FeedPosition{}
+	pos.set("", homeRows[0].Cursor)
+	cursor, err = pos.encode()
+	require.NoError(t, err)
+	page, err = svc.ChangesCursor(ctx, reader, nil, cursor, "home-base", "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"home-base/notes/two"}, rowPlaces(page))
+	assert.Equal(t, head, page.Next)
+	assert.Empty(t, page.NextCursor)
+
+	// The refusals: since beside the cursor, one that decodes not, and a path's — each a usage error.
+	pos = FeedPosition{}
+	pos.set("", 410)
+	pos.set(own.Database, ownRows[1].Cursor-1)
+	cursor, err = pos.encode()
+	require.NoError(t, err)
+	five := int64(5)
+	for name, err := range map[string]error{
+		"since with cursor": feedRefused(func() (*ChangePage, error) { return svc.ChangesCursor(ctx, reader, &five, cursor, "ops", "", 0) }),
+		"a cursor that decodes not": feedRefused(func() (*ChangePage, error) {
+			return svc.ChangesCursor(ctx, reader, nil, "bm90LWEgcG9zaXRpb24", "ops", "", 0)
+		}),
+		"a path with cursor": feedRefused(func() (*ChangePage, error) { return svc.ChangesCursor(ctx, reader, nil, cursor, "ops", "notes/one", 0) }),
+	} {
+		t.Run(name, func(t *testing.T) { assert.ErrorIs(t, err, ErrFeedRefusal) })
+	}
+	assert.ErrorIs(t, feedRefused(func() (*ChangePage, error) {
+		return svc.ChangesCursor(ctx, reader, nil, cursor, "ops", "notes/one", 0)
+	}), ErrFeedPathCursor)
+}

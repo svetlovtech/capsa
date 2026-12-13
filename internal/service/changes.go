@@ -21,13 +21,13 @@ type Change = store.Change
 // ChangePage is one page of the change feed, oldest first. Next is the cursor to resume after: the
 // last change's when more follow, otherwise the head of the log. HasMore says whether another page follows.
 // Over several logs — no base named and a base of the token's outside the home — NextCursor carries the
-// page's own position instead: a position a log, and Next is not written.
+// page's own position instead: a position a log, and Next is not written. The document names both, neither
+// required: MarshalJSON writes one form or the other, and over one log next is written at 0 too.
 type ChangePage struct {
-	Changes []Change `json:"changes"`
-	Next    int64    `json:"next"`
-	HasMore bool     `json:"has_more"`
-	// NextCursor is the page's position over several logs, where the next page opens; set there alone.
-	NextCursor string `json:"-"`
+	Changes    []Change `json:"changes"`
+	Next       int64    `json:"next,omitempty"`
+	HasMore    bool     `json:"has_more"`
+	NextCursor string   `json:"next_cursor,omitempty"`
 	// Over several logs: where the page opened, its logs' pages and the rows it showed — for CursorAfter.
 	from  FeedPosition
 	logs  []feedList
@@ -262,12 +262,50 @@ func oneLogSince(since *int64, cursor string) (*int64, error) {
 	return &n, nil
 }
 
+// ErrFeedPathCursor: a cursor beside a path. A cursor is a position of the feed that names no base; a path's
+// rows open after since.
+var ErrFeedPathCursor = fmt.Errorf("%w: a cursor is a position of the feed that names no base; a path's rows open after since", ErrFeedRefusal)
+
+// feedPageOfBase is the page of a bundle named, opened by a cursor: the entry the page is read after is the
+// log's the bundle is written to — the home's, or the database of its own —, never another log's of the same
+// position; absent from the position, the log is read from its beginning. Over the home's log alone the
+// answer is Changes' — integers, as it always was. Where the position knows more, or the log is not the
+// home's, the page answers the position again in next_cursor: that entry moved to where the page ended, the
+// others as they were.
+func (s *Service) feedPageOfBase(ctx context.Context, tok *store.Token, since *int64, cursor, bundle string, limit int) (*ChangePage, error) {
+	if since != nil {
+		return nil, ErrFeedTwoCursors
+	}
+	pos, err := decodeFeedPosition(cursor)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.readableBundle(ctx, tok, bundle)
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	rows, head, err := feedRows(ctx, st, pos.after(b.Database), limit+1, []string{b.ID}, "")
+	if err != nil {
+		return nil, err
+	}
+	page := feedPage(rows, head, limit)
+	if b.Database == "" && len(pos.places) <= 1 {
+		return page, nil
+	}
+	pos.set(b.Database, page.Next)
+	return feedCursorOf(page, pos)
+}
+
 // ChangesCursor is Changes opened by a cursor too — the way the doors take it. Over one log — a base named,
 // wherever it lives, or every base of the feed in the home — the cursor is read as the log's number and the
 // answer is Changes': integers, exact. Over several logs — no base named and a base of the token's outside the
 // home — since absent is the baseline at every head, 0 the beginning of every log, and any other number is
 // refused: it names no log. The page's own position leaves in next_cursor. A path needs the bundle, and is
-// one log's.
+// one log's; a cursor beside a path is refused, and so is since beside a cursor.
 func (s *Service) ChangesCursor(ctx context.Context, tok *store.Token, since *int64, cursor, bundle, conceptPath string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
 	dbs, several := everyBase{}, false
@@ -278,11 +316,20 @@ func (s *Service) ChangesCursor(ctx context.Context, tok *store.Token, since *in
 		}
 	}
 	if !several {
-		since, err := oneLogSince(since, cursor)
-		if err != nil {
-			return nil, err
+		switch {
+		case conceptPath != "" && cursor != "":
+			return nil, ErrFeedPathCursor
+		case bundle == "" || cursor == "":
+			// No base named, or no cursor: the feed is the home's log — a base's rows are the home's here —,
+			// and a cursor is read as the log's number.
+			since, err := oneLogSince(since, cursor)
+			if err != nil {
+				return nil, err
+			}
+			return s.feedFromCursor(ctx, tok, since, bundle, conceptPath, limit)
+		default:
+			return s.feedPageOfBase(ctx, tok, since, cursor, bundle, limit)
 		}
-		return s.feedFromCursor(ctx, tok, since, bundle, conceptPath, limit)
 	}
 	open, err := openFeed(since, cursor)
 	if err != nil {
