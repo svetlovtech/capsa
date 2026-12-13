@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -323,4 +324,62 @@ func TestOneLogSinceReadsACursorAsTheLogsNumber(t *testing.T) {
 	require.ErrorIs(t, err, ErrFeedTwoCursors)
 	_, err = oneLogSince(nil, "bm90LWEtcG9zaXRpb24")
 	require.ErrorIs(t, err, ErrBadFeedCursor)
+}
+
+// The encoder and the decoder share one bound: a position of so many logs that its cursor would stand past
+// MaxFeedCursorBytes is refused by the encoder, naming the bound and the count of the logs — never answered for
+// the decoder to refuse on the next call.
+func TestAPositionPastTheCursorBoundIsRefusedByTheEncoder(t *testing.T) {
+	p := FeedPosition{}
+	for i := range 150 {
+		p.set(strings.Repeat("d", 31)+strconv.Itoa(i), int64(1000+i))
+	}
+	cursor, err := p.encode()
+	require.ErrorIs(t, err, ErrFeedCursorBound)
+	assert.ErrorIs(t, err, ErrFeedRefusal, "a usage error on every door")
+	assert.Empty(t, cursor)
+	assert.ErrorContains(t, err, strconv.Itoa(MaxFeedCursorBytes)+" bytes")
+	assert.ErrorContains(t, err, "150 logs")
+
+	// Under the bound the cursor travels both ways.
+	p = FeedPosition{}
+	for i := range 100 {
+		p.set("db"+strconv.Itoa(i), int64(i))
+	}
+	cursor, err = p.encode()
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(cursor), MaxFeedCursorBytes)
+	back, err := decodeFeedPosition(cursor)
+	require.NoError(t, err)
+	assert.Equal(t, p.places, back.places)
+}
+
+// A clock that steps back: in one log a later row is stamped before an earlier one. The page is cut by the stamps
+// across the logs, but a row enters it only once every row of its log before it was shown: a page of one row shows
+// the first of the log, the next page the other, and none is missed or read twice.
+func TestAStepBackOfTheClockLosesNoRow(t *testing.T) {
+	const ms = time.Millisecond
+	// By the stamp: home/2, one/1, home/3, home/1, home/4, two/1, home/5 — the home's rows by their numbers: 1..5.
+	logs := feedLogs{
+		"":      {feedRowOf("home", 1, 0), feedRowOf("home", 2, 4*ms), feedRowOf("home", 3, ms), feedRowOf("home", 4, 0), feedRowOf("home", 5, 4*ms)},
+		"b_one": {feedRowOf("one", 1, 2*ms)},
+		"b_two": {feedRowOf("two", 1, 0)},
+	}
+	places := func(rows []store.Change) []string {
+		out := make([]string, 0, len(rows))
+		for _, c := range rows {
+			out = append(out, c.Bundle+"/"+strconv.FormatInt(c.Cursor, 10))
+		}
+		return out
+	}
+	every := []string{"home/1", "home/2", "home/3", "home/4", "home/5", "one/1", "two/1"}
+	for _, limit := range []int{1, 2, 3, 4, 7, 100} {
+		t.Run("a page of "+strconv.Itoa(limit), func(t *testing.T) {
+			seen, ended := feedEvery(logs, FeedPosition{}, limit)
+			require.True(t, ended, "the logs are paged to their end")
+			assert.ElementsMatch(t, every, places(seen), "every row once")
+		})
+	}
+	seen, _ := feedEvery(logs, FeedPosition{}, 1)
+	assert.Equal(t, []string{"one/1", "home/1", "home/2", "two/1", "home/3", "home/4", "home/5"}, places(seen))
 }

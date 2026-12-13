@@ -300,3 +300,44 @@ func TestAPageCutByTheBudgetOverSeveralLogsResumesAfterItsRows(t *testing.T) {
 		assert.False(t, rest.HasMore)
 	}
 }
+
+// seekOrder is the home's store with a seam: it notes a seek — the first row since a time — that ran before the
+// head was read. No clock and no sleep: the order of the two statements is what it sees.
+type seekOrder struct {
+	store.Store
+	heads, seeks int
+	ahead        bool
+}
+
+func (s *seekOrder) AuditHead(ctx context.Context) (int64, error) {
+	s.heads++
+	return s.Store.AuditHead(ctx)
+}
+
+func (s *seekOrder) FirstChangeSince(ctx context.Context, at time.Time) (int64, bool, error) {
+	if s.heads <= s.seeks {
+		s.ahead = true
+	}
+	s.seeks++
+	return s.Store.FirstChangeSince(ctx, at)
+}
+
+// The seek over several logs reads the head before the row since the time, as one log's path does: where no row
+// is at or after the time, the entry is a head read BEFORE the seek — a write that lands after it stands past
+// the entry and is shown, never cut out by a head read after the seek.
+func TestTheSeekOverSeveralLogsReadsTheHeadBeforeTheSeek(t *testing.T) {
+	svc, _, _, _, _ := twoLogs(t)
+	probe := &seekOrder{Store: svc.repo}
+	svc.repo = probe
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+	for name, at := range map[string]time.Time{"a time no row is at or after": nobody, "the beginning": {}} {
+		t.Run(name, func(t *testing.T) {
+			probe.heads, probe.seeks = 0, 0
+			page, err := svc.ChangesAtCursor(t.Context(), reader, at, "", "", "", 0)
+			require.NoError(t, err)
+			assert.False(t, probe.ahead, "the head was read before the seek")
+			assert.Equal(t, probe.seeks, probe.heads, "a head for a seek, the home's log")
+			assert.NotEmpty(t, page.NextCursor)
+		})
+	}
+}

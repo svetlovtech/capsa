@@ -34,6 +34,9 @@ var (
 	ErrFeedTwoCursors = fmt.Errorf("%w: since and cursor are both given — one opens the feed", ErrFeedRefusal)
 	// ErrFeedBareSince: over several logs a number other than 0 says not which log it is of.
 	ErrFeedBareSince = fmt.Errorf("%w: over several logs since is 0 or absent — the page's own position leaves in cursor", ErrFeedRefusal)
+	// ErrFeedCursorBound: a position over several logs stands past MaxFeedCursorBytes — a cursor the decoder
+	// would refuse is never answered.
+	ErrFeedCursorBound = fmt.Errorf("%w: the position is past the bound of its cursor", ErrFeedRefusal)
 )
 
 // feedPlace is one log's entry in a position over several logs: the log, named by its database — "" the
@@ -108,13 +111,19 @@ func (p *FeedPosition) isZero() bool {
 	return len(p.places) == 0
 }
 
-// encode is the position as a cursor: the base64url of a JSON object, not signed.
+// encode is the position as a cursor: the base64url of a JSON object, not signed. One constant bounds both
+// ways: a position whose cursor stands past MaxFeedCursorBytes is refused here, by the count of its logs —
+// never answered for the decoder to refuse.
 func (p *FeedPosition) encode() (string, error) {
 	raw, err := json.Marshal(feedCursorJSON{Listing: feedListing, Places: p.places})
 	if err != nil {
 		return "", errors.ErrUnsupported
 	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
+	cursor := base64.RawURLEncoding.EncodeToString(raw)
+	if len(cursor) > MaxFeedCursorBytes {
+		return "", fmt.Errorf("%w of %d bytes: %d logs stand in it; name a bundle — one log's page goes by a number", ErrFeedCursorBound, MaxFeedCursorBytes, len(p.places))
+	}
+	return cursor, nil
 }
 
 // decodeFeedPosition reads a cursor the feed issued: one that does not decode, is of another listing or
@@ -176,8 +185,9 @@ type feedRow struct {
 // feedOrder places two rows of the logs' pages against each other.
 type feedOrder func(lists []feedList, a, b feedRow) int
 
-// oldestFirst is the feed's order: by the stamp, ties by the log's name and the row's number. In one log the
-// stamps follow the numbers, so it keeps every log's rows in the order of its page.
+// oldestFirst is the feed's order: by the stamp, ties by the log's name and the row's number. The stamps of
+// one log follow its numbers while the clock stands still; cutFeed keeps a log's rows in the order of its
+// page when they do not.
 func oldestFirst(lists []feedList, a, b feedRow) int {
 	x, y := lists[a.list].rows[a.row], lists[b.list].rows[b.row]
 	if c := x.At.Compare(y.At); c != 0 {
@@ -201,30 +211,57 @@ func newestRowFirst(lists []feedList, a, b feedRow) int {
 	return cmp.Compare(y.Cursor, x.Cursor)
 }
 
-// mergeFeed merges the logs' pages in an order and cuts the union once to limit. More follows when the union
-// stands over limit.
-func mergeFeed(lists []feedList, limit int, order feedOrder) (shown []feedRow, hasMore bool) {
-	union := make([]feedRow, 0, len(lists)*(limit+1))
+// sortedUnion is the logs' pages as one list in an order.
+func sortedUnion(lists []feedList, order feedOrder) []feedRow {
+	union := make([]feedRow, 0, countRows(lists))
 	for i := range lists {
 		for j := range lists[i].rows {
 			union = append(union, feedRow{list: i, row: j})
 		}
 	}
 	slices.SortStableFunc(union, func(a, b feedRow) int { return order(lists, a, b) })
+	return union
+}
+
+// cutFeed is a page's candidates, the oldest first, cut once to limit. In one log only a prefix of its rows is
+// shown: a row enters the page once every row of its log before it was shown — here or on an earlier page —,
+// whatever the stamps say. A log's stamps can step back, and a row sorted ahead of an earlier row of its log
+// waits for the page that shows that row: so the entry's move to the last row shown loses nothing. More
+// follows when a row of the union was left out.
+func cutFeed(lists []feedList, limit int) ([]feedRow, bool) {
+	shown := make([]feedRow, 0, limit)
+	next := make([]int, len(lists)) // a log's rows shown: always the first of its page
+	union := sortedUnion(lists, oldestFirst)
+	for _, r := range union {
+		if r.row != next[r.list] {
+			continue
+		}
+		if len(shown) == limit {
+			break
+		}
+		shown = append(shown, r)
+		next[r.list]++
+	}
+	return shown, len(shown) < len(union)
+}
+
+// countRows is the rows of the logs' pages together.
+func countRows(lists []feedList) int {
+	n := 0
+	for i := range lists {
+		n += len(lists[i].rows)
+	}
+	return n
+}
+
+// cutNewestFeed is the newest page: the newest rows first, ties as the feed's, the first limit of the union. The
+// position after it is at every head, so no row of the window is left for a later page.
+func cutNewestFeed(lists []feedList, limit int) ([]feedRow, bool) {
+	union := sortedUnion(lists, newestRowFirst)
 	if len(union) > limit {
 		return union[:limit], true
 	}
 	return union, false
-}
-
-// cutFeed is mergeFeed in the feed's order: a page's candidates, the oldest first.
-func cutFeed(lists []feedList, limit int) ([]feedRow, bool) {
-	return mergeFeed(lists, limit, oldestFirst)
-}
-
-// cutNewestFeed is mergeFeed in the newest page's order: the newest rows first, ties as the feed's.
-func cutNewestFeed(lists []feedList, limit int) ([]feedRow, bool) {
-	return mergeFeed(lists, limit, newestRowFirst)
 }
 
 // advanceFeed moves each log's entry to the number of its last row shown, and so past every row of it shown:
@@ -369,19 +406,21 @@ func (s *Service) feedBaselineOver(ctx context.Context, dbs *everyBase) (*Change
 }
 
 // feedSeekOver is the feed from a time over several logs: the seek — the row before the first at or after the
-// time, or the head where no row is — in every log, then the ordinary page from those entries.
+// time, or the head where no row is — in every log, then the ordinary page from those entries. The head is
+// read before the seek, as one log's path reads it: a write that lands after that read stands past the head,
+// and is shown — the next page's, or this page's when the seek finds it.
 func (s *Service) feedSeekOver(ctx context.Context, dbs *everyBase, at time.Time, bundleIDs []string, limit int) (*ChangePage, error) {
 	pos := FeedPosition{}
 	_, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
+		head, err := st.AuditHead(ctx)
+		if err != nil {
+			return fmt.Errorf("changes: %w", err)
+		}
 		seq, ok, err := st.FirstChangeSince(ctx, millisAfter(at))
 		if err != nil {
 			return fmt.Errorf("changes: %w", err)
 		}
 		if !ok {
-			head, err := st.AuditHead(ctx)
-			if err != nil {
-				return fmt.Errorf("changes: %w", err)
-			}
 			pos.set(log, head)
 			return nil
 		}
