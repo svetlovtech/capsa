@@ -320,6 +320,8 @@ One private corpus, measured on PostgreSQL through the product — one `memory_s
 
 No figure of the vector search or of the hybrid, the default, stands in the benchmark on this store yet: each is added when it is measured through the product.
 
+One public corpus is published as a bundle anyone can clone and measure through the product: SciFact, as [`scripts/public_benchmark.py prepare`](scripts/public_benchmark.py) writes it — [svetlovtech/capsa-eval](https://github.com/svetlovtech/capsa-eval).
+
 capsa ships with one model, `pplx-embed-v2` at 1024 wide under recipe `v2`, and no reranker. An installation keeps the model, width and recipe it was built with (`CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM`, `CAPSA_EMBEDDINGS_RECIPE`); to switch, change the setting and run `capsa index`.
 
 By words a search asks no provider. By meaning it pays the query's embedding: with a local embeddings endpoint nothing is billed, with a hosted one the query's embedding is — and a repeated query reuses a cached vector.
