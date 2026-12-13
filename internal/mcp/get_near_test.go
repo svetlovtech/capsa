@@ -77,7 +77,7 @@ func TestGetAnswersTheNearEdges(t *testing.T) {
 	bare := conceptOutput{}
 	widestWindow := jsonBytes(widest(&bare)) - jsonBytes(bare)
 	budget := len(text) - (len(whole["content"]) - 2) - (len(edges[2]) + 1) - 1 + widestWindow + 12
-	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: budget})
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})
 	e = f.endpoint(t, f.plain[tokenReader])
 	env, text = e.call(toolMemoryGet, `{"bundle":"ops","path":"notes/wide","near":true}`)
 	require.False(t, env.Result.IsError, text)

@@ -44,7 +44,7 @@ func TestSearchAnswerNamesTheClassOfAProvidersFailure(t *testing.T) {
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	svc := service.New(teststore.Store(t), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true})
-	f := &fixture{srv: New(svc, Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
+	f := &fixture{srv: New(svc, &Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	f.plain[tokenWriter] = plain
@@ -67,7 +67,7 @@ func TestStoreAnswerNamesTheClassOfAProvidersFailureInNear(t *testing.T) {
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	svc := service.New(teststore.Store(t), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{})
-	f := &fixture{srv: New(svc, Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
+	f := &fixture{srv: New(svc, &Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	f.plain[tokenWriter] = plain

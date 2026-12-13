@@ -46,7 +46,7 @@ func TestHealthReviewFitsByTheEncodedAnswer(t *testing.T) {
 		bare := service.Hygiene{HygieneSummary: figures}
 		o := &healthOutput{Hygiene: &bare,
 			Review: reviewPageOf(rev, w.rows[:n], true, in)}
-		o.fitSummary(New(nil, Options{Version: testVersion, MaxResultBytes: 1}))
+		o.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 		return o
 	}
 	sizes := make([]int, 5)
@@ -58,7 +58,7 @@ func TestHealthReviewFitsByTheEncodedAnswer(t *testing.T) {
 	for _, n := range []int{1, 2, 4} {
 		require.Greater(t, sizes[n], sizes[3], "the prefix of %d is larger than the prefix of 3", n)
 	}
-	s := New(nil, Options{Version: testVersion, MaxResultBytes: sizes[3]})
+	s := New(nil, &Options{Version: testVersion, MaxResultBytes: sizes[3]})
 
 	out := page(4)
 	require.Nil(t, out.fitReview(s, rev, in, w), "the page is never refused where three candidates fit")
@@ -74,7 +74,7 @@ func TestHealthReviewFitsByTheEncodedAnswer(t *testing.T) {
 
 	// A budget that holds the one and not the three keeps the three: the most candidates, by the
 	// size of each answer and not by the count.
-	wider := New(nil, Options{Version: testVersion, MaxResultBytes: sizes[1]})
+	wider := New(nil, &Options{Version: testVersion, MaxResultBytes: sizes[1]})
 	out = page(4)
 	require.Nil(t, out.fitReview(wider, rev, in, w))
 	require.Len(t, out.Review.Candidates, 3)
@@ -113,13 +113,13 @@ func TestHealthSummaryCountsItsOwnRestIn(t *testing.T) {
 	}
 	// The answer with every row gone and its rest_in said: its size is the budget.
 	probe := &healthOutput{Hygiene: rowedSummary(), Review: empty()}
-	probe.fitSummary(New(nil, Options{Version: testVersion, MaxResultBytes: 1}))
+	probe.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 	require.True(t, probe.Truncated)
 	full := jsonBytes(probe)
 
 	rev := &service.Review{Total: 0, ByReason: map[service.ReviewReason]int{"stale": 0}, Candidates: []service.ReviewCandidate{}}
 	in := &healthInput{Bundle: "ops", Review: "stale", Limit: 100}
-	s := New(nil, Options{Version: testVersion, MaxResultBytes: full})
+	s := New(nil, &Options{Version: testVersion, MaxResultBytes: full})
 	out := &healthOutput{Hygiene: rowedSummary(), Review: empty()}
 	out.fitSummary(s)
 	assert.Nil(t, out.fitReview(s, rev, in, reviewWindowOf(in, rev, nil)), "a fitting page with no candidate is a success")
@@ -129,7 +129,7 @@ func TestHealthSummaryCountsItsOwnRestIn(t *testing.T) {
 
 	// The figures alone under a budget that holds them not: an error naming the budget, never an
 	// answer over it.
-	tiny := New(nil, Options{Version: testVersion, MaxResultBytes: full - 1})
+	tiny := New(nil, &Options{Version: testVersion, MaxResultBytes: full - 1})
 	out = &healthOutput{Hygiene: rowedSummary(), Review: empty()}
 	out.fitSummary(tiny)
 	res := out.fitReview(tiny, rev, in, reviewWindowOf(in, rev, nil))

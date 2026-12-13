@@ -1188,7 +1188,6 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 		assert.Equal(t, n, p.Dim(), "the request asks for the configured width")
 		assert.Equal(t, uint(n), cfg.VectorWidth(), "and the indexes are built at it")
 	}
-
 }
 
 // The shipped recipe is v2, the concept's title before the chunk's text, as the

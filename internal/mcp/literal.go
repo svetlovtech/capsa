@@ -47,9 +47,9 @@ type grepInput struct {
 // The defaults the schema describes: two lines of context, the case folded.
 const defaultGrepContext = 2
 
-func (in grepInput) ignoreCase() bool { return in.IgnoreCase == nil || *in.IgnoreCase }
+func (in *grepInput) ignoreCase() bool { return in.IgnoreCase == nil || *in.IgnoreCase }
 
-func (in grepInput) context() int {
+func (in *grepInput) context() int {
 	if in.Context == nil {
 		return defaultGrepContext
 	}
@@ -115,8 +115,11 @@ func given(s *string) string {
 // grep is one page of a literal search, cut to the byte budget like any list: the cursor follows the
 // last line kept. A budget that cannot hold one line is refused, not answered with an empty page a
 // client would read as "nothing holds it".
-func (s *Server) grep(ctx context.Context, _ *gomcp.CallToolRequest, in grepInput) (*gomcp.CallToolResult, grepOutput, error) {
+func (s *Server) grep(ctx context.Context, _ *gomcp.CallToolRequest, in *grepInput) (*gomcp.CallToolResult, grepOutput, error) {
 	var out grepOutput
+	if in == nil { // a call with no arguments gives a pointer input as nil: it reads as the zero value
+		in = new(grepInput)
+	}
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
 		return res, out, nil
@@ -153,7 +156,7 @@ func (s *Server) grep(ctx context.Context, _ *gomcp.CallToolRequest, in grepInpu
 // grepAfter is where a page starts: the position its cursor names. A cursor
 // of another search — another bundle, needle, folding or filter — is
 // refused, not continued; without a cursor the page starts at the beginning.
-func grepAfter(in grepInput) (*store.LiteralPos, *gomcp.CallToolResult) {
+func grepAfter(in *grepInput) (*store.LiteralPos, *gomcp.CallToolResult) {
 	if in.Cursor == "" {
 		return nil, nil
 	}
@@ -161,7 +164,7 @@ func grepAfter(in grepInput) (*store.LiteralPos, *gomcp.CallToolResult) {
 	switch {
 	case err != nil:
 		return nil, invalid("memory_grep", "%w", err)
-	case c.Listing != listingGrep || c.Bundle != in.Bundle || c.Of != grepOf(&in):
+	case c.Listing != listingGrep || c.Bundle != in.Bundle || c.Of != grepOf(in):
 		return nil, invalid("memory_grep", "not a cursor of this search: a cursor goes with the bundle, the needle, the case and the filters it was answered for")
 	}
 	return &store.LiteralPos{Key: c.After, Lines: c.Lines}, nil
@@ -169,7 +172,7 @@ func grepAfter(in grepInput) (*store.LiteralPos, *gomcp.CallToolResult) {
 
 // grepPage is a page as answered: its lines, and the cursor of the last one
 // kept — set whenever more follows, cut or not.
-func grepPage(in grepInput, page *service.GrepPage, rows []store.LiteralMatch) *grepOutput {
+func grepPage(in *grepInput, page *service.GrepPage, rows []store.LiteralMatch) *grepOutput {
 	o := grepOutput{Bundle: in.Bundle, Needle: in.Needle, Matches: make([]grepMatch, 0, len(rows)), Filtered: page.Filtered}
 	for i := range rows {
 		o.Matches = append(o.Matches, matchOf(&rows[i]))
@@ -179,11 +182,11 @@ func grepPage(in grepInput, page *service.GrepPage, rows []store.LiteralMatch) *
 		// The whole page, and more follows: from where the store
 		// stopped — behind a chunk that gave no line, if that is
 		// where the page ended.
-		o.NextCursor = encodeCursor(grepCursor(&in, page.Next))
+		o.NextCursor = encodeCursor(grepCursor(in, page.Next))
 	case len(rows) > 0 && (len(rows) < len(page.Matches) || page.Next != nil):
 		// Cut by the budget, or the page was the end and lost
 		// lines: right behind the last line kept.
-		o.NextCursor = encodeCursor(grepCursor(&in, &rows[len(rows)-1].Pos))
+		o.NextCursor = encodeCursor(grepCursor(in, &rows[len(rows)-1].Pos))
 	}
 	return &o
 }

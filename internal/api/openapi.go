@@ -88,7 +88,7 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 			seen[rt.doc.kind] = true
 			kinds.Content = append(kinds.Content, ymap(nodePair{keyName, ystr(rt.doc.kind)}))
 		}
-		op, err := operation(rt)
+		op, err := operation(&rt)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", rt.method, rt.pattern, err)
 		}
@@ -119,7 +119,7 @@ const documentIntro = "The routes of /api/v1, each behind the least scope that f
 // operation is one operation of the document, from its line of the table:
 // its id, summary, tag and security; the parameters of its pattern and of
 // its query; then — a planned line has no more — its body and its answers.
-func operation(rt route) (*yaml.Node, error) {
+func operation(rt *route) (*yaml.Node, error) {
 	op := ymap(
 		nodePair{"operationId", ystr(operationID(rt))},
 		nodePair{"summary", ystr(rt.doc.summary)},
@@ -168,7 +168,7 @@ func pathDoc(doc *opDoc, name string) string {
 
 // operationParameters is the operation's parameters: the {names} of its
 // pattern, then the query parameters its handler reads.
-func operationParameters(rt route) *yaml.Node {
+func operationParameters(rt *route) *yaml.Node {
 	params := yseq()
 	for _, name := range pathParams(rt.pattern) {
 		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), pathDoc(rt.doc, name)))
@@ -192,7 +192,7 @@ func pathParamType(name string) string {
 // JSON Schema under application/json, the archive an import takes under
 // application/gzip — and nil for a line with no body: an export answers
 // the archive and takes none.
-func operationBody(rt route) (*yaml.Node, error) {
+func operationBody(rt *route) (*yaml.Node, error) {
 	if rt.doc.archive {
 		if rt.method != http.MethodPost {
 			return nil, nil
@@ -221,7 +221,7 @@ func operationBody(rt route) (*yaml.Node, error) {
 // operationResponses is the operation's answers: the line's status (200
 // when it names none) with the answer's type as a JSON Schema, and the
 // default — the body of every error. An export alone answers the archive.
-func operationResponses(rt route) (*yaml.Node, error) {
+func operationResponses(rt *route) (*yaml.Node, error) {
 	if rt.doc.archive && rt.method == http.MethodGet {
 		return binaryAnswer(rt), nil
 	}
@@ -259,7 +259,7 @@ func requiredBinary(media, doc string) *yaml.Node {
 
 // binaryAnswer is the answer of an export: the archive under application/gzip, and the default — the body
 // of every error.
-func binaryAnswer(rt route) *yaml.Node {
+func binaryAnswer(rt *route) *yaml.Node {
 	return bytesAnswer(rt.doc.summary, mimeGzip, exportBodyDoc, errorDescription(rt.doc))
 }
 
@@ -300,7 +300,7 @@ func extra400(doc *opDoc) string {
 // operationID is the operation's id in the document: the method and the pattern, a path's wildcards
 // dropped — post-bundles-slug-tasks-claim-next. Unique among the lines of /api/v1: the document takes
 // one line a method and a pattern, and a second line of the same two belongs to the admin API alone.
-func operationID(rt route) string {
+func operationID(rt *route) string {
 	return strings.ToLower(rt.method) + "-" + idChars.Replace(strings.TrimPrefix(rt.pattern, "/"))
 }
 

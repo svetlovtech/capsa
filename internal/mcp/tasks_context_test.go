@@ -247,7 +247,7 @@ func TestFitContextCutsTheOnesNotDoneFirst(t *testing.T) {
 // the reason.
 func TestTaskClaimContextWithoutProvider(t *testing.T) {
 	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	f := &fixture{srv: New(svc, Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
+	f := &fixture{srv: New(svc, &Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	f.plain[tokenWriter] = plain

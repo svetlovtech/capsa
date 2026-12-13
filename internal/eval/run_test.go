@@ -167,7 +167,7 @@ func TestRunAsksWhatMemorySearchAnswers(t *testing.T) {
 			stored(t, svc)
 			plain, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 			require.NoError(t, err)
-			srv := httptest.NewServer(mcp.New(svc, mcp.Options{Version: nameTest, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+			srv := httptest.NewServer(mcp.New(svc, &mcp.Options{Version: nameTest, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
 			t.Cleanup(srv.Close)
 			want := map[string][]string{}
 			for _, q := range set {

@@ -135,7 +135,7 @@ func installReleases(page string) (found []string) {
 // on, over an in-memory transport.
 func installListed(t *testing.T, scopes ...string) (names []string) {
 	t.Helper()
-	srv := capsamcp.New(nil, capsamcp.Options{Version: "test", Groups: append(slices.Clone(capsamcp.AllGroups), capsamcp.GroupLiteral)})
+	srv := capsamcp.New(nil, &capsamcp.Options{Version: "test", Groups: append(slices.Clone(capsamcp.AllGroups), capsamcp.GroupLiteral)})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ct, st := gomcp.NewInMemoryTransports()

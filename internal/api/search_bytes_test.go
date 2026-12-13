@@ -56,7 +56,7 @@ func TestSearchAnswerBytes(t *testing.T) {
 	// sends it: the hit count and the bytes of the text an agent's client
 	// hands the model — with the structured form and the whole body logged
 	// beside.
-	mcpServer := httptest.NewServer(mcp.New(svc, mcp.Options{Version: nameTest}).Handler())
+	mcpServer := httptest.NewServer(mcp.New(svc, &mcp.Options{Version: nameTest}).Handler())
 	t.Cleanup(mcpServer.Close)
 	agent := func(name, args string) (n, text int, answer string) {
 		var params map[string]any
