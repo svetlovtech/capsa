@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,18 +26,69 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
+// A port that is free at the look before the write and taken by the time `up -d` binds it — a server that
+// starts meanwhile — stops the run with the home half made. The end names the port with its flag and what
+// stands, with the command that takes it back; the document's login is empty, as no login was made.
+func TestInitStoppedAtComposeNamesThePortTakenSince(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	dbPort, httpPort := freePort(t), freePort(t)
+	var held net.Listener
+	t.Cleanup(func() {
+		if held != nil {
+			_ = held.Close()
+		}
+	})
+	docker := &fakeDocker{foreign: true, upErr: errors.New("exit status 1: Bind for 127.0.0.1 failed: port is already allocated"),
+		onUp: func() {
+			var err error
+			held, err = net.Listen("tcp", net.JoinHostPort(loopbackHost, dbPort))
+			require.NoError(t, err)
+		}}
+	useDocker(t, docker)
+	useDockerPath(t, true)
+
+	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--http-port", httpPort, "--database-port", dbPort)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Equal(t, "compose", doc.Stopped)
+	assert.Empty(t, doc.Login, "no login was made")
+	assert.Empty(t, doc.Tokens)
+	assert.Contains(t, out.stderr, "console: http://127.0.0.1:"+httpPort+"/admin/ — no login was made: the run stopped before it — Compose runs capsa")
+	assert.Contains(t, out.stderr, "stopped at compose: the env file stands, and the compose files in "+home+" with what Docker made — port "+
+		dbPort+" is taken on 127.0.0.1 — the port the database is published on: name a free one with --database-port; then capsa init again\n"+
+		"  to take back what stands: docker compose -p ")
+	assert.Contains(t, out.stderr, "down -v (the database's volume goes with it), then the home's files; ")
+	assert.Contains(t, out.stderr, " capsa doctor says what is missing\n")
+	assert.FileExists(t, filepath.Join(home, initEnvName), "the env file stands: the end names it")
+}
+
 // fakeDocker is the Docker of a test; nothing runs.
 type fakeDocker struct {
 	available error
 	upErr     error
 	ups       []string
+	// foreign says no container of the home publishes a port: a listener on one is another's. Otherwise the
+	// fake's containers stand for the home's own server, and the host is not asked what listens.
+	foreign bool
+	// held are the asks: each the home's project and a port.
+	held []string
+	// onUp runs inside `up -d`, before its answer: a test holds a port there, as a server that starts meanwhile.
+	onUp func()
 }
 
 func (f *fakeDocker) Available(context.Context) error { return f.available }
 
 func (f *fakeDocker) Up(_ context.Context, dir, project string, files []string) error {
 	f.ups = append(f.ups, "docker compose -p "+project+" -f "+strings.Join(files, " -f ")+" up -d (in "+dir+")")
+	if f.onUp != nil {
+		f.onUp()
+	}
 	return f.upErr
+}
+
+func (f *fakeDocker) Holds(_ context.Context, project, port string) (bool, error) {
+	f.held = append(f.held, project+" "+port)
+	return !f.foreign, nil
 }
 
 // useDocker points capsa init at a fake Docker for the test.
@@ -112,9 +164,23 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	assert.Equal(t, "local", doc.Embeddings)
 	require.Len(t, docker.ups, 1, "one `up -d`, in the home")
 	assert.Contains(t, docker.ups[0], "-p "+doc.Server.Project+" -f compose.yaml -f docker-compose.host.yml up -d")
+	// Compose is run with a quiet pull: its progress is not printed before the home's own lines.
+	assert.Equal(t, []string{"compose", "-p", doc.Server.Project, "-f", "compose.yaml", "-f", "docker-compose.host.yml", "up", "-d", "--quiet-pull"},
+		composeUpArgs(doc.Server.Project, []string{"compose.yaml", "docker-compose.host.yml"}))
 	assert.Contains(t, out.stderr, "waiting for capsa on 127.0.0.1:8116 (up to 2m0s)")
 	assert.Contains(t, out.stderr, "still waiting for capsa on 127.0.0.1:8116: 10s")
 	assert.Contains(t, out.stderr, "stopped at ready: the env file stands")
+	// A stopped run made no login: the console's line says so, and the line under names why it stopped and
+	// the command that takes back what stands.
+	assert.Contains(t, out.stderr, "console: http://127.0.0.1:8116/admin/ — no login was made: the run stopped before it")
+	assert.NotContains(t, out.stderr, "sign in as  —")
+	assert.Contains(t, out.stderr, "stopped at ready: the env file stands, and the compose files in "+home+
+		" with what Docker made — capsa did not answer in time; docker compose -p ")
+	assert.Contains(t, out.stderr, "-f compose.yaml -f docker-compose.host.yml logs says what its containers print\n"+
+		"  to take back what stands: docker compose -p ")
+	assert.Contains(t, out.stderr, "-f compose.yaml -f docker-compose.host.yml down -v (the database's volume goes with it), "+
+		"then the home's files; ENV_FILE=")
+	assert.Contains(t, out.stderr, " capsa doctor says what is missing\n")
 
 	// The env file carries the embeddings settings, a key among them, and the database of the compose way.
 	raw, err := os.ReadFile(filepath.Join(home, initEnvName))
@@ -252,6 +318,130 @@ func TestInitUsageErrors(t *testing.T) {
 	assert.Empty(t, docker.ups)
 }
 
+// `capsa init --help` opens with «Usage»: the line and its flags first, the prose under them.
+func TestInitHelpOpensWithUsage(t *testing.T) {
+	code, out := runArgs(t, "init", "--help")
+	require.Equal(t, exitOK, code, out.stderr)
+	help := out.stdout + out.stderr
+	require.True(t, strings.HasPrefix(help, "Usage:\n  capsa init [flags]\n"), help)
+	usage, prose, found := strings.Cut(help, "\n\nThe home is ")
+	require.True(t, found, "the prose follows the usage")
+	assert.Contains(t, usage, "--database-port")
+	assert.Contains(t, usage, "--http-port")
+	assert.Contains(t, prose, "No key reaches a flag or the output.")
+}
+
+// heldPort is a port a listener of the test's own holds until the test ends: another server's, to capsa.
+func heldPort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, "0"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	require.NoError(t, err)
+	return port
+}
+
+// A port another server holds is a usage error before anything is written: one line names the port and
+// the flag that names another, no document is printed, and the home is not made.
+func TestInitRefusesAPortAnotherServerHolds(t *testing.T) {
+	clearSettings(t)
+	for _, tc := range []struct{ name, flag, other string }{
+		{"the database's", "--database-port", "--http-port"},
+		{"capsa's own", "--http-port", "--database-port"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			docker := &fakeDocker{foreign: true}
+			useDocker(t, docker)
+			home := filepath.Join(t.TempDir(), "home")
+			port, other := heldPort(t), freePort(t)
+			code, out := runArgs(t, "init", "--home", home, "--docker", tc.flag, port, tc.other, other)
+			require.Equal(t, exitUsage, code, out.stderr)
+			assert.Empty(t, out.stdout, "no document: nothing was written")
+			assert.Contains(t, out.stderr, "port "+port+" is taken on 127.0.0.1")
+			assert.Contains(t, out.stderr, "name a free one with "+tc.flag)
+			assert.NoDirExists(t, home, "nothing of the home is left")
+			assert.Empty(t, docker.ups, "nothing was started")
+			assert.Equal(t, []string{initProject(home) + " " + port}, docker.held, "the daemon is asked of the home's project and the port")
+		})
+	}
+}
+
+// The daemon is asked by the label Compose gives a project's containers and by the published port. A
+// filter written without its `label=` is refused («invalid filter»), and on a host where another
+// server holds the port that error — not the line naming the flag — ended the run. The server's own
+// container publishes nothing on Linux (the host's network): it is found by its network mode, or a
+// rerun of a home that works ends on the port's usage error. The docker on the PATH is a script of
+// the test's — the shell's builtins alone, as a test is promised no external command on its PATH: it
+// writes down each call and answers what the case's next file says, each a printf of its own. Windows
+// runs no such file: the test skips there and is counted.
+func TestInitAsksTheDaemonByTheProjectLabel(t *testing.T) {
+	skipShellClient(t)
+	const project, port = "home-c-1a2b3c", "8116"
+	label := "label=" + initComposeProjectLabel + "=" + project
+	published := []string{"ps", "-q", "--filter", label, "--filter", "publish=" + port}
+	anyOfProject := []string{"ps", "-q", "--filter", label}
+	network := []string{"inspect", "--format", "{{.HostConfig.NetworkMode}}", "capsa-1"}
+	for _, tc := range []struct {
+		name    string
+		answers []string // what the daemon answers, call by call
+		calls   []string // every argument of every call, in the order the script wrote them
+		ours    bool
+	}{
+		{"no container of the project", []string{"", ""}, append(slices.Clone(published), anyOfProject...), false},
+		{"one publishes the port", []string{"capsa-1\n"}, published, true},
+		{"one is on the host's network: the server, which binds the port as the host does", []string{"", "capsa-1\n", "host\n"},
+			append(append(slices.Clone(published), anyOfProject...), network...), true},
+		{"the project's containers are on a network of their own", []string{"", "capsa-1\n db-1\n", "home-c-1a2b3c_db\nbridge\n"},
+			append(append(slices.Clone(published), anyOfProject...), "inspect", "--format", "{{.HostConfig.NetworkMode}}", "capsa-1", "db-1"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i, answer := range tc.answers {
+				file := ""
+				if answer != "" {
+					file = "printf '%s\\n' " + shQuote(answer) + "\n"
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(dir, strconv.Itoa(i+1)), []byte(file), 0o644))
+			}
+			calls, count := filepath.Join(dir, "calls"), filepath.Join(dir, "count")
+			d := shQuote(dir)
+			script := "#!/bin/sh\nn=0\nprintf '%s\\n' \"$@\" >> " + shQuote(calls) + "\n{ read n < " + shQuote(count) +
+				"; } 2>/dev/null\nn=$((n+1))\nprintf '%s\\n' \"$n\" > " + shQuote(count) + "\nif [ -f " + d + "/\"$n\" ]; then . " + d + "/\"$n\"; fi\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755))
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			ours, err := dockerCLI{}.Holds(t.Context(), project, port)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.ours, ours)
+			raw, err := os.ReadFile(calls)
+			require.NoError(t, err)
+			assert.Equal(t, tc.calls, strings.Fields(string(raw)), "the label names its key, as every filter does")
+		})
+	}
+}
+
+// A container of the home's own may hold a port — a rerun keeps its server — and a free one stops
+// nothing: the run goes on as it did, to the first write and Compose.
+func TestInitGoesPastAPortTheHomeHolds(t *testing.T) {
+	clearSettings(t)
+	home := filepath.Join(t.TempDir(), "home")
+	docker := &fakeDocker{}
+	useDocker(t, docker)
+	useProbe(t, refused)
+	held := heldPort(t)
+	free := freePort(t)
+
+	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--database-port", held, "--http-port", free)
+	require.Equal(t, exitFail, code, out.stderr)
+	assert.Equal(t, "ready", doc.Stopped, "stopped where the server's wait ends, as with every port free")
+	assert.NotContains(t, out.stderr, "is taken")
+	assert.FileExists(t, filepath.Join(home, initEnvName))
+	assert.Equal(t, []string{initProject(home) + " " + held}, docker.held, "the port nothing of the home holds was not asked of the daemon")
+	require.Len(t, docker.ups, 1)
+}
+
 // A container is refused by its marker files, where the root says.
 func TestInitRefusesAContainer(t *testing.T) {
 	clearSettings(t)
@@ -294,6 +484,7 @@ func TestInitAgainKeepsTheEnvFile(t *testing.T) {
 	assert.Equal(t, exitFail, code, "the server never answers: the wait ends the command, the file standing")
 	assert.NotEmpty(t, doc.Backup)
 	assert.Equal(t, "set", doc.Embeddings, "the endpoint that stood in the file alone is the home's still")
+	assert.NotContains(t, out.stderr, "search by meaning is off until then", "the way to an endpoint is said when none is set")
 	got, err := os.ReadFile(doc.Backup)
 	require.NoError(t, err)
 	assert.Equal(t, old, string(got))
@@ -737,6 +928,11 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	assert.False(t, doc.LoginKept)
 	assert.Len(t, doc.Password, initPasswordLength, "no terminal: generated, and shown once")
 	assert.Equal(t, "none", doc.Embeddings)
+	// No endpoint: `next:` carries the way to one — two settings of the env file, a key among them on no flag —
+	// and the command after it.
+	assert.Contains(t, out.stderr, "next: ENV_FILE="+shQuote(filepath.Join(home, initEnvName))+" capsa doctor\n"+
+		"      "+initKeyEmbedURL+" and "+initKeyEmbedModel+" in the env file ("+initKeyEmbedKey+" too, for a hosted one) — search by meaning is off until then\n"+
+		"      then ENV_FILE="+shQuote(filepath.Join(home, initEnvName))+" capsa index — it embeds every pending chunk\n")
 	require.Len(t, doc.Tokens, 2)
 	assert.Equal(t, initAdminToken, doc.Tokens[0].Name)
 	assert.Equal(t, []string{"admin"}, doc.Tokens[0].Scopes)
