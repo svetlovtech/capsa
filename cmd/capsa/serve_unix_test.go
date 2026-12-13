@@ -51,9 +51,9 @@ func TestServeRunsUntilASignal(t *testing.T) {
 }
 
 // A server stopped by the context's cancel ends as a shutdown does: the meter's last flush goes through the store,
-// which stays open until after it. One call is reported as the server answers and the stop follows at once, so the
-// meter's close is the flush that writes it, sooner than the runner's: through a closed store it writes nothing and
-// the row is held again.
+// which stays open until after it. The store is the cli's: open when serve has returned, closed at the command's
+// end. One call is reported as the server answers and the stop follows at once, so the meter's close is the flush
+// that writes it, sooner than the runner's: through a closed store it writes nothing and the row is held again.
 func TestServeFlushesTheMeterBeforeTheStoreCloses(t *testing.T) {
 	c := loadedCLI(t)
 	c.cfg.HTTPAddr = closedPort(t)
@@ -78,8 +78,11 @@ func TestServeFlushesTheMeterBeforeTheStoreCloses(t *testing.T) {
 		t.Fatal("serve did not stop on the context's cancel")
 	}
 	assert.False(t, answers(health), "the listener is gone")
+	require.NotNil(t, c.st, "the server's store is the cli's")
+	require.NoError(t, c.st.Ping(t.Context()), "open once serve has returned: the cli closes it, not the server")
 	c.close() // what the root runs at a command's end
 
+	assert.Error(t, c.st.Ping(t.Context()), "closed at the command's end")
 	rows, calls = c.cfg.Meter.Held()
 	assert.Zero(t, rows, "the last flush wrote through the store: no row is held again")
 	assert.Zero(t, calls)
