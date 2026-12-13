@@ -93,7 +93,8 @@ func TestConfigCheckOnPostgreSQL(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
-	assert.Equal(t, map[string]any{keyURL: maskDSN(url), "reachable": true}, got["database"])
+	masked, _ := maskAddress(url, "***")
+	assert.Equal(t, map[string]any{keyURL: masked, "reachable": true}, got["database"])
 	assert.Empty(t, got["indexes_built"])
 	assert.Contains(t, warningsOf(t, got), "storage:", "the tests' server runs without fsync, and the check says so")
 }

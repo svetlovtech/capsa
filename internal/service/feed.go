@@ -170,12 +170,34 @@ func openFeed(since *int64, cursor string) (*FeedPosition, error) {
 	}
 }
 
-// feedList is one log's page over several logs: the rows the log answered — limit+1 at most, by its numbers —,
-// and the log, named by its database.
-type feedList struct {
+// logRows is one log's page over several logs — the feed's changes or the audit log's rows —: the rows the log
+// answered, limit+1 at most, by its numbers, and the log, named by its database. The merge reads a row through
+// a feedOf, by its number and its stamp alone: the administrator's log is one more reader of the machinery.
+type logRows[R any] struct {
 	log  string
-	rows []store.Change
+	rows []R
 }
+
+// feedList is one log's page of the feed's changes over several logs.
+type feedList = logRows[store.Change]
+
+// feedOf is how the merge reads a row of a log's page: its number in its log and its stamp.
+type feedOf[R any] struct {
+	num func(R) int64
+	at  func(R) time.Time
+}
+
+// feedChange reads the feed's changes; feedAudit reads the audit log's rows — the same machinery under each.
+var (
+	feedChange = feedOf[store.Change]{
+		num: func(r store.Change) int64 { return r.Cursor },
+		at:  func(r store.Change) time.Time { return r.At },
+	}
+	feedAudit = feedOf[store.AuditEntry]{
+		num: func(r store.AuditEntry) int64 { return r.ID },
+		at:  func(r store.AuditEntry) time.Time { return r.CreatedAt },
+	}
+)
 
 // feedRow is a row of one log's page at its place in the union.
 type feedRow struct {
@@ -183,36 +205,36 @@ type feedRow struct {
 }
 
 // feedOrder places two rows of the logs' pages against each other.
-type feedOrder func(lists []feedList, a, b feedRow) int
+type feedOrder[R any] func(lists []logRows[R], a, b feedRow) int
 
 // oldestFirst is the feed's order: by the stamp, ties by the log's name and the row's number. The stamps of
-// one log follow its numbers while the clock stands still; cutFeed keeps a log's rows in the order of its
-// page when they do not.
-func oldestFirst(lists []feedList, a, b feedRow) int {
+// one log follow its numbers while the clock stands still; cut keeps a log's rows in the order of its page
+// when they do not.
+func (f feedOf[R]) oldestFirst(lists []logRows[R], a, b feedRow) int {
 	x, y := lists[a.list].rows[a.row], lists[b.list].rows[b.row]
-	if c := x.At.Compare(y.At); c != 0 {
+	if c := f.at(x).Compare(f.at(y)); c != 0 {
 		return c
 	}
 	if c := strings.Compare(lists[a.list].log, lists[b.list].log); c != 0 {
 		return c
 	}
-	return cmp.Compare(x.Cursor, y.Cursor)
+	return cmp.Compare(f.num(x), f.num(y))
 }
 
 // newestRowFirst is the newest page's order: the newest row first, ties as the feed's.
-func newestRowFirst(lists []feedList, a, b feedRow) int {
+func (f feedOf[R]) newestRowFirst(lists []logRows[R], a, b feedRow) int {
 	x, y := lists[a.list].rows[a.row], lists[b.list].rows[b.row]
-	if c := y.At.Compare(x.At); c != 0 {
+	if c := f.at(y).Compare(f.at(x)); c != 0 {
 		return c
 	}
 	if c := strings.Compare(lists[a.list].log, lists[b.list].log); c != 0 {
 		return c
 	}
-	return cmp.Compare(y.Cursor, x.Cursor)
+	return cmp.Compare(f.num(y), f.num(x))
 }
 
 // sortedUnion is the logs' pages as one list in an order.
-func sortedUnion(lists []feedList, order feedOrder) []feedRow {
+func sortedUnion[R any](lists []logRows[R], order feedOrder[R]) []feedRow {
 	union := make([]feedRow, 0, countRows(lists))
 	for i := range lists {
 		for j := range lists[i].rows {
@@ -223,16 +245,16 @@ func sortedUnion(lists []feedList, order feedOrder) []feedRow {
 	return union
 }
 
-// cutFeed is a page's candidates, the oldest first, cut once to limit. In one log only a prefix of its rows is
+// cut is a page's candidates, the oldest first, cut once to limit. In one log only a prefix of its rows is
 // shown: a row enters the page once every row of its log before it was shown — here or on an earlier page —,
 // whatever the stamps say. A log's stamps can step back, and a row sorted ahead of an earlier row of its log
 // waits for the page that shows that row: so the entry's move to the last row shown loses nothing. More
 // follows when a row of the union was left out.
-func cutFeed(lists []feedList, limit int) ([]feedRow, bool) {
+func (f feedOf[R]) cut(lists []logRows[R], limit int) ([]feedRow, bool) {
 	// The capacity is a constant, never the limit asked for: the page grows to the limit by append.
 	shown := make([]feedRow, 0, DefaultChangesLimit)
 	next := make([]int, len(lists)) // a log's rows shown: always the first of its page
-	union := sortedUnion(lists, oldestFirst)
+	union := sortedUnion(lists, f.oldestFirst)
 	for _, r := range union {
 		if r.row != next[r.list] {
 			continue
@@ -247,7 +269,7 @@ func cutFeed(lists []feedList, limit int) ([]feedRow, bool) {
 }
 
 // countRows is the rows of the logs' pages together.
-func countRows(lists []feedList) int {
+func countRows[R any](lists []logRows[R]) int {
 	n := 0
 	for i := range lists {
 		n += len(lists[i].rows)
@@ -255,20 +277,20 @@ func countRows(lists []feedList) int {
 	return n
 }
 
-// cutNewestFeed is the newest page: the newest rows first, ties as the feed's, the first limit of the union. The
+// cutNewest is the newest page: the newest rows first, ties as the feed's, the first limit of the union. The
 // position after it is at every head, so no row of the window is left for a later page.
-func cutNewestFeed(lists []feedList, limit int) ([]feedRow, bool) {
-	union := sortedUnion(lists, newestRowFirst)
+func (f feedOf[R]) cutNewest(lists []logRows[R], limit int) ([]feedRow, bool) {
+	union := sortedUnion(lists, f.newestRowFirst)
 	if len(union) > limit {
 		return union[:limit], true
 	}
 	return union, false
 }
 
-// advanceFeed moves each log's entry to the number of its last row shown, and so past every row of it shown:
+// advance moves each log's entry to the number of its last row shown, and so past every row of it shown:
 // no row stands between two pages, and none is read twice. A log whose rows were all cut keeps its entry —
 // they are read again on the next page —, and a log that answered no rows keeps it too.
-func advanceFeed(p *FeedPosition, lists []feedList, shown []feedRow) {
+func (f feedOf[R]) advance(p *FeedPosition, lists []logRows[R], shown []feedRow) {
 	last := make([]int, len(lists))
 	for i := range last {
 		last[i] = -1
@@ -280,7 +302,7 @@ func advanceFeed(p *FeedPosition, lists []feedList, shown []feedRow) {
 	}
 	for i := range lists {
 		if last[i] >= 0 {
-			p.set(lists[i].log, lists[i].rows[last[i]].Cursor)
+			p.set(lists[i].log, f.num(lists[i].rows[last[i]]))
 		}
 	}
 }
@@ -384,10 +406,10 @@ func (s *Service) feedPageOver(ctx context.Context, dbs *everyBase, bundleIDs []
 	if err != nil {
 		return nil, err
 	}
-	shown, hasMore := cutFeed(lists, limit)
+	shown, hasMore := feedChange.cut(lists, limit)
 	page := &ChangePage{Changes: feedRowsOf(lists, shown), HasMore: hasMore || len(left) > 0}
 	page.from, page.logs, page.shown = FeedPosition{places: slices.Clone(pos.places)}, lists, shown
-	advanceFeed(&pos, lists, shown)
+	feedChange.advance(&pos, lists, shown)
 	return feedCursorOf(page, pos)
 }
 
@@ -454,7 +476,7 @@ func (s *Service) feedNewestOver(ctx context.Context, dbs *everyBase, bundleIDs 
 	if err != nil {
 		return nil, err
 	}
-	shown, hasMore := cutNewestFeed(lists, limit)
+	shown, hasMore := feedChange.cutNewest(lists, limit)
 	page := &ChangePage{Changes: feedRowsOf(lists, shown), HasMore: hasMore || len(left) > 0}
 	return feedCursorOf(page, pos)
 }

@@ -5,7 +5,7 @@ import (
 	"strconv"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
-	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // changes is the change feed on the admin API — the read memory_changes
@@ -91,19 +91,21 @@ func (h *Handler) query(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, err)
 }
 
-// auditPage is the audit log's first page: the newest rows, and the cursor a
-// poll resumes after — the newest row's, 0 before the first row.
-type auditPage struct {
-	Audit []store.AuditEntry `json:"audit"`
-	Next  int64              `json:"next"`
-}
-
 // audit is the audit log — the whole installation's, every row with the
-// detail the store wrote: a restricted token is refused here. since absent
-// is the first page, the newest rows by limit, newest first, with next, the
-// cursor a poll resumes after; since given is the page after that cursor,
-// oldest first, with next and has_more. So a poll reads from where it
-// stopped — never the newest rows of the whole log again.
+// detail the store wrote: a restricted token is refused here. Over one
+// log — every base in the home — since absent is the first page, the newest
+// rows by limit, newest first, with next, the cursor a poll resumes after;
+// since given is the page after that cursor, oldest first, with next and
+// has_more. So a poll reads from where it stopped — never the newest rows
+// of the whole log again.
+//
+// cursor opens the page as the feed's doors take it: over several logs —
+// the home's log beside a database's — since absent is the baseline at
+// every head, 0 the beginning of every log, and the page's own position
+// leaves in next_cursor, where next is no number of one log and is not
+// written. Over one log the cursor is read as the log's number, and the
+// answer is as it always was. since beside cursor is refused, and so is
+// since_time beside it, over one log as over several.
 func (h *Handler) audit(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return
@@ -112,22 +114,15 @@ func (h *Handler) audit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	limit := httpx.QueryInt(r, "limit", 100)
-	if since != nil {
-		out, err := h.svc.AuditSince(r.Context(), *since, limit)
-		respond(w, out, err)
+	// cursor is the position a page over several logs answered in next_cursor: a text, read by the service —
+	// one that does not decode, or beside since, is its refusal, 400 here.
+	cursor := r.URL.Query().Get("cursor")
+	if cursor != "" && r.URL.Query().Has("since_time") {
+		respond(w, nil, service.ErrFeedTimeCursor)
 		return
 	}
-	rows, err := h.svc.RecentAudit(r.Context(), limit)
-	if err != nil {
-		respond(w, nil, err)
-		return
-	}
-	page := &auditPage{Audit: rows}
-	if len(rows) > 0 {
-		page.Next = rows[0].ID
-	}
-	respond(w, page, nil)
+	out, err := h.svc.AuditCursor(r.Context(), since, cursor, httpx.QueryInt(r, "limit", 100))
+	respond(w, out, err)
 }
 
 // queryCursor reads a cursor parameter: absent is nil (the service's own
