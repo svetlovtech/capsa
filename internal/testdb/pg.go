@@ -46,11 +46,15 @@ var pgGuard = []string{"-c", "pg_stat_statements.track_utility=off", "-c", "auto
 // the test binary gives up: fsync=off, as nothing of it has to outlive the binary, and a bound on the room its
 // log takes. On the server's own default (max_wal_size = 1 GB) the log grows to that size between two automatic
 // checkpoints, and no checkpoint comes by time under a suite: in 215 s the root package's tests made 646 MB of
-// log and had 125 checkpoints, none timed. Their cluster stood at 103 MB after the suite and passed 276 MB under
-// it, the log 99 % of its growth, and the store's at 72 MB and 117 MB (2026-12-12, the image of the tree). With
-// the bound they stood at 55 MB and passed 90 MB and 96 MB, and each suite ran within the spread of three runs
-// on the defaults. The bound is soft: PostgreSQL passes it under a heavy load. A server given (DATABASE_URL)
-// keeps its own.
+// log and had 125 checkpoints, none timed. The cluster of the root package's tests stood at 103 MB after the
+// suite, the log 99 % of its growth, and the store's at 72 MB; with the bound they stand at 55 MB, the log
+// 32 MB of it (2026-12-13, six runs on each side). Under a suite the cluster passes more than what stands after
+// it: the root's 127–276 MB on the defaults and 90–203 MB with the bound, where 67–88 % of the peak is the
+// databases the suite makes, and no line of the server bounds them. Each suite's best run with the bound stands
+// within the spread of its runs on the defaults or under it. Against the defaults' one best run the cli is
+// 7.8 % slower and the service 8.7 %; run back to back, twice each, the cli ran faster with the bound and the
+// service ran 5.6 % slower once and even once. The bound is soft: PostgreSQL passes it under a heavy load.
+// A server given (DATABASE_URL) keeps its own.
 var pgEphemeral = []string{"-c", "fsync=off", "-c", "max_wal_size=32MB"}
 
 // serverLogName is the file, beside a child's cluster, that its whole output goes to.
