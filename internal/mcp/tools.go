@@ -1253,13 +1253,19 @@ func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput
 }
 
 // feedFrom is the service's page — from a time when one is given, else after a cursor or a position or the
-// baseline — or the tool's refusal. A path named is one concept's rows.
+// baseline — or the tool's refusal. A path named is one concept's rows, and takes no cursor: a cursor is a
+// position of the feed that names no base. A cursor beside since_time is refused on every branch, as beside
+// since.
 func (s *Server) feedFrom(ctx context.Context, tok *store.Token, in changesInput, at *time.Time) (*service.ChangePage, *gomcp.CallToolResult) {
 	var (
 		page *service.ChangePage
 		err  error
 	)
 	switch {
+	case in.Path != "" && in.Cursor != "":
+		err = service.ErrFeedPathCursor
+	case at != nil && in.Cursor != "":
+		err = service.ErrFeedTimeCursor
 	case at != nil && in.Path != "":
 		page, err = s.svc.ChangesAtOf(ctx, tok, *at, in.Bundle, in.Path, in.Limit)
 	case at != nil:
@@ -1292,34 +1298,66 @@ func (s *Server) changes(ctx context.Context, _ *gomcp.CallToolRequest, in chang
 	if rows == nil {
 		rows = []service.Change{}
 	}
+	fitted, err := s.feedFitted(page, rows)
+	if err != nil {
+		return fail("memory_changes", err), out, nil
+	}
+	return nil, *fitted, nil
+}
+
+// feedFitted is the page as the byte budget holds it: whole when it fits, else the longest prefix of its rows
+// that does. A prefix carries its own continuation, never the whole page's: over many logs the whole page's
+// cursor outgrows the budget, and under it no row fits. A budget that cannot hold one row is an error, not an
+// empty page a client would read as "nothing changed".
+func (s *Server) feedFitted(page *service.ChangePage, rows []service.Change) (*changesOutput, error) {
 	// The page as answered: the service's cursor and has_more for the rows shown — next_cursor a number
 	// over one log, the position's text over several.
 	next := feedNext{number: page.Next}
 	if page.NextCursor != "" {
 		next = feedNext{text: page.NextCursor}
 	}
-	pageOf := func(rows []service.Change) *changesOutput {
-		return &changesOutput{Changes: rows, NextCursor: next, HasMore: page.HasMore}
-	}
-	kept := fitRows(s, rows, func(rows []service.Change) any { return pageOf(rows) })
-	switch {
-	case len(kept) == len(rows):
-		out = *pageOf(kept)
-	case len(kept) == 0:
-		return fail("memory_changes", fmt.Errorf("the byte budget (%d bytes) cannot hold one change's row; raise CAPSA_MCP_MAX_RESULT_BYTES", s.opts.MaxResultBytes)), out, nil
-	default:
-		// Cut by the budget: the next page starts right after the last row
-		// kept, not where the whole page ended, and more follows. Over several
-		// logs that is the position moved past the rows kept.
-		out = *pageOf(kept)
-		out.NextCursor, out.HasMore = feedNext{number: kept[len(kept)-1].Cursor}, true
-		if after, err := page.CursorAfter(len(kept)); err != nil {
-			return fail("memory_changes", err), out, nil
-		} else if after != "" {
-			out.NextCursor = feedNext{text: after}
+	whole := changesOutput{NextCursor: next, HasMore: page.HasMore}
+	// An error of a continuation is answered before the page is cut — nothing is fitted on a cursor that was
+	// not made.
+	var buildErr error
+	build := func(rows []service.Change) any {
+		out, err := feedPrefix(page, whole, rows)
+		if err != nil {
+			buildErr = err
 		}
+		return out
 	}
-	return nil, out, nil
+	kept := fitRows(s, rows, build)
+	if buildErr != nil {
+		return nil, buildErr
+	}
+	if len(kept) == 0 && len(rows) > 0 {
+		return nil, fmt.Errorf("the byte budget (%d bytes) cannot hold one change's row; raise CAPSA_MCP_MAX_RESULT_BYTES", s.opts.MaxResultBytes)
+	}
+	return build(kept).(*changesOutput), nil
+}
+
+// feedPrefix is the page as an answer for its first rows: whole — the service's own cursor and has_more; a
+// prefix of it — its own continuation, the number of its last row over one log and the position advanced
+// through its rows over several, with has_more true.
+func feedPrefix(page *service.ChangePage, whole changesOutput, rows []service.Change) (*changesOutput, error) {
+	out := whole
+	out.Changes = rows
+	if len(rows) == len(page.Changes) || len(rows) == 0 {
+		return &out, nil
+	}
+	// Cut by the budget: the next page starts right after the last row
+	// kept, not where the whole page ended, and more follows. Over several
+	// logs that is the position moved past the rows kept.
+	out.NextCursor, out.HasMore = feedNext{number: rows[len(rows)-1].Cursor}, true
+	after, err := page.CursorAfter(len(rows))
+	if err != nil {
+		return nil, err
+	}
+	if after != "" {
+		out.NextCursor = feedNext{text: after}
+	}
+	return &out, nil
 }
 
 func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiInput) (*gomcp.CallToolResult, whoamiOutput, error) {

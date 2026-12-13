@@ -4,10 +4,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // noBaseKept is the answers of memory_changes for a call that names no base, as the build before the feed spanned
@@ -87,4 +90,69 @@ func listingCursor(t *testing.T, listing string) string {
 	raw, err := json.Marshal(map[string]any{"l": listing, "p": [][]any{{"", 4}}})
 	require.NoError(t, err)
 	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// A cursor is refused on every branch that takes none — beside a path, where a position belongs to the feed that
+// names no base, and beside since_time, whatever else is named. Neither is read as the beginning or as a baseline.
+func TestMemoryChangesRefusesACursorOnTheBranchesThatTakeNone(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	const at = `"since_time":"2000-01-01T00:00:00Z"`
+	for _, tc := range []struct{ name, args, words string }{
+		{"a path", `{"bundle":"ops","path":"hosts/x","cursor":"CURSOR"}`, "a path's rows open after since"},
+		{"a path, one that decodes not", `{"bundle":"ops","path":"hosts/x","cursor":"not-a-position"}`, "a path's rows open after since"},
+		{"a path and a time", `{"bundle":"ops","path":"hosts/x","cursor":"CURSOR",` + at + `}`, "a path's rows open after since"},
+		{"a time", `{"cursor":"CURSOR",` + at + `}`, "since_time and cursor are both given"},
+		{"a time and a base", `{"bundle":"ops","cursor":"CURSOR",` + at + `}`, "since_time and cursor are both given"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := e.fails(toolMemoryChanges, strings.ReplaceAll(tc.args, "CURSOR", listingCursor(t, "feed")))
+			assert.Contains(t, got, "Error: memory_changes: capsa: the feed cannot be opened so")
+			assert.Contains(t, got, tc.words)
+		})
+	}
+}
+
+// A page over thirty logs cut by the byte budget: each prefix carries its own continuation. The whole page's
+// cursor — a position of thirty logs — outgrows the budget, and under it no row would fit; one row with the
+// position advanced through it fits. The page is made by hand: this package's fixture holds one log, and a page
+// over several is made by the service over a server of its own.
+func TestAPageOverThirtyLogsIsCutWithEachPrefixSOwnCursor(t *testing.T) {
+	f := newFixture(t)
+	s := f.srv
+	places := make([][]any, 0, 30)
+	for i := range 30 {
+		places = append(places, []any{strings.Repeat("d", 30) + strconv.Itoa(i/10) + strconv.Itoa(i%10), 1000 + i})
+	}
+	raw, err := json.Marshal(map[string]any{"l": "feed", "p": places})
+	require.NoError(t, err)
+	long := base64.RawURLEncoding.EncodeToString(raw)
+	require.Greater(t, len(long), 1500, "thirty logs make a cursor the smallest pages cannot hold")
+	rows := []service.Change{
+		{Cursor: 1, Bundle: "one", Path: "notes/1", Kind: "concept.put"},
+		{Cursor: 2, Bundle: "one", Path: "notes/2", Kind: "concept.put"},
+		{Cursor: 3, Bundle: "two", Path: "notes/3", Kind: "concept.put"},
+	}
+	page := &service.ChangePage{Changes: rows, NextCursor: long, HasMore: true}
+	whole := changesOutput{NextCursor: feedNext{text: long}, HasMore: true}
+	one, err := feedPrefix(page, whole, rows[:1])
+	require.NoError(t, err)
+	assert.True(t, one.HasMore)
+	assert.NotEqual(t, long, one.NextCursor.text, "a prefix's cursor is its own")
+
+	s.opts.MaxResultBytes = jsonBytes(one)
+	got, err := s.feedFitted(page, rows)
+	require.NoError(t, err)
+	assert.Equal(t, one, got, "one row and its cursor fit")
+
+	// The whole page, when it fits, keeps the service's cursor.
+	s.opts.MaxResultBytes = 1 << 20
+	got, err = s.feedFitted(page, rows)
+	require.NoError(t, err)
+	assert.Equal(t, &changesOutput{Changes: rows, NextCursor: feedNext{text: long}, HasMore: true}, got)
+
+	// A byte less than one row with its cursor: no row fits, and it is said — never an empty page.
+	s.opts.MaxResultBytes = jsonBytes(one) - 1
+	_, err = s.feedFitted(page, rows)
+	require.ErrorContains(t, err, "cannot hold one change's row")
 }
