@@ -358,7 +358,7 @@ func initProject(home string) string {
 // given.
 func initMaskURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "postgres" && u.Scheme != "postgresql") {
+	if err != nil || u.Host == "" || (u.Scheme != httpScheme && u.Scheme != httpsScheme && u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return "(not a URL with a host)"
 	}
 	if _, ok := u.User.Password(); !ok {
@@ -1010,7 +1010,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if err := os.Setenv("ENV_FILE", envPath); err != nil {
 		return stop("configuration", err)
 	}
-	if err := c.load(cmd.Name()); err != nil {
+	if err := c.load(); err != nil {
 		return stop("configuration", err)
 	}
 	switch mode {
@@ -1259,7 +1259,7 @@ func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token,
 			doc.Tokens = append(doc.Tokens, initTokenView{Name: tokens[i].Name, Scopes: tokens[i].Scopes, Kept: true})
 			continue
 		}
-		plaintext, tok, err := svc.CreateTokenWithGroups(ctx, initActor, t.name, split(t.scopes), nil, nil)
+		plaintext, tok, err := svc.CreateTokenWithGroups(ctx, initActor, t.name, splitCommas(t.scopes), nil, nil)
 		if err != nil {
 			return "", fmt.Errorf("token create %s: %w", t.name, err)
 		}

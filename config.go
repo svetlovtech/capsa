@@ -219,6 +219,13 @@ type Config struct {
 	// its words apart, never a shell — pdftotext -layout is the advice. Unset, a PDF is stored as written and
 	// its text is not read.
 	TextPDFCommand []string
+
+	// FetchAllow is the list CAPSA_FETCH_ALLOW names: IP addresses and CIDR ranges that memory_attach may fetch a
+	// file from although they are not on the public Internet. Empty, every such address is refused.
+	FetchAllow bearer.TrustedProxies
+	// FileRoots are the absolute paths CAPSA_FILE_ROOTS names, the directories memory_attach may read a file from by
+	// its path. Empty, a file goes in by its URL alone.
+	FileRoots []string
 	// IndexBuildMem is the memory the build of the vector index takes for itself alone
 	// (CAPSA_INDEX_BUILD_MEM): a size with its unit spelled — 64MB, 512mb, 1GB — read in
 	// any case and sent as the server spells it. Unset, the server's own value stands.
@@ -427,6 +434,8 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 		(*Config).readSearch,
 		(*Config).readFileMax,
 		(*Config).readTextPDF,
+		(*Config).readFetchAllow,
+		(*Config).readFileRoots,
 		(*Config).readWorker,
 		(*Config).readRerank,
 		(*Config).readUpdateCheck,
@@ -584,6 +593,47 @@ func (c *Config) readTextPDF() error {
 
 // FileMaxBytes is the bound of a file's write in bytes, as the store takes it (store.Store.SetFileMax).
 func (c *Config) FileMaxBytes() int64 { return int64(c.FileMaxMB) << 20 }
+
+// readFetchAllow reads CAPSA_FETCH_ALLOW: the addresses and ranges memory_attach may fetch a file from although
+// they are not on the public Internet. Unset or empty: every one is refused. An entry that is neither is refused
+// by name at the load.
+func (c *Config) readFetchAllow() error {
+	allow, err := bearer.ParseTrustedProxies(os.Getenv("CAPSA_FETCH_ALLOW"))
+	if err != nil {
+		return fmt.Errorf("CAPSA_FETCH_ALLOW: %w", err)
+	}
+	c.FetchAllow = allow
+	return nil
+}
+
+// readFileRoots reads CAPSA_FILE_ROOTS: absolute paths apart by commas, the directories memory_attach may read a
+// file from by its path. Unset or empty: a file goes in by its URL alone. A path that is not absolute is refused
+// at the load.
+func (c *Config) readFileRoots() error {
+	roots, err := parseFileRoots(os.Getenv("CAPSA_FILE_ROOTS"))
+	if err != nil {
+		return fmt.Errorf("CAPSA_FILE_ROOTS: %w", err)
+	}
+	c.FileRoots = roots
+	return nil
+}
+
+// parseFileRoots reads the list of the roots: paths apart by commas, the spaces around an entry ignored, each
+// cleaned. A path that is not absolute is refused.
+func parseFileRoots(raw string) ([]string, error) {
+	var roots []string
+	for entry := range strings.SplitSeq(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if !filepath.IsAbs(entry) {
+			return nil, fmt.Errorf("%q is not an absolute path", entry)
+		}
+		roots = append(roots, filepath.Clean(entry))
+	}
+	return roots, nil
+}
 
 // readWorker reads the settings of the worker's passes: the interval, the task lease and the query log's retention
 // — and the memory the build of the vector index takes, which stands with them under CAPSA_INDEX_.
@@ -853,6 +903,11 @@ func (c *Config) Validate() error {
 	// Zero is the default: a Config built by hand names no bound. The setting's own zero is refused at its read.
 	if c.FileMaxMB < 0 || c.FileMaxMB > maxFileMaxMB {
 		return fmt.Errorf("CAPSA_FILE_MAX_MB must be from 1 to %d, got %d", maxFileMaxMB, c.FileMaxMB)
+	}
+	for _, root := range c.FileRoots {
+		if !filepath.IsAbs(root) {
+			return fmt.Errorf("CAPSA_FILE_ROOTS: %q is not an absolute path", root)
+		}
 	}
 	// Zero is the default: a Config built by hand needs no timeout.
 	if c.RerankTimeout < 0 {

@@ -18,21 +18,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
-	// bearergate is internal/bearer under another name: a function of this package holds the name bearer.
-	bearergate "github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
-
-const serverName = "capsa"
-
-const (
-	transportHTTP  = "http"
-	transportStdio = "stdio"
-)
-
-const mcpCommand = "mcp"
 
 // The keys of a client configuration that read the same in every client.
 const (
@@ -43,11 +32,6 @@ const (
 	argsKey    = "args"
 	envKey     = "env"
 )
-
-const httpScheme = "http"
-
-// loopbackHost is what a wildcard bound reads as in an address handed out.
-const loopbackHost = "127.0.0.1"
 
 // newTokenCmd is `capsa token create|list|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
@@ -94,7 +78,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 				expiresAt = &at
 			}
 			plaintext, tok, err := svc.MintToken(cmd.Context(), nil, "cli", &service.MintRequest{
-				For: tokenFor, Name: tokenName, Scopes: split(tokenScopes), Bundles: split(tokenBundles), Tools: split(tokenTools), ExpiresAt: expiresAt,
+				For: tokenFor, Name: tokenName, Scopes: splitCommas(tokenScopes), Bundles: splitCommas(tokenBundles), Tools: splitCommas(tokenTools), ExpiresAt: expiresAt,
 			})
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
@@ -218,7 +202,7 @@ func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *strin
 	if _, err := tokenLife(tokenExpires); err != nil {
 		return usagef("%v", err)
 	}
-	return c.load(cmd.Name())
+	return c.load()
 }
 
 // printTokenCreated prints a minted token, its secret shown once, as one document.
@@ -287,7 +271,7 @@ var clients = []client{
 		entry: func(x clientArgs) any {
 			if x.url != "" {
 				// oauth: false is what the documentation says for a server with a header credential.
-				return map[string]any{typeKey: "remote", urlKey: x.url, "oauth": false, headersKey: bearer(x.token)}
+				return map[string]any{typeKey: "remote", urlKey: x.url, "oauth": false, headersKey: bearerHeader(x.token)}
 			}
 			return map[string]any{typeKey: "local", commandKey: []string{x.exe, mcpCommand}, "environment": x.env}
 		},
@@ -306,7 +290,7 @@ var clients = []client{
 		},
 		entry: func(x clientArgs) any {
 			if x.url != "" {
-				return map[string]any{typeKey: transportHTTP, urlKey: x.url, headersKey: bearer(x.token)}
+				return map[string]any{typeKey: transportHTTP, urlKey: x.url, headersKey: bearerHeader(x.token)}
 			}
 			return map[string]any{typeKey: "stdio", commandKey: x.exe, argsKey: []string{mcpCommand}, envKey: x.env}
 		},
@@ -325,7 +309,7 @@ var clients = []client{
 		place: "mcpServers." + serverName + " in .cursor/mcp.json (the project's) or ~/.cursor/mcp.json",
 		entry: func(x clientArgs) any {
 			if x.url != "" {
-				return map[string]any{urlKey: x.url, headersKey: bearer(x.token)}
+				return map[string]any{urlKey: x.url, headersKey: bearerHeader(x.token)}
 			}
 			return map[string]any{typeKey: "stdio", commandKey: x.exe, argsKey: []string{mcpCommand}, envKey: x.env}
 		},
@@ -559,7 +543,7 @@ func tokenLife(flag string) (time.Duration, error) {
 
 // checkToolGroups refuses an unknown tool group as a usage error, before a token is minted.
 func checkToolGroups(flag string) error {
-	for _, name := range split(flag) {
+	for _, name := range splitCommas(flag) {
 		if !slices.Contains(service.TokenGroups, name) {
 			return usagef("--tools is a comma-separated list of %s, got %q", strings.Join(service.TokenGroups, ", "), name)
 		}
@@ -605,7 +589,7 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	switch {
 	case wildcard:
 		warnings = append(warnings, fmt.Sprintf("CAPSA_HTTP_ADDR is %s — every interface: the client configuration uses 127.0.0.1; pass --url with the address other machines can reach, behind TLS", addr))
-	case bearergate.LoopbackName(host):
+	case bearer.LoopbackName(host):
 		warnings = append(warnings, fmt.Sprintf("the server listens on %s: a client on another machine cannot reach it at this URL — pass --url with an address it can reach, behind TLS", addr))
 	}
 	return "http://" + target + "/mcp", warnings
@@ -615,7 +599,7 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 func urlWarnings(flag string) []string {
 	var warnings []string
 	parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
-	if parsed.Scheme == httpScheme && !bearergate.LoopbackName(parsed.Hostname()) {
+	if parsed.Scheme == httpScheme && !bearer.LoopbackName(parsed.Hostname()) {
 		warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
 	}
 	return warnings
@@ -623,7 +607,7 @@ func urlWarnings(flag string) []string {
 
 func httpURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == httpScheme || u.Scheme == "https") && u.Host != ""
+	return err == nil && (u.Scheme == httpScheme || u.Scheme == httpsScheme) && u.Host != ""
 }
 
 // capsaPath is where the capsa that runs now is: a client may start its servers
@@ -636,7 +620,7 @@ func capsaPath() string {
 	return exe
 }
 
-func bearer(token string) map[string]string {
+func bearerHeader(token string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + token}
 }
 

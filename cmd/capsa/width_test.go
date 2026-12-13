@@ -80,7 +80,7 @@ func pendingStats(t *testing.T) (stale, pending float64) {
 func searchWidth(t *testing.T, mode string) (paths []string, fallback string) {
 	t.Helper()
 	c := &cli{}
-	require.NoError(t, c.load("stats"))
+	require.NoError(t, c.load())
 	t.Cleanup(c.close)
 	svc, err := c.service()
 	require.NoError(t, err)

@@ -102,7 +102,7 @@ func TestServeStartIsOutOfItsStarterAndStopEndsIt(t *testing.T) {
 	// A failed assertion must not leave a server of the test's behind.
 	t.Cleanup(func() {
 		c := &cli{}
-		if c.load("stop") == nil {
+		if c.load() == nil {
 			_ = stopServer(c)
 		}
 	})

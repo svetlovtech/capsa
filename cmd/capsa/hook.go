@@ -130,7 +130,7 @@ func runHookSessionStart(cmd *cobra.Command, c *cli, in hookSessionInput) error 
 	if plain == "" {
 		return hookStops(tokenEnv + " is not set")
 	}
-	if err := c.load(cmd.Name()); err != nil {
+	if err := c.load(); err != nil {
 		return hookStops("the configuration could not be read")
 	}
 	svc, err := c.service()
