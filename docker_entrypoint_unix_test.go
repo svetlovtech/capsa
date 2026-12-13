@@ -590,16 +590,23 @@ while :; do sleep 0.05; done
 `
 
 // The PostgreSQL image's entrypoint: it stands for a postmaster that is up,
-// ends on TERM and is never asked more.
+// ends on TERM and is never asked more. `pg-up` stands once its trap is set:
+// the database answers ready only then, so the entrypoint's stop never reaches
+// a stand-in still starting up — one without a trap ends of TERM's default
+// action and writes no line.
 const standInPostgres = standInHead + `
 echo pg >> "$here/events.log"
 trap 'echo "pg term" >> "$here/events.log"; exit 0' TERM
+: > "$here/pg-up"
 for ((i = 0; i < 2400; i++)); do sleep 0.05; done
 `
 
-const standInReady = `#!/usr/bin/env bash
-# The database answers ready at once.
-exit 0
+// pg_isready answers when the database is up — when `pg-up` stands — and not
+// before. In the image the server the entrypoint started is what answers on
+// the loopback, so a stop after that reaches a process that takes it; a probe
+// answering first opens a window where it reaches one still starting up.
+const standInReady = standInHead + `
+knob pg-up
 `
 
 // psql makes the extensions — holding while hold-psql stands, which is how a
