@@ -56,8 +56,7 @@ func laneRefused(ctx context.Context, tx *sql.Tx, conceptID int64, bundleID, pat
 		l                    leaseRow
 	)
 	err := tx.QueryRowContext(ctx, `SELECT c.type = 'Task', c.bundle_id = $2, c.path = $3, `+leaseColumns+`
-		FROM concepts c WHERE c.id = $1`, conceptID, bundleID, path).Scan(&isTask, &inBundle, &at,
-		&l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
+		FROM concepts c WHERE c.id = $1`, conceptID, bundleID, path).Scan(l.scan(&isTask, &inBundle, &at)...)
 	switch {
 	case errors.Is(err, sql.ErrNoRows), err == nil && (!isTask || !inBundle || !at), err == nil && (l.token.String == "" || l.token.String == tokenID):
 		return store.ErrNotFound

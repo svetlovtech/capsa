@@ -77,6 +77,12 @@ func (l *leaseRow) lease(id int64, live bool) store.TaskLease {
 	return got
 }
 
+// scan answers the destinations of the seven columns in the order of leaseColumns, after the ones a statement reads
+// before them.
+func (l *leaseRow) scan(after ...any) []any {
+	return append(after, &l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
+}
+
 // readLease scans one row of leaseOfTask: the task's id, the seven columns and whether the lease is live.
 func readLease(scan func(dest ...any) error) (store.TaskLease, error) {
 	var (
@@ -84,7 +90,7 @@ func readLease(scan func(dest ...any) error) (store.TaskLease, error) {
 		l    leaseRow
 		live bool
 	)
-	if err := scan(&id, &l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine, &live); err != nil {
+	if err := scan(append(l.scan(&id), &live)...); err != nil {
 		return store.TaskLease{}, err
 	}
 	return l.lease(id, live), nil
@@ -115,7 +121,6 @@ func claimArgs(first any, tokenID string, who store.Claimant, lease time.Duratio
 func (s *Store) claim(ctx context.Context, op, statement string, args []any, hold func(context.Context, *sql.Tx) error) (store.ClaimedTaskRow, bool, error) {
 	var (
 		got     store.ClaimedTaskRow
-		l       leaseRow
 		version int64
 		claimed bool
 	)
@@ -123,8 +128,8 @@ func (s *Store) claim(ctx context.Context, op, statement string, args []any, hol
 		if err := hold(ctx, tx); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("%s: %w", op, err)
 		}
-		err := tx.QueryRowContext(ctx, statement, args...).Scan(&got.ConceptID, &got.Path, &version,
-			&l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
+		var l leaseRow
+		err := tx.QueryRowContext(ctx, statement, args...).Scan(l.scan(&got.ConceptID, &got.Path, &version)...)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil
@@ -181,8 +186,7 @@ func (s *Store) RenewTaskLease(ctx context.Context, baseID string, conceptID int
 		if err := holdBase(ctx, tx, baseID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("renew task lease: %w", err)
 		}
-		err := tx.QueryRowContext(ctx, renewOne, conceptID, tokenID, lease.Milliseconds()).Scan(&id,
-			&l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
+		err := tx.QueryRowContext(ctx, renewOne, conceptID, tokenID, lease.Milliseconds()).Scan(l.scan(&id)...)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil
