@@ -361,7 +361,7 @@ content.
 | Method | Where | The call | The answer |
 | --- | --- | --- | --- |
 | `events/list` | `/mcp`, stdio | Nothing, or a page's `cursor` | `{resultType: "complete", events[{name, description, delivery: ["poll", "push"], inputSchema, payloadSchema}]}`, on one page. |
-| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: the head); `maxEvents` (1 to 1 000 rows; 100 without one) | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
+| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: a baseline at every head; over one log the log's number, `0` its beginning; over several logs the position the page answered, §6); `maxEvents` (1 to 1 000 rows; 100 without one) | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
 | `events/stream` | `/mcp` alone | As the poll's, and `heartbeatMs` | The stream, below. |
 
 An unknown event name is refused with `NotFound` (-32023), a token without the
@@ -371,6 +371,23 @@ read, is `Forbidden`. Over HTTP a POST names its method in `Mcp-Method` and its
 event in one `Mcp-Name` header; a header that does not match the body is HTTP
 400 with `HeaderMismatch` (-32020). A stream refused before it opens is answered as its
 `events/poll` call would be: the same error, the same HTTP status.
+
+**Over several logs.** A call that names no `bundle` spans every log the token
+may read, as `memory_changes` does (§6): the page merges them by their stamps,
+and its `cursor` is the position the page answered, sent back as it came. Over
+one log — a token whose every base lives in the home, or a `bundle` named — the
+cursor is the log's number, as it always was. `eventId` over several logs is the
+log's name, a colon and the row's number in it: `:13` for a row of the
+home's, whose log has no name — as in `log` —, `b_ops_9f1c2e3:8` for a row of
+a base's database. One number stands in several logs, and two rows under one
+number are two events: the id is unique within a subscription, so a client
+discards duplicates by it alone. Over one log it is the number alone, as it
+always was. A stream's frames carry that position after each row and its
+heartbeat the position the reader checked it up to. A stream that names a
+`bundle` is that base's one log from its first frame on — in a database of
+its own too: its frames, its heartbeats and its event ids carry the base's
+own numbers, and a position sent with the bundle named is read at the
+base's entry in it, once.
 
 **The stream.** A POST to `/mcp` for `events/stream` — a request with an
 `id` — is answered with `text/event-stream`. Every message is one frame,
@@ -392,10 +409,26 @@ ends a stream by aborting the request; no final message follows.
 | After a break | A client that lost its stream — a restart, a closed connection — sends the cursor of the last message it took, and the rule above applies. Nothing is kept for it: the feed is the record. |
 | A frame that cannot be written | A frame has ten seconds. A stream that cannot take it is closed, and the client returns with its cursor. |
 | The token | Before every delivery and before every heartbeat the token is looked up again. A revoked one ends the stream with `terminated`; one whose bundles changed is answered under the new restriction. A frame carries nothing of a bundle the token may not read. |
-| Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count. |
+| Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count — from the least position of the group, each stream taking the rows past its own. |
+| The wake | A write of the same process reaches its streams at once, in the home and in a base's own database alike: the signal is set on every store the process opens. |
 | A second capsa process | A write on another process over the same database reaches the streams at their next heartbeat. |
 | In front of capsa | A proxy holds a stream open longer than the heartbeat and buffers nothing of it. |
 | OpenCode's watch | The client's: an automation made by a hook at each session's start, or a session kept for it. capsa takes neither as its own. |
+
+One stream across two bases — one in the home, one in a database of its own.
+The cursor sent is the position a page answered; every position below is
+written as what it decodes to, in the order of §6:
+
+```json
+{"jsonrpc":"2.0","method":"notifications/events/active","params":{"cursor":"<the home after 12, b_ops_9f1c2e3 after 7>","truncated":false,"heartbeatMs":30000,"_meta":{…}}}
+{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":":13","name":"memory.changed","timestamp":"…","data":{"cursor":13,"at":"…","kind":"concept.put","actor":"writer","bundle":"home-base","path":"notes/one","version":1},"cursor":"<the home after 13, b_ops_9f1c2e3 after 7>","_meta":{…}}}
+{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"b_ops_9f1c2e3:8","name":"memory.changed","timestamp":"…","data":{"cursor":8,"at":"…","kind":"concept.put","actor":"writer","bundle":"ops","path":"hosts/four","version":1,"log":"b_ops_9f1c2e3"},"cursor":"<the home after 13, b_ops_9f1c2e3 after 8>","_meta":{…}}}
+{"jsonrpc":"2.0","method":"notifications/events/heartbeat","params":{"cursor":"<the home after 13, b_ops_9f1c2e3 after 8>","_meta":{…}}}
+```
+
+The rows are merged by their stamps: the home's 13 stands before the base's 8
+when it was written first. The last frame's cursor is what a client sends after
+a break, and the page after it shows what was written since — in either log.
 
 ## 6b. A draft: what has no place yet
 
