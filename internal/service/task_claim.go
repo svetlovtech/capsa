@@ -190,7 +190,7 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
 	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
-		inBundle(b), justRead(c), auditAs("task.claim", withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
+		inBundle(b), justRead(c), auditAs(store.ActionTaskClaim, withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
 		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
 		return nil, err
@@ -314,7 +314,7 @@ func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, c
 // and the write.
 func (s *Service) releaseHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, handoff string) (*ReleasedTask, error) {
 	v, res, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
-		auditAs("task.release", leaseDetail(lease)), WithHandoff(handoff))
+		auditAs(store.ActionTaskRelease, leaseDetail(lease)), WithHandoff(handoff))
 	if err != nil {
 		return nil, err
 	}
