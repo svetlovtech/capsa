@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
@@ -41,8 +42,8 @@ func dropDatabases(t *testing.T, db *sql.DB, names ...string) {
 }
 
 // With CAPSA_DATABASE_PER_BASE on, the CLI's import makes a base in a database of its own and its export gives the
-// bytes the home gives. capsa serve alone stands the template: with none standing the import is refused with the
-// three statements an administrator runs, and nothing is written.
+// bytes the home gives. No server has to start on the home first: with no template standing the import stands it — the
+// same work as a start's — and goes on.
 func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	clearSettings(t)
 	home, db, dsn := teststore.StoreOnDB(t)
@@ -63,23 +64,20 @@ func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 
 	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
 
-	// No template stands: refused with the statements, and nothing is written.
-	_, err = cliRun(t, "import", flagDir, smoke, flagSlug, "own")
-	require.Error(t, err)
-	assert.ErrorContains(t, err, store.TemplateStatements)
-	_, err = home.GetBundle(t.Context(), "own")
-	assert.ErrorIs(t, err, store.ErrNotFound, "no row names a base that was not made")
-
-	// A start stands the template: here the configuration's own.
-	(&capsa.Config{DatabaseURL: dsn, DatabasePerBase: true}).EnsureTemplate(t.Context(), home, slog.New(slog.NewTextHandler(io.Discard, nil)))
-
-	_, err = cliRun(t, "import", flagDir, smoke, flagSlug, "own")
+	// No template stands on a home no start has stood it on: the import stands it and imports.
+	stands, err := home.HasDatabase(t.Context(), store.TemplateDatabase)
 	require.NoError(t, err)
+	require.False(t, stands)
+	_, err = cliRun(t, "import", flagDir, smoke, flagSlug, "own")
+	require.NoError(t, err, "the import stands the template and goes on")
+	stands, err = home.HasDatabase(t.Context(), store.TemplateDatabase)
+	require.NoError(t, err)
+	assert.True(t, stands, "the template stands: the import made it")
 
 	b, err := home.GetBundle(t.Context(), "own")
 	require.NoError(t, err)
 	require.NotEmpty(t, b.Database, "the registry names the base's database")
-	stands, err := home.HasDatabase(t.Context(), b.Database)
+	stands, err = home.HasDatabase(t.Context(), b.Database)
 	require.NoError(t, err)
 	assert.True(t, stands)
 	contents, err := home.ListConceptContents(t.Context(), "own")
@@ -90,6 +88,50 @@ func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	_, err = cliRun(t, "export", flagDir, own, flagSlug, "own")
 	require.NoError(t, err)
 	assert.Equal(t, treeFiles(t, inTheHome), treeFiles(t, own), "the export is the home's, file for file and byte for byte")
+}
+
+// With the setting on, the CLI's import as a role without CREATEDB is refused before anything is written: the grant
+// is named, the template is not asked for, and neither a template nor a base is made. The role logs in with no
+// password: the server of the tests trusts every local role.
+func TestWithTheSettingOnTheCLIIsRefusedToARoleWithoutCREATEDB(t *testing.T) {
+	clearSettings(t)
+	home, db, dsn := teststore.StoreOnDB(t)
+	dropTemplate(t, db)
+	t.Cleanup(func() { dropTemplate(t, db) })
+	const limited = "capsa_cli_limited"
+	_, err := db.ExecContext(t.Context(), `CREATE ROLE "capsa_cli_limited" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`)
+	require.NoError(t, err)
+	for _, grant := range []string{
+		`GRANT ALL ON ALL TABLES IN SCHEMA public TO "capsa_cli_limited"`,
+		`GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "capsa_cli_limited"`,
+		`GRANT USAGE ON SCHEMA public TO "capsa_cli_limited"`,
+	} {
+		_, err = db.ExecContext(t.Context(), grant)
+		require.NoError(t, err)
+	}
+	// What the role was granted names it: the grants go before the role does.
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP OWNED BY "capsa_cli_limited"`)
+		_, _ = db.ExecContext(context.Background(), `DROP ROLE "capsa_cli_limited"`)
+	})
+	asRole, err := url.Parse(dsn)
+	require.NoError(t, err)
+	asRole.User = url.User(limited)
+	t.Setenv(envDatabaseURL, asRole.String())
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+
+	_, err = cliRun(t, "import", flagDir, smoke, flagSlug, "refused")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "ALTER ROLE "+limited+" CREATEDB")
+	assert.NotContains(t, err.Error(), store.TemplateStatements, "the template is not asked for")
+	_, err = home.GetBundle(t.Context(), "refused")
+	assert.ErrorIs(t, err, store.ErrNotFound, "no row names a base that was not made")
+	stands, err := home.HasDatabase(t.Context(), store.TemplateDatabase)
+	require.NoError(t, err)
+	assert.False(t, stands, "no template was made")
 }
 
 // With the setting on, `capsa index` spans as the passes it calls do: its figures are the sums over every base's
