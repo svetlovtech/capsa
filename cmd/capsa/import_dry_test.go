@@ -282,6 +282,9 @@ func letter(i int) string { return string(rune('a' + i)) }
 // live lease when --yes would take it, and a held task a prune may not take back.
 func TestImportDryRunCountsAClaimedTask(t *testing.T) {
 	clearSettings(t)
+	// The home alone: the worker claims the task through a service on the home's store, and the plan is held to the
+	// home's tables, where the base lives with the setting off.
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
 	st, db, dsn := teststore.StoreOnDB(t)
 	t.Setenv(envDatabaseURL, dsn)
 	root := t.TempDir()
