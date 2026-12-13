@@ -96,6 +96,20 @@ const putSchema = `{
   }, "else": {"required": ["path", "content"], "properties": {"items": false}}}]
 }`
 
+// attachSchema is memory_attach's input: a bundle and exactly one of a URL and a path — the handler refuses the
+// two together, and neither: what the schema could not.
+const attachSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "url": {"type": "string", "minLength": 1, "description": "The file's address, http or https, on the public Internet: at most three redirects, thirty seconds the whole, CAPSA_FILE_MAX_MB the size; private addresses are refused unless CAPSA_FETCH_ALLOW names them"},
+    "path": {"type": "string", "minLength": 1, "description": "The file's absolute path under a root of CAPSA_FILE_ROOTS; exactly one of url and path"},
+    "title": {"type": "string", "description": "The Document's title; absent or empty: the file's name"}
+  },
+  "required": ["bundle"],
+  "additionalProperties": false
+}`
+
 const deprecateSchema = `{
   "type": "object",
   "properties": {
