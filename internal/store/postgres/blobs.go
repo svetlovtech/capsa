@@ -1,0 +1,428 @@
+package postgres
+
+// Blobs: a file of a base as it was written — content-addressed, and carried both ways by the driver's binary COPY,
+// a chunk at a time, so no blob is held whole whatever its size.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// DefaultFileMax is the bound of a blob's write when no setting names one: CAPSA_FILE_MAX_MB's default, 50 MB.
+const DefaultFileMax = 50 << 20
+
+// blobPiece is how much of a stored blob one tuple of its copy carries: the driver holds one message of a copy
+// whole, so this — not the blob — is what a read holds at the most.
+const blobPiece = 256 << 10
+
+// blobChunk is how much of a blob one read of the client's stream takes. The pipe it goes through hands a write
+// over when the driver has taken it, so no more than this of a blob stands in the server's memory on a write.
+const blobChunk = 64 << 10
+
+// The driver's binary COPY of a table: the signature of its file (then four bytes of flags and four of the length
+// of the header's extension), and the two bytes that end it after the last tuple.
+var (
+	copySignature = []byte("PGCOPY\n\xff\r\n\x00")
+	copyEnd       = []byte{0xff, 0xff}
+)
+
+// A blob's row takes a name and a type of one form, here and in the table's own constraints.
+var (
+	blobHashForm  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	blobMediaForm = regexp.MustCompile(`^[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+/[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+$`)
+)
+
+// putBlobSQL writes one tuple into blobs, its fields in the order of the list.
+const putBlobSQL = `COPY blobs (bundle_id, sha256, size, media_type, content) FROM STDIN (FORMAT BINARY)`
+
+// blobPut is the audit action of a blob's write. Its row carries the hash, the size and the type: identifiers and
+// counts, never a byte of the file.
+const blobPut = "blob.put"
+
+var (
+	errBlobFrame  = errors.New("the blob's stream is not the driver's binary form")
+	errBlobClosed = errors.New("the blob's stream was closed")
+)
+
+// SetFileMax is the bound of a blob's write, in bytes. Zero or below is the store's default.
+func (s *Store) SetFileMax(n int64) {
+	if n <= 0 {
+		n = DefaultFileMax
+	}
+	s.fileMax.Store(n)
+}
+
+// fileMaxOf is the bound as it stands: the default until a setting names one.
+func (s *Store) fileMaxOf() int64 {
+	if n := s.fileMax.Load(); n > 0 {
+		return n
+	}
+	return DefaultFileMax
+}
+
+// blobLock is the key of the advisory lock two writes of one content take, in a transaction: the hash's first
+// sixteen hex characters as two words. The second write sees the row the first made.
+func blobLock(sum string) (int32, int32) {
+	var words [8]byte
+	_, _ = hex.Decode(words[:], []byte(sum[:16]))
+	return int32(binary.BigEndian.Uint32(words[:4])), int32(binary.BigEndian.Uint32(words[4:])) //nolint:gosec // G115: the eight bytes of a key as they stand
+}
+
+// PutBlob is Store.PutBlob.
+func (s *Store) PutBlob(ctx context.Context, b *store.Bundle, sum string, size int64, mediaType string, r io.Reader, audit *store.AuditRow) (*store.BlobMeta, error) {
+	if !blobHashForm.MatchString(sum) || !blobMediaForm.MatchString(mediaType) || size < 0 {
+		return nil, store.ErrBlobInvalid
+	}
+	// The bound is asked of the size before anything is opened or read.
+	if max := s.fileMaxOf(); size > max {
+		return nil, &store.BlobTooLargeError{Size: size, Max: max}
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("put blob: %w", mapErr(err))
+	}
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("put blob: %w", mapErr(err))
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	// The first statement holds the base's row, as every write of a base's rows does: a move waits for this
+	// write, and a write that comes after a move answers ErrMoved.
+	if err := holdBase(ctx, tx, b.ID); err != nil {
+		return nil, err
+	}
+	word, rest := blobLock(sum)
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, word, rest); err != nil {
+		return nil, fmt.Errorf("put blob: %w", mapErr(err))
+	}
+	// The same bytes again: the row that stands answers, and nothing of the stream is read.
+	standing, err := blobMetaIn(ctx, tx, b.ID, sum)
+	if err != nil {
+		return nil, err
+	}
+	if standing != nil {
+		return standing, nil
+	}
+	pr, pw := io.Pipe()
+	sent := make(chan error, 1)
+	go func() { sent <- sendBlob(pw, b.ID, sum, size, mediaType, r) }()
+	copyErr := conn.Raw(func(dc any) error {
+		c, ok := dc.(*stdlib.Conn)
+		if !ok {
+			return errors.New("the driver's connection is not pgx's")
+		}
+		if _, err := c.Conn().PgConn().CopyFrom(ctx, pr, putBlobSQL); err != nil {
+			return mapErr(err)
+		}
+		return nil
+	})
+	if copyErr != nil {
+		// The server's side failed: the pipe is closed to the sender, so it ends now and not at the stream's
+		// next bytes.
+		_ = pr.CloseWithError(copyErr)
+	}
+	if err := <-sent; err != nil {
+		return nil, err
+	}
+	if copyErr != nil {
+		return nil, fmt.Errorf("put blob: %w", copyErr)
+	}
+	made, err := blobMetaIn(ctx, tx, b.ID, sum)
+	if err != nil {
+		return nil, err
+	}
+	if audit != nil {
+		if err := auditRow(ctx, tx, *audit, b, sum, map[string]any{"size": made.Size, "media_type": made.MediaType}); err != nil {
+			return nil, err
+		}
+	}
+	committed = true
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("put blob: %w", mapErr(err))
+	}
+	if audit != nil {
+		s.wakeFeed()
+	}
+	return made, nil
+}
+
+// BlobMeta is Store.BlobMeta.
+func (s *Store) BlobMeta(ctx context.Context, b *store.Bundle, sum string) (*store.BlobMeta, error) {
+	if !blobHashForm.MatchString(sum) {
+		return nil, store.ErrBlobInvalid
+	}
+	m, err := blobMetaIn(ctx, s.db, b.ID, sum)
+	if err != nil {
+		return nil, err
+	}
+	if m == nil {
+		return nil, store.ErrNotFound
+	}
+	return m, nil
+}
+
+// blobMetaIn reads a blob's row, and no byte of it. A blob that does not stand answers nil.
+func blobMetaIn(ctx context.Context, q querier, bundleID, sum string) (*store.BlobMeta, error) {
+	var (
+		size      int64
+		mediaType string
+		createdAt time.Time
+	)
+	err := q.QueryRowContext(ctx, `SELECT size, media_type, created_at FROM blobs WHERE bundle_id = $1 AND sha256 = $2`, bundleID, sum).
+		Scan(&size, &mediaType, &createdAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the blob's row: %w", mapErr(err))
+	}
+	return &store.BlobMeta{SHA256: sum, Size: size, MediaType: mediaType, CreatedAt: utc(createdAt)}, nil
+}
+
+// GetBlob is Store.GetBlob. The copy runs on a connection of its own until the stream is closed: the goroutine
+// gives the connection back when the copy ends, however it ends.
+func (s *Store) GetBlob(ctx context.Context, b *store.Bundle, sum string) (*store.BlobMeta, io.ReadCloser, error) {
+	m, err := s.BlobMeta(ctx, b, sum)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get blob: %w", mapErr(err))
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		err := conn.Raw(func(dc any) error {
+			c, ok := dc.(*stdlib.Conn)
+			if !ok {
+				return errors.New("the driver's connection is not pgx's")
+			}
+			if _, err := c.Conn().PgConn().CopyTo(ctx, pw, getBlobSQL(b.ID, sum, m.Size)); err != nil {
+				return mapErr(err)
+			}
+			return nil
+		})
+		if err != nil {
+			_ = pw.CloseWithError(err)
+		} else {
+			_ = pw.Close()
+		}
+		_ = conn.Close()
+	}()
+	return m, &blobStream{pr: pr, left: m.Size}, nil
+}
+
+// blobLiteral is a value written into a statement that takes no parameter: between quotes, every quote doubled.
+func blobLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// getBlobSQL reads a blob's content in the driver's binary COPY, a tuple a piece: the driver holds one message
+// of a copy whole, so a blob read as one row would be held whole by it. A piece is cut out of the stored value
+// where it lies — an external value is read by its chunks, never whole for the sake of a piece. A copy takes no
+// parameter on its way out: the values are written as literals, each quoted with every quote doubled; the hash is
+// hex and an id is capsa's own.
+func getBlobSQL(bundleID, sum string, size int64) string {
+	const piece = blobPiece
+	pieces := (size + piece - 1) / piece
+	return `COPY (SELECT substring(b.content from g * ` + strconv.FormatInt(piece, 10) + ` + 1 for ` + strconv.FormatInt(piece, 10) + `)
+		FROM blobs b, generate_series(0, ` + strconv.FormatInt(pieces-1, 10) + `) g
+		WHERE b.bundle_id = ` + blobLiteral(bundleID) + ` AND b.sha256 = ` + blobLiteral(sum) + `) TO STDOUT (FORMAT BINARY)`
+}
+
+// CountBlobs is Store.CountBlobs.
+func (s *Store) CountBlobs(ctx context.Context) (store.BlobSizes, error) {
+	var out store.BlobSizes
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*), COALESCE(sum(size), 0) FROM blobs`).Scan(&out.Count, &out.Bytes); err != nil {
+		return store.BlobSizes{}, fmt.Errorf("count blobs: %w", mapErr(err))
+	}
+	return out, nil
+}
+
+// sendBlob writes one tuple of blobs in the driver's binary COPY form into the pipe — the file's header, the tuple
+// with its content from r, the end of the file — and answers the error when the bytes are not the ones their hash
+// names, or the stream ended before its size. The content goes through a chunk at a time: nothing of it is held
+// whole. The pipe is closed at the end, with the error when there is one, so the copy that reads it knows why.
+func sendBlob(pw *io.PipeWriter, bundleID, sum string, size int64, mediaType string, r io.Reader) (err error) {
+	defer func() { _ = pw.CloseWithError(err) }()
+	h := sha256.New()
+	if _, err = pw.Write(blobRowHead(bundleID, sum, size, mediaType)); err != nil {
+		return err
+	}
+	if err = pipeBody(pw, r, size, h); err != nil {
+		return err
+	}
+	if _, err = pw.Write(copyEnd); err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != sum {
+		return store.ErrBlobHash
+	}
+	return nil
+}
+
+// pipeBody carries size bytes of r into the pipe, a chunk at a time, and hashes them on the way.
+func pipeBody(pw *io.PipeWriter, r io.Reader, size int64, h hash.Hash) error {
+	buf := make([]byte, blobChunk)
+	for size > 0 {
+		want := min(int64(len(buf)), size)
+		n, err := r.Read(buf[:want])
+		if n > 0 {
+			h.Write(buf[:n]) //nolint:errcheck // sha256.Write never answers an error
+			if _, werr := pw.Write(buf[:n]); werr != nil {
+				return werr
+			}
+			size -= int64(n)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return fmt.Errorf("%w: the stream ended with %d bytes still to come", store.ErrBlobHash, size)
+			}
+			return fmt.Errorf("the blob's stream: %w", err)
+		}
+	}
+	return nil
+}
+
+// blobRowHead is the start of the row's binary form: the file's header, the count of the tuple's fields, the four
+// short fields, and the length of the content's field. The content's bytes follow, then the file's end.
+func blobRowHead(bundleID, sum string, size int64, mediaType string) []byte {
+	out := make([]byte, 0, 19+2+64+len(bundleID)+len(mediaType)+24)
+	out = append(out, copySignature...)
+	out = binary.BigEndian.AppendUint32(out, 0) // no flags
+	out = binary.BigEndian.AppendUint32(out, 0) // no header extension
+	out = binary.BigEndian.AppendUint16(out, 5)
+	for _, f := range []string{bundleID, sum} {
+		out = binary.BigEndian.AppendUint32(out, uint32(len(f))) //nolint:gosec // G115: the length of a hash or of an id, a few dozen bytes
+		out = append(out, f...)
+	}
+	out = binary.BigEndian.AppendUint32(out, 8)
+	out = binary.BigEndian.AppendUint64(out, uint64(size)) //nolint:gosec // G115: a size checked to be nonegative and under the bound
+	out = binary.BigEndian.AppendUint32(out, uint32(len(mediaType)))
+	out = append(out, mediaType...)
+	out = binary.BigEndian.AppendUint32(out, uint32(size)) //nolint:gosec // G115: a size checked to be nonegative and under the bound
+	return out
+}
+
+// blobStream is a blob's content as the driver's binary COPY gives it: the file's frame and every tuple's is read
+// here, and the caller reads the content alone, piece after piece, to its last byte and no further. At the end
+// the stream answers EOF; a frame that is not what the row promised, or a file that ends before the last byte, is
+// an error and never a quiet end.
+type blobStream struct {
+	pr *io.PipeReader
+	// left is how much of the content is still to come, and piece how much of the tuple being read.
+	left, piece int64
+	// stage is 0 while the file's header is read, 1 at a tuple's own, 2 over a piece, and 3 at the end.
+	stage int
+	head  [len("PGCOPY\n\xff\r\n\x00") + 4 + 4]byte
+	tuple [2 + 4]byte
+}
+
+// Read answers the content's bytes; at the end io.EOF. The pipe is read through, so the copy on the other side
+// goes on only as the caller reads.
+func (b *blobStream) Read(p []byte) (int, error) {
+	for {
+		switch b.stage {
+		case 0:
+			if _, err := b.fill(b.head[:]); err != nil {
+				return 0, err
+			}
+			if !bytes.Equal(b.head[:len(copySignature)], copySignature) || binary.BigEndian.Uint32(b.head[11:15]) != 0 ||
+				binary.BigEndian.Uint32(b.head[15:19]) != 0 {
+				return 0, errBlobFrame
+			}
+			b.stage = 1
+		case 1:
+			// A tuple begins with the count of its fields; the file ends with the count −1.
+			if _, err := b.fill(b.tuple[:2]); err != nil {
+				return 0, err
+			}
+			switch fields := int16(binary.BigEndian.Uint16(b.tuple[:2])); {
+			case fields == -1:
+				// The file's end. A blob the row promised more of was cut short.
+				if b.left > 0 {
+					return 0, fmt.Errorf("%w: %d bytes of the content did not come", errBlobFrame, b.left)
+				}
+				b.stage = 3
+				return 0, io.EOF
+			case fields != 1:
+				return 0, fmt.Errorf("%w: a tuple of %d fields", errBlobFrame, fields)
+			}
+			if _, err := b.fill(b.tuple[2:]); err != nil {
+				return 0, err
+			}
+			b.piece = int64(binary.BigEndian.Uint32(b.tuple[2:]))
+			if b.piece > b.left {
+				return 0, fmt.Errorf("%w: more content came than the row promises", errBlobFrame)
+			}
+			if b.piece == 0 {
+				continue
+			}
+			b.stage = 2
+		case 2:
+			if len(p) == 0 {
+				return 0, nil
+			}
+			if int64(len(p)) > b.piece {
+				p = p[:b.piece]
+			}
+			n, err := b.pr.Read(p)
+			b.piece -= int64(n)
+			b.left -= int64(n)
+			if err != nil {
+				return n, frameErr(err)
+			}
+			if b.piece == 0 {
+				b.stage = 1
+			}
+			return n, nil
+		default:
+			return 0, io.EOF
+		}
+	}
+}
+
+// fill reads buf from the pipe to its end.
+func (b *blobStream) fill(buf []byte) (int, error) {
+	n, err := io.ReadFull(b.pr, buf)
+	if err != nil {
+		return n, frameErr(err)
+	}
+	return n, nil
+}
+
+// Close ends the stream: the copy on the other side is cut and its connection goes back to the pool.
+func (b *blobStream) Close() error {
+	return b.pr.CloseWithError(errBlobClosed)
+}
+
+// frameErr answers what the end of the pipe means: a stream cut before its frame is complete is not the file's
+// end, and a quiet end before the last byte is refused as loudly.
+func frameErr(err error) error {
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: the stream ended before its end", errBlobFrame)
+	}
+	return err
+}

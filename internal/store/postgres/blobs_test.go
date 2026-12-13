@@ -1,0 +1,332 @@
+package postgres
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"runtime"
+	"runtime/debug"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// blobBytes is a file of n bytes made by a rule, so a test's blob is the same at every run: a byte is the three
+// bytes of its offset, one apart, with a constant — alike nowhere far from its neighbour.
+func blobBytes(n int) []byte {
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = byte(i>>16) ^ byte(i>>8) ^ byte(i) ^ 0x5a
+	}
+	return out
+}
+
+// sumOf is a file's name in blobs: its SHA-256 as 64 lower-case hex characters.
+func sumOf(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
+}
+
+// baseOf stands a base in the store for a test's blobs.
+func baseOf(t *testing.T, s *Store, slug string) *store.Bundle {
+	t.Helper()
+	b, err := s.UpsertBundle(t.Context(), slug, slug, "", "1", nil)
+	require.NoError(t, err)
+	return b
+}
+
+// putBlob stores content under its hash and answers its row.
+func putBlob(t *testing.T, s *Store, b *store.Bundle, content []byte, mediaType string, audit *store.AuditRow) *store.BlobMeta {
+	t.Helper()
+	m, err := s.PutBlob(t.Context(), b, sumOf(content), int64(len(content)), mediaType, bytes.NewReader(content), audit)
+	require.NoError(t, err)
+	return m
+}
+
+// getBlob reads a blob to its end through the store and answers its row and its bytes.
+func getBlob(t *testing.T, s *Store, b *store.Bundle, sum string) (*store.BlobMeta, []byte) {
+	t.Helper()
+	m, rc, err := s.GetBlob(t.Context(), b, sum)
+	require.NoError(t, err)
+	out, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	require.NoError(t, rc.Close())
+	return m, out
+}
+
+// refusingReader fails the test when a byte of it is read.
+type refusingReader struct{}
+
+func (refusingReader) Read([]byte) (int, error) {
+	return 0, errors.New("a stream that should not have been read was")
+}
+
+// A blob is stored as it was written and found again by its hash: through the store, as a stream; its row
+// answers without its bytes; the same bytes again answer the row that stands, in the base alone; an audit row
+// names it; and the column keeps the server's compression off.
+func TestABlobIsStoredAsWrittenAndFoundAgain(t *testing.T) {
+	s, db := opened(t)
+	b := baseOf(t, s, "files")
+	content := blobBytes(1<<20 + 37)
+	sum := sumOf(content)
+
+	m := putBlob(t, s, b, content, "application/octet-stream", &store.AuditRow{Actor: "cli:test", Action: blobPut})
+	assert.Equal(t, sum, m.SHA256)
+	assert.EqualValues(t, len(content), m.Size)
+	assert.Equal(t, "application/octet-stream", m.MediaType)
+	assert.False(t, m.CreatedAt.IsZero())
+
+	got, back := getBlob(t, s, b, sum)
+	assert.Equal(t, m, got)
+	assert.True(t, bytes.Equal(content, back), "the bytes as they were written")
+
+	meta, err := s.BlobMeta(t.Context(), b, sum)
+	require.NoError(t, err)
+	assert.Equal(t, m, meta, "the row answers without its bytes")
+
+	// The same bytes again: the row that stands, and nothing of the stream is read.
+	again, err := s.PutBlob(t.Context(), b, sum, int64(len(content)), "application/octet-stream", refusingReader{},
+		&store.AuditRow{Actor: "cli:test", Action: blobPut})
+	require.NoError(t, err)
+	assert.Equal(t, m, again, "the row that stands answers")
+
+	// The same bytes are another base's own row.
+	other := baseOf(t, s, "other")
+	putBlob(t, s, other, content, "text/plain", &store.AuditRow{Actor: "cli:test", Action: blobPut})
+	sizes, err := s.CountBlobs(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, store.BlobSizes{Count: 2, Bytes: 2 * int64(len(content))}, sizes)
+
+	// What does not stand, and what cannot be a name.
+	_, err = s.BlobMeta(t.Context(), b, sumOf([]byte("another file")))
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, _, err = s.GetBlob(t.Context(), b, sumOf([]byte("another file")))
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, _, err = s.GetBlob(t.Context(), b, "not-a-hash")
+	assert.ErrorIs(t, err, store.ErrBlobInvalid)
+
+	// One audit row a write: the second wrote none. It names the blob by its hash and carries counts.
+	rows, err := s.RecentAudit(t.Context(), 10)
+	require.NoError(t, err)
+	var puts int
+	for _, r := range rows {
+		if r.Action == blobPut {
+			puts++
+			assert.Equal(t, sum, r.Path)
+		}
+	}
+	assert.Equal(t, 2, puts, "a row for each base the bytes were written to")
+
+	// The bytes are the client's own: the server compresses none of them.
+	var storage string
+	require.NoError(t, db.QueryRowContext(t.Context(),
+		`SELECT attstorage FROM pg_attribute WHERE attrelid = 'blobs'::regclass AND attname = 'content'`).Scan(&storage))
+	assert.Equal(t, "e", storage, "EXTERNAL")
+}
+
+// A blob over the bound is refused by a count — the size and the bound in the error — before a byte is read or
+// written; a blob at the bound is stored; a store given no bound keeps the default.
+func TestABlobOverTheBoundIsRefusedWhole(t *testing.T) {
+	s, _ := opened(t)
+	b := baseOf(t, s, "files")
+	assert.EqualValues(t, DefaultFileMax, s.fileMaxOf(), "the default until a setting names one")
+
+	s.SetFileMax(1 << 20)
+	content := blobBytes(1<<20 + 1)
+	_, err := s.PutBlob(t.Context(), b, sumOf(content), int64(len(content)), "application/octet-stream", refusingReader{}, nil)
+	var tooLarge *store.BlobTooLargeError
+	require.ErrorAs(t, err, &tooLarge)
+	assert.ErrorIs(t, err, store.ErrBlobTooLarge)
+	assert.EqualValues(t, 1<<20+1, tooLarge.Size)
+	assert.EqualValues(t, 1<<20, tooLarge.Max)
+	assert.Contains(t, err.Error(), "1048577 bytes, and the bound is 1048576")
+	sizes, err := s.CountBlobs(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, sizes, "nothing of it was written")
+
+	// At the bound, to the byte.
+	at := blobBytes(1 << 20)
+	putBlob(t, s, b, at, "application/octet-stream", nil)
+	_, back := getBlob(t, s, b, sumOf(at))
+	assert.True(t, bytes.Equal(at, back))
+
+	_, err = s.PutBlob(t.Context(), b, sumOf(content), -1, "application/octet-stream", refusingReader{}, nil)
+	assert.ErrorIs(t, err, store.ErrBlobInvalid, "a size under zero is not a size")
+	_, err = s.PutBlob(t.Context(), b, sumOf(content), 1, "not a media type", refusingReader{}, nil)
+	assert.ErrorIs(t, err, store.ErrBlobInvalid)
+}
+
+// Bytes that are not the ones their hash names, and a stream that ends before its size, are refused whole: no
+// row, no audit row.
+func TestABlobWhoseBytesAreNotTheirHashIsRefusedWhole(t *testing.T) {
+	s, _ := opened(t)
+	b := baseOf(t, s, "files")
+	audit := &store.AuditRow{Actor: "cli:test", Action: blobPut}
+	named, given := blobBytes(1<<20+5), blobBytes(1<<20+5)
+	given[len(given)-1] ^= 0xff
+
+	_, err := s.PutBlob(t.Context(), b, sumOf(named), int64(len(named)), "application/octet-stream", bytes.NewReader(given), audit)
+	assert.ErrorIs(t, err, store.ErrBlobHash)
+
+	_, err = s.PutBlob(t.Context(), b, sumOf(given), int64(len(given))+1, "application/octet-stream", bytes.NewReader(given), audit)
+	assert.ErrorIs(t, err, store.ErrBlobHash)
+
+	// The stream's own failure is answered as it was.
+	_, err = s.PutBlob(t.Context(), b, sumOf(given), int64(len(given)), "application/octet-stream",
+		io.MultiReader(bytes.NewReader(given[:100]), failingReader{}), audit)
+	assert.ErrorContains(t, err, "the disk is gone")
+
+	sizes, err := s.CountBlobs(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, sizes)
+	rows, err := s.RecentAudit(t.Context(), 10)
+	require.NoError(t, err)
+	for _, r := range rows {
+		assert.NotEqual(t, blobPut, r.Action, "a refused write writes no row")
+	}
+
+	// What was refused is stored when it comes as it is named.
+	putBlob(t, s, b, named, "application/octet-stream", audit)
+}
+
+// failingReader answers an error of its own.
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("the disk is gone") }
+
+// A stream closed before its end ends cleanly, and takes its connection back: a read after the end answers the
+// pipe's error, the store goes on serving, and a blob read whole ends with EOF and nothing after it.
+func TestABlobStreamClosedEarlyTakesItsConnectionBack(t *testing.T) {
+	s, db := opened(t)
+	b := baseOf(t, s, "files")
+	content := blobBytes(1 << 20)
+	sum := sumOf(content)
+	putBlob(t, s, b, content, "application/octet-stream", nil)
+
+	_, rc, err := s.GetBlob(t.Context(), b, sum)
+	require.NoError(t, err)
+	head := make([]byte, 1024)
+	n, err := io.ReadFull(rc, head)
+	require.NoError(t, err)
+	require.Equal(t, len(head), n)
+	assert.True(t, bytes.Equal(content[:n], head))
+	require.NoError(t, rc.Close())
+	_, err = rc.Read(head)
+	assert.Error(t, err, "a closed stream reads nothing")
+
+	// The store still serves: a connection is had, and the whole blob again.
+	_, back := getBlob(t, s, b, sum)
+	assert.True(t, bytes.Equal(content, back))
+	var one int
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT 1`).Scan(&one))
+	assert.Equal(t, 1, one)
+}
+
+// peakOf is the most the heap held above where it stood while run ran. The heap is sampled as run goes, with the
+// collector kept close so that garbage already made is not counted as held for long. It says whether something the
+// size of a blob was held whole: that would be the blob's size at the least.
+func peakOf(t *testing.T, run func()) uint64 {
+	t.Helper()
+	runtime.GC()
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
+	percent := debug.SetGCPercent(20)
+	defer debug.SetGCPercent(percent)
+	stop := make(chan struct{})
+	peak := make(chan uint64, 1)
+	go func() {
+		var m runtime.MemStats
+		var most uint64
+		for {
+			select {
+			case <-stop:
+				peak <- most
+				return
+			default:
+			}
+			runtime.ReadMemStats(&m)
+			most = max(most, m.HeapAlloc-min(m.HeapAlloc, before.HeapAlloc))
+		}
+	}()
+	run()
+	close(stop)
+	return <-peak
+}
+
+// A blob of the default bound's size is carried both ways a chunk at a time: neither the write nor the read holds
+// a fraction of the blob. The peak of the heap is in the log of the test, and the bound it is held to is a
+// quarter of the blob. The read is compared as it comes and held by nothing: the test holds no copy of it.
+func TestABlobIsNeverHeldWhole(t *testing.T) {
+	s, _ := opened(t)
+	b := baseOf(t, s, "files")
+	content := blobBytes(50 << 20)
+	sum, media := sumOf(content), "application/octet-stream"
+
+	var m *store.BlobMeta
+	writing := peakOf(t, func() {
+		var err error
+		m, err = s.PutBlob(t.Context(), b, sum, int64(len(content)), media, bytes.NewReader(content), nil)
+		require.NoError(t, err)
+	})
+	t.Logf("a write of %d bytes: the heap at its most held %d more", len(content), writing)
+	assert.Less(t, writing, uint64(len(content))/4, "a write holds a fraction of the blob")
+	assert.EqualValues(t, len(content), m.Size)
+
+	var at int64
+	reading := peakOf(t, func() {
+		_, rc, err := s.GetBlob(t.Context(), b, sum)
+		require.NoError(t, err)
+		defer func() { _ = rc.Close() }()
+		buf := make([]byte, 64<<10)
+		for {
+			n, err := rc.Read(buf)
+			require.NoError(t, err)
+			require.LessOrEqual(t, at+int64(n), int64(len(content)))
+			require.True(t, bytes.Equal(content[at:at+int64(n)], buf[:n]), "the bytes as they were written, in their order")
+			at += int64(n)
+			if at == int64(len(content)) {
+				break
+			}
+		}
+		_, err = rc.Read(buf)
+		require.ErrorIs(t, err, io.EOF, "at the end, and nothing after it")
+	})
+	t.Logf("a read of %d bytes: the heap at its most held %d more", len(content), reading)
+	assert.Less(t, reading, uint64(len(content))/4, "a read holds a fraction of the blob")
+}
+
+// A blob survives a backup and a restore into an empty database byte for byte, and the archive's manifest
+// carries its table with its row.
+func TestABlobSurvivesABackupAndARestore(t *testing.T) {
+	from, _, s, b := seeded(t)
+	content := blobBytes(2<<20 + 3)
+	m := putBlob(t, s, b, content, "image/png", nil)
+
+	path, manifest := backupOf(t, Source{Name: HomeName, URL: from.URL})
+	var carried *TableCount
+	for i, tb := range manifest.Databases[0].Tables {
+		if tb.Name == "blobs" {
+			carried = &manifest.Databases[0].Tables[i]
+		}
+	}
+	require.NotNil(t, carried, "the archive carries the table")
+	assert.EqualValues(t, 1, carried.Rows)
+
+	to := emptyWithExtensions(t)
+	_, err := restoreOf(t, path, home(to))
+	require.NoError(t, err)
+	restored, err := New(t.Context(), to.DB(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = restored.Close() })
+
+	got, back := getBlob(t, restored, b, m.SHA256)
+	assert.Equal(t, m, got)
+	assert.True(t, bytes.Equal(content, back))
+	sizes, err := restored.CountBlobs(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, store.BlobSizes{Count: 1, Bytes: int64(len(content))}, sizes)
+}
