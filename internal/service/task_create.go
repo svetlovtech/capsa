@@ -9,16 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
-)
-
-// outcomeHeading is the body section a failure writes, with its hashes as it is appended.
-const (
-	outcomeName    = "Outcome"
-	outcomeHeading = "## " + outcomeName
 )
 
 // TaskCreate stores a new task: type Task, status open, its dependencies in
@@ -179,56 +171,8 @@ func taskFile(title, description string, deps []string, body string) string {
 	}
 	b.WriteString("status: " + okf.TaskOpen + "\n")
 	if len(deps) > 0 {
-		raw, _ := yaml.Marshal(deps) //nolint:errchkjson // a list of strings
-		fmt.Fprintf(&b, "%s:\n%s", okf.DependsOnKey, raw)
+		b.WriteString(strings.Join(dependsOnBlock(deps, "\n"), ""))
 	}
 	writeBody(&b, "---\n", body)
 	return b.String()
-}
-
-// writeYAML writes `key: value` with the value as the YAML encoder forms it.
-func writeYAML(b *strings.Builder, key, value string) {
-	fmt.Fprintf(b, "%s: %s\n", key, yamlValue(value))
-}
-
-// yamlValue is a string as the YAML encoder writes it: quoted whenever a plain scalar would not
-// read back as the same string.
-func yamlValue(value string) string {
-	raw, _ := yaml.Marshal(value) //nolint:errchkjson // a string always encodes
-	return strings.TrimRight(string(raw), "\n")
-}
-
-// writeBody closes the frontmatter and writes the body after a blank line.
-func writeBody(b *strings.Builder, closing, body string) {
-	b.WriteString(closing)
-	if body = strings.TrimSpace(body); body != "" {
-		b.WriteString("\n" + body + "\n")
-	}
-}
-
-// setOutcome returns the content with text under the `## Outcome` section of its body: the
-// section is replaced when the body has one, else appended at the end. A body with two Outcome
-// headings is refused: writing the reason under the first would be a guess.
-func setOutcome(content, text string) (string, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return content, nil
-	}
-	front, body, ok := okf.SplitFrontmatter(content)
-	if !ok {
-		return "", ErrInvalidConcept
-	}
-	o := okf.SplitSections(body)
-	nl := bodyLineBreak(body)
-	text = sectionText(text, nl)
-	matches := o.FindAll(outcomeName)
-	switch len(matches) {
-	case 1:
-		return front.String() + spliceSection(body, o, matches[0], o.SubtreeEnd(matches[0]), text, nl), nil
-	case 0:
-		out, err := appendSection(body, o, outcomeHeading, text, nl)
-		return front.String() + out, err
-	default:
-		return "", fmt.Errorf("%w: the body has %d sections named Outcome", ErrInvalidTask, len(matches))
-	}
 }

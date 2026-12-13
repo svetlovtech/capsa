@@ -1,11 +1,16 @@
 package service
 
-// The line edits of a concept's frontmatter: a key set or removed without re-serialising the file
+// The line edits of a concept's file, its frontmatter and its body: a key set or removed, a value as the
+// YAML encoder writes it, a section replaced or appended — line by line, so what did not change is not
+// written again.
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -96,4 +101,187 @@ func lineBreak(line string) string {
 		return "\r\n"
 	}
 	return "\n"
+}
+
+// writeYAML writes `key: value` with the value as the YAML encoder forms it.
+func writeYAML(b *strings.Builder, key, value string) {
+	fmt.Fprintf(b, "%s: %s\n", key, yamlValue(value))
+}
+
+// yamlValue is a string as the YAML encoder writes it: quoted whenever a plain scalar would not
+// read back as the same string.
+func yamlValue(value string) string {
+	raw, _ := yaml.Marshal(value) //nolint:errchkjson // a string always encodes
+	return strings.TrimRight(string(raw), "\n")
+}
+
+// writeBody closes the frontmatter and writes the body after a blank line.
+func writeBody(b *strings.Builder, closing, body string) {
+	b.WriteString(closing)
+	if body = strings.TrimSpace(body); body != "" {
+		b.WriteString("\n" + body + "\n")
+	}
+}
+
+// sectionText is the text of an edit as the body will hold it: trimmed, with the body's own line break.
+func sectionText(text, nl string) string {
+	return strings.ReplaceAll(strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")), "\n", nl)
+}
+
+// bodyLineBreak is the line break a body is written with: CRLF when it has one, a line feed otherwise.
+func bodyLineBreak(body string) string {
+	if strings.Contains(body, "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// spliceSection replaces the text of section i, from past its heading line to end, with text. The
+// heading line stays as written; a blank line separates the new text from what comes after it.
+func spliceSection(body string, o *okf.Outline, i, end int, text, nl string) string {
+	sec := o.At(i)
+	out := body[:sec.Start+sec.HeadingLen]
+	if text != "" {
+		out += nl + text + nl // a blank line after the heading
+	}
+	if end < len(body) {
+		out += nl // and one before what follows
+	}
+	return out + body[end:]
+}
+
+// appendSection adds a section at the end of the body, after a blank line (one line break when the
+// body is empty). A heading written with its hashes ("### Notes") takes that level; a bare name takes
+// okf.Outline.DocumentLevel.
+func appendSection(body string, o *okf.Outline, heading, text, nl string) (string, error) {
+	level, title, err := appendedHeading(heading, o)
+	if err != nil {
+		return "", err
+	}
+	out := strings.TrimRight(body, "\r\n")
+	if out == "" {
+		out = nl // an empty body: one line break after the frontmatter
+	} else {
+		out += nl + nl // a blank line before the new section
+	}
+	out += strings.Repeat("#", level) + " " + title + nl
+	if text != "" {
+		out += nl + text + nl
+	}
+	return out, nil
+}
+
+func dependsOnLines(content string, deps []string) (string, error) {
+	return editFrontmatter(content, func(lines []string, nl string) []string {
+		return withDependsOn(lines, dependsOnBlock(deps, nl))
+	})
+}
+
+// dependsOnBlock is the dependencies' block as the YAML encoder writes a list of strings, each line
+// with the file's line break; nothing when there are no dependencies.
+func dependsOnBlock(deps []string, nl string) []string {
+	if len(deps) == 0 {
+		return nil
+	}
+	raw, _ := yaml.Marshal(deps) //nolint:errchkjson // a list of strings
+	block := []string{okf.DependsOnKey + ":" + nl}
+	for item := range strings.SplitSeq(strings.TrimRight(string(raw), "\n"), "\n") {
+		block = append(block, item+nl)
+	}
+	return block
+}
+
+// withDependsOn is the frontmatter's lines with the dependencies' block in place of the old one; a
+// task without the key gets it right after `type:`, as a new task does.
+func withDependsOn(lines, block []string) []string {
+	out := make([]string, 0, len(lines)+len(block))
+	placed := false
+	// put writes the block once, at the first place met.
+	put := func() {
+		if !placed && len(block) > 0 {
+			out = append(out, block...)
+			placed = true
+		}
+	}
+	inBlock := false
+	for _, line := range lines {
+		if inBlock {
+			if isItem(line) {
+				continue
+			}
+			inBlock = false
+		}
+		if strings.HasPrefix(line, okf.DependsOnKey+":") {
+			inBlock = true
+			put()
+			continue
+		}
+		out = append(out, line)
+		if strings.HasPrefix(line, "type:") {
+			put()
+		}
+	}
+	put()
+	return out
+}
+
+// isItem says a frontmatter line is an item of the list above it: indented, or a dash at the key's own column.
+func isItem(line string) bool {
+	return strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "- ")
+}
+
+// editTaskBody replaces the work: the frontmatter as it is, then the body given, trimmed. The body
+// may carry one `## Outcome` section; two are refused.
+func editTaskBody(content, body string) (string, error) {
+	front, oldBody, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", ErrInvalidConcept
+	}
+	body = strings.TrimSpace(body)
+	if n := len(okf.SplitSections(body).FindAll(outcomeName)); n > 1 {
+		return "", refuseTwoOutcomes(n)
+	}
+	if body == "" {
+		return front.String(), nil
+	}
+	return front.String() + bodyLineBreak(oldBody) + body + bodyLineBreak(oldBody), nil
+}
+
+// outcomeHeading is the body section a failure writes, with its hashes as it is appended.
+const (
+	outcomeName    = "Outcome"
+	outcomeHeading = "## " + outcomeName
+)
+
+// refuseTwoOutcomes is the refusal of a body with more than one `## Outcome` section, by their
+// count: a reason written under the first would be a guess.
+func refuseTwoOutcomes(n int) error {
+	return fmt.Errorf("%w: the body has %d sections named %s", ErrInvalidTask, n, outcomeName)
+}
+
+// setOutcome returns the content with text under the `## Outcome` section of its body: the
+// section is replaced when the body has one, else appended at the end. A body with two Outcome
+// headings is refused: writing the reason under the first would be a guess.
+func setOutcome(content, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return content, nil
+	}
+	front, body, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", ErrInvalidConcept
+	}
+	o := okf.SplitSections(body)
+	nl := bodyLineBreak(body)
+	text = sectionText(text, nl)
+	matches := o.FindAll(outcomeName)
+	switch len(matches) {
+	case 1:
+		return front.String() + spliceSection(body, o, matches[0], o.SubtreeEnd(matches[0]), text, nl), nil
+	case 0:
+		out, err := appendSection(body, o, outcomeHeading, text, nl)
+		return front.String() + out, err
+	default:
+		return "", refuseTwoOutcomes(len(matches))
+	}
 }

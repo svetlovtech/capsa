@@ -63,6 +63,10 @@ type opDoc struct {
 	// archive says the operation carries a bundle as an archive in gzip in place of JSON: a POST takes it
 	// as its body and answers its counts as JSON, a GET takes no body and answers with it.
 	archive bool
+	// bytesDoc is set when the operation carries a file's bytes in place of JSON: a PUT takes them as its
+	// body under the client's Content-Type, a GET answers them under the blob's type — application/octet-stream
+	// in the document, whichever the blob's.
+	bytesDoc string
 }
 
 // queryDoc is one query parameter a handler reads.
@@ -149,12 +153,25 @@ func operation(rt *route) (*yaml.Node, error) {
 	return op, nil
 }
 
+// pathDoc is what the document says of a path parameter: a file's line says of its name and of its hash
+// what they are there, the rest is the common text.
+func pathDoc(doc *opDoc, name string) string {
+	switch {
+	case doc.bytesDoc == "":
+	case name == "path":
+		return "the file's name under the bundle; the Document's path is it with its extension taken off"
+	case name == "sha256":
+		return "the stored file's SHA-256: 64 lower-case hex characters"
+	}
+	return paramDoc(name)
+}
+
 // operationParameters is the operation's parameters: the {names} of its
 // pattern, then the query parameters its handler reads.
 func operationParameters(rt *route) *yaml.Node {
 	params := yseq()
 	for _, name := range pathParams(rt.pattern) {
-		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), paramDoc(name)))
+		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), pathDoc(rt.doc, name)))
 	}
 	for _, q := range rt.doc.query {
 		params.Content = append(params.Content, parameter(q.name, paramInQuery, q.typ, q.description))
@@ -180,7 +197,13 @@ func operationBody(rt *route) (*yaml.Node, error) {
 		if rt.method != http.MethodPost {
 			return nil, nil
 		}
-		return requiredBinary(importBodyDoc), nil
+		return requiredBinary(mimeGzip, importBodyDoc), nil
+	}
+	if rt.doc.bytesDoc != "" {
+		if rt.method != http.MethodPut {
+			return nil, nil
+		}
+		return requiredBinary(mimeOctetStream, rt.doc.bytesDoc), nil
 	}
 	if rt.doc.body == nil {
 		return nil, nil
@@ -201,6 +224,9 @@ func operationBody(rt *route) (*yaml.Node, error) {
 func operationResponses(rt *route) (*yaml.Node, error) {
 	if rt.doc.archive && rt.method == http.MethodGet {
 		return binaryAnswer(rt), nil
+	}
+	if rt.doc.bytesDoc != "" && rt.method == http.MethodGet {
+		return bytesAnswer(rt.doc.summary, mimeOctetStream, fileAnswerDoc, errorDescription(rt.doc)), nil
 	}
 	if rt.doc.answer == nil {
 		return nil, errors.New("the document needs the answer's type")
@@ -225,23 +251,29 @@ func operationResponses(rt *route) (*yaml.Node, error) {
 }
 
 // requiredBinary is the requestBody of an import: an archive, required, under application/gzip.
-func requiredBinary(doc string) *yaml.Node {
+func requiredBinary(media, doc string) *yaml.Node {
 	schema := ymap(nodePair{keySchema, binarySchema(doc)})
-	gzipContent := ymap(nodePair{mimeGzip, schema})
-	return ymap(nodePair{"required", ybool(true)}, nodePair{keyContent, gzipContent})
+	content := ymap(nodePair{media, schema})
+	return ymap(nodePair{"required", ybool(true)}, nodePair{keyContent, content})
 }
 
 // binaryAnswer is the answer of an export: the archive under application/gzip, and the default — the body
 // of every error.
 func binaryAnswer(rt *route) *yaml.Node {
-	schema := ymap(nodePair{keySchema, binarySchema(exportBodyDoc)})
-	gzipContent := ymap(nodePair{mimeGzip, schema})
+	return bytesAnswer(rt.doc.summary, mimeGzip, exportBodyDoc, errorDescription(rt.doc))
+}
+
+// bytesAnswer is an answer of bytes under a media type, with what the operation says of them, and the default
+// — an export's archive, a stored file's bytes.
+func bytesAnswer(summary, media, doc, refused string) *yaml.Node {
+	schema := ymap(nodePair{keySchema, binarySchema(doc)})
+	content := ymap(nodePair{media, schema})
 	responses := ymap(nodePair{"200", ymap(
-		nodePair{keyDescription, ystr(rt.doc.summary)},
-		nodePair{keyContent, gzipContent},
+		nodePair{keyDescription, ystr(summary)},
+		nodePair{keyContent, content},
 	)})
 	put(responses, "default", ymap(
-		nodePair{keyDescription, ystr(errorDescription(rt.doc))},
+		nodePair{keyDescription, ystr(refused)},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses
