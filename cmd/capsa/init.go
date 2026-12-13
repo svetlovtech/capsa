@@ -113,8 +113,9 @@ func newInitCmd(c *cli) *cobra.Command {
 			"reads the home's env file — with no ENV_FILE for the default home, and with ENV_FILE=<home>/.env\n" +
 			"when --home named another; with --docker the compose files too, and the database they\n" +
 			"start — its data on a named volume, or with --data-dir on a directory of yours; with --database URL\n" +
-			"(a postgres:// address) nothing is started, and a systemd user unit for capsa serve is written where\n" +
-			"systemd answers (Linux), nowhere else.\n" +
+			"(a postgres:// address) nothing else is started: a systemd user unit for capsa serve is written where\n" +
+			"systemd answers (Linux), and elsewhere the server is started in a session of its own — capsa serve stop\n" +
+			"ends it, capsa serve start starts it again — with its output to serve.log in the home.\n" +
 			"It makes the console's login — the password read with --password-stdin, or generated without a\n" +
 			"terminal and shown once — and two tokens, admin and agent, shown once. A home that holds an env\n" +
 			"file is written again with --yes alone. At a terminal, with neither --docker nor --database, the setup asks\n" +
@@ -138,7 +139,7 @@ func newInitCmd(c *cli) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&in.home, "home", "", "the home of this installation: its env file (.env, mode 0600), the compose files, the user unit (default ~/.config/capsa)")
 	cmd.Flags().BoolVar(&in.docker, "docker", false, "start capsa and its PostgreSQL database here with Docker Compose (the default when docker is on the PATH and its daemon answers)")
-	cmd.Flags().StringVar(&in.database, "database", "", "a PostgreSQL server that already exists, as a postgres:// address: nothing is started, and a systemd user unit is written where systemd answers")
+	cmd.Flags().StringVar(&in.database, "database", "", "a PostgreSQL server that already exists, as a postgres:// address: a systemd user unit is written where systemd answers, and elsewhere the server is started in a session of its own (capsa serve stop ends it)")
 	cmd.Flags().StringVar(&in.goneStore, removedFlagName, "", "")
 	_ = cmd.Flags().MarkHidden(removedFlagName)
 	cmd.Flags().StringVar(&in.httpPort, "http-port", initHTTPPort, "the port capsa answers on, on 127.0.0.1 (CAPSA_HTTP_PORT: the console and MCP at /mcp)")
@@ -776,6 +777,10 @@ var initSystemd = func(ctx context.Context) bool {
 	return cmd.Run() == nil
 }
 
+// initStartServer starts the server of a home where no systemd user instance answers, as `capsa serve start`
+// does; a test puts its own there.
+var initStartServer = startServer
+
 // writeUnit writes the systemd user unit of a home whose server is not
 // Compose's; enabled by nobody: the summary names the commands.
 func writeUnit(path, envFile string, yes bool) (bool, error) {
@@ -1039,13 +1044,26 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 			if err != nil {
 				return stop("unit", err)
 			}
+		} else if state, err := initStartServer(c); err != nil {
+			// The run goes on: the login and the tokens need the database alone. The document carries the cause,
+			// the end the command — and the exit is the one of a stopped init.
+			doc.Server.StartError = strings.TrimPrefix(err.Error(), "serve start: ")
+			doc.startErr = err
+		} else {
+			doc.Server.Running, doc.Server.PID, doc.Server.AlreadyRunning = true, state.rec.pid, state.running
 		}
 	}
 	svc, err := c.service()
 	if err != nil {
 		return stop("service", err)
 	}
-	return c.initWrites(cmd, in, svc, doc, stop)
+	if err := c.initWrites(cmd, in, svc, doc, stop); err != nil {
+		return err
+	}
+	if doc.startErr != nil {
+		return fmt.Errorf("init stopped at server: %w", doc.startErr)
+	}
+	return nil
 }
 
 // resolveDatabase settles the address the env file takes, before anything is
@@ -1372,10 +1390,15 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 		_, _ = fmt.Fprintf(w, " — Compose runs capsa (the project %s): in %s, %s stop", doc.Server.Project, doc.Home, composeCommand(&doc.Server))
 	case doc.Server.Unit != "":
 		_, _ = fmt.Fprintf(w, " (once the server runs: systemctl --user link %s && systemctl --user enable --now capsa)", shQuote(doc.Server.Unit))
+	case doc.Server.Running:
+		// No systemd here: the server runs in a session of its own; the two commands are named.
+		_, _ = fmt.Fprintf(w, " (no systemd here: the server is running, pid %d — %scapsa serve stop ends it; after a reboot, "+
+			"%scapsa serve start)", doc.Server.PID, prefix, prefix)
+	case doc.Server.StartError != "":
+		_, _ = fmt.Fprintf(w, " (no systemd here: the server was not started — %s; %scapsa serve start)", doc.Server.StartError, prefix)
 	case doc.Server.Mode == initModeDatabase:
-		// No systemd here: one line says how the server is started without one.
-		_, _ = fmt.Fprintf(w, " (no systemd here: once it runs — start the server with %scapsa serve in a terminal or by the "+
-			"system's own means, or let the client start capsa mcp itself)", prefix)
+		// No systemd here, and the run stopped before the server's part.
+		_, _ = fmt.Fprintf(w, " (no systemd here: the server is not started — %scapsa serve start)", prefix)
 	}
 	_, _ = fmt.Fprintln(w)
 	if doc.Server.DataDir != "" {
@@ -1491,8 +1514,10 @@ func initMade(doc *initDoc) []string {
 		out = append(out, "capsa's server, started by Docker Compose")
 	case doc.Server.Unit != "":
 		out = append(out, "a systemd user unit for capsa serve (not enabled)")
+	case doc.Server.Running:
+		out = append(out, fmt.Sprintf("capsa's server in a session of its own (pid %d)", doc.Server.PID))
 	case doc.Server.Mode == initModeDatabase:
-		out = append(out, "no server started: capsa serve is started by hand")
+		out = append(out, "no server started: capsa serve start says why")
 	}
 	if doc.Login != "" {
 		login := "the console's login " + doc.Login
@@ -1563,6 +1588,9 @@ type initDoc struct {
 	Applied *applied         `json:"applied,omitempty"`
 	Imports []initImportView `json:"imports"`
 	Stopped string           `json:"stopped,omitempty"`
+	// startErr is a start of the server that failed where no systemd answers: the run went on, and its exit is the one
+	// of a stopped init.
+	startErr error
 	// cause is why a run stopped at Compose when capsa knows it: a port taken since the look before the write. The
 	// document does not carry it; the end on stderr says it.
 	cause string
@@ -1617,6 +1645,12 @@ type initServerView struct {
 	// Encrypted says whether its disk is: yes, no or unknown.
 	DataDir   string `json:"data_dir,omitempty"`
 	Encrypted string `json:"encrypted,omitempty"`
+	// Running says the server of this home runs, where no systemd user instance answers: started by this run,
+	// or before it (AlreadyRunning). PID is its pid. StartError is why it was not started: the start's own words.
+	Running        bool   `json:"running,omitempty"`
+	PID            int    `json:"pid,omitempty"`
+	AlreadyRunning bool   `json:"already_running,omitempty"`
+	StartError     string `json:"start_error,omitempty"`
 	// compose is Compose's command for the server of a home, as capsa init ran it; the document does not carry it.
 	compose []string
 }

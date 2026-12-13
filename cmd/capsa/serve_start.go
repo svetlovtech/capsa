@@ -64,7 +64,16 @@ func newServeStartCmd(c *cli) *cobra.Command {
 			return c.load(cmd.Name())
 		},
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return startServer(c)
+			state, err := startServer(c)
+			if err != nil {
+				return err
+			}
+			what := "started"
+			if state.running {
+				what = "already running"
+			}
+			fmt.Println(serveStartedLine(what, state.rec, c.cfg.HTTPAddr, state.log))
+			return nil
 		},
 	}
 }

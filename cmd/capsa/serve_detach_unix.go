@@ -51,6 +51,13 @@ func serveStartedLine(what string, rec serveRecord, addr, log string) string {
 	return line + " (log: " + log + ")"
 }
 
+// serveState is what became of a start: the server's record, whether it ran already, and its log.
+type serveState struct {
+	rec     serveRecord
+	running bool
+	log     string
+}
+
 // serveSpawn is the server's command line as `capsa serve start` runs it: the binary, and `serve` after it.
 // A test puts a helper of its own there.
 var serveSpawn = func() (exe string, args []string) { return capsaPath(), []string{"serve"} }
@@ -59,34 +66,34 @@ var serveSpawn = func() (exe string, args []string) { return capsaPath(), []stri
 // pid file is the server's lock: this process takes it, the child inherits it and holds it for its life,
 // so a second start finds it taken. A server that ends before it answers, or one that never answers,
 // leaves no pid file behind.
-func startServer(c *cli) error {
+func startServer(c *cli) (serveState, error) {
+	none := serveState{}
 	home, err := c.serveHome()
 	if err != nil {
-		return fmt.Errorf("serve start: %w", err)
+		return none, fmt.Errorf("serve start: %w", err)
 	}
 	// The system must be able to tell the server from a process that has its pid after it.
 	if _, err := procStart(os.Getpid()); err != nil {
-		return fmt.Errorf("serve start: %w", err)
+		return none, fmt.Errorf("serve start: %w", err)
 	}
 	pidPath, logPath := filepath.Join(home, servePIDName), filepath.Join(home, serveLogName)
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return fmt.Errorf("serve start: the home: %w", err)
+		return none, fmt.Errorf("serve start: the home: %w", err)
 	}
 	pidf, err := os.OpenFile(pidPath, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return fmt.Errorf("serve start: %w", err)
+		return none, fmt.Errorf("serve start: %w", err)
 	}
 	defer func() { _ = pidf.Close() }()
 	if syscall.Flock(int(pidf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		raw, _ := io.ReadAll(pidf)
 		rec, _ := parseServeRecord(raw) // a pid the file does not name is not said
-		fmt.Println(serveStartedLine("already running", rec, c.cfg.HTTPAddr, logPath))
-		return nil
+		return serveState{rec: rec, running: true, log: logPath}, nil
 	}
 	child, err := spawnServer(pidf, logPath)
 	if err != nil {
 		takeAway(pidPath)
-		return fmt.Errorf("serve start: %w", err)
+		return none, fmt.Errorf("serve start: %w", err)
 	}
 	rec := serveRecord{pid: child.Process.Pid}
 	if start, err := procStart(rec.pid); err == nil {
@@ -94,7 +101,7 @@ func startServer(c *cli) error {
 		if err := writeServeRecord(pidf, rec); err != nil {
 			endServer(child)
 			takeAway(pidPath)
-			return fmt.Errorf("serve start: %w", err)
+			return none, fmt.Errorf("serve start: %w", err)
 		}
 	}
 	end := make(chan error, 1)
@@ -102,10 +109,9 @@ func startServer(c *cli) error {
 	if err := awaitServer(c.cfg.HTTPAddr, c.envFile.Path, end); err != nil {
 		endServer(child)
 		takeAway(pidPath)
-		return fmt.Errorf("serve start: %w", err)
+		return none, fmt.Errorf("serve start: %w", err)
 	}
-	fmt.Println(serveStartedLine("started", rec, c.cfg.HTTPAddr, logPath))
-	return nil
+	return serveState{rec: rec, log: logPath}, nil
 }
 
 // spawnServer starts the server: in a session of its own, its standard input closed, its output to the
