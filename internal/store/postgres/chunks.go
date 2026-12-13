@@ -24,6 +24,11 @@ const (
 	chunkPending = `(%[1]s.embedding IS NULL OR %[1]s.embedding_model IS NULL OR %[1]s.embedding_model <> $%[2]d)`
 	// chunkStale: a vector another or no recorded model made. Both are made again.
 	chunkStale = `%[1]s.embedding IS NOT NULL AND (%[1]s.embedding_model IS NULL OR %[1]s.embedding_model <> $%[2]d)`
+	// adoptedFlag is a chunk the adoption flagged for the model — the marker of meta names it: one whose vector
+	// stands at another width under the model's own identity, which the rule by identity leaves out. A flag raised
+	// for another model counts for none but it, and a chunk with no vector is none of it. n is the number of the
+	// parameter that carries the model.
+	adoptedFlag = `(k.embedding IS NOT NULL AND k.pending AND EXISTS (SELECT 1 FROM meta WHERE name = '` + embeddingModelMarker + `' AND value = $%[1]d))`
 )
 
 // CountChunks returns how many chunks the database holds, over every bundle.
@@ -36,14 +41,16 @@ func (s *Store) CountChunks(ctx context.Context) (int64, error) {
 }
 
 // CountPendingChunks returns how many chunks of the bundle — of every bundle when bundleID is "" — are pending for
-// model: no vector, or one another or no recorded model made. With no model named only a missing vector counts.
-// A status read: the exact rule on the chunks, and nothing is written.
+// model: no vector, or one another or no recorded model made, or one an adoption flagged. With no model named only
+// a missing vector counts. A status read: the exact rule on the chunks beside the adoption's flag, and nothing is
+// written.
 func (s *Store) CountPendingChunks(ctx context.Context, bundleID, model string) (int, error) {
 	return s.countChunksWhere(ctx, "count pending chunks", bundleID, model, false)
 }
 
 // CountStaleEmbeddings returns how many chunks of the bundle — of every bundle when bundleID is "" — carry a vector
-// the model did not make: one another model made, or one of no recorded model. Zero when no model is named.
+// the model did not make: one another model made, or one of no recorded model — or one made at another width, which
+// an adoption flagged. Zero when no model is named.
 func (s *Store) CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error) {
 	if model == "" {
 		return 0, nil
@@ -67,6 +74,9 @@ func (s *Store) countChunksWhere(ctx context.Context, op, bundleID, model string
 		if stale {
 			rule = fmt.Sprintf(chunkStale, "k", len(args))
 		}
+		// A vector that carries the store's own identity at another width is pending by the adoption's flag
+		// alone: the rule by identity leaves it out, and vector_dims would read every vector of the table.
+		rule = `(` + rule + ` OR ` + fmt.Sprintf(adoptedFlag, len(args)) + `)`
 	}
 	if len(args) == 0 || bundleID == "" {
 		q += ` WHERE `
@@ -136,18 +146,21 @@ func (s *Store) ListChunksOf(ctx context.Context, conceptID int64, after, limit 
 }
 
 // pendingOfHead and pendingOfOrder are the statement of ListPendingChunksOf around the rule that makes a chunk
-// pending: the chunk with its concept, then the ordinal order.
+// pending: the chunk with its concept, then the ordinal order. The head ends in whether the chunk's vector stands
+// at another width than the store's ($1).
 const (
-	pendingOfHead = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, c.id, c.path, c.version, COALESCE(c.data->>'title', '')
-		FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE k.concept_id = $1 AND `
+	pendingOfHead = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, c.id, c.path, c.version, COALESCE(c.data->>'title', ''),
+	(k.embedding IS NOT NULL AND vector_dims(k.embedding) <> $1)
+	FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE k.concept_id = $2 AND `
 	pendingOfOrder = ` ORDER BY k.ord`
 )
 
 // ListPendingChunksOf returns the chunks of one concept that are pending for model, in ordinal order: what a write
-// of that concept embeds at once. Each carries its concept's path, version and title. The rule is read on the
-// chunks' columns: nothing is written, and no model is adopted. A concept that is not there has none.
+// of that concept embeds at once. Each carries its concept's path, version and title, and whether its vector stands
+// at another width than the store's. The rule is read on the chunks' columns: nothing is written, and no model is
+// adopted. A concept that is not there has none.
 func (s *Store) ListPendingChunksOf(ctx context.Context, conceptID int64, model string) ([]store.PendingChunk, error) {
-	args := []any{conceptID}
+	args := []any{s.dim, conceptID}
 	rule, args := pendingRule("k", model, args)
 	rows, err := s.db.QueryContext(ctx, pendingOfHead+rule+pendingOfOrder, args...)
 	if err != nil {
@@ -163,7 +176,7 @@ func pendingPage(rows *sql.Rows) ([]store.PendingChunk, error) {
 	out := make([]store.PendingChunk, 0)
 	for rows.Next() {
 		var c store.PendingChunk
-		if err := rows.Scan(&c.Ord, &c.Heading, &c.Text, &c.ConceptID, &c.Path, &c.Version, &c.Title); err != nil {
+		if err := rows.Scan(&c.Ord, &c.Heading, &c.Text, &c.ConceptID, &c.Path, &c.Version, &c.Title, &c.OtherWidth); err != nil {
 			return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
 		}
 		out = append(out, c)

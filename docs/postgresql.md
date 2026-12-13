@@ -617,18 +617,34 @@ the concept's version, and writes no audit row. The write is one transaction
 under the adoption's lock, and it stores nothing under a model an adoption
 replaced: a late answer of that model leaves the chunk in the page of the
 adopted one. A chunk with no vector, or one
-another or no recorded model made, is pending.
+another or no recorded model made, is pending. A vector's recorded identity
+carries its width at every width but the first, so a change of the width under
+one model leaves every chunk pending: the next `capsa index` makes every vector
+again at the new width, and until then the search's predicate
+(`vector_dims(embedding) = n`) keeps the old ones out of the ranking.
 
 The page of the pending chunks adopts the model before it is read. An adoption
-is one transaction: every chunk whose vector another model made is flagged
-pending with its place in the page, the vector kept; every concept waits for the
-near pass again; the row `embedding-model` of `meta` names the model, and
-`embedding-model-replaced` the one it replaced. Two adoptions at once read the
-marker in order, under a lock of the transaction: of another model, the second
-names the one the first adopted as the model it replaced; of the same model, the
-second writes nothing. The place is the concept's key and the ordinal in six
-digits, more when the ordinal has more: past six digits the page is not in the
-ordinal's order, but each chunk keeps a place of its own.
+is one transaction: every chunk whose vector another model made, or that stands
+at another width than the store's whatever model made it, is flagged pending
+with its place in the page, the vector kept; every concept waits for the near
+pass again — the ones that carry a vector of another width alone when the model
+stands and only the width changed; the row `embedding-model` of `meta` names the
+model, `embedding-model-replaced` the one it replaced, and `embedding-width` the
+width the adoption judged the vectors at. Two adoptions at once read the markers
+in order, under a lock of the transaction: of another model, the second names
+the one the first adopted as the model it replaced; of the same model at the
+same width, the second writes nothing. The place is the concept's key and the
+ordinal in six digits, more when the ordinal has more: past six digits the page
+is not in the ordinal's order, but each chunk keeps a place of its own.
+
+A vector made before the width was a setting carries the bare name of its
+model, which the store's own identity takes at the first width: the rule by
+identity leaves it out, so the adoption's flag is what makes it pending. The
+counts of the pending and of the stale read that flag beside the rule, for the
+adopted model alone, from the first page on — before it they read the rule
+alone. The page says of each of its rows whether its vector stands at another
+width, and a pass counts the ones it makes again: `capsa index` prints the count
+as `at_another_width`.
 
 ### Pages
 
