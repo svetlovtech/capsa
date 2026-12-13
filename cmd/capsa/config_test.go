@@ -476,6 +476,88 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 	assert.Equal(t, "(not a URL)", redacted)
 }
 
+// The bytes of a masked and of a redacted address are a script's: every answer here is a literal.
+func TestAddressMaskedAsWritten(t *testing.T) {
+	tests := []struct {
+		name     string
+		address  string
+		masked   string
+		redacted string
+		// redactedChanged: a redacted export names the setting as one whose value is to be put back.
+		redactedChanged bool
+	}{
+		{"a password with a character the URL escapes", "http://u:sec%40ret@h:6969", "http://u:***@h:6969", "http://u:<password>@h:6969", true},
+		{"a user without a password", "http://u@h/db", "http://u@h/db", "http://u@h/db", false},
+		{"a user and an empty password", "http://u:@h/db", "http://u:***@h/db", "http://u:<password>@h/db", true},
+		{"not a URL", "host=h password=secret", "(not a URL)", "(not a URL)", true},
+		{"empty", "", "", "", false},
+		{"a port, a path and a query", "postgres://u:p@h:5432/db?sslmode=disable", "postgres://u:***@h:5432/db?sslmode=disable", "postgres://u:<password>@h:5432/db?sslmode=disable", true},
+		{"an IPv6 host in brackets", "postgres://u:p@[::1]:5432/db", "postgres://u:***@[::1]:5432/db", "postgres://u:<password>@[::1]:5432/db", true},
+		{"a user with an escaped @", "http://u%40x:p@h", "http://u%40x:***@h", "http://u%40x:<password>@h", true},
+		{"a user with an escaped :", "http://u%3Ax:p@h", "http://u%3Ax:***@h", "http://u%3Ax:<password>@h", true},
+		{"a user with an escaped /", "http://u%2Fx:p@h", "http://u%2Fx:***@h", "http://u%2Fx:<password>@h", true},
+		{"a user with an escaped space", "http://u%20x:p@h", "http://u%20x:***@h", "http://u%20x:<password>@h", true},
+		{"a user with a letter the URL escapes", "http://m%C3%A9:p@h", "http://m%C3%A9:***@h", "http://m%C3%A9:<password>@h", true},
+		{"a password with an escaped @", "http://u:a%40b@h", "http://u:***@h", "http://u:<password>@h", true},
+		{"a password that holds ***", "http://u:a***b@h", "http://u:***@h", "http://u:<password>@h", true},
+		{"a password that is *** escaped", "http://u:%2A%2A%2A@h", "http://u:***@h", "http://u:<password>@h", true},
+		{"a query that holds *** escaped", "http://u:p@h/db?q=%2A%2A%2A", "http://u:***@h/db?q=***", "http://u:<password>@h/db?q=***", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.masked, maskDSN(tt.address))
+			redacted, changed := redactDSN(tt.address)
+			assert.Equal(t, tt.redacted, redacted)
+			assert.Equal(t, tt.redactedChanged, changed)
+		})
+	}
+}
+
+// The mark is the caller's, whatever its length: the address is written with it as it is.
+func TestAddressMaskedWithAnotherMark(t *testing.T) {
+	const address = "http://u:sec%40ret@h:6969"
+	for _, tt := range []struct{ mark, want string }{
+		{"*", "http://u:*@h:6969"},
+		{"#####", "http://u:#####@h:6969"},
+		{"x", "http://u:x@h:6969"},
+		{"•", "http://u:•@h:6969"},
+		{"a b", "http://u:a b@h:6969"},
+	} {
+		t.Run(tt.mark, func(t *testing.T) {
+			got, changed := dsnWithPassword(address, tt.mark)
+			assert.True(t, changed)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// A list of name=address entries is masked as written: every address as alone, an entry without = kept.
+func TestAddressListMaskedAsWritten(t *testing.T) {
+	tests := []struct {
+		name            string
+		list            string
+		masked          string
+		redacted        string
+		redactedChanged bool
+	}{
+		{"one entry", "work=postgres://u:p@h:5432/work", "work=postgres://u:***@h:5432/work", "work=postgres://u:<password>@h:5432/work", true},
+		{"two entries", "work=postgres://u:p@h/w,notes=postgresql://n@n/notes", "work=postgres://u:***@h/w,notes=postgresql://n@n/notes", "work=postgres://u:<password>@h/w,notes=postgresql://n@n/notes", true},
+		{"no entry with a password", "a=postgresql://n@n/a,b=postgresql://m@n/b", "a=postgresql://n@n/a,b=postgresql://m@n/b", "a=postgresql://n@n/a,b=postgresql://m@n/b", false},
+		{"empty", "", "", "", false},
+		{"an entry without =", "notes", "notes=", "notes=", false},
+		{"an entry whose address is not a URL", "notes=host=h password=secret", "notes=(not a URL)", "notes=(not a URL)", true},
+		{"entries with empty addresses", "work=,notes=", "work=,notes=", "work=,notes=", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.masked, maskDSNList(tt.list))
+			redacted, changed := redactDSNList(tt.list)
+			assert.Equal(t, tt.redacted, redacted)
+			assert.Equal(t, tt.redactedChanged, changed)
+		})
+	}
+}
+
 // check answers one document for every state of the server; a secret never reaches it.
 func TestConfigCheck(t *testing.T) {
 	smoke := smokeBundle(t) // before any runArgs: those change the directory
