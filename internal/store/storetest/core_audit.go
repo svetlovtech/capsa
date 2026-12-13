@@ -26,9 +26,10 @@ func CoreAudit(t *testing.T, newStore Factory) {
 	t.Run("a bundle's creation carries its row", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
-		_, err := r.CreateBundle(ctx, "kb", "Knowledge", "d", "0.3", nil,
+		b, err := r.CreateBundle(ctx, "kb", "Knowledge", "d", "0.3", nil,
 			&store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate, Extra: map[string]any{"slug": "kb"}})
 		require.NoError(t, err)
+		assert.Len(t, b.ID, 36)
 		rows, err := r.RecentAudit(ctx, 10)
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
