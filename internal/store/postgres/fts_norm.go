@@ -247,16 +247,16 @@ func (s *Store) ensureNormIndex(ctx context.Context) error {
 // pageOfConcepts is the concepts of one page of a fill: their keys after the cursor, in key order.
 const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDER BY c.key LIMIT $2`
 
-// chunksWithoutNorm is the chunks of a page's concepts that wait for their normalised words under a rule — none, or
+// chunksWithoutNormSQL is the chunks of a page's concepts that wait for their normalised words under a rule — none, or
 // another rule's: their concept, ordinal, heading and text.
-const chunksWithoutNorm = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'heading', ''), k.text
+const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'heading', ''), k.text
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id
 	WHERE c.id = ANY($1::bigint[]) AND (k.text_norm IS NULL OR k.norm_rule <> $2)
 	ORDER BY c.key, k.ord`
 
-// setTextNorm is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
+// setTextNormSQL is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
 // were made by, only while it has none or another rule's. The count is the chunks it set.
-const setTextNorm = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $4
+const setTextNormSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $4
 	FROM unnest($1::bigint[], $2::int[], $3::text[]) AS v(concept_id, ord, norm)
 	WHERE k.concept_id = v.concept_id AND k.ord = v.ord AND (k.text_norm IS NULL OR k.norm_rule <> $4)`
 
@@ -325,7 +325,7 @@ type normChunk struct {
 // chunksWithoutNorm reads the chunks of the page's concepts that wait for their normalised words, in the order of the
 // concepts' keys and the chunks' ordinals.
 func (s *Store) chunksWithoutNorm(ctx context.Context, ids []int64) ([]normChunk, error) {
-	rows, err := s.db.QueryContext(ctx, chunksWithoutNorm, ids, int16(s.normRule))
+	rows, err := s.db.QueryContext(ctx, chunksWithoutNormSQL, ids, int16(s.normRule))
 	if err != nil {
 		return nil, fmt.Errorf("fill normalised words: %w", mapErr(err))
 	}
@@ -349,7 +349,7 @@ func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error)
 	for i, c := range batch {
 		ids[i], ords[i], norms[i] = c.conceptID, c.ord, normChunkText(c.heading, c.text, s.normRule)
 	}
-	res, err := s.db.ExecContext(ctx, setTextNorm, ids, ords, norms, int16(s.normRule))
+	res, err := s.db.ExecContext(ctx, setTextNormSQL, ids, ords, norms, int16(s.normRule))
 	if err != nil {
 		return 0, fmt.Errorf("fill normalised words: %w", mapErr(err))
 	}
