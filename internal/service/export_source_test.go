@@ -298,3 +298,30 @@ func TestAnImportCountsASourceItCannotFind(t *testing.T) {
 	assert.Equal(t, 1, st.SourcesMissing, "the concept is stored, the source is nowhere")
 	assert.Zero(t, st.SourcesStored)
 }
+
+// An empty source — an empty text file a Document was read from — is stored by the hash as any other: the
+// import does not end on the read of its head, and the plan says the same.
+func TestAnEmptySourceIsStoredByTheHash(t *testing.T) {
+	svc, _ := newService(t, nil)
+	ctx := t.Context()
+	sum := sumOf(nil)
+	dir := writeFiles(t, map[string]string{
+		"spec.md":       "---\ntype: Document\ntitle: Spec\n" + okf.SourceSHAKey + ": " + sum + "\n" + okf.SourceReaderKey + ": txt\n---\nthe text that was read\n",
+		SourceName(sum): "",
+	})
+	plan, err := svc.PlanImport(ctx, dir, "docs", ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, plan.SourcesStored)
+	assert.Zero(t, plan.SourcesMissing)
+
+	st, err := svc.ImportBundle(ctx, "import", dir, "docs", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.SourcesStored, "the empty source is stored by the hash")
+	assert.Zero(t, st.SourcesMissing)
+	meta, rc, err := svc.GetFile(ctx, token(t, svc, store.ScopeRead), "docs", sum)
+	require.NoError(t, err)
+	back, err := io.ReadAll(rc)
+	require.NoError(t, rc.Close())
+	assert.Empty(t, back)
+	assert.EqualValues(t, 0, meta.Size)
+}

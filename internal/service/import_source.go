@@ -111,8 +111,10 @@ func (r *importRun) putSource(ctx context.Context, root *os.Root, sum string) er
 		return fmt.Errorf("import bundle: the source %s: %w", sum, err)
 	}
 	head := make([]byte, sourceHead)
+	// A source shorter than the head is read to its end: an empty one answers io.EOF, and its type is
+	// what no bytes say. The store is asked next, and refuses what it refuses.
 	n, rerr := io.ReadFull(f, head)
-	if rerr != nil && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+	if rerr != nil && !errors.Is(rerr, io.ErrUnexpectedEOF) && !errors.Is(rerr, io.EOF) {
 		return fmt.Errorf("import bundle: the source %s: %w", sum, rerr)
 	}
 	audit := &store.AuditRow{Actor: r.actor, Action: store.ActionBlobPut}
