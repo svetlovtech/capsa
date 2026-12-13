@@ -589,7 +589,7 @@ func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolR
 			continue
 		}
 		if n := utf8.RuneCountInString(value); n > props[name] {
-			return fail(tool, overBoundError(tool, name, n, props[name]))
+			return fail(tool, overBoundError(name, n, props[name]))
 		}
 	}
 	// The values of an object of strings (where), each by its own length: the answer names the argument
@@ -618,7 +618,7 @@ func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolR
 
 // overBoundError words a refusal of an argument over its schema's maxLength,
 // as the schema counts it: in characters.
-func overBoundError(tool, name string, n, bound int) error {
+func overBoundError(name string, n, bound int) error {
 	return fmt.Errorf("%s: %d characters, at most %d", name, n, bound)
 }
 
