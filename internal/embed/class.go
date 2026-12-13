@@ -39,8 +39,8 @@ func Classify(err error) FailureClass {
 	case errors.Is(err, context.DeadlineExceeded):
 		return ClassTimeout
 	}
-	if failed, ok := errors.AsType[*failure](err); ok {
-		return failed.class
+	if failed, ok := errors.AsType[*ClassError](err); ok {
+		return failed.Class
 	}
 	if se, ok := errors.AsType[*statusError](err); ok {
 		switch {
@@ -62,7 +62,10 @@ func Classify(err error) FailureClass {
 	return ClassOther
 }
 
-// failure is an error that is a class and nothing else, so a test double cannot leak a message where a class is promised.
-type failure struct{ class FailureClass }
+// ClassError is an error that is a class and nothing else, so a test double cannot leak a message where a class is promised.
+type ClassError struct {
+	// Class is the failure's class.
+	Class FailureClass
+}
 
-func (e *failure) Error() string { return "embed: provider failed: " + string(e.class) }
+func (e *ClassError) Error() string { return "embed: provider failed: " + string(e.Class) }

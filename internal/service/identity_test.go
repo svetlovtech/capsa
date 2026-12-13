@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
@@ -34,7 +34,7 @@ func TestVectorIdentityCarriesTheWidth(t *testing.T) {
 // at the same width is refused, counted, made again.
 func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 	client := teststore.StoreDim(t, 768)
-	svc := New(client, embed.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(client, embedtest.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 	for _, p := range []string{fixtureDeploy, "restore"} {
@@ -51,7 +51,7 @@ func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, stale)
 
-	svc.embed = &renamedProvider{Provider: embed.NewFake(768), name: fixtureOtherModel}
+	svc.embed = &renamedProvider{Provider: embedtest.NewFake(768), name: fixtureOtherModel}
 	assert.Equal(t, "other-model@768", svc.chunkIdentity())
 	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)

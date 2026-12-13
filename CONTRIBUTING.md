@@ -78,7 +78,7 @@ Who owns which file, how the merges are done and when a worktree is removed:
 - **Tests** run with `-race`. Use [testify](https://github.com/stretchr/testify)
   (`require` to set up, `assert` to check) and table-driven tests
   (`map[string]struct{name, ...}` with `t.Run`). An embedding provider in a test
-  is the deterministic fake in `internal/embed/fake.go`, never the network. A
+  is the deterministic fake in `internal/embed/embedtest/fake.go`, never the network. A
   test that depends on timing, the network or random data is a bug: rewrite it
   against an in-memory or deterministic double.
 - **Errors** are wrapped at package boundaries (`fmt.Errorf("op: %w", err)`) and

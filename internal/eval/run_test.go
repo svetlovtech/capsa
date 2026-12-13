@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -72,7 +73,7 @@ func serviceOf(t *testing.T, withVectors bool) *service.Service {
 	t.Helper()
 	var provider embed.Provider
 	if withVectors {
-		provider = embed.NewFake(store.VectorDim)
+		provider = embedtest.NewFake(store.VectorDim)
 	}
 	return service.New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 }
@@ -312,7 +313,7 @@ var answerable = []Question{set[0], set[1]}
 // reranker behind the two switches of the modes.
 func reranked(t *testing.T, rr rerank.Provider, words, vector bool) *service.Service {
 	t.Helper()
-	return service.New(teststore.Store(t), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
+	return service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
 		service.Config{Reranker: rr, RerankWords: words, RerankVector: vector})
 }
 

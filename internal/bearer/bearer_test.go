@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -102,7 +102,7 @@ func TestWrapAccepts(t *testing.T) {
 // still authenticates, and its other scopes hold. A scope the token never had is refused as before.
 func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	const plaintext = "mem_legacy0000000000000000000000"
 	sum := sha256.Sum256([]byte(plaintext))
 	tok, err := repo.CreateToken(t.Context(), "legacy", hex.EncodeToString(sum[:]), plaintext[:12],
@@ -132,7 +132,7 @@ func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
 // the lookup.
 func TestWrapAdmitsAStoredTokenWhateverItsPrefix(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	stored := []struct{ plaintext, prefix string }{
 		{"mem_legacy00legacy00legacy00legacy00", "mem_legacy00"},
 		{"sk-capsa-minted0000000000000000000000000000", "sk-capsa-"},
@@ -166,7 +166,7 @@ func TestWrapStoreUnavailable(t *testing.T) {
 	writer := mint(t, svc, "writer", store.ScopeWrite)
 	st, db, _ := teststore.StoreOnDB(t)
 	require.NoError(t, db.Close())
-	dead := service.New(st, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	dead := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 
 	var reached bool
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })

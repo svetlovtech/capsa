@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
@@ -35,7 +36,7 @@ func (c *embeddingCounter) Embed(ctx context.Context, texts []string, kind embed
 
 // otherIdentity is the fake under another name: the same vectors, recorded
 // as another model made them.
-type otherIdentity struct{ *embed.Fake }
+type otherIdentity struct{ *embedtest.Fake }
 
 func (otherIdentity) Name() string { return "other" }
 
@@ -60,7 +61,7 @@ var vectorFiles = map[string]string{
 func exportedWithVectors(t *testing.T) (dir string, written int, svc *Service) {
 	t.Helper()
 	ctx := t.Context()
-	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	src, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	dir = writeFiles(t, vectorFiles)
 	_, err := src.ImportBundle(ctx, "agent", dir, "kb", false, false)
 	require.NoError(t, err)
@@ -93,7 +94,7 @@ func TestVectorsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, before.Hits, 1)
 
-	counter := &embeddingCounter{Provider: embed.NewFake(store.VectorDim)}
+	counter := &embeddingCounter{Provider: embedtest.NewFake(store.VectorDim)}
 	dst := vectorService(t, counter)
 	_, err = dst.ImportBundle(ctx, "agent", out, "kb", false, false)
 	require.NoError(t, err)
@@ -139,7 +140,7 @@ func TestVectorsRoundTrip(t *testing.T) {
 // import of it takes every vector.
 func TestVectorsTaskRoundTrip(t *testing.T) {
 	ctx := t.Context()
-	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	src, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	files := map[string]string{
 		"services/chat.md": chatFile,
 		"services/joy.md":  joyFile,
@@ -177,7 +178,7 @@ func TestVectorsTaskRoundTrip(t *testing.T) {
 	require.Positive(t, len(task.Chunks))
 	require.Equal(t, hash(string(file)), task.Hash)
 
-	counter := &embeddingCounter{Provider: embed.NewFake(store.VectorDim)}
+	counter := &embeddingCounter{Provider: embedtest.NewFake(store.VectorDim)}
 	dst := vectorService(t, counter)
 	_, err = dst.ImportBundle(ctx, "agent", out, "kb", false, false)
 	require.NoError(t, err)
@@ -195,7 +196,7 @@ func TestVectorsTaskRoundTrip(t *testing.T) {
 // it is taken whole and the stale one is left pending.
 func TestVectorsImportTailStale(t *testing.T) {
 	ctx := t.Context()
-	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	src, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	dir := writeFiles(t, manyFiles(sidecarVectorsPage+1, "a"))
 	_, err := src.ImportBundle(ctx, "agent", dir, "kb", false, false)
 	require.NoError(t, err)
@@ -214,7 +215,7 @@ func TestVectorsImportTailStale(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(p, append(old, []byte("\nA line added after the export.\n")...), 0o600))
 
-	dst := vectorService(t, embed.NewFake(store.VectorDim))
+	dst := vectorService(t, embedtest.NewFake(store.VectorDim))
 	_, err = dst.ImportBundle(ctx, "agent", out, "kb", false, false)
 	require.NoError(t, err)
 	v, err := dst.ImportVectors(ctx, "kb", out)
@@ -238,7 +239,7 @@ func TestVectorsImportSkipped(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, v.Skipped, "no embeddings model")
 
-	other := vectorService(t, otherIdentity{embed.NewFake(store.VectorDim)})
+	other := vectorService(t, otherIdentity{embedtest.NewFake(store.VectorDim)})
 	_, err = other.ImportBundle(ctx, "agent", out, "kb", false, false)
 	require.NoError(t, err)
 	v, err = other.ImportVectors(ctx, "kb", out)
@@ -248,7 +249,7 @@ func TestVectorsImportSkipped(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, written, bundles[0].Pending, "the chunks are pending as without a sidecar")
 
-	wide := vectorService(t, embed.NewFake(16))
+	wide := vectorService(t, embedtest.NewFake(16))
 	_, err = wide.ImportBundle(ctx, "agent", out, "kb", false, false)
 	require.NoError(t, err)
 	v, err = wide.ImportVectors(ctx, "kb", out)
@@ -257,7 +258,7 @@ func TestVectorsImportSkipped(t *testing.T) {
 
 	// The identity is the file's: a control sequence in it reaches stderr
 	// quoted, never raw.
-	quoted := vectorService(t, embed.NewFake(store.VectorDim))
+	quoted := vectorService(t, embedtest.NewFake(store.VectorDim))
 	dir := t.TempDir()
 	writeSidecar(t, dir, "other\x1b[31m", store.VectorDim)
 	v, err = quoted.ImportVectors(ctx, "kb", dir)
@@ -266,7 +267,7 @@ func TestVectorsImportSkipped(t *testing.T) {
 	require.NotContains(t, v.Skipped+v.Note, "\x1b")
 
 	// No sidecar: the import of today, with a model and without one.
-	novectors := vectorService(t, embed.NewFake(store.VectorDim))
+	novectors := vectorService(t, embedtest.NewFake(store.VectorDim))
 	_, err = novectors.ImportBundle(ctx, "agent", writeFiles(t, vectorFiles), "kb", false, false)
 	require.NoError(t, err)
 	v, err = novectors.ImportVectors(ctx, "kb", t.TempDir())
@@ -291,7 +292,7 @@ func TestVectorsImportStale(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(p, append(old, []byte("\nA line added after the export.\n")...), 0o600))
 
-	dst := vectorService(t, embed.NewFake(store.VectorDim))
+	dst := vectorService(t, embedtest.NewFake(store.VectorDim))
 	_, err = dst.ImportBundle(ctx, "agent", out, "kb", false, false)
 	require.NoError(t, err)
 	v, err := dst.ImportVectors(ctx, "kb", out)
@@ -332,7 +333,7 @@ func writeSidecar(t *testing.T, dir, identity string, dim int, lines ...ConceptV
 func TestVectorsImportRefused(t *testing.T) {
 	ctx := t.Context()
 	out, written, _ := exportedWithVectors(t)
-	dst := vectorService(t, embed.NewFake(store.VectorDim))
+	dst := vectorService(t, embedtest.NewFake(store.VectorDim))
 	_, err := dst.ImportBundle(ctx, "agent", out, "kb", false, false)
 	require.NoError(t, err)
 	stored, _, _, err := dst.repo.ListConceptChunks(ctx, &store.ChunkPage{Slug: "kb", Keys: []string{"kb/guide/print"}})
@@ -358,7 +359,7 @@ func TestVectorsImportRefused(t *testing.T) {
 // the import's secret gate and the prune never read it — whatever it holds.
 func TestVectorsSidecarIsInvisible(t *testing.T) {
 	ctx := t.Context()
-	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	src, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	_, err := src.ImportBundle(ctx, "agent", writeFiles(t, vectorFiles), "kb", false, false)
 	require.NoError(t, err)
 	_, err = src.IndexPass(ctx, 128)
@@ -396,7 +397,7 @@ func TestVectorsSidecarIsInvisible(t *testing.T) {
 
 	// The import's gate reads the files alone; the prune finds no concept
 	// in the sidecar and removes no file.
-	dst := vectorService(t, embed.NewFake(store.VectorDim))
+	dst := vectorService(t, embedtest.NewFake(store.VectorDim))
 	st, err := dst.ImportBundle(ctx, "agent", with, "kb", false, false)
 	require.NoError(t, err, "the sidecar is not stored, and does not refuse the directory")
 	require.Equal(t, len(vectorFiles), st.Concepts)
@@ -478,7 +479,7 @@ func TestVectorsExportStaysInItsBundle(t *testing.T) {
 // the page's.
 func TestVectorsExportWalksEveryPage(t *testing.T) {
 	ctx := t.Context()
-	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	src, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	_, err := src.ImportBundle(ctx, "agent", writeFiles(t, manyFiles(vectorsPage+1, "p")), "kb", false, false)
 	require.NoError(t, err)
 	_, err = src.IndexPass(ctx, 128)
@@ -543,7 +544,7 @@ func vectorsOf(n int) [][]float32 {
 // carries the identity's vector is not written over.
 func TestVectorsVersionGuard(t *testing.T) {
 	ctx := t.Context()
-	src, _ := newService(t, embed.NewFake(store.VectorDim))
+	src, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	dir := writeFiles(t, map[string]string{
 		"guide/two.md": "---\ntype: Guide\ntitle: two\n---\n# One\n\nThe first text.\n\n# Two\n\nThe second text.\n",
 	})
