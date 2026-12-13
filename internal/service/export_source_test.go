@@ -342,6 +342,7 @@ func TestAnEmptySourceIsStoredByTheHash(t *testing.T) {
 	meta, rc, err := svc.GetFile(ctx, token(t, svc, store.ScopeRead), "docs", sum)
 	require.NoError(t, err)
 	back, err := io.ReadAll(rc)
+	require.NoError(t, err)
 	require.NoError(t, rc.Close())
 	assert.Empty(t, back)
 	assert.EqualValues(t, 0, meta.Size)
