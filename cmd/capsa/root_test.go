@@ -20,13 +20,13 @@ import (
 func TestCLILoad(t *testing.T) {
 	clearSettings(t)
 	c := &cli{}
-	err := c.load("stats")
+	err := c.load()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "configuration: CAPSA_DATABASE_URL")
 
 	t.Setenv(envDatabaseURL, "postgres://u:p@db:5432/capsa")
 	t.Setenv(envLogLevel, "debug")
-	require.NoError(t, c.load("stats"))
+	require.NoError(t, c.load())
 	assert.Equal(t, "debug", c.cfg.LogLevel)
 	assert.Equal(t, addrLoopback8116, c.cfg.HTTPAddr, "the defaults are the configuration's")
 	assert.Equal(t, "postgres://u:p@db:5432/capsa", c.cfg.DatabaseURL)
@@ -36,13 +36,13 @@ func TestCLILoad(t *testing.T) {
 	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL=warn\nCAPSA_DATABASE_URL=postgres://from-file@db:5432/capsa\n"), 0o600))
 	t.Setenv("ENV_FILE", env)
 	t.Setenv(envLogLevel, "debug")
-	require.NoError(t, c.load("stats"))
+	require.NoError(t, c.load())
 	assert.Equal(t, "warn", c.cfg.LogLevel, "the file wins")
 	assert.Equal(t, "postgres://from-file@db:5432/capsa", c.cfg.DatabaseURL)
 	assert.Equal(t, capsa.EnvFile{Path: env, Rule: capsa.EnvNamed}, c.envFile, "the file read, and its rule")
 
 	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL\n"), 0o600))
-	err = c.load("stats")
+	err = c.load()
 	require.Error(t, err, "a line that is not KEY=VALUE")
 	assert.Contains(t, err.Error(), "env file")
 	t.Setenv("ENV_FILE", "")
@@ -50,11 +50,11 @@ func TestCLILoad(t *testing.T) {
 	// No file anywhere: the environment alone, and no file is named. A home's file that stands is read,
 	// and the environment wins over it.
 	t.Chdir(t.TempDir())
-	require.NoError(t, c.load("stats"))
+	require.NoError(t, c.load())
 	assert.Equal(t, capsa.EnvFile{Rule: capsa.EnvNone}, c.envFile)
 	require.NoError(t, os.Unsetenv(envLogLevel)) // what the environment does not hold
 	home := homeWithEnvFile(t, "CAPSA_DATABASE_URL=postgres://home-file@db:5432/capsa\nCAPSA_LOG_LEVEL=error\n")
-	require.NoError(t, c.load("stats"))
+	require.NoError(t, c.load())
 	assert.Equal(t, "error", c.cfg.LogLevel, "what the environment does not hold comes from the home's file")
 	assert.Equal(t, "postgres://from-file@db:5432/capsa", c.cfg.DatabaseURL, "the environment's value — the earlier file's — wins over the home's file")
 	assert.Equal(t, capsa.EnvFile{Path: home, Rule: capsa.EnvHome}, c.envFile)

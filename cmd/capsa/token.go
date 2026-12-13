@@ -202,7 +202,7 @@ func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *strin
 	if _, err := tokenLife(tokenExpires); err != nil {
 		return usagef("%v", err)
 	}
-	return c.load(cmd.Name())
+	return c.load()
 }
 
 // printTokenCreated prints a minted token, its secret shown once, as one document.

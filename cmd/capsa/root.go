@@ -48,7 +48,7 @@ func newRootCmd() *cobra.Command {
 			if cmd.Parent() == nil {
 				return nil // the root itself only prints help
 			}
-			return c.load(cmd.Name())
+			return c.load()
 		},
 		PersistentPostRun: func(_ *cobra.Command, _ []string) {
 			c.close()
@@ -66,7 +66,7 @@ func newRootCmd() *cobra.Command {
 
 // load reads the configuration. LoadConfigFrom finds the env file: the one ENV_FILE names, else .env of the
 // working directory, else the default home's — each when it stands.
-func (c *cli) load(_ string) error {
+func (c *cli) load() error {
 	cfg, envFile, err := capsa.LoadConfigFrom(os.Getenv("ENV_FILE"))
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)

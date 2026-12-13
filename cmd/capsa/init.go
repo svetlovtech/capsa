@@ -1010,7 +1010,7 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	if err := os.Setenv("ENV_FILE", envPath); err != nil {
 		return stop("configuration", err)
 	}
-	if err := c.load(cmd.Name()); err != nil {
+	if err := c.load(); err != nil {
 		return stop("configuration", err)
 	}
 	switch mode {
