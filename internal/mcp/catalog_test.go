@@ -393,6 +393,7 @@ func TestParameterRatchet(t *testing.T) {
 		toolMemoryWhoami:    {"", ""},
 		toolMemoryEdit:      {hintBundlePath, "bundle path section"},
 		toolMemoryStore:     {"bundle items path", keyBundle}, // a concept, or a list of them: one shape or the other
+		toolAttach:          {keyBundle, keyBundle},           // a URL or a path, each described; the two together is the handler's refusal
 		toolMemoryDeprecate: {hintBundlePath, hintBundlePath},
 		toolOKFLint:         {"", ""},
 		toolMemoryHealth:    {"", ""}, // a bundle named or none; a review's page when a reason is named — review says it needs bundle
@@ -434,8 +435,8 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 20, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items
-	assert.Equal(t, 10, withBundle, "the tools that require bundle")         // 9 + task_note
+	assert.Equal(t, 21, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle
+	assert.Equal(t, 11, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach
 }
 
 // catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for
