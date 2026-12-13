@@ -220,14 +220,14 @@ func runRangeSuite(t *testing.T, open DatedStore, b rangeBounds) {
 				require.NoError(t, err, "%s: %s", m.name, rng.name)
 				require.Len(t, narrowed, 1, "%s: %s: the limit", m.name, rng.name)
 				assert.Contains(t, want, narrowed[0].Path, "%s: %s: the limit spends itself on a kept concept", m.name, rng.name)
-				restricted := &store.Filter{BundleIDs: []string{ops.ID}}
-				b.set(restricted, after, before)
-				inRange, err := m.run(restricted, 50)
-				require.NoError(t, err, "%s: the restriction inside the range", m.name)
-				require.Len(t, inRange, concepts/10, "%s: the restriction holds inside the range", m.name)
-				for i := range inRange {
-					assert.Equal(t, slugOps, inRange[i].BundleSlug, "%s: the restriction holds inside the range", m.name)
-				}
+			}
+			restricted := &store.Filter{BundleIDs: []string{ops.ID}}
+			b.set(restricted, after, before)
+			inRange, err := m.run(restricted, 50)
+			require.NoError(t, err, "%s: the restriction inside the range", m.name)
+			require.Len(t, inRange, concepts/10, "%s: the restriction holds inside the range", m.name)
+			for i := range inRange {
+				assert.Equal(t, slugOps, inRange[i].BundleSlug, "%s: the restriction holds inside the range", m.name)
 			}
 			none := &store.Filter{}
 			b.set(none, noneAfter, time.Time{})
