@@ -116,9 +116,16 @@ func (s *Service) hashAsExported(ctx context.Context, repo store.Store, lines []
 	return nil
 }
 
+// inputHash is the hash of the text a chunk is embedded as (chunkInput):
+// what a sidecar's record carries beside its vector, and what the import
+// compares the stored chunk's text by.
+func (s *Service) inputHash(heading, text, title string) string {
+	return hash(s.chunkInput(&store.PendingChunk{Heading: heading, Text: text, Title: title}))
+}
+
 // vectorsLineOf is a concept's line: its content's hash as stored, and a
 // record a chunk the identity made — the hash of the text it was embedded
-// as (chunkInput) and the vector.
+// as (inputHash) and the vector.
 func (s *Service) vectorsLineOf(c *store.ConceptChunks) ConceptVectors {
 	line := ConceptVectors{Path: c.Path, Hash: c.Hash}
 	for i := range c.Chunks {
@@ -126,7 +133,7 @@ func (s *Service) vectorsLineOf(c *store.ConceptChunks) ConceptVectors {
 			continue // the identity's chunks alone are in the page
 		}
 		line.Chunks = append(line.Chunks, VectorRecord{Ord: c.Chunks[i].Ord,
-			Input: hash(s.chunkInput(&store.PendingChunk{Heading: c.Chunks[i].Heading, Text: c.Chunks[i].Text, Title: c.Title})),
+			Input: s.inputHash(c.Chunks[i].Heading, c.Chunks[i].Text, c.Title),
 			V:     encodeVector(c.Chunks[i].Vector)})
 	}
 	return line
@@ -351,7 +358,7 @@ func (s *Service) matchVectors(line *ConceptVectors, vecs [][]float32, stored *s
 		switch {
 		case !ok:
 			st.Refused++
-		case hash(s.chunkInput(&store.PendingChunk{Heading: c.Heading, Text: c.Text, Title: stored.Title})) != line.Chunks[i].Input:
+		case s.inputHash(c.Heading, c.Text, stored.Title) != line.Chunks[i].Input:
 			st.Stale++
 		case c.Model == identity:
 			st.Kept++
