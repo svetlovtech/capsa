@@ -499,7 +499,15 @@ function useSource(slug, path, body) {
       live = false
     }
   }, [slug, path])
+  return sourceView(source, slug, path, body)
+}
+
+// sourceView is what Source is given for the door's answer: nothing for none;
+// a source the store does not hold as it stands — it has no type — before one
+// asks it for one; and the facts of a source that stands.
+export function sourceView(source, slug, path, body) {
   if (!source) return null
+  if (source.missing) return { ...source, slug }
   // The type as the door answers it is the fact; its base names the file.
   const base = source.type.split(';')[0].trim()
   return {

@@ -41,13 +41,14 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
 import { MissList } from '../../src/misses.jsx'
-import { Reader, Source, sourceKeys, sourceName } from '../../src/reader.jsx'
+import { Reader, Source, sourceKeys, sourceName, sourceView } from '../../src/reader.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
 }
 export function source(answer) {
   return renderToString(createElement(Source, { source: answer })).replaceAll('<!-- -->', '')
 }
+export const view = sourceView
 export function reader(body) {
   return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain' }))
 }
@@ -165,6 +166,15 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const absentSource = drawSource({ slug: 'notes', sha256: doorSum, reader: 'pdftotext', missing: true })
   assert.match(absentSource, /^<section class="source" aria-labelledby="source-[A-Za-z0-9]+"><h3 id="source-[A-Za-z0-9]+" class="source-title">The original<\/h3><p class="help">The original is not stored here:[^<]*<\/p><\/section>$/)
   assert.doesNotMatch(absentSource, /<a |download=|<dl/)
+  // The reader's own view of a door's answer. A source the store does not hold
+  // — the door's 404 — has no type: it is given back as it stands, no name is
+  // read from a type it has not, and the panel says the original is absent.
+  const view = (answer, onRetry) => bundle.view(answer, 'notes', 'docs/invoice.md', 'text of the concept', onRetry)
+  assert.equal(view(null), null)
+  const absent = view({ sha256: doorSum, reader: 'pdftotext', missing: true })
+  assert.equal(absent.missing, true)
+  assert.equal(absent.name, undefined)
+  assert.equal(bundle.source(absent), absentSource)
   // The two keys of a frontmatter, and the name a saved original takes.
   assert.deepEqual(bundle.keys(`type: Document\nstatus: stable\nx-capsa-source-sha256: ${doorSum}\nx-capsa-source-reader: pdftotext\n`), { sha256: doorSum, reader: 'pdftotext' })
   assert.equal(bundle.keys(`type: Note\nx-capsa-source-sha256: ${doorSum}\n`), null)
