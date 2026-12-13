@@ -47,6 +47,8 @@
 - **store** — what no path reaches is gone from the store's package: `Millis`, a name over `time.Time.UnixMilli` that two tests read alone; `validVector`, the rule of a storable vector written again beside the store's own on PostgreSQL; and the suite's family of the pulse, which no test ran. No answer changes.
 - **service** — the directory an export writes is opened one way, and both doors of an export in step with the change feed read the feed through one method and walk what it read, and the resolution of a write's bundle has a name of its own; nothing a user sees changes.
 - **service** — the sidecar of an export is read and written through one value a line, each record carrying its vector, and the map's edges are deduped once: the files and the answers are the same bytes.
+- **indexing** — a write stores the vectors of its concept's pending chunks through the pass's one function, which refuses a provider's short answer before the store is asked; a batch's default figure has a name; and a failed read of the indexing totals names its walk once in its error, where it named it twice.
+- **service** — the manifest's helpers have a file of their own, a bundle's record travels as one value, and a new bundle's record is made once, at the version `okf` names; nothing a client reads changes.
 
 ### Fixed
 
