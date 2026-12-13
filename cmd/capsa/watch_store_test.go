@@ -227,7 +227,7 @@ func TestWatchTakesFromTheStore(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, before, after, "the state is kept: the pass is taken again")
 	})
-	t.Run("a Document's source the export carries is written into the folder", func(t *testing.T) {
+	t.Run("a Document's source the export carries is written under the Document's name", func(t *testing.T) {
 		st := syncSetup(t)
 		source := "%PDF-1.7 the file a Document's text was read from\n"
 		digest := sha256.Sum256([]byte(source))
@@ -239,9 +239,11 @@ func TestWatchTakesFromTheStore(t *testing.T) {
 		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 		require.Equal(t, exitOK, code, out.stderr)
 		assert.Contains(t, out.stderr, "from the store 2 written, 0 conflicts, 0 left, 0 taken to .trash/")
-		got, there := st.textOf(t, service.SourceName(sum))
-		require.True(t, there, "the source is under files/, by its hash")
+		got, there := st.textOf(t, "d.pdf")
+		require.True(t, there, "the source is beside the Document's file, under its own name")
 		assert.Equal(t, source, got)
+		_, there = st.textOf(t, service.SourceName(sum))
+		assert.False(t, there, "and never as an export names one")
 		st.close()
 	})
 }
