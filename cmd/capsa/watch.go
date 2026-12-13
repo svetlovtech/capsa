@@ -93,6 +93,10 @@ type watchState struct {
 	// Gone is, for a path the folder no longer holds, the hash of what was last sent for it: the store's
 	// own copy of it — seen again by an export of the watch's import — is never written back.
 	Gone map[string]string `json:"gone,omitempty"`
+	// Remote is, for a path, the SHA-256 of the store's file as the last pass saw it — what the watch sent
+	// for it, or what an export gave. In the Obsidian way a note is never the store's bytes, so this alone
+	// says whether the store changed a concept or holds the watch's own send.
+	Remote map[string]string `json:"remote,omitempty"`
 }
 
 // loadWatchState reads the state file; none, or one that is not the state's, is an empty state — and is
@@ -110,6 +114,9 @@ func loadWatchState(path string) (watchState, bool, error) {
 	whole := json.Unmarshal(data, &read) == nil && read.Version == watchStateVersion && read.Files != nil
 	if !whole {
 		return st, false, nil
+	}
+	if read.Remote == nil {
+		read.Remote = map[string]string{}
 	}
 	return read, true, nil
 }
@@ -315,22 +322,19 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	if w.afterWalk != nil {
 		w.afterWalk()
 	}
-	synced := w.state.Files
-	if w.from == "" {
-		// The feed first: what comes from the store is in the folder — and known to the store — before
-		// anything of the folder goes to it. The Obsidian way writes nothing back yet.
-		synced = maps.Clone(w.state.Files)
-		c, err := w.pull(ctx, &now, synced)
-		if err == nil {
-			err = w.send(ctx, &c, &now)
-		}
-		if err != nil {
-			n.took = time.Since(started)
-			return n, err
-		}
-		n, n.store = compare(synced, now), c
-		n.took, n.unread = time.Since(started), now.unread
+	// The feed first: what comes from the store is in the folder — and known to the store — before
+	// anything of the folder goes to it. In the Obsidian way a note that stands is never written over; the
+	// pull counts what it left and the folder's change still goes.
+	synced := maps.Clone(w.state.Files)
+	c, err := w.pull(ctx, &now, synced)
+	if err == nil {
+		err = w.send(ctx, &c, &now)
 	}
+	if err != nil {
+		n.took = time.Since(started)
+		return n, err
+	}
+	n, n.store = compare(synced, now), c
 	if n.sent == 0 && n.gone == 0 {
 		// Nothing to send.
 		w.follow(synced, now.sums)
@@ -369,6 +373,12 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 			"what an import gave", st.Prune.WouldDelete))
 	}
 	w.follow(synced, now.sums)
+	// What the archive carried is what the store holds for it: a note the person lets go is not brought
+	// back by the store's own copy.
+	if w.state.Remote == nil {
+		w.state.Remote = map[string]string{}
+	}
+	maps.Copy(w.state.Remote, pack.sent)
 	return n, w.save()
 }
 
@@ -737,7 +747,10 @@ the cursor. The store's version is written to name.conflict.md beside, its first
 change it was and when; the folder's version goes to the store through the concept's door, with the
 version the store stands at. Your file is as you left it; the conflict file is never sent to the store,
 and goes when you delete it. A third change is refused by the door and is the next pass's conflict. In
-the Obsidian way nothing is written back yet.
+the Obsidian way a note that stands is never written over: no note comes back from the store as it was
+written. A concept the vault lacks is written, a file the watch itself wrote is written over when the
+store changes it, a person's note the store changed is left and counted, and a conflict's folder version
+goes to the store converted.
 
 --once is one pass and exit 0: the way of a cron. --dry-run walks and reports, and sends nothing. Ctrl-C
 ends the pass in flight. A server not reached is asked again, with a backoff to 60 s. A token the server

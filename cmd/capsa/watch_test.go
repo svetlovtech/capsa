@@ -680,7 +680,8 @@ func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
 		moved string
 		then  []string
 		// after is what the pass and the next one send, in the plain way; afterVault in the Obsidian way,
-		// where the vault is scanned again at the pack and a file new since the walk goes in with them.
+		// where the vault is scanned again at the pack and a file new since the walk goes in with them, and
+		// the next pass finds it in the store and sends nothing.
 		after, afterVault [][]string
 	}{
 		{name: "a file gone", under: func(t *testing.T, st *watchStand) {
@@ -695,12 +696,12 @@ func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
 			t.Helper()
 			st.put(t, map[string]string{"new.md": "# New\n"})
 		}, after: [][]string{{"a.md", "notes/b.md"}, {"a.md", "new.md", "notes/b.md"}},
-			afterVault: [][]string{{"a.md", "new.md", "notes/b.md"}, {"a.md", "new.md", "notes/b.md"}}},
+			afterVault: [][]string{{"a.md", "new.md", "notes/b.md"}}},
 		{name: "a file new in a subdirectory", under: func(t *testing.T, st *watchStand) {
 			t.Helper()
 			st.put(t, map[string]string{"notes/new.md": "# New\n"})
 		}, after: [][]string{{"a.md", "notes/b.md"}, {"a.md", "notes/b.md", "notes/new.md"}},
-			afterVault: [][]string{{"a.md", "notes/b.md", "notes/new.md"}, {"a.md", "notes/b.md", "notes/new.md"}}},
+			afterVault: [][]string{{"a.md", "notes/b.md", "notes/new.md"}}},
 	}
 	for _, from := range []string{"", service.FromObsidian} {
 		for _, c := range cases {
@@ -731,9 +732,17 @@ func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
 				require.NoError(t, err)
 				st.close()
 				_, archives, queries := st.door.kept()
-				assert.Len(t, queries, 3)
+				asked := 3
+				if from != "" {
+					asked = 2 // the store is read first, and its reading of the vault finds the move before the pack
+				}
+				assert.Len(t, queries, asked)
 				for _, q := range queries {
 					assert.Equal(t, "prune=true", q)
+				}
+				if from != "" && c.moved != "" {
+					assert.Equal(t, [][]string{c.then}, archives[1:], "nothing was posted under the move; the next pass sends what its own walk saw")
+					return
 				}
 				if c.moved != "" {
 					assert.Equal(t, [][]string{{"a.md", "notes/b.md"}, nil, c.then}, archives,

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -66,11 +67,13 @@ type feed struct {
 // put is one file the pass sends through the concept's door: the folder's version of a note changed on
 // both sides. The version is the one the feed's last row named for the path — the version the store stood
 // at when the export was made — and is sent as expected_version, so a third change is refused and never
-// overwritten. A path no row names has none.
+// overwritten. A path no row names has none. In the Obsidian way data is the note converted, as the
+// archive would carry it; in the plain way the file's own bytes are read at the send.
 type put struct {
 	name    string
 	version int
 	named   bool
+	data    []byte
 }
 
 // storeCounts is what a pass took from the store: the files written into the folder, the conflicts — a
@@ -84,6 +87,13 @@ type storeCounts struct {
 	conflicts              int
 	// puts are the conflicts' folder versions, to send before anything else leaves.
 	puts []put
+	// remote is the store's file of a path as this pass saw it, by name: the state's as the pass began,
+	// and what the export and the concept's door gave since. It becomes the state's after a pass that
+	// completed.
+	remote map[string]string
+	// vault is the vault converted this pass, by a file's name, and converted says it was read: once a pass.
+	vault     map[string][]byte
+	converted bool
 	// cursor is the head the export named: where the next pass reads the feed from.
 	cursor int64
 	// asked says an export was read: the pass has a line of its own.
@@ -128,6 +138,9 @@ func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]strin
 		since = 0
 	}
 	c.asked = true
+	if c.remote = maps.Clone(w.state.Remote); c.remote == nil {
+		c.remote = map[string]string{}
+	}
 	q := url.Values{keySince: {strconv.FormatInt(since, 10)}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.cl.bundleURL(w.slug, "export", q), http.NoBody)
 	if err != nil {
@@ -161,7 +174,7 @@ func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]strin
 		return c, fmt.Errorf("watch %s: %w", w.slug, errNotRoute("it ends early"))
 	}
 	c.cursor = h.Cursor
-	w.state.Cursor = h.Cursor
+	w.state.Cursor, w.state.Remote = h.Cursor, c.remote
 	return c, nil
 }
 
@@ -267,6 +280,9 @@ func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, syn
 // a folder that let the file go, is written nowhere: the person's delete stands and there is no loop.
 // Anything else is the store's alone and is written.
 func (w *watch) takeFile(name string, data []byte, now *snapshot, synced map[string]string, row *change, c *storeCounts) error {
+	if w.from != "" {
+		return w.takeNote(name, data, now, synced, row, c)
+	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	have, there := now.sums[name]
@@ -283,7 +299,7 @@ func (w *watch) takeFile(name string, data []byte, now *snapshot, synced map[str
 			return err
 		}
 		c.conflicts++
-		c.puts = append(c.puts, put{name: name, version: row.Version, named: row != nil})
+		c.puts = append(c.puts, put{name: name, version: versionOf(row), named: row != nil})
 		synced[name] = have // the store will hold it as the folder has it: nothing more to send
 	case !there && (synced[name] == digest || w.state.Gone[name] == digest):
 		c.left++
@@ -361,7 +377,10 @@ func (w *watch) ownConflict(name string) (bool, error) {
 // conflict again.
 func (w *watch) send(ctx context.Context, c *storeCounts, now *snapshot) error {
 	for _, p := range c.puts {
-		data, err := w.bytesOf(p.name, now)
+		data, err := p.data, error(nil)
+		if data == nil {
+			data, err = w.bytesOf(p.name, now)
+		}
 		if err != nil {
 			return err
 		}
