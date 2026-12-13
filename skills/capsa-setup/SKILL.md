@@ -130,7 +130,7 @@ Each in one line; the cause and the rest of the fix are in [docs/troubleshooting
 
 | What you see | What to do |
 |---|---|
-| `404` from `/admin/` | The console answers a loopback peer under a loopback name in `Host` alone: open `server.console_url` on the host itself, through a tunnel to it, or a proxy on the same host that sends a loopback `Host` — one that passes the browser's name on gets 404. |
+| `404` from `/admin/`, or `429` from the login for everybody behind a proxy | The console answers a loopback peer under a loopback name in `Host` alone: open `server.console_url` on the host itself, through a tunnel to it, or a proxy on the same host that sends a loopback `Host` — one that passes the browser's name on gets 404. Behind that proxy every browser is one caller to the login's throttle: name the proxy's address alone in `CAPSA_TRUSTED_PROXIES` (never a network a browser reaches capsa from), and the proxy must append the address it saw ([docs/hardening.md](../../docs/hardening.md)). |
 | `401` from `/mcp` | `Authorization: Bearer <token>` exactly; a revoked or unknown token: `capsa token create` again. |
 | Search finds nothing, `"mode": "fts"` | No embeddings endpoint, or chunks still pending: `capsa stats` shows `pending`; set the endpoint in the env file, restart, `capsa index`. |
 | The import's gate: `the directory holds what looks like a secret` | Move the line out of the bundle or `-e FILE`; `--allow-secrets` only when the owner says so. |
