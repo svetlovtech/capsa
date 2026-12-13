@@ -224,6 +224,13 @@ func TestInitDatabaseViewCarriesNoAddress(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"status":"restart","role":"capsa","database":"capsa","version":"17.6","preload_value":"pg_textsearch"}`, string(raw))
 	require.NotContains(t, string(raw), "postgres://")
+
+	// A role that stands without the right to make a database: the document carries the grant, and no address.
+	v = initDatabaseView{Status: initDatabaseKept, Role: initDatabaseRole, Grant: "ALTER ROLE " + initDatabaseRole + " CREATEDB"}
+	raw, err = json.Marshal(v)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"status":"kept","role":"capsa","grant":"ALTER ROLE capsa CREATEDB"}`, string(raw))
+	require.NotContains(t, string(raw), "postgres://")
 }
 
 func TestInitDatabaseViewNoteNamesWhatAPersonDoesNext(t *testing.T) {
@@ -242,6 +249,13 @@ func TestInitDatabaseViewNoteNamesWhatAPersonDoesNext(t *testing.T) {
 	v = initDatabaseView{Status: initDatabaseLine, PreloadValue: "pg_stat_statements, pg_textsearch"}
 	v.note(&b)
 	require.Contains(t, b.String(), "on its command line")
+
+	// A role that stands without the right: one line, naming the statement an administrator runs.
+	b.Reset()
+	v = initDatabaseView{Status: initDatabaseKept, Role: initDatabaseRole, Grant: "ALTER ROLE " + initDatabaseRole + " CREATEDB"}
+	v.note(&b)
+	require.Equal(t, "database: the role capsa may not make a database, which a base of its own needs (CAPSA_DATABASE_PER_BASE, on by default); an administrator runs: ALTER ROLE capsa CREATEDB\n",
+		b.String())
 
 	for _, status := range []string{initDatabaseReady, initDatabaseMade, initDatabaseKept, ""} {
 		b.Reset()

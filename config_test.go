@@ -143,7 +143,7 @@ func TestDatabasePerBaseConfig(t *testing.T) {
 	withDatabase(t)
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
-	assert.False(t, cfg.DatabasePerBase, "unset is off")
+	assert.True(t, cfg.DatabasePerBase, "unset is on")
 
 	t.Setenv(envDatabasePerBase, "on")
 	cfg, err = LoadConfig("")

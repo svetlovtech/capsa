@@ -155,7 +155,7 @@ type Config struct {
 	// them; nil when none is named.
 	Databases []Database
 	// DatabasePerBase is whether a base made from now on lives in a database of its own in the instance of the home
-	// (CAPSA_DATABASE_PER_BASE, off by default). The home — the database CAPSA_DATABASE_URL names — keeps the
+	// (CAPSA_DATABASE_PER_BASE, on by default). The home — the database CAPSA_DATABASE_URL names — keeps the
 	// installation: the accounts, the tokens and the registry of bases, whose row names the base's database. Off,
 	// nothing changes on any path: a base lives in the home, as every base did before the setting stood.
 	DatabasePerBase bool
@@ -749,15 +749,15 @@ func (c *Config) readTrustedProxies() error {
 	return nil
 }
 
-// envDatabasePerBase names the switch of a base's database of its own: on or off, off by default.
+// envDatabasePerBase names the switch of a base's database of its own: on or off, on by default.
 const envDatabasePerBase = "CAPSA_DATABASE_PER_BASE"
 
 // readDatabases reads the table of named databases — name=address, apart by commas — and whether a base made from
-// now on lives in a database of its own. Unset or empty: no other database, and every base in the home. A refusal
+// now on lives in a database of its own. Unset or empty: no other database, and every base in a database of its own. A refusal
 // names the setting and the name, never an address: one may carry a password.
 func (c *Config) readDatabases() error {
 	c.Databases = nil
-	perBase, err := switchEnv(envDatabasePerBase, false)
+	perBase, err := switchEnv(envDatabasePerBase, true)
 	if err != nil {
 		return err
 	}
@@ -1222,8 +1222,8 @@ var errTemplateRefused = errors.New("the role may not make a database")
 
 // EnsureTemplate stands the template database — the one a base's own is made from — at the head of the migrations when
 // a base may live in a database of its own (CAPSA_DATABASE_PER_BASE); with the setting off nothing is asked. Missing, it is
-// made from template0 with both extensions, as capsa init makes them, by a role that may; one that may not — NOCREATEDB, as
-// capsa init makes it — leaves it missing, and the making of a base is refused then with store.TemplateStatements. Whatever
+// made from template0 with both extensions, as capsa init makes them, by a role that may; one that may not — a role capsa init
+// made before it gave CREATEDB, or one an administrator withheld the right from — leaves it missing, and the making of a base is refused then with store.TemplateStatements. Whatever
 // stands is opened once, as every database of an installation is, and closed at once: the server refuses a copy from a
 // template another session holds. Nothing here fails a start: what could not be done is one line with no address, and a
 // template made half-way is dropped.

@@ -87,6 +87,9 @@ type initDatabaseView struct {
 	PreloadValue string `json:"preload_value,omitempty"`
 	// Packages names the extensions whose files the server does not carry.
 	Packages []string `json:"packages,omitempty"`
+	// Grant is the one statement an administrator runs when a role capsa init made stands without the right to make
+	// a database — CAPSA_DATABASE_PER_BASE, on by default, needs it. capsa never alters a role that stands.
+	Grant string `json:"grant,omitempty"`
 }
 
 // The statuses of the view.
@@ -143,6 +146,9 @@ func prepareExistingDatabase(ctx context.Context, dsn, kept string, opt initData
 	if err := facts.foreign(opt); err != nil {
 		return initDatabase{}, err
 	}
+	if facts.roleOurs && !facts.createdb {
+		res.View.Grant = "ALTER ROLE " + opt.Role + " CREATEDB"
+	}
 	if absent := facts.absent(); len(absent) > 0 {
 		res.View.Packages = absent
 		return res, &initPackagesError{Extensions: absent, Version: facts.version}
@@ -185,6 +191,7 @@ func prepareExistingDatabase(ctx context.Context, dsn, kept string, opt initData
 	} else {
 		res.View.Status = initDatabaseMade
 	}
+	res.View.note(w)
 	return res, nil
 }
 
@@ -201,7 +208,9 @@ type initServerFacts struct {
 	installed map[string]string
 	role      bool
 	roleOurs  bool
-	database  bool
+	// createdb says whether the role may make a database (CREATEDB).
+	createdb bool
+	database bool
 	// databaseOurs says the database carries the mark; its owner is compared apart.
 	databaseOurs  bool
 	databaseOwner string
@@ -262,8 +271,8 @@ func readInitServer(ctx context.Context, admin *sql.DB, dsn string, opt initData
 // init's.
 func (f *initServerFacts) readNames(ctx context.Context, admin *sql.DB, opt initDatabaseOptions) error {
 	marked := false
-	err := admin.QueryRowContext(ctx, `SELECT COALESCE(shobj_description(oid, 'pg_authid'), '') = $2 FROM pg_roles WHERE rolname = $1`,
-		opt.Role, initDatabaseMark).Scan(&marked)
+	err := admin.QueryRowContext(ctx, `SELECT COALESCE(shobj_description(oid, 'pg_authid'), '') = $2, rolcreatedb FROM pg_roles WHERE rolname = $1`,
+		opt.Role, initDatabaseMark).Scan(&marked, &f.createdb)
 	switch {
 	case err == nil:
 		f.role, f.roleOurs = true, marked
@@ -401,14 +410,15 @@ func initRolePassword(keptPassword string) (password string, shown bool, err err
 	return password, true, nil
 }
 
-// makeRole makes the role. It may log in, and may do nothing a superuser, a maker of roles or a maker of databases
-// does. The mark says it is capsa init's.
+// makeRole makes the role: it may log in, and may make a database — a base lives in one of its own by default — and
+// does nothing a superuser or a maker of roles does. The mark says it is capsa init's. A role that stands is made
+// by nothing here: capsa never widens a right an administrator may have withheld, and the view names the grant.
 func (p *initPreparer) makeRole(ctx context.Context, password string) error {
 	stored, err := initStoredPassword(password)
 	if err != nil {
 		return err
 	}
-	if err := initExec(ctx, p.admin, "make the role "+p.opt.Role, `CREATE ROLE "`+p.opt.Role+`" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '`+stored+`'`); err != nil {
+	if err := initExec(ctx, p.admin, "make the role "+p.opt.Role, `CREATE ROLE "`+p.opt.Role+`" LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION PASSWORD '`+stored+`'`); err != nil {
 		return err
 	}
 	return initExec(ctx, p.admin, "mark the role "+p.opt.Role, `COMMENT ON ROLE "`+p.opt.Role+`" IS '`+initDatabaseMark+`'`)
@@ -541,9 +551,13 @@ func (p *initPreparer) setPassword(ctx context.Context, password string) error {
 	return initExec(ctx, p.admin, "set the password of the role "+p.opt.Role, `ALTER ROLE "`+p.opt.Role+`" WITH PASSWORD '`+stored+`'`)
 }
 
-// note says on w what a person does next, when the server is to be started again. The view's status says whether it
-// was told to.
+// note says on w what a person does next: to start the server again, or to grant a role that stands the right a
+// base's database needs. The view's status and its grant say whether anything is.
 func (v *initDatabaseView) note(w io.Writer) {
+	if v.Grant != "" {
+		_, _ = fmt.Fprintf(w, "database: the role %s may not make a database, which a base of its own needs (CAPSA_DATABASE_PER_BASE, on by default); an administrator runs: %s\n",
+			v.Role, v.Grant)
+	}
 	switch v.Status {
 	case initDatabaseRestart:
 		_, _ = fmt.Fprintf(w, "database: restart the PostgreSQL server (`systemctl restart postgresql` on a systemd server; a managed instance: "+

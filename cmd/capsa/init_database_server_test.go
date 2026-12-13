@@ -152,6 +152,7 @@ func TestInitDatabasePreparesAnEmptyServer(t *testing.T) {
 	admin := adminOf(t, p.URL)
 	require.True(t, roleExists(t, admin, opt.Role))
 	require.True(t, databaseExists(t, admin, opt.Database))
+	roleAttributes(t, admin, opt.Role)
 	var mark string
 	require.NoError(t, admin.QueryRowContext(t.Context(),
 		`SELECT COALESCE(shobj_description((SELECT oid FROM pg_roles WHERE rolname = $1), 'pg_authid'), '')`,
@@ -180,6 +181,58 @@ func TestInitDatabasePreparesAnEmptyServer(t *testing.T) {
 	st, err := postgres.New(t.Context(), db)
 	require.NoError(t, err, "a second start makes nothing and is answered again")
 	require.NoError(t, st.Close())
+}
+
+// roleAttributes reads the role's rights from pg_roles: it may log in and make a database — a base lives in one of
+// its own by default — and is neither a superuser nor a maker of roles nor one that replicates.
+func roleAttributes(t *testing.T, admin *sql.DB, role string) {
+	t.Helper()
+	var superuser, createdb, createrole, replication, login bool
+	require.NoError(t, admin.QueryRowContext(t.Context(),
+		`SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolcanlogin FROM pg_roles WHERE rolname = $1`,
+		role).Scan(&superuser, &createdb, &createrole, &replication, &login))
+	require.False(t, superuser)
+	require.True(t, createdb)
+	require.False(t, createrole)
+	require.False(t, replication)
+	require.True(t, login)
+}
+
+// A marked role that stands without the right to make a database — made by a capsa init before it gave it, or one an
+// administrator withheld the right from — is altered by nothing: capsa never widens a right. The summary names the
+// grant in one line, and the document carries it.
+func TestInitDatabaseNamesTheGrantOfARoleThatStandsWithoutIt(t *testing.T) {
+	p := testdb.NewPG(t)
+	admin := adminOf(t, p.URL)
+	opt := initDatabaseOptions{Role: "capsa_init_r3", Database: "capsa_init_d3"}
+	_, err := admin.ExecContext(t.Context(), `CREATE ROLE `+opt.Role+` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`)
+	require.NoError(t, err)
+	_, err = admin.ExecContext(t.Context(), `COMMENT ON ROLE `+opt.Role+` IS '`+initDatabaseMark+`'`)
+	require.NoError(t, err)
+
+	var out strings.Builder
+	res, err := prepareExistingDatabase(t.Context(), p.URL, "", opt, &out)
+	require.NoError(t, err, "%s", out.String())
+	require.Equal(t, initDatabaseMade, res.View.Status)
+	var createdb bool
+	require.NoError(t, admin.QueryRowContext(t.Context(),
+		`SELECT rolcreatedb FROM pg_roles WHERE rolname = $1`, opt.Role).Scan(&createdb))
+	require.False(t, createdb, "a role that stands is never altered")
+	require.Equal(t, "ALTER ROLE "+opt.Role+" CREATEDB", res.View.Grant)
+	require.Equal(t, 1, strings.Count(out.String(), res.View.Grant), "the summary names the grant in one line")
+	require.Contains(t, out.String(), "an administrator runs: "+res.View.Grant)
+	require.NotContains(t, out.String(), "postgres://", "the given address is echoed nowhere")
+
+	// A second run reads the role as it stands: the same line, and still no ALTER ROLE of capsa's.
+	out.Reset()
+	res2, err := prepareExistingDatabase(t.Context(), p.URL, res.URL, opt, &out)
+	require.NoError(t, err, "%s", out.String())
+	require.Equal(t, initDatabaseKept, res2.View.Status)
+	require.Equal(t, res.View.Grant, res2.View.Grant)
+	require.Equal(t, 1, strings.Count(out.String(), res.View.Grant))
+	require.NoError(t, admin.QueryRowContext(t.Context(),
+		`SELECT rolcreatedb FROM pg_roles WHERE rolname = $1`, opt.Role).Scan(&createdb))
+	require.False(t, createdb)
 }
 
 // A second run over what the first made keeps the password of the address the home holds and makes nothing again.
