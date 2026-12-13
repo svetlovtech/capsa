@@ -250,37 +250,6 @@ func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSourc
 	return &importSource{bundle: b, manifest: indexManifest(b), lint: lint, secrets: secrets, wrapped: wrapped, notice: notice}, nil
 }
 
-// importManifest is the mapping an import links its concepts under: what the index.md states, and when it
-// states none readably what the bundle keeps — the same manifest the import stores.
-func importManifest(stated *okf.Manifest, b *store.Bundle) okf.Manifest {
-	if stated != nil {
-		return *stated
-	}
-	return bundleManifest(b)
-}
-
-// indexManifest is the manifest an import stores: what the bundle root's index.md states, the defaults
-// when it states none. Nil when a key has the wrong shape or the block does not parse: the bundle then
-// keeps what it had, and the lint names the key (CAPSA-W008).
-func indexManifest(b *okf.Bundle) *okf.Manifest {
-	var content []byte
-	for _, r := range b.Reserved {
-		if r.Path == "index.md" {
-			content = r.Content
-		}
-	}
-	m, problems, err := okf.ParseManifest(content)
-	if err != nil {
-		return nil
-	}
-	for _, p := range problems {
-		if !p.Unknown {
-			return nil
-		}
-	}
-	return &m
-}
-
 // runImport is the body of an import: the sequence of its requests over what was read of the directory.
 // Nothing is read from the directory inside it: the first write stands after every read.
 func (s *Service) runImport(ctx context.Context, actor string, src *importSource, slug string, opts ImportOptions) (*ImportStats, error) {
