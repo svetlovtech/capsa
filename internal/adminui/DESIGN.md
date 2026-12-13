@@ -757,7 +757,11 @@ query's text. The timeline is a lane a kind and a column a day on a square-root
 scale; the heat map is weekday × hour, the count as the fill and the share that
 came back empty as the danger ink from the top of the cell; under them two lines,
 the latency's p50 and p95 an hour, with the empty share on a scale of its own
-(0–100 %). A click on a day filters the listings through `?day=`: the URL is the
+(0–100 %). The route answers three more lists of the same searches under `queries`:
+`days` — a row a day of the window, its searches, the empty ones and the two
+latencies of that day alone; `bundles` — the busiest ten, and one row for the rest;
+`tokens` — the busiest eight, and one row for the rest. The screen draws none of the
+three yet. A click on a day filters the listings through `?day=`: the URL is the
 filter. Three tables carry the same numbers, two closed until a keyboard opens
 them. What it leaves out: a write that changed nothing, a kind the feed does not
 carry, an import's concepts (an import is one `bundle.import` row), and a lone
