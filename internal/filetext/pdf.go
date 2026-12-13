@@ -34,14 +34,18 @@ const (
 // standard output.
 var pdftotext = []string{"pdftotext", "-layout", "-", "-"}
 
-// ErrNoPDFReader is answered when no command is named and pdftotext is not on the path.
+// ErrNoPDFReader is answered when no command is named and pdftotext is not on the path — and for a Reader
+// told to read no PDF (Options.NoPDFReader), whatever stands on the path.
 var ErrNoPDFReader = errors.New("no PDF reader is configured")
 
 // pdfCommand is the command that reads a PDF: the one the options name, else
-// pdftotext when it is on the path.
+// pdftotext when it is on the path and the options forbid none.
 func (r *Reader) pdfCommand() ([]string, error) {
 	if len(r.opts.PDFCommand) > 0 {
 		return r.opts.PDFCommand, nil
+	}
+	if r.opts.NoPDFReader {
+		return nil, ErrNoPDFReader
 	}
 	if _, err := exec.LookPath(pdftotext[0]); err != nil {
 		return nil, ErrNoPDFReader

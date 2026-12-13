@@ -11,6 +11,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // graphSecret is a sentence of the fixture's bodies: the map carries no
@@ -337,4 +338,37 @@ func TestGraphKeepsAForeignBundleUnreadWhenNearIsAsked(t *testing.T) {
 	assert.Equal(t, 7, g.Total)
 	assert.Equal(t, 0, g.NearPending)
 	require.NotEmpty(t, g.Near)
+}
+
+// An edge the store answers twice is one line, one degree and one stub: the edges are deduped once, before
+// the ranking and the lines walk them.
+func TestGraphCountsADoubledEdgeOnce(t *testing.T) {
+	hub, b, task := int64(1), int64(2), int64(3)
+	nodes := []store.GraphNode{
+		{ID: hub, Path: "notes/hub", Type: "Note", Status: "stable"},
+		{ID: b, Path: "notes/b", Type: "Note", Status: "stable"},
+		{ID: task, Path: "tasks/do", Type: okf.TaskType, Status: "open"},
+	}
+	edge := store.GraphLink{From: hub, To: b, Kind: "link"}
+	leaving := store.GraphLink{From: b, To: task, Kind: "link"}
+
+	g := graphOf("ops", nodes, []store.GraphLink{edge, leaving, edge, leaving, edge}, nil, defaultGraphNodes)
+
+	assert.Equal(t, []GraphLink{{From: "notes/hub", To: "notes/b", Kind: "link"}}, g.Links)
+	stars := byPath(g)
+	assert.Equal(t, 1, stars["notes/hub"].Degree)
+	assert.Equal(t, 1, stars["notes/b"].LinksIn)
+	assert.Equal(t, 1, stars["notes/b"].Stubs, "the edge to the task leaves the view: one stub")
+	assert.Equal(t, 0, stars["notes/hub"].Stubs)
+	assert.Equal(t, 2, g.Total)
+	assert.Equal(t, 1, g.Tasks)
+	assert.Equal(t, 0, g.Islands)
+
+	// Under a limit of one the two tie at a link each, and path order draws the first: alone, an island.
+	cut := graphOf("ops", nodes, []store.GraphLink{edge, edge, leaving}, nil, 1)
+	assert.Equal(t, []string{"notes/b"}, starPaths(cut))
+	assert.Empty(t, cut.Links)
+	assert.Equal(t, 1, cut.LeftOut)
+	assert.True(t, cut.Truncated)
+	assert.Equal(t, 0, cut.Islands, "its edge to the task is a stub, so it is not an island")
 }

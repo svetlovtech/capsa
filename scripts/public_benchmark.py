@@ -9,6 +9,7 @@ import math
 import re
 import shutil
 import tempfile
+import unicodedata
 from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -22,6 +23,13 @@ DATASETS = {
     "nfcorpus": ("efe5be03f8c5b86a5870102d0599d227c8c6e2484328e68c6522560385671b0b", 3633, 323),
     "scifact": ("536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165", 5183, 300),
 }
+# A prepared bundle is OKF v0.3: its root index.md declares the version, and a document is one concept of
+# this type, its text under its title's heading. The name of a set is its bundle's title. A description is
+# cut where capsa cuts the one it writes for a document it wraps.
+OKF_VERSION = "0.3"
+DOCUMENT_TYPE = "Document"
+SET_NAMES = {"nfcorpus": "NFCorpus", "scifact": "SciFact"}
+DESCRIPTION_CHARS = 200
 
 
 def archive_for(name, cache):
@@ -48,6 +56,67 @@ def records(archive, member):
             yield json.loads(line)
 
 
+def scalar(value):
+    """A YAML double-quoted scalar. The printable text stands as it is; a quote, a backslash, a character
+    YAML's grammar leaves out (a control character, a noncharacter) and a line separator that would fold are
+    written by their code point, so the frontmatter reads back as the one value whatever the document holds."""
+    out = ['"']
+    for char in value:
+        kind = unicodedata.category(char)
+        if char in '"\\':
+            out.append("\\" + char)
+        elif kind[0] == "C" or kind in ("Zl", "Zp"):
+            out.append(f"\\u{ord(char):04x}")
+        else:
+            out.append(char)
+    return "".join(out) + '"'
+
+
+def prose_line(text):
+    """The first line of a text that reads as prose — not blank, a heading, a table row or an image — cut to
+    DESCRIPTION_CHARS: what a listing shows of a concept."""
+    for line in text.split("\n"):
+        line = line.strip()
+        if line and not line.startswith(("#", "|", "![")):
+            return line[:DESCRIPTION_CHARS]
+    return ""
+
+
+def concept(row):
+    """One document as an OKF concept, as UTF-8 bytes: the frontmatter (type, title, description) and the text
+    under one heading, the title's. A document with no title has no heading and no title; one with no prose
+    has no description. The same record gives the same bytes."""
+    title = row["title"].strip()
+    text = row["text"].strip()
+    lines = ["---", f"type: {DOCUMENT_TYPE}"]
+    if title:
+        lines.append(f"title: {scalar(title)}")
+    if description := prose_line(text):
+        lines.append(f"description: {scalar(description)}")
+    lines += ["---", ""]
+    if title:
+        lines += [f"# {title}", ""]
+    lines += [text, ""]
+    return "\n".join(lines).encode("utf-8")
+
+
+def index(name, concepts):
+    """The bundle's root index.md, as UTF-8 bytes: the OKF version it declares (§8.1), the set's name, and one
+    entry a concept with its description (§8), in the order of the files. A bracket in an entry's text would
+    end its link or start another, so it reads as a parenthesis there."""
+    title = SET_NAMES[name]
+    lines = ["---", f'okf_version: "{OKF_VERSION}"', f"title: {scalar(title)}",
+             "description: " + scalar(f"BEIR's test split of {title}: every document one OKF concept, "
+                                      "its text under its title."), "---", "", f"# {title}", ""]
+    for path, concept_title, description in sorted(concepts):
+        text = (concept_title or path).replace("[", "(").replace("]", ")")
+        entry = f"- [{text}]({path}.md)"
+        if description:
+            entry += " — " + description.replace("[", "(").replace("]", ")")
+        lines.append(entry)
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def prepare(name, cache, output, *, announce=True):
     output.mkdir(parents=True, exist_ok=True)
     target = output / name
@@ -58,17 +127,17 @@ def prepare(name, cache, output, *, announce=True):
         corpus = dataset / "corpus"
         corpus.mkdir(parents=True)
         paths = {}
+        concepts = []
         for row in records(archive, f"{name}/corpus.jsonl"):
             doc_id = row["_id"]
             if not re.fullmatch(r"[A-Za-z0-9-]+", doc_id) or doc_id in paths:
                 raise ValueError(f"{name}: invalid or duplicate document ID")
             path = f"doc-{doc_id.lower()}"
-            with (corpus / f"{path}.md").open("x", encoding="utf-8", newline="\n") as md:
-                title = row["title"].strip()
-                if title:
-                    md.write(f"# {title}\n\n")
-                md.write(row["text"].strip() + "\n")
+            with (corpus / f"{path}.md").open("xb") as md:
+                md.write(concept(row))
             paths[doc_id] = path
+            concepts.append((path, row["title"].strip(), prose_line(row["text"].strip())))
+        (corpus / "index.md").write_bytes(index(name, concepts))
 
         judgments = {}
         with archive.open(f"{name}/qrels/test.tsv") as stream:
@@ -119,7 +188,7 @@ def score(dataset, raw_path, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    build = commands.add_parser("prepare", help="write one markdown file per document and the test question sets")
+    build = commands.add_parser("prepare", help="write one OKF concept a document, the bundle's index and the test question sets")
     build.add_argument("--out", type=Path, required=True)
     build.add_argument("--cache", type=Path, help="reuse verified archives; default: OUT/archives")
     build.add_argument("--dataset", choices=DATASETS, help="default: both datasets")
