@@ -903,17 +903,32 @@ func TestAFailureOfTheDestinationsCopyEndsTheHomesCopyAndFreesTheHome(t *testing
 		pr, pw := io.Pipe()
 		return pr, &heldWrite{pw: pw, let: let, ended: src.Done(), cut: src.Err, held: held}
 	}
-	// The destination refuses the base's own row inside the copy: bundles is the first table a copy writes.
+	// The destination refuses the base's own row inside the copy: bundles is the first table a copy writes. The
+	// refusal waits for a row of the test's own, so the home stands in its copy — with its locks — until they are
+	// read: a refusal that lands at once lets the move cut the home one copy-look later, and a read that comes
+	// after that second sees none.
+	var letRefuse func() error
 	refusing := func(ctx context.Context, database string) (store.Store, error) {
 		ddb, err := Open(mustInDatabase(t, dsn, database))
 		if err != nil {
 			return nil, err
 		}
 		t.Cleanup(func() { _ = ddb.Close() })
-		_, err = ddb.ExecContext(ctx, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN RAISE EXCEPTION 'the destination refuses the row' USING ERRCODE = 'check_violation'; END $$;
+		_, err = ddb.ExecContext(ctx, `CREATE TABLE gate (id int PRIMARY KEY);
+			INSERT INTO gate VALUES (1);
+			CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				PERFORM id FROM gate FOR UPDATE;
+				RAISE EXCEPTION 'the destination refuses the row' USING ERRCODE = 'check_violation';
+			END $$;
 			CREATE TRIGGER refuse BEFORE INSERT ON bundles FOR EACH ROW EXECUTE FUNCTION refuse()`)
 		require.NoError(t, err)
+		gate, err := ddb.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = gate.Rollback() })
+		_, err = gate.ExecContext(ctx, `SELECT id FROM gate FOR UPDATE`)
+		require.NoError(t, err)
+		letRefuse = gate.Rollback
 		return open(ctx, database)
 	}
 	ended := make(chan error, 1)
@@ -930,6 +945,7 @@ func TestAFailureOfTheDestinationsCopyEndsTheHomesCopyAndFreesTheHome(t *testing
 		t.Fatal("the home's side never stood inside its copy")
 	}
 	assert.Positive(t, homeLocks(t, db), "the move holds the home while its copy stands")
+	require.NoError(t, letRefuse())
 	err = <-ended
 	require.Error(t, err)
 	require.NoError(t, ctx.Err(), "the move ended at the context's bound, not at the destination's failure")
