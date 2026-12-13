@@ -130,7 +130,7 @@ type Server struct {
 
 	// openFile opens a file memory_attach names by its path under the roots: fetch.Open, and a test's seam —
 	// the proof that the rights are asked before a path is resolved.
-	openFile func(path string, roots []string) (*os.File, error)
+	openFile func(path string, roots []string) (*os.File, string, error)
 
 	mu      sync.Mutex
 	servers map[catalogKey]*gomcp.Server

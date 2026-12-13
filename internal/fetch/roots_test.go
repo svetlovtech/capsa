@@ -43,21 +43,21 @@ func read(t *testing.T, f *os.File) string {
 
 func TestOpenUnderARoot(t *testing.T) {
 	tr := newTree(t)
-	f, err := Open(tr.inside, []string{tr.root})
+	f, _, err := Open(tr.inside, []string{tr.root})
 	require.NoError(t, err)
 	assert.Equal(t, "inside", read(t, f))
 	// A link inside the root to a file inside it is walked; under a narrower root the same link leads out,
 	// and each root is a boundary of its own.
 	link := filepath.Join(tr.root, "sub", "link.txt")
 	require.NoError(t, os.Symlink(filepath.Join("..", "spec.txt"), link))
-	f, err = Open(link, []string{tr.root})
+	f, _, err = Open(link, []string{tr.root})
 	require.NoError(t, err)
 	assert.Equal(t, "inside", read(t, f))
-	f, err = Open(link, []string{filepath.Join(tr.root, "sub")})
+	f, _, err = Open(link, []string{filepath.Join(tr.root, "sub")})
 	require.Nil(t, f)
 	assert.ErrorIs(t, err, ErrOutsideRoots)
 	// A traversal that comes back is under the root as cleaned.
-	f, err = Open(filepath.Join(tr.root, "sub", "..", "spec.txt"), []string{tr.root})
+	f, _, err = Open(filepath.Join(tr.root, "sub", "..", "spec.txt"), []string{tr.root})
 	require.NoError(t, err)
 	assert.Equal(t, "inside", read(t, f))
 }
@@ -83,13 +83,13 @@ func TestOpenRefused(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := Open(tc.path, tc.roots)
+			f, _, err := Open(tc.path, tc.roots)
 			require.Nil(t, f)
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
 	t.Run("no file stands at the path", func(t *testing.T) {
-		f, err := Open(tr.missing, []string{tr.root})
+		f, _, err := Open(tr.missing, []string{tr.root})
 		require.Nil(t, f)
 		assert.ErrorContains(t, err, "no file stands at")
 		assert.NotErrorIs(t, err, ErrOutsideRoots)
@@ -102,7 +102,7 @@ func TestTheRootIsALink(t *testing.T) {
 	named := filepath.Join(base, "named")
 	require.NoError(t, os.Symlink("root", named))
 	// The root is named through a link: the file is asked under the name the administrator gave.
-	f, err := Open(filepath.Join(named, "spec.txt"), []string{named})
+	f, _, err := Open(filepath.Join(named, "spec.txt"), []string{named})
 	require.NoError(t, err)
 	assert.Equal(t, "inside", read(t, f))
 }

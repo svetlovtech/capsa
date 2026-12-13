@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -100,11 +99,11 @@ func (s *Server) source(ctx context.Context, in *attachInput) (*attachSource, er
 		}
 		return &attachSource{body: res.Body, name: res.Name, contentType: res.ContentType, size: res.Declared}, nil
 	}
-	f, err := s.openFile(in.Path, s.opts.FileRoots)
+	f, name, err := s.openFile(in.Path, s.opts.FileRoots)
 	if err != nil {
 		return nil, err
 	}
-	src := &attachSource{body: f, name: filepath.Base(in.Path), size: -1}
+	src := &attachSource{body: f, name: name, size: -1}
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
