@@ -29,7 +29,7 @@ func TestAStreamEndsItsPassWhileABaseDatabaseCannotBeOpened(t *testing.T) {
 		streams int64
 	)
 	shut.Store(true)
-	f := newFixtureGated(t, func(database string) bool { return shut.Load() && database == away })
+	f := newFixtureGated(t, func(database string) bool { return shut.Load() && database == away }, nil)
 	own, err := f.repo.GetBundle(t.Context(), ownBundle)
 	require.NoError(t, err)
 	require.NotEmpty(t, own.Database, "the base is in a database of its own")

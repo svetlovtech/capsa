@@ -170,16 +170,19 @@ func filterOf(tok *store.Token, bundle string) feedFilter {
 func (r *feedReader) handOut(ctx context.Context, f feedFilter, group []*stream) {
 	s := r.s
 	from, first := service.FeedPosition{}, true
+	// after is the group's least number: the opening of a feed that names a bundle — one log's.
+	after := int64(0)
 	for _, st := range group {
 		st.writes.Lock()
 		if first {
-			from, first = st.pos.pos.Clone(), false
+			from, first, after = st.pos.pos.Clone(), false, st.pos.number
 		} else {
 			from.Below(st.pos.pos)
+			after = min(after, st.pos.number)
 		}
 		st.writes.Unlock()
 	}
-	rows, log, end, overLogs, err := r.readAll(ctx, f, from)
+	rows, log, end, overLogs, err := r.readAll(ctx, f, from, after)
 	if err != nil {
 		if ctx.Err() == nil && !errors.Is(err, service.ErrNoBundle) {
 			s.opts.Logger.Warn("mcp: the event streams could not read the change feed", "streams", len(group), "error", err)
@@ -199,28 +202,40 @@ func (r *feedReader) handOut(ctx context.Context, f feedFilter, group []*stream)
 // stays inside the store's query. Over several logs the pages are the feed's
 // own, each next opened at the position the one before answered; over one log
 // the service reads that position as the log's number, and the pages are as
-// they always were. log is the log a base named was read in, when its rows
+// they always were. A bundle named is one log's — the base's, read after after, the group's least number —
+// and answered in numbers. log is the log a base named was read in, when its rows
 // need it; end is where the last page ended; overLogs says whether the read
 // spanned several logs, as the event ids of its rows say their log then. A
 // page that stands where it opened ends the read — a log that could not be
 // opened keeps its entry and makes has_more true —: nothing turns on itself
 // while the database is away, and the next wake or heartbeat asks again.
-func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.FeedPosition) (rows []service.Change, log string, end feedPos, overLogs bool, err error) {
+func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.FeedPosition, after int64) (rows []service.Change, log string, end feedPos, overLogs bool, err error) {
 	s := r.s
 	tok := &store.Token{}
 	if f.ids != "" {
 		tok.BundleIDs = strings.Split(f.ids, filterSeparator)
 	}
-	text, err := from.Cursor()
-	if err != nil {
-		return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
-	}
-	log, err = s.bundleLog(ctx, tok, f.bundle, text)
-	if err != nil {
-		return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
+	// A bundle named is one log's, the base's: read after the group's least number and answered in numbers. The
+	// streams' own positions name no entry of that log — a number stands at the home's —, and read as a position's
+	// cursor they would start the base at zero.
+	var (
+		since *int64
+		text  string
+	)
+	if f.bundle != "" {
+		since = &after
+	} else {
+		text, err = from.Cursor()
+		if err != nil {
+			return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
+		}
+		log, err = s.bundleLog(ctx, tok, f.bundle, text)
+		if err != nil {
+			return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
+		}
 	}
 	for {
-		page, err := s.svc.ChangesCursor(ctx, tok, nil, text, f.bundle, "", service.MaxChangesLimit)
+		page, err := s.svc.ChangesCursor(ctx, tok, since, text, f.bundle, "", service.MaxChangesLimit)
 		r.reads.Add(1)
 		if err != nil {
 			return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)

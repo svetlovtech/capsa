@@ -378,7 +378,11 @@ a base's database. One number stands in several logs, and two rows under one
 number are two events: the id is unique within a subscription, so a client
 discards duplicates by it alone. Over one log it is the number alone, as it
 always was. A stream's frames carry that position after each row and its
-heartbeat the position the reader checked it up to.
+heartbeat the position the reader checked it up to. A stream that names a
+`bundle` is that base's one log from its first frame on — in a database of
+its own too: its frames, its heartbeats and its event ids carry the base's
+own numbers, and a position sent with the bundle named is read at the
+base's entry in it, once.
 
 **The stream.** A POST to `/mcp` for `events/stream` — a request with an
 `id` — is answered with `text/event-stream`. Every message is one frame,

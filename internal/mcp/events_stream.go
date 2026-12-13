@@ -256,8 +256,19 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 // answers it — and when more follows that page, the stream starts at the head
 // and is told so: the backlog past a page is not replayed. Over several logs
 // the baseline is at every head and each frame carries the position after its
-// row, as the page answers its cursor; over one log both are the log's number.
+// row, as the page answers its cursor; over one log both are the log's number. A bundle named is one log's,
+// the base's own — in a database of its own too: a position sent with it is read at the base's entry once, and
+// the stream answers numbers from its first frame on, as docs/mcp.md promises a named bundle.
 func (s *Server) opening(ctx context.Context, tok *store.Token, bundle string, since *int64, cursor string) (start feedPos, truncated bool, backlog []eventOccurrence, err error) {
+	if bundle != "" && cursor != "" {
+		// A bundle named is one log's, the base's: a position sent is read at that log's entry in it — once —,
+		// and from its first frame on the stream is by number, as over one log.
+		n, err := s.baseEntry(ctx, tok, bundle, cursor)
+		if err != nil {
+			return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
+		}
+		since, cursor = &n, ""
+	}
 	if since == nil && cursor == "" {
 		start, err := s.baseline(ctx, tok, bundle)
 		if err != nil {
@@ -306,6 +317,20 @@ func (s *Server) opening(ctx context.Context, tok *store.Token, bundle string, s
 		at.advance(&page.Events[i].Data, log, page.Events[i].Cursor)
 	}
 	return start, false, page.Events, nil
+}
+
+// baseEntry is the number a position holds for the log of the bundle named: the log's beginning when the
+// position does not know it. The bundle must be one the token may read.
+func (s *Server) baseEntry(ctx context.Context, tok *store.Token, bundle, cursor string) (int64, error) {
+	pos, err := service.ReadFeedPosition(cursor)
+	if err != nil {
+		return 0, fmt.Errorf("the feed's position: %w", err)
+	}
+	log, err := s.svc.BundleLog(ctx, tok, bundle)
+	if err != nil {
+		return 0, fmt.Errorf("the base's log: %w", err)
+	}
+	return pos.ReadAfter(log), nil
 }
 
 // baseline is the head of the feed a stream starts at with no cursor, or when a backlog past a page is left
