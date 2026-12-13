@@ -276,7 +276,7 @@ func pageKeys(page *eventsAnswer) []string {
 }
 
 // frameKey is the key of an event frame: its log and the row's number in it.
-func frameKey(frame streamFrame) string { return eventKey(frame.Params.EventID, frame.Params.Data) }
+func frameKey(frame *streamFrame) string { return eventKey(frame.Params.EventID, frame.Params.Data) }
 
 // A write in a base's own database wakes a stream of the home's process at once: the signal is set on every
 // store the registry opens, and the frame comes with no heartbeat to wait for — none is due for a minute.
@@ -331,8 +331,8 @@ func TestAStreamReplaysFromAPositionAcrossTwoLogs(t *testing.T) {
 		frames = append(frames, s.until(t, notifyEvent))
 	}
 	got := make([]string, 0, len(frames))
-	for _, frame := range frames {
-		got = append(got, frameKey(frame))
+	for i := range frames {
+		got = append(got, frameKey(&frames[i]))
 	}
 	assert.Equal(t, pageKeys(&page), got, "none missed, none repeated, in the page's order")
 	seen := map[string]int{}

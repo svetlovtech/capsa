@@ -52,7 +52,7 @@ func eventsKeptAnswer(t *testing.T, raw any) any {
 
 // frameKept is a frame of a stream as the kept file holds it: its method and its params — the subscription's
 // id is the request's, and no stream carries another.
-func frameKept(t *testing.T, f streamFrame) map[string]any {
+func frameKept(t *testing.T, f *streamFrame) map[string]any {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"method": f.Method, "params": f.Params})
 	require.NoError(t, err)
@@ -77,6 +77,7 @@ func TestEventsOverOneLogAreTheKeptAnswer(t *testing.T) {
 	w.must(toolMemoryEdit, `{"bundle":"ops","path":"hosts/kept-a","section":"Kept A","content":"A, edited."}`)
 	w.must(toolMemoryStore, `{"bundle":"ops","path":"hosts/kept-b","content":"---\ntype: Host\n---\n# Kept B\n\nB.\n"}`)
 	live := map[string]any{}
+	frameOf := func(f streamFrame) map[string]any { return frameKept(t, &f) }
 	for _, r := range eventsKeptReads {
 		status, raw := e.request(methodPoll, r.params)
 		require.Equal(t, http.StatusOK, status, raw)
@@ -86,26 +87,26 @@ func TestEventsOverOneLogAreTheKeptAnswer(t *testing.T) {
 	}
 	s := openStream(t, e, `{"name":"memory.changed","cursor":"`+at+`"}`)
 	live["the stream's replay"] = map[string]any{
-		"active": frameKept(t, s.next(t)), "events": []any{
-			frameKept(t, s.until(t, notifyEvent)), frameKept(t, s.until(t, notifyEvent)), frameKept(t, s.until(t, notifyEvent)),
+		"active": frameOf(s.next(t)), "events": []any{
+			frameOf(s.until(t, notifyEvent)), frameOf(s.until(t, notifyEvent)), frameOf(s.until(t, notifyEvent)),
 		},
 	}
 	s = openStream(t, e, `{"name":"memory.changed","arguments":{"bundle":"ops"},"cursor":"`+at+`"}`)
 	live["a bundle named, replayed"] = map[string]any{
-		"active": frameKept(t, s.next(t)), "events": []any{
-			frameKept(t, s.until(t, notifyEvent)), frameKept(t, s.until(t, notifyEvent)), frameKept(t, s.until(t, notifyEvent)),
+		"active": frameOf(s.next(t)), "events": []any{
+			frameOf(s.until(t, notifyEvent)), frameOf(s.until(t, notifyEvent)), frameOf(s.until(t, notifyEvent)),
 		},
 	}
 	s = openStream(t, e, `{"name":"memory.changed","cursor":"`+at+`","heartbeatMs":60000}`)
-	live["a baseline"] = map[string]any{"active": frameKept(t, s.next(t))}
+	live["a baseline"] = map[string]any{"active": frameOf(s.next(t))}
 	// A page a budget of six hundred bytes cannot hold: the stream is told so and starts at the head.
 	f.srv.opts.MaxResultBytes = 600
 	s = openStream(t, e, `{"name":"memory.changed","cursor":"`+at+`"}`)
-	live["a page that cannot be held"] = map[string]any{"active": frameKept(t, s.next(t))}
+	live["a page that cannot be held"] = map[string]any{"active": frameOf(s.next(t))}
 	f.srv.opts.MaxResultBytes = 1 << 20
 	s = openStream(t, e, `{"name":"memory.changed","cursor":null}`)
 	_ = s.next(t)
-	live["a heartbeat"] = map[string]any{"heartbeat": frameKept(t, s.until(t, notifyHeartbeat))}
+	live["a heartbeat"] = map[string]any{"heartbeat": frameOf(s.until(t, notifyHeartbeat))}
 
 	if os.Getenv("CAPSA_EVENTS_KEEP") != "" {
 		raw, err := json.MarshalIndent(live, "", " ")

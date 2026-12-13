@@ -303,9 +303,13 @@ func (s *Server) opening(ctx context.Context, tok *store.Token, bundle string, s
 func (s *Server) baseline(ctx context.Context, tok *store.Token, bundle string) (feedPos, error) {
 	base, err := s.svc.ChangesCursor(ctx, tok, nil, "", bundle, "", 0)
 	if err != nil {
-		return feedPos{}, err
+		return feedPos{}, fmt.Errorf("the feed's baseline: %w", err)
 	}
-	return positionAt(pageCursor(base))
+	start, err := positionAt(pageCursor(base))
+	if err != nil {
+		return feedPos{}, fmt.Errorf("the feed's baseline: %w", err)
+	}
+	return start, nil
 }
 
 // bundleLog is the log a base named is read in — the database of its own — when the page is a position's:
@@ -318,7 +322,11 @@ func (s *Server) bundleLog(ctx context.Context, tok *store.Token, bundle, text s
 	if _, number := feedNumber(text); number {
 		return "", nil
 	}
-	return s.svc.FeedLog(ctx, tok, bundle)
+	log, err := s.svc.FeedLog(ctx, tok, bundle)
+	if err != nil {
+		return "", fmt.Errorf("the base's log: %w", err)
+	}
+	return log, nil
 }
 
 // openingError is a read that failed before the stream opened: a bundle the
