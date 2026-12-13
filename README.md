@@ -288,19 +288,21 @@ A **task** is a concept of `type: Task`: its lifecycle is in the OKF `status` fi
 
 ## MCP tools
 
-Fifteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget. `memory_search` asks its search by `mode`: `hybrid`, the default, runs the vector and the word search at once and fuses them by reciprocal rank (k = 60); `vector` and `word` ask one leg.
+Sixteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget. `memory_search` asks its search by `mode`: `hybrid`, the default, runs the vector and the word search at once and fuses them by reciprocal rank (k = 60); `vector` and `word` ask one leg.
 
 | Group (`CAPSA_TOOLS`) | Tools | Scope |
 | --- | --- | --- |
 | `memory` — always on | `memory_search`, `memory_get`, `memory_list`, `memory_changes` | `read` |
-| | `memory_store`, `memory_edit`, `memory_deprecate` | `write` |
+| | `memory_store`, `memory_edit`, `memory_deprecate`, `memory_attach` | `write` |
 | `tasks` | `task_list`, `task_create`, `task_claim`, `task_update`, `task_note` | `read`, `write` |
 | `lint` | `okf_lint` (`write` for `fix: "apply"`), `memory_health` — a bundle's hygiene in counts, and with `review` the concepts to look at first, ranked by reason | `read` |
 | `literal` — off by default | `memory_grep` | `read` |
 | `core` — the short list for one agent (`CAPSA_TOOLS=core`, or a token's own: `token create --tools core`) | `memory_search`, `memory_get`, `memory_store`, `memory_edit` | `read`, `write` |
 | in no group | `memory_whoami` | any valid token |
 
-What a token sees in `tools/list` is the groups the configuration enables met with its scopes. With fifteen tools on by default and a sixteenth, `memory_grep`, opt-in, a `read` token sees 8 tools, `read` + `write` 15, every scope 15. A tool of a disabled group is unknown; a tool the scopes leave out answers with the scope it needs. No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default). A file comes back as a window with `truncated`; a page is cut with a cursor.
+What a token sees in `tools/list` is the groups the configuration enables met with its scopes. With sixteen tools on by default and a seventeenth, `memory_grep`, opt-in, a `read` token sees 8 tools, `read` + `write` 16, every scope 16. A tool of a disabled group is unknown; a tool the scopes leave out answers with the scope it needs. No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default). A file comes back as a window with `truncated`; a page is cut with a cursor.
+
+`memory_attach` brings a file in by its URL or by its path under `CAPSA_FILE_ROOTS`: the bytes are stored as written under their SHA-256, and a reader — never a model — makes their text a `type: Document` concept. The call carries no bytes. The fetcher refuses every address that is not on the public Internet unless `CAPSA_FETCH_ALLOW` names it.
 
 `memory_store` is the tool for knowledge an agent must find later; at the end of a session it takes up to 16 concepts in one call (`items`), all or nothing — each under its own `expected_version`, and a refused item stores none. A new path's answer carries `near`, the concepts of the bundle nearest to the new one, so a writer updates instead of writing beside. `memory_get` with `near: true` adds `near`, a concept's three nearest of its bundle by their vectors, the nearest first; it answers `near_pending: true` until they are made. Every write carries its audit row or does not happen. A bundle whose manifest says `x-capsa-write: read_only` is written by `capsa import` alone: every tool that writes into it answers an error naming the policy and the way ([docs/mcp.md](docs/mcp.md) §6). Each takes `expected_version`: absent is no check, `0` creates only, `n` must be the stored version. `memory_changes` is the feed of that log: identifiers and versions only, since a cursor or a time; `path` narrows it to one concept. A client that wants each change as it is written opens an event stream over the same feed; [docs/mcp.md](docs/mcp.md) §6a says how. Paths are OKF concept ids — the bundle-relative file path without `.md` (`services/chat`).
 
