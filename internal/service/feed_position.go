@@ -1,0 +1,34 @@
+package service
+
+// The position of a feed over several logs, as a door keeps one across requests — the Events extension's reader
+// (docs/mcp.md §6a) holds a position a stream and moves it by the pages it reads. The feed's own page changes
+// nothing here: every way below is the position's, as changes.go and feed.go read and write it.
+
+// DecodeFeedPosition reads a cursor the feed issued: one that does not decode, is of another listing or stands past
+// its bound is ErrBadFeedCursor, never read as a position.
+func DecodeFeedPosition(s string) (FeedPosition, error) { return decodeFeedPosition(s) }
+
+// Encode is the position as a cursor: the base64url of a JSON object, not signed. One whose cursor stands past
+// MaxFeedCursorBytes is ErrFeedCursorBound — never answered for the decoder to refuse.
+func (p FeedPosition) Encode() (string, error) { return p.encode() }
+
+// After is the number a log's page is read after: 0 for a log the position does not know.
+func (p FeedPosition) After(log string) int64 { return p.after(log) }
+
+// Set moves a log's entry to a number, or makes its entry.
+func (p *FeedPosition) Set(log string, after int64) { p.set(log, after) }
+
+// Below moves each entry of p to the lesser number of its own and other's — a log one of the two does not know is
+// read from its beginning there, which is the lesser number: the position a group of readers is read from, so that
+// each gets every row past its own. A position p has alone is kept as it is.
+func (p *FeedPosition) Below(other FeedPosition) {
+	for _, place := range other.places {
+		i, found := p.search(place.Log)
+		switch {
+		case !found:
+			p.set(place.Log, 0)
+		case place.After < p.places[i].After:
+			p.set(place.Log, place.After)
+		}
+	}
+}
