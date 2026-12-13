@@ -245,9 +245,9 @@ func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
 		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
-		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate,
+		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
-		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate,
+		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -264,7 +264,8 @@ func TestToolsListPerScope(t *testing.T) {
 				// reader needs the properties and their types, nothing else.
 				assert.NotContains(t, tool.OutputSchema, "additionalProperties", "%s's output schema carries no validation-only key", tool.Name)
 				assert.NotContains(t, tool.OutputSchema, "required", tool.Name)
-				assert.Equal(t, false, tool.Annotations["openWorldHint"], "%s is closed-world", tool.Name)
+				// Open world on memory_attach alone: its file comes from outside.
+				assert.Equal(t, tool.Name == toolAttach, tool.Annotations["openWorldHint"], "%s: open-world on memory_attach alone", tool.Name)
 				if readTools[tool.Name] {
 					assert.NotContains(t, tool.Annotations, "destructiveHint", "%s is a read: the write hints are not meaningful and not sent", tool.Name)
 				}
@@ -471,15 +472,15 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryWhoami}
+	memory := []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryWhoami}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only":    {GroupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:7:7]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:8:8]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
 		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
-		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate,
+		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -500,8 +501,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, fifteen tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 15)
+	// Nothing given: every group, sixteen tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 16)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -2131,7 +2132,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 15, "the writer's tools")
+			require.Len(t, tools.Tools, 16, "the writer's tools")
 			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)
