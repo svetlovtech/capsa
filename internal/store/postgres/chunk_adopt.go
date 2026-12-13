@@ -171,19 +171,22 @@ func (s *Store) ListPendingChunks(ctx context.Context, limit int, model string) 
 }
 
 // pendingAfterHead and pendingAfterOrder are the statement of ListPendingChunksAfter: the flagged chunks past
-// their place in the page, in the order of it.
-const (
-	pendingAfterHead = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, c.id, c.path, c.version, COALESCE(c.data->>'title', '')
-		FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE k.pending AND k.queued > $1`
-	pendingAfterOrder = ` ORDER BY k.queued`
-)
+// their place in the page, in the order of it. The head ends in otherWidth's rule for the rows of the page alone
+// ($2 is the store's width): a page reads its rows' vectors, never the table's.
+var pendingAfterHead = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, c.id, c.path, c.version, COALESCE(c.data->>'title', ''),
+	(` + fmt.Sprintf(otherWidth, "k", 2) + `)
+	FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE k.pending AND k.queued > $1`
+
+// pendingAfterOrder is the page's order.
+const pendingAfterOrder = ` ORDER BY k.queued`
 
 // ListPendingChunksAfter is ListPendingChunks from after the key on, in the order of the page: the concept's key,
 // then the ordinal in six digits, more when the ordinal has more. That is the order of a text: past six digits it
 // is not the ordinal's, but each chunk has a place of its own, so a page resumes where the last one stopped and
 // takes every chunk once. A pass over the chunks resumes after the last one it took, so a chunk the provider
 // refused is tried again by the next; a concept that is gone puts the cursor back at the beginning. The model is
-// adopted first. With no model named nothing is adopted and a flagged chunk counts as pending.
+// adopted first. With no model named nothing is adopted and a flagged chunk counts as pending. Each chunk says
+// whether its vector stands at another width than the store's.
 func (s *Store) ListPendingChunksAfter(ctx context.Context, limit int, model string, after store.ChunkKey) ([]store.PendingChunk, error) {
 	if err := s.adoptModel(ctx, model); err != nil {
 		return nil, err
@@ -192,7 +195,7 @@ func (s *Store) ListPendingChunksAfter(ctx context.Context, limit int, model str
 	if err != nil {
 		return nil, err
 	}
-	args := []any{from}
+	args := []any{from, s.dim}
 	q := pendingAfterHead + pendingAfterOrder
 	if limit > 0 {
 		args = append(args, limit)

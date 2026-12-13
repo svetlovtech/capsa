@@ -93,8 +93,9 @@ func searchWidth(t *testing.T, mode string) (paths []string, fallback string) {
 }
 
 // A change of the width under one model is a model switch: `capsa stats` counts every chunk pending and its vector
-// stale, `capsa index` makes every vector again at the new width, nothing stays pending, and a search in `vector`
-// and in `hybrid` finds what it found at the old width.
+// stale, `capsa index` makes every vector again at the new width and its document says how many it made again from
+// another width, nothing stays pending, and a search in `vector` and in `hybrid` finds what it found at the old
+// width.
 func TestAChangeOfTheWidthUnderOneModelIsAModelSwitch(t *testing.T) {
 	clearSettings(t)
 	_, db, dsn := teststore.StoreOnDB(t)
@@ -110,6 +111,7 @@ func TestAChangeOfTheWidthUnderOneModelIsAModelSwitch(t *testing.T) {
 	chunks, ok := imported["embedded"].(float64)
 	require.True(t, ok, "embedded: %v", imported["embedded"])
 	require.NotZero(t, chunks)
+	require.NotContains(t, imported, "at_another_width", "at the first width nothing is made again from another")
 	require.EqualValues(t, 0, imported["pending_chunks"])
 	stale, pending := pendingStats(t)
 	assert.Zero(t, stale)
@@ -135,9 +137,11 @@ func TestAChangeOfTheWidthUnderOneModelIsAModelSwitch(t *testing.T) {
 	// The pass makes every vector again at the new width, and nothing stays pending.
 	code, out = runArgs(t, keyIndex)
 	require.Equal(t, exitOK, code, out.stderr)
-	made := oneJSONDocument(t, out)["embedded"]
-	t.Logf("capsa index at 768: embedded %v", made)
+	document := oneJSONDocument(t, out)
+	made := document["embedded"]
+	t.Logf("capsa index at 768: embedded %v, at_another_width %v", made, document["at_another_width"])
 	assert.EqualValues(t, chunks, made, "every chunk is made again at the new width")
+	assert.EqualValues(t, chunks, document["at_another_width"], "the document says how many it made again from a vector at another width")
 	stale, pending = pendingStats(t)
 	assert.Zero(t, stale)
 	assert.Zero(t, pending)
