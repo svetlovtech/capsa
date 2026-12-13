@@ -43,31 +43,39 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, repo, b, conceptPath)
-	if err != nil {
-		return nil, err
-	}
-	if (in.Rank == nil) == (in.Before == nil) {
-		return nil, fmt.Errorf("%w: a reorder names a rank or a task to go before, exactly one of the two", ErrInvalidTask)
-	}
-	var (
-		target     int64
-		renumbered int
-	)
-	extra := map[string]any{}
-	if in.Rank == nil {
-		before := NormalizePath(*in.Before)
-		target, renumbered, extra, err = s.rankBefore(ctx, repo, b, c.Status, before, c.Path)
+	run := func(ctx context.Context, b *store.Bundle, repo store.Store) (*ReorderResult, error) {
+		c, err := s.task(ctx, repo, b, conceptPath)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		target = *in.Rank
+		if (in.Rank == nil) == (in.Before == nil) {
+			return nil, fmt.Errorf("%w: a reorder names a rank or a task to go before, exactly one of the two", ErrInvalidTask)
+		}
+		var (
+			target     int64
+			renumbered int
+		)
+		extra := map[string]any{}
+		if in.Rank == nil {
+			before := NormalizePath(*in.Before)
+			target, renumbered, extra, err = s.rankBefore(ctx, repo, b, c.Status, before, c.Path)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			target = *in.Rank
+		}
+		if err := s.setTaskRank(ctx, repo, tok, b, c, target, extra); err != nil {
+			return nil, err
+		}
+		return &ReorderResult{Rank: target, Renumbered: renumbered}, nil
 	}
-	if err := s.setTaskRank(ctx, repo, tok, b, c, target, extra); err != nil {
-		return nil, err
+	// A reorder that waited for a move of the base is made again in the base's database.
+	out, err := run(ctx, b, repo)
+	if errors.Is(err, store.ErrMoved) {
+		return onMoved(ctx, s, b, run)
 	}
-	return &ReorderResult{Rank: target, Renumbered: renumbered}, nil
+	return out, err
 }
 
 // rankBefore is the rank a task takes to stand before `before` in the column

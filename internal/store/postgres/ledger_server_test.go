@@ -226,11 +226,11 @@ func TestAppliesAtOnceEndInOneLedger(t *testing.T) {
 // A lock on a session that ended is not left taken: the next Apply takes the lock instead of waiting on it.
 func TestUnlockOnASessionThatEndedLeavesNoLockTaken(t *testing.T) {
 	db := testdb.NewPG(t).DB(t)
-	conn, pid, err := lockLedger(t.Context(), db)
+	conn, pid, err := lockAdvisory(t.Context(), db, ledgerLock)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `SELECT pg_terminate_backend($1)`, pid)
 	require.NoError(t, err)
-	unlock(t.Context(), conn, pid, db)
+	unlock(t.Context(), conn, pid, db, ledgerLock)
 	require.NoError(t, Apply(t.Context(), db, files(map[string]string{"0001_one.sql": "CREATE TABLE one (k text)"})))
 	require.True(t, hasTable(t, db, "one"))
 }

@@ -83,13 +83,40 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		return nil, nil, res, err
 	}
 	var row, stored *store.Concept
-	for range writeAttempts {
-		c, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, c, known, knownNow)
+	var next *okf.Concept
+	// attempts counts the passes made in the store the base is in now: a write sent again into the base's
+	// database starts a count of its own, so the version conflicts met in the home leave it every attempt. The
+	// file as parsed stands apart: a decision that fails answers no concept, and the next pass reads it again.
+	parsed := c
+	attempts, moved := 0, false
+	for attempts < writeAttempts {
+		attempts++
+		next, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, parsed, known, knownNow)
 		known, knownNow = nil, false
 		if err != nil {
+			// The home may hold nothing of the concept because the base moved since the store was chosen: the
+			// registry is asked, and the write is read and decided again in the database it names.
+			current, other, merr := s.askMoved(ctx, b, moved)
+			if merr != nil {
+				return nil, nil, res, merr
+			}
+			if other != nil {
+				b, repo, moved, attempts = current, other, true, 0
+				continue
+			}
 			return nil, nil, res, err
 		}
-		res, err = repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, c, stored, bundleManifest(b)))
+		res, err = repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, next, stored, bundleManifest(b)))
+		if errors.Is(err, store.ErrMoved) && !moved {
+			// The base was moved while the write waited at its row: nothing landed here, and the registry
+			// names the database now. The write runs there from its read, once.
+			current, other, merr := s.movedTo(ctx, b)
+			if merr != nil {
+				return nil, nil, res, merr
+			}
+			b, repo, moved, attempts = current, other, true, 0
+			continue
+		}
 		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
 			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
 		}

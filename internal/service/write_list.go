@@ -79,11 +79,25 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 	}
 	var decided []*listItem
 	var results []store.UpsertConceptResult
+	var ws []store.ConceptWrite
 	var at int
-	for range writeAttempts {
-		var ws []store.ConceptWrite
+	// attempts counts the passes made in the store the base is in now: a list sent again into the base's
+	// database starts a count of its own, so the version conflicts met in the home leave it every attempt.
+	attempts, moved := 0, false
+	for attempts < writeAttempts {
+		attempts++
 		ws, decided, err = s.decideList(ctx, tok, repo, b, items)
 		if err != nil {
+			// The home may hold nothing of an item because the base moved since the store was chosen: the
+			// registry is asked, and the list is read and decided again in the database it names.
+			current, other, merr := s.askMoved(ctx, b, moved)
+			if merr != nil {
+				return nil, nil, merr
+			}
+			if other != nil {
+				b, repo, moved, attempts = current, other, true, 0
+				continue
+			}
 			return nil, nil, err
 		}
 		results, at, err = repo.UpsertConceptsIn(ctx, ws, b, tok.Name)
@@ -91,6 +105,16 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 			b = s.storedBundleOf(ctx, slug, b)
 			views, err := s.writtenList(ctx, b, decided, results)
 			return views, b, err
+		}
+		if errors.Is(err, store.ErrMoved) && !moved {
+			// The base was moved while the list waited at its row: nothing landed here. The list is read,
+			// decided and written again in the database the registry names now, once.
+			current, other, merr := s.movedTo(ctx, b)
+			if merr != nil {
+				return nil, nil, merr
+			}
+			b, repo, moved, attempts = current, other, true, 0
+			continue
 		}
 		// The write's answer: a checked conflict, a lease, a failure — or the write itself. Nothing landed.
 		if !errors.Is(err, store.ErrVersionConflict) || items[at].o.versionChecked {

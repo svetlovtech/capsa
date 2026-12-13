@@ -7,6 +7,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -41,5 +42,6 @@ func (s *Store) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefi
 	if b == nil {
 		return store.ClaimedTaskRow{}, false, nil
 	}
-	return s.claim(ctx, "claim next task", nextReady, claimArgs(b.ID, tokenID, who, lease, prefix))
+	return s.claim(ctx, "claim next task", nextReady, claimArgs(b.ID, tokenID, who, lease, prefix),
+		func(ctx context.Context, tx *sql.Tx) error { return holdBase(ctx, tx, b.ID) })
 }
