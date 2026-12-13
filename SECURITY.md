@@ -311,6 +311,13 @@ the name. Every sentence of this section is held by a test, in
   the cookie, a write on the admin API from another origin is 403 before the
   route — nothing is minted and the session is not ended. `SameSite=Strict` is
   the browser's half of this.
+- **A stored source runs nowhere.** A source is anybody's bytes — an agent
+  attaches a page by URL, a token puts a file — and a browser navigated to an
+  HTML or an SVG one under the console's origin would run its scripts where the
+  session cookie is read, so the file door answers a source `inline` for a PDF,
+  a picture but an SVG, and `text/plain` alone, and every other type as an
+  attachment named by its hash, with `X-Content-Type-Options: nosniff` on the
+  answer.
 - **Revocation.** A logout deletes the session, with its audit row, and clears
   the cookie; `capsa user disable` deletes every session of the user in the same
   call; a session that ran out, or one of a disabled user, is refused at the
