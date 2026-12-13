@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/filetext"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -67,6 +68,9 @@ type Config struct {
 	// DatabasePerBase is whether a base lives in a database of its own in the instance of the home
 	// (CAPSA_DATABASE_PER_BASE), named by the registry's row. Off, every base is the home's and no path changes.
 	DatabasePerBase bool
+	// TextPDFCommand is the program that reads a PDF's text when a file is stored (CAPSA_TEXT_PDF_COMMAND), its
+	// words apart; empty: no PDF is read, whatever stands on the path.
+	TextPDFCommand []string
 	// OpenDatabase opens a database of the registry as a store. It is set beside DatabasePerBase; without either a
 	// base is the home's. A wrapper put over the store implements store.Unwrapper.
 	OpenDatabase OpenDatabase
@@ -121,6 +125,8 @@ type Service struct {
 	tokenUse tokenUse
 	// lints are the bundles' lints between two of their writes (lintcache.go).
 	lints lintCache
+	// files reads a stored file's text (PutFile); nil: one of the configuration's, made at the first read.
+	files *filetext.Reader
 }
 
 // New creates the service over a store. provider may be nil: the service then searches through the word index
