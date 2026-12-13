@@ -1,17 +1,17 @@
 ---
 type: Convention
-title: Deploys
+title: Rollout convention
 description: "The rollout convention of the Harbor stack: canary first, then the fleet."
 status: stable
 tags:
   - harbor
   - rollout
 generated:
-  by: process:smoke-fixture
+  by: process:capsa-example
   at: 2026-11-01T10:00:00Z
 ---
 
-# Deploys
+# Rollout convention
 
 Every Harbor component ships as a canary first. A deploy is promoted to the
 whole fleet when the canary's error budget survives an hour.

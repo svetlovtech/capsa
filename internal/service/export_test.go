@@ -109,9 +109,14 @@ func TestWriteBundleEscapesIndexLinks(t *testing.T) {
 }
 
 // linksOf is the list of the `- [text](target)` lines of a markdown index.
+// linksOf is every entry of an index.md by its link — the description an entry
+// may carry after the link is not part of it; the export's entries carry none.
 func linksOf(index string) []string {
 	var out []string
 	for line := range strings.SplitSeq(index, "\n") {
+		if link, _, described := strings.Cut(line, " — "); described {
+			line = link
+		}
 		if strings.HasPrefix(line, "- [") {
 			out = append(out, line)
 		}
@@ -139,11 +144,11 @@ func TestExportIndexLinksByTitle(t *testing.T) {
 	assert.Equal(t, []string{
 		"- [Harbor Lighthouse](concepts/harbor-lighthouse.md)",
 		"- [Telemetry pipeline](concepts/telemetry-pipeline.md)",
-		"- [Deploys](concepts/deploys.md)",
+		"- [Rollout convention](concepts/deploys.md)",
 	}, linksOf(string(source)))
 	assert.ElementsMatch(t, linksOf(string(source)), linksOf(string(exported)), "title and target, every link")
 	assert.Equal(t, []string{
-		"- [Deploys](concepts/deploys.md)",
+		"- [Rollout convention](concepts/deploys.md)",
 		"- [Harbor Lighthouse](concepts/harbor-lighthouse.md)",
 		"- [Telemetry pipeline](concepts/telemetry-pipeline.md)",
 	}, linksOf(string(exported)), "in path order")

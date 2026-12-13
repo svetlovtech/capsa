@@ -325,7 +325,14 @@ the name. Every sentence of this section is held by a test, in
   one peer, inside a minute is 429 for the rest of the minute, the right
   password included. The count is in the memory of one process, so replicas
   count apart. The peer is the TCP peer and never a header: behind a tunnel or a
-  proxy every browser is that one peer. There is no lockout and no second factor.
+  proxy every browser is that one peer — unless the proxy is named in
+  `CAPSA_TRUSTED_PROXIES`, and then its `X-Forwarded-For` names the browser to
+  the throttle alone. Name the proxy's address alone, never a network a browser
+  can reach capsa from: a browser that reaches capsa through a trusted address
+  chooses the key it is counted by, and the proxy must send the address it saw
+  itself ([docs/hardening.md](docs/hardening.md)). Nothing else reads the
+  header: the console and `/mcp` keep the TCP peer. There is no lockout and no
+  second factor.
 - **No log line, error or HTTP answer carries a password or a session's token**,
   and no log call of the service names one.
 - **The journal holds identifiers alone.** One row a call of an MCP tool and of

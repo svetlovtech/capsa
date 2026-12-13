@@ -482,11 +482,11 @@ func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d *Database
 	migs []Migration, digest string,
 ) error {
 	// The ledger's lock: a start that opens this database waits here, and finds the ledger as it stands.
-	conn, pid, err := lockLedger(ctx, db)
+	conn, pid, err := lockAdvisory(ctx, db, ledgerLock)
 	if err != nil {
 		return err
 	}
-	defer unlock(ctx, conn, pid, db)
+	defer unlock(ctx, conn, pid, db, ledgerLock)
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("the transaction of the restore: %w", mapErr(err))

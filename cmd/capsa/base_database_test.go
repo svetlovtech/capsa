@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,21 @@ func dropTemplate(t *testing.T, db *sql.DB) {
 	t.Helper()
 	_, err := db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
 	require.NoError(t, err)
+}
+
+// dropDatabases drops the named databases when the test ends: by a context of the test's own, bounded, with its
+// error checked. The test's context is cancelled before its cleanups run, so a DROP sent under it never reaches
+// the server, and the database stays on an adopted one.
+func dropDatabases(t *testing.T, db *sql.DB, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, err := db.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+			assert.NoError(t, err)
+		})
+	}
 }
 
 // With CAPSA_DATABASE_PER_BASE on, the CLI's import makes a base in a database of its own and its export gives the

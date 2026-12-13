@@ -6,6 +6,7 @@
 
 - [README.md](README.md): what capsa is, the install ways — `capsa init` with `--docker` or `--database`, Docker Compose, `go install`, the Linux packages — and every setting.
 - [llms-install.md](llms-install.md): the page to hand an agent that installs capsa, from the install to the first search.
+- [QUICKSTART.md](QUICKSTART.md): for a person at a terminal, ten minutes from the install to the first answer.
 
 ## Use it from an agent
 

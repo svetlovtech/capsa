@@ -7,7 +7,7 @@ tags:
   - harbor
   - beacon
 generated:
-  by: process:smoke-fixture
+  by: process:capsa-example
   at: 2026-11-01T10:00:00Z
 verified:
   - by: human:alice
