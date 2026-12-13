@@ -167,12 +167,12 @@ func (s *Service) ExportBundleTo(ctx context.Context, slug string, since *int64,
 		return err
 	}
 	// A collision is refused before the first byte (refuseCollision): the window is walked once into nothing,
-	// and only where a path it carries stands under files/<sha256>/.
+	// and only where a path it carries stands under files/<sha256>/ — the files and the sources, no index.
 	paths, err := carriedPaths(ctx, repo, b, w)
 	if err != nil {
 		return err
 	}
-	if err := refuseCollision(func(d *drySink) error { return s.writeDelta(ctx, repo, b, d, w) }, paths); err != nil {
+	if err := refuseCollision(func(d *drySink) error { return s.writeDeltaFiles(ctx, repo, b, d, w) }, paths); err != nil {
 		return err
 	}
 	// Removed is never null in the entry: an archive that removed nothing says so with an empty list.
@@ -456,6 +456,9 @@ type exportWindow struct {
 	whole  bool
 	paths  map[string]bool
 	gone   map[string]bool
+	// rows are a whole window's concepts where they were read before its walk (carriedPaths): the walks after
+	// — the one into nothing and the export's — write them, and read none again. A walk with none reads them.
+	rows []store.ConceptContent
 }
 
 // exportSince reads the change feed of the bundle from a cursor to the head of the base's log and names
@@ -478,20 +481,26 @@ func (s *Service) exportSince(ctx context.Context, repo store.Store, b *store.Bu
 // file —, every concept is written when the feed showed a change of the whole bundle, then the changed ones
 // in path order, then index.md is made again.
 func (s *Service) writeDelta(ctx context.Context, repo store.Store, b *store.Bundle, e deltaSink, w *exportWindow) error {
+	if err := s.writeDeltaFiles(ctx, repo, b, e, w); err != nil {
+		return err
+	}
+	return s.exportIndex(ctx, repo, b, e)
+}
+
+// writeDeltaFiles is writeDelta before index.md: the files and the sources the window carries. It is the
+// walk an export into nothing makes (refuseCollision) — an index lists the whole bundle, to write nothing.
+func (s *Service) writeDeltaFiles(ctx context.Context, repo store.Store, b *store.Bundle, e deltaSink, w *exportWindow) error {
 	for _, p := range slices.Sorted(maps.Keys(w.gone)) {
 		if err := e.remove(p); err != nil {
 			return err
 		}
 	}
 	k := &exportWalk{repo: repo, b: b, e: e, seen: map[string]bool{}}
-	stored, err := s.exportWhole(ctx, repo, b, k, w.whole)
+	stored, err := s.exportWhole(ctx, repo, b, k, w)
 	if err != nil {
 		return err
 	}
-	if err := s.exportChanged(ctx, repo, b, e, k, w.paths, stored, w.gone); err != nil {
-		return err
-	}
-	return s.exportIndex(ctx, repo, b, e)
+	return s.exportChanged(ctx, repo, b, e, k, w.paths, stored, w.gone)
 }
 
 // openExportDir is the export's directory, made when it is missing and opened as a root: every file is
@@ -569,15 +578,20 @@ func (e *deltaExport) remove(conceptPath string) error {
 
 // exportWhole is what a change of the whole bundle (an import) asks: every concept compared and
 // written as it is stored now. It answers the paths written — the ones the feed names are skipped
-// after it — and nothing to skip when the feed showed no such change.
-func (s *Service) exportWhole(ctx context.Context, repo store.Store, b *store.Bundle, k *exportWalk, whole bool) (map[string]bool, error) {
+// after it — and nothing to skip when the feed showed no such change. The concepts are the window's
+// where they were read before the walk, and the walk's own read else.
+func (s *Service) exportWhole(ctx context.Context, repo store.Store, b *store.Bundle, k *exportWalk, w *exportWindow) (map[string]bool, error) {
 	stored := map[string]bool{}
-	if !whole {
+	if !w.whole {
 		return stored, nil
 	}
-	rows, err := repo.ListConceptContents(ctx, b.Slug)
-	if err != nil {
-		return nil, fmt.Errorf("export bundle: %w", err)
+	rows := w.rows
+	if rows == nil {
+		var err error
+		rows, err = repo.ListConceptContents(ctx, b.Slug)
+		if err != nil {
+			return nil, fmt.Errorf("export bundle: %w", err)
+		}
 	}
 	for _, r := range rows {
 		stored[r.Path] = true

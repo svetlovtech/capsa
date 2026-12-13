@@ -2,7 +2,9 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -172,6 +175,79 @@ func TestAConceptUnderAnotherHexDirectoryIsExported(t *testing.T) {
 	s = newSink()
 	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, &cursor, s))
 	assert.Equal(t, []string{other + "/note.md", "index.md"}, s.names)
+}
+
+// exportCounter counts the two listings of a bundle's concepts an export asks of the store. Every other
+// method is the store's own.
+type exportCounter struct {
+	store.Store
+	listed int // ListConcepts: the paths and titles, for index.md
+	read   int // ListConceptContents: the files
+}
+
+func (c *exportCounter) ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]store.ConceptSummary, error) {
+	c.listed++
+	return c.Store.ListConcepts(ctx, slug, prefix, includeNotCurrent)
+}
+
+func (c *exportCounter) ListConceptContents(ctx context.Context, slug string) ([]store.ConceptContent, error) {
+	c.read++
+	return c.Store.ListConceptContents(ctx, slug)
+}
+
+// Unwrap answers the store counted (store.Unwrapper).
+func (c *exportCounter) Unwrap() store.Store { return c.Store }
+
+// The check of a collision asks of the store nothing that the export did not ask. A window that carries the
+// whole bundle — an import is among its rows — reads the concepts once, as its walk does, and lists them
+// once, for index.md: the paths the check reads are the rows the walk writes. Where a concept stands under
+// files/<64 hex>/ the walk into nothing is made, and it reads none again and lists nothing for an index it
+// does not write. A window that is not whole was never asked.
+func TestACollisionCheckAsksNothingMore(t *testing.T) {
+	st, _, _ := teststore.StoreOnDB(t)
+	counting := &exportCounter{Store: st}
+	f := serviceFixture{svc: New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}), repo: st, slug: "kb"}
+	ctx := t.Context()
+	tok := token(t, f.svc, store.ScopeRead, store.ScopeWrite)
+	_, err := f.svc.CreateBundle(ctx, "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	_, _, err = f.svc.PutConcept(ctx, tok, f.slug, "notes/plain", "---\ntype: Note\n---\na note under no files directory\n")
+	require.NoError(t, err)
+	// An import that changes something: its row names the whole bundle, and the window after it carries all.
+	dir := writeFiles(t, map[string]string{"notes/added.md": "---\ntype: Note\n---\nadded by the import\n"})
+	_, err = f.svc.ImportBundle(ctx, "import", dir, f.slug, false, false)
+	require.NoError(t, err)
+
+	s := newSink()
+	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, new(int64), s))
+	assert.True(t, s.begin.Whole, "the window carries the whole bundle")
+	assert.Equal(t, 1, counting.read, "the concepts are read once")
+	assert.Equal(t, 1, counting.listed, "and listed once, for index.md")
+
+	// A concept under another 64-hex name is no collision: the walk into nothing is made, and asks of the
+	// store what it names — a file, a source — and nothing more.
+	other := SourceName(sumOf([]byte("a source the store does not hold")))
+	_, _, err = f.svc.PutConcept(ctx, tok, f.slug, other+"/note", "---\ntype: Note\n---\na concept under the path\n")
+	require.NoError(t, err)
+	counting.listed, counting.read = 0, 0
+	s = newSink()
+	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, new(int64), s))
+	assert.Contains(t, s.names, other+"/note.md")
+	assert.Equal(t, 1, counting.read, "the rows the check read are the ones the walks write")
+	assert.Equal(t, 1, counting.listed, "the walk into nothing lists nothing for an index")
+
+	// A window that carries one concept under no files directory is not walked into nothing.
+	later, err := f.svc.FeedHead(ctx, f.slug)
+	require.NoError(t, err)
+	_, _, err = f.svc.PutConcept(ctx, tok, f.slug, "notes/later", "---\ntype: Note\n---\na note after the import\n")
+	require.NoError(t, err)
+	counting.listed, counting.read = 0, 0
+	s = newSink()
+	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, &later, s))
+	assert.False(t, s.begin.Whole)
+	assert.Equal(t, []string{"notes/later.md", "index.md"}, s.names)
+	assert.Zero(t, counting.read)
+	assert.Equal(t, 1, counting.listed, "index.md alone")
 }
 
 // failingReader fails on the first read: a source that holds is not read.
