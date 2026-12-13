@@ -92,3 +92,96 @@ func TestABaseMadeInItsOwnDatabaseStartsItsLogAboveTheHomesHead(t *testing.T) {
 		})
 	}
 }
+
+// wrappedStore stands over a store and answers it by Unwrap. self makes it answer itself: a wrapper that never
+// reaches the store it wraps.
+type wrappedStore struct {
+	store.Store
+	self bool
+}
+
+func (w *wrappedStore) Unwrap() store.Store {
+	if w.self {
+		return w
+	}
+	return w.Store
+}
+
+// plainStore stands over a store and answers nothing of it: no Unwrapper.
+type plainStore struct {
+	store.Store
+}
+
+// The store of a base's database reaches the making as the opener answered it: the store on PostgreSQL, or a wrapper
+// over it (store.Unwrapper) — followed, one over another. A wrapper that does not answer the store, and one that
+// answers itself, is refused as a store that is not the store on PostgreSQL, as one without Unwrap is, and nothing
+// is written in either log.
+func TestTheStoreOfABaseSDatabaseIsFollowedThroughItsWrappers(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		wrap   func(own *Store) store.Store
+		follow bool
+	}{
+		{name: "a wrapper over the store", follow: true, wrap: func(own *Store) store.Store {
+			return &wrappedStore{Store: own}
+		}},
+		{name: "two wrappers, one over the other", follow: true, wrap: func(own *Store) store.Store {
+			return &wrappedStore{Store: &wrappedStore{Store: own}}
+		}},
+		{name: "a wrapper that answers itself", wrap: func(own *Store) store.Store {
+			return &wrappedStore{Store: own, self: true}
+		}},
+		{name: "a wrapper that answers no store", wrap: func(*Store) store.Store {
+			return &wrappedStore{}
+		}},
+		{name: "a wrapper without Unwrap", wrap: func(own *Store) store.Store {
+			return &plainStore{Store: own}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db, dsn := openedURL(t)
+			ctx := t.Context()
+			pg := emptyWithExtensions(t)
+			templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+			t.Cleanup(func() {
+				_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.TemplateDatabase+`" WITH (FORCE)`)
+			})
+			// The making's way before its last write: the registry's row in the home, and the database, a copy of the
+			// template.
+			name := store.DatabaseName("b3", "three")
+			t.Cleanup(func() {
+				_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+			})
+			b := &store.Bundle{ID: "b3", Slug: "three", OKFVersion: "0.3", Database: name}
+			_, err := s.StoreBundle(ctx, b, nil)
+			require.NoError(t, err)
+			require.NoError(t, s.CreateDatabase(ctx, name, store.TemplateDatabase))
+			ddb, err := Open(mustInDatabase(t, dsn, name))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = ddb.Close() })
+			own, err := New(ctx, ddb)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = own.Close() })
+
+			err = s.StartOwnBase(ctx, tc.wrap(own), b, store.AuditRow{Actor: "agent", Action: "bundle.create"},
+				map[string]any{"slug": "three", "database": name})
+			here, there := auditRowsOf(t, db, "b3"), auditRowsOf(t, ddb, "b3")
+			if !tc.follow {
+				assert.ErrorContains(t, err, "the database's store is not the store on PostgreSQL")
+				assert.Empty(t, here, "the home's log holds no row of the making")
+				assert.Empty(t, there, "and the base's neither")
+				_, err = own.GetBundle(ctx, "three")
+				assert.ErrorIs(t, err, store.ErrNotFound, "the base's row does not stand in its database")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, here, 1)
+			assert.Equal(t, here, there, "the making's row is the same in both logs, under one number")
+			assert.Equal(t, int64(1), here[0].seq, "the home's next: its log was empty")
+			require.NoError(t, own.Audit(ctx, "", "agent", "concept.put", "b3", "three/x", json.RawMessage(`{}`)))
+			there = auditRowsOf(t, ddb, "b3")
+			require.Len(t, there, 2)
+			assert.Equal(t, int64(2), there[1].seq, "the base's next number is one past the making's row")
+		})
+	}
+}

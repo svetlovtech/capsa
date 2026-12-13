@@ -81,6 +81,28 @@ func nextAuditNumber(ctx context.Context, tx *sql.Tx) (int64, error) {
 	return seq, nil
 }
 
+// maxUnwrap is how many wrappers unwrapStore follows: a chain that is longer, and a wrapper that answers itself,
+// ends as a store that is not the store on PostgreSQL.
+const maxUnwrap = 8
+
+// unwrapStore answers the store on PostgreSQL under a store: itself, or the one its wrappers answer (store.Unwrapper),
+// at most maxUnwrap down. False when no wrapper leads to it — one that answers itself spends the bound — and when
+// the store is nil.
+func unwrapStore(s store.Store) (*Store, bool) {
+	for range maxUnwrap {
+		if st, ok := s.(*Store); ok {
+			return st, true
+		}
+		w, is := s.(store.Unwrapper)
+		if !is {
+			return nil, false
+		}
+		s = w.Unwrap()
+	}
+	st, ok := s.(*Store)
+	return st, ok
+}
+
 // StartOwnBase makes a base stand in the database of its own and starts its log above the home's head. own is that
 // database's store; b is the base's row as the home's registry answered it, naming the database. In the base's
 // database, from one commit, stand the base's own row — the registry's, naming no database — and the audit row a
@@ -93,9 +115,10 @@ func nextAuditNumber(ctx context.Context, tx *sql.Tx) (int64, error) {
 // The base's row and the making's row appear together: a write that reaches the database while the base is made
 // finds both or none, and one that finds them takes a number above the making's. A failure after the base's
 // database committed leaves its two rows standing: the caller takes the database back, as a making that failed
-// does. A store that is not the store on PostgreSQL is refused before anything is written.
+// does. A store that is not the store on PostgreSQL is refused before anything is written: a wrapper over it
+// (store.Unwrapper) is followed, by unwrapStore.
 func (s *Store) StartOwnBase(ctx context.Context, own store.Store, b *store.Bundle, a store.AuditRow, detail map[string]any) error {
-	dst, ok := own.(*Store)
+	dst, ok := unwrapStore(own)
 	if !ok {
 		return fmt.Errorf("start the base %s: the database's store is not the store on PostgreSQL", b.Slug)
 	}
