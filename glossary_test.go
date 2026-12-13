@@ -21,6 +21,7 @@ var glossaryTerms = []string{
 	"concept",
 	"consolidation",
 	"cursor",
+	"Document",
 	"embeddings model",
 	"env file",
 	"episode",

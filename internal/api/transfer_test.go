@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -362,6 +364,39 @@ func exportOverHTTP(t *testing.T, f *v1Fix, slug string, since int64) rawResp {
 	assert.Equal(t, mimeGzip, r.contentType, "the answer is an archive in gzip")
 	assert.Equal(t, `attachment; filename="`+slug+`.tar.gz"`, r.disposition)
 	return r
+}
+
+// TestV1ExportRefusesACollision: a bundle where a concept stands under files/<sha256>/ and a Document's source
+// of that hash is held has no archive an import takes. The door refuses it — 409, the cause as an export into a
+// directory names it — before the archive's first byte, whole and with since; a concept under another 64-hex
+// name is no collision, and its archive is answered.
+func TestV1ExportRefusesACollision(t *testing.T) {
+	f := newV1Fix(t)
+	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	require.NoError(t, err)
+	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
+	file, err := f.svc.PutFile(t.Context(), tok, slugOps, "docs/deploy.txt", "The deploy flow", "text/plain", int64(len(content)), bytes.NewReader(content))
+	require.NoError(t, err)
+	source := service.SourceName(file.SHA256)
+	_, _, err = f.svc.PutConcept(t.Context(), tok, slugOps, source+"/note", "---\ntype: Note\n---\na concept under the path\n")
+	require.NoError(t, err, "the path is a valid one")
+	unheld := sha256.Sum256([]byte("a source the store does not hold"))
+	other := service.SourceName(hex.EncodeToString(unheld[:]))
+	_, _, err = f.svc.PutConcept(t.Context(), tok, "else", other+"/note", "---\ntype: Note\n---\na concept under the path\n")
+	require.NoError(t, err)
+
+	for name, query := range map[string]string{"whole": "", "with since": "?since=0"} {
+		t.Run(name, func(t *testing.T) {
+			r := callBytes(t, f.h, http.MethodGet, V1Prefix+"/bundles/"+slugOps+"/export"+query, f.full, "", nil)
+			require.Equal(t, http.StatusConflict, r.status, string(r.body))
+			assert.Equal(t, mimeJSON, r.contentType, "no archive: an error with its detail")
+			assert.Contains(t, string(r.body), source+": a directory stands where a Document's source goes")
+			assert.Empty(t, r.disposition)
+		})
+	}
+
+	r := exportOverHTTP(t, &f, "else", -1)
+	assert.Contains(t, archiveNames(readArchive(t, r.body)), other+"/note.md", "a concept under another 64-hex name is no collision")
 }
 
 // TestV1TransferIsTheLocalOne: a bundle imported and exported through the routes is the one the service

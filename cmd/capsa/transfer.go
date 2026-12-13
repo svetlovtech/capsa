@@ -41,6 +41,9 @@ const (
 	// maxEntry is the most bytes one entry of an export's archive takes: a concept's file is far smaller,
 	// and a server that names more is not answered with the memory for it.
 	maxEntry = 64 << 20
+	// maxSource is the most bytes one source of an export's archive takes: a file's bound is the server's
+	// administrator's, and a server that names more is not answered with the disk for it.
+	maxSource = 1 << 30
 	// maxDetail is the most bytes read of an answer's detail.
 	maxDetail = 64 << 10
 	// maxTail is the most read past the archive's end: the gzip's trailer and a tar record's padding, never a
@@ -435,8 +438,8 @@ func errNotRoute(what string) error {
 // The first entry, .capsa/export.json, is read and never written; the files of the removed concepts go
 // first, the empty directories too; then each concept's file — left alone when the one there has the same
 // bytes — and index.md as the archive has it. An archive that is not what the route answers — no entry of
-// its own first, a name that is not a plain relative path of a .md file, an entry that is not a regular
-// file, a cut stream — ends the export with nothing more written.
+// its own first, a name that is neither a plain relative path of a .md file nor a source's files/<sha256>,
+// an entry that is not a regular file, a cut stream — ends the export with nothing more written.
 func unpackExport(body io.Reader, files *service.Files) (*exportNumbers, error) {
 	zr, err := gzip.NewReader(body)
 	if err != nil {
@@ -501,8 +504,10 @@ func removeGone(files *service.Files, removed []string, n *exportNumbers) error 
 	return nil
 }
 
-// writeEntries writes every entry after the first: a regular file under a plain relative name of a .md file.
-// It says whether index.md was among them.
+// writeEntries writes every entry after the first: a regular file under a plain relative name of a .md file,
+// or a Document's source under files/<sha256> — streamed into the directory as it is read, held whole by
+// nobody, and left alone when the one there has the hash's bytes; a source is no concept's file and counts
+// among the written alone. It says whether index.md was among the entries.
 func writeEntries(tr *tar.Reader, files *service.Files, n *exportNumbers) (bool, error) {
 	sawIndex := false
 	for {
@@ -512,6 +517,19 @@ func writeEntries(tr *tar.Reader, files *service.Files, n *exportNumbers) (bool,
 		}
 		if err != nil {
 			return false, errNotRoute("it ends early")
+		}
+		if _, source := service.SourceOf(hdr.Name); source {
+			if hdr.Typeflag != tar.TypeReg || hdr.Size > maxSource {
+				return false, errNotRoute("a source that is not one of the route's")
+			}
+			wrote, err := files.PutSource(hdr.Name, hdr.Size, tr)
+			if err != nil {
+				return false, fmt.Errorf("%s: %w", hdr.Name, err)
+			}
+			if wrote {
+				n.written++
+			}
+			continue
 		}
 		if hdr.Typeflag != tar.TypeReg || !entryName(hdr.Name) || hdr.Size > maxEntry {
 			return false, errNotRoute("an entry that is not one of the route's")

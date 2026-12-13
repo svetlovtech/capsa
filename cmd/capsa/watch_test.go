@@ -43,6 +43,9 @@ type watchDoor struct {
 	archives [][]string
 	held     []map[string]string
 	queries  []string
+	// sources is what the door was asked as a Document's source — files/<sha256> in an archive — under its
+	// name: stored by its hash, and no concept.
+	sources map[string]string
 	// The store's side: what the base holds (a concept's file under its name), the change feed's rows
 	// and its head, the queries the feed and the export were asked with, and a status they answer
 	// when one is set — 0 is 200.
@@ -298,6 +301,13 @@ func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
 			d.vers = map[string]int{}
 		}
 		for _, name := range names {
+			if _, source := service.SourceOf(name); source {
+				if d.sources == nil {
+					d.sources = map[string]string{}
+				}
+				d.sources[name] = files[name]
+				continue
+			}
 			if d.store[name] == files[name] {
 				continue // unchanged: the door writes a row for what it stores alone
 			}
@@ -865,4 +875,34 @@ func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A Document's source the folder holds — files/<sha256>, as an export writes one — goes with the archive of
+// a pass, and the door stores it by its hash. A file under a source's name whose bytes are not the name's is
+// a person's and is left out. A source is no concept's file: the state keeps the Markdown alone, and a
+// source new in the folder sends nothing by itself.
+func TestWatchCarriesTheFoldersSources(t *testing.T) {
+	st := watchSetup(t)
+	source := "the bytes a Document was read from"
+	sum, other := sumOfBytes([]byte(source)), sumOfBytes([]byte("a name whose bytes no file here has"))
+	st.put(t, map[string]string{
+		"a.md":           "---\ntype: Document\nx-capsa-source-sha256: " + sum + "\n---\n# A\n\nThe first note.\n",
+		"files/" + sum:   source,
+		"files/" + other: "a person's file under a source's name",
+	})
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+
+	// A source new in the folder and nothing else changed: no archive goes.
+	st.put(t, map[string]string{"files/" + sumOfBytes([]byte("a source that came later")): "a source that came later"})
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	st.close()
+	_, archives, _ := st.door.kept()
+	require.Len(t, archives, 1)
+	assert.ElementsMatch(t, []string{"a.md", "notes/b.md", "files/" + sum}, archives[0], "the source goes in; a file that is not its name's bytes stays")
+	assert.Equal(t, source, st.door.sources["files/"+sum], "the door was asked for the source under its name")
+	state, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+	assert.Equal(t, []string{"a.md", "notes/b.md"}, watchKeys(state.Files), "a source is no concept's file: the state keeps the Markdown")
 }

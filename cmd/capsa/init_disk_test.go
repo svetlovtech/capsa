@@ -145,6 +145,36 @@ func TestDataDirIsTheOperators(t *testing.T) {
 	}
 }
 
+// unescapeMount is a mount point as the table writes it, and the table's four
+// escapes stand for a space, a tab, a newline and a backslash. The walk
+// repeats the table so that the replaced text is never read again is seen to
+// hold on every order the run takes.
+func TestUnescapeMountReadsOnePassLeftToRight(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"a space", `/mnt/my\040data`, "/mnt/my data"},
+		{"a tab", `/mnt/my\011data`, "/mnt/my\tdata"},
+		{"a newline", `/mnt/my\012data`, "/mnt/my\ndata"},
+		{"a backslash", `/mnt/my\134data`, `/mnt/my\data`},
+		{"a backslash followed by 040 as text", `/mnt/my\134040data`, `/mnt/my\040data`},
+		{"a backslash followed by 011 as text", `/mnt/my\134011data`, `/mnt/my\011data`},
+		{"a backslash followed by 012 as text", `/mnt/my\134012data`, `/mnt/my\012data`},
+		{"two escapes beside each other", `/mnt/my\040\134data`, `/mnt/my \data`},
+		{"two backslash escapes beside each other", `/mnt/my\134\134data`, `/mnt/my\\data`},
+		{"a backslash cut by the end of the text", `/mnt/data\`, `/mnt/data\`},
+		{"an escape cut by the end of the text", `/mnt/data\04`, `/mnt/data\04`},
+		{"a text with no escape", "/mnt/data", "/mnt/data"},
+	}
+	for walk := 1; walk <= 100; walk++ {
+		for _, tc := range cases {
+			require.Equal(t, tc.want, unescapeMount(tc.in), "walk %d, %s", walk, tc.name)
+		}
+	}
+}
+
 // resolved is a path as the OS names it once every link is followed: the directory a test is given may stand
 // under a link (the temporary directory of macOS is one), and the env file holds the target.
 func resolved(t *testing.T, path string) string {
