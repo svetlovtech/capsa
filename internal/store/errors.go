@@ -77,9 +77,6 @@ type VersionConflictError struct {
 	// MustNotExist says the write was a creation only: the text says the
 	// concept exists rather than that the version is another one.
 	MustNotExist bool
-	// meanwhile says the write was unconditional and the row appeared
-	// under it: the text asks the caller to read the concept and decide.
-	meanwhile bool
 }
 
 func (e *VersionConflictError) Error() string {
@@ -88,8 +85,6 @@ func (e *VersionConflictError) Error() string {
 		return fmt.Sprintf("%v: %s does not exist; expected version %d", ErrVersionConflict, e.Path, e.Expected)
 	case e.MustNotExist:
 		return fmt.Sprintf("%v: %s exists, at version %d; it was to be created new", ErrVersionConflict, e.Path, e.Stored)
-	case e.meanwhile:
-		return fmt.Sprintf("%v: %s was created meanwhile, at version %d; read it and decide", ErrVersionConflict, e.Path, e.Stored)
 	}
 	return fmt.Sprintf("%v: %s is at version %d, not %d", ErrVersionConflict, e.Path, e.Stored, e.Expected)
 }
