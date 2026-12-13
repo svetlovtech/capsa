@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -278,6 +279,17 @@ func keysInOrder(part, whole []string) bool {
 	return true
 }
 
+// keysGone says whether part holds no key of gone: a page opened at a frame's cursor repeats no row before that
+// frame. keysInOrder alone lets them stand before the rest.
+func keysGone(part, gone []string) bool {
+	for _, key := range gone {
+		if slices.Contains(part, key) {
+			return false
+		}
+	}
+	return true
+}
+
 // pageKeys are the keys of a page's events, in its order.
 func pageKeys(page *eventsAnswer) []string {
 	keys := make([]string, 0, len(page.Result.Events))
@@ -318,8 +330,9 @@ func TestAWriteInABaseDatabaseWakesAStreamOfTheHome(t *testing.T) {
 }
 
 // A stream that returns with the position a page over two logs answered replays from it: every row of both
-// logs once, in the page's order, none missed and none repeated; each frame carries the position after its
-// row, which opens the rest of the page and nothing again; and what is written from now on reaches it.
+// logs once, in the page's order, none missed and none repeated; each frame carries the position after every
+// row replayed up to it, which opens the rest of the page and no row before it again; and what is written from
+// now on reaches it.
 func TestAStreamReplaysFromAPositionAcrossTwoLogs(t *testing.T) {
 	f := newFixtureOn(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -352,12 +365,15 @@ func TestAStreamReplaysFromAPositionAcrossTwoLogs(t *testing.T) {
 		seen[key]++
 		assert.Equal(t, 1, seen[key], "a row shown twice: "+key)
 	}
+	rest := pageKeys(&page)
 	for i, frame := range frames {
 		// What the pass of the near edges writes after a concept stands follows the page's rows.
-		_, _, rest := pollCall(t, e, `{"name":"memory.changed","cursor":"`+frame.Params.Cursor+`"}`)
+		_, _, after := pollCall(t, e, `{"name":"memory.changed","cursor":"`+frame.Params.Cursor+`"}`)
 		// A row the pass writes later stands in that page too, and a row of a lesser number written late is
-		// nobody's: the page's remaining rows are there, in their order.
-		assert.True(t, keysInOrder(pageKeys(&page)[i+1:], pageKeys(&rest)), "the position after a row opens the rest of the page")
+		// nobody's: the page's remaining rows are there, in their order — and no row before this frame again.
+		shown := pageKeys(&after)
+		assert.True(t, keysGone(shown, rest[:i+1]), "the position after a frame holds no row before it: %v", shown)
+		assert.True(t, keysInOrder(rest[i+1:], shown), "the position after a row opens the rest of the page")
 	}
 	f.put(t, homeBundle, "notes/after", note)
 	assert.Equal(t, "notes/after", s.untilPath(t, "notes/after").Params.Data["path"])
@@ -470,8 +486,8 @@ func TestABareNumberIsRefusedAcrossLogsAsNotIssued(t *testing.T) {
 
 // A stream opened from 0 — the beginning of every log — with no bundle named opens over two logs: the first
 // page's position is read as a position, never as a number, its rows come in the page's order, none missed and
-// none repeated, each frame carries the position after its row — which opens the rest of the page — and what is
-// written from now on reaches it.
+// none repeated, each frame carries the position after every row replayed up to it — which opens the rest of the
+// page and no row before it again — and what is written from now on reaches it.
 func TestAStreamOpensFromZeroAcrossTwoLogs(t *testing.T) {
 	f := newFixtureOn(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -491,14 +507,17 @@ func TestAStreamOpensFromZeroAcrossTwoLogs(t *testing.T) {
 		frames = append(frames, s.until(t, notifyEvent))
 	}
 	got := make([]string, 0, len(frames))
+	keys := pageKeys(&whole)
 	for i := range frames {
 		assert.NotRegexp(t, `^[0-9]+$`, frames[i].Params.Cursor, "each frame carries the position after its row, never a number of one log")
 		got = append(got, frameKey(&frames[i]))
 		// A row the pass of the near edges writes later stands in that page too: the page's remaining rows are
-		// there, in their order.
-		_, _, rest := pollCall(t, e, `{"name":"memory.changed","cursor":"`+frames[i].Params.Cursor+`"}`)
-		require.Nil(t, rest.Error, "the frame's cursor is one the poll takes")
-		assert.True(t, keysInOrder(pageKeys(&whole)[i+1:], pageKeys(&rest)), "the position after a row opens the rest of the page")
+		// there, in their order — and no row before this frame again.
+		_, _, after := pollCall(t, e, `{"name":"memory.changed","cursor":"`+frames[i].Params.Cursor+`"}`)
+		require.Nil(t, after.Error, "the frame's cursor is one the poll takes")
+		shown := pageKeys(&after)
+		assert.True(t, keysGone(shown, keys[:i+1]), "the position after a frame holds no row before it: %v", shown)
+		assert.True(t, keysInOrder(keys[i+1:], shown), "the position after a row opens the rest of the page")
 	}
 	assert.Equal(t, pageKeys(&whole), got, "every row of both logs from the beginning, in the page's order")
 	f.put(t, ownBundle, "notes/after", note)

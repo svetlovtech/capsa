@@ -58,6 +58,18 @@ func (p feedPos) after(row *service.Change, bundleLog string) string {
 	return text
 }
 
+// advance takes the position past a row, to the text after answered, so that the next row's after is the position
+// past both: a frame's cursor is the position after every row replayed before it, and a client returning with it
+// repeats none of them.
+func (p *feedPos) advance(row *service.Change, bundleLog, text string) {
+	p.text = text
+	if p.byNumber {
+		p.number = row.Cursor
+		return
+	}
+	p.pos.Move(rowLog(row, bundleLog), row.Cursor)
+}
+
 // past says whether a row stands past the position's own entry in its log: a stream skips one that does not.
 func (p feedPos) past(row *service.Change, bundleLog string) bool {
 	if p.byNumber {
