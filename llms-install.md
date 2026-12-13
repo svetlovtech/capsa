@@ -2,7 +2,7 @@
 
 capsa is a memory and knowledge base for AI agents. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes. A knowledge base is a bundle: a directory of OKF Markdown files.
 
-Whoever reaches the database as capsa's role reads all of it, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
+Whoever reaches the database as capsa's role reads all, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
 
 The tables, search by meaning (pgvector) and search by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one capsa binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
 
@@ -14,7 +14,7 @@ capsa example --dir ~/kb
 capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the token to the client. At a terminal, `capsa init` with neither flag asks a person the way first, on stderr.
+`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one. At a terminal, `capsa init` alone asks the way first, on stderr.
 
 All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary and no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; this page's commands run in it through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
 

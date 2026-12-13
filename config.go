@@ -1337,7 +1337,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
-		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase,
+		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase, HomeURL: c.DatabaseURL,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()

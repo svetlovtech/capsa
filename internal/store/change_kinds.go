@@ -7,6 +7,10 @@ import "slices"
 // concept is the change), not a lint run's summary (each fixed concept is a
 // concept.put).
 //
+// `bundle.migrate` is a base's move out of the home into a database of its
+// own. Its row stands in both logs under one number — the home's next — and
+// carries identifiers and counts alone.
+//
 // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
@@ -20,7 +24,7 @@ var changeActions = []string{
 	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
 	"task.cancel", "task.reopen", "task.reorder",
 	"skill.put", "skill.replace_files",
-	"bundle.import", "bundle.import_skills", "bundle.delete",
+	"bundle.import", "bundle.import_skills", "bundle.delete", "bundle.migrate",
 }
 
 // ChangeKinds is the feed's kinds, in the feed's own order: the order the
