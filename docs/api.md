@@ -183,7 +183,8 @@ stored — the file, the concept and its audit row stand together or not at all.
 
 The text becomes a concept `type: Document` at the file's path without its extension, made as any
 concept is, whose frontmatter keeps the source's hash (`x-capsa-source-sha256`) and its reader
-(`x-capsa-source-reader`). The same source again is no change: the concept stands at its version.
+(`x-capsa-source-reader`). The same source again is no change: the concept stands at its version —
+unless the store did not hold the source: the write is then a version its row names.
 
 ```bash
 curl -s -X PUT -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: text/plain' \
