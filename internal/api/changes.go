@@ -18,6 +18,12 @@ import (
 // answered here, where the audit log answers it 403. A row is identifiers
 // and a version, never a body; the route writes no log line.
 //
+// cursor is the other way to open the page: the position a page over
+// several logs answered in next_cursor — no base named and a base of the
+// token's outside the home —, where next is no number of one log and is
+// not written. Over one log the cursor is read as the log's number, and
+// the answer is as it always was.
+//
 // newest — alone, with no cursor — is the first page instead: the newest
 // rows of the page's filter, newest first, with next the head of the whole
 // log and has_more when older rows wait. The window is the filter's own: the
@@ -28,18 +34,21 @@ func (h *Handler) changes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// cursor is the position a page over several logs answered in next_cursor: a text, read by the service —
+	// one that does not decode, or beside since, is its refusal, 400 here.
+	cursor := r.URL.Query().Get("cursor")
 	newest := r.URL.Query().Has("newest")
-	if newest && since != nil {
+	if newest && (since != nil || cursor != "") {
 		httpx.WriteError(w, http.StatusBadRequest, "newest goes without a cursor")
 		return
 	}
 	limit := httpx.QueryInt(r, "limit", 0)
 	if newest {
-		out, err := h.svc.RecentChanges(r.Context(), adminToken(r), r.URL.Query().Get("bundle"), limit)
+		out, err := h.svc.RecentChangesCursor(r.Context(), adminToken(r), cursor, r.URL.Query().Get("bundle"), limit)
 		respond(w, out, err)
 		return
 	}
-	out, err := h.svc.Changes(r.Context(), adminToken(r), since, r.URL.Query().Get("bundle"), limit)
+	out, err := h.svc.ChangesCursor(r.Context(), adminToken(r), since, cursor, r.URL.Query().Get("bundle"), "", limit)
 	respond(w, out, err)
 }
 

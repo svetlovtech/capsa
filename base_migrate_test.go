@@ -115,8 +115,8 @@ func TestWithTheSettingOnAMovedBaseAnswersAsItDidInTheHome(t *testing.T) {
 	page, err := svc.Changes(ctx, tok, &cursor, "older", 100)
 	require.NoError(t, err)
 	require.NotEmpty(t, page.Changes)
-	for _, c := range page.Changes {
-		assert.Greater(t, c.Cursor, cursor, "no row from before the move")
+	for i := range page.Changes {
+		assert.Greater(t, page.Changes[i].Cursor, cursor, "no row from before the move")
 	}
 	assert.Equal(t, "bundle.migrate", page.Changes[0].Kind)
 	assert.Equal(t, head, page.Changes[0].Cursor, "the move's row is the number the document names")
