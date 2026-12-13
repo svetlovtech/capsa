@@ -46,7 +46,8 @@ func dropDatabases(t *testing.T, db *sql.DB, names ...string) {
 
 // With CAPSA_DATABASE_PER_BASE on, the CLI's import makes a base in a database of its own and its export gives the
 // bytes the home gives. No server has to start on the home first: with no template standing the import stands it — the
-// same work as a start's — and goes on.
+// same work as a start's — and goes on. Each command closes the base's store at its end: no session of it stands on
+// the server once the command is over.
 func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	clearSettings(t)
 	home, db, dsn := teststore.StoreOnDB(t)
@@ -56,6 +57,16 @@ func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	smoke, err := filepath.Abs("../../testdata/smoke")
 	require.NoError(t, err)
+	// The server ends a closed session in its own time, so the count is asked again until it is none. A pool left open
+	// by a command is never none: the tests run every command in one process, and its connections stay taken.
+	ctx := t.Context()
+	noSessionLeft := func(database string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			n, err := sessionsOn(ctx, db, database)
+			return err == nil && n == 0
+		}, 10*time.Second, 5*time.Millisecond, "a session of the base's database stands after the command's end")
+	}
 
 	// The home's export of the fixture, with the setting off: what a base's own export is held to.
 	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
@@ -83,6 +94,7 @@ func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	stands, err = home.HasDatabase(t.Context(), b.Database)
 	require.NoError(t, err)
 	assert.True(t, stands)
+	noSessionLeft(b.Database)
 	contents, err := home.ListConceptContents(t.Context(), "own")
 	require.NoError(t, err)
 	assert.Empty(t, contents, "the home holds none of the base's concepts")
@@ -91,6 +103,14 @@ func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	_, err = cliRun(t, "export", flagDir, own, flagSlug, "own")
 	require.NoError(t, err)
 	assert.Equal(t, treeFiles(t, inTheHome), treeFiles(t, own), "the export is the home's, file for file and byte for byte")
+	noSessionLeft(b.Database)
+}
+
+// sessionsOn counts the sessions the server holds on a database: none when no pool of it stands open.
+func sessionsOn(ctx context.Context, db *sql.DB, database string) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, database).Scan(&n)
+	return n, err
 }
 
 // With CAPSA_DATABASE_PER_BASE on, what `capsa init --database … --bundle` reads depends on the rights of the role the
