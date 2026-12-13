@@ -25,9 +25,6 @@ const (
 	MoveHas = "has_database"
 )
 
-// baseMigrateAction is the audit action of a base's move out of the home: one row in both logs, under one number.
-const baseMigrateAction = "bundle.migrate"
-
 // BaseMove is one base's line in the answer of MigrateBases: identifiers and counts, never a text.
 type BaseMove struct {
 	// Bundle is the base's slug.
@@ -133,7 +130,7 @@ func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bund
 			}
 			asked = true
 		}
-		moved, err := s.repo.MigrateBase(ctx, b, s.cfg.HomeURL, store.OpenDatabase(s.cfg.OpenDatabase), store.AuditRow{Actor: actor, Action: baseMigrateAction})
+		moved, err := s.repo.MigrateBase(ctx, b, s.cfg.HomeURL, store.OpenDatabase(s.cfg.OpenDatabase), store.AuditRow{Actor: actor, Action: store.ActionBundleMigrate})
 		if errors.Is(err, store.ErrMoved) {
 			// The base is named as one that has a database only on a reread that gave the database's name: one that
 			// failed stops the run here, as a failed move does.

@@ -346,7 +346,7 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 		return s.makeOwnBase(ctx, actor, store.DraftBundle(slug, title, description, "0.3", s.bundleSettings()))
 	}
 	b, err := s.repo.CreateBundle(ctx, slug, title, description, "0.3", s.bundleSettings(),
-		&store.AuditRow{Actor: actor, Action: "bundle.create", Extra: map[string]any{"slug": slug}})
+		&store.AuditRow{Actor: actor, Action: store.ActionBundleCreate, Extra: map[string]any{"slug": slug}})
 	if err != nil {
 		return nil, fmt.Errorf("create bundle %s: %w", slug, err)
 	}
@@ -381,7 +381,7 @@ func (s *Service) UpdateBundle(ctx context.Context, actor, slug string, title, d
 		return b, nil
 	}
 	stored, err := s.repo.UpdateBundle(ctx, slug, name, text,
-		&store.AuditRow{Actor: actor, Action: "bundle.update", Extra: map[string]any{"slug": slug}})
+		&store.AuditRow{Actor: actor, Action: store.ActionBundleUpdate, Extra: map[string]any{"slug": slug}})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)

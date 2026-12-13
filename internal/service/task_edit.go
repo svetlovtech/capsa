@@ -115,7 +115,7 @@ func (s *Service) editRound(ctx context.Context, tok *store.Token, repo store.St
 	if in.ExpectedVersion != nil {
 		expected = append(expected, ExpectVersion(*in.ExpectedVersion))
 	}
-	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content, append(orExpected(expected, c.Version), auditAs("concept.edit", taskEditDetail(in, deps, fields)), inBundle(b), justRead(c))...)
+	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content, append(orExpected(expected, c.Version), auditAs(store.ActionConceptEdit, taskEditDetail(in, deps, fields)), inBundle(b), justRead(c))...)
 	if errors.Is(err, store.ErrLeaseHeld) {
 		return nil, s.leaseTaken(ctx, repo, c, tok)
 	}

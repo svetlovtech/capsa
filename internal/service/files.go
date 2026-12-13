@@ -18,11 +18,9 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The audit action of a file's write; what the answer's reader says of a PDF no reader is set for; what a
-// Document's body says of a picture or a scan.
+// What the answer's reader says of a PDF no reader is set for; what a Document's body says of a picture or
+// a scan.
 const (
-	blobPut = "blob.put"
-
 	pdfNoReaderNote = "no text was read: no PDF reader is set — CAPSA_TEXT_PDF_COMMAND"
 
 	noOCRNote = filetext.NoTextNote + ": a picture, or a scan with no text layer — capsa's readers read none of it. " +
@@ -294,7 +292,7 @@ func (s *Service) sendFile(ctx context.Context, repo store.Store, tok *store.Tok
 		return nil, err
 	}
 	m, res, err := repo.PutBlobConcept(ctx, b, src.sum, src.size, src.mediaType, src.f,
-		&store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: blobPut},
+		&store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionBlobPut},
 		store.ConceptWrite{Concept: row, Options: *so}, tok.Name)
 	if err != nil {
 		return nil, fmt.Errorf("put file: %w", err)

@@ -673,7 +673,7 @@ func (r *importRun) decidePrune(opts ImportOptions) error {
 // prune removes what the directory no longer holds and an import gave, only after every write succeeded.
 // A candidate a live lease sits on is kept by the delete itself and counted with the files left alone.
 func (r *importRun) prune(ctx context.Context, paths, left []string) error {
-	gone, kept, err := r.repo.DeleteConceptsNotIn(ctx, r.bundle.ID, paths, &store.AuditRow{Actor: r.actor, Action: "concept.delete"})
+	gone, kept, err := r.repo.DeleteConceptsNotIn(ctx, r.bundle.ID, paths, &store.AuditRow{Actor: r.actor, Action: store.ActionConceptDelete})
 	r.st.Removed, r.st.Prune.Deleted, r.st.ClaimedLeft = int(gone), int(gone), len(left)+int(kept)
 	if err != nil {
 		return fmt.Errorf("import bundle: %w", err)
@@ -721,7 +721,7 @@ func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := r.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
+		if err := r.repo.Audit(ctx, "", r.actor, store.ActionBundleImport, r.bundle.ID, r.root, detail); err != nil {
 			// The row did not land, so nothing durable says the run is
 			// complete: the stats say so too, and the same command finishes
 			// the work.
@@ -784,10 +784,10 @@ func (r *importRun) recordFailure(ctx context.Context, err error) (*ImportStats,
 	if derr != nil {
 		return r.st, errors.Join(err, fmt.Errorf("bundle.import: %w", derr))
 	}
-	if aerr := r.repo.Audit(ctx, "", r.actor, "bundle.import", bundle.ID, r.root, detail); aerr != nil {
+	if aerr := r.repo.Audit(ctx, "", r.actor, store.ActionBundleImport, bundle.ID, r.root, detail); aerr != nil {
 		return r.st, errors.Join(err, fmt.Errorf("bundle.import: the row of the failed run was not written: %w", aerr))
 	}
-	r.s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", "bundle.import", "bundle", r.slug,
+	r.s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", store.ActionBundleImport, "bundle", r.slug,
 		"changed", r.st.changed(), "error", shortErr(err))
 	return r.st, err
 }

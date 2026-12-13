@@ -408,7 +408,7 @@ func (s *Service) Login(ctx context.Context, login, password, peer string) (stri
 		return "", nil, wrap(op, err)
 	}
 	sess, err := s.repo.CreateSession(ctx, u.ID, hashToken(token), DefaultSessionTTL,
-		&store.AuditRow{Actor: actor, Action: "session.login"})
+		&store.AuditRow{Actor: actor, Action: store.ActionSessionLogin})
 	if err != nil {
 		return "", nil, wrap(op, err)
 	}
@@ -426,7 +426,7 @@ func (s *Service) auditRefused(ctx context.Context, actor, reason, peer string) 
 		detail["peer"] = peer
 	}
 	raw, _ := json.Marshal(detail) //nolint:errchkjson // a reason and a peer
-	if err := s.repo.Audit(ctx, "", actor, "session.login", "", "", raw); err != nil {
+	if err := s.repo.Audit(ctx, "", actor, store.ActionSessionLogin, "", "", raw); err != nil {
 		s.logger.Warn("capsa: the audit row of a refused login", "error", err, "reason", reason)
 	}
 }
@@ -645,7 +645,7 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if err != nil {
 		return wrap(op, err)
 	}
-	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: "session.logout"}))
+	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: store.ActionSessionLogout}))
 }
 
 // isEnvAdmin says whether login is the administrator the environment names, while the settings name one:
@@ -692,7 +692,7 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 	if err != nil {
 		return nil, err
 	}
-	u, err := s.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: "user.add",
+	u, err := s.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: store.ActionUserAdd,
 		Extra: map[string]any{"login": normalizeLogin(login), "role": role, "bundles": grantNames(grants)}})
 	if err != nil {
 		return nil, wrap("add user", err)
@@ -719,7 +719,7 @@ func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) er
 	if role == store.RoleUser && len(u.Bundles) == 0 {
 		return store.ErrUserNoBundle
 	}
-	return wrap("set user role", s.repo.SetUserRole(ctx, u.ID, role, &store.AuditRow{Actor: actor, Action: "user.role",
+	return wrap("set user role", s.repo.SetUserRole(ctx, u.ID, role, &store.AuditRow{Actor: actor, Action: store.ActionUserRole,
 		Extra: map[string]any{"login": u.Login, "role": role}}))
 }
 
@@ -743,7 +743,7 @@ func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs
 	if err != nil {
 		return err
 	}
-	return wrap("set user bundles", s.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: "user.bundles",
+	return wrap("set user bundles", s.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: store.ActionUserBundles,
 		Extra: map[string]any{"login": u.Login, "bundles": grantNames(grants)}}))
 }
 
@@ -825,7 +825,7 @@ func (s *Service) SetUserPassword(ctx context.Context, actor, login, password st
 	if err != nil {
 		return 0, err
 	}
-	n, err := s.repo.SetUserPassword(ctx, u.ID, h, keepSessions, &store.AuditRow{Actor: actor, Action: "user.passwd"})
+	n, err := s.repo.SetUserPassword(ctx, u.ID, h, keepSessions, &store.AuditRow{Actor: actor, Action: store.ActionUserPasswd})
 	return n, wrap("set user password", err)
 }
 
@@ -844,9 +844,9 @@ func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disa
 	if err != nil {
 		return 0, err
 	}
-	action := "user.enable"
+	action := store.ActionUserEnable
 	if disabled {
-		action = "user.disable"
+		action = store.ActionUserDisable
 	}
 	if err := s.repo.SetUserDisabled(ctx, u.ID, disabled, &store.AuditRow{Actor: actor, Action: action}); err != nil {
 		return 0, wrap("set user disabled", err)
@@ -854,7 +854,7 @@ func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disa
 	if !disabled {
 		return 0, nil
 	}
-	n, err := s.repo.DeleteUserSessions(ctx, u.ID, &store.AuditRow{Actor: actor, Action: "session.delete"})
+	n, err := s.repo.DeleteUserSessions(ctx, u.ID, &store.AuditRow{Actor: actor, Action: store.ActionSessionDelete})
 	return n, wrap("delete user sessions", err)
 }
 
@@ -880,7 +880,7 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 			return wrap(op, err)
 		}
 		if _, err := s.repo.CreateUserAs(ctx, login, h, store.RoleAdmin, nil, &store.AuditRow{Actor: envAdminActor,
-			Action: "user.add", Extra: map[string]any{"login": login, "role": store.RoleAdmin, "bundles": grantNames(nil)}}); err != nil {
+			Action: store.ActionUserAdd, Extra: map[string]any{"login": login, "role": store.RoleAdmin, "bundles": grantNames(nil)}}); err != nil {
 			return wrap(op, err)
 		}
 		return nil
@@ -889,13 +889,13 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 		return wrap(op, err)
 	}
 	if u.Role != store.RoleAdmin {
-		if err := s.repo.SetUserRole(ctx, u.ID, store.RoleAdmin, &store.AuditRow{Actor: envAdminActor, Action: "user.role",
+		if err := s.repo.SetUserRole(ctx, u.ID, store.RoleAdmin, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserRole,
 			Extra: map[string]any{"login": u.Login, "role": store.RoleAdmin}}); err != nil {
 			return wrap(op, err)
 		}
 	}
 	if u.DisabledAt != nil {
-		if err := s.repo.SetUserDisabled(ctx, u.ID, false, &store.AuditRow{Actor: envAdminActor, Action: "user.enable"}); err != nil {
+		if err := s.repo.SetUserDisabled(ctx, u.ID, false, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserEnable}); err != nil {
 			return wrap(op, err)
 		}
 	}
@@ -906,7 +906,7 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 			return wrap(op, err)
 		}
 		// The sessions of that account end with the password, as a password changed by a hand ends them.
-		if _, err := s.repo.SetUserPassword(ctx, u.ID, h, false, &store.AuditRow{Actor: envAdminActor, Action: "user.passwd"}); err != nil {
+		if _, err := s.repo.SetUserPassword(ctx, u.ID, h, false, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserPasswd}); err != nil {
 			return wrap(op, err)
 		}
 	}

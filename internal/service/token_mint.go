@@ -118,7 +118,7 @@ func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor st
 	}
 	tok, err := s.mintUnderName(ctx, name, func() (*store.Token, error) {
 		return s.repo.CreateTokenFor(ctx, acc.ID, name, hashToken(plaintext), plaintext[:mintPrefixLen], scopes, ids, tools, expiresAt,
-			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
+			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
 	})
 	if err != nil {
 		return "", nil, mintRefused(name, err)

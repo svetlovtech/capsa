@@ -49,7 +49,7 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	// told both, and asks neither again — its own condition (MustNotExist)
 	// still refuses a path another request made meanwhile.
 	v, _, err := s.PutConcept(ctx, tok, slug, p, taskFile(title, in.Description, deps, in.Body),
-		append([]WriteOption{auditAs("task.create", map[string]any{"depends_on": deps}), inBundle(b), justRead(nil)}, opts...)...)
+		append([]WriteOption{auditAs(store.ActionTaskCreate, map[string]any{"depends_on": deps}), inBundle(b), justRead(nil)}, opts...)...)
 	if err != nil {
 		return nil, err
 	}
