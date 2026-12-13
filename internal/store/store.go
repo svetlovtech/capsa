@@ -173,7 +173,6 @@ type Store interface {
 	FillTaskRanks(ctx context.Context) (filled int, err error)
 	SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error
 	RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error)
-	ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration, opts ...SendOption) (TaskLease, bool, error)
 	ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
 	// RenewTaskLease and ReleaseTaskLease hold the base's registry row, found by the base's id, for their
 	// transaction: one whose base moved answers ErrMoved and writes nothing, for the caller to send it to the

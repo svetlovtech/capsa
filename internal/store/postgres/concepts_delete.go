@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 
@@ -45,7 +44,7 @@ func (s *Store) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths 
 	var slug string
 	if audit != nil && len(candidates) > 0 {
 		// A row names the bundle by its slug.
-		if slug, err = s.bundleSlug(ctx, bundleID); err != nil {
+		if slug, err = s.bundleSlugByID(ctx, bundleID); err != nil {
 			return 0, 0, fmt.Errorf("%s: %w", pruneOp, err)
 		}
 	}
@@ -73,18 +72,6 @@ func (s *Store) MissingConcepts(ctx context.Context, bundleID string, paths []st
 		missing[i] = c.path
 	}
 	return missing, native, total, nil
-}
-
-// bundleSlug answers the slug of a stored bundle; one that is not there is ErrNotFound.
-func (s *Store) bundleSlug(ctx context.Context, bundleID string) (string, error) {
-	var slug string
-	if err := s.db.QueryRowContext(ctx, `SELECT slug FROM bundles WHERE id = $1`, bundleID).Scan(&slug); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", store.ErrNotFound
-		}
-		return "", mapErr(err)
-	}
-	return slug, nil
 }
 
 // pruneCandidates is the read that names what the prune deletes: every concept of the bundle whose path is not among

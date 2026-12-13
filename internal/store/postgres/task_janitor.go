@@ -102,45 +102,13 @@ func (s *Store) ExpireTaskLeases(ctx context.Context, limit int) ([]store.StaleT
 	}
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		const op = "expire task leases"
-		ran, err := staleRows(ctx, tx, staleRan, limit)
+		returned, err := returnStale(ctx, tx, limit)
 		if err != nil {
 			return fmt.Errorf("%s: %w", op, err)
 		}
-		none, err := staleRows(ctx, tx, staleNone, limit)
-		if err != nil {
+		out = append(out, returned...)
+		if err := clearOtherLeases(ctx, tx, limit); err != nil {
 			return fmt.Errorf("%s: %w", op, err)
-		}
-		// The lowest ids of the union, each list being cut to limit already.
-		stale := slices.Concat(ran, none)
-		slices.SortFunc(stale, func(a, b staleTask) int { return cmp.Compare(a.id, b.id) })
-		stale = stale[:min(len(stale), limit)]
-		leased := make([]staleTask, 0, len(stale))
-		for _, c := range stale {
-			if c.token != "" {
-				leased = append(leased, c)
-			}
-		}
-		cleared := map[int64]bool{}
-		if len(leased) > 0 {
-			if cleared, err = clearLeases(ctx, tx, clearStale, leased); err != nil {
-				return fmt.Errorf("%s: %w", op, err)
-			}
-		}
-		for _, c := range stale {
-			// One that held a lease is returned only when its clear wrote: it was not renewed or taken again since the read.
-			if c.token != "" && !cleared[c.id] {
-				continue
-			}
-			out = append(out, store.StaleTask{ConceptID: c.id, BundleID: c.bundleID, Slug: c.slug, Path: c.path, Holder: c.holder})
-		}
-		other, err := staleRows(ctx, tx, staleOther, limit)
-		if err != nil {
-			return fmt.Errorf("%s: %w", op, err)
-		}
-		if len(other) > 0 {
-			if _, err = clearLeases(ctx, tx, clearOther, other); err != nil {
-				return fmt.Errorf("%s: %w", op, err)
-			}
 		}
 		return nil
 	})
@@ -148,4 +116,53 @@ func (s *Store) ExpireTaskLeases(ctx context.Context, limit int) ([]store.StaleT
 		return nil, err
 	}
 	return out, nil
+}
+
+// returnStale is the janitor's first step: the lowest ids of the two in_progress lists, their leases cleared where
+// each still holds the lease that was read.
+func returnStale(ctx context.Context, tx *sql.Tx, limit int) ([]store.StaleTask, error) {
+	ran, err := staleRows(ctx, tx, staleRan, limit)
+	if err != nil {
+		return nil, err
+	}
+	none, err := staleRows(ctx, tx, staleNone, limit)
+	if err != nil {
+		return nil, err
+	}
+	// The lowest ids of the union, each list being cut to limit already.
+	stale := slices.Concat(ran, none)
+	slices.SortFunc(stale, func(a, b staleTask) int { return cmp.Compare(a.id, b.id) })
+	stale = stale[:min(len(stale), limit)]
+	leased := make([]staleTask, 0, len(stale))
+	for _, c := range stale {
+		if c.token != "" {
+			leased = append(leased, c)
+		}
+	}
+	cleared := map[int64]bool{}
+	if len(leased) > 0 {
+		if cleared, err = clearLeases(ctx, tx, clearStale, leased); err != nil {
+			return nil, err
+		}
+	}
+	var returned []store.StaleTask
+	for _, c := range stale {
+		// One that held a lease is returned only when its clear wrote: it was not renewed or taken again since the read.
+		if c.token != "" && !cleared[c.id] {
+			continue
+		}
+		returned = append(returned, store.StaleTask{ConceptID: c.id, BundleID: c.bundleID, Slug: c.slug, Path: c.path, Holder: c.holder})
+	}
+	return returned, nil
+}
+
+// clearOtherLeases is the janitor's second step, on the tasks of another status than in_progress: their ran-out
+// leases are cleared, and nothing is returned.
+func clearOtherLeases(ctx context.Context, tx *sql.Tx, limit int) error {
+	other, err := staleRows(ctx, tx, staleOther, limit)
+	if err != nil || len(other) == 0 {
+		return err
+	}
+	_, err = clearLeases(ctx, tx, clearOther, other)
+	return err
 }

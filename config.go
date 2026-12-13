@@ -1223,10 +1223,11 @@ var errTemplateRefused = errors.New("the role may not make a database")
 // EnsureTemplate stands the template database — the one a base's own is made from — at the head of the migrations when
 // a base may live in a database of its own (CAPSA_DATABASE_PER_BASE); with the setting off nothing is asked. Missing, it is
 // made from template0 with both extensions, as capsa init makes them, by a role that may; one that may not — NOCREATEDB, as
-// capsa init makes it — leaves it missing, and the making of a base is refused then with store.TemplateStatements. Whatever
-// stands is opened once, as every database of an installation is, and closed at once: the server refuses a copy from a
-// template another session holds. Nothing here fails a start: what could not be done is one line with no address, and a
-// template made half-way is dropped.
+// capsa init makes it — leaves it missing, and the making of a base is refused then with store.TemplateStatements: a
+// command of the CLI that makes a base stands the template first through the door NewService gives the service
+// (templateDoor), the same work on the store it serves from. Whatever stands is opened once, as every database of an
+// installation is, and closed at once: the server refuses a copy from a template another session holds. Nothing here
+// fails a start: what could not be done is one line with no address, and a template made half-way is dropped.
 func (c *Config) EnsureTemplate(ctx context.Context, home store.Store, logger *slog.Logger) {
 	if !c.DatabasePerBase {
 		return
@@ -1260,6 +1261,44 @@ func (c *Config) standTemplate(ctx context.Context, home store.Store) error {
 		return fmt.Errorf("close the template %s: %w", store.TemplateDatabase, err)
 	}
 	return nil
+}
+
+// The door's waits: how many times it reads the template again when another process is making it, and the pause
+// between two reads. A template its maker has not finished in them is the error, with the cause.
+const (
+	templateWaits = 20
+	templateWait  = 100 * time.Millisecond
+)
+
+// templateDoor is the door of the template's standing that NewService gives the service: a making of a base that finds
+// the template missing stands it as a start does — standTemplate, on the store the service serves from. With the
+// setting off it is nil, and nothing asks for a template. A second process that finds the template made meanwhile —
+// another making's, a start's — goes on: after an error the name is read again, and a template that stands is stood
+// once more, which opens it and brings it to the head; one its maker has not finished is waited for, briefly. A
+// template that does not stand after an error is the refusal as it is: the role may not make it. The error says what
+// stood in the way and never an address.
+func (c *Config) templateDoor(home store.Store) func(context.Context) error {
+	if !c.DatabasePerBase {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		err := c.standTemplate(ctx, home)
+		for waits := 0; err != nil && waits < templateWaits; waits++ {
+			stands, askErr := home.HasDatabase(ctx, store.TemplateDatabase)
+			if askErr != nil || !stands {
+				return err
+			}
+			if waits > 0 {
+				select {
+				case <-ctx.Done():
+					return errors.Join(err, ctx.Err())
+				case <-time.After(templateWait):
+				}
+			}
+			err = c.standTemplate(ctx, home)
+		}
+		return err
+	}
 }
 
 // makeTemplate makes the template from template0, with both extensions. What was made when the extensions failed is
@@ -1457,6 +1496,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
 		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase, HomeURL: c.DatabaseURL,
+		StandTemplate:  c.templateDoor(st),
 		TextPDFCommand: c.TextPDFCommand,
 	}
 	if c.AdminPassword != "" {

@@ -61,44 +61,38 @@ func (s *Store) CountStaleEmbeddings(ctx context.Context, bundleID, model string
 // countChunksWhere is the one count of the chunks under a bundle — of the whole table when bundleID is "" — that are
 // pending for the model, or whose vector is stale for it.
 func (s *Store) countChunksWhere(ctx context.Context, op, bundleID, model string, stale bool) (int, error) {
-	q := `SELECT count(*) FROM chunks k`
-	var args []any
-	if bundleID != "" {
-		q = `SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = $1`
-		args = append(args, bundleID)
+	var q stmt
+	if bundleID == "" {
+		q.add(`SELECT count(*) FROM chunks k WHERE `)
+	} else {
+		q.add(`SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = ` + q.param(bundleID) + ` AND `)
 	}
-	rule := fmt.Sprintf(chunkNoVector, "k")
+	var rule string
+	rule, q.args = pendingRule(model, q.args, stale)
 	if model != "" {
-		args = append(args, model)
-		rule = fmt.Sprintf(chunkPending, "k", len(args))
-		if stale {
-			rule = fmt.Sprintf(chunkStale, "k", len(args))
-		}
 		// A vector that carries the store's own identity at another width is pending by the adoption's flag
 		// alone: the rule by identity leaves it out, and vector_dims would read every vector of the table.
-		rule = `(` + rule + ` OR ` + fmt.Sprintf(adoptedFlag, len(args)) + `)`
-	}
-	if len(args) == 0 || bundleID == "" {
-		q += ` WHERE `
-	} else {
-		q += ` AND `
+		rule = `(` + rule + ` OR ` + fmt.Sprintf(adoptedFlag, len(q.args)) + `)`
 	}
 	var n int64
-	if err := s.db.QueryRowContext(ctx, q+rule, args...).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, q.sql+rule, q.args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("%s: %w", op, mapErr(err))
 	}
 	return int(n), nil
 }
 
-// pendingRule is the condition that makes a chunk pending for model, for the statement being built: a model named
-// is appended to args, and its parameter is the rule's; with none only a missing vector counts. alias is the name
-// the statement gives the chunks table.
-func pendingRule(alias, model string, args []any) (rule string, out []any) {
+// pendingRule is the condition that judges a chunk k for model in the statement being built — pending for it, or
+// its vector stale for it: a model named is appended to args, and its parameter is the rule's; with none only a
+// missing vector counts, stale or not.
+func pendingRule(model string, args []any, stale bool) (rule string, out []any) {
 	if model == "" {
-		return fmt.Sprintf(chunkNoVector, alias), args
+		return fmt.Sprintf(chunkNoVector, "k"), args
 	}
 	args = append(args, model)
-	return fmt.Sprintf(chunkPending, alias, len(args)), args
+	if stale {
+		return fmt.Sprintf(chunkStale, "k", len(args)), args
+	}
+	return fmt.Sprintf(chunkPending, "k", len(args)), args
 }
 
 // chunksOfHead and chunksOfRange are the statement of ListChunksOf around the rule that makes a chunk pending: what
@@ -115,7 +109,7 @@ const (
 // hashed; only the size and the hash return. A concept that is not there has none.
 func (s *Store) ListChunksOf(ctx context.Context, conceptID int64, after, limit int, model string) (out []store.ChunkSummary, err error) {
 	args := []any{conceptID, after}
-	rule, args := pendingRule("k", model, args)
+	rule, args := pendingRule(model, args, false)
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	q := chunksOfHead + rule + chunksOfRange
 	if limit > 0 {
@@ -161,7 +155,7 @@ const (
 // adopted. A concept that is not there has none.
 func (s *Store) ListPendingChunksOf(ctx context.Context, conceptID int64, model string) ([]store.PendingChunk, error) {
 	args := []any{s.dim, conceptID}
-	rule, args := pendingRule("k", model, args)
+	rule, args := pendingRule(model, args, false)
 	rows, err := s.db.QueryContext(ctx, pendingOfHead+rule+pendingOfOrder, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
