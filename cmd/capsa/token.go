@@ -18,9 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
-	// bearergate is internal/bearer under another name: a function of this package holds the name bearer.
-	bearergate "github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -273,7 +271,7 @@ var clients = []client{
 		entry: func(x clientArgs) any {
 			if x.url != "" {
 				// oauth: false is what the documentation says for a server with a header credential.
-				return map[string]any{typeKey: "remote", urlKey: x.url, "oauth": false, headersKey: bearer(x.token)}
+				return map[string]any{typeKey: "remote", urlKey: x.url, "oauth": false, headersKey: bearerHeader(x.token)}
 			}
 			return map[string]any{typeKey: "local", commandKey: []string{x.exe, mcpCommand}, "environment": x.env}
 		},
@@ -292,7 +290,7 @@ var clients = []client{
 		},
 		entry: func(x clientArgs) any {
 			if x.url != "" {
-				return map[string]any{typeKey: transportHTTP, urlKey: x.url, headersKey: bearer(x.token)}
+				return map[string]any{typeKey: transportHTTP, urlKey: x.url, headersKey: bearerHeader(x.token)}
 			}
 			return map[string]any{typeKey: "stdio", commandKey: x.exe, argsKey: []string{mcpCommand}, envKey: x.env}
 		},
@@ -311,7 +309,7 @@ var clients = []client{
 		place: "mcpServers." + serverName + " in .cursor/mcp.json (the project's) or ~/.cursor/mcp.json",
 		entry: func(x clientArgs) any {
 			if x.url != "" {
-				return map[string]any{urlKey: x.url, headersKey: bearer(x.token)}
+				return map[string]any{urlKey: x.url, headersKey: bearerHeader(x.token)}
 			}
 			return map[string]any{typeKey: "stdio", commandKey: x.exe, argsKey: []string{mcpCommand}, envKey: x.env}
 		},
@@ -591,7 +589,7 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	switch {
 	case wildcard:
 		warnings = append(warnings, fmt.Sprintf("CAPSA_HTTP_ADDR is %s — every interface: the client configuration uses 127.0.0.1; pass --url with the address other machines can reach, behind TLS", addr))
-	case bearergate.LoopbackName(host):
+	case bearer.LoopbackName(host):
 		warnings = append(warnings, fmt.Sprintf("the server listens on %s: a client on another machine cannot reach it at this URL — pass --url with an address it can reach, behind TLS", addr))
 	}
 	return "http://" + target + "/mcp", warnings
@@ -601,7 +599,7 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 func urlWarnings(flag string) []string {
 	var warnings []string
 	parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
-	if parsed.Scheme == httpScheme && !bearergate.LoopbackName(parsed.Hostname()) {
+	if parsed.Scheme == httpScheme && !bearer.LoopbackName(parsed.Hostname()) {
 		warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
 	}
 	return warnings
@@ -622,7 +620,7 @@ func capsaPath() string {
 	return exe
 }
 
-func bearer(token string) map[string]string {
+func bearerHeader(token string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + token}
 }
 
