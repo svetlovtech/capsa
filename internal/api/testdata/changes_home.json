@@ -1,0 +1,59 @@
+{
+ "baseline": {
+  "changes": [],
+  "has_more": false,
+  "next": 5
+ },
+ "cut by a limit": {
+  "changes": [
+   {
+    "actor": "admin",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 3,
+    "kind": "concept.put",
+    "path": "notes/a",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   }
+  ],
+  "has_more": true,
+  "next": 3
+ },
+ "page": {
+  "changes": [
+   {
+    "actor": "admin",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 3,
+    "kind": "concept.put",
+    "path": "notes/a",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   },
+   {
+    "actor": "admin",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 4,
+    "kind": "concept.put",
+    "path": "notes/b",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   },
+   {
+    "actor": "admin",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 5,
+    "kind": "concept.put",
+    "path": "notes/c",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   }
+  ],
+  "has_more": false,
+  "next": 5
+ }
+}
