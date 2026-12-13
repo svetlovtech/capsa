@@ -499,8 +499,8 @@ func ticksOfWalk(since time.Time, k int) []store.ChangeTick {
 	return ticks
 }
 
-// newestFirst says the ticks run from the newest, a tie in any order.
-func newestFirst(ticks []store.ChangeTick) bool {
+// isNewestFirst says the ticks run from the newest, a tie in any order.
+func isNewestFirst(ticks []store.ChangeTick) bool {
 	return slices.IsSortedFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
 }
 
@@ -517,7 +517,7 @@ func TestMergeTicksKeepsTheCapAsEachWalkFoldsIn(t *testing.T) {
 	}
 	assert.True(t, cut)
 	require.Len(t, ticks, MaxPulseRows)
-	assert.True(t, newestFirst(ticks))
+	assert.True(t, isNewestFirst(ticks))
 	// Of the 3 × MaxPulseRows ticks, numbered 0 to 3·MaxPulseRows − 1 by time, the newest MaxPulseRows stand.
 	assert.Equal(t, since.Add(time.Duration(3*(MaxPulseRows-1)+2)*time.Second), ticks[0].At, "the newest of every walk is first")
 	assert.Equal(t, since.Add(time.Duration(2*MaxPulseRows)*time.Second), ticks[MaxPulseRows-1].At, "and the oldest kept is the cap's last by time")
@@ -541,7 +541,7 @@ func TestThePulseCountsTheNewestRowsOfEveryDatabaseWithinTheCap(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cut)
 	require.Len(t, ticks, MaxPulseRows)
-	assert.True(t, newestFirst(ticks))
+	assert.True(t, isNewestFirst(ticks))
 	assert.Equal(t, since.Add(time.Duration(3*(MaxPulseRows-1)+2)*time.Second), ticks[0].At)
 	assert.Equal(t, since.Add(time.Duration(2*MaxPulseRows)*time.Second), ticks[MaxPulseRows-1].At)
 	assert.Len(t, f.made, 3, "every database was asked once")
