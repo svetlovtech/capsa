@@ -84,14 +84,15 @@ func (s *Store) UpsertBundle(ctx context.Context, slug, title, description, vers
 }
 
 // CreateBundle stores a new bundle and records its row in the same transaction; it never updates. A slug that is
-// taken is refused here, not typed: the service answers ErrExists before it comes to that — and nothing is written,
-// no row among it. Without an audit row the bundle alone is stored: the import's way of a bare bundle.
+// taken is refused here by store.ErrExists: the service answers its own before it comes to that, so this is the
+// race's refusal — another request's write landed first — and nothing is written, no row among it. Without an
+// audit row the bundle alone is stored: the import's way of a bare bundle.
 func (s *Store) CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *store.AuditRow) (*store.Bundle, error) {
 	return s.StoreBundle(ctx, store.DraftBundle(slug, title, description, version, settings), audit)
 }
 
 // StoreBundle stores a bundle as it is given — its id, which the caller chose — and never updates: a slug that is
-// taken is refused here, and nothing is written, no row among it. The row names the database of the bundle's own
+// taken is refused here by store.ErrExists, and nothing is written, no row among it. The row names the database of the bundle's own
 // when it has one, and no database when it has none: the registry's row in the home names the base's database, and
 // the base's row in that database names none — a store is one database's, and never routes. A refresh of a
 // bundle's metadata leaves the column as it stands. Without an audit row the bundle alone is stored.
@@ -131,7 +132,7 @@ func insertBundle(ctx context.Context, q querier, b *store.Bundle, raw []byte) (
 		ON CONFLICT (slug) DO NOTHING
 		RETURNING `+bundleColumns, b.ID, b.Slug, raw, b.Database).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("create bundle: slug %s is taken", b.Slug)
+		return nil, &store.TakenSlugError{Slug: b.Slug}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create bundle: %w", mapErr(err))
