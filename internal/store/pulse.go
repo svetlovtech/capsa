@@ -2,10 +2,6 @@ package store
 
 import "time"
 
-// PulsePage is one page of the pulse's walks: the fold's page, which costs
-// its rows and not the label.
-const PulsePage = 1000
-
 // ChangeTick is what the pulse reads of an audit row: when, the kind and
 // whose write it was — a token's name, an identifier, never content — the
 // feed's row without its path.
