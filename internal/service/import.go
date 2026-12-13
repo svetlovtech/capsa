@@ -477,12 +477,6 @@ func (r *importRun) planPrune(ctx context.Context, concepts []*okf.Concept) erro
 	return nil
 }
 
-// named is the first paths a refusal names: identifiers, at most pruneNamed.
-func (p *prunePlan) named() []string { return p.missing[:min(pruneNamed, len(p.missing))] }
-
-// namedNative is the first native paths a warning names: identifiers, at most pruneNamed.
-func (p *prunePlan) namedNative() []string { return p.native[:min(pruneNamed, len(p.native))] }
-
 // importWay is what the import does with one file.
 type importWay uint8
 
@@ -660,7 +654,7 @@ func (r *importRun) finish(ctx context.Context, paths, left []string, opts Impor
 	r.s.importLeftAlone(r.slug, r.st, left)
 	r.s.importNotTaken(r.slug, r.st, r.conflicts, r.noBase, r.over)
 	if r.plan != nil {
-		r.s.importKeptNative(r.slug, r.st.Prune.KeptNative, r.plan.namedNative())
+		r.s.importKeptNative(r.slug, r.st.Prune.KeptNative, namedPaths(r.plan.native))
 	}
 	return r.st, refused
 }
@@ -672,7 +666,7 @@ func (r *importRun) decidePrune(opts ImportOptions) error {
 		return nil
 	}
 	r.st.Prune.WouldDelete, r.st.Prune.NeedsYes = len(r.plan.missing), true
-	return &PruneNeedsYesError{WouldDelete: len(r.plan.missing), Of: r.plan.total, Paths: r.plan.named()}
+	return &PruneNeedsYesError{WouldDelete: len(r.plan.missing), Of: r.plan.total, Paths: namedPaths(r.plan.missing)}
 }
 
 // prune removes what the directory no longer holds and an import gave, only after every write succeeded.
@@ -807,7 +801,7 @@ func (s *Service) importLeftAlone(slug string, st *ImportStats, left []string) {
 		return
 	}
 	s.logger.Warn("capsa: import left claimed tasks alone; import again once they are free",
-		"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(slices.Clone(left))))
+		"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(left)))
 }
 
 // importKeptNative warns, by path alone, of the concepts the directory no longer holds and the prune left:
