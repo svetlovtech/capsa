@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -36,12 +37,14 @@ type ChangePage struct {
 
 // CursorAfter answers where the feed stands after the page's first n rows: a door that cuts a page by its
 // byte budget resumes there, not where the whole page ended. Over several logs it is the position moved past
-// the rows kept; over one log — where the nth row's number is the cursor — it is "".
+// the rows kept; over one log — where the nth row's number is the cursor — it is "". The page's own position
+// stays where it opened, whatever was asked before: the entries move in place, and a door asks after a longer
+// prefix and then after a shorter one — a log whose rows stand past the shorter keeps its opening entry there.
 func (p *ChangePage) CursorAfter(n int) (string, error) {
 	if p.NextCursor == "" {
 		return "", nil
 	}
-	pos := p.from
+	pos := FeedPosition{places: slices.Clone(p.from.places)}
 	advanceFeed(&pos, p.logs, p.shown[:min(max(n, 0), len(p.shown))])
 	return pos.encode()
 }
@@ -295,6 +298,14 @@ func (s *Service) feedPageOfBase(ctx context.Context, tok *store.Token, since *i
 	page := feedPage(rows, head, limit)
 	if b.Database == "" && len(pos.places) <= 1 {
 		return page, nil
+	}
+	// One log's page, with what CursorAfter reads: a door that cuts it by its byte budget resumes after the rows it
+	// kept — this log's entry moved to its last row kept, the others as the position had them.
+	page.from = FeedPosition{places: slices.Clone(pos.places)}
+	page.logs = []feedList{{log: b.Database, rows: page.Changes}}
+	page.shown = make([]feedRow, len(page.Changes))
+	for i := range page.shown {
+		page.shown[i].row = i
 	}
 	pos.set(b.Database, page.Next)
 	return feedCursorOf(page, pos)
