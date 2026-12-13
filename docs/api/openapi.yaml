@@ -2928,9 +2928,16 @@ paths:
         - name: since
           in: query
           required: false
-          description: the cursor; absent is a baseline at the head, 0 the beginning
+          description: the cursor over one log; absent is a baseline at the head, 0 the beginning
           schema:
             type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            the last page's next_cursor when it is a text: a feed over several logs; not with since
+          schema:
+            type: string
         - name: bundle
           in: query
           required: false
@@ -2982,10 +2989,14 @@ paths:
                           type: string
                         version:
                           type: integer
+                        log:
+                          type: string
                   next:
                     type: integer
                   has_more:
                     type: boolean
+                  next_cursor:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
