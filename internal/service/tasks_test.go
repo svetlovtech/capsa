@@ -790,6 +790,75 @@ func TestSetOutcome(t *testing.T) {
 	assert.Contains(t, err.Error(), "2 sections named Outcome")
 }
 
+// A body with two `## Outcome` sections is refused alike by the failure that writes the reason
+// and by the editor that replaces the work: the same error, the same words.
+func TestTwoOutcomeSectionsAreRefusedAlike(t *testing.T) {
+	two := "## Outcome\n\none\n\n## Outcome\n\ntwo\n"
+	stored := "---\ntype: Task\n---\n" + two
+	_, err := setOutcome(stored, "why")
+	require.ErrorIs(t, err, ErrInvalidTask)
+	refusal := err.Error()
+	_, err = editTaskBody(stored, two)
+	require.ErrorIs(t, err, ErrInvalidTask)
+	assert.Equal(t, refusal, err.Error())
+	// One section stands.
+	_, err = editTaskBody("---\ntype: Task\n---\n## Outcome\n\nold\n", strings.TrimSuffix(two, "## Outcome\n\ntwo\n")+"done")
+	require.NoError(t, err)
+}
+
+// The dependencies' block is one text: a new task's file and an edit of a stored task hold the same
+// lines for one list, and an edit keeps its file's line break.
+func TestDependenciesBlockBytes(t *testing.T) {
+	deps := []string{"tasks/a", "tasks/b: c", "tasks/d e"}
+	file := taskFile("t", "", deps, "")
+	i := strings.Index(file, okf.DependsOnKey+":")
+	require.Positive(t, i)
+	block := strings.TrimSuffix(file[i:], "---\n")
+	assert.Equal(t, "x-capsa-depends-on:\n- tasks/a\n- 'tasks/b: c'\n- tasks/d e\n", block)
+
+	// A task without the key gets the block right after `type:`.
+	got, err := dependsOnLines("---\ntype: Task\ntitle: t\n---\nbody\n", deps)
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Task\n"+block+"title: t\n---\nbody\n", got)
+
+	// An old block is replaced, its items included.
+	got, err = dependsOnLines("---\ntype: Task\nx-capsa-depends-on:\n- old\n- older\nstatus: open\n---\n", deps)
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Task\n"+block+"status: open\n---\n", got)
+
+	// No dependencies: the block goes.
+	got, err = dependsOnLines("---\ntype: Task\nx-capsa-depends-on:\n- old\nstatus: open\n---\n", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Task\nstatus: open\n---\n", got)
+
+	// A file with CRLF keeps it.
+	got, err = dependsOnLines("---\r\ntype: Task\r\ntitle: t\r\n---\r\n", []string{"tasks/a"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\r\ntype: Task\r\nx-capsa-depends-on:\r\n- tasks/a\r\ntitle: t\r\n---\r\n", got)
+}
+
+// The editor replaces the work as the file holds it: the frontmatter as it is, the body trimmed,
+// with the file's own line break.
+func TestEditTaskBodyBytes(t *testing.T) {
+	got, err := editTaskBody("---\ntype: Task\nstatus: open\n---\n## Outcome\n\nold\n", "  work\n\n## Outcome\n\nwhy  ")
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Task\nstatus: open\n---\n\nwork\n\n## Outcome\n\nwhy\n", got)
+
+	// An empty body leaves the frontmatter alone.
+	got, err = editTaskBody("---\ntype: Task\n---\nold\r\n", " \n")
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Task\n---\n", got)
+
+	// CRLF.
+	got, err = editTaskBody("---\r\ntype: Task\r\n---\r\nold\r\n", "new")
+	require.NoError(t, err)
+	assert.Equal(t, "---\r\ntype: Task\r\n---\r\n\r\nnew\r\n", got)
+
+	// A file without frontmatter is refused.
+	_, err = editTaskBody("no frontmatter", "new")
+	require.ErrorIs(t, err, ErrInvalidConcept)
+}
+
 // The claim is two steps. When the status write fails after the lease is taken,
 // the lease is given back. The failure is deterministic: a row whose file lost
 // its `type` reads back as a task — and is refused by the writer.

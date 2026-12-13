@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -82,7 +82,7 @@ func mint(t *testing.T, svc *service.Service, name string, scopes ...string) cre
 // newService is the service over the binary's store on PostgreSQL, with a fake embeddings provider.
 func newService(t *testing.T) *service.Service {
 	t.Helper()
-	return service.New(teststore.Store(t), embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	return service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 }
 
 // send makes one GET to h for the Host given, from peer, with the headers.
@@ -270,7 +270,7 @@ func TestWrapAdminRefusesAPeerThatIsNotLoopback(t *testing.T) {
 
 func TestWrapAdminEndsADeadSession(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	alice := openSession(t, svc, "alice")
 	bob := openSession(t, svc, "bob")
 	// A session that ran out on the server's clock, made behind the service: its end is before its creation.
@@ -355,7 +355,7 @@ func TestWrapAdminStoreUnavailable(t *testing.T) {
 	// The store of a database that is closed: every question of it fails.
 	st, db, _ := teststore.StoreOnDB(t)
 	require.NoError(t, db.Close())
-	dead := service.New(st, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	dead := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	h := WrapAdmin(dead, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("an unavailable store admits nothing")
 	}))

@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -46,7 +46,7 @@ func TestWithTheSettingOnAMovedBaseAnswersAsItDidInTheHome(t *testing.T) {
 	on.DatabasePerBase = true
 	on.EmbeddingsBaseURL, on.EmbeddingsModel = off.EmbeddingsBaseURL, off.EmbeddingsModel
 	on.EnsureTemplate(ctx, home, slog.Default())
-	model := embed.NewFake(store.VectorDim)
+	model := embedtest.NewFake(store.VectorDim)
 	older, err := off.NewService(home, model, slog.Default())
 	require.NoError(t, err)
 	svc, err := on.NewService(home, model, slog.Default())
@@ -151,7 +151,7 @@ func TestWithTheSettingOnThePassAfterAMoveClosesWhatItsWindowLost(t *testing.T) 
 	on.DatabasePerBase = true
 	on.EmbeddingsBaseURL, on.EmbeddingsModel = off.EmbeddingsBaseURL, off.EmbeddingsModel
 	on.EnsureTemplate(ctx, home, slog.Default())
-	model := embed.NewFake(store.VectorDim)
+	model := embedtest.NewFake(store.VectorDim)
 	older, err := off.NewService(home, model, slog.Default())
 	require.NoError(t, err)
 	svc, err := on.NewService(home, model, slog.Default())

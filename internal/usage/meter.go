@@ -81,12 +81,6 @@ type Meter struct {
 // A MeterOption is a test's: the interval, the timeout and the clock of a meter.
 type MeterOption func(*Meter)
 
-func withInterval(d time.Duration) MeterOption { return func(m *Meter) { m.interval = d } }
-func withTimeout(d time.Duration) MeterOption  { return func(m *Meter) { m.timeout = d } }
-func withClock(now func() time.Time) MeterOption {
-	return func(m *Meter) { m.now = now }
-}
-
 // NewMeter is a meter over the sink, which may be nil until Bind.
 func NewMeter(sink Sink, logger *slog.Logger, opts ...MeterOption) *Meter {
 	if logger == nil {

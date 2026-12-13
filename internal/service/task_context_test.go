@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -92,7 +92,7 @@ func nearestFirst(t *testing.T, hits []Hit) {
 // without the reranker — and its dependencies as the listing shows them; the query log holds no row of it.
 func TestTaskContextAnswersTheNearestConceptsAndTheDependencies(t *testing.T) {
 	rr := &fakeReranker{order: []int{0}}
-	svc, _ := newService(t, embed.NewFake(store.VectorDim))
+	svc, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	// A service built by hand has the two switches off: both are on here, as a configuration
 	// makes them for a reranker set over the vectors.
 	svc.cfg.Reranker = rr
@@ -201,7 +201,7 @@ func TestTaskContextWithoutProviderTitleOrBundle(t *testing.T) {
 // An unlogged search records no use: no row of the query log. A search of
 // the agent's own still writes one.
 func TestUnloggedSearchWritesNoRow(t *testing.T) {
-	svc, _ := newService(t, embed.NewFake(store.VectorDim))
+	svc, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	seedContext(t, svc)
 	reader := token(t, svc, store.ScopeRead)
 	q := &Query{Text: contextTitle, Bundle: contextSlug, Limit: 5, Unlogged: true}

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -51,7 +52,7 @@ func searchOver(st store.Store, provider embed.Provider, cfg *Config) *Service {
 // one does: the same hits, in the same order, with the same scores, and no reranker named.
 func TestSearchRerankSwitchPerMode(t *testing.T) {
 	client := teststore.Store(t)
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	seed := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, seed, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
@@ -103,7 +104,7 @@ func TestSearchRerankSwitchPerMode(t *testing.T) {
 // answer says why and names no reranker.
 func TestSearchRerankerFailsInEachMode(t *testing.T) {
 	client := teststore.Store(t)
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	seed := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, seed, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
@@ -139,7 +140,7 @@ func TestSearchRerankerOverItsBound(t *testing.T) {
 	bounded, err := rerank.New(&rerank.Config{BaseURL: slow.URL + "/v1", Timeout: time.Second})
 	require.NoError(t, err)
 	client := teststore.Store(t)
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc := searchOver(client, fake, &Config{Reranker: bounded, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
