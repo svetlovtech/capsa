@@ -138,6 +138,17 @@ capsa eval compare out/before/last.json out/after/last.json --split eval/splits/
 capsa eval score --questions SET.json HITS.json -o scored.json         # a kept answer, the same document
 ```
 
+**Do two sections of the same file agree?** Run both rankings on a stored corpus with embeddings enabled.
+
+```sh
+capsa eval run --no-import --slug NAME --questions SET.json --mode vector \
+  --arm rrf-60,rrf-doc --limit 8 --rerank none -o out/compare
+```
+
+Both arms use reciprocal rank fusion with k = 60. `rrf-60` combines matches on the same chunk. `rrf-doc` ranks distinct files in order of first appearance in each leg, then combines the two ranks for each bundle and path. A file matched in both legs keeps the first vector snippet even when the word match is in a different section. Check the snippet separately before drawing conclusions from a better file rank. These arms work on the two lists the service returned. Measure production search separately with `--mode hybrid` and no `--arm`.
+
+The gold files belong to the corpus imported under `--slug`, which may differ from the source directory name. An unrestricted run can return files from other bundles. They take places in the ranking and earn no credit, even for an identical relative path. In private `--raw` output, `other_bundles` maps those zero-based positions in `paths` to bundle slugs. Older lists without this field are scored as a single corpus. Rerun mixed-bundle measurements to recover the missing identities.
+
 **Where a result is shared.** An issue of this repository with the label [`benchmark`](https://github.com/svetlovtech/capsa/labels/benchmark). It carries aggregates alone: no question, no path, no chunk. It names the size of the corpus, the model, the day and the conditions.
 
 ## The method

@@ -101,6 +101,8 @@ A bundle is a directory of markdown: each concept carries YAML frontmatter with 
 - [ ] The import's document says `lint: {errors, warnings, top_rules}` — the five rules most of its
   findings come from; `capsa lint --dir` prints them all, `capsa lint --rules` their meaning.
 
+If the owner has a question set for this bundle and embeddings are ready, `capsa eval run --no-import --slug kb --restrict --questions SET.json --mode vector --arm rrf-60,rrf-doc --rerank none -o out/compare` compares matches by chunk and by file. See [the benchmark](../../docs/benchmark.md) for how to interpret the two reports. This optional comparison leaves the server's ranking unchanged.
+
 ## 5. Connect a client
 
 - [ ] `capsa token create --name <client>-<user> --scopes read,write --client opencode --apply` — also `claude-code` and `codex`; these are the HTTP entries, at the server's `/mcp` (`claude-desktop` runs a process: its entry is on the next line, by hand).

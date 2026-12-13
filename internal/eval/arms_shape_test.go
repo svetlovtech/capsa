@@ -15,6 +15,24 @@ const pathAThree = "a/three.md"
 const pathATwo = "a/two.md"
 const pathBOne = "b/one.md"
 
+func TestRareWordsDoNotCountMisses(t *testing.T) {
+	want, err := goldFilesOf(Question{Gold: []string{goldPathA}})
+	require.NoError(t, err)
+	var figures RareFigures
+	miss := Hits{Paths: []string{"a"}, OtherBundles: map[int]string{0: "other"}}
+	fifth := Hits{Paths: []string{"b", "c", "d", "e", "a"}}
+	sixth := Hits{Paths: []string{"b", "c", "d", "e", "f", "a"}}
+	figures.countRare(miss, Hits{}, true, want)
+	assert.Zero(t, figures.R5Any)
+	assert.Zero(t, figures.R5All)
+	figures.countRare(sixth, fifth, true, want)
+	assert.Zero(t, figures.R5Any)
+	assert.InDelta(t, 1, figures.R5All, 1e-9)
+	figures.countRare(fifth, fifth, false, want)
+	assert.InDelta(t, 1, figures.R5Any, 1e-9)
+	assert.InDelta(t, 2, figures.R5All, 1e-9)
+}
+
 // `--arm` takes the three shape arms, without the cut; the all arm alone is
 // one over the words, the others need the vector search.
 func TestParseArmTakesTheShapeArmsWithoutTheCut(t *testing.T) {
@@ -185,7 +203,7 @@ func TestRunUnderTheShapeArmsCountsItsFigures(t *testing.T) {
 				res, err := svc.Search(t.Context(), reader, &service.Query{Text: set[0].Question, Limit: 50, Mode: service.ModeWord, SkipRerank: true})
 				require.NoError(t, err)
 				sh2 := NewShape(ArmAll)
-				err = sh2.rare(t.Context(), svc, reader, Question{ID: "none", Question: "zzqqxx wwvvkk"}, res.Hits, 50)
+				err = sh2.rare(t.Context(), svc, reader, Question{ID: "none", Question: "zzqqxx wwvvkk"}, res.Hits, 50, slugEvaltest)
 				require.NoError(t, err, "a question without a rare word is no error")
 				assert.Equal(t, &RareFigures{WithoutWords: 1}, sh2.rareFigures[2])
 				assert.Equal(t, &RareFigures{WithoutWords: 1}, sh2.rareFigures[3])

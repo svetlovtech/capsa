@@ -33,6 +33,8 @@ func TestParseArm(t *testing.T) {
 		err   error
 	}{
 		{given: "rrf-60", want: Fusion{Fusion: ArmRRF60}},
+		{given: "rrf-doc", want: Fusion{Fusion: ArmRRFDoc}},
+		{given: "rrf-doc+cut-05", want: Fusion{Fusion: ArmRRFDoc, Cut: true}},
 		{given: "w-06+cut-05", want: Fusion{Fusion: ArmW06, Cut: true}},
 		{given: "fusion-abs+cut-05", want: Fusion{Fusion: ArmFusionAbs, Cut: true}},
 		{given: "maxmin-03", want: Fusion{Fusion: ArmMaxMin03}},
@@ -50,13 +52,46 @@ func TestParseArm(t *testing.T) {
 		assert.Equal(t, tc.want, got, tc.given)
 		assert.Equal(t, tc.given, got.String(), "an arm names itself as it was given")
 	}
-	assert.Equal(t, []string{"fusion-abs", "rrf-60", "w-06", "maxmin-03"}, Arms, "the document's order")
+	assert.Equal(t, []string{"fusion-abs", "rrf-60", "rrf-doc", "w-06", "maxmin-03"}, Arms, "the document's order")
 }
 
-// The four fusions rank the same two legs differently: the fixture is chosen
-// so that no two arms agree on both of its orders. The scores are the legs'
-// own — the cosine in [0, 1], the BM25 as the word search scored it — and a
-// chunk one leg did not return has none of that leg's score.
+// Two matches in different sections count together only in the file experiment.
+func TestRRFDocRanksEachFileOncePerLeg(t *testing.T) {
+	first, second := legHit("plan", .9), legHit("plan", 5)
+	second.Ord++
+	other := first
+	other.Bundle = "other"
+	vector, word := []service.Hit{first}, []service.Hit{second}
+	for _, p := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		vector = append(vector, legHit(p, .8))
+		word = append(word, legHit(p, 3))
+	}
+	chunks, err := Fuse(Fusion{Fusion: ArmRRF60}, vector, word, 0)
+	require.NoError(t, err)
+	require.Len(t, chunks, 10)
+	assert.Equal(t, "plan", chunks[8].Path)
+
+	byFile, err := Fuse(Fusion{Fusion: ArmRRFDoc}, vector, word, 0)
+	require.NoError(t, err)
+	require.Len(t, byFile, 9)
+	assert.Equal(t, "plan", byFile[0].Path)
+
+	// Extra chunks do not add votes or push the next distinct file down.
+	vector = append(vector, second, other)
+	word = append(word, first)
+	files, err := Fuse(Fusion{Fusion: ArmRRFDoc}, vector, word, 0)
+	require.NoError(t, err)
+	require.Len(t, files, 10)
+	assert.Equal(t, "plan", files[0].Path)
+	assert.Equal(t, first.Ord, files[0].Ord)
+	assert.Equal(t, first.Bundle, files[0].Bundle)
+	assert.InDelta(t, 2.0/61, files[0].Score, 1e-6)
+	assert.Equal(t, other.Bundle, files[9].Bundle)
+	assert.InDelta(t, 1.0/70, files[9].Score, 1e-6)
+	assert.InDelta(t, .9, vector[0].Score, 1e-6)
+}
+
+// With a single chunk per file both RRF arms agree.
 func TestFuseRanksTheTwoLegs(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -73,6 +108,7 @@ func TestFuseRanksTheTwoLegs(t *testing.T) {
 			want: map[string][]string{
 				ArmFusionAbs: {"c", "a", "b", "d"},
 				ArmRRF60:     {"c", "b", "a", "d"},
+				ArmRRFDoc:    {"c", "b", "a", "d"},
 				ArmW06:       {"c", "a", "b", "d"},
 				ArmMaxMin03:  {"c", "a", "b", "d"},
 			},
@@ -85,6 +121,7 @@ func TestFuseRanksTheTwoLegs(t *testing.T) {
 			want: map[string][]string{
 				ArmFusionAbs: {"b", "a", "c"},
 				ArmRRF60:     {"b", "a", "c"},
+				ArmRRFDoc:    {"b", "a", "c"},
 				ArmW06:       {"a", "b", "c"},
 				ArmMaxMin03:  {"b", "c", "a"},
 			},

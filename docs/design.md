@@ -179,13 +179,12 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   at `0.06`, so identifiers stay findable; a fused order takes no lexical
   pass. Then one chunk per concept among the first eight hits. Cut to `limit`
   (8 by default, 50 at most).
-6. Confidence. `low_confidence` is read where the cosines are: the vector
-  mode's order is their order — a reranked answer carries the reranker's
-  scores and is never low — and the hybrid reads the vector leg's cosines of
-  the hits kept; a word answer has none and is never low. No hits, a best
-  score under `0.3`, or a top-two gap under `0.01` makes it true. It is
-  advisory: no model tells an unanswerable question from an answerable one by
-  cosine (§7).
+6. Confidence. Vector search and hybrid search (including reranked hybrid)
+  read the original vector cosines of the chunks that reached the page,
+  highest first. A lexical boost can change the order and which hits survive.
+  A word-only hit contributes no cosine. No surviving cosines, a best cosine
+  under `0.3`, or a top-two gap under `0.01` sets `low_confidence`. The flag is
+  advisory (§7). Word search and reranked vector search leave it false.
 7. Log. One row of the query log (tool, query, mode, latency, result count, top
   score, the keys of at most eight concepts answered).
 

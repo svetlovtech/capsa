@@ -476,7 +476,7 @@ func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q Quest
 	case opts.Arm != nil && IsSubstring(opts.Arm.Fusion):
 		return askSubstring(ctx, svc, tok, q.Question, limit, opts.Arm.Fusion, opts.Literal)
 	case opts.Arm != nil && IsShape(opts.Arm.Fusion):
-		return askShape(ctx, svc, tok, q, limit, opts.Arm.Fusion, opts.Shape)
+		return askShape(ctx, svc, tok, q, limit, opts)
 	default:
 		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "", serviceMode(opts.Mode))
 	}
@@ -491,16 +491,30 @@ func hiddenQuestion(i, n int, question string, err error) error {
 	return fmt.Errorf("question %d of %d: %w", i+1, n, err)
 }
 
+// corpusHits keeps each file's position even when a search spans several bundles.
+func corpusHits(hits []service.Hit, slug string) Hits {
+	out := Hits{Paths: make([]string, len(hits))}
+	for i := range hits {
+		h := &hits[i]
+		out.Paths[i] = h.Path
+		if h.Bundle != slug {
+			if out.OtherBundles == nil {
+				out.OtherBundles = make(map[int]string)
+			}
+			out.OtherBundles[i] = h.Bundle
+		}
+	}
+	return out
+}
+
 // keep keeps one answer: its paths and its mode in the arm, its hits and its
 // bytes in the sums, and the model of the first answer that came in a
 // reranker's order: the arm names a reranker only when it ordered an answer.
 func (a *asked) keep(res *service.Result, id string, rep *Report) {
 	a.hits, a.bytes = a.hits+len(res.Hits), a.bytes+answerBytes(res.Hits)
-	paths := make([]string, 0, len(res.Hits))
-	for i := range res.Hits {
-		paths = append(paths, res.Hits[i].Path)
-	}
-	a.arm[id] = Hits{Paths: paths, Mode: res.Mode}
+	hits := corpusHits(res.Hits, rep.Corpus.Slug)
+	hits.Mode = res.Mode
+	a.arm[id] = hits
 	rep.Arm.Modes[res.Mode]++
 	if res.Reranker != "" {
 		// An answer that fell back names none and takes nothing from an earlier one.
