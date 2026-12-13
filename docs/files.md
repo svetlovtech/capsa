@@ -49,7 +49,11 @@ concept that is not a Document reads as before.
 **In a watch.** `capsa watch` writes what an export carries into the folder,
 and a source comes back under `files/<sha256>`: written when the folder does
 not hold it, left alone when it does. It goes back to the server with the
-folder's next archive by itself, and the door does not write it again. A
+folder's next archive by itself, and the door does not write it again: a
+source the folder holds — one an export wrote, or one put there beside its
+Document — is carried with the folder's Markdown (`--from obsidian` packs
+the vault alone), and is no concept's file. A file
+under a source's name whose bytes are not the name's is left out. A
 source stays in the folder after its Document is deleted: it is named by its
 bytes, not by a concept.
 
