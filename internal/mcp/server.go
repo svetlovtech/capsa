@@ -104,19 +104,6 @@ func agreement(tasks, writing bool) string {
 	return b.String()
 }
 
-// instructionsFor is what a scope set reads about capsa: the agreement, each rule that names a
-// tool only where the set lists the tool — and after it, one blank line and the house's own
-// text. The file stands after the agreement, never in its place.
-func (s *Server) instructionsFor(set scopes, eff groups) string {
-	// memory_store is a core tool of the write scope; the task tools need the scope and the group.
-	writing := set&scWrite != 0
-	text := agreement(writing && eff.has(GroupTasks), writing)
-	if s.opts.Instructions != "" {
-		text += "\n\n" + s.opts.Instructions
-	}
-	return text
-}
-
 // Server is the MCP server: one SDK server per scope set, built on first use and reused.
 type Server struct {
 	svc     *service.Service
@@ -136,6 +123,19 @@ type Server struct {
 
 	mu      sync.Mutex
 	servers map[catalogKey]*gomcp.Server
+}
+
+// instructionsFor is what a scope set reads about capsa: the agreement, each rule that names a
+// tool only where the set lists the tool — and after it, one blank line and the house's own
+// text. The file stands after the agreement, never in its place.
+func (s *Server) instructionsFor(set scopes, eff groups) string {
+	// memory_store is a core tool of the write scope; the task tools need the scope and the group.
+	writing := set&scWrite != 0
+	text := agreement(writing && eff.has(GroupTasks), writing)
+	if s.opts.Instructions != "" {
+		text += "\n\n" + s.opts.Instructions
+	}
+	return text
 }
 
 // catalogKey is what decides a token's catalog: its scopes and the tool groups they are met with.
