@@ -36,6 +36,13 @@ func (h *Handler) registerLogin(mux *http.ServeMux) {
 	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.me))), h.onRefusal)
 }
 
+// Trusting names the proxies whose X-Forwarded-For names the client to the login's throttle
+// (CAPSA_TRUSTED_PROXIES). It is set before Register; a handler told nothing trusts nobody.
+func (h *Handler) Trusting(trusted bearer.TrustedProxies) *Handler {
+	h.trusted = trusted
+	return h
+}
+
 // fromConsoleOrigin refuses a request that is not from the console's own
 // origin: 403, and nothing is read, hashed or written.
 func fromConsoleOrigin(next http.HandlerFunc) http.Handler {
@@ -53,15 +60,16 @@ func fromConsoleOrigin(next http.HandlerFunc) http.Handler {
 // disabled are one answer — and one that has spent its failures is 429: the
 // user who mistyped four times is told to wait, not told the password is
 // wrong. A user of role user given no bundle is 403, and the answer says so:
-// the password was right, and the throttle counts nothing. The peer of
-// RemoteAddr is what the throttle counts by.
+// the password was right, and the throttle counts nothing. The throttle counts
+// the caller by bearer.ClientAddr: the peer of RemoteAddr, or — behind a proxy
+// named in CAPSA_TRUSTED_PROXIES — the address its X-Forwarded-For names.
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
 	}
-	token, _, err := h.svc.Login(r.Context(), req.Login, req.Password, bearer.Peer(r))
+	token, _, err := h.svc.Login(r.Context(), req.Login, req.Password, bearer.ClientAddr(r, h.trusted))
 	switch {
 	case err == nil:
 		bearer.SetSessionCookie(w, r, token, service.DefaultSessionTTL)

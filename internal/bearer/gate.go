@@ -161,7 +161,8 @@ func LoopbackHost(r *http.Request) bool {
 }
 
 // Peer is the host of the request's peer: the TCP peer, never a header, since a forwarded address is whoever sent
-// it. The login's throttle counts a caller by it.
+// it. The login's throttle counts a caller by ClientAddr: this, or behind a trusted proxy the address its
+// X-Forwarded-For names.
 func Peer(r *http.Request) string {
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(host); err == nil {

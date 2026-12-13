@@ -80,6 +80,7 @@ func configured(t *testing.T) markers {
 		envInstructionsFile:                  instructions,
 		"CAPSA_MCP_MAX_RESULT_BYTES":         "4096",
 		envTools:                             "memory,tasks",
+		"CAPSA_TRUSTED_PROXIES":              "10.0.0.0/8, 192.0.2.4",
 		"CAPSA_UPDATE_CHECK":                 "on",
 	} {
 		t.Setenv(k, v)
@@ -152,6 +153,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "memory,tasks", got[envTools])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
 	assert.Equal(t, "on", got["CAPSA_UPDATE_CHECK"], "the release check is on until it is turned off")
+	assert.Equal(t, "10.0.0.0/8,192.0.2.4", got["CAPSA_TRUSTED_PROXIES"], "the list is no secret: shown as it is read")
 	assert.Equal(t, "30", got["CAPSA_INDEX_INTERVAL_SECONDS"])
 	assert.Equal(t, "45", got["CAPSA_QUERYLOG_RETENTION_DAYS"])
 	assert.Equal(t, "passage: 'quoted' $x \\y", got["CAPSA_EMBEDDINGS_DOC_PREFIX"], "a value with a dollar, a quote and a backslash, as it is")
