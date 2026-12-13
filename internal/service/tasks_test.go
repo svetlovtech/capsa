@@ -475,6 +475,63 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.Equal(t, 0, actions["task.renew"], "a renewal is not a transition")
 }
 
+// A holder is bounded in characters, as the refusal and the schema say: a letter of two bytes is
+// one. Both doors of a claim take a hundred such letters and store the name whole — the lease, the
+// task's view and the audit row — and one letter more writes nothing.
+func TestTaskHolderIsBoundedInCharacters(t *testing.T) {
+	f := newServiceFixture(t)
+	svc, repo := f.svc, f.repo
+	worker := token(t, svc, store.ScopeWrite)
+	for _, p := range []string{"tasks/a", "tasks/b", "tasks/c"} {
+		_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: p, Title: p, Body: "do " + p})
+		require.NoError(t, err)
+	}
+	holder := strings.Repeat("я", maxHolder)
+	require.Len(t, []byte(holder), 2*maxHolder, "the fixture: a letter of two bytes")
+
+	claimed, err := svc.ClaimTask(t.Context(), worker, "kb", "tasks/a", holder)
+	require.NoError(t, err)
+	assert.Equal(t, holder, claimed.Holder, "the claim answers the name whole")
+	lease, has := f.lease(t, "tasks/a")
+	require.True(t, has)
+	assert.Equal(t, holder, lease.Holder, "the lease carries it whole")
+	assert.Equal(t, holder, mustKey(t, mustAudit(t, repo, auditTaskClaim, "tasks/a").Detail, "holder"), "and the audit row names it")
+
+	next, err := svc.ClaimNextTask(t.Context(), worker, "kb", "tasks/", holder)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, "tasks/b", next.Path)
+	assert.Equal(t, holder, next.Holder)
+	lease, has = f.lease(t, "tasks/b")
+	require.True(t, has)
+	assert.Equal(t, holder, lease.Holder)
+	assert.Equal(t, holder, mustKey(t, mustAudit(t, repo, auditTaskClaim, "tasks/b").Detail, "holder"))
+
+	// The task's view: the listing shows the lease's holder whole.
+	tasks, _, err := svc.ListTasks(t.Context(), worker, "kb", TaskFilter{Status: okf.TaskInProgress})
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+	for _, view := range tasks {
+		require.NotNil(t, view.Lease, view.Path)
+		assert.Equal(t, holder, view.Lease.Holder, view.Path)
+	}
+
+	// One letter more: refused at both doors, and nothing is written.
+	rows := len(auditEntries(t, repo))
+	long := strings.Repeat("я", maxHolder+1)
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/c", long)
+	require.ErrorIs(t, err, ErrInvalidTask)
+	assert.Contains(t, err.Error(), "holder is at most 100 characters")
+	_, err = svc.ClaimNextTask(t.Context(), worker, "kb", "tasks/", long)
+	require.ErrorIs(t, err, ErrInvalidTask)
+	view := f.get(t, "tasks/c")
+	assert.Equal(t, okf.TaskOpen, view.Status)
+	assert.Equal(t, 1, view.Version, "no version is written")
+	_, has = f.lease(t, "tasks/c")
+	assert.False(t, has, "no lease is taken")
+	assert.Len(t, auditEntries(t, repo), rows, "a refused claim writes no audit row")
+}
+
 // A worker dies: its lease runs out and the janitor writes the task back to
 // open, as a version of JanitorActor. A task never stays in_progress because
 // nobody is left to close it.
