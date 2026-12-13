@@ -21,6 +21,7 @@ import (
 
 	"github.com/joho/godotenv"
 
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -167,6 +168,11 @@ type Config struct {
 	AdminPassword string
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR): loopback by default, exposed deliberately, behind TLS.
 	HTTPAddr string
+	// TrustedProxies are the peers whose X-Forwarded-For names the client to the login's throttle
+	// (CAPSA_TRUSTED_PROXIES): IP addresses and CIDR ranges. Empty, nothing is read from a header and the
+	// throttle counts a caller by its TCP peer, as it always did. The list moves that key alone: the rule of
+	// the loopback-only routes and the bearer read the TCP peer whatever it names.
+	TrustedProxies bearer.TrustedProxies
 	// LogLevel is debug, info, warn or error; LogFormat is text or json.
 	LogLevel  string
 	LogFormat string
@@ -412,6 +418,7 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 		(*Config).readWorker,
 		(*Config).readRerank,
 		(*Config).readUpdateCheck,
+		(*Config).readTrustedProxies,
 	} {
 		if err := read(&cfg); err != nil {
 			return cfg, file, err
@@ -638,6 +645,18 @@ func (c *Config) readUpdateCheck() error {
 	default:
 		return fmt.Errorf("CAPSA_UPDATE_CHECK must be on or off, got %q", v)
 	}
+	return nil
+}
+
+// readTrustedProxies reads the list of the proxies whose word of the client's address is taken. Unset or empty:
+// nobody's. An entry that is neither an address nor a range is refused by name, at the load — a server never
+// starts with a list it misread.
+func (c *Config) readTrustedProxies() error {
+	trusted, err := bearer.ParseTrustedProxies(os.Getenv(bearer.EnvTrustedProxies))
+	if err != nil {
+		return fmt.Errorf("%s: %w", bearer.EnvTrustedProxies, err)
+	}
+	c.TrustedProxies = trusted
 	return nil
 }
 
@@ -1337,7 +1356,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
-		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase,
+		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase, HomeURL: c.DatabaseURL,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()

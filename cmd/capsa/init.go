@@ -98,8 +98,9 @@ const (
 
 // initDockerBinary is the Compose capsa init runs; initServerInfo, what it asks of the daemon.
 const (
-	initDockerBinary = "docker"
-	initServerInfo   = "{{.ServerVersion}}"
+	initDockerBinary        = "docker"
+	initServerInfo          = "{{.ServerVersion}}"
+	initComposeProjectLabel = "com.docker.compose.project"
 )
 
 // newInitCmd is `capsa init`: it runs on a host, never in a container.
@@ -123,6 +124,7 @@ func newInitCmd(c *cli) *cobra.Command {
 			"-- the bridge's: capsa mcp to this machine's server, no database opened by the client. Claude Code's\n" +
 			"token goes into the env of its settings, a file mode 0600; its plugin is asked after too. The end, on\n" +
 			"stderr, says what was made, where it lies and what to say to the agent; with a flag, or without a terminal, no question is asked.\n" +
+			"With --docker the two ports are looked at before anything is written: a port another server holds is named with the flag that names another.\n" +
 			"No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
@@ -154,6 +156,10 @@ func newInitCmd(c *cli) *cobra.Command {
 	cmd.Flags().BoolVarP(&in.wrap, "wrap", "w", false, "with --bundle: also import the plain markdown files as concepts with synthesized frontmatter")
 	cmd.Flags().BoolVar(&in.allowSecrets, "allow-secrets", false, "with --bundle: store the directory although a line looks like a secret (the import refuses it otherwise)")
 	cmd.Flags().BoolVarP(&in.yes, "yes", "y", false, "write the env file again when the home holds one: it is kept as a backup; the login and the tokens that exist are kept — and a compose file or a user unit that is not the binary's any more is written over (it is kept otherwise)")
+	// `--help` opens with «Usage», the prose under it: seventeen lines of prose stood before the first flag.
+	cmd.SetHelpTemplate(`{{if or .Runnable .HasSubCommands}}{{.UsageString}}{{end}}{{with .Long}}
+{{. | trimTrailingWhitespaces}}
+{{end}}`)
 	return cmd
 }
 
@@ -370,6 +376,9 @@ func initMaskURL(raw string) string {
 type initRunner interface {
 	Available(ctx context.Context) error
 	Up(ctx context.Context, dir, project string, files []string) error
+	// Holds says whether a container of the project holds the port on the loopback — it publishes
+	// it, or it runs on the host's network: the home's own server, which a rerun keeps.
+	Holds(ctx context.Context, project, port string) (bool, error)
 }
 
 type dockerCLI struct{}
@@ -395,11 +404,7 @@ func (dockerCLI) Up(ctx context.Context, dir, project string, files []string) er
 	if err != nil {
 		return errors.New("`docker` is not on the PATH")
 	}
-	args := []string{"compose", "-p", project}
-	for _, f := range files {
-		args = append(args, "-f", f)
-	}
-	cmd := exec.CommandContext(ctx, path, append(args, "up", "-d")...) // #nosec G204 -- Compose, arguments built here
+	cmd := exec.CommandContext(ctx, path, composeUpArgs(project, files)...) // #nosec G204 -- Compose, arguments built here
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	cmd.Env = dockerEnv()
@@ -407,6 +412,61 @@ func (dockerCLI) Up(ctx context.Context, dir, project string, files []string) er
 		return fmt.Errorf("docker compose up: %w", err)
 	}
 	return nil
+}
+
+// composeUpArgs is Compose's command for the server of a home, as `up` runs it. The pull is
+// quiet: its progress was forty-four lines on a first start, before the home's own lines.
+func composeUpArgs(project string, files []string) []string {
+	args := []string{"compose", "-p", project}
+	for _, f := range files {
+		args = append(args, "-f", f)
+	}
+	return append(args, "up", "-d", "--quiet-pull")
+}
+
+// Holds says whether a container of the home's project holds the port on the loopback: one that
+// publishes it, or one on the host's network — the server's on Linux, which binds the port as a
+// process of the host does and publishes nothing. Such a container is this home's server, which a
+// rerun keeps. The project is asked by its label, as every filter names its key: a bare one is
+// refused by the daemon («invalid filter»).
+func (dockerCLI) Holds(ctx context.Context, project, port string) (bool, error) {
+	path, err := exec.LookPath(initDockerBinary)
+	if err != nil {
+		return false, errors.New("`docker` is not on the PATH")
+	}
+	label := "label=" + initComposeProjectLabel + "=" + project
+	ids, err := dockerAsk(ctx, path, "ps", "-q", "--filter", label, "--filter", "publish="+port)
+	if err != nil {
+		return false, err
+	}
+	if len(bytes.Fields(ids)) > 0 {
+		return true, nil
+	}
+	// No container publishes it: one of the project's on the host's network may be the listener.
+	ids, err = dockerAsk(ctx, path, "ps", "-q", "--filter", label)
+	if err != nil {
+		return false, err
+	}
+	if len(bytes.Fields(ids)) == 0 {
+		return false, nil
+	}
+	modes, err := dockerAsk(ctx, path, append([]string{"inspect", "--format", "{{.HostConfig.NetworkMode}}"}, strings.Fields(string(ids))...)...)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(strings.Fields(string(modes)), "host"), nil
+}
+
+// dockerAsk runs one command of the daemon's and answers what it printed. A refusal is wrapped with
+// the command's name and the exit status alone: the daemon's text is not capsa's to quote.
+func dockerAsk(ctx context.Context, path string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- a command of the daemon's, arguments built here
+	cmd.Env = dockerEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("docker %s: %w", args[0], err)
+	}
+	return out, nil
 }
 
 // dockerEnv is the environment Docker runs under: nothing of capsa's, which
@@ -811,6 +871,34 @@ func awaitReady(ctx context.Context, w io.Writer, probe func(string) error, addr
 	}
 }
 
+// checkPortsFree is the Compose way's look at its two ports, before anything is written: `up -d`
+// publishes each on the loopback, and on a port another server holds it stops on Docker's text
+// with the home half made. A listener that no container of this home's project stands behind is
+// another's: a usage error names the port and the flag. The database way starts nothing, and
+// asks nothing.
+func checkPortsFree(ctx context.Context, r initRunner, home, mode, httpPort, databasePort string) error {
+	if mode != initModeDocker {
+		return nil
+	}
+	project := initProject(home)
+	for _, p := range []struct{ port, flag, what string }{
+		{databasePort, "--database-port", "the database is published on"},
+		{httpPort, "--http-port", "capsa answers on"},
+	} {
+		if initPortFree(ctx, p.port) {
+			continue
+		}
+		ours, err := r.Holds(ctx, project, p.port)
+		if err != nil {
+			return fmt.Errorf("ask Docker what holds port %s: %w", p.port, err)
+		}
+		if !ours {
+			return usagef("port %s is taken on %s — the port %s: name a free one with %s", p.port, loopbackHost, p.what, p.flag)
+		}
+	}
+	return nil
+}
+
 // init is `capsa init`: the steps in their order, each leaving what stands when
 // it fails; the document is printed whatever happens.
 func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
@@ -836,6 +924,10 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	}
 	mode, err := in.serverMode(cmd.Context(), initDocker)
 	if err != nil {
+		return err
+	}
+	// The ports are looked at before anything is written: on one that is taken there is nothing to take back.
+	if err := checkPortsFree(cmd.Context(), initDocker, home, mode, in.httpPort, in.databasePort); err != nil {
 		return err
 	}
 	old, err := initAgain(envPath, in.yes)
@@ -908,7 +1000,6 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 	doc.Server.Mode, doc.Server.URL, doc.Server.ConsoleURL = mode, initMaskURL(databaseURL), consoleAddress(httpAddr)
 	if mode == initModeDocker {
 		doc.Server.Project = initProject(home)
-		doc.Server.compose = composeNames(composeFiles(in.dataDir != ""))
 	}
 	// The configuration is the file's, as every command's is.
 	if err := os.Setenv("ENV_FILE", envPath); err != nil {
@@ -925,7 +1016,12 @@ func (c *cli) init(cmd *cobra.Command, in *initOptions) error {
 		if err != nil {
 			return stop("compose files", err)
 		}
-		if err := initDocker.Up(cmd.Context(), home, doc.Server.Project, composeNames(files)); err != nil {
+		// From here the compose files stand: the end names them, and the command that takes back what Docker made.
+		doc.Server.compose = composeNames(files)
+		if err := initDocker.Up(cmd.Context(), home, doc.Server.Project, doc.Server.compose); err != nil {
+			// The look before the write, once more: a port another server took since is named with its flag,
+			// which Docker's own text does not.
+			doc.cause = portTakenSince(cmd.Context(), initDocker, home, in.httpPort, in.databasePort)
 			return stop("compose", err)
 		}
 		if err := awaitReady(cmd.Context(), cmd.ErrOrStderr(), initProbe, httpAddr, initNow, initAfter); err != nil {
@@ -1042,6 +1138,19 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 		}
 		doc.noteClient(initClientLabel(in.client), in.apply)
 	}
+	if agentToken != "" && len(doc.handed)+len(doc.unwritten)+len(doc.served) == 0 {
+		// No client was chosen: the entry of the agent token is in the document all the same, for the client this
+		// machine has — printed, to add by hand, as a chosen entry that was not written. The token is shown once, at
+		// its making, and its entry goes with it.
+		unwritten := *in
+		unwritten.client, unwritten.transport, unwritten.apply = unchosenClient(), transportStdio, false
+		if err := c.initClient(ctx, &unwritten, agentToken, doc); err != nil {
+			return stop("client", err)
+		}
+		doc.Clients = append(doc.Clients, *doc.Client)
+		doc.Client = nil
+		doc.noteClient(initClientLabel(unwritten.client), false)
+	}
 	if in.plugin {
 		// Asked for, never forced: a command that fails is said with its exit status, and the run goes on.
 		w := cmd.ErrOrStderr()
@@ -1055,6 +1164,17 @@ func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Servi
 	}
 	printInitDoc(cmd, doc)
 	return nil
+}
+
+// unchosenClient is the client whose entry the document carries where no client was chosen: the first of those
+// the setup offers that this machine has, and where it has none, the first capsa knows.
+func unchosenClient() string {
+	for _, c := range foundClients() {
+		if c.found {
+			return c.name
+		}
+	}
+	return clients[0].name
 }
 
 // initImport imports the directory as `capsa import` does. A refused import
@@ -1240,7 +1360,13 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	for _, note := range doc.Notes {
 		_, _ = fmt.Fprintln(w, note)
 	}
-	_, _ = fmt.Fprintf(w, "console: %s — sign in as %s", doc.Server.ConsoleURL, doc.Login)
+	_, _ = fmt.Fprintf(w, "console: %s", doc.Server.ConsoleURL)
+	switch {
+	case doc.Login != "":
+		_, _ = fmt.Fprintf(w, " — sign in as %s", doc.Login)
+	case doc.Stopped != "":
+		_, _ = fmt.Fprint(w, " — no login was made: the run stopped before it")
+	}
 	switch {
 	case doc.Server.Mode == initModeDocker && len(doc.Server.compose) > 0:
 		_, _ = fmt.Fprintf(w, " — Compose runs capsa (the project %s): in %s, %s stop", doc.Server.Project, doc.Home, composeCommand(&doc.Server))
@@ -1257,8 +1383,7 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	}
 	switch doc.Embeddings {
 	case "none":
-		_, _ = fmt.Fprintf(w, "embeddings: none set — search is by words alone until CAPSA_EMBEDDINGS_BASE_URL, CAPSA_EMBEDDINGS_MODEL "+
-			"(and CAPSA_EMBEDDINGS_API_KEY, for a hosted one) are in the env file; then %scapsa index\n", prefix)
+		_, _ = fmt.Fprintln(w, "embeddings: none set — search is by words alone; the next steps say how an endpoint is added")
 	case "local":
 		_, _ = fmt.Fprintf(w, "embeddings: the local model of the %s profile, for the server in the container — a CLI on this host embeds with it "+
 			"once CAPSA_EMBEDDINGS_BASE_URL=http://%s:8081/v1 is in the env file\n", initLocalProfile, loopbackHost)
@@ -1280,14 +1405,54 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 	}
 	_, _ = fmt.Fprintf(w, "tokens: %s\n", shown)
 	if doc.Stopped != "" {
-		_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands — %scapsa doctor says what is missing\n", doc.Stopped, prefix)
+		initStoppedEnd(w, doc, prefix)
 		return
 	}
 	if madeBundle(doc) {
 		_, _ = fmt.Fprintln(w, initBundlesNote)
 	}
 	_, _ = fmt.Fprintf(w, "next: %scapsa doctor\n", prefix)
+	if doc.Embeddings == "none" {
+		// The way to an endpoint and the command after it: a setting goes to the env file, never to a flag.
+		_, _ = fmt.Fprintf(w, "      %s and %s in the env file (%s too, for a hosted one) — search by meaning is off until then\n",
+			initKeyEmbedURL, initKeyEmbedModel, initKeyEmbedKey)
+		_, _ = fmt.Fprintf(w, "      then %scapsa index — it embeds every pending chunk\n", prefix)
+	}
 	initPersonEnd(w, doc)
+}
+
+// initStoppedEnd says, under the document of a stopped run, what stands and why it stopped: the cause when
+// capsa knows it — a port taken, the server that did not answer — and else where the error line is; then the
+// command that takes back what Docker made. `capsa doctor` is named beside a cause, never alone.
+func initStoppedEnd(w io.Writer, doc *initDoc, prefix string) {
+	_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands", doc.Stopped)
+	if len(doc.Server.compose) > 0 {
+		_, _ = fmt.Fprintf(w, ", and the compose files in %s with what Docker made", doc.Home)
+	}
+	switch {
+	case doc.cause != "":
+		_, _ = fmt.Fprintf(w, " — %s; then capsa init again", doc.cause)
+	case doc.Stopped == "ready":
+		_, _ = fmt.Fprintf(w, " — capsa did not answer in time; %s logs says what its containers print", composeCommand(&doc.Server))
+	default:
+		_, _ = fmt.Fprint(w, " — capsa's error line says why")
+	}
+	if len(doc.Server.compose) > 0 {
+		_, _ = fmt.Fprintf(w, "\n  to take back what stands: %s down -v (the database's volume goes with it), then the home's files",
+			composeCommand(&doc.Server))
+	}
+	_, _ = fmt.Fprintf(w, "; %scapsa doctor says what is missing\n", prefix)
+}
+
+// portTakenSince is the look before the write, once more after `up -d` stopped: the usage error of a port
+// that is another server's since — the port and the flag that names another — and empty where both are free
+// or the home's own.
+func portTakenSince(ctx context.Context, r initRunner, home, httpPort, databasePort string) string {
+	err := checkPortsFree(ctx, r, home, initModeDocker, httpPort, databasePort)
+	if used, refused := errors.AsType[*usageError](err); refused {
+		return used.Error()
+	}
+	return ""
 }
 
 // initAgentSentence is what a person says to the agent once its client has capsa's entry.
@@ -1398,6 +1563,9 @@ type initDoc struct {
 	Applied *applied         `json:"applied,omitempty"`
 	Imports []initImportView `json:"imports"`
 	Stopped string           `json:"stopped,omitempty"`
+	// cause is why a run stopped at Compose when capsa knows it: a port taken since the look before the write. The
+	// document does not carry it; the end on stderr says it.
+	cause string
 	// Notes say what the env file's lines made of the saved settings: identifiers and numbers alone.
 	Notes []string `json:"notes,omitempty"`
 	// handed are the clients whose entry was written by their own command and reads CAPSA_TOKEN from the

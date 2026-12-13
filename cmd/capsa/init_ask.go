@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -112,7 +113,7 @@ func (in *initOptions) setup(ctx context.Context, r initRunner, envPath string, 
 			return err
 		}
 	}
-	if err := in.askDatabase(ask, offered); err != nil {
+	if err := in.askDatabase(ctx, r, ask, offered, held, filepath.Dir(envPath), changed); err != nil {
 		return err
 	}
 	if err := in.askProviders(ctx, ask, envPath); err != nil {
@@ -160,7 +161,7 @@ func (in *initOptions) askPort(ctx context.Context, ask initAsker, held bool) er
 
 // askDatabase asks how the home gets its server, as the detection gives the ways: Compose when the
 // daemon answers, a server that already exists, or not now.
-func (in *initOptions) askDatabase(ask initAsker, offered bool) error {
+func (in *initOptions) askDatabase(ctx context.Context, r initRunner, ask initAsker, offered, held bool, home string, changed func(string) bool) error {
 	question := "How does this home get its database? (docker's daemon does not answer here: Compose is not offered)"
 	existing := "A PostgreSQL server that already exists"
 	ways := []string{existing}
@@ -180,7 +181,38 @@ func (in *initOptions) askDatabase(ask initAsker, offered bool) error {
 		return in.askServer(ask)
 	}
 	in.docker = true
-	return nil
+	return in.askDatabasePort(ctx, r, ask, held, home, changed)
+}
+
+// askDatabasePort asks the port the database is published on where another server holds the one named and no
+// flag named it: `up -d` would stop on Docker's text with the home half made. A container of this home's
+// project may hold it, as on a rerun. The default is proposed as the port capsa answers on is.
+func (in *initOptions) askDatabasePort(ctx context.Context, r initRunner, ask initAsker, held bool, home string, changed func(string) bool) error {
+	if initPortFree(ctx, in.databasePort) || changed("database-port") {
+		return nil
+	}
+	ours, err := r.Holds(ctx, initProject(home), in.databasePort)
+	if err != nil {
+		return fmt.Errorf("ask Docker what holds port %s: %w", in.databasePort, err)
+	}
+	if ours {
+		return nil
+	}
+	def := in.databasePort
+	if !held {
+		def = initFreePort(ctx, in.databasePort)
+	}
+	for {
+		port, err := ask.ask("port "+in.databasePort+" is taken: the port the database is published on, on "+loopbackHost, def)
+		if err != nil {
+			return err
+		}
+		if checkPorts(in.httpPort, port) == nil && initPortFree(ctx, port) {
+			in.databasePort = port
+			return nil
+		}
+		ask.say("a port is 1 to 65535, free on " + loopbackHost + ", and not the one capsa answers on")
+	}
 }
 
 // askServer asks the server that already exists and sets in.database from the answers: the address

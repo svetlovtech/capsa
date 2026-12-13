@@ -47,12 +47,8 @@ const queueAllForNear = `UPDATE concepts SET near_queued = key`
 // adoption that found the model standing and the width changed. It runs before the flag, as queueAllForNear does.
 const queueOfOtherWidth = `UPDATE concepts SET near_queued = key WHERE id IN (SELECT k.concept_id FROM chunks k WHERE `
 
-// adoptLock is the advisory lock of an adoption. It lives to the transaction's end, so two adoptions at once take
-// the marker in order: the second reads the first's. Of another model it names that one as the model it replaced;
-// of the same model it writes nothing.
-const adoptLock int64 = 5211037702
-
-// lockAdoption takes the adoption's lock for the transaction: it lives to the transaction's end. Every write of a
+// lockAdoption takes the adoption's lock for the transaction: it lives to the transaction's end, so two adoptions
+// at once take the marker in order — the second reads the first's. Every write of a
 // vector takes it as an adoption does, so the two never stand beside one another. An adoption flags the chunks
 // that have a vector when its statement runs: a vector stored beside it would be neither flagged — nothing was
 // there to be seen — nor refused — the marker was not written yet. Under the lock the write stands before the

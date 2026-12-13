@@ -716,3 +716,63 @@ func TestAUserWithNoBundleIsClosedOut(t *testing.T) {
 	req.RemoteAddr = peer
 	assert.Equal(t, http.StatusNoContent, write(h, req).Code, "the refusals counted nothing")
 }
+
+// Behind a proxy named in CAPSA_TRUSTED_PROXIES the throttle counts a browser by the address the proxy's
+// X-Forwarded-For names: two browsers behind one proxy are throttled apart. A header that is absent, that is
+// malformed or that names trusted addresses alone leaves them one caller — the proxy, as they are when no proxy
+// is named.
+func TestTheThrottleBehindATrustedProxy(t *testing.T) {
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	trusted, err := bearer.ParseTrustedProxies("127.0.0.1")
+	require.NoError(t, err)
+	behind, plain := http.NewServeMux(), http.NewServeMux()
+	NewHandler(svc).Trusting(trusted).Register(behind)
+	NewHandler(svc).Register(plain)
+	for _, login := range []string{"ann", "ben", "cy", "dan", "eve", "fox"} {
+		add(t, svc, login)
+	}
+
+	// signIn is a login sent to h from the proxy with the header forwarded; "" sends none.
+	signIn := func(h http.Handler, forwarded, login, password string) int {
+		req := from(t, http.MethodPost, "/api/admin/login", `{"login":"`+login+`","password":"`+password+`"}`)
+		if forwarded != "" {
+			req.Header.Set("X-Forwarded-For", forwarded)
+		}
+		return write(h, req).Code
+	}
+	const browserA, browserB = "203.0.113.1", "203.0.113.2"
+
+	// Two browsers behind the trusted proxy are throttled apart.
+	for i := 1; i <= 4; i++ {
+		require.Equal(t, http.StatusUnauthorized, signIn(behind, browserA, "ann", "wrong password"), "failure %d", i)
+	}
+	assert.Equal(t, http.StatusTooManyRequests, signIn(behind, browserA, "ben", alicePassword), "the browser that failed is held")
+	assert.Equal(t, http.StatusNoContent, signIn(behind, browserB, "ben", alicePassword), "the other browser signs in")
+
+	// A header that names nobody outside the list leaves the proxy as the key: the browsers behind it are one caller.
+	for i := 1; i <= 4; i++ {
+		require.Equal(t, http.StatusUnauthorized, signIn(behind, "", "cy", "wrong password"), "failure %d", i)
+	}
+	for _, tc := range []struct{ name, forwarded string }{
+		{"absent", ""},
+		{"malformed", "unknown"},
+		{"trusted addresses alone", "127.0.0.1"},
+		{"malformed past a trusted address", "203.0.113.1, unknown, 127.0.0.1"},
+	} {
+		assert.Equal(t, http.StatusTooManyRequests, signIn(behind, tc.forwarded, "dan", alicePassword), tc.name)
+	}
+	assert.Equal(t, http.StatusNoContent, signIn(behind, browserB, "dan", alicePassword), "a named browser is not the proxy")
+
+	// With no proxy named, the header is never read: every browser behind a proxy is that proxy. Another proxy,
+	// whose own key is not spent.
+	fromOther := func(forwarded, login, password string) int {
+		req := from(t, http.MethodPost, "/api/admin/login", `{"login":"`+login+`","password":"`+password+`"}`)
+		req.RemoteAddr, req.Host = "127.0.0.3:4000", "127.0.0.3:8116"
+		req.Header.Set("X-Forwarded-For", forwarded)
+		return write(plain, req).Code
+	}
+	for i := 1; i <= 4; i++ {
+		require.Equal(t, http.StatusUnauthorized, fromOther(browserA, "eve", "wrong password"), "failure %d", i)
+	}
+	assert.Equal(t, http.StatusTooManyRequests, fromOther(browserB, "fox", alicePassword))
+}
