@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/url"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -145,12 +148,179 @@ func TestABaseInItsOwnDatabaseIsRefusedBeforeItIsWritten(t *testing.T) {
 	refused(New(theirs, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}),
 		"refused-right", ErrNoCreatedB, "ALTER ROLE "+limited+" CREATEDB")
 
-	// The template is missing: the three statements are named as they stand, and who runs which — the server lets a
-	// role copy a template it owns.
-	refused(New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}),
-		"refused-template", ErrNoTemplate, store.TemplateStatements)
-	refused(New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}),
-		"refused-template-who", ErrNoTemplate, store.TemplateOwnership)
+	// The template is missing and the service has no door to stand it: the three statements are named as they stand,
+	// and who runs which — the server lets a role copy a template it owns. No start is named as the one that stands it.
+	_, err = New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}).CreateBundle(ctx, "agent", "refused-template", "", "")
+	require.ErrorIs(t, err, ErrNoTemplate)
+	assert.Contains(t, err.Error(), store.TemplateStatements)
+	assert.Contains(t, err.Error(), store.TemplateOwnership)
+	assert.NotContains(t, err.Error(), "serve")
+	_, err = home.GetBundle(ctx, "refused-template")
+	assert.ErrorIs(t, err, store.ErrNotFound, "nothing is written in the home")
+	assert.False(t, templateStands(t, home), "no template was made")
+}
+
+// A making that finds the template missing asks the door: the template is stood — the work of a start — and the
+// making goes on, as if a server had started on the home. The door is asked once, and only when the template does
+// not stand: a second base is made without it.
+func TestAMakingStandsTheTemplateThroughTheDoor(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	dropTemplate(t, db)
+	t.Cleanup(func() { dropTemplate(t, db) })
+	var asked int
+	door := func(ctx context.Context) error {
+		asked++
+		return standTemplateNow(ctx, db, mustInDatabase(t, dsn, store.TemplateDatabase))
+	}
+	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: door})
+	for _, slug := range []string{"stood-first", "stood-second"} {
+		b, err := svc.CreateBundle(ctx, "agent", slug, "", "")
+		require.NoError(t, err)
+		require.NotEmpty(t, b.Database)
+		dropDatabases(t, db, b.Database)
+		var want, got int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&want))
+		own, err := sql.Open("pgx", mustInDatabase(t, dsn, b.Database))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = own.Close() })
+		require.NoError(t, own.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&got))
+		assert.Equal(t, want, got, "the base's database stands at the head of the ledger")
+	}
+	assert.Equal(t, 1, asked, "the door stood the template once: a template that stands is not asked for")
+}
+
+// The door's error is the refusal: ErrNoTemplate with the cause beside it, and nothing of the base is made.
+func TestADoorThatCannotStandTheTemplateRefusesTheMaking(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	dropTemplate(t, db)
+	cause := errors.New("the role capsa_x (the role may not make a database); an administrator runs ALTER ROLE capsa_x CREATEDB")
+	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: func(context.Context) error { return cause }})
+	_, err := svc.CreateBundle(ctx, "agent", "door-refused", "", "")
+	require.ErrorIs(t, err, ErrNoTemplate)
+	require.ErrorIs(t, err, cause, "the cause stays beside the refusal")
+	assert.Contains(t, err.Error(), store.TemplateStatements)
+	_, err = home.GetBundle(ctx, "door-refused")
+	assert.ErrorIs(t, err, store.ErrNotFound, "nothing is written in the home")
+}
+
+// Two makings at once on a home without the template both succeed: each asks the door, and a door that finds the
+// template made meanwhile reads the name again — never a refusal. The doors meet at a channel, so the order is the
+// test's: the first making's door stands the template behind the second's arrival, and the second's finds it.
+func TestTwoMakingsAtOnceOnAHomeWithoutTheTemplateBothSucceed(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	dropTemplate(t, db)
+	t.Cleanup(func() { dropTemplate(t, db) })
+	template := mustInDatabase(t, dsn, store.TemplateDatabase)
+	var order atomic.Int32
+	met, stood := make(chan struct{}), make(chan struct{})
+	var meet sync.Once
+	door := func(ctx context.Context) error {
+		if order.Add(1) == 1 {
+			<-met
+			if err := standTemplateNow(ctx, db, template); err != nil {
+				return err
+			}
+			close(stood)
+			return nil
+		}
+		meet.Do(func() { close(met) })
+		<-stood
+		stands, err := home.HasDatabase(ctx, store.TemplateDatabase)
+		if err != nil {
+			return err
+		}
+		if !stands {
+			return errors.New("the template was not made meanwhile")
+		}
+		return nil
+	}
+	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: door})
+	type answer struct {
+		b   *store.Bundle
+		err error
+	}
+	answers := make(chan answer, 2)
+	for _, slug := range []string{"twin-a", "twin-b"} {
+		go func() {
+			b, err := svc.CreateBundle(ctx, "agent", slug, "", "")
+			answers <- answer{b, err}
+		}()
+	}
+	names := map[string]bool{}
+	for range 2 {
+		a := <-answers
+		require.NoError(t, a.err)
+		require.NotEmpty(t, a.b.Database)
+		names[a.b.Database] = true
+		dropDatabases(t, db, a.b.Database)
+	}
+	assert.Len(t, names, 2, "a database of its own for each")
+	for slug := range map[string]bool{"twin-a": true, "twin-b": true} {
+		_, err := home.GetBundle(ctx, slug)
+		assert.NoError(t, err)
+	}
+}
+
+// A template that stands behind the head of the migrations — made with the two extensions and opened by no start
+// since — is left to a start, as it always was: the door is not asked, the base's database is copied as the
+// template stands and is brought to the head at its first open.
+func TestABaseIsMadeFromATemplateBehindTheHead(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	dropTemplate(t, db)
+	t.Cleanup(func() { dropTemplate(t, db) })
+	template := mustInDatabase(t, dsn, store.TemplateDatabase)
+	_, err := db.ExecContext(ctx, `CREATE DATABASE "capsa_template" TEMPLATE template0`)
+	require.NoError(t, err)
+	require.NoError(t, postgres.CreateExtensions(ctx, template))
+	asked := false
+	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: func(context.Context) error {
+			asked = true
+			return errors.New("the door was asked for a template that stands")
+		}})
+	b, err := svc.CreateBundle(ctx, "agent", "behind", "", "")
+	require.NoError(t, err)
+	require.NotEmpty(t, b.Database)
+	dropDatabases(t, db, b.Database)
+	assert.False(t, asked)
+	var want, got int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&want))
+	own, err := sql.Open("pgx", mustInDatabase(t, dsn, b.Database))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = own.Close() })
+	require.NoError(t, own.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&got))
+	assert.Equal(t, want, got, "brought to the head at its first open")
+}
+
+// dropTemplate drops the template the bases' databases are made from, if one stands: a test starts without one.
+func dropTemplate(t *testing.T, db *sql.DB) {
+	t.Helper()
+	_, err := db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
+	require.NoError(t, err)
+}
+
+// templateStands says whether the template stands on the server of the home.
+func templateStands(t *testing.T, home store.Store) bool {
+	t.Helper()
+	stands, err := home.HasDatabase(t.Context(), store.TemplateDatabase)
+	require.NoError(t, err)
+	return stands
+}
+
+// standTemplateNow is standTemplate without the test: the template made from template0 with both extensions. It is
+// a door's work in a test, on a context the caller holds.
+func standTemplateNow(ctx context.Context, db *sql.DB, template string) error {
+	if _, err := db.ExecContext(ctx, `CREATE DATABASE "capsa_template" TEMPLATE template0`); err != nil {
+		return err
+	}
+	return postgres.CreateExtensions(ctx, template)
 }
 
 // With the setting off a base is made in the home, as every base was: its row names no database, no database is

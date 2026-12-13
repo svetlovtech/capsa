@@ -128,6 +128,19 @@ func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bund
 			if err := s.mayCreateDatabase(ctx); err != nil {
 				return fmt.Errorf("move the bases: %w", err)
 			}
+			// The template is the door's when it is missing — the same door as a making's; one that stands is left to the
+			// store's move. Without a door the store stands a missing one itself, as it always did.
+			if s.cfg.StandTemplate != nil {
+				stands, err := s.repo.HasDatabase(ctx, store.TemplateDatabase)
+				if err != nil {
+					return fmt.Errorf("move the bases: the template %s: %w", store.TemplateDatabase, err)
+				}
+				if !stands {
+					if err := s.templateMissing(ctx); err != nil {
+						return fmt.Errorf("move the bases: %w", err)
+					}
+				}
+			}
 			asked = true
 		}
 		moved, err := s.repo.MigrateBase(ctx, b, s.cfg.HomeURL, store.OpenDatabase(s.cfg.OpenDatabase), store.AuditRow{Actor: actor, Action: store.ActionBundleMigrate})

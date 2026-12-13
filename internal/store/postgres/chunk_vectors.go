@@ -16,6 +16,12 @@ import (
 // and only on a chunk pending for the model: never over the model's own. No audit row and no number: a vector is
 // not knowledge.
 
+// The subject of the two writes' errors: the indexer's and the sidecar's.
+const (
+	opEmbeddings = "store embeddings"
+	opVectors    = "store vectors"
+)
+
 // usableVector says whether a vector can be stored: the configured width, finite, not all zero. With no width — no
 // embeddings provider — nothing is stored.
 func (s *Store) usableVector(v []float32) bool {
@@ -32,29 +38,49 @@ func (s *Store) usableVector(v []float32) bool {
 	return norm > 0
 }
 
+// usableAll is the check before anything is sent: as many vectors as ords, and every one usable. The error names
+// the operation and the chunk; of names the concept its chunks are of, "" when the operation is one concept's own.
+func (s *Store) usableAll(subject, of string, ords []int, vecs [][]float32) error {
+	if len(ords) != len(vecs) {
+		return fmt.Errorf("%s: %s%d ords for %d vectors", subject, scoped(of, ": "), len(ords), len(vecs))
+	}
+	for i, ord := range ords {
+		if !s.usableVector(vecs[i]) {
+			return fmt.Errorf("%s: %schunk %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)",
+				subject, scoped(of, " "), ord, len(vecs[i]), s.dim)
+		}
+	}
+	return nil
+}
+
+// scoped is a concept's name before what is said of its chunks, and nothing when of is "".
+func scoped(of, sep string) string {
+	if of == "" {
+		return ""
+	}
+	return of + sep
+}
+
 // SetChunkEmbeddings stores the vectors of a concept's chunks — ords[i] takes vecs[i] — under the concept's
 // version: a late answer, for a concept rewritten meanwhile, sets nothing. A chunk takes a vector only while it is
 // pending for the model, and only while no adoption replaced the model. One transaction of its own, under the
 // adoption's lock (lockAdoption). Every vector is checked before anything is sent; one unusable refuses the call
 // and nothing is written. The count is the chunks set.
 func (s *Store) SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
-	if len(ords) != len(vecs) {
-		return 0, fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
+	if err := s.usableAll(opEmbeddings, "", ords, vecs); err != nil {
+		return 0, err
 	}
-	for i, ord := range ords {
-		if !s.usableVector(vecs[i]) {
-			return 0, fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)", ord, len(vecs[i]), s.dim)
-		}
-	}
-	const op = "store embeddings"
 	stored := 0
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		if err := lockAdoption(ctx, tx, op); err != nil {
+		if err := lockAdoption(ctx, tx, opEmbeddings); err != nil {
 			return err
 		}
-		n, err := setVectors(ctx, tx, op, conceptID, version, model, ords, vecs)
+		n, err := setVectors(ctx, tx, conceptID, version, model, ords, vecs)
 		stored = n
-		return err
+		if err != nil {
+			return fmt.Errorf("%s: %w", opEmbeddings, err)
+		}
+		return nil
 	})
 	return stored, err
 }
@@ -69,21 +95,25 @@ const adoptedOnly = ` AND NOT EXISTS (SELECT 1 FROM meta WHERE name = '` + embed
 // the chunk is pending for the model — by the rule or by its flag: an adoption flags a vector of another width
 // whatever its recorded model, which the rule alone leaves out — and no adoption replaced the model (adoptedOnly). A chunk that takes
 // nothing here is the adopted model's to make again, and the next pass lists it. The count is the chunks it set.
-func setVectors(ctx context.Context, tx *sql.Tx, op string, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
+func setVectors(ctx context.Context, tx *sql.Tx, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
 	if len(ords) == 0 {
 		return 0, nil
 	}
+	// The parameters in the statement's order: the concept and its version, then the model the rule names —
+	// which the guard reads too — then the ords and the vectors.
+	rule, args := pendingRule(model, []any{conceptID, version}, false)
+	guard := fmt.Sprintf(adoptedOnly, len(args))
+	args = append(args, ords, vectorArray(vecs))
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	res, err := tx.ExecContext(ctx, `UPDATE chunks k SET embedding = v.vec, embedding_model = $3, pending = false, queued = NULL
 		FROM unnest($4::int[], $5::vector[]) AS v(ord, vec)
 		WHERE k.concept_id = $1 AND k.ord = v.ord AND $2 = (SELECT c.version FROM concepts c WHERE c.id = $1)
-			AND (`+fmt.Sprintf(chunkPending, "k", 3)+` OR k.pending)`+fmt.Sprintf(adoptedOnly, 3),
-		conceptID, version, model, ords, vectorArray(vecs))
+			AND (`+rule+` OR k.pending)`+guard, args...)
 	if err != nil {
-		return 0, fmt.Errorf("%s: %w", op, mapErr(err))
+		return 0, mapErr(err)
 	}
-	n, err := res.RowsAffected()
-	return int(n), mapErr(err)
+	n, err := rowsMoved(res, nil)
+	return int(n), err
 }
 
 // vectorArray is vectors as the text of a vector[]: each in pgvector's own form, quoted, in braces.
@@ -123,28 +153,23 @@ func (s *Store) StoreChunkVectors(ctx context.Context, identity string, in []sto
 		return 0, nil
 	}
 	if identity == "" {
-		return 0, errors.New("store vectors: no identity")
+		return 0, errors.New(opVectors + ": no identity")
 	}
 	for _, c := range in {
-		if len(c.Ords) != len(c.Vectors) {
-			return 0, fmt.Errorf("store vectors: concept %d: %d ords for %d vectors", c.ID, len(c.Ords), len(c.Vectors))
-		}
-		for i, ord := range c.Ords {
-			if !s.usableVector(c.Vectors[i]) {
-				return 0, fmt.Errorf("store vectors: concept %d chunk %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)", c.ID, ord, len(c.Vectors[i]), s.dim)
-			}
+		if err := s.usableAll(opVectors, fmt.Sprintf("concept %d", c.ID), c.Ords, c.Vectors); err != nil {
+			return 0, err
 		}
 	}
 	stored := 0
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		if err := lockAdoption(ctx, tx, "store vectors"); err != nil {
+		if err := lockAdoption(ctx, tx, opVectors); err != nil {
 			return err
 		}
 		for _, c := range in {
-			n, err := setVectors(ctx, tx, "store vectors", c.ID, c.Version, identity, c.Ords, c.Vectors)
+			n, err := setVectors(ctx, tx, c.ID, c.Version, identity, c.Ords, c.Vectors)
 			stored += n
 			if err != nil {
-				return err
+				return fmt.Errorf("%s: %w", opVectors, err)
 			}
 		}
 		return nil

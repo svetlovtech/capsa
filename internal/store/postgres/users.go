@@ -61,12 +61,6 @@ const getSessionSQL = `SELECT s.id, s.user_id, s.data->>'user_login', s.hash, s.
 const expireSQL = `DELETE FROM sessions WHERE ctid = ANY (ARRAY (
 		SELECT ctid FROM sessions WHERE expires_at <= now() ORDER BY expires_at, id LIMIT $1))`
 
-// userDB is what the users' statements ask of: the pool, or the transaction of a write that records itself.
-type userDB interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
 // scanUser decodes one row of userColumns: the user as it is stored, its times the database's, in UTC.
 func scanUser(scan func(dest ...any) error) (*store.User, error) {
 	var (
@@ -249,7 +243,7 @@ const setUserRoleSQL = `WITH admins AS (SELECT id FROM users WHERE role = 'admin
 // the role asked for is no error: nothing is written and no row. The last admin is never demoted — ErrLastAdmin —
 // and role user is given only to a user that holds a bundle: ErrUserNoBundle. An unknown id is ErrNotFound.
 func (s *Store) SetUserRole(ctx context.Context, id, role string, audit *store.AuditRow) error {
-	return s.set(ctx, "set user role", audit, id, func(q userDB) (bool, error) {
+	return s.set(ctx, "set user role", audit, id, func(q querier) (bool, error) {
 		n, err := rowsMoved(q.ExecContext(ctx, setUserRoleSQL, id, role))
 		if err != nil {
 			return false, err
@@ -304,7 +298,7 @@ const setUserBundlesSQL = `WITH given AS (SELECT * FROM ` + grantsGiven + `),
 // one with no group with every group. A user of role user keeps at least one — an empty list is refused with
 // ErrUserNoBundle, before anything is written. An admin's list may be emptied: the grants do nothing under admin.
 func (s *Store) SetUserBundles(ctx context.Context, id string, grants []store.Grant, audit *store.AuditRow) error {
-	return s.set(ctx, "set user bundles", audit, id, func(q userDB) (bool, error) {
+	return s.set(ctx, "set user bundles", audit, id, func(q querier) (bool, error) {
 		var role string
 		err := q.QueryRowContext(ctx, `SELECT role FROM users WHERE id = $1`, id).Scan(&role)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -376,7 +370,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]store.User, error) {
 // set writes one user's change and, when audit is given, its row in the same transaction: the row names the user
 // by its id, and a user that is not there gets no row. A change that found nothing to write (changed false) is
 // no error and writes no row.
-func (s *Store) set(ctx context.Context, op string, audit *store.AuditRow, id string, write func(userDB) (changed bool, err error)) error {
+func (s *Store) set(ctx context.Context, op string, audit *store.AuditRow, id string, write func(querier) (changed bool, err error)) error {
 	if audit == nil {
 		if _, err := write(s.db); err != nil {
 			return userErr(op, err)
@@ -463,7 +457,7 @@ func (s *Store) SetUserPassword(ctx context.Context, id, passwordHash string, ke
 // in the state asked for is no error: nothing is written, no row, and disabled_at keeps its first time. An
 // unknown id is ErrNotFound.
 func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool, audit *store.AuditRow) error {
-	return s.set(ctx, "set user disabled", audit, id, func(q userDB) (bool, error) {
+	return s.set(ctx, "set user disabled", audit, id, func(q querier) (bool, error) {
 		// The write stands only where the state is the other one.
 		n, err := rowsMoved(q.ExecContext(ctx, `UPDATE users SET disabled_at = CASE WHEN $2 THEN now() ELSE NULL END
 			WHERE id = $1 AND (disabled_at IS NULL) = $2`, id, disabled))
@@ -489,7 +483,7 @@ func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool, a
 // An unknown user is ErrNotFound. The user's state is not judged here.
 func (s *Store) CreateSession(ctx context.Context, userID, hash string, ttl time.Duration, audit *store.AuditRow) (*store.Session, error) {
 	const op = "create session"
-	insert := func(q userDB) (*store.Session, error) {
+	insert := func(q querier) (*store.Session, error) {
 		sess, err := scanSession(q.QueryRowContext(ctx, `INSERT INTO sessions (id, user_id, hash, created_at, expires_at, data)
 			SELECT gen_random_uuid()::text, u.id, $1, now(), now() + $2::bigint * interval '1 microsecond', jsonb_build_object('user_login', u.login)
 			FROM users u WHERE u.id = $3

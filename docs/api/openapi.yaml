@@ -508,6 +508,15 @@ paths:
                           type: string
                         out:
                           type: boolean
+                  source:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      sha256:
+                        type: string
+                      reader:
+                        type: string
                   reads:
                     type:
                       - "null"
@@ -782,6 +791,15 @@ paths:
                           type: string
                         out:
                           type: boolean
+                  source:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      sha256:
+                        type: string
+                      reader:
+                        type: string
                   reads:
                     type:
                       - "null"
@@ -2007,6 +2025,15 @@ paths:
                               type: string
                             out:
                               type: boolean
+                      source:
+                        type:
+                          - "null"
+                          - object
+                        properties:
+                          sha256:
+                            type: string
+                          reader:
+                            type: string
                       reads:
                         type:
                           - "null"
@@ -2157,6 +2184,15 @@ paths:
                               type: string
                             out:
                               type: boolean
+                      source:
+                        type:
+                          - "null"
+                          - object
+                        properties:
+                          sha256:
+                            type: string
+                          reader:
+                            type: string
                       reads:
                         type:
                           - "null"
@@ -2311,6 +2347,15 @@ paths:
                               type: string
                             out:
                               type: boolean
+                      source:
+                        type:
+                          - "null"
+                          - object
+                        properties:
+                          sha256:
+                            type: string
+                          reader:
+                            type: string
                       reads:
                         type:
                           - "null"

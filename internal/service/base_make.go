@@ -13,9 +13,10 @@ import (
 // token's rights are not what is missing.
 var ErrNoCreatedB = errors.New("capsa: the role may not make a database")
 
-// ErrNoTemplate: the template a base's database is made from is missing — capsa serve leaves it missing when the role
-// may not make it — and a base in a database of its own is refused before anything is written. The error names the
-// three statements an administrator runs. 503 on the admin API.
+// ErrNoTemplate: the template a base's database is made from is missing and nothing stood it — the service has no door
+// to stand it, or the door's work was refused: the role may not make it. A base in a database of its own is refused
+// before anything is written. The error names the three statements an administrator runs and, beside them, what stood
+// in the way. 503 on the admin API.
 var ErrNoTemplate = errors.New("capsa: the template database is missing")
 
 // makeOwnBase makes a base in a database of its own from the draft a caller prepared — its id, slug and data: the
@@ -62,7 +63,8 @@ func (s *Service) makeOwnBase(ctx context.Context, actor string, draft *store.Bu
 }
 
 // mayMakeBase asks, before anything is written, what the making of a base in a database of its own needs: the role's
-// CREATEDB, then the template. Each that is missing is the refusal that names what an administrator runs.
+// CREATEDB, then the template — missing, the door stands it (templateMissing). Each that is missing is the refusal
+// that names what an administrator runs.
 func (s *Service) mayMakeBase(ctx context.Context) error {
 	role, may, err := s.repo.CreateDatabaseRight(ctx)
 	if err != nil {
@@ -75,8 +77,25 @@ func (s *Service) mayMakeBase(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("create bundle: %w", err)
 	}
-	if !stands {
-		return fmt.Errorf("%w: capsa serve makes it at its start; an administrator runs %s — %s", ErrNoTemplate, store.TemplateStatements, store.TemplateOwnership)
+	if stands {
+		return nil
+	}
+	return s.templateMissing(ctx)
+}
+
+// templateMissing is asked when the template a base's database is made from does not stand: the door stands it — the
+// work of a start — and the making goes on. Without a door (Config.StandTemplate nil) the template is not stood
+// here, and the refusal is what it always was. The door's error is the refusal too: ErrNoTemplate with the cause
+// beside it, which says what stood in the way and never an address. A making that finds the template made meanwhile —
+// another making's, a start's — goes on: the door reads the name again, never a refusal. A template that stands
+// behind the head of the migrations is left to a start, as it always was: a base's database is brought to the head
+// at its first open.
+func (s *Service) templateMissing(ctx context.Context) error {
+	if s.cfg.StandTemplate == nil {
+		return fmt.Errorf("%w: nothing here stands it; an administrator runs %s — %s", ErrNoTemplate, store.TemplateStatements, store.TemplateOwnership)
+	}
+	if err := s.cfg.StandTemplate(ctx); err != nil {
+		return errors.Join(fmt.Errorf("%w: it could not be stood; an administrator runs %s — %s", ErrNoTemplate, store.TemplateStatements, store.TemplateOwnership), err)
 	}
 	return nil
 }
