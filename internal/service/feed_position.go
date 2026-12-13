@@ -26,9 +26,14 @@ func (p FeedPosition) ReadAfter(log string) int64 { return p.after(log) }
 func (p *FeedPosition) Move(log string, after int64) { p.set(log, after) }
 
 // Below moves each entry of p to the lesser number of its own and other's — a log one of the two does not know is
-// read from its beginning there, which is the lesser number: the position a group of readers is read from, so that
-// each gets every row past its own. A position p has alone is kept as it is.
+// read from its beginning there, which is the lesser number, whichever of the two knows it alone: the position a
+// group of readers is read from, so that each gets every row past its own. The same least from either side.
 func (p *FeedPosition) Below(other FeedPosition) {
+	for i := range p.places {
+		if _, found := other.search(p.places[i].Log); !found {
+			p.places[i].After = 0
+		}
+	}
 	for _, place := range other.places {
 		i, found := p.search(place.Log)
 		switch {
