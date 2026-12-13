@@ -41,6 +41,7 @@
 - **import** — the run of an import takes what was read of the directory and the options, and records its own failure; its steps are named by what they do, and nothing a client reads changes.
 - **service** — a feed that names a base reads that base's own log wherever it lives: `memory_changes` — its page, its baseline, its seek by a time and its newest rows — and `capsa export --since` answer a base's rows from the first, with the cursor of that log; before, a base made in a database of its own answered an empty page for ever and a delta export of it wrote no change. A base whose database cannot be opened is an error, never a page without its rows; a base of the home answers as before. An export by `--since` from a cursor below a base's move goes on — what changed before the move is in the base's own log — so its refusal is gone, and the cursor a whole export prints is the head of the base's own log.
 - **store** — what no path reaches is gone from the store's package: `Millis`, a name over `time.Time.UnixMilli` that two tests read alone; `validVector`, the rule of a storable vector written again beside the store's own on PostgreSQL; and the suite's family of the pulse, which no test ran. No answer changes.
+- **indexing** — a write stores the vectors of its concept's pending chunks through the pass's one function, which refuses a provider's short answer before the store is asked; a batch's default figure has a name; and a failed read of the indexing totals names its walk once in its error, where it named it twice.
 
 ### Fixed
 
