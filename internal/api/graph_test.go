@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -84,7 +84,7 @@ func TestAdminBundleGraph(t *testing.T) {
 // answers the mux, an admin token and the notes' paths.
 func nearAPI(t *testing.T) (mux *http.ServeMux, admin string, paths []string) {
 	t.Helper()
-	svc := service.New(teststore.Store(t), embed.NewFake(store.VectorDim),
+	svc := service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim),
 		slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	h := NewHandler(svc)
 	mux = http.NewServeMux()

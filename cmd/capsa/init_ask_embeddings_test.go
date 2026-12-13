@@ -20,6 +20,7 @@ import (
 
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/rerank"
 )
 
@@ -33,7 +34,7 @@ type initTries struct {
 	calls  int
 }
 
-// useTries replaces the tries of a provider: one that answers through embed.NewFake, or one that does not.
+// useTries replaces the tries of a provider: one that answers through embedtest.NewFake, or one that does not.
 func useTries(t *testing.T, answers bool) *initTries {
 	t.Helper()
 	prevEmbed, prevRerank := initTryEmbed, initTryRerank
@@ -45,7 +46,7 @@ func useTries(t *testing.T, answers bool) *initTries {
 		if !answers {
 			return errors.New("no answer")
 		}
-		_, err := embed.NewFake(cfg.Dim).Embed(ctx, []string{"a text"}, embed.Document)
+		_, err := embedtest.NewFake(cfg.Dim).Embed(ctx, []string{"a text"}, embed.Document)
 		return err
 	}
 	initTryRerank = func(_ context.Context, cfg *rerank.Config) error {

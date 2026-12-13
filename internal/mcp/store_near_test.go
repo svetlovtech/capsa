@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -112,7 +112,7 @@ func (r *searchRefuser) SearchVector(ctx context.Context, query []float32, f *st
 func newFixtureWithRefusedSearch(t *testing.T) (*fixture, *searchRefuser) {
 	t.Helper()
 	tr := &searchRefuser{Store: teststore.Store(t)}
-	svc := service.New(tr, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(tr, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	return newFixtureWith(t, tr, svc), tr
 }
 

@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -34,7 +34,7 @@ import (
 // fictional concepts.
 func TestSearchAnswerBytes(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20, RerankWords: true, RerankVector: true})
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeRead, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	tok, err := svc.Authenticate(t.Context(), admin)

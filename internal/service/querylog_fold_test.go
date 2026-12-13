@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -15,7 +15,7 @@ import (
 // whole log), after the service's own fold, and after a page that landed already. Seven rows of two
 // tools, as the store's fold test writes them.
 func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
-	svc, repo := newService(t, embed.NewFake(store.VectorDim))
+	svc, repo := newService(t, embedtest.NewFake(store.VectorDim))
 	ctx := t.Context()
 	want := []store.QueryStats{
 		{Tool: toolAdminSearch, Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
@@ -102,7 +102,7 @@ var queryLogRows = []struct {
 // The janitor's retention through the service: the rows a fold counted are deleted by a pass, the
 // listing no longer has them, and the statistics of Stats do not move. A row no fold counted stays.
 func TestPruneQueryLogKeepsTheStatisticsOfStats(t *testing.T) {
-	svc, repo := newService(t, embed.NewFake(store.VectorDim))
+	svc, repo := newService(t, embedtest.NewFake(store.VectorDim))
 	ctx := t.Context()
 	later := time.Now().Add(time.Hour)
 	for _, e := range queryLogRows {
