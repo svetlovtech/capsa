@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -131,7 +130,8 @@ type stream struct {
 
 	writes sync.Mutex
 	closed bool
-	cursor int64
+	// pos is where the stream stands in the feed: read under writes.
+	pos feedPos
 	// last is when the stream was last sent a message.
 	last time.Time
 }
@@ -191,7 +191,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 		refuseStream(w, req.ID, eventsError(codeNotFound, map[string]string{"kind": "event"}))
 		return
 	}
-	since, err := feedCursor(req.Params.Cursor)
+	since, cursor, err := pollCursor(req.Params.Cursor)
 	if err != nil {
 		refuseStream(w, req.ID, err)
 		return
@@ -204,7 +204,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 	if req.Params.Arguments != nil {
 		st.bundle = req.Params.Arguments.Bundle
 	}
-	position, truncated, backlog, err := s.opening(r.Context(), tok, st.bundle, since)
+	start, truncated, backlog, err := s.opening(r.Context(), tok, st.bundle, since, cursor)
 	if err != nil {
 		refuseStream(w, req.ID, openingError(err))
 		return
@@ -212,22 +212,24 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 	// The confirmation carries the position the stream is read from — the
 	// cursor the client sent — so that a client keeps it until the events
 	// advance it; the reader's own position is past the backlog.
-	shown := position
-	if since != nil && !truncated {
-		shown = *since
+	shown := start.text
+	switch {
+	case since != nil && !truncated:
+		shown = feedCursorText(*since)
+	case cursor != "" && !truncated:
+		shown = cursor
 	}
-	st.cursor, st.last = position, time.Now()
+	st.pos, st.last = start, time.Now()
 	st.writes.Lock()
 	s.reader.add(st) //nolint:contextcheck // the reader's context is its own: it outlives every request
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	if st.write(notification{JSONRPC: rpcVersion, Method: notifyActive, Params: activeParams{
-		Cursor: feedCursorText(shown), Truncated: truncated, HeartbeatMs: int(st.heartbeat / time.Millisecond), Meta: st.meta,
+		Cursor: shown, Truncated: truncated, HeartbeatMs: int(st.heartbeat / time.Millisecond), Meta: st.meta,
 	}}) {
 		for i := range backlog {
 			o := &backlog[i]
-			o.Cursor = feedCursorText(o.Data.Cursor)
 			if !st.write(notification{JSONRPC: rpcVersion, Method: notifyEvent, Params: eventParams{
 				EventID: o.EventID, Name: o.Name, Timestamp: o.Timestamp, Data: o.Data, Cursor: o.Cursor, Meta: st.meta,
 			}}) {
@@ -252,31 +254,71 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 // opening is where a stream starts: a null cursor is the head, a baseline; a
 // cursor sent is replayed under the byte budget of a page, as events/poll
 // answers it — and when more follows that page, the stream starts at the head
-// and is told so: the backlog past a page is not replayed.
-func (s *Server) opening(ctx context.Context, tok *store.Token, bundle string, since *int64) (position int64, truncated bool, backlog []eventOccurrence, err error) {
-	if since == nil {
-		base, err := s.svc.Changes(ctx, tok, nil, bundle, 0)
+// and is told so: the backlog past a page is not replayed. Over several logs
+// the baseline is at every head and each frame carries the position after its
+// row, as the page answers its cursor; over one log both are the log's number.
+func (s *Server) opening(ctx context.Context, tok *store.Token, bundle string, since *int64, cursor string) (start feedPos, truncated bool, backlog []eventOccurrence, err error) {
+	if since == nil && cursor == "" {
+		start, err := s.baseline(ctx, tok, bundle)
 		if err != nil {
-			return 0, false, nil, fmt.Errorf("events/stream: %w", err)
+			return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
 		}
-		return base.Next, false, nil, nil
+		return start, false, nil, nil
 	}
-	page, err := s.pollPage(ctx, tok, bundle, since, "", 0)
+	page, err := s.pollPage(ctx, tok, bundle, since, cursor, 0)
 	if err != nil {
-		return 0, false, nil, fmt.Errorf("events/stream: %w", err)
+		return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
 	}
-	if !page.HasMore {
-		position, err := strconv.ParseInt(page.Cursor, 10, 64) // the page's own cursor: its last row, or the head
+	if page.HasMore {
+		start, err := s.baseline(ctx, tok, bundle)
 		if err != nil {
-			return 0, false, nil, fmt.Errorf("events/stream: the page's cursor: %w", err)
+			return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
 		}
-		return position, false, page.Events, nil
+		return start, true, nil, nil
 	}
-	base, err := s.svc.Changes(ctx, tok, nil, bundle, 0)
+	if start, err = positionAt(page.Cursor); err != nil {
+		return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
+	}
+	// Each replayed row is followed by the position after it: from where the page opened, moved by every row.
+	opened := cursor
+	if since != nil {
+		opened = feedCursorText(*since)
+	}
+	at, err := positionAt(opened)
 	if err != nil {
-		return 0, false, nil, fmt.Errorf("events/stream: %w", err)
+		return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
 	}
-	return base.Next, true, nil, nil
+	log, err := s.bundleLog(ctx, tok, bundle, page.Cursor)
+	if err != nil {
+		return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
+	}
+	for i := range page.Events {
+		page.Events[i].Cursor = at.after(&page.Events[i].Data, log)
+	}
+	return start, false, page.Events, nil
+}
+
+// baseline is the head of the feed a stream starts at with no cursor, or when a backlog past a page is left
+// out: a position a log, over one log the head's number.
+func (s *Server) baseline(ctx context.Context, tok *store.Token, bundle string) (feedPos, error) {
+	base, err := s.svc.ChangesCursor(ctx, tok, nil, "", bundle, "", 0)
+	if err != nil {
+		return feedPos{}, err
+	}
+	return positionAt(pageCursor(base))
+}
+
+// bundleLog is the log a base named is read in — the database of its own — when the page is a position's:
+// its rows come without their log's name there, and a stream tells each by it. A page of one log needs none:
+// the row's number is its place.
+func (s *Server) bundleLog(ctx context.Context, tok *store.Token, bundle, text string) (string, error) {
+	if bundle == "" {
+		return "", nil
+	}
+	if _, number := feedNumber(text); number {
+		return "", nil
+	}
+	return s.svc.FeedLog(ctx, tok, bundle)
 }
 
 // openingError is a read that failed before the stream opened: a bundle the

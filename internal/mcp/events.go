@@ -261,21 +261,6 @@ func occurrenceOf(c *service.Change) eventOccurrence {
 // feedCursorText is a position of the feed as the client carries it.
 func feedCursorText(seq int64) string { return strconv.FormatInt(seq, 10) }
 
-// feedCursor reads a cursor as a number of one log: the audit row's seq as
-// digits. Null and absent are nil: the head, from now. Anything else — a
-// position's text over several logs among it — is refused: the stream reads a
-// number alone.
-func feedCursor(raw *string) (*int64, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	seq, ok := feedNumber(*raw)
-	if !ok {
-		return nil, eventsError(jsonrpc.CodeInvalidParams, nil)
-	}
-	return &seq, nil
-}
-
 // feedNumber reads a cursor that is a number of one log: digits alone, at most
 // eighteen. ok is false for any other text.
 func feedNumber(text string) (int64, bool) {

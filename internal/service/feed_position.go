@@ -1,5 +1,12 @@
 package service
 
+import (
+	"context"
+	"slices"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
 // The position of a feed over several logs, as a door keeps one across requests — the Events extension's reader
 // (docs/mcp.md §6a) holds a position a stream and moves it by the pages it reads. The feed's own page changes
 // nothing here: every way below is the position's, as changes.go and feed.go read and write it.
@@ -31,4 +38,18 @@ func (p *FeedPosition) Below(other FeedPosition) {
 			p.set(place.Log, place.After)
 		}
 	}
+}
+
+// Clone is p on its own: moving the one moves not the other.
+func (p FeedPosition) Clone() FeedPosition { return FeedPosition{places: slices.Clone(p.places)} }
+
+// FeedLog is the log a feed that names a base reads — the database of the base's own, "" the home's —, as a
+// row of a page over several logs carries it in log. A base the token may not read answers ErrNoBundle, like an
+// unknown one.
+func (s *Service) FeedLog(ctx context.Context, tok *store.Token, bundle string) (string, error) {
+	b, err := s.readableBundle(ctx, tok, bundle)
+	if err != nil {
+		return "", err
+	}
+	return b.Database, nil
 }

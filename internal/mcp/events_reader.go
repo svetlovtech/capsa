@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -165,17 +164,22 @@ func filterOf(tok *store.Token, bundle string) feedFilter {
 	return feedFilter{ids: strings.Join(ids, filterSeparator), bundle: bundle}
 }
 
-// handOut reads the feed once for a group — from its earliest stream's cursor
-// to the head — and gives each stream the rows past its own cursor.
+// handOut reads the feed once for a group — from the least position of its
+// streams, a log each, to the head — and gives each stream the rows past its
+// own entry.
 func (r *feedReader) handOut(ctx context.Context, f feedFilter, group []*stream) {
 	s := r.s
-	from := int64(math.MaxInt64)
+	from, first := service.FeedPosition{}, true
 	for _, st := range group {
 		st.writes.Lock()
-		from = min(from, st.cursor)
+		if first {
+			from, first = st.pos.pos.Clone(), false
+		} else {
+			from.Below(st.pos.pos)
+		}
 		st.writes.Unlock()
 	}
-	rows, head, err := r.readAll(ctx, f, from)
+	rows, log, end, err := r.readAll(ctx, f, from)
 	if err != nil {
 		if ctx.Err() == nil && !errors.Is(err, service.ErrNoBundle) {
 			s.opts.Logger.Warn("mcp: the event streams could not read the change feed", "streams", len(group), "error", err)
@@ -186,30 +190,46 @@ func (r *feedReader) handOut(ctx context.Context, f feedFilter, group []*stream)
 		return
 	}
 	for _, st := range group {
-		st.deliver(rows, head)
+		st.deliver(rows, log, end)
 	}
 }
 
-// readAll reads the feed to the head in pages, under the filter alone: Changes
-// reads nothing else of the token it is given, and the restriction stays
-// inside the store's query.
-func (r *feedReader) readAll(ctx context.Context, f feedFilter, from int64) (rows []service.Change, head int64, err error) {
+// readAll reads the feed to the head in pages, under the filter alone: the
+// service reads nothing else of the token it is given, and the restriction
+// stays inside the store's query. Over several logs the pages are the feed's
+// own, each next opened at the position the one before answered; over one log
+// the service reads that position as the log's number, and the pages are as
+// they always were. log is the log a base named was read in, when its rows
+// need it; end is where the last page ended.
+func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.FeedPosition) (rows []service.Change, log string, end feedPos, err error) {
 	s := r.s
 	tok := &store.Token{}
 	if f.ids != "" {
 		tok.BundleIDs = strings.Split(f.ids, filterSeparator)
 	}
+	text, err := from.Cursor()
+	if err != nil {
+		return nil, "", feedPos{}, fmt.Errorf("the change feed: %w", err)
+	}
+	log, err = s.bundleLog(ctx, tok, f.bundle, text)
+	if err != nil {
+		return nil, "", feedPos{}, fmt.Errorf("the change feed: %w", err)
+	}
 	for {
-		page, err := s.svc.Changes(ctx, tok, &from, f.bundle, service.MaxChangesLimit)
+		page, err := s.svc.ChangesCursor(ctx, tok, nil, text, f.bundle, "", service.MaxChangesLimit)
 		r.reads.Add(1)
 		if err != nil {
-			return nil, 0, fmt.Errorf("the change feed: %w", err)
+			return nil, "", feedPos{}, fmt.Errorf("the change feed: %w", err)
 		}
 		rows = append(rows, page.Changes...)
 		if !page.HasMore {
-			return rows, page.Next, nil
+			end, err := positionAt(pageCursor(page))
+			if err != nil {
+				return nil, "", feedPos{}, fmt.Errorf("the change feed: %w", err)
+			}
+			return rows, log, end, nil
 		}
-		from = page.Next
+		text = pageCursor(page)
 	}
 }
 
@@ -242,29 +262,32 @@ func (st *stream) finish() {
 	st.shut()
 }
 
-// deliver hands a stream the rows past its cursor, one frame each and in
-// order, and takes its cursor to the head the read saw.
-func (st *stream) deliver(rows []service.Change, head int64) {
+// deliver hands a stream the rows past its own entry in their logs, one frame
+// each and in order, and takes its position to where the read ended.
+func (st *stream) deliver(rows []service.Change, log string, end feedPos) {
 	st.writes.Lock()
 	defer st.writes.Unlock()
 	for i := range rows {
-		if rows[i].Cursor <= st.cursor {
+		if !st.pos.past(&rows[i], log) {
 			continue
 		}
-		if !st.write(st.event(&rows[i])) {
+		if !st.write(st.event(&rows[i], log)) {
 			return
 		}
-		st.cursor = rows[i].Cursor
+		if !st.pos.byNumber {
+			st.pos.pos.Move(rowLog(&rows[i], log), rows[i].Cursor)
+		}
 	}
-	st.cursor = head
+	st.pos = end
+	st.pos.pos = end.pos.Clone() // the read's end is every stream's of the group: each moves its own
 }
 
 // event is one row of the feed as the stream's frame: identifiers only, in
-// the shape events/list announces.
-func (st *stream) event(c *service.Change) notification {
+// the shape events/list announces, and the position after the row.
+func (st *stream) event(c *service.Change, log string) notification {
 	o := occurrenceOf(c)
 	return notification{JSONRPC: rpcVersion, Method: notifyEvent, Params: eventParams{
-		EventID: o.EventID, Name: o.Name, Timestamp: o.Timestamp, Data: o.Data, Cursor: feedCursorText(c.Cursor), Meta: st.meta,
+		EventID: o.EventID, Name: o.Name, Timestamp: o.Timestamp, Data: o.Data, Cursor: st.pos.after(c, log), Meta: st.meta,
 	}}
 }
 
@@ -276,5 +299,5 @@ func (st *stream) beat(now time.Time) {
 	if st.closed || now.Sub(st.last) < st.heartbeat {
 		return
 	}
-	st.write(notification{JSONRPC: rpcVersion, Method: notifyHeartbeat, Params: heartbeatParams{Cursor: feedCursorText(st.cursor), Meta: st.meta}})
+	st.write(notification{JSONRPC: rpcVersion, Method: notifyHeartbeat, Params: heartbeatParams{Cursor: st.pos.text, Meta: st.meta}})
 }
