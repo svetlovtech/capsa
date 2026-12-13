@@ -117,15 +117,13 @@ func (s *Store) adoptModel(ctx context.Context, model string) error {
 		// every concept's row against a write's neighbours, in another order — the server breaks (40P01), and
 		// the adoption takes the round again.
 		if adopted.model != nil && *adopted.model == model {
-			//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 			if _, err := tx.ExecContext(ctx, queueOfOtherWidth+fmt.Sprintf(otherWidth, "k", 1)+`)`, s.dim); err != nil {
 				return fmt.Errorf("adopt embedding model: %w", mapErr(err))
 			}
 		} else if _, err := tx.ExecContext(ctx, queueAllForNear); err != nil {
 			return fmt.Errorf("adopt embedding model: %w", mapErr(err))
 		}
-		flag := flagStaleVectors + `(` + fmt.Sprintf(chunkStale, "k", 1) + ` OR ` + fmt.Sprintf(otherWidth, "k", 2) + `)`
-		//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
+		flag := flagStaleVectors + `(` + fmt.Sprintf(chunkStale, "k", 1) + ` OR ` + fmt.Sprintf(otherWidth, "k", 2) + `)` //nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 		if _, err := tx.ExecContext(ctx, flag, model, s.dim); err != nil {
 			return fmt.Errorf("adopt embedding model: %w", mapErr(err))
 		}
