@@ -144,10 +144,10 @@ func TestFakeAnswersAClass(t *testing.T) {
 	require.ErrorIs(t, err, f.Err)
 }
 
-// Failure is a class and nothing else: Classify reads the class back.
-func TestFailureIsAClassAndNothingElse(t *testing.T) {
+// ClassError is a class and nothing else: Classify reads the class back.
+func TestClassErrorIsAClassAndNothingElse(t *testing.T) {
 	for _, class := range Classes {
-		err := Failure(class)
+		err := &ClassError{Class: class}
 		require.Error(t, err, class)
 		assert.Equal(t, class, Classify(err))
 	}

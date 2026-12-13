@@ -44,7 +44,7 @@ func (f *Fake) Embed(_ context.Context, texts []string, _ embed.Kind) ([][]float
 		return nil, f.Err
 	}
 	if f.Class != "" {
-		return nil, embed.Failure(f.Class)
+		return nil, &embed.ClassError{Class: f.Class}
 	}
 	out := make([][]float32, len(texts))
 	for i, t := range texts {
