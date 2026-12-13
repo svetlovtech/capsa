@@ -419,3 +419,39 @@ func TestABaseNamedWithACursorOfSeveralLogsReadsAfterItsOwnEntry(t *testing.T) {
 		return svc.ChangesCursor(ctx, reader, nil, cursor, "ops", "notes/one", 0)
 	}), ErrFeedPathCursor)
 }
+
+// A base named with a cursor of several logs, and a door that cuts its page by the byte budget: the prefix's
+// position — CursorAfter — carries the base's own entry moved to its last row kept and the home's as it was,
+// and the page from there shows the rest of the base's rows once. Before, the page kept none of what CursorAfter
+// reads and answered an empty position: the next request read the base's log from its beginning, and the entry
+// of every other log was lost.
+func TestABaseNamedWhosePageIsCutResumesAfterTheRowsKept(t *testing.T) {
+	svc, _, _, own, _ := twoLogs(t)
+	ctx := t.Context()
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+	st, err := svc.storeOf(ctx, own)
+	require.NoError(t, err)
+	ownRows, _, err := st.Changes(ctx, 0, 100, []string{own.ID})
+	require.NoError(t, err)
+	require.Len(t, ownRows, 4)
+	pos := FeedPosition{}
+	pos.set("", 410)
+	pos.set(own.Database, ownRows[0].Cursor-1)
+	cursor, err := pos.encode()
+	require.NoError(t, err)
+	page, err := svc.ChangesCursor(ctx, reader, nil, cursor, "ops", "", 0)
+	require.NoError(t, err)
+	places := rowPlaces(page)
+	require.Equal(t, []string{"ops/notes/one", "ops/notes/two", "ops/notes/three", "ops/notes/four"}, places)
+	for kept := 1; kept <= len(places); kept++ {
+		after, err := page.CursorAfter(kept)
+		require.NoError(t, err)
+		p, err := decodeFeedPosition(after)
+		require.NoError(t, err)
+		assert.Equal(t, int64(410), p.after(""), "%d kept: the home's entry as it was", kept)
+		assert.Equal(t, page.Changes[kept-1].Cursor, p.after(own.Database), "%d kept: the base's own, moved to its last row kept", kept)
+		rest, err := svc.ChangesCursor(ctx, reader, nil, after, "ops", "", 0)
+		require.NoError(t, err)
+		assert.Equal(t, places[kept:], rowPlaces(rest), "%d kept: the rest follows once", kept)
+	}
+}
