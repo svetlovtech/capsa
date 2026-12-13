@@ -240,12 +240,175 @@ func (s *Service) RecentChanges(ctx context.Context, tok *store.Token, bundle st
 	return page, nil
 }
 
-// AuditPage is one page of the audit log read from a cursor, oldest first: every row with its
-// detail. Next is the cursor to resume after; HasMore says whether another page follows.
+// AuditPage is one page of the audit log. Over one log — every base in the home — it is as it always was: the
+// first page, the newest rows newest first with next the newest row's number; or the page after a cursor, oldest
+// first, with Next the cursor to resume after and HasMore saying whether another page follows. Over several logs —
+// the home's log beside a database's — a page carries its own position in NextCursor instead: Next is the number
+// of no one log, and is not written. MarshalJSON writes each shape.
 type AuditPage struct {
+	Audit      []store.AuditEntry `json:"audit"`
+	Next       int64              `json:"next"`
+	HasMore    bool               `json:"has_more"`
+	NextCursor string             `json:"next_cursor,omitempty"`
+	newest     bool
+}
+
+type auditPageJSON struct {
 	Audit   []store.AuditEntry `json:"audit"`
 	Next    int64              `json:"next"`
 	HasMore bool               `json:"has_more"`
+}
+
+// auditFirstJSON is the first page of one log: the newest rows and the cursor a poll resumes after.
+type auditFirstJSON struct {
+	Audit []store.AuditEntry `json:"audit"`
+	Next  int64              `json:"next"`
+}
+
+type auditPageAtJSON struct {
+	Audit      []store.AuditEntry `json:"audit"`
+	NextCursor string             `json:"next_cursor"`
+	HasMore    bool               `json:"has_more"`
+}
+
+// MarshalJSON writes one log's pages as they always were, and a page over several logs with its position in
+// next_cursor.
+func (p *AuditPage) MarshalJSON() ([]byte, error) {
+	var (
+		raw []byte
+		err error
+	)
+	switch {
+	case p.NextCursor != "":
+		raw, err = json.Marshal(auditPageAtJSON{Audit: p.Audit, NextCursor: p.NextCursor, HasMore: p.HasMore})
+	case p.newest:
+		raw, err = json.Marshal(auditFirstJSON{Audit: p.Audit, Next: p.Next})
+	default:
+		raw, err = json.Marshal(auditPageJSON{Audit: p.Audit, Next: p.Next, HasMore: p.HasMore})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("a page of the audit log: %w", err)
+	}
+	return raw, nil
+}
+
+// AuditSince returns the audit rows after the cursor since, oldest first, from the home's log: every row with the
+// detail the store wrote (never a concept's body), and no bundle filter.
+func (s *Service) AuditSince(ctx context.Context, since int64, limit int) (*AuditPage, error) {
+	limit = feedLimit(limit)
+	since = max(since, 0)
+	rows, err := s.repo.AuditAfter(ctx, since, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	page := &AuditPage{Audit: []store.AuditEntry{}, Next: since}
+	if len(rows) > limit {
+		rows, page.HasMore = rows[:limit], true
+	}
+	page.Audit = rows
+	if len(rows) > 0 {
+		page.Next = rows[len(rows)-1].ID
+	}
+	return page, nil
+}
+
+// AuditNewest is the first page of one log: the newest rows, newest first, with Next the newest row's number —
+// the cursor a poll resumes after, 0 before the first row.
+func (s *Service) AuditNewest(ctx context.Context, limit int) (*AuditPage, error) {
+	rows, err := s.RecentAudit(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	page := &AuditPage{Audit: rows, newest: true}
+	if len(rows) > 0 {
+		page.Next = rows[0].ID
+	}
+	return page, nil
+}
+
+// AuditCursor is the administrator's log as the route takes it — one more reader of the feed's machinery, over
+// the logs of the whole installation: the home's and every database of the registry, under the one position.
+// Over one log — every base in the home — a cursor is read as the log's number, the page is AuditSince's and the
+// first page is AuditNewest's: integers, exact, as they always were. Over several logs since absent is the
+// baseline at every head, 0 the beginning of every log, and any other number is refused: it names no log; a
+// cursor is the position a page answered in next_cursor, and since beside it is refused. The page's own position
+// leaves in next_cursor. A database that cannot be opened is named in the log and left out, as the feed's is: it
+// keeps its entry, and HasMore stands while it waits.
+func (s *Service) AuditCursor(ctx context.Context, since *int64, cursor string, limit int) (*AuditPage, error) {
+	// No token narrows the logs: the administrator's log is the whole installation's.
+	dbs, several, err := s.feedSpan(ctx, &store.Token{})
+	if err != nil {
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	if !several {
+		n, err := oneLogSince(since, cursor)
+		if err != nil {
+			return nil, err
+		}
+		if n == nil {
+			return s.AuditNewest(ctx, limit)
+		}
+		return s.AuditSince(ctx, *n, limit)
+	}
+	limit = feedLimit(limit)
+	open, err := openFeed(since, cursor)
+	if err != nil {
+		return nil, err
+	}
+	if open == nil {
+		return s.auditBaselineOver(ctx, &dbs)
+	}
+	return s.auditPageOver(ctx, &dbs, limit, *open)
+}
+
+// auditPageOver is a page of the administrator's log over several logs from a position: one read a log —
+// AuditAfter, limit+1 rows after the log's entry —, the lists merged and cut once by the feed's machinery, and
+// each log's entry moved to its last row shown. A log the position does not know is read from its beginning. More
+// follows when the union stood over limit or a log was left out.
+func (s *Service) auditPageOver(ctx context.Context, dbs *everyBase, limit int, pos FeedPosition) (*AuditPage, error) {
+	var lists []logRows[store.AuditEntry]
+	left, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
+		rows, err := st.AuditAfter(ctx, pos.after(log), limit+1)
+		if err != nil {
+			return fmt.Errorf("audit: %w", err)
+		}
+		lists = append(lists, logRows[store.AuditEntry]{log: log, rows: rows})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	shown, hasMore := feedAudit.cut(lists, limit)
+	page := &AuditPage{Audit: []store.AuditEntry{}, HasMore: hasMore || len(left) > 0}
+	for _, r := range shown {
+		page.Audit = append(page.Audit, lists[r.list].rows[r.row])
+	}
+	feedAudit.advance(&pos, lists, shown)
+	if page.NextCursor, err = pos.encode(); err != nil {
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	return page, nil
+}
+
+// auditBaselineOver is the administrator's baseline at every head: a position a log at its head, the home's first.
+func (s *Service) auditBaselineOver(ctx context.Context, dbs *everyBase) (*AuditPage, error) {
+	pos := FeedPosition{}
+	left, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
+		head, err := st.AuditHead(ctx)
+		if err != nil {
+			return fmt.Errorf("audit: %w", err)
+		}
+		pos.set(log, head)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	page := &AuditPage{Audit: []store.AuditEntry{}, HasMore: len(left) > 0}
+	if page.NextCursor, err = pos.encode(); err != nil {
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	return page, nil
 }
 
 // oneLogSince is the opening of one log's page: over one log a cursor is read as the number its position
@@ -397,26 +560,6 @@ func (s *Service) RecentChangesCursor(ctx context.Context, tok *store.Token, cur
 		return s.RecentChanges(ctx, tok, bundle, limit)
 	}
 	return s.feedNewestOver(ctx, &dbs, tok.BundleIDs, feedLimit(limit))
-}
-
-// AuditSince returns the audit rows after the cursor since, oldest first. It is the whole
-// installation's log: every row with the detail the store wrote (never a concept's body), and no bundle filter.
-func (s *Service) AuditSince(ctx context.Context, since int64, limit int) (*AuditPage, error) {
-	limit = feedLimit(limit)
-	since = max(since, 0)
-	rows, err := s.repo.AuditAfter(ctx, since, limit+1)
-	if err != nil {
-		return nil, fmt.Errorf("audit: %w", err)
-	}
-	page := &AuditPage{Audit: []store.AuditEntry{}, Next: since}
-	if len(rows) > limit {
-		rows, page.HasMore = rows[:limit], true
-	}
-	page.Audit = rows
-	if len(rows) > 0 {
-		page.Next = rows[len(rows)-1].ID
-	}
-	return page, nil
 }
 
 // feedBundle is the bundle filter of the feed: the named bundle, which the token must be allowed
