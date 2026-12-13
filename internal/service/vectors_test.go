@@ -163,12 +163,12 @@ func TestVectorsTaskRoundTrip(t *testing.T) {
 	file, err := os.ReadFile(filepath.Join(out, "tasks", "ship.md"))
 	require.NoError(t, err)
 	require.Contains(t, string(file), "x-capsa-rank: ")
-	vr, err := OpenVectors(filepath.Join(out, VectorsFile))
+	vr, err := openVectors(filepath.Join(out, VectorsFile))
 	require.NoError(t, err)
 	defer func() { _ = vr.Close() }()
-	var task *ConceptVectors
+	var task *conceptVectors
 	for task == nil {
-		line, _, err := vr.Next()
+		line, err := vr.Next()
 		require.NoError(t, err)
 		require.NotNil(t, line, "the sidecar has a line for the task")
 		if line.Path == "tasks/ship" {
@@ -307,13 +307,13 @@ func TestVectorsImportStale(t *testing.T) {
 
 // writeSidecar writes a sidecar by hand under dir: the header of an
 // identity, then the lines given.
-func writeSidecar(t *testing.T, dir, identity string, dim int, lines ...ConceptVectors) {
+func writeSidecar(t *testing.T, dir, identity string, dim int, lines ...conceptVectors) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".capsa"), 0o750))
 	f, err := os.Create(filepath.Join(dir, VectorsFile))
 	require.NoError(t, err)
 	z := gzip.NewWriter(f)
-	h, err := json.Marshal(VectorHeader{Format: vectorsFormat, Version: vectorsVersion, Identity: identity, Dim: dim, Concepts: len(lines)})
+	h, err := json.Marshal(vectorsHeader{Format: vectorsFormat, Version: vectorsVersion, Identity: identity, Dim: dim, Concepts: len(lines)})
 	require.NoError(t, err)
 	_, err = z.Write(append(h, '\n'))
 	require.NoError(t, err)
@@ -342,8 +342,8 @@ func TestVectorsImportRefused(t *testing.T) {
 	v := make([]float32, store.VectorDim)
 	v[0] = 1
 	dir := t.TempDir()
-	writeSidecar(t, dir, dst.chunkIdentity(), store.VectorDim, ConceptVectors{Path: "guide/print", Hash: stored[0].Hash,
-		Chunks: []VectorRecord{{Ord: 99, Input: "x", V: encodeVector(v)}}})
+	writeSidecar(t, dir, dst.chunkIdentity(), store.VectorDim, conceptVectors{Path: "guide/print", Hash: stored[0].Hash,
+		Chunks: []vectorRecord{{Ord: 99, InputHash: "x", V: encodeVector(v)}}})
 	o, err := dst.ImportVectors(ctx, "kb", dir)
 	require.NoError(t, err)
 	require.Equal(t, "", o.Skipped)
@@ -440,11 +440,11 @@ func manyFiles(n int, letter string) map[string]string {
 // sidecarPaths is the path of every line of a sidecar.
 func sidecarPaths(t *testing.T, dir string) (paths []string) {
 	t.Helper()
-	vr, err := OpenVectors(filepath.Join(dir, VectorsFile))
+	vr, err := openVectors(filepath.Join(dir, VectorsFile))
 	require.NoError(t, err)
 	defer func() { _ = vr.Close() }()
 	for {
-		line, _, err := vr.Next()
+		line, err := vr.Next()
 		if errors.Is(err, io.EOF) {
 			return paths
 		}
