@@ -275,16 +275,60 @@ func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
 	assert.False(t, hours.Cut)
 
 	// The window cut at three rows: the three newest searches are counted — the last two bundles' — and the
-	// lists say nothing of the rest.
+	// lists say nothing of the rest. Which day's row holds them, and the oldest row the window names, follow
+	// the clock that stamped the rows: a run across UTC midnight reads them on another day. Both are pinned
+	// over no server, with fixed ticks and a fixed now, by the test of a cut window that follows.
 	cut, err := New(cutStore{Store: svc.repo}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).QueriesByHour(ctx, free, 7, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, 3, cut.Rows)
 	assert.True(t, cut.Cut, "the window says it was cut")
-	assert.Equal(t, last(cut.Days).Day, cut.Oldest, "the oldest row it counted")
 	assert.Equal(t, []BundleCount{{Bundle: ids["10"], Queries: 2}, {Bundle: ids["11"], Queries: 1}}, cut.Bundles,
 		"the two bundles of the newest three searches alone")
 	assert.Equal(t, []TokenCount{{Token: "t-10", Queries: 2}, {Token: "t-11", Queries: 1}}, cut.Tokens)
-	assert.Equal(t, QueryDay{Day: last(hours.Days).Day, Queries: 3, P50Ms: 1, P95Ms: 1}, last(cut.Days))
+	assert.Equal(t, 3, sumDays(cut, func(d QueryDay) int { return d.Queries }), "the newest three alone, each in a day's row")
+}
+
+// ticksStore is the pulse's walk over no server: it answers the ticks given, says whether the window was cut,
+// and keeps the first day it was asked from. Nothing else is asked of it.
+type ticksStore struct {
+	store.Store
+	ticks []store.QueryTick
+	cut   bool
+	since time.Time // the window's first day, as the last walk was asked of it
+}
+
+func (s *ticksStore) QueryTicks(_ context.Context, since time.Time, _ []string, _ int) ([]store.QueryTick, bool, error) {
+	s.since = since
+	return s.ticks, s.cut, nil
+}
+
+// Fixed ticks and a fixed now, over no server: the window is taken against the now given, and a walk cut at
+// its bound is counted on the newest rows it answered alone. A row stands on the day it fell on by the UTC
+// calendar — one at 23:50 is yesterday's, one at 00:10 today's. Oldest names the oldest row counted, not the
+// window's first day, and the lists hold the names of the rows answered.
+func TestPulseCutWindowCountsTheNewestRowsOnTheirDays(t *testing.T) {
+	now := time.Date(2026, 11, 5, 12, 30, 0, 0, time.UTC)
+	// Newest first, as a walk answers them; the rows older than these it left out, and said cut.
+	walk := &ticksStore{cut: true, ticks: []store.QueryTick{
+		{At: time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC), LatencyMs: 7, Results: 1, BundleID: "b", TokenID: "v"},
+		{At: time.Date(2026, 11, 5, 0, 10, 0, 0, time.UTC), LatencyMs: 5, Results: 1, BundleID: "b", TokenID: "u"},
+		{At: time.Date(2026, 11, 4, 23, 50, 0, 0, time.UTC), LatencyMs: 9, Results: 0, BundleID: "a", TokenID: "u"},
+	}}
+	svc := New(walk, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+
+	hours, err := svc.QueriesByHour(t.Context(), &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}}, 7, now)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC), walk.since, "the walk is asked from the now's window: seven days back to a UTC midnight")
+	assert.Equal(t, 3, hours.Rows)
+	assert.True(t, hours.Cut, "the walk said cut, and the window says it")
+	assert.Equal(t, "2026-11-04", hours.Oldest, "the oldest row the window counted, not the window's first day")
+	assert.Equal(t, []QueryDay{
+		{Day: "2026-10-30"}, {Day: "2026-10-31"}, {Day: "2026-11-01"}, {Day: "2026-11-02"}, {Day: "2026-11-03"},
+		{Day: "2026-11-04", Queries: 1, Empty: 1, P50Ms: 9, P95Ms: 9},
+		{Day: "2026-11-05", Queries: 2, P50Ms: 5, P95Ms: 7},
+	}, hours.Days)
+	assert.Equal(t, []BundleCount{{Bundle: "b", Queries: 2}, {Bundle: "a", Queries: 1, Empty: 1}}, hours.Bundles)
+	assert.Equal(t, []TokenCount{{Token: "u", Queries: 2, Empty: 1}, {Token: "v", Queries: 1}}, hours.Tokens)
 }
 
 // On a server of the test's own: the window holds more searches than a page of the listing (1,000)
