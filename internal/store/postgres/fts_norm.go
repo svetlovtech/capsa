@@ -198,8 +198,9 @@ func (s *Store) normWords(text string) string { return normWordsBy(text, s.normR
 // refreshed here, where it is read, and never on a write of this process: under the setting a write carries the
 // column, and a chunk that waits is another process's, written with the setting off.
 func (s *Store) wordsReadText(ctx context.Context) bool {
-	if fresh := time.Since(time.Unix(0, s.normChecked.Load())) < s.normRefresh; s.normWaiting.Load() || fresh {
-		return s.normWaiting.Load()
+	waiting := s.normWaiting.Load()
+	if fresh := time.Since(time.Unix(0, s.normChecked.Load())) < s.normRefresh; waiting || fresh {
+		return waiting
 	}
 	s.refreshNormWaiting(ctx)
 	return s.normWaiting.Load()
