@@ -249,7 +249,10 @@ Any OpenAI-compatible `/embeddings` endpoint. A vector's identity is the model
     made before the width was a setting carries the bare name of its model and
     is left out by none — `capsa index` makes it again at the new width and
     counts them (`at_another_width`), and a vector of the old width is ranked
-    by no store meanwhile. Nothing is cleared by hand.
+    by no store meanwhile. Nothing is cleared by hand. A store judges by the
+    width it opened at, so a server left running at the old one adopts that
+    width again and its worker makes the vectors at it: every running server is
+    restarted at the new width before the pass.
 
 The default model is `perplexity/pplx-embed-v2-context-0.6b`, 1024 wide: open
     weights under MIT, served hosted or from a local endpoint. Its price is the
