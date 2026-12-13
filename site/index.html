@@ -226,6 +226,12 @@
           <dd>Give teammates read, write or owner access per base. Limit each agent’s token to the work it needs. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/roles.md">Compare roles</a>.</dd>
           <dt id="choices">Take your work with you</dt>
           <dd>Export linked Markdown whenever you like. Run PostgreSQL on your own host, keep the service on loopback or behind a trusted proxy, and encrypt your backups. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/hardening.md">Protect an installation</a>.</dd>
+          <dt>Drop in a document</dt>
+          <dd>A PDF, a DOCX, an XLSX or an HTML page becomes a concept. Its text is read without a model, and the original is kept beside it. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/files.md">Documents and their sources</a>.</dd>
+          <dt>Keep a folder or an Obsidian vault in step</dt>
+          <dd><code>capsa watch</code> carries a folder’s changes into capsa and capsa’s back into it, both ways. In a conflict, your file is never overwritten. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/obsidian.md">Obsidian, both ways</a>.</dd>
+          <dt>Give agents tasks with a lease</dt>
+          <dd>A task is a concept with a lifecycle of its own. An agent claims it with a lease, so two agents never take one task. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/tasks.md">How tasks work</a>.</dd>
         </dl>
       </section>
       <section class="wrap tour" id="workspace" aria-labelledby="tour-title">
@@ -272,11 +278,13 @@ capsa init --docker --bundle ~/kb --slug kb --client opencode --apply</code></pr
       <section class="wrap faq" id="faq">
         <h2>Questions</h2>
         <div>
+          <details><summary>Do I need to be a developer?</summary><p>No. With Docker, one <code>capsa init</code> command sets capsa up and connects your assistant; the commands are in “Get capsa” above. Or give the <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">setup guide</a> to your assistant and it does the same with you. From the install to the first answer takes about ten minutes: <a href="https://github.com/svetlovtech/capsa/blob/main/QUICKSTART.md">capsa in ten minutes</a>.</p></details>
           <details id="tools"><summary>What can an agent do?</summary><p>Search and read notes, save or edit a decision, check for changes, or claim a task. You control which tools and projects each agent can access. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md#6-the-tools">MCP tools</a></p></details>
           <details><summary>Do we need a paid AI service?</summary><p>Word search works without one. You can add a local embedding model or choose a hosted provider. Your assistant reads the results and writes the response. <a href="https://github.com/svetlovtech/capsa#embeddings">Configure embeddings</a></p></details>
           <details id="anywhere"><summary>Can we use different assistants?</summary><p>Yes. Connect them to the same project over MCP using HTTP or the stdio bridge. Scripts and automations can also use the <a href="https://github.com/svetlovtech/capsa/blob/main/docs/api.md">HTTP API</a>.</p></details>
           <details><summary>Where does our data live?</summary><p>On a PostgreSQL server you control. Protect its volume and backups and restrict who can connect. If you use a hosted embedding or reranking provider, it receives the text it processes. <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md">Security model</a></p></details>
           <details><summary>Can I try it on my own?</summary><p>Yes. Start with a personal project. Invite teammates later by giving them access to a knowledge base. The <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">setup guide</a> covers the available options.</p></details>
+          <details><summary>Does it work with Obsidian?</summary><p>Yes. Point <code>capsa watch</code> at your vault with <code>--from obsidian</code>: a note saved in Obsidian reaches capsa with no import to run, a wikilink becomes a link and a tag goes into the frontmatter. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/obsidian.md">Obsidian, both ways</a>.</p></details>
         </div>
       </section>
     </main>
