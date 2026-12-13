@@ -329,7 +329,7 @@ func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, 
 	if err != nil {
 		return nil, fmt.Errorf("deprecate %s: %w", p, err)
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs("concept.deprecate", nil))...)
+	v, _, err := s.PutConcept(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
 	if err != nil {
 		return nil, err
 	}
