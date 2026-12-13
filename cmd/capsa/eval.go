@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -743,13 +742,4 @@ func recordedConfiguration(cfg *capsa.Config) map[string]string {
 }
 
 // buildCommit is the commit `go build` recorded; "" without the record.
-func buildCommit() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range info.Settings {
-			if s.Key == "vcs.revision" {
-				return s.Value
-			}
-		}
-	}
-	return ""
-}
+func buildCommit() string { return readBuildInfo().commit }

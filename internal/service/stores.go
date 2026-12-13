@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -42,6 +43,9 @@ type baseStores struct {
 	// stands asks the home whether a database is still there: the store of one that was dropped by hand is taken
 	// out of the registry, and the base's request answers as one whose database cannot be opened. Nil: not asked.
 	stands func(ctx context.Context, database string) (bool, error)
+	// wake is the change feed's signal, on every store the registry opens and on each one open when it is set
+	// (Service.SetWake): a write in a base's own database wakes the feed's reader as a write in the home does.
+	wake *feedsignal.Signal
 }
 
 type openStore struct {
@@ -93,6 +97,11 @@ func (p *baseStores) take(ctx context.Context, b *store.Bundle, open OpenDatabas
 	// Another request may have filled the registry while this one opened.
 	if len(p.order) >= maxOpenBaseStores {
 		p.closeFront()
+	}
+	// The signal reaches the store before it is anyone's, read under the lock setWake takes: a wake set before is
+	// read here, and one set after finds this store open.
+	if p.wake != nil {
+		st.SetWake(p.wake)
 	}
 	o = &openStore{st: st, used: time.Now()}
 	if held {
@@ -260,6 +269,29 @@ func (p *baseStores) forget(name string) {
 	delete(p.open, name)
 	if i := slices.Index(p.order, name); i >= 0 {
 		p.order = slices.Delete(p.order, i, i+1)
+	}
+}
+
+// setWake gives the registry the change feed's signal: every store open now takes it, and one opened later takes it
+// in take, before any request writes through it. The stores open now are written through by none when the server
+// calls it — once, before a request is served.
+func (p *baseStores) setWake(sig *feedsignal.Signal) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.wake = sig
+	for name := range p.open {
+		p.open[name].st.SetWake(sig)
+	}
+}
+
+// SetWake gives the change feed's signal to every store this process writes through: the home's, and each store the
+// registry opens — the ones open now, and one opened later, in take. A write in a base's own database then wakes the
+// reader of the feed — an events/stream of this process — as a write in the home does; a write of another process
+// stays the heartbeat's. The server calls it once, before a request is served.
+func (s *Service) SetWake(sig *feedsignal.Signal) {
+	s.repo.SetWake(sig)
+	if s.baseStores != nil {
+		s.baseStores.setWake(sig)
 	}
 }
 
