@@ -3,11 +3,14 @@ package service
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -151,12 +154,11 @@ func openFeed(since *int64, cursor string) (*FeedPosition, error) {
 	}
 }
 
-// feedList is one log's page over several logs: the rows the log answered — limit+1 at most, oldest first
-// by its numbers —, the log, named by its database, and the head of the log.
+// feedList is one log's page over several logs: the rows the log answered — limit+1 at most, by its numbers —,
+// and the log, named by its database.
 type feedList struct {
 	log  string
 	rows []store.Change
-	head int64
 }
 
 // feedRow is a row of one log's page at its place in the union.
@@ -164,30 +166,58 @@ type feedRow struct {
 	list, row int
 }
 
-// cutFeed merges the logs' pages — by the stamp, ties by the log's name and the row's number — and cuts the
-// union once to limit. More follows when the union stands over limit. In one log the stamps follow the numbers,
-// so the union's order keeps every log's rows in the order of its page.
-func cutFeed(lists []feedList, limit int) (shown []feedRow, hasMore bool) {
+// feedOrder places two rows of the logs' pages against each other.
+type feedOrder func(lists []feedList, a, b feedRow) int
+
+// oldestFirst is the feed's order: by the stamp, ties by the log's name and the row's number. In one log the
+// stamps follow the numbers, so it keeps every log's rows in the order of its page.
+func oldestFirst(lists []feedList, a, b feedRow) int {
+	x, y := lists[a.list].rows[a.row], lists[b.list].rows[b.row]
+	if c := x.At.Compare(y.At); c != 0 {
+		return c
+	}
+	if c := strings.Compare(lists[a.list].log, lists[b.list].log); c != 0 {
+		return c
+	}
+	return cmp.Compare(x.Cursor, y.Cursor)
+}
+
+// newestRowFirst is the newest page's order: the newest row first, ties as the feed's.
+func newestRowFirst(lists []feedList, a, b feedRow) int {
+	x, y := lists[a.list].rows[a.row], lists[b.list].rows[b.row]
+	if c := y.At.Compare(x.At); c != 0 {
+		return c
+	}
+	if c := strings.Compare(lists[a.list].log, lists[b.list].log); c != 0 {
+		return c
+	}
+	return cmp.Compare(y.Cursor, x.Cursor)
+}
+
+// mergeFeed merges the logs' pages in an order and cuts the union once to limit. More follows when the union
+// stands over limit.
+func mergeFeed(lists []feedList, limit int, order feedOrder) (shown []feedRow, hasMore bool) {
 	union := make([]feedRow, 0, len(lists)*(limit+1))
 	for i := range lists {
 		for j := range lists[i].rows {
 			union = append(union, feedRow{list: i, row: j})
 		}
 	}
-	slices.SortStableFunc(union, func(a, b feedRow) int {
-		x, y := lists[a.list].rows[a.row], lists[b.list].rows[b.row]
-		if c := x.At.Compare(y.At); c != 0 {
-			return c
-		}
-		if c := strings.Compare(lists[a.list].log, lists[b.list].log); c != 0 {
-			return c
-		}
-		return cmp.Compare(x.Cursor, y.Cursor)
-	})
+	slices.SortStableFunc(union, func(a, b feedRow) int { return order(lists, a, b) })
 	if len(union) > limit {
 		return union[:limit], true
 	}
 	return union, false
+}
+
+// cutFeed is mergeFeed in the feed's order: a page's candidates, the oldest first.
+func cutFeed(lists []feedList, limit int) ([]feedRow, bool) {
+	return mergeFeed(lists, limit, oldestFirst)
+}
+
+// cutNewestFeed is mergeFeed in the newest page's order: the newest rows first, ties as the feed's.
+func cutNewestFeed(lists []feedList, limit int) ([]feedRow, bool) {
+	return mergeFeed(lists, limit, newestRowFirst)
 }
 
 // advanceFeed moves each log's entry to the number of its last row shown, and so past every row of it shown:
@@ -217,4 +247,163 @@ func feedRowsOf(lists []feedList, union []feedRow) []store.Change {
 		rows = append(rows, lists[r.list].rows[r.row])
 	}
 	return rows
+}
+
+// feedSpan is the logs of a feed that names no base, and whether they are several. With the setting off every
+// base is the home's: one log. With it on, the registry is read by its databases (storesOfEveryBase) — a
+// database once, with a base of the caller's in it —, and the feed is over several logs when a base of the
+// caller's lives outside the home: the home's log beside every database's. Every base in the home is one log,
+// the home's, read as it always was.
+func (s *Service) feedSpan(ctx context.Context, tok *store.Token) (everyBase, bool, error) {
+	if s.baseStores == nil {
+		return everyBase{}, false, nil
+	}
+	dbs, err := s.storesOfEveryBase(ctx, tok)
+	if err != nil {
+		return everyBase{}, false, err
+	}
+	for i := range dbs.rows {
+		if dbs.rows[i].Database != "" {
+			return dbs, true, nil
+		}
+	}
+	return everyBase{}, false, nil
+}
+
+// feedWalk asks every log of the span, the home's first. Each batch of databases is opened and held — eight
+// stores at a time, as a search holds them —, read one after another once the batch stands open, and let go.
+// A database that cannot be opened is left out — holdRows names the base in the log — and its name is answered
+// among the left-out: the page keeps the log's entry and is never the last while it waits. Another error of a
+// read ends the walk with it, as one log's does.
+func (s *Service) feedWalk(ctx context.Context, dbs everyBase, ask func(log string, st store.Store) error) ([]string, error) {
+	if err := ask("", s.repo); err != nil {
+		return nil, err
+	}
+	var rows []store.BundleDatabase
+	for i := range dbs.rows {
+		if dbs.rows[i].Database != "" {
+			rows = append(rows, dbs.rows[i])
+		}
+	}
+	var left []string
+	for start := 0; start < len(rows); start += maxHeldStores {
+		part := rows[start:min(start+maxHeldStores, len(rows))]
+		batch, err := s.holdRows(ctx, part, "feed")
+		if err != nil {
+			return nil, err
+		}
+		for i := range part {
+			if !slices.ContainsFunc(batch.rows, func(b store.BundleDatabase) bool { return b.Database == part[i].Database }) {
+				left = append(left, part[i].Database)
+			}
+		}
+		for i, repo := range batch.repos {
+			if err := ask(batch.rows[i].Database, repo); err != nil {
+				batch.release()
+				return nil, err
+			}
+		}
+		batch.release()
+	}
+	return left, nil
+}
+
+// feedCursorOf answers the page with its position: over several logs the page's own position leaves in
+// next_cursor, and next — a number of no one log — is not written.
+func feedCursorOf(page *ChangePage, pos FeedPosition) (*ChangePage, error) {
+	cursor, err := pos.encode()
+	if err != nil {
+		return nil, fmt.Errorf("changes: %w", err)
+	}
+	page.NextCursor = cursor
+	return page, nil
+}
+
+// feedPageOver is a page of the feed over several logs from a position: one read a log — the statement of one
+// log, limit+1 rows after the log's entry —, the lists merged and cut once, and each log's entry moved to its
+// last row shown. A log the position does not know is read from its beginning. More follows when the union
+// stood over limit or a log was left out.
+func (s *Service) feedPageOver(ctx context.Context, dbs everyBase, bundleIDs []string, limit int, pos FeedPosition) (*ChangePage, error) {
+	var lists []feedList
+	left, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
+		rows, _, err := feedRows(ctx, st, pos.after(log), limit+1, bundleIDs, "")
+		if err != nil {
+			return err
+		}
+		lists = append(lists, feedList{log: log, rows: rows})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	shown, hasMore := cutFeed(lists, limit)
+	advanceFeed(&pos, lists, shown)
+	page := &ChangePage{Changes: feedRowsOf(lists, shown), HasMore: hasMore || len(left) > 0}
+	return feedCursorOf(page, pos)
+}
+
+// feedBaselineOver is the baseline at every head: a position a log at its head, the home's first. The stores
+// of a batch are opened before its heads are read, so the heads follow one another within milliseconds.
+func (s *Service) feedBaselineOver(ctx context.Context, dbs everyBase) (*ChangePage, error) {
+	pos := FeedPosition{}
+	left, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
+		head, err := st.AuditHead(ctx)
+		if err != nil {
+			return fmt.Errorf("changes: %w", err)
+		}
+		pos.set(log, head)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return feedCursorOf(&ChangePage{Changes: []Change{}, HasMore: len(left) > 0}, pos)
+}
+
+// feedSeekOver is the feed from a time over several logs: the seek — the row before the first at or after the
+// time, or the head where no row is — in every log, then the ordinary page from those entries.
+func (s *Service) feedSeekOver(ctx context.Context, dbs everyBase, at time.Time, bundleIDs []string, limit int) (*ChangePage, error) {
+	pos := FeedPosition{}
+	_, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
+		seq, ok, err := st.FirstChangeSince(ctx, millisAfter(at))
+		if err != nil {
+			return fmt.Errorf("changes: %w", err)
+		}
+		if !ok {
+			head, err := st.AuditHead(ctx)
+			if err != nil {
+				return fmt.Errorf("changes: %w", err)
+			}
+			pos.set(log, head)
+			return nil
+		}
+		pos.set(log, seq-1)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.feedPageOver(ctx, dbs, bundleIDs, limit, pos)
+}
+
+// feedNewestOver is the newest page over several logs: the newest rows by the stamp across the logs, newest
+// first, cut once to limit, and the position at every head after it.
+func (s *Service) feedNewestOver(ctx context.Context, dbs everyBase, bundleIDs []string, limit int) (*ChangePage, error) {
+	pos := FeedPosition{}
+	var lists []feedList
+	left, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
+		rows, head, err := st.RecentChanges(ctx, limit+1, bundleIDs)
+		if err != nil {
+			return fmt.Errorf("changes: %w", err)
+		}
+		lists = append(lists, feedList{log: log, rows: rows})
+		pos.set(log, head)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	shown, hasMore := cutNewestFeed(lists, limit)
+	page := &ChangePage{Changes: feedRowsOf(lists, shown), HasMore: hasMore || len(left) > 0}
+	return feedCursorOf(page, pos)
 }

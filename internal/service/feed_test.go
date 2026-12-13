@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"encoding/base64"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -36,14 +37,12 @@ func feedStep(logs feedLogs, p FeedPosition, limit int, leftOut ...string) ([]st
 			continue
 		}
 		var rows []store.Change
-		head := int64(0)
 		for _, c := range logs[log] {
-			head = c.Cursor
 			if c.Cursor > p.after(log) && len(rows) < limit+1 {
 				rows = append(rows, c)
 			}
 		}
-		lists = append(lists, feedList{log: log, rows: rows, head: head})
+		lists = append(lists, feedList{log: log, rows: rows})
 	}
 	shown, hasMore := cutFeed(lists, limit)
 	advanceFeed(&p, lists, shown)
@@ -275,4 +274,52 @@ func TestFeedPositionTravels(t *testing.T) {
 	twice, err := decodeFeedPosition(feedCursorText(`{"l":"feed","p":[["",410],["",57]]}`))
 	require.NoError(t, err)
 	assert.Equal(t, int64(57), twice.after(""))
+}
+
+func TestChangePageWritesOneLogAsItAlwaysDid(t *testing.T) {
+	raw, err := json.Marshal(ChangePage{Changes: []Change{}, Next: 410})
+	require.NoError(t, err)
+	assert.Equal(t, `{"changes":[],"next":410,"has_more":false}`, string(raw))
+
+	raw, err = json.Marshal(ChangePage{Changes: []Change{}, Next: 0, HasMore: true})
+	require.NoError(t, err)
+	assert.Equal(t, `{"changes":[],"next":0,"has_more":true}`, string(raw), "a head of 0 is written")
+
+	// Over several logs the position leaves in next_cursor, and next — the number of no one log — is not written.
+	pos := FeedPosition{}
+	pos.set("", 410)
+	page, err := feedCursorOf(&ChangePage{Changes: []Change{{Cursor: 57, Bundle: "one"}}, HasMore: true}, pos)
+	require.NoError(t, err)
+	raw, err = json.Marshal(page)
+	require.NoError(t, err)
+	assert.Regexp(t, `^\{"changes":\[\{"cursor":57,.*\}],"next_cursor":"[A-Za-z0-9_-]+","has_more":true\}$`, string(raw))
+	assert.NotContains(t, string(raw), `"next":`)
+}
+
+func TestOneLogSinceReadsACursorAsTheLogsNumber(t *testing.T) {
+	five := int64(5)
+	pos := FeedPosition{}
+	pos.set("", 410)
+	pos.set("b_ops_9f1c2e3", 57)
+	encoded, err := pos.encode()
+	require.NoError(t, err)
+
+	since, err := oneLogSince(&five, "")
+	require.NoError(t, err)
+	require.NotNil(t, since)
+	assert.Equal(t, int64(5), *since, "a number is the log's")
+
+	since, err = oneLogSince(nil, encoded)
+	require.NoError(t, err)
+	require.NotNil(t, since)
+	assert.Equal(t, int64(410), *since, "the home's entry; the other logs' are not this log's")
+
+	since, err = oneLogSince(nil, "")
+	require.NoError(t, err)
+	assert.Nil(t, since)
+
+	_, err = oneLogSince(&five, encoded)
+	require.ErrorIs(t, err, ErrFeedTwoCursors)
+	_, err = oneLogSince(nil, "bm90LWEtcG9zaXRpb24")
+	require.ErrorIs(t, err, ErrBadFeedCursor)
 }
