@@ -257,13 +257,17 @@ func TestFileRootsConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.FileRoots, "unset: by URL alone")
 
-	t.Setenv("CAPSA_FILE_ROOTS", "/srv/docs/, //data/notes")
+	// An absolute path is what the runner's own system says: its temporary directory, with a separator too many and one at the end.
+	base := t.TempDir()
+	docs := filepath.Join(base, "srv", "docs")
+	notes := filepath.Join(base, "data", "notes")
+	t.Setenv("CAPSA_FILE_ROOTS", docs+"/, "+filepath.Dir(notes)+"//notes")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/srv/docs", "/data/notes"}, cfg.FileRoots)
+	assert.Equal(t, []string{docs, notes}, cfg.FileRoots)
 
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FILE_ROOTS": "docs"}), `CAPSA_FILE_ROOTS: "docs" is not an absolute path`)
-	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FILE_ROOTS": "/srv/docs, ./notes"}), `CAPSA_FILE_ROOTS: "./notes" is not an absolute path`)
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FILE_ROOTS": docs + ", ./notes"}), `CAPSA_FILE_ROOTS: "./notes" is not an absolute path`)
 }
 
 // The memory of the vector index's build is empty — the server's own value stands — or a number and its unit, read
