@@ -3,7 +3,6 @@ package storetest
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -20,65 +19,8 @@ const actionBundleCreate = "bundle.create"
 func Core(t *testing.T, newStore Factory) {
 	t.Helper()
 
-	t.Run("a bundle is created, refreshed and read back", func(t *testing.T) {
-		r := newStore(t)
-		ctx := t.Context()
-
-		kb, err := r.UpsertBundle(ctx, "kb", "Knowledge", "what we know", "0.3", nil)
-		require.NoError(t, err)
-		assert.Len(t, kb.ID, 36, "a uuid, as every API hands out")
-		assert.Equal(t, "0.3", kb.OKFVersion)
-		assert.JSONEq(t, `{}`, string(kb.Settings), "no settings is an empty object")
-		assert.False(t, kb.CreatedAt.IsZero(), "the server's clock")
-		assert.Equal(t, kb.CreatedAt, kb.UpdatedAt, "one request, one clock reading")
-
-		// A refresh keeps the id and the creation, and replaces the metadata.
-		again, err := r.UpsertBundle(ctx, "kb", "Renamed", "desc", "0.4", []byte(`{"embed":"m"}`))
-		require.NoError(t, err)
-		assert.Equal(t, kb.ID, again.ID, "upsert keeps the id")
-		assert.Equal(t, kb.CreatedAt, again.CreatedAt, "and the creation")
-		assert.Equal(t, "Renamed", again.Title)
-		assert.Equal(t, "0.4", again.OKFVersion)
-		assert.JSONEq(t, `{"embed":"m"}`, string(again.Settings))
-		assert.False(t, again.UpdatedAt.Before(again.CreatedAt))
-
-		got, err := r.GetBundle(ctx, "kb")
-		require.NoError(t, err)
-		assert.Equal(t, *again, *got, "read back as stored")
-		_, err = r.GetBundle(ctx, "nope")
-		require.ErrorIs(t, err, store.ErrNotFound)
-	})
-
-	// A bundle created on one slug by several writers at once: one bundle, one uuid.
-	t.Run("several writers of one new bundle make one bundle", func(t *testing.T) {
-		r := newStore(t)
-		type made struct {
-			b   *store.Bundle
-			err error
-		}
-		results := make(chan made, 4)
-		start := make(chan struct{})
-		for range 4 {
-			go func() {
-				<-start
-				b, err := r.UpsertBundle(t.Context(), "kb", "Knowledge", "", "0.3", nil)
-				results <- made{b, err}
-			}()
-		}
-		close(start)
-		ids := map[string]bool{}
-		for range 4 {
-			m := <-results
-			require.NoError(t, m.err)
-			require.NotNil(t, m.b)
-			ids[m.b.ID] = true
-		}
-		assert.Len(t, ids, 1, "every writer answers the one bundle that stands")
-		stored, err := r.GetBundle(t.Context(), "kb")
-		require.NoError(t, err)
-		assert.True(t, ids[stored.ID])
-		assert.False(t, stored.CreatedAt.IsZero())
-	})
+	t.Run("a bundle is created, refreshed and read back", func(t *testing.T) { aBundleIsCreatedRefreshedAndReadBack(t, newStore) })
+	t.Run("several writers of one new bundle make one bundle", func(t *testing.T) { severalWritersOfOneNewBundleMakeOneBundle(t, newStore) })
 
 	// A creation never updates: a taken slug is refused and nothing is written over it; a row that cannot be
 	// written leaves nothing behind; no audit row is no row.
@@ -108,62 +50,8 @@ func Core(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 	})
 
-	// A record changed by hand moves the title and the description alone — the id, the version and the settings
-	// stand —, and its row is written with it: a row that cannot be written takes the change back. An unknown slug
-	// is not found, and nothing is written.
-	t.Run("a record is changed, and its row is written with it", func(t *testing.T) {
-		r := newStore(t)
-		ctx := t.Context()
-		made, err := r.CreateBundle(ctx, "kb", "Knowledge", "what we know", "0.3", json.RawMessage(`{"a":1}`), nil)
-		require.NoError(t, err)
-		rows := func() int {
-			all, err := r.RecentAudit(ctx, 100)
-			require.NoError(t, err)
-			return len(all)
-		}
-		before := rows()
-
-		got, err := r.UpdateBundle(ctx, "kb", "Knowledge, wider", "what we know, and how", &store.AuditRow{Actor: "user:owner", Action: "bundle.update", Extra: map[string]any{"slug": "kb"}})
-		require.NoError(t, err)
-		assert.Equal(t, "Knowledge, wider", got.Title)
-		assert.Equal(t, "what we know, and how", got.Description)
-		assert.Equal(t, "0.3", got.OKFVersion, "the version stands")
-		assert.JSONEq(t, `{"a":1}`, string(got.Settings), "the settings stand")
-		assert.Equal(t, before+1, rows(), "the change writes its row")
-		stored, err := r.GetBundle(ctx, "kb")
-		require.NoError(t, err)
-		assert.Equal(t, made.ID, stored.ID, "the id stands")
-		assert.Equal(t, got.Title, stored.Title)
-		assert.Equal(t, got.Description, stored.Description)
-		assert.True(t, got.UpdatedAt.Equal(stored.UpdatedAt))
-
-		_, err = r.UpdateBundle(ctx, "kb", "Never", "", &store.AuditRow{Actor: "user:owner", Action: "bundle.update", Extra: map[string]any{"bad": make(chan int)}})
-		require.Error(t, err)
-		stored, err = r.GetBundle(ctx, "kb")
-		require.NoError(t, err)
-		assert.Equal(t, "Knowledge, wider", stored.Title, "a refused row takes the change back with it")
-
-		_, err = r.UpdateBundle(ctx, "nope", "x", "", nil)
-		assert.ErrorIs(t, err, store.ErrNotFound)
-	})
-
-	// A bundle made as the rows that stood make one lives in the home database: its row names no database of its
-	// own, and the lookup and the listing read the same of it.
-	t.Run("a bundle made names no database of its own", func(t *testing.T) {
-		r := newStore(t)
-		ctx := t.Context()
-		b, err := r.CreateBundle(ctx, "home", "Home", "", "0.3", nil, nil)
-		require.NoError(t, err)
-		assert.Empty(t, b.Database)
-
-		stored, err := r.GetBundle(ctx, "home")
-		require.NoError(t, err)
-		assert.Empty(t, stored.Database)
-		list, err := r.ListBundles(ctx, "")
-		require.NoError(t, err)
-		require.Len(t, list, 1)
-		assert.Empty(t, list[0].Database)
-	})
+	t.Run("a record is changed, and its row is written with it", func(t *testing.T) { aRecordIsChangedAndItsRowIsWrittenWithIt(t, newStore) })
+	t.Run("a bundle made names no database of its own", func(t *testing.T) { aBundleMadeNamesNoDatabaseOfItsOwn(t, newStore) })
 
 	// A concept is stored with what hangs under it, read back, and listed in the byte order of its path: the
 	// upper case before the lower, as Go's strings order and a database's collation does not.
@@ -283,26 +171,7 @@ func Core(t *testing.T, newStore Factory) {
 		require.ErrorIs(t, err, store.ErrVersionConflict)
 	})
 
-	// A deletion takes everything under the bundle; an unknown slug is not found, once and again.
-	t.Run("a deleted bundle is gone, with what hung under it", func(t *testing.T) {
-		r := newStore(t)
-		ctx := t.Context()
-		b, err := r.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", nil)
-		require.NoError(t, err)
-		_, err = r.UpsertConceptIn(ctx, &store.Concept{
-			BundleID: b.ID, Path: "a", Type: "Note", Status: "draft", Tags: []string{"kept-tag"}, Content: "x", ContentHash: "h",
-		}, b, "tok", store.WriteOptions{Chunks: []store.ChunkInput{{Ord: 0, Text: "x"}}})
-		require.NoError(t, err)
-		require.NoError(t, r.DeleteBundle(ctx, "kb", &store.AuditRow{Actor: store.ScopeAdmin, Action: "bundle.delete", Extra: map[string]any{"slug": "kb"}}))
-		_, err = r.GetBundle(ctx, "kb")
-		require.ErrorIs(t, err, store.ErrNotFound)
-		_, err = r.GetConceptOf(ctx, b, "a")
-		require.ErrorIs(t, err, store.ErrNotFound, "and its concepts with it")
-		list, err := r.ListConcepts(ctx, "kb", "", true)
-		require.NoError(t, err)
-		assert.Empty(t, list)
-		require.ErrorIs(t, r.DeleteBundle(ctx, "kb", nil), store.ErrNotFound, "once")
-	})
+	t.Run("a deleted bundle is gone, with what hung under it", func(t *testing.T) { aDeletedBundleIsGoneWithWhatHungUnderIt(t, newStore) })
 
 	// The versions of a concept, newest first: each the write that made it — the content as written, by its own
 	// actor. An unchanged write makes none.
