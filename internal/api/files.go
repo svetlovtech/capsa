@@ -1,0 +1,109 @@
+package api
+
+import (
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A file goes into a bundle through one door: its bytes as the whole body of a PUT, stored as written under
+// their SHA-256, their text read without a model and stored as a Document (service.PutFile); the source
+// comes back by its hash. Nothing is parsed and nothing is multipart: one file has one bound to count, and
+// the bytes — not the name — say which reader takes them.
+
+const (
+	// headerTitle carries a file's title; absent, the file's name is the Document's.
+	headerTitle = "X-Capsa-Title"
+	// mimeOctetStream is how the document names a file's bytes: whichever the blob's own type is.
+	mimeOctetStream = "application/octet-stream"
+)
+
+const fileBodyDoc = "The file's bytes as they are: one file, the whole body — never multipart, which is 415. The format is read from the bytes' " +
+	"first eight bytes before a reader is chosen; Content-Type and the name only choose between two readers the bytes leave open, and a " +
+	"PDF named .txt is read as a PDF. The size from Content-Length, and without it counted as the bytes stream. At most CAPSA_FILE_MAX_MB " +
+	"(50 MiB by default): over it by Content-Length is 413 before a byte is read, and a stream is cut at nothing — over it is refused whole. " +
+	"A stream that ends before the length it declared is 400, and nothing is stored."
+
+const fileAnswerDoc = "The stored file's bytes as they were written, under the type it came with; Content-Length is its size."
+
+// putFile stores the file in the body as written and its text as a Document. The bundle is asked before a
+// byte is read — the token's restriction as on every write into a bundle —, then the shape: multipart is
+// refused as a shape with its type named. A length declared over the bound is refused before a byte is read,
+// 413 with the size and the limit; a stream that declared none is counted under http.MaxBytesReader.
+func (h *Handler) putFile(w http.ResponseWriter, r *http.Request) {
+	slug, name := r.PathValue("slug"), strings.TrimPrefix(r.PathValue("path"), "/")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && strings.HasPrefix(mt, "multipart/") {
+		httpx.WriteError(w, http.StatusUnsupportedMediaType, "one file as the whole body: "+mt+" is not taken")
+		return
+	}
+	limit := h.svc.FileMaxBytes()
+	if r.ContentLength > limit {
+		respond(w, nil, &store.BlobTooLargeError{Size: r.ContentLength, Max: limit})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	file, err := h.svc.PutFile(r.Context(), adminToken(r), slug, name, r.Header.Get(headerTitle), r.Header.Get("Content-Type"), r.ContentLength, r.Body)
+	if err != nil {
+		respond(w, nil, fileError(err, limit))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, file)
+}
+
+// getFile streams a stored file's bytes as they were written, by its SHA-256: the same rights to read as
+// every read of the bundle. An error before the first byte is answered in its status; one after it ends the
+// answer — a file cut short must not read as a whole one.
+func (h *Handler) getFile(w http.ResponseWriter, r *http.Request) {
+	slug, sum := r.PathValue("slug"), r.PathValue("sha256")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	meta, rc, err := h.svc.GetFile(r.Context(), adminToken(r), slug, sum)
+	if err != nil {
+		respond(w, nil, fileError(err, 0))
+		return
+	}
+	defer rc.Close()
+	w.Header().Set("Content-Type", meta.MediaType)
+	w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
+	if _, err := io.Copy(w, rc); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// fileError is what the door answers of a file's refusal, in the status the contract names: over the bound
+// 413 with the size and the limit; a stream short of its length, or bytes not what their hash names, 400;
+// multipart and a format no reader takes 415, the format named; a reader that failed or answered past its
+// bound 422, naming the reader. The rest keeps the status respond gives it.
+func fileError(err error, limit int64) error {
+	var over *store.BlobTooLargeError
+	switch {
+	case errors.As(err, &over):
+		return err
+	case errors.Is(err, store.ErrBlobHash), errors.Is(err, io.ErrUnexpectedEOF):
+		return &httpx.StatusError{Code: http.StatusBadRequest, Message: "the stream ended before the length it declared, or gave other bytes than its hash names; nothing was stored"}
+	case errors.Is(err, store.ErrBlobInvalid):
+		return &httpx.StatusError{Code: http.StatusBadRequest, Message: err.Error()}
+	case errors.Is(err, service.ErrUnsupportedFile):
+		return &httpx.StatusError{Code: http.StatusUnsupportedMediaType, Message: err.Error()}
+	case errors.Is(err, service.ErrFileReader):
+		return &httpx.StatusError{Code: http.StatusUnprocessableEntity, Message: err.Error()}
+	case limit > 0:
+		if _, cut := errors.AsType[*http.MaxBytesError](err); cut {
+			return &store.BlobTooLargeError{Size: limit + 1, Max: limit}
+		}
+	}
+	return err
+}
