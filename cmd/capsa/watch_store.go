@@ -551,10 +551,11 @@ func (w *watch) throughDoor(ctx context.Context, n *watchCounts, c *storeCounts,
 	}
 	m := compare(synced, now)
 	n.sent, n.unchanged, n.gone = m.sent, m.unchanged, m.gone
+	n.countSources(synced, w.state.Refused, now)
 	n.store = *c
 	n.failed, n.note = st.ClaimedLeft+len(pack.skipped), strings.TrimSpace(doorNote(st)+"; "+fmt.Sprintf(
 		"%d changed in the folder went through the concept's door", carried))
-	w.follow(synced, now.sums)
+	w.follow(synced, w.stood(now))
 	if c.remote == nil {
 		c.remote = map[string]string{}
 	}

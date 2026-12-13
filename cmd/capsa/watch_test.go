@@ -358,7 +358,8 @@ func (d *watchDoor) kept() (hits int, archives [][]string, queries []string) {
 
 var watchToken = "mem_not_a_token"
 
-// watchFiles is a vault as a person has it: two notes and what capsa never takes.
+// watchFiles is a vault as a person has it: two notes and what capsa never takes — among the pictures,
+// one of a format no reader takes; a picture a reader takes is a Document's source, the watch's.
 var watchFiles = map[string]string{
 	"a.md":                  "---\ntype: Document\n---\n# A\n\nThe first note.\n",
 	"notes/b.md":            "---\ntype: Document\n---\n# B\n\nThe second note.\n",
@@ -366,7 +367,7 @@ var watchFiles = map[string]string{
 	".hidden.md":            "a dot-file\n",
 	"notes/.trash/c.md":     "in the trash\n",
 	"notes/d.conflict.md":   "the store's version of a note\n",
-	"notes/pic.png":         "not markdown\n",
+	"notes/pic.bmp":         "not markdown\n",
 	"notes/.capsa/keep.txt": "capsa's own directory\n",
 }
 

@@ -97,6 +97,10 @@ type watchState struct {
 	// for it, or what an export gave. In the Obsidian way a note is never the store's bytes, so this alone
 	// says whether the store changed a concept or holds the watch's own send.
 	Remote map[string]string `json:"remote,omitempty"`
+	// Refused is, for a source's path, the SHA-256 the file's door refused by name — over the server's
+	// bound, a format no reader takes, a reader that failed, a name the door refuses. It is said once and
+	// sent again when the bytes change; a source of another hash is sent as any other.
+	Refused map[string]string `json:"refused,omitempty"`
 }
 
 // loadWatchState reads the state file; none, or one that is not the state's, is an empty state — and is
@@ -117,6 +121,12 @@ func loadWatchState(path string) (watchState, bool, error) {
 	}
 	if read.Remote == nil {
 		read.Remote = map[string]string{}
+	}
+	if read.Gone == nil {
+		read.Gone = map[string]string{}
+	}
+	if read.Refused == nil {
+		read.Refused = map[string]string{}
 	}
 	return read, true, nil
 }
@@ -167,12 +177,17 @@ type snapshot struct {
 	// the state, counted or pruned, and goes with the archive the Markdown is packed into. Its name is
 	// the hash its bytes must have, read at the pack and nowhere else.
 	sources map[string]int64
+	// srcs are the folder's own sources — files of a format a reader takes — by path, with the hash of
+	// their bytes and its count: sent by the file's door and held by the state as a Markdown file is.
+	srcs map[string]sourceFile
+	// cache is the run's memory of what hashing a source saw; nil, every walk hashes anew.
+	cache *sourceCache
 }
 
 // movedUnder walks the folder again and names a file of the snapshot that is gone or holds other bytes
 // now; "" when each stands as it was hashed. A file new since the walk is nobody's: the next pass sends it.
 func (s snapshot) movedUnder(dir string) string {
-	now, err := walkFolder(dir)
+	now, err := walkFolder(dir, s.cache)
 	if err != nil {
 		return "" // the pack's own walk says why
 	}
@@ -211,9 +226,13 @@ func sourceSize(rel string, d fs.DirEntry) (int64, bool) {
 // walkFolder reads the folder as the import's scan reads it and hashes every Markdown file. A file that
 // cannot be read is counted by its path and sent never: one vanishing under an atomic save is read by the
 // next walk.
-func walkFolder(dir string) (snapshot, error) {
-	s := snapshot{sums: map[string]string{}, sizes: map[string]int64{}, sources: map[string]int64{}}
+func walkFolder(dir string, cache *sourceCache) (snapshot, error) {
+	s := snapshot{sums: map[string]string{}, sizes: map[string]int64{}, sources: map[string]int64{}, srcs: map[string]sourceFile{}, cache: cache}
 	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
+		if watchTakesSource(rel, d) {
+			s.sumSource(rt, rel, d)
+			return nil
+		}
 		if !watchTakes(rel, d) {
 			if size, ok := sourceSize(rel, d); ok {
 				s.sources[rel] = size
@@ -256,6 +275,10 @@ type watchCounts struct {
 	unread                        []string
 	// note is the door's own account of what it left, by counts, when it left something.
 	note string
+	// refused counts, among the sent, the sources the file's door refused by name; said is each one's
+	// line — the path and the status — printed once, in the pass that asked.
+	refused int
+	said    []string
 	// skipped is, in the Obsidian way, the paths of the notes the adapter could not convert: they are
 	// left out of the archive, and each is one of failed.
 	skipped []string
@@ -275,6 +298,9 @@ func (n *watchCounts) line(slug string) string {
 	if len(n.unread) > 0 {
 		line += fmt.Sprintf(", %d not read", len(n.unread))
 	}
+	if n.refused > 0 {
+		line += fmt.Sprintf(", %d refused", n.refused)
+	}
 	return line + fmt.Sprintf(", %d ms", n.took.Milliseconds())
 }
 
@@ -290,7 +316,8 @@ func compare(sent map[string]string, now snapshot) watchCounts {
 		}
 	}
 	for p := range sent {
-		if _, ok := now.sums[p]; !ok {
+		// A source is counted by countSources: its path names a format a reader takes.
+		if _, ok := now.sums[p]; !ok && !sourcePath(p) {
 			n.gone++
 		}
 	}
@@ -317,6 +344,8 @@ type watch struct {
 	passed chan struct{}
 	// fresh says no state stood at the start: the store's side is taken whole, since the beginning.
 	fresh bool
+	// cache is the run's: what the walk saw when it last hashed a source.
+	cache sourceCache
 }
 
 func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, from string) (*watch, error) {
@@ -329,7 +358,7 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 	if err != nil {
 		return nil, fmt.Errorf("watch: the state of %s: %w", slug, err)
 	}
-	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, from: from, path: path, state: state, fresh: !stood}, nil
+	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, from: from, path: path, state: state, fresh: !stood, cache: sourceCache{seen: map[string]sourceStamp{}}}, nil
 }
 
 // pass walks the folder, sends it as one archive when it differs from the state, and answers its counts.
@@ -340,11 +369,15 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 // --prune asked the door to take it.
 func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	started := time.Now()
-	now, err := walkFolder(w.dir)
+	now, err := walkFolder(w.dir, &w.cache)
 	if err != nil {
 		return watchCounts{}, fmt.Errorf("watch %s: %w", w.slug, err)
 	}
 	n := compare(w.state.Files, now)
+	// quiet is the Markdown's own: nothing of it to send and nothing gone. A source alone sends by the
+	// file's door and never brings the archive to the import's door.
+	quiet := n.sent == 0 && n.gone == 0
+	n.countSources(w.state.Files, w.state.Refused, now)
 	n.took, n.unread = time.Since(started), now.unread
 	if dry {
 		return n, nil
@@ -365,9 +398,11 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		return n, err
 	}
 	n, n.store = compare(synced, now), c
-	if n.sent == 0 && n.gone == 0 {
+	quiet = n.sent == 0 && n.gone == 0
+	n.countSources(synced, w.state.Refused, now)
+	if quiet {
 		// Nothing to send.
-		w.follow(synced, now.sums)
+		w.follow(synced, w.stood(now))
 		if len(n.unread) == 0 && !n.store.asked {
 			return n, errNothingToSend
 		}
@@ -377,7 +412,7 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		// A file gone alone deprecates nothing: it is dropped from the state, and with --prune the door
 		// is asked to take it from the store by the next pass that sends. In the Obsidian way it is a
 		// change like another — a link to the note is left as written now — and the folder goes again.
-		w.follow(w.state.Files, now.sums)
+		w.follow(w.state.Files, w.stood(now))
 		if n.gone == 0 && len(n.unread) == 0 {
 			return n, errNothingToSend
 		}
@@ -654,6 +689,9 @@ func (w *watch) report(out io.Writer, n *watchCounts) {
 	}
 	for _, p := range n.unread {
 		_, _ = fmt.Fprintf(out, "watch %s: %s was not read\n", w.slug, p)
+	}
+	for _, line := range n.said {
+		_, _ = fmt.Fprintf(out, "watch %s: %s\n", w.slug, line)
 	}
 	for _, p := range n.skipped {
 		_, _ = fmt.Fprintf(out, "watch %s: %s was not converted\n", w.slug, p)
