@@ -42,6 +42,8 @@ const (
 	defaultQueryLogRetentionDays = 30
 	maxQueryLogRetentionDays     = 3650
 	defaultJournalRetentionDays  = 90
+	defaultFileMaxMB             = 50
+	maxFileMaxMB                 = 1024
 	qwenQueryInstruction         = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
 	// qwenFamily spells the Qwen3 embedding models as their names do, on any provider.
 	qwenFamily = "qwen3-embedding"
@@ -209,6 +211,9 @@ type Config struct {
 	// chunk's words are normalised at the write into `text_norm`, under an index of their
 	// own. Off is the word search over a chunk's text as it was written.
 	FTSNorm bool
+	// FileMaxMB is the bound of a file's write, in megabytes (CAPSA_FILE_MAX_MB; 50 by default, 1 to 1024): a blob
+	// over it is refused whole by its count, before a byte is written, and never cut.
+	FileMaxMB int
 	// IndexBuildMem is the memory the build of the vector index takes for itself alone
 	// (CAPSA_INDEX_BUILD_MEM): a size with its unit spelled — 64MB, 512mb, 1GB — read in
 	// any case and sent as the server spells it. Unset, the server's own value stands.
@@ -415,6 +420,7 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 		(*Config).readMCP,
 		(*Config).readEmbeddings,
 		(*Config).readSearch,
+		(*Config).readFileMax,
 		(*Config).readWorker,
 		(*Config).readRerank,
 		(*Config).readUpdateCheck,
@@ -456,6 +462,7 @@ func defaultConfig() Config {
 		TaskLease:                  defaultTaskLease,
 		QueryLogRetentionDays:      defaultQueryLogRetentionDays,
 		JournalRetentionDays:       defaultJournalRetentionDays,
+		FileMaxMB:                  defaultFileMaxMB,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
 		RerankModel:                strings.TrimSpace(os.Getenv("CAPSA_RERANK_MODEL")),
@@ -545,6 +552,19 @@ func (c *Config) readSearch() error {
 	}
 	return nil
 }
+
+// readFileMax reads the bound of a file's write, CAPSA_FILE_MAX_MB in megabytes: 50 until the setting names another.
+func (c *Config) readFileMax() error {
+	mb, err := intEnv("CAPSA_FILE_MAX_MB", defaultFileMaxMB)
+	if err != nil {
+		return err
+	}
+	c.FileMaxMB = mb
+	return nil
+}
+
+// FileMaxBytes is the bound of a file's write in bytes, as the store takes it (store.Store.SetFileMax).
+func (c *Config) FileMaxBytes() int64 { return int64(c.FileMaxMB) << 20 }
 
 // readWorker reads the settings of the worker's passes: the interval, the task lease and the query log's retention
 // — and the memory the build of the vector index takes, which stands with them under CAPSA_INDEX_.
@@ -810,6 +830,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateRetention(); err != nil {
 		return err
+	}
+	if c.FileMaxMB < 1 || c.FileMaxMB > maxFileMaxMB {
+		return fmt.Errorf("CAPSA_FILE_MAX_MB must be from 1 to %d, got %d", maxFileMaxMB, c.FileMaxMB)
 	}
 	// Zero is the default: a Config built by hand needs no timeout.
 	if c.RerankTimeout < 0 {
@@ -1101,6 +1124,8 @@ func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Sto
 	}
 	// The normalisation is read by a write and by a search alike: set here, before the first statement.
 	st.SetNormalisedWords(c.FTSNorm)
+	// The bound of a blob's write is asked of the size before a byte is written: set here, before the first write.
+	st.SetFileMax(c.FileMaxBytes())
 	schema, err := postgres.Schema()
 	if err != nil {
 		_ = st.Close()
