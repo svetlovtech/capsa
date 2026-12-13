@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -64,6 +65,71 @@ type watchDoor struct {
 	// moved, when set, is the number of the base's move into a database of its own: the export's door
 	// refuses a cursor below it, as the route does.
 	moved int64
+	// files is what the file's door was asked, in order: a path, the type it came with and its bytes.
+	// fileRefuse, by a path, is the status that door answers; a path it does not name is stored — the
+	// base holds a file for the concept, as the door's text became it — and has a row in the feed.
+	files      []doorFile
+	fileRefuse map[string]int
+}
+
+// doorFile is one request of the file's door as the stand read it.
+type doorFile struct {
+	name, ctype, data string
+}
+
+// file is the file's door: the whole body is the source's bytes.
+func (d *watchDoor) file(w http.ResponseWriter, r *http.Request) {
+	data, _ := io.ReadAll(r.Body)
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/bundles/kb/files/"), "/")
+	for i, part := range parts {
+		parts[i], _ = url.PathUnescape(part)
+	}
+	name := strings.Join(parts, "/")
+	d.mu.Lock()
+	d.files = append(d.files, doorFile{name: name, ctype: r.Header.Get("Content-Type"), data: string(data)})
+	status := http.StatusCreated
+	if refused, ok := d.fileRefuse[name]; ok {
+		status = refused
+	}
+	if status == http.StatusCreated {
+		if d.store == nil {
+			d.store = map[string]string{}
+		}
+		if d.vers == nil {
+			d.vers = map[string]int{}
+		}
+		concept := strings.TrimSuffix(name, path.Ext(name)) + ".md"
+		d.store[concept] = "---\ntype: Document\n---\n# Read from " + name + "\n\n" + name + "\n"
+		d.vers[concept]++
+		d.head++
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "blob.put", Actor: "api:watch", Bundle: "kb", Path: strings.TrimSuffix(concept, ".md"), Version: d.vers[concept]})
+	}
+	d.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if status == http.StatusCreated {
+		_, _ = fmt.Fprintf(w, `{"path":%q,"version":1,"sha256":"%s","bytes":%d,"text":{"characters":1,"reader":"txt","ms":1},"chunks":1}`,
+			strings.TrimSuffix(name, path.Ext(name)), sumOfBytes(data), len(data))
+		return
+	}
+	_, _ = fmt.Fprintf(w, `{"detail":"the file's door refuses %s with %d"}`, name, status)
+}
+
+// filesOf is what the file's door was asked.
+func (d *watchDoor) filesOf() []doorFile {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.files)
+}
+
+// refuseFile makes the file's door answer a path with a status.
+func (d *watchDoor) refuseFile(name string, status int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fileRefuse == nil {
+		d.fileRefuse = map[string]int{}
+	}
+	d.fileRefuse[name] = status
 }
 
 // move stands for the base's move into a database of its own, at the head of the feed.
@@ -278,6 +344,10 @@ func writeExport(w io.Writer, store map[string]string, head service.ExportHead) 
 func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		d.storeSide(w, r)
+		return
+	}
+	if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/files/") {
+		d.file(w, r)
 		return
 	}
 	if r.Method == http.MethodPut {

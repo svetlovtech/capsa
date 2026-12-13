@@ -374,10 +374,8 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		return watchCounts{}, fmt.Errorf("watch %s: %w", w.slug, err)
 	}
 	n := compare(w.state.Files, now)
-	// quiet is the Markdown's own: nothing of it to send and nothing gone. A source alone sends by the
-	// file's door and never brings the archive to the import's door.
-	quiet := n.sent == 0 && n.gone == 0
-	n.countSources(w.state.Files, w.state.Refused, now)
+	refused := maps.Clone(w.state.Refused)
+	n.countSources(w.state.Files, refused, nil, now)
 	n.took, n.unread = time.Since(started), now.unread
 	if dry {
 		return n, nil
@@ -390,20 +388,31 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	// pull counts what it left and the folder's change still goes.
 	synced := maps.Clone(w.state.Files)
 	c, err := w.pull(ctx, &now, synced)
+	c.refusedStood = refused
 	if err == nil {
 		err = w.send(ctx, &c, &now)
 	}
+	sent := 0
+	if err == nil {
+		// The sources go before the archive of Markdown: the text the door reads from a source is
+		// the concept's until X.md beside it is stored over it.
+		sent, err = w.sendSources(ctx, &n, &c, &now, synced)
+	}
+	refusedSoFar, said := n.refused, n.said
 	if err != nil {
 		n.took = time.Since(started)
 		return n, err
 	}
 	n, n.store = compare(synced, now), c
-	quiet = n.sent == 0 && n.gone == 0
-	n.countSources(synced, w.state.Refused, now)
+	n.refused, n.said = refusedSoFar, said
+	// quiet is the Markdown's own: nothing of it to send and nothing gone. A source alone sends by the
+	// file's door and never brings the archive to the import's door.
+	quiet := n.sent == 0 && n.gone == 0
+	n.countSources(w.state.Files, refused, c.brought, now)
 	if quiet {
 		// Nothing to send.
 		w.follow(synced, w.stood(now))
-		if len(n.unread) == 0 && !n.store.asked {
+		if len(n.unread) == 0 && !n.store.asked && sent == 0 {
 			return n, errNothingToSend
 		}
 		return n, w.save()
@@ -439,13 +448,13 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		n.note = strings.TrimSpace(n.note + " " + fmt.Sprintf("the prune took nothing: %d would go, more than a tenth of "+
 			"what an import gave", st.Prune.WouldDelete))
 	}
-	w.follow(synced, now.sums)
 	// What the archive carried is what the store holds for it: a note the person lets go is not brought
 	// back by the store's own copy.
 	if w.state.Remote == nil {
 		w.state.Remote = map[string]string{}
 	}
 	maps.Copy(w.state.Remote, pack.sent)
+	w.follow(synced, w.stood(now))
 	return n, w.save()
 }
 
@@ -666,7 +675,7 @@ func putHashed(tw *tar.Writer, rt *os.Root, rel, sum string, size int64) error {
 // A file that moved under the pass is said alone: nothing was sent, and there are no counts to print.
 func (w *watch) once(ctx context.Context, out io.Writer, dry bool) error {
 	n, err := w.pass(ctx, dry)
-	if errors.Is(err, errFolderMoved) {
+	if errors.Is(err, errFolderMoved) || errors.Is(err, errSourceMoved) {
 		_, _ = fmt.Fprintf(out, "watch %s: %v\n", w.slug, err)
 		return err
 	}
@@ -735,7 +744,7 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 		case err == nil:
 			w.report(out, &n)
 			backoff = watchBackoff
-		case errors.Is(err, errFolderMoved):
+		case errors.Is(err, errFolderMoved), errors.Is(err, errSourceMoved):
 			// A save in flight: nothing reached the door whole and the state stands. The folder's own event
 			// wakes the next pass, or the interval does.
 			_, _ = fmt.Fprintf(out, "watch %s: %v\n", w.slug, err)

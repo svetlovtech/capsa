@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +16,22 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/filetext"
 )
+
+// watchSources is a folder's files of the readers' formats, by the bytes' own formats.
+var watchSources = map[string]string{
+	"notes/n.txt":    "a note in plain text\n",
+	"pages/p.html":   "<!DOCTYPE html>\n<html><body>p</body></html>\n",
+	"pics/a.png":     "\x89PNG\r\n\x1a\n\x00\x00",
+	"specs/spec.pdf": "%PDF-1.7\n1 0 obj\n",
+}
+
+// watchSourcesOf is a watch against the stand, made as the command makes it.
+func watchSourcesOf(t *testing.T, st *watchStand) *watch {
+	t.Helper()
+	w, err := newWatch(st.dir, "kb", &remote{base: st.srv.URL, token: watchToken}, false, watchInterval, "")
+	require.NoError(t, err)
+	return w
+}
 
 // The walk takes a file of every format a reader takes, by the extension the readers' table names on a
 // disk — the list is asked of the table, and the test repeats none of it — and nothing else: a file of
@@ -35,7 +56,7 @@ func TestWatchWalkTakesTheReadersFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("%PDF-1.7\n"), 0o600))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".hidden.pdf"), []byte("%PDF-1.7\n"), 0o600))
-	require.NoError(t, os.Symlink(filepath.Join(dir, "specs/spec.pdf"), filepath.Join(dir, "link.pdf")))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "specs", "spec.pdf"), filepath.Join(dir, "link.pdf")))
 
 	s, err := walkFolder(dir, nil)
 	require.NoError(t, err)
@@ -107,4 +128,130 @@ func TestWatchHashesASourceOnlyWhenItMoved(t *testing.T) {
 	_, err = walkFolder(dir, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 4, opens)
+}
+
+// A source goes to the store through the file's door: one request a file, in the walk's order, the bytes
+// as the whole body, the type by the extension, and the concept's path is the file's without its
+// extension. The text the door read comes back beside the source at the next pass, and the pass after
+// sends nothing: the source is held by the state as a Markdown file is. A dry run counts the sources
+// among what would be sent and sends nothing.
+func TestWatchSendsASourceByTheFilesDoor(t *testing.T) {
+	st := watchSetup(t)
+	st.put(t, watchSources)
+	statePath := st.statePath()
+
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--dry-run")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 6 sent, 0 unchanged, 0 failed, ")
+
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 6 sent, 0 unchanged, 0 failed, ")
+	files := st.door.filesOf()
+	require.Len(t, files, 4, "one request a file")
+	want := []struct{ name, ctype, data string }{
+		{"notes/n.txt", "text/plain", "a note in plain text\n"},
+		{"pages/p.html", "text/html", "<!DOCTYPE html>\n<html><body>p</body></html>\n"},
+		{"pics/a.png", "image/png", "\x89PNG\r\n\x1a\n\x00\x00"},
+		{"specs/spec.pdf", "application/pdf", "%PDF-1.7\n1 0 obj\n"},
+	}
+	for i, w := range want {
+		assert.Equal(t, w.name, files[i].name, "in the walk's order")
+		assert.Equal(t, w.data, files[i].data, "the bytes as the whole body")
+		assert.True(t, strings.HasPrefix(files[i].ctype, w.ctype), "%s came as %q", w.name, files[i].ctype)
+	}
+	state, ok := stateOf(t, statePath)
+	require.True(t, ok)
+	for name := range watchSources {
+		assert.Equal(t, st.sumOf(t, name), state.Files[name], "the state holds a source as a Markdown file")
+	}
+
+	// The text the door read comes back beside its source; then nothing goes either way.
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: from the store 4 written, ")
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 10 unchanged, 0 failed, ")
+	for name := range watchSources {
+		text, err := os.ReadFile(filepath.Join(st.dir, filepath.FromSlash(strings.TrimSuffix(name, filepath.Ext(name))+".md")))
+		require.NoError(t, err, "the concept's file is beside the source, under the name without its extension")
+		assert.Contains(t, string(text), "# Read from "+name)
+	}
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 10 unchanged, 0 failed, ")
+	st.close()
+	assert.Len(t, st.door.filesOf(), 4, "a source the state holds is not sent again")
+}
+
+// A source that moved between the walk and the send sends nothing: the file is the next pass's.
+func TestWatchSendsNothingOfASourceThatMoved(t *testing.T) {
+	st := watchSetup(t)
+	st.put(t, watchSources)
+	w := watchSourcesOf(t, st)
+	w.afterWalk = func() { st.put(t, map[string]string{"specs/spec.pdf": "%PDF-1.7\nsaved in flight\n"}) }
+	_, err := w.pass(context.Background(), false)
+	require.True(t, errors.Is(err, errSourceMoved), "%v", err)
+	st.close()
+	assert.Len(t, st.door.filesOf(), 3, "the sources before it went; the one that moved did not")
+	_, ok := stateOf(t, st.statePath())
+	assert.False(t, ok, "a pass a source moved under writes no state")
+}
+
+// A refusal by name is said once with its status and is not a stop: the state remembers the hash as
+// refused, the pass goes on, and the file is sent again when its bytes change.
+func TestWatchSaysASourcesRefusalOnce(t *testing.T) {
+	for _, status := range []int{http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			st := watchSetup(t)
+			st.put(t, watchSources)
+			st.door.refuseFile("specs/spec.pdf", status)
+			code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+			require.Equal(t, exitOK, code, out.stderr)
+			assert.Contains(t, out.stderr, "watch kb: 6 sent, 0 unchanged, 0 failed, 1 refused, ")
+			assert.Contains(t, out.stderr, "watch kb: specs/spec.pdf: the file's door answers "+strconv.Itoa(status)+", ")
+			state, ok := stateOf(t, st.statePath())
+			require.True(t, ok, "the pass goes on: its state is written")
+			assert.Equal(t, st.sumOf(t, "specs/spec.pdf"), state.Refused["specs/spec.pdf"])
+			assert.NotContains(t, state.Files, "specs/spec.pdf")
+
+			// Not sent again while the bytes stand, and not said again.
+			code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+			require.Equal(t, exitOK, code, out.stderr)
+			assert.Contains(t, out.stderr, "watch kb: 0 sent, 9 unchanged, 0 failed, ")
+			assert.NotContains(t, out.stderr, "the file's door answers")
+
+			// The bytes changed: sent again — and refused again, by name.
+			st.put(t, map[string]string{"specs/spec.pdf": "%PDF-1.7\n1 0 obj\n2 0 obj\n"})
+			code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+			require.Equal(t, exitOK, code, out.stderr)
+			assert.Contains(t, out.stderr, "1 sent, 8 unchanged, 0 failed, 1 refused, ")
+			files := st.door.filesOf()
+			require.Len(t, files, 5, "the other sources once, this one as often as its bytes changed")
+			assert.Equal(t, "%PDF-1.7\n1 0 obj\n2 0 obj\n", files[4].data)
+			state, _ = stateOf(t, st.statePath())
+			assert.Equal(t, st.sumOf(t, "specs/spec.pdf"), state.Refused["specs/spec.pdf"], "refused round-trips: %v", state.Refused)
+			st.close()
+		})
+	}
+}
+
+// A source the file's door fails to store — the server's own failure — is not marked sent: the next pass
+// sends it again, the same bytes. A refused one is not (the test above).
+func TestWatchSendsAFailedSourceAgain(t *testing.T) {
+	st := watchSetup(t)
+	st.put(t, watchSources)
+	st.door.refuseFile("specs/spec.pdf", http.StatusServiceUnavailable)
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "the file's door refuses specs/spec.pdf with 503")
+	_, ok := stateOf(t, st.statePath())
+	assert.False(t, ok, "a failed source writes no state")
+
+	st.door.refuseFile("specs/spec.pdf", http.StatusCreated)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	files := st.door.filesOf()
+	require.Len(t, files, 8, "every source of the failed pass went twice: nothing of it was marked")
+	assert.Equal(t, files[:4], files[4:], "the same bytes again, in the same order")
+	st.close()
 }

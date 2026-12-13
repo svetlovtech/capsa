@@ -100,6 +100,13 @@ type storeCounts struct {
 	asked bool
 	// rows is the feed's last row of each path, when there is one.
 	rows map[string]*change
+	// ours names, by a concept's file, what the file's door wrote this pass from a source: its text is
+	// the source's as just read, and a Markdown file beside it is no change of the store's own.
+	ours map[string]bool
+	// refusedStood is the state's refused as the pass began, and brought the sources the pass wrote
+	// into the folder from the store: the line counts by them, not by what the state becomes.
+	refusedStood map[string]string
+	brought      map[string]bool
 }
 
 // took says the pass brought something from the store: a line of its own; an export that took nothing
@@ -551,7 +558,7 @@ func (w *watch) throughDoor(ctx context.Context, n *watchCounts, c *storeCounts,
 	}
 	m := compare(synced, now)
 	n.sent, n.unchanged, n.gone = m.sent, m.unchanged, m.gone
-	n.countSources(synced, w.state.Refused, now)
+	n.countSources(w.state.Files, c.refusedStood, c.brought, now)
 	n.store = *c
 	n.failed, n.note = st.ClaimedLeft+len(pack.skipped), strings.TrimSpace(doorNote(st)+"; "+fmt.Sprintf(
 		"%d changed in the folder went through the concept's door", carried))
@@ -579,7 +586,9 @@ func (w *watch) putChanged(ctx context.Context, name string, data []byte, c *sto
 	switch sum := sumOfBytes([]byte(view.Content)); {
 	case sum == sumOfBytes(data):
 		return nil // the door stored it with the archive
-	case sum != w.knownOf(name, c):
+	case sum != w.knownOf(name, c) && !c.ours[name]:
+		// A concept the file's door wrote this pass is not a change of the store's own: the Markdown
+		// beside the source is the person's word on the text, and goes in without a conflict.
 		if err := w.writeConflict(name, c.rows[name], []byte(view.Content)); err != nil {
 			return err
 		}
