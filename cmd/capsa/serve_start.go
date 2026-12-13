@@ -20,7 +20,8 @@ import (
 const (
 	servePIDName = "serve.pid"
 	serveLogName = "serve.log"
-	serveLogOld  = "serve.log.1"
+	// serveLogOlder ends the name of the log's one before: serve.log.1.
+	serveLogOlder = ".1"
 
 	// serveLogMax bounds one log file. A file that would pass it is turned over first: serve.log.1 is the
 	// one before, and nothing is older.
@@ -155,7 +156,7 @@ func turnServeLog(path string) error {
 	if err != nil {
 		return fmt.Errorf("the log %s: %w", path, err)
 	}
-	return os.Rename(path, serveLogOld) //nolint:wrapcheck // the system's own error names both files
+	return os.Rename(path, path+serveLogOlder) //nolint:wrapcheck // the system's own error names both files
 }
 
 func (l *serveLog) open() error {
@@ -189,7 +190,11 @@ func (l *serveLog) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// turn closes the file and makes it the one before, whatever stood there.
 func (l *serveLog) turn() error {
 	_ = l.f.Close()
+	if err := os.Rename(l.path, l.path+serveLogOlder); err != nil {
+		return fmt.Errorf("the log %s: %w", l.path, err)
+	}
 	return l.open()
 }
