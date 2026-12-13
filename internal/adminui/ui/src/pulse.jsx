@@ -363,6 +363,8 @@ function DayLines({ rows, top }) {
   const Y1 = H - 22
   const x = (i) => X0 + ((X1 - X0) * (i + 0.5)) / rows.length
   const y = (ms) => Y1 - ((Y1 - Y0) * ms) / top
+  // A day's number is read under the pointer from a band a day wide, at most.
+  const reach = Math.min(6, (X1 - X0) / rows.length / 2)
   const path = (pick) => {
     let d = ''
     let open = false
@@ -398,17 +400,11 @@ function DayLines({ rows, top }) {
       </text>
       {rows.map((r, i) => {
         if (r.out || !r.queries) return null
-        const title = `${r.day} — ${r.queries} searches, ${r.empty} empty, p50 ${r.p50_ms} ms, p95 ${r.p95_ms} ms`
         const at = x(i)
         return (
-          <g key={r.day}>
-            <rect x={at - 6} y={Y0} width={12} height={Y1 - Y0} fill="transparent">
-              <title>{title}</title>
-            </rect>
-            <circle className="pulse-line-dot" cx={at} cy={y(r.p95_ms)} r={2}>
-              <title>{title}</title>
-            </circle>
-          </g>
+          <rect key={r.day} x={at - reach} y={Y0} width={2 * reach} height={Y1 - Y0} fill="transparent">
+            <title>{`${r.day} — ${r.queries} searches, ${r.empty} empty, p50 ${r.p50_ms} ms, p95 ${r.p95_ms} ms`}</title>
+          </rect>
         )
       })}
       <path className="pulse-line pulse-line-p95" d={path((r) => r.p95_ms)} />
