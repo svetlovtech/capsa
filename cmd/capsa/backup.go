@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -141,22 +140,9 @@ func (c *cli) sources() []postgres.Source {
 // build is the capsa that runs, for a backup's manifest: its version and, from the build info, the commit it was
 // built from — with `-dirty` when the tree was not clean —, or neither when the binary carries none.
 func build() postgres.Build {
-	b := postgres.Build{Version: buildVersion()}
-	info, _ := debug.ReadBuildInfo() // nil when the binary carries no build info
-	if info == nil {
-		return b
-	}
-	var revision, modified string
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			revision = s.Value
-		case "vcs.modified":
-			modified = s.Value
-		}
-	}
-	b.Commit = revision
-	if modified == "true" {
+	bi := readBuildInfo()
+	b := postgres.Build{Version: bi.version, Commit: bi.commit}
+	if bi.dirty {
 		b.Commit += "-dirty"
 	}
 	return b
