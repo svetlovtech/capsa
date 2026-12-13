@@ -2989,6 +2989,8 @@ paths:
                           type: string
                         version:
                           type: integer
+                        log:
+                          type: string
                   next:
                     type: integer
                   has_more:

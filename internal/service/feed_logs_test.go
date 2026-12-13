@@ -46,8 +46,9 @@ func twoLogs(t *testing.T) (svc *Service, home store.Store, dsn string, own *sto
 // rowPlaces are a page's rows as "slug/path", in the page's order.
 func rowPlaces(page *ChangePage) []string {
 	out := make([]string, 0, len(page.Changes))
-	for _, c := range page.Changes {
-		out = append(out, c.Bundle+"/"+c.Path)
+	for i := range page.Changes {
+		row := page.Changes[i]
+		out = append(out, row.Bundle+"/"+row.Path)
 	}
 	return out
 }

@@ -285,11 +285,14 @@ func advanceFeed(p *FeedPosition, lists []feedList, shown []feedRow) {
 	}
 }
 
-// feedRowsOf answers the changes of the union, in its order.
+// feedRowsOf answers the changes of the union, in its order, each with its log — the database's name, "" the
+// home's —, which tells two logs' rows of one number apart.
 func feedRowsOf(lists []feedList, union []feedRow) []store.Change {
 	rows := make([]store.Change, 0, len(union))
 	for _, r := range union {
-		rows = append(rows, lists[r.list].rows[r.row])
+		row := lists[r.list].rows[r.row]
+		row.Log = lists[r.list].log
+		rows = append(rows, row)
 	}
 	return rows
 }

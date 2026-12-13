@@ -38,8 +38,8 @@ func feedStep(logs feedLogs, p FeedPosition, limit int, leftOut ...string) ([]st
 			continue
 		}
 		var rows []store.Change
-		for _, c := range logs[log] {
-			if c.Cursor > p.after(log) && len(rows) < limit+1 {
+		for i := range logs[log] {
+			if c := logs[log][i]; c.Cursor > p.after(log) && len(rows) < limit+1 {
 				rows = append(rows, c)
 			}
 		}
@@ -72,7 +72,11 @@ func feedEvery(logs feedLogs, p FeedPosition, limit int) ([]store.Change, bool) 
 func feedSorted(logs feedLogs) []store.Change {
 	var all []store.Change
 	for _, log := range slices.Sorted(maps.Keys(logs)) {
-		all = append(all, logs[log]...)
+		for i := range logs[log] {
+			c := logs[log][i]
+			c.Log = log // a row as the feed answers it over several logs: with its log
+			all = append(all, c)
+		}
 	}
 	slices.SortStableFunc(all, func(a, b store.Change) int {
 		if c := a.At.Compare(b.At); c != 0 {
@@ -382,4 +386,25 @@ func TestOneLogSinceReadsACursorAsTheLogsNumber(t *testing.T) {
 	require.ErrorIs(t, err, ErrFeedTwoCursors)
 	_, err = oneLogSince(nil, "bm90LWEtcG9zaXRpb24")
 	require.ErrorIs(t, err, ErrBadFeedCursor)
+}
+
+// A page over several logs carries each row's log — the database's name — beside its number, which is its own
+// log's: two logs number a row alike and are told apart. The home's row carries none, as a row over one log
+// does, and over one log nothing is written: a row's bytes are as they always were.
+func TestARowOfAFeedOverSeveralLogsCarriesItsLog(t *testing.T) {
+	logs := feedLogs{"": {feedRowOf("home", 57, 0)}, "b_ops": {feedRowOf("ops", 57, 0)}}
+	rows, hasMore, _ := feedStep(logs, FeedPosition{}, 3)
+	require.False(t, hasMore)
+	require.Len(t, rows, 2) // a tie of stamps: by the log's name, the home's first
+	assert.Empty(t, rows[0].Log)
+	assert.Equal(t, "b_ops", rows[1].Log)
+
+	raw, err := json.Marshal(&ChangePage{Changes: rows, NextCursor: "c"})
+	require.NoError(t, err)
+	assert.Equal(t, `{"changes":[{"cursor":57,"at":"2026-12-13T05:00:00.057Z","kind":"concept.put","bundle":"home"},`+
+		`{"cursor":57,"at":"2026-12-13T05:00:00.057Z","kind":"concept.put","bundle":"ops","log":"b_ops"}],"next_cursor":"c","has_more":false}`, string(raw))
+
+	one, err := json.Marshal(feedRowOf("home", 57, 0))
+	require.NoError(t, err)
+	assert.Equal(t, `{"cursor":57,"at":"2026-12-13T05:00:00.057Z","kind":"concept.put","bundle":"home"}`, string(one))
 }
