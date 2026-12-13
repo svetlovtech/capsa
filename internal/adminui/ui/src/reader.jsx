@@ -6,6 +6,7 @@
 import { Fragment, useEffect, useId, useState } from 'react'
 import { Link } from './router.jsx'
 import { api } from './api.js'
+import { Failure } from './ui.jsx'
 
 // browseTo is the route of a concept in the browser, under the console's
 // base: its bundle and its path, each segment its own.
@@ -461,11 +462,13 @@ function grouped(n) {
 // useSource is a Document's source, learned by the reader itself — the pages
 // pass a body and not the frontmatter. The concept's view gives the two keys;
 // the door of files is asked for the type and the size alone, its bytes
-// released unread. A hash the door does not know is said, not hidden. The
-// first render draws nothing of it: a concept that is not a Document never
-// asks the door.
+// released unread. A hash the door does not know is said, not hidden; a door
+// that failed is said apart from the concept, whose read is the page's own,
+// with the way to ask it again. The first render draws nothing of it: a
+// concept that is not a Document never asks the door.
 function useSource(slug, path, body) {
   const [source, setSource] = useState(null)
+  const [attempt, again] = useState(0)
   useEffect(() => {
     setSource(null)
     if (!slug || !path) return undefined
@@ -473,41 +476,70 @@ function useSource(slug, path, body) {
     const base = `/api/admin/bundles/${encodeURIComponent(slug)}`
     const concept = `${base}/concepts/${String(path).split('/').map(encodeURIComponent).join('/')}`
     const ask = async () => {
+      let keys
       try {
         const view = await api.get(concept)
         if (!live) return
-        const keys = sourceKeys(splitFile(view.content).frontmatter)
+        keys = sourceKeys(splitFile(view.content).frontmatter)
         if (!keys) return
-        const res = await fetch(`${base}/files/${keys.sha256}`, { credentials: 'same-origin' })
-        try {
-          await res.body?.cancel()
-        } catch {
-          // The bytes are the door's to release.
-        }
-        if (!live) return
-        if (!res.ok) {
-          if (res.status === 404) setSource({ ...keys, missing: true })
-          return
-        }
-        setSource({ ...keys, type: res.headers.get('Content-Type') || '', size: res.headers.get('Content-Length') })
       } catch {
         // The page's own reads say a failure of the server; this one adds nothing.
+        return
       }
+      // From here a failure is the original's own: the concept was read.
+      let answer
+      try {
+        const res = await fetch(`${base}/files/${keys.sha256}`, { credentials: 'same-origin' })
+        if (res.ok) {
+          try {
+            await res.body?.cancel()
+          } catch {
+            // The bytes are the door's to release.
+          }
+          answer = { type: res.headers.get('Content-Type') || '', size: res.headers.get('Content-Length') }
+        } else {
+          // A failed answer carries no file: its small body is read, so released.
+          const failed = await refusal(res)
+          answer = res.status === 404 ? { missing: true } : { failed }
+        }
+      } catch {
+        // The request did not reach the server, or its answer broke off.
+        answer = { failed: UNREACHED }
+      }
+      if (live) setSource({ ...keys, ...answer })
     }
     ask()
     return () => {
       live = false
     }
-  }, [slug, path])
-  return sourceView(source, slug, path, body)
+  }, [slug, path, attempt])
+  return sourceView(source, slug, path, body, () => again((n) => n + 1))
+}
+
+// UNREACHED is a request that did not reach the server, in the words api.js
+// gives it.
+const UNREACHED = { status: 0, detail: 'The server may be down, or the tunnel closed.' }
+
+// refusal is the door's failed answer as the console shows one: its status and
+// the API's detail, or the status alone when the body says none.
+async function refusal(res) {
+  let data = null
+  try {
+    data = JSON.parse(await res.text())
+  } catch {
+    // An answer that is not JSON: its status says what it is.
+  }
+  return { status: res.status, detail: data && typeof data.detail === 'string' ? data.detail : `HTTP ${res.status}.` }
 }
 
 // sourceView is what Source is given for the door's answer: nothing for none;
-// a source the store does not hold as it stands — it has no type — before one
-// asks it for one; and the facts of a source that stands.
-export function sourceView(source, slug, path, body) {
+// a source the store does not hold and a door that failed as they stand — the
+// failure with the way to ask it again — before one asks them for a type,
+// which they have not; and the facts of a source that stands.
+export function sourceView(source, slug, path, body, onRetry) {
   if (!source) return null
   if (source.missing) return { ...source, slug }
+  if (source.failed) return { ...source, slug, onRetry }
   // The type as the door answers it is the fact; its base names the file.
   const base = source.type.split(';')[0].trim()
   return {
@@ -522,7 +554,9 @@ export function sourceView(source, slug, path, body) {
 // Source is what the reader says of a Document's original: the way to it —
 // «Open the original», a new tab where a browser shows the type, a saved file
 // where it does not — and the facts the door answers: the name, the bytes,
-// the type, the hash and the reader.
+// the type, the hash and the reader. A source the store does not hold says so
+// in one sentence; a door of files that failed after the concept was read
+// says so with its status and the way to ask it again.
 export function Source({ source }) {
   const id = `source-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   if (source.missing) {
@@ -530,6 +564,16 @@ export function Source({ source }) {
       <section className="source" aria-labelledby={id}>
         <h3 id={id} className="source-title">The original</h3>
         <p className="help">The original is not stored here: nothing answers its hash at the door of files, so there is nothing to open.</p>
+      </section>
+    )
+  }
+  if (source.failed) {
+    return (
+      <section className="source" aria-labelledby={id}>
+        <h3 id={id} className="source-title">The original</h3>
+        <Failure error={source.failed} onRetry={source.onRetry}>
+          <p>The original was not read.</p>
+        </Failure>
       </section>
     )
   }

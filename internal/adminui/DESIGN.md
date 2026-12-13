@@ -253,7 +253,9 @@ concept: one link to the source by its hash — opened in a new tab where a
 browser shows the type, saved where it does not, HTML and SVG always — and
 the facts the door of files answers: the name, the bytes, the type, the hash
 and the reader. A picture or a scan says that no text was read; a source the
-store does not hold says so in one sentence and gives no way to it.
+store does not hold says so in one sentence and gives no way to it; a door of
+files that failed once the concept was read says so in its own line, with the
+status and «Try again», and the body stands.
 
 **Memory — Galaxy** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.

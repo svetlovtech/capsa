@@ -175,6 +175,25 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(absent.missing, true)
   assert.equal(absent.name, undefined)
   assert.equal(bundle.source(absent), absentSource)
+  // A door that failed once the concept was read — its 500 — is said in the
+  // panel's words with the status and the detail, and asks again; no fact of
+  // a source is drawn, and the concept's body is the reader's still.
+  const retry = () => {}
+  const failed = view({ sha256: doorSum, reader: 'pdftotext', failed: { status: 500, detail: 'the store did not answer' } }, retry)
+  assert.equal(failed.onRetry, retry)
+  const failedSource = drawSource(failed)
+  assert.match(failedSource, /^<section class="source" aria-labelledby="source-[A-Za-z0-9]+"><h3 id="source-[A-Za-z0-9]+" class="source-title">The original<\/h3>/)
+  assert.match(failedSource, /The original was not read\./)
+  assert.match(failedSource, /<strong>capsa answered 500\.<\/strong> the store did not answer/)
+  assert.match(failedSource, /Try again<\/button>/)
+  assert.doesNotMatch(failedSource, /<a |download=|<dl|not stored here/)
+  // A request that reached no server is said the same way.
+  const unreachedSource = drawSource(view({ sha256: doorSum, failed: { status: 0, detail: 'The server may be down, or the tunnel closed.' } }))
+  assert.match(unreachedSource, /<strong>capsa did not answer\.<\/strong> The server may be down, or the tunnel closed\./)
+  // A source that stands keeps its facts and asks nothing again.
+  const standing = view({ sha256: doorSum, reader: 'pdftotext', type: 'application/pdf', size: '526425' }, retry)
+  assert.equal(standing.name, 'invoice.pdf')
+  assert.equal(standing.onRetry, undefined)
   // The two keys of a frontmatter, and the name a saved original takes.
   assert.deepEqual(bundle.keys(`type: Document\nstatus: stable\nx-capsa-source-sha256: ${doorSum}\nx-capsa-source-reader: pdftotext\n`), { sha256: doorSum, reader: 'pdftotext' })
   assert.equal(bundle.keys(`type: Note\nx-capsa-source-sha256: ${doorSum}\n`), null)
@@ -207,5 +226,5 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.ok(twoHeadings.startsWith('<div class="reader-grid"><nav class="toc"'), twoHeadings)
   assert.doesNotMatch(twoHeadings, /source|Open the original/)
   // Nothing of it is an inline style: the policy has no unsafe-inline.
-  for (const html of [pdfSource, htmlSource, scanSource, absentSource, twoHeadings]) assert.doesNotMatch(html, /\sstyle=/)
+  for (const html of [pdfSource, htmlSource, scanSource, absentSource, failedSource, unreachedSource, twoHeadings]) assert.doesNotMatch(html, /\sstyle=/)
 })
