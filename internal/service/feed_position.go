@@ -48,10 +48,10 @@ func (p *FeedPosition) Below(other FeedPosition) {
 // Clone is p on its own: moving the one moves not the other.
 func (p FeedPosition) Clone() FeedPosition { return FeedPosition{places: slices.Clone(p.places)} }
 
-// FeedLog is the log a feed that names a base reads — the database of the base's own, "" the home's —, as a
+// BundleLog is the log a bundle's feed reads — the database of the base's own, "" the home's —, as a
 // row of a page over several logs carries it in log. A base the token may not read answers ErrNoBundle, like an
 // unknown one.
-func (s *Service) FeedLog(ctx context.Context, tok *store.Token, bundle string) (string, error) {
+func (s *Service) BundleLog(ctx context.Context, tok *store.Token, bundle string) (string, error) {
 	b, err := s.readableBundle(ctx, tok, bundle)
 	if err != nil {
 		return "", err

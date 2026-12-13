@@ -330,7 +330,7 @@ func (s *Server) bundleLog(ctx context.Context, tok *store.Token, bundle, text s
 	if _, number := feedNumber(text); number {
 		return "", nil
 	}
-	log, err := s.svc.FeedLog(ctx, tok, bundle)
+	log, err := s.svc.BundleLog(ctx, tok, bundle)
 	if err != nil {
 		return "", fmt.Errorf("the base's log: %w", err)
 	}
