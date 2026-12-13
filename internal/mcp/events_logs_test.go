@@ -166,8 +166,8 @@ func TestPollCursorReadsANumberAndAPosition(t *testing.T) {
 }
 
 // events/poll spans every log the token may read: with a base in a database of its own, the home's rows and the
-// base's are one page in the order of their stamps, and its cursor is a position's text. A page followed to its end
-// shows every row once — none missed, none repeated — and eventId is the row's number in its own log.
+// base's are one page in the order the feed defines, and its cursor is a position's text. A page followed to its
+// end shows every row once — none missed, none repeated — and eventId is the row's number in its own log.
 func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 	f := newFixtureOn(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -175,7 +175,8 @@ func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 	require.Nil(t, base.Error)
 	assert.NotRegexp(t, `^[0-9]+$`, base.Result.Cursor, "over several logs the cursor is a position's text")
 
-	// A write in either log; the stamps follow the writes.
+	// A write in either log. The page is in the order the feed defines — the stamps across the logs, a log's rows by
+	// their numbers — and two writes can land in one millisecond: a tie stands by the log's name, the home's first.
 	f.put(t, homeBundle, "notes/one", note)
 	f.put(t, ownBundle, "notes/four", note)
 	f.put(t, homeBundle, "notes/two", note)
@@ -183,16 +184,27 @@ func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	require.Nil(t, page.Error)
 	require.Len(t, page.Result.Events, 3)
-	assert.Equal(t, []string{homeBundle, ownBundle, homeBundle}, []string{
-		page.Result.Events[0].Data["bundle"].(string), page.Result.Events[1].Data["bundle"].(string), page.Result.Events[2].Data["bundle"].(string)})
-	assert.Equal(t, []string{"notes/one", "notes/four", "notes/two"}, []string{
-		page.Result.Events[0].Data["path"].(string), page.Result.Events[1].Data["path"].(string), page.Result.Events[2].Data["path"].(string)})
+	events := page.Result.Events
+	paths := []string{events[0].Data["path"].(string), events[1].Data["path"].(string), events[2].Data["path"].(string)}
+	// The home's first row is first: written before the others, and on a tie the home's name stands first. The
+	// base's row follows it, or stands past the home's second — only when the two share a stamp.
+	assert.Equal(t, "notes/one", paths[0])
+	if paths[1] == "notes/two" {
+		assert.Equal(t, "notes/four", paths[2])
+		assert.Equal(t, events[1].Data["at"], events[2].Data["at"], "the base's row stands past the home's second only on a tie")
+	} else {
+		assert.Equal(t, []string{"notes/four", "notes/two"}, paths[1:])
+	}
 	// A row names its log: the base's database, and none for the home's.
-	_, inHome := page.Result.Events[0].Data["log"]
+	_, inHome := events[0].Data["log"]
 	assert.False(t, inHome)
-	ownLog, _ := page.Result.Events[1].Data["log"].(string)
-	assert.NotEmpty(t, ownLog)
-	for _, event := range page.Result.Events {
+	for _, event := range events {
+		path := event.Data["path"].(string)
+		assert.Equal(t, map[string]string{"notes/one": homeBundle, "notes/four": ownBundle, "notes/two": homeBundle}[path], event.Data["bundle"])
+		if path == "notes/four" {
+			ownLog, _ := event.Data["log"].(string)
+			assert.NotEmpty(t, ownLog)
+		}
 		assert.Equal(t, strconv.Itoa(intOf(event.Data["cursor"])), event.EventID, "eventId is the row's number in its own log")
 	}
 	assert.Equal(t, false, page.Result.HasMore)
