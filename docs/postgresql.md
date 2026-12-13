@@ -417,6 +417,76 @@ none.
   `CREATEDB`; a template that is missing is stood first as a start stands it.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
+- **The move of a base out of the home.** `capsa migrate-bases` moves the
+  bases an older installation keeps in the home into a database each — once,
+  when `CAPSA_DATABASE_PER_BASE` is turned on. With it off the command refuses:
+  no base has a database, and a registry row naming one would make a base
+  invisible. Without `--yes` it is a dry run: the plan — a base, its rows by
+  table, the database it would take — and nothing written. The setting is on
+  for every `capsa serve` first, each restarted with it, and only then `--yes`
+  runs: a server still running with the setting off reads the home, where a
+  moved base's rows no longer stand. A dry run and an applied run print one
+  line that says so. One run of the command stands in an installation at a
+  time, a dry run's alike: it holds the
+  home's advisory lock from before it reads the registry to its end, so a
+  second run waits and then reads the registry as the first left it — a base
+  the first moved it names as one that has a database, and it drops no
+  database under another run's hands. A base's move is one
+  request. In the home's transaction the base's row in the registry is taken
+  `FOR UPDATE` first and the ten tables that hold the base's rows in `SHARE`
+  mode after it, so every write in flight has ended before a row is read and
+  none begins: the rows are one snapshot. Every row of the base moves — its own
+  row, the concepts with their chunks, vectors and words, the versions, the
+  tags, the links, the near edges, the notes, the leases and the ranks, the
+  reads and the audit rows — under the ids they had, written into the new
+  database in one transaction of its own. There the identity sequences
+  (`concepts`, `tags`, `task_notes`) start one past the greatest id moved. The
+  audit log has no sequence: its next number is read under a lock, so the
+  move's row, `bundle.migrate`, stands in both logs under one number — the
+  home's next. The base's counter starts above the home's head at the move, no
+  number is used twice in either log, and a cursor held before the move resumes
+  right after it. Verified there — the counts by table equal, one concept read
+  — the home forgets the rows, the registry names the database and the audit
+  row is written, in one commit. The home keeps its own rows and every other
+  base's; the base's own row stays in it as the registry's. A failure before
+  that commit leaves the home as it was and drops the database that was made.
+  A move writes its mark as the comment of the database it makes —
+  `capsa-migrate:<bundle id>:<attempt>` — and drops a database of the planned
+  name only on that mark naming the same base: a stray, the database of an
+  earlier run that did not end, is dropped before the move; one that no move
+  of this base made is refused, `ErrDatabaseTaken`, and never dropped. A write of the base that waited for a move — a concept's
+  write, a list, a task's note, its claim, the renewal or the release of its
+  lease, its rank, a count of a concept's reads, a relink — answers
+  `ErrMoved`, and nothing lands in the home: the write is made again in the
+  database the registry names, and a count or a relink is skipped — by its id,
+  the base the write was allowed to and no other one under the same slug. A
+  lease's renewal answers it too when the move committed after the caller
+  read the task: its guard asks the registry by the base's id, never through
+  the concept, of which the home keeps nothing then. The lease's release
+  answers it by the same guard — after a release, a completion or a failure,
+  and after a claim that is undone —, and the lease is released in the
+  database the registry names: none stays live there until it runs out. An
+  export with `--since` from a cursor below the move's number is refused,
+  naming the remedy: a whole export of the base, once, into an empty
+  directory — what changed before the move is not in the feed an export
+  reads, and a whole export over an earlier one takes nothing away. The
+  archive the HTTP API streams is refused by the same line, with 409.
+- **The guard of a write.** In the home every write of a base's rows holds the
+  base's row in the registry in share mode for its transaction, so a move waits
+  for every write in flight — its rows are in the copy — and a write that
+  waits for a move reads the row as the move left it. In a base's own database
+  the same statement finds the base's own row and holds that: no connection of
+  the home's pool is taken, for a base that names a database is never moved
+  again.
+- **The window of a move.** A pass of the worker over every base at once — a
+  chunk's vector, the near edges, the normalised words, the ranks, the leases
+  that ran out — that is in flight while a base moves loses what it wrote
+  into the home for that base, and its next pass closes the loss in the base's
+  database: a chunk left pending is embedded there and a lease that ran out is
+  released there. A count of a concept's reads in the window is lost, as a
+  failed flush of the counts is. `capsa migrate-bases` is run while no import
+  is in flight; the import is guarded concept by concept, so nothing is lost
+  either way.
 - **A database dropped by hand.** Every path of the base answers 503 naming the
   base, and its row stands in the registry. Each request of a base in its own
   database asks the home whether its database still stands.
@@ -550,18 +620,34 @@ the concept's version, and writes no audit row. The write is one transaction
 under the adoption's lock, and it stores nothing under a model an adoption
 replaced: a late answer of that model leaves the chunk in the page of the
 adopted one. A chunk with no vector, or one
-another or no recorded model made, is pending.
+another or no recorded model made, is pending. A vector's recorded identity
+carries its width at every width but the first, so a change of the width under
+one model leaves every chunk pending: the next `capsa index` makes every vector
+again at the new width, and until then the search's predicate
+(`vector_dims(embedding) = n`) keeps the old ones out of the ranking.
 
 The page of the pending chunks adopts the model before it is read. An adoption
-is one transaction: every chunk whose vector another model made is flagged
-pending with its place in the page, the vector kept; every concept waits for the
-near pass again; the row `embedding-model` of `meta` names the model, and
-`embedding-model-replaced` the one it replaced. Two adoptions at once read the
-marker in order, under a lock of the transaction: of another model, the second
-names the one the first adopted as the model it replaced; of the same model, the
-second writes nothing. The place is the concept's key and the ordinal in six
-digits, more when the ordinal has more: past six digits the page is not in the
-ordinal's order, but each chunk keeps a place of its own.
+is one transaction: every chunk whose vector another model made, or that stands
+at another width than the store's whatever model made it, is flagged pending
+with its place in the page, the vector kept; every concept waits for the near
+pass again — the ones that carry a vector of another width alone when the model
+stands and only the width changed; the row `embedding-model` of `meta` names the
+model, `embedding-model-replaced` the one it replaced, and `embedding-width` the
+width the adoption judged the vectors at. Two adoptions at once read the markers
+in order, under a lock of the transaction: of another model, the second names
+the one the first adopted as the model it replaced; of the same model at the
+same width, the second writes nothing. The place is the concept's key and the
+ordinal in six digits, more when the ordinal has more: past six digits the page
+is not in the ordinal's order, but each chunk keeps a place of its own.
+
+A vector made before the width was a setting carries the bare name of its
+model, which the store's own identity takes at the first width: the rule by
+identity leaves it out, so the adoption's flag is what makes it pending. The
+counts of the pending and of the stale read that flag beside the rule, for the
+adopted model alone, from the first page on — before it they read the rule
+alone. The page says of each of its rows whether its vector stands at another
+width, and a pass counts the ones it makes again: `capsa index` prints the count
+as `at_another_width`.
 
 ### Pages
 

@@ -158,7 +158,9 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	pending := fmt.Sprintf(chunkNoVector, "k")
 	if model != "" {
 		args = append(args, model)
-		pending = fmt.Sprintf(chunkPending, "k", len(args))
+		// The flag beside the rule, as the whole table's counts read it: a vector at another width under the
+		// store's own identity is pending by the adoption's flag alone.
+		pending = `(` + fmt.Sprintf(chunkPending, "k", len(args)) + ` OR ` + fmt.Sprintf(adoptedFlag, len(args)) + `)`
 	}
 	chunksWhere := func(rule string) string {
 		return `(SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = b.id AND (` + rule + `))`
@@ -265,6 +267,40 @@ func (s *Store) BundleDatabases(ctx context.Context, bundleIDs []string, after s
 	// One row more than the page stood: it is where the page that follows begins.
 	next := out[limit].Database
 	return out[:limit], next, nil
+}
+
+// BundlesAfter reads the registry's rows by slug, a page at a time: after a slug, the rows that follow, at most
+// limit; an empty after is the beginning. One row more than the page is asked for: when it stands, the slug
+// answered is the page's last row — the page that follows begins after it —; empty, no row does. No count is
+// computed, and maxListing is not
+// this read's bound — a registry of any size is read, a page at a time. A page is one statement and reads the rows
+// as they stand then: what must not change under the read is held by the caller.
+func (s *Store) BundlesAfter(ctx context.Context, after string, limit int) ([]store.Bundle, string, error) {
+	const op = "bundles after"
+	if limit <= 0 {
+		return []store.Bundle{}, "", nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+bundleColumns+` FROM bundles WHERE slug > $1 ORDER BY slug LIMIT $2`, after, limit+1)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]store.Bundle, 0, limit)
+	for rows.Next() {
+		b, err := scanBundle(rows.Scan)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s: %w", op, err)
+		}
+		out = append(out, *b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if len(out) <= limit {
+		return out, "", nil
+	}
+	// One row more than the page stood: a page follows it, and begins after the page's last row.
+	return out[:limit], out[limit-1].Slug, nil
 }
 
 // DeleteBundle removes a bundle with everything that hangs under it — its concepts with their chunks, versions,

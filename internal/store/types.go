@@ -262,6 +262,10 @@ type PendingChunk struct {
 	// Title is the concept's: the embedding recipe v2 puts it before the
 	// chunk's text (Service.chunkInput), so the listing carries it.
 	Title string
+	// OtherWidth says the chunk carries a vector at a width other than the
+	// store's: a change of the width under one model. The listing says it of
+	// its own rows alone, and the pass counts the ones it makes again.
+	OtherWidth bool
 }
 
 // ChunkKey is a chunk's place in the listing of pending chunks: its
@@ -435,7 +439,7 @@ type Change struct {
 	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
 	// concept.delete, task.create, task.claim, task.complete, task.fail,
-	// task.release, bundle.import, bundle.delete —
+	// task.release, bundle.import, bundle.delete, bundle.migrate —
 	// and, for a row of a past build only, skill.put, skill.replace_files
 	// and bundle.import_skills (names no write records any more).
 	Kind string `json:"kind"`
