@@ -35,26 +35,14 @@ func SourceName(sum string) string { return SourceDir + "/" + sum }
 var ErrSourcePath = errors.New("a directory stands where a Document's source goes; a concept under it and the source cannot share one path")
 
 // sourceHashOf is the hash of the source a concept's file names, as an export reads a stored row
-// (sourceSum); a file that does not parse names none.
+// (documentSource); a file that does not parse names none.
 func sourceHashOf(c *store.ConceptContent) (string, bool) {
 	parsed, err := okf.ParseConcept(c.Path, path.Dir(c.Path), []byte(c.Content))
 	if err != nil {
 		return "", false
 	}
-	return sourceSum(parsed)
-}
-
-// validSourceHash says whether sum is a SHA-256 as a source is named: 64 lower-case hex characters.
-func validSourceHash(sum string) bool {
-	if len(sum) != sha256.Size*2 {
-		return false
-	}
-	for _, ch := range sum {
-		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
-			return false
-		}
-	}
-	return true
+	src, ok := documentSource(parsed)
+	return src.SHA256, ok
 }
 
 // sourceDirOf is the name a concept's path stands under files/<name>/ when the name is a SHA-256 as a source

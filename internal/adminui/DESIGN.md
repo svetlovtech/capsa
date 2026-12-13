@@ -256,9 +256,10 @@ and the reader. A picture or a scan says that no text was read; a source the
 store does not hold says so in one sentence and gives no way to it; a door of
 files that failed once the concept was read says so in its own line, with the
 status and «Try again», and the body stands. The page read the concept once and
-hands the reader its frontmatter, read as the server reads it — a key in quotes,
-a comment after a value — so the door of files is the reader's one request:
-«Try again» asks it again, and its 401 ends the session as on every route.
+hands the reader the source of its view — the hash and the reader as the
+server parsed the frontmatter; the console reads no key of a file — so the
+door of files is the reader's one request: «Try again» asks it again, and its
+401 ends the session as on every route.
 
 **Memory — Galaxy** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.

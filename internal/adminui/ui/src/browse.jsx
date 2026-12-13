@@ -912,7 +912,7 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
       {place && <WalkerLine place={place} slug={slug} />}
       {notice && <Alert tone="info">{notice}</Alert>}
       <Facts view={view} lease={lease.data} leaseError={lease.error} />
-      {mode === 'raw' ? <pre className="raw mono">{view.content}</pre> : <Reader body={file.body} frontmatter={file.frontmatter} slug={slug} path={view.path} title={view.title} />}
+      {mode === 'raw' ? <pre className="raw mono">{view.content}</pre> : <Reader body={file.body} source={view.source} slug={slug} path={view.path} title={view.title} />}
       {mode === 'read' && file.frontmatter.trim() && <Frontmatter raw={file.frontmatter} />}
       <Chunks slug={slug} path={view.path} />
       <Versions slug={slug} view={view} onSaved={onSaved} may={may} />
