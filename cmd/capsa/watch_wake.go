@@ -20,22 +20,45 @@ import (
 // millisecond, and a thousand notes written at once end theirs in under a second.
 const watchQuiet = 400 * time.Millisecond
 
+// watchTimer is what the watch waits on. The clock's own is time.NewTimer's; a test's fires when the test
+// steps it, so a pass is taken when the test says so — never by how long a machine took to write.
+type watchTimer interface {
+	C() <-chan time.Time
+	Stop() bool
+	Reset(d time.Duration) bool
+}
+
+// clockTimer is the clock's own.
+type clockTimer struct{ *time.Timer }
+
+func (t clockTimer) C() <-chan time.Time { return t.Timer.C }
+
+// timerOf is what the watch waits on: the one made, or the clock's own when none was given.
+func timerOf(made func(time.Duration) watchTimer, d time.Duration) watchTimer {
+	if made != nil {
+		return made(d)
+	}
+	return clockTimer{time.NewTimer(d)}
+}
+
 // wake is the folder's events. A directory made since the last pass is watched at the next: its creation
 // is an event of its parent's, and until then its files are found by the interval's walk.
 type wake struct {
 	w     *fsnotify.Watcher
 	pings chan struct{}
 	done  chan struct{}
+	// timer makes the interval and the quiet window. Nil is the clock's own.
+	timer func(time.Duration) watchTimer
 }
 
 // newWake watches the folder: the root first, then every directory under it. A folder that cannot be
 // opened is an error, as the walk's is.
-func newWake(dir string) (*wake, error) {
+func newWake(dir string, timer func(time.Duration) watchTimer) (*wake, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, fmt.Errorf("watching %s: %w", dir, err)
 	}
-	k := &wake{w: w, pings: make(chan struct{}, 1), done: make(chan struct{})}
+	k := &wake{w: w, pings: make(chan struct{}, 1), done: make(chan struct{}), timer: timer}
 	if err := k.watchAll(dir); err != nil {
 		_ = w.Close()
 		return nil, err
@@ -123,12 +146,12 @@ func (k *wake) ping() {
 // of a burst — or the interval since the wait began, which is what an event the kernel dropped costs.
 // False is the context's end.
 func (k *wake) due(ctx context.Context, interval time.Duration) bool {
-	every := time.NewTimer(interval)
+	every := timerOf(k.timer, interval)
 	defer every.Stop()
 	select {
 	case <-ctx.Done():
 		return false
-	case <-every.C:
+	case <-every.C():
 		return true
 	case <-k.pings:
 	}
@@ -136,21 +159,21 @@ func (k *wake) due(ctx context.Context, interval time.Duration) bool {
 }
 
 // quiet waits for the folder to be quiet — the window with no event after the last — or for the interval.
-func (k *wake) quiet(ctx context.Context, every *time.Timer) bool {
-	window := time.NewTimer(watchQuiet)
+func (k *wake) quiet(ctx context.Context, every watchTimer) bool {
+	window := timerOf(k.timer, watchQuiet)
 	defer window.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return false
-		case <-every.C:
+		case <-every.C():
 			return true
 		case <-k.pings:
 			if !window.Stop() {
-				<-window.C // it fired while the ping was taken: the pass is not due before the burst's end
+				<-window.C() // it fired while the ping was taken: the pass is not due before the burst's end
 			}
 			window.Reset(watchQuiet)
-		case <-window.C:
+		case <-window.C():
 			return true
 		}
 	}

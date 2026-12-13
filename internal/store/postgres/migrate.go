@@ -46,6 +46,7 @@ var baseTables = []baseTable{
 	{"near_edges", `src_id IN (SELECT id FROM concepts WHERE bundle_id = $1)`},
 	{"task_notes", ofConcept},
 	{"concept_reads", ofConcept},
+	{"blobs", `bundle_id = $1`},
 	{"audit_log", `bundle_id = $1`},
 }
 
@@ -708,13 +709,17 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 		return fmt.Errorf("the commit of the base's database: %w", mapErr(err))
 	}
 
-	// The home forgets: the base's concepts with all that hangs under them, and the audit rows that moved — every
-	// one below the move's number, which are the ones the copy read. The base's own row stays: the registry's.
+	// The home forgets: the base's concepts with all that hangs under them, its blobs — which hang under the base
+	// alone — and the audit rows that moved — every one below the move's number, which are the ones the copy read.
+	// The base's own row stays: the registry's.
 	// The move's row is written before the old ones are forgotten: auditRow takes one past the greatest number
 	// standing, and the base's rows are often the home's head — once they are gone the row would take a lower
 	// number than the one the base's database wrote.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM concepts WHERE bundle_id = $1`, b.ID); err != nil {
 		return fmt.Errorf("the home forgets the base: %w", mapErr(err))
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM blobs WHERE bundle_id = $1`, b.ID); err != nil {
+		return fmt.Errorf("the home forgets the blobs: %w", mapErr(err))
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE bundles SET database = $2 WHERE id = $1`, b.ID, name); err != nil {
 		return fmt.Errorf("the registry names the database: %w", mapErr(err))

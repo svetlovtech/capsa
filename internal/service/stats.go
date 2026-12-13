@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -26,6 +27,9 @@ type Stats struct {
 	// normalisation (CAPSA_FTS_NORM) was off and not reached by the worker's pass or `capsa index` yet; found
 	// through their text meanwhile. Zero with the setting off, when no pass runs.
 	WordsWaiting int64 `json:"words_waiting"`
+	// Blobs is what the databases hold of blobs — how many, and their bytes. A blob no concept cites stays:
+	// no prune of blobs is built.
+	Blobs store.BlobSizes `json:"blobs"`
 	// Resends is what this process's write sender counted: the requests it
 	// took, the sends that followed a transaction conflict, and the writes that
 	// ended in ErrConflict. A counter of the process, never of what is stored.
@@ -60,8 +64,28 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
+	blobs, err := s.blobSizes(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, NearWaiting: waiting,
-		WordsWaiting: words, Resends: s.repo.Resends()}, nil
+		WordsWaiting: words, Blobs: blobs, Resends: s.repo.Resends()}, nil
+}
+
+// blobSizes is what every database holds of blobs — one count a database, the home's first, and the sum of the two
+// numbers.
+func (s *Service) blobSizes(ctx context.Context) (store.BlobSizes, error) {
+	var out store.BlobSizes
+	err := s.walkDatabases(ctx, "blobs", func(ctx context.Context, repo store.Store, _ string) error {
+		n, err := repo.CountBlobs(ctx)
+		out.Count += n.Count
+		out.Bytes += n.Bytes
+		if err != nil {
+			return fmt.Errorf("count blobs: %w", err)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // waitingNormalisedWords is how many chunks wait for their normalised words, in every database — one count a

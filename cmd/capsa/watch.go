@@ -285,6 +285,11 @@ type watch struct {
 	state watchState
 	// afterWalk stands between the walk and what follows it; a test moves a file there.
 	afterWalk func()
+	// timer makes what the watch waits on — the quiet window, the interval and a backoff. Nil is the
+	// clock's own; a test's fires when the test steps it, so a pass is taken when the test says.
+	timer func(time.Duration) watchTimer
+	// passed says a pass ended, whatever it found, before the watch waits again. Nil: nobody is told.
+	passed chan struct{}
 	// fresh says no state stood at the start: the store's side is taken whole, since the beginning.
 	fresh bool
 }
@@ -621,7 +626,7 @@ func over(ctx context.Context) bool { return ctx.Err() != nil }
 // again after a wait that doubles to a minute, whatever the folder does meanwhile; a token the server
 // refuses ends the watch.
 func (w *watch) run(ctx context.Context, out io.Writer) error {
-	k, err := newWake(w.dir)
+	k, err := newWake(w.dir, w.timer)
 	if err != nil {
 		return err
 	}
@@ -664,6 +669,12 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 			wait, retry = backoff, true
 			backoff = min(2*backoff, watchBackoffMax)
 		}
+		if w.passed != nil {
+			select {
+			case w.passed <- struct{}{}:
+			default: // a pass ended: one word is enough for whoever waits
+			}
+		}
 		if !retry {
 			// An event, then the quiet window; or the interval.
 			if !k.due(ctx, w.interval) {
@@ -671,12 +682,12 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 			}
 			continue
 		}
-		timer := time.NewTimer(wait)
+		timer := timerOf(w.timer, wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return nil
-		case <-timer.C:
+		case <-timer.C():
 		}
 	}
 }
