@@ -102,15 +102,9 @@ func (s *Store) StoreBundle(ctx context.Context, b *store.Bundle, audit *store.A
 	}
 	var made *store.Bundle
 	err = s.transact(ctx, func(tx *sql.Tx) error {
-		stored, err := scanBundle(tx.QueryRowContext(ctx, `INSERT INTO bundles (database, id, slug, data, created_at, updated_at)
-			VALUES (NULLIF($4, ''), $1, $2, $3::jsonb, now(), now())
-			ON CONFLICT (slug) DO NOTHING
-			RETURNING `+bundleColumns, b.ID, b.Slug, raw, b.Database).Scan)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("create bundle: slug %s is taken", b.Slug)
-		}
+		stored, err := insertBundle(ctx, tx, b, raw)
 		if err != nil {
-			return fmt.Errorf("create bundle: %w", mapErr(err))
+			return err
 		}
 		if audit != nil {
 			if err := auditRow(ctx, tx, *audit, b, b.Slug, audit.Extra); err != nil {
@@ -127,6 +121,22 @@ func (s *Store) StoreBundle(ctx context.Context, b *store.Bundle, audit *store.A
 		s.wakeFeed()
 	}
 	return made, nil
+}
+
+// insertBundle is the one statement that stores a bundle's row, in the caller's transaction: StoreBundle's, and a
+// base's making's in the database of its own, where the audit row of the making stands in the same commit.
+func insertBundle(ctx context.Context, q querier, b *store.Bundle, raw []byte) (*store.Bundle, error) {
+	stored, err := scanBundle(q.QueryRowContext(ctx, `INSERT INTO bundles (database, id, slug, data, created_at, updated_at)
+		VALUES (NULLIF($4, ''), $1, $2, $3::jsonb, now(), now())
+		ON CONFLICT (slug) DO NOTHING
+		RETURNING `+bundleColumns, b.ID, b.Slug, raw, b.Database).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("create bundle: slug %s is taken", b.Slug)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create bundle: %w", mapErr(err))
+	}
+	return stored, nil
 }
 
 // GetBundle returns the bundle by slug; one that is not there is ErrNotFound.

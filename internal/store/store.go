@@ -71,6 +71,13 @@ type Store interface {
 	// the dry run's alike — and answers what releases it. A second run waits for the first to end, then reads the
 	// registry as it stands.
 	LockBaseMoves(ctx context.Context) (release func(), err error)
+	// StartOwnBase makes a base stand in the database of its own — own, its store — and starts its log above the
+	// home's head. b is the base's row as the registry answered it, naming the database. In the base's database,
+	// from one commit, stand the base's own row — naming no database — and the audit row a, with detail, under the
+	// base's slug as the path; in the home, in the commit that ends the making, the same row. Both stand under ONE
+	// number, the home's next: no cursor of the home's stands above a row of the base's, and the base's next
+	// number is one past it. own is the store on PostgreSQL, or a wrapper over it (Unwrapper).
+	StartOwnBase(ctx context.Context, own Store, b *Bundle, a AuditRow, detail map[string]any) error
 	CountPendingChunks(ctx context.Context, bundleID, model string) (int, error)
 	CountChunks(ctx context.Context) (int64, error)
 	CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error)
@@ -234,4 +241,12 @@ type Store interface {
 	ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]ImportBase, error)
 	StoredHashes(ctx context.Context, bundleID string) (map[string]StoredConcept, error)
 	UpsertConceptInSeq(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error)
+}
+
+// Unwrapper is a store that stands over another and answers the one it wraps. An opener may put a wrapper over the
+// store of a base's database — a test's, which counts a call. The wrapper implements Unwrapper, and the store on
+// PostgreSQL, where a statement needs its own type (StartOwnBase), follows the wrappers down to it. A wrapper
+// without Unwrap is refused as a store that is not the store on PostgreSQL.
+type Unwrapper interface {
+	Unwrap() Store
 }

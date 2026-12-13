@@ -65,3 +65,88 @@ func auditRow(ctx context.Context, tx *sql.Tx, a store.AuditRow, b *store.Bundle
 	auditWritten.With().Inc()
 	return nil
 }
+
+// nextAuditNumber takes the audit's lock — it lives to the transaction's end — and answers the number the next row
+// of this log takes: one past the greatest standing. No other writer takes a number while the lock stands, so a row
+// written elsewhere under this number and the one auditRow writes here share it: a move's row, and a base's making's.
+func nextAuditNumber(ctx context.Context, tx *sql.Tx) (int64, error) {
+	// The number follows the commits: it is read under the lock, so no row stands above the one this takes.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, auditLock); err != nil {
+		return 0, mapErr(err)
+	}
+	var seq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(seq), 0) + 1 FROM audit_log`).Scan(&seq); err != nil {
+		return 0, mapErr(err)
+	}
+	return seq, nil
+}
+
+// maxUnwrap is how many wrappers unwrapStore follows: a chain longer than that, and a wrapper that answers itself,
+// end as a store that is not the store on PostgreSQL.
+const maxUnwrap = 8
+
+// unwrapStore answers the store on PostgreSQL under a store: itself, or the one its wrappers answer (store.Unwrapper),
+// at most maxUnwrap down. False when no wrapper leads to it — one that answers itself spends the bound — and when
+// the store is nil.
+func unwrapStore(s store.Store) (*Store, bool) {
+	for range maxUnwrap {
+		if st, ok := s.(*Store); ok {
+			return st, true
+		}
+		w, is := s.(store.Unwrapper)
+		if !is {
+			return nil, false
+		}
+		s = w.Unwrap()
+	}
+	st, ok := s.(*Store)
+	return st, ok
+}
+
+// StartOwnBase makes a base stand in the database of its own and starts its log above the home's head. own is that
+// database's store; b is the base's row as the home's registry answered it, naming the database. In the base's
+// database, from one commit, stand the base's own row — the registry's, naming no database — and the audit row a
+// under the base's slug as the path, with detail; in the home, in the commit that ends the making, the same row.
+// Both stand under ONE number, the home's next: the move's way (moveBase) — the home takes the audit's lock and
+// reads the number under it, the row is written by hand in the base's database (migrateRow), and auditRow writes
+// it in the home under the same. So no cursor of the home's stands above a row of the base's, and the base's next
+// number is one past this one.
+//
+// The base's row and the making's row appear together: a write that reaches the database while the base is made
+// finds both or none, and one that finds them takes a number above the making's. A failure after the base's
+// database committed leaves its two rows standing: the caller takes the database back, as a making that failed
+// does. A store that is not the store on PostgreSQL is refused before anything is written: a wrapper over it
+// (store.Unwrapper) is followed, by unwrapStore.
+func (s *Store) StartOwnBase(ctx context.Context, own store.Store, b *store.Bundle, a store.AuditRow, detail map[string]any) error {
+	dst, ok := unwrapStore(own)
+	if !ok {
+		return fmt.Errorf("start the base %s: the database's store is not the store on PostgreSQL", b.Slug)
+	}
+	row := *b
+	row.Database = ""
+	raw, err := dataOf(&row).raw()
+	if err != nil {
+		return fmt.Errorf("start the base %s: %w", b.Slug, err)
+	}
+	err = s.transact(ctx, func(tx *sql.Tx) error {
+		head, err := nextAuditNumber(ctx, tx)
+		if err != nil {
+			return err
+		}
+		err = dst.transact(ctx, func(dtx *sql.Tx) error {
+			if _, err := insertBundle(ctx, dtx, &row, raw); err != nil {
+				return err
+			}
+			return migrateRow(ctx, dtx, head, a, b, detail)
+		})
+		if err != nil {
+			return fmt.Errorf("the base %s in its own database: %w", b.Slug, err)
+		}
+		return auditRow(ctx, tx, a, b, b.Slug, detail)
+	})
+	if err != nil {
+		return err
+	}
+	s.wakeFeed()
+	return nil
+}

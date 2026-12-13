@@ -68,7 +68,7 @@ type Config struct {
 	// (CAPSA_DATABASE_PER_BASE), named by the registry's row. Off, every base is the home's and no path changes.
 	DatabasePerBase bool
 	// OpenDatabase opens a database of the registry as a store. It is set beside DatabasePerBase; without either a
-	// base is the home's.
+	// base is the home's. A wrapper put over the store implements store.Unwrapper.
 	OpenDatabase OpenDatabase
 	// HomeURL is the home's connection string. MigrateBases hands it to the store's move of a base, which reads it
 	// when a missing template is stood and keeps it nowhere else; empty, a template that does not stand is not stood.
