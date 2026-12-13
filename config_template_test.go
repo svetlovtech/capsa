@@ -3,6 +3,7 @@ package capsa
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -152,4 +153,98 @@ func TestARoleThatMayNotLeavesTheTemplateMissing(t *testing.T) {
 	assert.Contains(t, buf.String(), "ALTER ROLE "+limited+" CREATEDB, then "+store.TemplateStatements+" — "+store.TemplateOwnership)
 	assert.NotContains(t, buf.String(), own.Host, "no address in the line")
 	assert.False(t, strings.Contains(buf.String(), p.URL))
+}
+
+// lostRace is the home's store as a process that lost the race for the template meets it: its making of the template
+// stands — through the store, with the extensions — and answers then the error of a name another process made
+// meanwhile. It stands for the window between one making's CREATE DATABASE and its return.
+type lostRace struct {
+	store.Store
+	dsn string
+}
+
+func (l lostRace) CreateDatabase(ctx context.Context, name, template string) error {
+	if name != store.TemplateDatabase || template != "template0" {
+		return l.Store.CreateDatabase(ctx, name, template)
+	}
+	if err := l.Store.CreateDatabase(ctx, name, template); err != nil {
+		return err
+	}
+	if err := postgres.CreateExtensions(ctx, l.dsn); err != nil {
+		return err
+	}
+	return l.Store.CreateDatabase(ctx, name, template) // the name stands now
+}
+
+// The door NewService gives the service is the making's way to the template: on a home no start has stood the
+// template on, a base is made — the template is made from template0 with both extensions, at the head of the
+// migrations, and closed before the copy — and with the setting off the door is nil. A process that finds the
+// template made meanwhile reads the name again and goes on: alone behind a store that answers the race's error, and
+// two doors at once, as two makings on a fresh installation are.
+func TestTheDoorStandsTheTemplateForAMaking(t *testing.T) {
+	p := doorDatabase(t)
+	drop := func() {
+		_, err := p.DB(t).ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
+		require.NoError(t, err)
+	}
+	drop()
+	t.Cleanup(drop)
+	home, _, _, err := doorConfig(p.URL).NewStore(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = home.Close() })
+	atTheHead := func(t *testing.T) {
+		t.Helper()
+		assert.True(t, templateStands(t, home))
+		dsn, err := postgres.InDatabase(p.URL, store.TemplateDatabase)
+		require.NoError(t, err)
+		_, state, err := InspectDatabase(t.Context(), dsn)
+		require.NoError(t, err)
+		assert.Equal(t, versions(t), state.Applied, "the head of the migrations")
+		assert.Empty(t, state.Pending)
+		var holding int
+		require.NoError(t, p.DB(t).QueryRowContext(t.Context(),
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, store.TemplateDatabase).Scan(&holding))
+		assert.Zero(t, holding, "no session holds the template: a copy may be made of it")
+	}
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("the setting off: no door, nothing asked", func(t *testing.T) {
+		off := doorConfig(p.URL)
+		assert.Nil(t, off.templateDoor(home))
+	})
+
+	on := doorConfig(p.URL)
+	on.DatabasePerBase = true
+	template, err := postgres.InDatabase(p.URL, store.TemplateDatabase)
+	require.NoError(t, err)
+
+	t.Run("a base is made on a home without the template", func(t *testing.T) {
+		require.False(t, templateStands(t, home), "no start has stood it")
+		svc, err := on.NewService(home, nil, discard)
+		require.NoError(t, err)
+		b, err := svc.CreateBundle(t.Context(), "agent", "by-the-door", "", "")
+		require.NoError(t, err, "the making stands the template and goes on")
+		require.NotEmpty(t, b.Database)
+		t.Cleanup(func() { _ = home.DropDatabase(context.Background(), b.Database) })
+		atTheHead(t)
+	})
+
+	t.Run("the template made meanwhile: the name is read again and the door goes on", func(t *testing.T) {
+		drop()
+		require.NoError(t, on.templateDoor(lostRace{home, template})(t.Context()))
+		atTheHead(t)
+	})
+
+	t.Run("two doors at once: both go on", func(t *testing.T) {
+		drop()
+		door := on.templateDoor(home)
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() { errs <- door(t.Context()) }()
+		}
+		for range 2 {
+			require.NoError(t, <-errs)
+		}
+		atTheHead(t)
+	})
 }
