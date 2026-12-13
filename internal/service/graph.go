@@ -120,13 +120,14 @@ func graphLimit(limit int) int {
 // graphOf is the map of the link graph the store read of a bundle.
 func graphOf(slug string, nodes []store.GraphNode, edges []store.GraphLink, near []store.GraphNearEdge, limit int) *Graph {
 	g := &Graph{Bundle: slug, Nodes: []GraphNode{}, Links: []GraphLink{}}
+	links := linkOnce(edges)
 	drawn, pathOf := drawnNodes(nodes, g)
-	rank := rankAmong(drawn, edges)
+	rank := rankAmong(drawn, links)
 	g.Total = len(drawn)
 	drawn = cutDrawn(drawn, rank, limit, g)
 	g.LeftOut = g.Total - len(drawn)
 	stars, at := graphStars(drawn)
-	g.Links = linkLines(edges, pathOf, at, stars)
+	g.Links = linkLines(links, pathOf, at, stars)
 	countStars(stars, g)
 	// The lines in path order, by their ends: the engine's order of its edges is nobody's.
 	slices.SortFunc(g.Links, func(a, b GraphLink) int {
@@ -162,23 +163,35 @@ func isDrawn(status string) bool {
 	return status == okf.StatusDraft || status == okf.StatusStable || status == okf.StatusDeprecated
 }
 
+// linkOnce is the store's edges each once — by its two ends and its kind, the first of its
+// occurrences in the store's order. An edge answered twice is one line, one degree and one stub,
+// wherever a walk meets it.
+func linkOnce(edges []store.GraphLink) []store.GraphLink {
+	seen := make(map[store.GraphLink]bool, len(edges))
+	links := make([]store.GraphLink, 0, len(edges))
+	for _, e := range edges {
+		if !seen[e] {
+			seen[e] = true
+			links = append(links, e)
+		}
+	}
+	return links
+}
+
 // rankAmong is a concept's links to the other concepts the map draws — tasks apart and before anything
 // is cut — the degree the map shows, and what the cut ranks by. The store's own counts include the
-// links to and from a task; an edge the store answers twice counts once.
-func rankAmong(drawn []*store.GraphNode, edges []store.GraphLink) map[int64]int {
+// links to and from a task.
+func rankAmong(drawn []*store.GraphNode, links []store.GraphLink) map[int64]int {
 	aStar := make(map[int64]bool, len(drawn))
 	for _, n := range drawn {
 		aStar[n.ID] = true
 	}
 	rank := make(map[int64]int, len(drawn))
-	seen := make(map[store.GraphLink]bool, len(edges))
-	for _, e := range edges {
-		if seen[e] || !aStar[e.From] || !aStar[e.To] {
-			continue
+	for _, e := range links {
+		if aStar[e.From] && aStar[e.To] {
+			rank[e.From]++
+			rank[e.To]++
 		}
-		seen[e] = true
-		rank[e.From]++
-		rank[e.To]++
 	}
 	return rank
 }
@@ -209,24 +222,17 @@ func graphStars(drawn []*store.GraphNode) (stars []GraphNode, at map[string]int)
 	return stars, at
 }
 
-// linkLines is the map's lines — only between two drawn concepts, an edge the store answers twice
-// once — and each star's ends counted with them: a link in, a link out, and a stub for an edge with one
-// end outside the map.
-func linkLines(edges []store.GraphLink, pathOf map[int64]string, at map[string]int, stars []GraphNode) []GraphLink {
-	seen := make(map[GraphLink]bool, len(edges))
-	links := []GraphLink{}
-	for _, e := range edges {
+// linkLines is the map's lines — only between two drawn concepts — and each star's ends counted
+// with them: a link in, a link out, and a stub for an edge with one end outside the map.
+func linkLines(links []store.GraphLink, pathOf map[int64]string, at map[string]int, stars []GraphNode) []GraphLink {
+	lines := []GraphLink{}
+	for _, e := range links {
 		from, to := pathOf[e.From], pathOf[e.To]
 		fi, fromDrawn := at[from]
 		ti, toDrawn := at[to]
 		switch {
 		case fromDrawn && toDrawn:
-			l := GraphLink{From: from, To: to, Kind: e.Kind}
-			if seen[l] {
-				continue
-			}
-			seen[l] = true
-			links = append(links, l)
+			lines = append(lines, GraphLink{From: from, To: to, Kind: e.Kind})
 			stars[fi].LinksOut++
 			stars[ti].LinksIn++
 		case fromDrawn:
@@ -235,7 +241,7 @@ func linkLines(edges []store.GraphLink, pathOf map[int64]string, at map[string]i
 			stars[ti].Stubs++
 		}
 	}
-	return links
+	return lines
 }
 
 // countStars gives each star its degree and counts the map's islands — the drawn concepts with no link and no stub.
