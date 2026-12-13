@@ -314,7 +314,7 @@ func (s *seekOrder) AuditHead(ctx context.Context) (int64, error) {
 	return s.Store.AuditHead(ctx)
 }
 
-func (s *seekOrder) FirstChangeSince(ctx context.Context, at time.Time) (int64, bool, error) {
+func (s *seekOrder) FirstChangeSince(ctx context.Context, at time.Time) (seq int64, ok bool, err error) {
 	if s.heads <= s.seeks {
 		s.ahead = true
 	}

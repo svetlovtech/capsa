@@ -229,7 +229,8 @@ func sortedUnion(lists []feedList, order feedOrder) []feedRow {
 // waits for the page that shows that row: so the entry's move to the last row shown loses nothing. More
 // follows when a row of the union was left out.
 func cutFeed(lists []feedList, limit int) ([]feedRow, bool) {
-	shown := make([]feedRow, 0, limit)
+	// The capacity is a constant, never the limit asked for: the page grows to the limit by append.
+	shown := make([]feedRow, 0, DefaultChangesLimit)
 	next := make([]int, len(lists)) // a log's rows shown: always the first of its page
 	union := sortedUnion(lists, oldestFirst)
 	for _, r := range union {

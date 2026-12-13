@@ -1352,7 +1352,7 @@ func feedPrefix(page *service.ChangePage, whole changesOutput, rows []service.Ch
 	out.NextCursor, out.HasMore = feedNext{number: rows[len(rows)-1].Cursor}, true
 	after, err := page.CursorAfter(len(rows))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("memory_changes: the page's continuation: %w", err)
 	}
 	if after != "" {
 		out.NextCursor = feedNext{text: after}
