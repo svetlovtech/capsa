@@ -25,6 +25,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/feedsignal"
+	"github.com/svetlovtech/capsa/internal/fetch"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -46,6 +47,12 @@ type Options struct {
 	// event streams (docs/mcp.md §6a) read the feed at once. Nil: they read on
 	// their heartbeat's tick alone.
 	Wake *feedsignal.Signal
+	// FetchAllow is CAPSA_FETCH_ALLOW as the configuration read it: the addresses and ranges memory_attach may fetch a
+	// file from although they are not on the public Internet. Empty: every one is refused.
+	FetchAllow bearer.TrustedProxies
+	// FileRoots is CAPSA_FILE_ROOTS: the absolute paths memory_attach may read a file from by its path. Empty: by URL
+	// alone.
+	FileRoots []string
 }
 
 // The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
@@ -122,6 +129,10 @@ type Server struct {
 	// reader is the one reader of the feed the event streams share.
 	reader feedReader
 
+	// openFile opens a file memory_attach names by its path under the roots: fetch.Open, and a test's seam —
+	// the proof that the rights are asked before a path is resolved.
+	openFile func(path string, roots []string) (*os.File, string, error)
+
 	mu      sync.Mutex
 	servers map[catalogKey]*gomcp.Server
 }
@@ -160,6 +171,7 @@ func New(svc *service.Service, opts *Options) *Server {
 	srv := &Server{
 		svc: svc, opts: *opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{},
 		heartbeat: heartbeatInterval, frameDeadline: defaultFrameDeadline, reader: feedReader{open: map[*stream]struct{}{}},
+		openFile: fetch.Open,
 	}
 	srv.reader.s = srv
 	return srv
@@ -420,6 +432,7 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order
 	add(false, scRead, store.ScopeRead, GroupMemory, changesTool.Name, changesTool, func() { addTool(&order, bounds, sdk, changesTool, s.changes) })
 	add(true, scWrite, store.ScopeWrite, GroupMemory, editTool.Name, editTool, func() { addTool(&order, bounds, sdk, editTool, s.edit) })
 	add(true, scWrite, store.ScopeWrite, GroupMemory, putTool.Name, putTool, func() { addTool(&order, bounds, sdk, putTool, s.put) })
+	add(false, scWrite, store.ScopeWrite, GroupMemory, attachTool.Name, attachTool, func() { addTool(&order, bounds, sdk, attachTool, s.attach) })
 	add(false, scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, deprecateTool, func() { addTool(&order, bounds, sdk, deprecateTool, s.deprecate) })
 	add(false, scRead, store.ScopeRead, GroupLiteral, grepTool.Name, grepTool, func() { addTool(&order, bounds, sdk, grepTool, s.grep) })
 	add(false, scRead, store.ScopeRead, GroupLint, lintTool.Name, lintTool, func() { addTool(&order, bounds, sdk, lintTool, s.lint) })

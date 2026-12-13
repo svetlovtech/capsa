@@ -106,7 +106,7 @@ func (o *writeOptions) handed() *resolved {
 }
 
 func writeOpts(opts []WriteOption) writeOptions {
-	o := writeOptions{action: "concept.put"}
+	o := writeOptions{action: store.ActionConceptPut}
 	for _, opt := range opts {
 		opt(&o)
 	}

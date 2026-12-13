@@ -111,7 +111,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 			if name, bad := refusedGroup(bundles); bad {
 				return usagef("user add --bundles takes a tool group memory, tasks, lint, core or literal, not %q"+groupOrBase, name)
 			}
-			return c.load(cmd.Name())
+			return c.load()
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()

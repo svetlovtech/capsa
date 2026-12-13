@@ -91,31 +91,33 @@ func trimBreak(line string) string { return strings.TrimSuffix(line, "\r") }
 // behind the last of them and no more: whether the bundle has concepts
 // beyond these is the caller's.
 func CutLiteral(concepts []LiteralConcept, q LiteralQuery, skip LiteralPos, limit int) (out []LiteralMatch, pos LiteralPos, more bool) {
-	shown := make([]int, len(concepts)) // the matching lines shown of each concept
-	last := -1                          // the concept of the last line shown
+	shown := make([]int, len(concepts)) // the matching lines taken of each concept: the cursor's skipped with the page's
 	for i, c := range concepts {
 		for n, line := range linesOf(c.Content) {
 			if !q.holds(line) {
 				continue
 			}
-			if skip.Key != "" && c.Key == skip.Key && shown[i] < skip.Lines {
+			if skip.drops(c.Key, shown[i]) {
 				shown[i]++
 				continue
 			}
 			if len(out) == limit {
-				return out, LiteralPos{Key: concepts[last].Key, Lines: shown[last]}, true
+				return out, out[len(out)-1].Pos, true
 			}
-			out = append(out, newLiteralMatch(c.Content, c.Path, n, q))
-			last = i
 			shown[i]++
-			out[len(out)-1].Pos = LiteralPos{Key: c.Key, Lines: shown[i]}
-			out[len(out)-1].StaleAfter, out[len(out)-1].StaleMalformed = c.StaleAfter, c.StaleMalformed
+			out = append(out, takeLine(c, n, shown[i], q))
 		}
 	}
 	if len(concepts) == 0 {
 		return out, LiteralPos{}, false
 	}
 	return out, endLiteral(concepts[len(concepts)-1], q), false
+}
+
+// drops says the cursor passes over the concept's matching line: the cursor
+// names the concept, and fewer of its lines are taken than it counts.
+func (p LiteralPos) drops(key string, taken int) bool {
+	return p.Key != "" && key == p.Key && taken < p.Lines
 }
 
 // newLiteralMatch is a line of a stored source with its context — the
@@ -133,6 +135,16 @@ func newLiteralMatch(content, path string, n int, q LiteralQuery) LiteralMatch {
 			m.After = append(m.After, trimBreak(lines[to]))
 		}
 	}
+	return m
+}
+
+// takeLine is the concept's n-th line as a page takes it: the line with its
+// context, the position behind it — lines, the concept's matching lines taken,
+// this one the last — and the concept's staleness.
+func takeLine(c LiteralConcept, n, lines int, q LiteralQuery) LiteralMatch {
+	m := newLiteralMatch(c.Content, c.Path, n, q)
+	m.Pos = LiteralPos{Key: c.Key, Lines: lines}
+	m.StaleAfter, m.StaleMalformed = c.StaleAfter, c.StaleMalformed
 	return m
 }
 

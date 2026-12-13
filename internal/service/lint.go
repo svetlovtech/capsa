@@ -146,7 +146,7 @@ func (s *Service) storeFixes(ctx context.Context, tok *store.Token, slug string,
 	for i, f := range fixed {
 		paths[i] = f.Path
 	}
-	s.audit(ctx, repo, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", map[string]any{"fixed": len(fixed), "paths": paths})
+	s.audit(ctx, repo, tok.ID, tok.Name, store.ActionBundleLintFix, b.ID, "", map[string]any{"fixed": len(fixed), "paths": paths})
 	s.logger.Info("capsa: bundle fixed", "bundle", slug, "concepts", len(fixed), "actor", tok.Name)
 	return wrote, nil
 }
