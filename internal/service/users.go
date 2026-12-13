@@ -256,6 +256,14 @@ func ValidLogin(login string) bool {
 	return true
 }
 
+// refusedLogin answers ErrBadLoginName with how many bytes the login has, and nil for a login inside the grammar.
+func refusedLogin(login string) error {
+	if ValidLogin(login) {
+		return nil
+	}
+	return fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
+}
+
 // ValidPassword tells whether the password is inside the bounds.
 func ValidPassword(password string) bool {
 	return len(password) >= minPasswordBytes && len(password) <= maxPasswordBytes
@@ -420,7 +428,12 @@ func (s *Service) Login(ctx context.Context, login, password, peer string) (stri
 // Keys of an audit row's detail that more than one file of the package writes.
 const (
 	auditKeyBundles = "bundles"
+	auditKeyLogin   = "login"
+	auditKeyPrefix  = "prefix"
 	auditKeyReason  = "reason"
+	auditKeyRole    = "role"
+	auditKeyScopes  = "scopes"
+	auditKeySlug    = "slug"
 )
 
 // auditRefused records a refused login: an audit row with the reason and the peer, the user by its actor
@@ -502,7 +515,10 @@ func tokenOn(tok *store.Token, sess *store.Session, slug string) (*store.Token, 
 			continue
 		}
 		tok.Scopes, tok.AllBundles, tok.BundleIDs = scopesOfLevel(g.Level), false, []string{g.ID}
-		tok.ToolGroups = groupsOf(g)
+		tok.ToolGroups = nil // every group, where the grant names none
+		if len(g.Groups) > 0 {
+			tok.ToolGroups = g.Groups
+		}
 		return tok, nil
 	}
 	return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
@@ -517,14 +533,6 @@ func scopesOfLevel(level string) []string {
 	default:
 		return []string{store.ScopeRead}
 	}
-}
-
-// groupsOf is a grant's groups as the token carries them: nil — every group — where the grant names none.
-func groupsOf(g store.Grant) []string {
-	if len(g.Groups) == 0 {
-		return nil
-	}
-	return g.Groups
 }
 
 // groupsShared is what the grants of a session share, for a route that names no base: a group every grant
@@ -661,9 +669,9 @@ func (s *Service) isEnvAdmin(login string) bool {
 	return s.cfg.EnvAdmin != "" && normalizeLogin(login) == s.cfg.EnvAdmin
 }
 
-// AddUser makes a user as an admin, given no bundle: the way every user was made before roles were recorded.
+// AddUser is a seam the tests read: AddUserAs with the role admin and no base.
 func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
-	return s.AddUserAs(ctx, actor, login, password, store.RoleAdmin, nil)
+	return s.AddUserAs(ctx, actor, login, password, RoleAdmin, nil)
 }
 
 // AddUserAs makes a user with a role and the bases it is given — each a slug, or `slug:level`; a bare slug is
@@ -677,8 +685,8 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 	if s.isEnvAdmin(login) {
 		return nil, ErrEnvAdmin
 	}
-	if !ValidLogin(login) {
-		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
+	if err := refusedLogin(login); err != nil {
+		return nil, err
 	}
 	if !ValidPassword(password) {
 		return nil, ErrBadPassword
@@ -699,12 +707,11 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 		return nil, err
 	}
 	u, err := s.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: store.ActionUserAdd,
-		Extra: map[string]any{"login": normalizeLogin(login), "role": role, auditKeyBundles: grantNames(grants)}})
+		Extra: map[string]any{auditKeyLogin: normalizeLogin(login), auditKeyRole: role, auditKeyBundles: grantNames(grants)}})
 	if err != nil {
 		return nil, wrap("add user", err)
 	}
-	u.PasswordHash = ""
-	return u, nil
+	return withoutHash(u), nil
 }
 
 // SetUserRole sets a user's role, admin or user; the audit row `user.role` rides the request, with the login
@@ -726,7 +733,7 @@ func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) er
 		return store.ErrUserNoBundle
 	}
 	return wrap("set user role", s.repo.SetUserRole(ctx, u.ID, role, &store.AuditRow{Actor: actor, Action: store.ActionUserRole,
-		Extra: map[string]any{"login": u.Login, "role": role}}))
+		Extra: map[string]any{auditKeyLogin: u.Login, auditKeyRole: role}}))
 }
 
 // SetUserBundles replaces the bases a user is given — each a slug, `slug:level` or `slug:level:groups`; a bare
@@ -750,7 +757,7 @@ func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs
 		return err
 	}
 	return wrap("set user bundles", s.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: store.ActionUserBundles,
-		Extra: map[string]any{"login": u.Login, auditKeyBundles: grantNames(grants)}}))
+		Extra: map[string]any{auditKeyLogin: u.Login, auditKeyBundles: grantNames(grants)}}))
 }
 
 // UserGrants answers the bases a user is given with the level and the tool groups on each, in slug order: what
@@ -805,7 +812,7 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 		return nil, wrap("list users", err)
 	}
 	for i := range users {
-		users[i].PasswordHash = ""
+		withoutHash(&users[i])
 	}
 	return users, nil
 }
@@ -872,8 +879,8 @@ func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disa
 // the operator asked for the account by the setting.
 func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) error {
 	const op = "assert the administrator of the environment"
-	if !ValidLogin(login) {
-		return fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
+	if err := refusedLogin(login); err != nil {
+		return err
 	}
 	if !ValidPassword(password) {
 		return ErrBadPassword
@@ -885,8 +892,8 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 		if err != nil {
 			return wrap(op, err)
 		}
-		if _, err := s.repo.CreateUserAs(ctx, login, h, store.RoleAdmin, nil, &store.AuditRow{Actor: envAdminActor,
-			Action: store.ActionUserAdd, Extra: map[string]any{"login": login, "role": store.RoleAdmin, auditKeyBundles: grantNames(nil)}}); err != nil {
+		if _, err := s.repo.CreateUserAs(ctx, login, h, RoleAdmin, nil, &store.AuditRow{Actor: envAdminActor,
+			Action: store.ActionUserAdd, Extra: map[string]any{auditKeyLogin: login, auditKeyRole: RoleAdmin, auditKeyBundles: grantNames(nil)}}); err != nil {
 			return wrap(op, err)
 		}
 		return nil
@@ -894,9 +901,9 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 	if err != nil {
 		return wrap(op, err)
 	}
-	if u.Role != store.RoleAdmin {
-		if err := s.repo.SetUserRole(ctx, u.ID, store.RoleAdmin, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserRole,
-			Extra: map[string]any{"login": u.Login, "role": store.RoleAdmin}}); err != nil {
+	if u.Role != RoleAdmin {
+		if err := s.repo.SetUserRole(ctx, u.ID, RoleAdmin, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserRole,
+			Extra: map[string]any{auditKeyLogin: u.Login, auditKeyRole: RoleAdmin}}); err != nil {
 			return wrap(op, err)
 		}
 	}
@@ -926,8 +933,8 @@ func (s *Service) ExpireSessions(ctx context.Context) (int, error) {
 }
 
 func (s *Service) userByLogin(ctx context.Context, login string) (*store.User, error) {
-	if !ValidLogin(login) {
-		return nil, fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
+	if err := refusedLogin(login); err != nil {
+		return nil, err
 	}
 	u, err := s.repo.GetUserByLogin(ctx, normalizeLogin(login))
 	if err != nil {
@@ -942,6 +949,11 @@ func (s *Service) publicUser(ctx context.Context, id string) (*store.User, error
 	if err != nil {
 		return nil, wrap("get user", err)
 	}
+	return withoutHash(u), nil
+}
+
+// withoutHash is a user as it is answered: without the hash the store holds for its password.
+func withoutHash(u *store.User) *store.User {
 	u.PasswordHash = ""
-	return u, nil
+	return u
 }
