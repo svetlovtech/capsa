@@ -1,0 +1,186 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa"
+)
+
+// The files `capsa serve start` keeps in the home, and the bounds of its log and of its two waits.
+const (
+	servePIDName = "serve.pid"
+	serveLogName = "serve.log"
+	serveLogOld  = "serve.log.1"
+
+	// serveLogMax bounds one log file. A file that would pass it is turned over first: serve.log.1 is the
+	// one before, and nothing is older.
+	serveLogMax = 4 << 20
+
+	// serveStartTimeout bounds the wait for the server's answer. A server that cannot reach its database
+	// ends by itself in half a minute; this waits for one that stands and says nothing.
+	serveStartTimeout = time.Minute
+	// serveStopTimeout bounds the wait for a stopped server's end: its own shutdown is bounded by ten seconds.
+	serveStopTimeout = 20 * time.Second
+	serveProbeEvery  = 250 * time.Millisecond
+	serveWaitEvery   = 50 * time.Millisecond
+
+	// serveDetachEnv names the log of a server `capsa serve start` started: the one mark by which the server
+	// knows it is not at a terminal. Its parent sets it; no env file is meant to carry it.
+	serveDetachEnv = "CAPSA_SERVE_LOG"
+)
+
+// serveRecord is what the pid file holds: the server's pid, and the moment its process started as the system
+// counts it. A pid is given to another process again once the first is gone; the moment of the start is not.
+type serveRecord struct {
+	pid   int
+	start int
+}
+
+// serveLog is the log of a server that is not at a terminal: one file, and one file before it.
+type serveLog struct {
+	mu   sync.Mutex
+	path string
+	f    *os.File
+	size int64
+}
+
+// newServeStartCmd is `capsa serve start`: the server of this home in a session of its own.
+func newServeStartCmd(c *cli) *cobra.Command {
+	return &cobra.Command{
+		Use:   "start",
+		Short: "Start the server of this home in a session of its own, and wait until it answers",
+		Args:  cobra.NoArgs,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			return c.load(cmd.Name())
+		},
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return startServer(c)
+		},
+	}
+}
+
+// newServeStopCmd is `capsa serve stop`: the server of the pid file ends in order.
+func newServeStopCmd(c *cli) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "Stop the server of this home and wait for its end",
+		Args:  cobra.NoArgs,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			return c.load(cmd.Name())
+		},
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return stopServer(c)
+		},
+	}
+}
+
+// serveHome is the home of the pid file and the log: the directory of the env file the configuration was
+// read from, else the default home.
+func (c *cli) serveHome() (string, error) {
+	if c.envFile.Path != "" {
+		return filepath.Dir(c.envFile.Path), nil
+	}
+	home, err := capsa.DefaultHome()
+	if err != nil {
+		return "", fmt.Errorf("the home of the server's files: %w", err)
+	}
+	return home, nil
+}
+
+// toServeLog sends what the server prints to the home's log, bounded, when `capsa serve start` started
+// it. The standard output and the standard error stay the files its parent opened: what the runtime
+// itself prints at the end of a process — a panic — reaches them.
+func (c *cli) toServeLog(path string) error {
+	if path == "" {
+		return nil
+	}
+	l, err := openServeLog(path)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	c.logger = serveLogger(&c.cfg, l)
+	return nil
+}
+
+// serveLogger is the configuration's logger, writing to w.
+func serveLogger(cfg *capsa.Config, w io.Writer) *slog.Logger {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		level = slog.LevelInfo
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	if cfg.LogFormat == "json" {
+		return slog.New(slog.NewJSONHandler(w, opts))
+	}
+	return slog.New(slog.NewTextHandler(w, opts))
+}
+
+// openServeLog opens the log for writing, turning a full file over first.
+func openServeLog(path string) (*serveLog, error) {
+	if err := turnServeLog(path); err != nil {
+		return nil, err
+	}
+	l := &serveLog{path: path}
+	if err := l.open(); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// turnServeLog makes the full file the one before: serve.log becomes serve.log.1, whatever stood there.
+func turnServeLog(path string) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Size() < serveLogMax) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the log %s: %w", path, err)
+	}
+	return os.Rename(path, serveLogOld) //nolint:wrapcheck // the system's own error names both files
+}
+
+func (l *serveLog) open() error {
+	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("the log %s: %w", l.path, err)
+	}
+	l.f = f
+	l.size = 0
+	if info, err := f.Stat(); err == nil {
+		l.size = info.Size()
+	}
+	return nil
+}
+
+// Write appends to the file, turning it over when the bound is at hand. One write longer than a file is
+// cut to its end: what a line says last is what a person looks for.
+func (l *serveLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.size > 0 && l.size+int64(len(p)) > serveLogMax {
+		if err := l.turn(); err != nil {
+			return 0, err
+		}
+	}
+	if len(p) > serveLogMax {
+		p = p[len(p)-serveLogMax:]
+	}
+	n, err := l.f.Write(p) //nolint:wrapcheck // the file's own error, under the path's name
+	l.size += int64(n)
+	return n, err
+}
+
+func (l *serveLog) turn() error {
+	_ = l.f.Close()
+	return l.open()
+}
