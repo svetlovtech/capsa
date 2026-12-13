@@ -46,6 +46,7 @@ var baseTables = []baseTable{
 	{"near_edges", `src_id IN (SELECT id FROM concepts WHERE bundle_id = $1)`},
 	{"task_notes", ofConcept},
 	{"concept_reads", ofConcept},
+	{"blobs", `bundle_id = $1`},
 	{"audit_log", `bundle_id = $1`},
 }
 
