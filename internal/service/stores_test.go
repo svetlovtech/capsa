@@ -18,6 +18,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
+	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -833,4 +834,63 @@ func TestWithTheSettingOffEveryStoreIsTheHome(t *testing.T) {
 		require.NoError(t, err)
 		assert.Same(t, home, st)
 	}
+}
+
+// wokenStore stands for a database of a base in the tests of the wake: it keeps the signal it was given, and
+// nothing else is asked of it.
+type wokenStore struct {
+	store.Store
+	wake *feedsignal.Signal
+}
+
+func (w *wokenStore) SetWake(sig *feedsignal.Signal) { w.wake = sig }
+
+// Every store the registry opens carries the change feed's signal: one set while a store stands open reaches it, and
+// one set before a store is opened is on it from its open — before any request writes through it.
+func TestEveryStoreTheRegistryOpensCarriesTheWake(t *testing.T) {
+	r := newRegistry()
+	var opened []*wokenStore
+	open := func(context.Context, string) (store.Store, error) {
+		w := &wokenStore{}
+		opened = append(opened, w)
+		return w, nil
+	}
+	ctx := t.Context()
+	_, err := r.p.get(ctx, baseIn("a", "db_a"), open)
+	require.NoError(t, err)
+	require.Len(t, opened, 1)
+	assert.Nil(t, opened[0].wake, "no signal was set: the store has none")
+
+	sig := feedsignal.New()
+	r.p.setWake(sig)
+	assert.Same(t, sig, opened[0].wake, "a store open when the signal is set takes it")
+
+	_, err = r.p.get(ctx, baseIn("b", "db_b"), open)
+	require.NoError(t, err)
+	require.Len(t, opened, 2)
+	assert.Same(t, sig, opened[1].wake, "a store opened after carries it from its open")
+}
+
+// Service.SetWake gives the signal to the home's store, with the setting off as with it on, and to the registry:
+// a store opened from then on carries it.
+func TestTheServiceSetsTheWakeOnTheHomeAndTheRegistry(t *testing.T) {
+	sig := feedsignal.New()
+	home := &wokenStore{}
+	(&Service{repo: home}).SetWake(sig)
+	assert.Same(t, sig, home.wake, "the setting off: the home's store alone")
+
+	r := newRegistry()
+	svc := &Service{repo: home, baseStores: r.p, cfg: Config{DatabasePerBase: true}}
+	var opened *wokenStore
+	svc.cfg.OpenDatabase = func(context.Context, string) (store.Store, error) {
+		opened = &wokenStore{}
+		return opened, nil
+	}
+	next := feedsignal.New()
+	svc.SetWake(next)
+	assert.Same(t, next, home.wake)
+	_, err := svc.storeOf(t.Context(), baseIn("own", "b_own_7f3a9c2e"))
+	require.NoError(t, err)
+	require.NotNil(t, opened)
+	assert.Same(t, next, opened.wake, "the store of a base's database carries the signal set on the service")
 }
