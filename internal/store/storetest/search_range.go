@@ -13,7 +13,7 @@ import (
 
 // CreatedRange is the suite of the created range on a search (store.Filter.CreatedAfter, CreatedBefore): what it
 // keeps, in both modes, and the token's restriction inside it.
-func CreatedRange(t *testing.T, open Dated) {
+func CreatedRange(t *testing.T, open DatedStore) {
 	t.Helper()
 	runRangeSuite(t, open, rangeBounds{
 		noun:       "created",
@@ -21,7 +21,9 @@ func CreatedRange(t *testing.T, open Dated) {
 		set: func(f *store.Filter, after, before time.Time) {
 			f.CreatedAfter, f.CreatedBefore = after, before
 		},
-		keeps:   keptBy,
+		get: func(f *store.Filter) (time.Time, time.Time) {
+			return f.CreatedAfter, f.CreatedBefore
+		},
 		ordered: true,
 	})
 }

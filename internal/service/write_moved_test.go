@@ -89,7 +89,7 @@ func (s *conflictedThenMoved) UpsertConceptsIn(ctx context.Context, _ []store.Co
 	if s.calls < writeAttempts {
 		return nil, 0, store.ErrVersionConflict
 	}
-	if _, err := s.MigrateBase(ctx, b, s.dsn, s.open, store.AuditRow{Actor: "cli:migrate-bases", Action: baseMigrateAction}); err != nil {
+	if _, err := s.MigrateBase(ctx, b, s.dsn, s.open, store.AuditRow{Actor: "cli:migrate-bases", Action: store.ActionBundleMigrate}); err != nil {
 		return nil, 0, err
 	}
 	return nil, 0, store.ErrMoved
@@ -136,7 +136,7 @@ func (s *movedOnRead) GetConceptOf(ctx context.Context, b *store.Bundle, _ strin
 	if s.moved {
 		return nil, store.ErrNotFound
 	}
-	if _, err := s.MigrateBase(ctx, b, s.dsn, s.open, store.AuditRow{Actor: "cli:migrate-bases", Action: baseMigrateAction}); err != nil {
+	if _, err := s.MigrateBase(ctx, b, s.dsn, s.open, store.AuditRow{Actor: "cli:migrate-bases", Action: store.ActionBundleMigrate}); err != nil {
 		return nil, err
 	}
 	s.moved = true

@@ -66,7 +66,7 @@ func newServeStartCmd(c *cli) *cobra.Command {
 		Short: "Start the server of this home in a session of its own, and wait until it answers",
 		Args:  cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return c.load(cmd.Name())
+			return c.load()
 		},
 		RunE: func(_ *cobra.Command, _ []string) error {
 			state, err := startServer(c)
@@ -90,7 +90,7 @@ func newServeStopCmd(c *cli) *cobra.Command {
 		Short: "Stop the server of this home and wait for its end",
 		Args:  cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return c.load(cmd.Name())
+			return c.load()
 		},
 		RunE: func(_ *cobra.Command, _ []string) error {
 			return stopServer(c)

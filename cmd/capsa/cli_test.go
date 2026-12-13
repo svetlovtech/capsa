@@ -134,7 +134,7 @@ func loadedCLI(t *testing.T) *cli {
 	clearSettings(t)
 	scratch(t)
 	c := &cli{}
-	require.NoError(t, c.load("stats"))
+	require.NoError(t, c.load())
 	return c
 }
 

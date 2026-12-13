@@ -54,7 +54,7 @@ func (s *Service) makeOwnBase(ctx context.Context, actor string, draft *store.Bu
 		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
 	// The base's log starts above the home's head: its first row is the making's, in both logs under one number.
-	if err := s.repo.StartOwnBase(ctx, st, row, store.AuditRow{Actor: actor, Action: "bundle.create"},
+	if err := s.repo.StartOwnBase(ctx, st, row, store.AuditRow{Actor: actor, Action: store.ActionBundleCreate},
 		map[string]any{"slug": b.Slug, "database": b.Database}); err != nil {
 		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
