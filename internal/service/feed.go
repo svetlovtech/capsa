@@ -24,13 +24,16 @@ const (
 )
 
 var (
+	// ErrFeedRefusal is the feed's refusal of the way a page was opened — a cursor, a number or a time that
+	// opens none: a usage error on every door, 400 on the API. Each refusal wraps it with its own words.
+	ErrFeedRefusal = errors.New("capsa: the feed cannot be opened so")
 	// ErrBadFeedCursor: the cursor is not a position this server issued — it does not decode, is of another
 	// listing or stands past its bound.
-	ErrBadFeedCursor = errors.New("capsa: the cursor is not one this server issued")
+	ErrBadFeedCursor = fmt.Errorf("%w: the cursor is not one this server issued", ErrFeedRefusal)
 	// ErrFeedTwoCursors: since and cursor are both given — one opens the feed.
-	ErrFeedTwoCursors = errors.New("capsa: since and cursor are both given: one opens the feed")
+	ErrFeedTwoCursors = fmt.Errorf("%w: since and cursor are both given — one opens the feed", ErrFeedRefusal)
 	// ErrFeedBareSince: over several logs a number other than 0 says not which log it is of.
-	ErrFeedBareSince = errors.New("capsa: over several logs since is 0 or absent — the page's own position leaves in cursor")
+	ErrFeedBareSince = fmt.Errorf("%w: over several logs since is 0 or absent — the page's own position leaves in cursor", ErrFeedRefusal)
 )
 
 // feedPlace is one log's entry in a position over several logs: the log, named by its database — "" the
@@ -337,8 +340,9 @@ func (s *Service) feedPageOver(ctx context.Context, dbs everyBase, bundleIDs []s
 		return nil, err
 	}
 	shown, hasMore := cutFeed(lists, limit)
-	advanceFeed(&pos, lists, shown)
 	page := &ChangePage{Changes: feedRowsOf(lists, shown), HasMore: hasMore || len(left) > 0}
+	page.from, page.logs, page.shown = FeedPosition{places: slices.Clone(pos.places)}, lists, shown
+	advanceFeed(&pos, lists, shown)
 	return feedCursorOf(page, pos)
 }
 

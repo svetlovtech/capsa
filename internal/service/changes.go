@@ -28,6 +28,22 @@ type ChangePage struct {
 	HasMore bool     `json:"has_more"`
 	// NextCursor is the page's position over several logs, where the next page opens; set there alone.
 	NextCursor string `json:"-"`
+	// Over several logs: where the page opened, its logs' pages and the rows it showed — for CursorAfter.
+	from  FeedPosition
+	logs  []feedList
+	shown []feedRow
+}
+
+// CursorAfter answers where the feed stands after the page's first n rows: a door that cuts a page by its
+// byte budget resumes there, not where the whole page ended. Over several logs it is the position moved past
+// the rows kept; over one log — where the nth row's number is the cursor — it is "".
+func (p *ChangePage) CursorAfter(n int) (string, error) {
+	if p.NextCursor == "" {
+		return "", nil
+	}
+	pos := p.from
+	advanceFeed(&pos, p.logs, p.shown[:min(max(n, 0), len(p.shown))])
+	return pos.encode()
 }
 
 type changePageJSON struct {
@@ -270,10 +286,10 @@ func (s *Service) ChangesCursor(ctx context.Context, tok *store.Token, since *in
 }
 
 // ErrFeedTimeCursor: a cursor beside since_time — two openings of the feed.
-var ErrFeedTimeCursor = errors.New("capsa: since_time and cursor are both given: one opens the feed — a cursor or a time")
+var ErrFeedTimeCursor = fmt.Errorf("%w: since_time and cursor are both given — one opens the feed", ErrFeedRefusal)
 
 // ErrFeedNewestCursor: the newest page is a read of its own, and goes without a cursor.
-var ErrFeedNewestCursor = errors.New("capsa: newest goes without a cursor")
+var ErrFeedNewestCursor = fmt.Errorf("%w: newest goes without a cursor", ErrFeedRefusal)
 
 // ChangesAtCursor is ChangesAt opened by a cursor too. A cursor beside the time is refused: one opens the
 // feed. Over several logs the seek — the row before the first at or after the time, or the head where no
