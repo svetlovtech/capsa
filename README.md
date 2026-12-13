@@ -24,7 +24,7 @@ The terms are in [the glossary](docs/glossary.md).
 
 Four things a reader can check:
 
-- **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out.
+- **Files.** A knowledge base is a directory of [OKF](https://okf.md) Markdown: typed concepts with YAML frontmatter and links. `capsa import` takes the directory in, and `capsa export` gives the same files back, byte for byte. Each concept's file comes back as it was stored; `index.md` is made again from the bundle's record, without the prose an imported one may have had, and `log.md` is not written. **capsa is the store**: an agent writes a concept, a task and a task's note into it with its tools, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out.
 - **No model in retrieval.** A search costs one embeddings call and a sort. A raw note becomes a concept by the agent's own work and its own tokens. No model stands between a note and its store; capsa records the decision.
 - **One binary, one database.** OKF Markdown bundles live in one PostgreSQL database — the concepts, the vectors and the words in it, where others run one store for each. `docker compose up -d` runs both, `capsa init` or the setup skill installs them, and one token connects an agent.
 - **Discipline.** Typed concepts and a linter of 56 rules. An audit feed lists every write (`memory_changes`), and no answer is larger than its budget (`CAPSA_MCP_MAX_RESULT_BYTES`).
@@ -37,6 +37,8 @@ To have an agent install capsa, give it [llms-install.md](llms-install.md): one 
 capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text by choice: Markdown goes in. A PDF, an image or a binary is read by the agent with its own tools, and the agent stores what it learned. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
 A PDF, a scan or an image is not an exception to wait for. Text extraction differs too much from one production to the next — a scanned invoice, a slide deck and a photographed whiteboard are each their own problem, and a team picks the engine that solves its own — for one built into capsa to serve many: it would make capsa heavier and retrieval no better. So the reading stays outside, and the doors are open. A tool of yours — an OCR engine, a PDF-to-Markdown converter, a pipeline of both — writes Markdown, and capsa takes it as it takes any concept. A file with OKF frontmatter goes in as it is; a plain one gets its frontmatter from an import with `--wrap` (the route's `wrap`). A directory goes in at once with `capsa import --dir` or `POST /api/v1/bundles/{slug}/import`; one file with `memory_store` over MCP or `PUT /api/v1/bundles/{slug}/concepts/{path}`. The file itself is not stored: keep it where it is and name its place in the concept.
+
+capsa beside mem0, Zep and Basic Memory — each as its own documents state it, every fact with its link and the day it was read — is in [docs/compare.md](docs/compare.md).
 
 ## Get capsa
 
