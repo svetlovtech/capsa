@@ -120,13 +120,11 @@ func holds(mountPoint, dir string) bool {
 	return mountPoint == "/" || dir == mountPoint || strings.HasPrefix(dir, mountPoint+"/")
 }
 
-// unescapeMount is a mount point as the table writes it: a space and a
-// backslash are three octal digits.
+// unescapeMount is a mount point as the table writes it: read in one pass,
+// left to right — an escape is three octal digits after a backslash, replaced
+// by its character, and what a pass writes it never reads again.
 func unescapeMount(s string) string {
-	for esc, ch := range map[string]string{`\040`: " ", `\011`: "\t", `\012`: "\n", `\134`: `\`} {
-		s = strings.ReplaceAll(s, esc, ch)
-	}
-	return s
+	return strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`).Replace(s)
 }
 
 // encryptionOption: an encrypted ZFS dataset or a bcachefs volume says so in
