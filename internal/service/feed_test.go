@@ -45,8 +45,8 @@ func feedStep(logs feedLogs, p FeedPosition, limit int, leftOut ...string) ([]st
 		}
 		lists = append(lists, feedList{log: log, rows: rows})
 	}
-	shown, hasMore := cutFeed(lists, limit)
-	advanceFeed(&p, lists, shown)
+	shown, hasMore := feedChange.cut(lists, limit)
+	feedChange.advance(&p, lists, shown)
 	return feedRowsOf(lists, shown), hasMore || len(leftOut) > 0, p
 }
 
@@ -386,7 +386,7 @@ func TestCursorAfterMovesACopyOfThePagesPosition(t *testing.T) {
 		}
 		lists = append(lists, feedList{log: log, rows: rows})
 	}
-	shown, hasMore := cutFeed(lists, 6)
+	shown, hasMore := feedChange.cut(lists, 6)
 	require.False(t, hasMore)
 	page := &ChangePage{Changes: feedRowsOf(lists, shown), NextCursor: "a position", from: from, logs: lists, shown: shown}
 	// The entries after the first rows: a log's last row among them, or its opening entry when it has none there.

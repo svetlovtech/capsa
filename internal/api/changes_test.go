@@ -2,11 +2,14 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -300,6 +303,91 @@ func TestAdminChangesTakesACursor(t *testing.T) {
 			r := call(t, h, methodGET, tc.path, tc.bearer, "")
 			assert.Equal(t, http.StatusBadRequest, r.status, r.raw)
 			assert.Contains(t, r.raw, tc.words)
+		})
+	}
+}
+
+// The kept shapes of the audit route's answers over one log: as they were before the route took a cursor.
+type keptAuditFirst struct {
+	Audit []store.AuditEntry `json:"audit"`
+	Next  int64              `json:"next"`
+}
+
+type keptAuditPage struct {
+	Audit   []store.AuditEntry `json:"audit"`
+	Next    int64              `json:"next"`
+	HasMore bool               `json:"has_more"`
+}
+
+// keptBytes says the route's answer is the kept shape's bytes over the same rows.
+func keptBytes(t *testing.T, raw string, shape any) {
+	t.Helper()
+	require.NoError(t, json.Unmarshal([]byte(raw), shape))
+	again, err := json.Marshal(shape)
+	require.NoError(t, err)
+	assert.Equal(t, string(again), strings.TrimSpace(raw), "byte for byte the kept shape")
+}
+
+// Over one log — every base in the home — the audit route answers as it always did, byte for byte: a request
+// without cursor is the first page, the newest rows with next and no has_more; one with an integer since is the
+// page after it, with next and has_more. No answer carries a position.
+func TestAdminAuditAnswersOneLogAsItAlwaysDid(t *testing.T) {
+	svc, h, admin, _ := loggedAPI(t)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
+	require.NoError(t, err)
+	putNote(t, svc, tok, slugOps, "notes/a", "first")
+	putNote(t, svc, tok, slugOps, "notes/b", "second")
+
+	for name, path := range map[string]string{
+		"the first page":        urlAudit,
+		"the first page, cut":   urlAudit + "?limit=1",
+		"from the beginning":    urlAudit + "?since=0",
+		"cut by the limit":      urlAudit + "?since=0&limit=2",
+		"past the last row":     urlAudit + "?since=999999",
+		"a cursor past the log": urlAudit + "?since=" + strconv.FormatInt(1<<40, 10),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, methodGET, path, admin, "")
+			require.Equal(t, http.StatusOK, r.status, r.raw)
+			if name == "the first page" || name == "the first page, cut" {
+				keptBytes(t, r.raw, &keptAuditFirst{})
+			} else {
+				keptBytes(t, r.raw, &keptAuditPage{})
+			}
+			assert.NotContains(t, r.raw, "next_cursor", "no position over one log")
+		})
+	}
+}
+
+// The audit route takes the feed's cursor as the two doors of the feed do: over one log a position the feed
+// issued is read as the home's number, and the page since gives answers; one that does not decode, or beside
+// since, or beside since_time, is 400 — never read as a position, never one of the two ignored.
+func TestAdminAuditTakesTheFeedsCursor(t *testing.T) {
+	svc, h, admin, _ := loggedAPI(t)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
+	require.NoError(t, err)
+	putNote(t, svc, tok, slugOps, "notes/a", "first")
+
+	// A position at the beginning of every log: over one log the home's 0.
+	cursor, err := (&service.FeedPosition{}).Cursor()
+	require.NoError(t, err)
+	byCursor := call(t, h, methodGET, urlAudit+"?cursor="+cursor, admin, "")
+	require.Equal(t, http.StatusOK, byCursor.status, byCursor.raw)
+	bySince := call(t, h, methodGET, urlAudit+"?since=0", admin, "")
+	assert.Equal(t, bySince.raw, byCursor.raw, "a cursor over one log is the log's number")
+	assert.NotContains(t, byCursor.raw, "next_cursor")
+
+	for name, path := range map[string]string{
+		"since beside cursor":           urlAudit + "?since=0&cursor=" + cursor,
+		"a cursor that does not decode": urlAudit + "?cursor=not-a-position",
+		"since_time beside cursor":      urlAudit + "?since_time=2026-12-13T00:00:00Z&cursor=" + cursor,
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, path, admin, "").status)
 		})
 	}
 }
