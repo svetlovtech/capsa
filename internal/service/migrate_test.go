@@ -461,7 +461,7 @@ func TestATasksClaimAndRenewalThatWaitForABaseMoveLandInTheBasesDatabase(t *test
 			return err
 		}},
 		{name: "a renewal", slug: "older-renew", claimed: true, wait: func(ctx context.Context, slug string) error {
-			_, err := svc.RenewTask(ctx, worker, slug, "tasks/one", "")
+			_, err := svc.RenewTask(ctx, worker, slug, "tasks/one")
 			return err
 		}},
 		{name: "a reorder", slug: "older-reorder", rank: 50_000, wait: func(ctx context.Context, slug string) error {
@@ -515,7 +515,7 @@ func TestATasksClaimAndRenewalThatWaitForABaseMoveLandInTheBasesDatabase(t *test
 				// holder's renewal is granted.
 				_, err = svc.ClaimTask(ctx, worker, tc.slug, "tasks/one", "")
 				assert.ErrorIs(t, err, ErrTaskClaimed, "the lease stands in the base's database")
-				_, err = svc.RenewTask(ctx, worker, tc.slug, "tasks/one", "")
+				_, err = svc.RenewTask(ctx, worker, tc.slug, "tasks/one")
 				assert.NoError(t, err, "the holder renews it in the base's database")
 				return
 			}
@@ -591,7 +591,7 @@ func TestARenewalWhoseBaseMovedAfterTheTasksReadIsMadeInTheBasesDatabase(t *test
 		_, err := svc.MigrateBases(ctx, "cli:migrate-bases", []string{slug}, true)
 		return err
 	}
-	_, err = svc.RenewTask(ctx, worker, slug, "tasks/one", "")
+	_, err = svc.RenewTask(ctx, worker, slug, "tasks/one")
 	require.NoError(t, err, "the renewal is made again in the base's database, never answered as a lease lost")
 	require.ErrorIs(t, seam.answered, store.ErrMoved, "the home's store named the move, with no concept of the base left to find it by")
 	assert.Zero(t, homeConcepts(t, home, slug))
@@ -665,15 +665,15 @@ func TestALeaseIsReleasedInTheBasesDatabaseWhenItsBaseMovedAfterTheTasksRead(t *
 		transition func(ctx context.Context, slug string) error
 	}{
 		{name: "a release", slug: "window-release", status: okf.TaskOpen, transition: func(ctx context.Context, slug string) error {
-			_, err := svc.ReleaseTask(ctx, worker, slug, "tasks/one", "")
+			_, err := svc.ReleaseTask(ctx, worker, slug, "tasks/one")
 			return err
 		}},
 		{name: "a completion", slug: "window-complete", status: okf.TaskDone, transition: func(ctx context.Context, slug string) error {
-			_, err := svc.CompleteTask(ctx, worker, slug, "tasks/one", "")
+			_, err := svc.CompleteTask(ctx, worker, slug, "tasks/one")
 			return err
 		}},
 		{name: "a failure", slug: "window-fail", status: okf.TaskFailed, transition: func(ctx context.Context, slug string) error {
-			_, err := svc.FailTask(ctx, worker, slug, "tasks/one", "", "it did not work")
+			_, err := svc.FailTask(ctx, worker, slug, "tasks/one", "it did not work")
 			return err
 		}},
 	}
@@ -871,7 +871,7 @@ func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
 		{name: "a completion", slug: "window-close", claimed: true,
 			move: func(moved func() error) { afterRead.armed.Store(true); afterRead.moved = moved },
 			transition: func(ctx context.Context, slug string) error {
-				_, err := svc.CompleteTask(ctx, worker, slug, "tasks/one", "")
+				_, err := svc.CompleteTask(ctx, worker, slug, "tasks/one")
 				return err
 			},
 			want: ErrTaskNotClaimed,
@@ -886,7 +886,7 @@ func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
 				leases, err := repo.ListTaskLeases(ctx, b.ID)
 				require.NoError(t, err)
 				assert.Len(t, leases, 1, "the lease is where the move took it")
-				_, err = svc.CompleteTask(ctx, worker, slug, "tasks/one", "")
+				_, err = svc.CompleteTask(ctx, worker, slug, "tasks/one")
 				require.NoError(t, err, "the next request completes in the base's database")
 				leases, err = repo.ListTaskLeases(ctx, b.ID)
 				require.NoError(t, err)

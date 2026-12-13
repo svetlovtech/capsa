@@ -217,9 +217,9 @@ func (s *Service) undoClaim(ctx context.Context, repo store.Store, b *store.Bund
 
 // RenewTask extends the lease of a task the token holds to now + the lease length; no version is
 // written. Only the token that claimed may: another token gets ErrForbidden, and a lease that ran out
-// is not extended — claim again. The holder argument is ignored: a lease keeps its holder. A renewal that
+// is not extended — claim again. The lease keeps its holder. A renewal that
 // waited for a move of the base is made again in the base's database (onMoved).
-func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ClaimedTask, error) {
+func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ClaimedTask, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
@@ -261,7 +261,7 @@ type ReleasedTask struct {
 
 // ReleaseTask gives an in_progress task back: status open as a new version, the lease released.
 // Only the holder may; the janitor does the same, without a holder, for a worker that died.
-func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
+func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
 	out, err := s.releaseTaskWith(ctx, tok, slug, conceptPath, "")
 	if err != nil {
 		return nil, err

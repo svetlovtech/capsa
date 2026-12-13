@@ -321,7 +321,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 
 	// Once the task is free, its release wrote what the file says of the status: the file alone
 	// changed since the last import, and it lands — the body and the dependency.
-	_, err = svc.ReleaseTask(t.Context(), holder, "kb", "tasks/held", "")
+	_, err = svc.ReleaseTask(t.Context(), holder, "kb", "tasks/held")
 	require.NoError(t, err)
 	released := f.get(t, "tasks/held")
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))

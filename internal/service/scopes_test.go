@@ -51,10 +51,10 @@ func TestScopeMatrix(t *testing.T) {
 				"task":                 func() error { _, err := svc.TaskCreate(t.Context(), tok, slug, TaskInput{Title: "t"}); return err },
 				"claim":                func() error { _, err := svc.ClaimTask(t.Context(), tok, slug, "tasks/b", ""); return err },
 				"claim next":           func() error { _, err := svc.ClaimNextTask(t.Context(), tok, slug, "", ""); return err },
-				"renew":                func() error { _, err := svc.RenewTask(t.Context(), tok, slug, "tasks/a", ""); return err },
-				"complete":             func() error { _, err := svc.CompleteTask(t.Context(), tok, slug, "tasks/a", ""); return err },
-				"fail":                 func() error { _, err := svc.FailTask(t.Context(), tok, slug, "tasks/a", "", "x"); return err },
-				"release":              func() error { _, err := svc.ReleaseTask(t.Context(), tok, slug, "tasks/a", ""); return err },
+				"renew":                func() error { _, err := svc.RenewTask(t.Context(), tok, slug, "tasks/a"); return err },
+				"complete":             func() error { _, err := svc.CompleteTask(t.Context(), tok, slug, "tasks/a"); return err },
+				"fail":                 func() error { _, err := svc.FailTask(t.Context(), tok, slug, "tasks/a", "x"); return err },
+				"release":              func() error { _, err := svc.ReleaseTask(t.Context(), tok, slug, "tasks/a"); return err },
 				"lint fix":             func() error { _, _, err := svc.FixBundle(t.Context(), tok, slug, true); return err },
 			}
 			for call, do := range calls {

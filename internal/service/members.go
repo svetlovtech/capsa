@@ -111,7 +111,7 @@ func (s *Service) SetMemberGrant(ctx context.Context, actor, slug, login, level 
 	}
 	g := Grant{Slug: slug, Level: level, Groups: own}
 	err = s.repo.SetUserBundleGrant(ctx, u.ID, store.Grant{ID: b.ID, Level: level, Groups: own}, handOf(by),
-		&store.AuditRow{Actor: actor, Action: store.ActionMemberSet, Extra: map[string]any{"slug": slug, "login": u.Login, "bundles": []string{g.String()}}})
+		&store.AuditRow{Actor: actor, Action: store.ActionMemberSet, Extra: map[string]any{"slug": slug, "login": u.Login, auditKeyBundles: []string{g.String()}}})
 	if err != nil {
 		return nil, wrapGrant("set the grant of "+u.Login+" on "+slug, err)
 	}

@@ -126,7 +126,7 @@ func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string,
 	// The row is written in the token's request; the value exists once, so a token that could not be
 	// recorded is not minted at all. The audit detail carries the prefix — an identifier, like the
 	// scopes — and never the value.
-	extra := map[string]any{"scopes": scopes, "bundles": ids, "prefix": plaintext[:mintPrefixLen]}
+	extra := map[string]any{"scopes": scopes, auditKeyBundles: ids, "prefix": plaintext[:mintPrefixLen]}
 	if len(tools) > 0 {
 		extra["tools"] = tools // the audit detail carries identifiers, never a secret
 	}

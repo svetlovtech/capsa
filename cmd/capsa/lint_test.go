@@ -588,7 +588,7 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.Equal(t, 1, exitCode(err), "a dry run that would change something exits 1")
 	assert.Contains(t, out, "would fix (nothing written; rerun with --yes):\n  tasks/held: add title from the first heading\n")
 
-	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/held", "")
+	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/held")
 	require.NoError(t, err)
 	out, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", "--yes")
 	require.NoError(t, err, "the task is free: the fix lands")
