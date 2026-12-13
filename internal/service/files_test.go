@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -106,4 +108,51 @@ func TestAFileRefusedStoresNothing(t *testing.T) {
 	_, err = f.svc.PutFile(ctx, tok, f.slug, "note.txt", "", "text/plain", 6, counting)
 	assert.ErrorIs(t, err, ErrForbidden)
 	assert.Zero(t, counting.reads, "not a byte was read")
+}
+
+// A bundle without a Document is exported and imported as it was before the door: the export of the bundle an
+// export was imported into is the first export, byte for byte.
+func TestABundleWithoutADocumentExportsAndImportsByteForByte(t *testing.T) {
+	svc, _ := newService(t, nil)
+	src, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	_, err = svc.ImportBundle(t.Context(), "import", src, "smoke", false, false)
+	require.NoError(t, err)
+	first := t.TempDir()
+	_, err = svc.ExportBundle(t.Context(), "smoke", first, false)
+	require.NoError(t, err)
+	was := treeOf(t, first)
+	require.NotEmpty(t, was)
+
+	again := writeFiles(t, nil)
+	for rel, data := range was {
+		if data == nil {
+			continue
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(again, rel)), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(again, rel), data, 0o600))
+	}
+	_, err = svc.ImportBundle(t.Context(), "import", again, "copy", false, false)
+	require.NoError(t, err)
+	second := t.TempDir()
+	_, err = svc.ExportBundle(t.Context(), "copy", second, false)
+	require.NoError(t, err)
+	assert.Equal(t, was, treeOf(t, second), "the export of the bundle without a Document, byte for byte")
+}
+
+// The Document a stored file became lints clean in the store, as the file lints clean on disk: no error, no warning.
+func TestLintBundleIsCleanOnAStoredDocument(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	_, err := f.svc.CreateBundle(ctx, "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
+	_, err = putFile(f, "docs/deploy.txt", "text/plain; charset=utf-8", "The deploy flow", content, bytes.NewReader(content))
+	require.NoError(t, err)
+
+	rep, err := f.svc.LintBundle(ctx, token(t, f.svc, store.ScopeRead), f.slug, okf.LintOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, rep.Files)
+	assert.Zero(t, rep.Errors, "%v", keysOf(rep))
+	assert.Zero(t, rep.Warnings, "%v", keysOf(rep))
 }
