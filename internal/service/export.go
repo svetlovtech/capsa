@@ -166,6 +166,15 @@ func (s *Service) ExportBundleTo(ctx context.Context, slug string, since *int64,
 	if err != nil {
 		return err
 	}
+	// A collision is refused before the first byte (refuseCollision): the window is walked once into nothing,
+	// and only where a path it carries stands under files/<sha256>/.
+	paths, err := carriedPaths(ctx, repo, b, w)
+	if err != nil {
+		return err
+	}
+	if err := refuseCollision(func(d *drySink) error { return s.writeDelta(ctx, repo, b, d, w) }, paths); err != nil {
+		return err
+	}
 	// Removed is never null in the entry: an archive that removed nothing says so with an empty list.
 	head := ExportHead{Since: w.since, Cursor: w.cursor, Whole: w.whole, Removed: []string{}}
 	head.Removed = append(head.Removed, slices.Collect(maps.Keys(w.gone))...)
@@ -190,6 +199,24 @@ func (s *Service) exportWholeTo(ctx context.Context, repo store.Store, b *store.
 	rows, err := repo.ListConceptContents(ctx, b.Slug)
 	if err != nil {
 		return fmt.Errorf("export bundle: %w", err)
+	}
+	// A collision is refused before the first byte (refuseCollision): the rows are walked once into nothing,
+	// and only where one of their paths stands under files/<sha256>/.
+	paths := make([]string, 0, len(rows))
+	for i := range rows {
+		paths = append(paths, rows[i].Path)
+	}
+	k := &exportWalk{repo: repo, b: b, seen: map[string]bool{}}
+	if err := refuseCollision(func(d *drySink) error {
+		k.e = d
+		for i := range rows {
+			if err := k.concept(ctx, &rows[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, paths); err != nil {
+		return err
 	}
 	if err := sink.Begin(ExportHead{Cursor: cursor, Removed: []string{}}); err != nil {
 		return fmt.Errorf("export bundle: %w", err)

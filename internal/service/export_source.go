@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
+	"slices"
+	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -24,6 +27,12 @@ const SourceDir = "files"
 
 // SourceName is a source's name under an export's root: SourceDir and the SHA-256 of its bytes.
 func SourceName(sum string) string { return SourceDir + "/" + sum }
+
+// ErrSourcePath is a collision in an export: a concept stands under files/<sha256>/ and a Document's source
+// goes to files/<sha256>. One path cannot be a file and a directory, and an export omits neither: the export
+// of the bundle ends with it, an export into a directory at the write and one that streams before its first
+// byte (refuseCollision).
+var ErrSourcePath = errors.New("a directory stands where a Document's source goes; a concept under it and the source cannot share one path")
 
 // sourceHashOf is the hash of the source a concept's file names, as an export reads a stored row
 // (sourceSum); a file that does not parse names none.
@@ -46,6 +55,89 @@ func validSourceHash(sum string) bool {
 		}
 	}
 	return true
+}
+
+// sourceDirOf is the name a concept's path stands under files/<name>/ when the name is a SHA-256 as a source
+// is named: the path a Document's source of that hash takes in an export, where it cannot stand with the
+// concept under it.
+func sourceDirOf(p string) (string, bool) {
+	first, rest, split := strings.Cut(p, "/")
+	if !split || first != SourceDir {
+		return "", false
+	}
+	name, _, under := strings.Cut(rest, "/")
+	if !under || !validSourceHash(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// drySink is an export's walk into nothing: it names the files and the sources the walk carries, and writes
+// none. A walk made into it asks of the store what the export asks — no more, no less — so what it names is
+// what an archive would hold.
+type drySink struct {
+	files   []string
+	sources []string
+}
+
+func (d *drySink) file(c store.ConceptContent) error { //nolint:gocritic // exportSink's signature: one walk feeds every sink alike
+	d.files = append(d.files, c.Path)
+	return nil
+}
+func (d *drySink) source(sum string, _ *store.BlobMeta, _ io.Reader) error {
+	d.sources = append(d.sources, sum)
+	return nil
+}
+func (d *drySink) index(*store.Bundle, []indexEntry) error { return nil }
+func (d *drySink) remove(string) error                     { return nil }
+
+// refuseCollision ends an export that streams when what it carries holds a collision (ErrSourcePath): such
+// an archive is one the import refuses, and an answer that has begun has no status to give. So the walk is
+// made once more, into nothing, before the first byte — and only where a path the export carries stands under
+// files/<sha256>/: a bundle with no such concept is asked nothing more.
+func refuseCollision(walk func(*drySink) error, paths []string) error {
+	if !slices.ContainsFunc(paths, func(p string) bool {
+		_, ok := sourceDirOf(p)
+		return ok
+	}) {
+		return nil
+	}
+	var d drySink
+	if err := walk(&d); err != nil {
+		return err
+	}
+	for _, sum := range d.sources {
+		for _, p := range d.files {
+			if dir, ok := sourceDirOf(p); ok && dir == sum {
+				return fmt.Errorf("export bundle: %s: %w", SourceName(sum), ErrSourcePath)
+			}
+		}
+	}
+	return nil
+}
+
+// carriedPaths names the concepts an export in step with the feed carries: those the feed changed and a
+// delete did not take away, or — a change of the whole bundle — every concept the store holds, whose paths
+// are the store's to say.
+func carriedPaths(ctx context.Context, repo store.Store, b *store.Bundle, w *exportWindow) ([]string, error) {
+	if !w.whole {
+		var paths []string
+		for _, p := range slices.Sorted(maps.Keys(w.paths)) {
+			if !w.gone[p] {
+				paths = append(paths, p)
+			}
+		}
+		return paths, nil
+	}
+	list, err := repo.ListConcepts(ctx, b.Slug, "", true)
+	if err != nil {
+		return nil, fmt.Errorf("export bundle: %w", err)
+	}
+	paths := make([]string, 0, len(list))
+	for i := range list {
+		paths = append(paths, list[i].Path)
+	}
+	return paths, nil
 }
 
 // exportWalk is one export's walk over its sink: a concept's file through the sink and, after a Document's,
@@ -96,7 +188,7 @@ func writeSource(root *os.Root, sum string, size int64, r io.Reader, changedOnly
 	// A concept under files/<sha256>/ and a Document's source cannot share one path: the export of the
 	// bundle ends here, by name — nothing of it is omitted silently.
 	if info, err := root.Lstat(rel); err == nil && info.IsDir() {
-		return false, fmt.Errorf("write %s: a directory stands where a Document's source goes; a concept under it and the source cannot share one path", rel)
+		return false, fmt.Errorf("write %s: %w", rel, ErrSourcePath)
 	}
 	if err := root.MkdirAll(SourceDir, 0o750); err != nil {
 		return false, fmt.Errorf("create the files directory: %w", err)

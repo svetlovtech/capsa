@@ -117,6 +117,63 @@ func TestWriteSourceNamesADirectoryWhereTheSourceGoes(t *testing.T) {
 	}
 }
 
+// The archive of a bundle where a concept stands under files/<sha256>/ and a Document's source of that hash is
+// held is refused before its first byte — whole, and in step with the feed where the window carries both —
+// naming the path as an export into a directory does; the sink's Begin is never called, since an answer that
+// has begun has no status to give. A window that carries the concept alone carries no collision, and is answered.
+func TestTheArchiveOfACollisionIsRefusedBeforeItsFirstByte(t *testing.T) {
+	f := newServiceFixture(t)
+	file, _ := withDocument(t, f, "docs/run.txt")
+	ctx := t.Context()
+	tok := token(t, f.svc, store.ScopeRead, store.ScopeWrite)
+	source := SourceName(file.SHA256)
+	other := SourceName(sumOf([]byte("a source the store does not hold")))
+	_, _, err := f.svc.PutConcept(ctx, tok, f.slug, other+"/note", "---\ntype: Note\n---\na concept under the path\n")
+	require.NoError(t, err, "a concept under files/<another 64-hex name>/ is a valid path")
+	afterOther, err := f.svc.FeedHead(ctx, f.slug)
+	require.NoError(t, err)
+	_, _, err = f.svc.PutConcept(ctx, tok, f.slug, source+"/note", "---\ntype: Note\n---\na concept under the path\n")
+	require.NoError(t, err, "the path is a valid one")
+
+	for name, since := range map[string]*int64{"a whole export": nil, "the window that carries the Document and the concept": new(int64)} {
+		t.Run(name, func(t *testing.T) {
+			s := &begunSink{}
+			err := f.svc.ExportBundleTo(ctx, f.slug, since, s)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrSourcePath)
+			assert.ErrorContains(t, err, source+": a directory stands where a Document's source goes")
+			assert.False(t, s.begun, "the answer never began")
+		})
+	}
+
+	// The Document is before this window: its source is not in the archive, and the concept's file is carried alone.
+	s := newSink()
+	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, &afterOther, s))
+	assert.Equal(t, []string{source + "/note.md", "index.md"}, s.names)
+}
+
+// A concept under files/<64 hex>/ where the store holds no source of that hash is no collision: the archive
+// carries it — whole, and in the window that names it — as any concept's file.
+func TestAConceptUnderAnotherHexDirectoryIsExported(t *testing.T) {
+	f := newServiceFixture(t)
+	file, content := withDocument(t, f, "docs/run.txt")
+	ctx := t.Context()
+	cursor, err := f.svc.FeedHead(ctx, f.slug)
+	require.NoError(t, err)
+	other := SourceName(sumOf([]byte("a source the store does not hold")))
+	_, _, err = f.svc.PutConcept(ctx, token(t, f.svc, store.ScopeRead, store.ScopeWrite), f.slug, other+"/note", "---\ntype: Note\n---\na concept under the path\n")
+	require.NoError(t, err)
+
+	s := newSink()
+	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, nil, s))
+	assert.Equal(t, []string{"docs/run.md", SourceName(file.SHA256), other + "/note.md", "index.md"}, s.names)
+	assert.Equal(t, content, s.files[SourceName(file.SHA256)])
+
+	s = newSink()
+	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, &cursor, s))
+	assert.Equal(t, []string{other + "/note.md", "index.md"}, s.names)
+}
+
 // failingReader fails on the first read: a source that holds is not read.
 type failingReader struct{}
 

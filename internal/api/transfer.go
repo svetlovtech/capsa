@@ -71,7 +71,8 @@ const importBodyDoc = "A tar archive in gzip of the bundle directory, as capsa e
 const exportBodyDoc = "A tar archive in gzip: .capsa/export.json first — since, the cursor asked; cursor, the head of the change feed " +
 	"when it was read, where the next export starts; whole, whether the feed showed a change of the whole bundle; removed, the paths of " +
 	"the concepts a delete took away — then each concept's <path>.md exactly as capsa export writes it and index.md, in path order, " +
-	"and after a Document's file its source under files/<sha256>, once a hash — as large as its files. The vectors sidecar is not carried."
+	"and after a Document's file its source under files/<sha256>, once a hash — as large as its files. The vectors sidecar is not carried. A bundle where a concept " +
+	"stands under files/<sha256>/ while a Document's source goes to files/<sha256> is refused — 409, before the archive's first byte: one path cannot be a file and a directory."
 
 // importBundle stores the archive in the body as the bundle's import, the query being the command's flags.
 // The body is unpacked into a private temporary directory and the import runs there unchanged: the lint and

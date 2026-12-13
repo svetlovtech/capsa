@@ -16,6 +16,15 @@ a delta's (`--since`) alike; a delta carries the source of every Document
 whose row is in the window. A Document whose source the store does not hold
 exports as its text alone, and nothing is written under `files/` for it.
 
+**A collision.** A concept may stand under `files/<sha256>/` — the path is a
+valid one — while a Document's source of that hash goes to `files/<sha256>`:
+one path cannot be a file and a directory. An export omits neither: it refuses
+the bundle whole and names the path. A directory's export refuses at the
+write; the archive of the HTTP API refuses before its first byte — 409, whole
+and with `--since`. A window that carries the concept without the Document's
+source is answered, and a concept under another 64-hex name, one no source of
+the bundle has, is no collision.
+
 **On an import.** The import takes a source back by the hash: a blob the store
 holds is not written again, and one the directory holds is stored. The store
 refuses bytes that are not what their hash names, whole. The type a source
