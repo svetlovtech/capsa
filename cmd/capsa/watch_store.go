@@ -253,10 +253,11 @@ func (w *watch) getJSON(ctx context.Context, route string, q url.Values, into an
 }
 
 // take walks the export's archive: the files of the removed concepts, then each entry — a concept's file, or
-// a Document's source under files/<sha256>, written into the folder as capsa export against a server writes
-// one and carried back with the folder's archive. An archive that is not what the route answers ends the
-// pass with nothing more written.
+// a Document's source under files/<sha256>, written into the folder under the Document's own name
+// (watch_name.go). An archive that is not what the route answers ends the pass with nothing more written.
 func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, synced map[string]string, rows map[string]*change, c *storeCounts) error {
+	n := w.namingOf(now, synced, c)
+	defer n.over()
 	for _, p := range head.Removed {
 		if !plainPath(p) {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute(apiExportMeta+" names a path that is not a concept's"))
@@ -287,18 +288,16 @@ func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, syn
 		if err != nil {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("it ends early"))
 		}
-		if _, source := service.SourceOf(hdr.Name); source {
+		if sum, source := service.SourceOf(hdr.Name); source {
 			if hdr.Typeflag != tar.TypeReg || hdr.Size > maxSource {
 				return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("a source that is not one of the route's"))
 			}
-			written, err := w.takeSource(hdr.Name, hdr.Size, tr)
-			if err != nil {
+			// A source is no concept's file: nothing is compared, nothing is sent back. It is named
+			// under the Document whose file named it (watch_name.go).
+			if err := n.take(sum, hdr.Size, tr); err != nil {
 				return fmt.Errorf("watch %s: %w", w.slug, err)
 			}
-			if written {
-				c.written++
-			}
-			continue // a source is no concept's file: nothing is compared, nothing is sent back
+			continue
 		}
 		if hdr.Typeflag != tar.TypeReg || !entryName(hdr.Name) || hdr.Size > maxEntry {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("an entry that is not one of the route's"))
@@ -312,6 +311,9 @@ func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, syn
 		}
 		if err := w.takeFile(hdr.Name, data, now, synced, rows[hdr.Name], c); err != nil {
 			return err
+		}
+		if err := n.note(hdr.Name, data); err != nil {
+			return fmt.Errorf("watch %s: %w", w.slug, err)
 		}
 	}
 }
@@ -622,25 +624,20 @@ func (w *watch) root() (*os.Root, error) {
 	return rt, nil
 }
 
-// takeSource writes a Document's source the export carries into the folder, as an export into a directory
-// writes one: streamed from the archive, held whole by nobody, and left alone when the one there has the
-// hash's bytes. It says whether a file was written.
-func (w *watch) takeSource(name string, size int64, r io.Reader) (bool, error) {
-	rt, err := w.root()
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = rt.Close() }()
-	written, err := service.PutSource(rt, name, size, r)
-	if err != nil {
-		return false, fmt.Errorf("%s: %w", name, err)
-	}
-	return written, nil
-}
-
 // write puts a concept's file into the folder as an editor saves: a temporary file beside it — a dot-file
 // the walk never takes — renamed over, so a reader never sees half a note. The directories it needs are made.
 func (w *watch) write(name string, data []byte) error {
+	return w.writeFrom(name, func(f *os.File) error {
+		if _, err := f.Write(data); err != nil {
+			return fmt.Errorf("the bytes: %w", err)
+		}
+		return nil
+	})
+}
+
+// writeFrom is write with the bytes given by put, read from wherever they stand — a concept's file whole,
+// a source's stream. A put that fails takes its file with it.
+func (w *watch) writeFrom(name string, put func(*os.File) error) error {
 	rt, err := w.root()
 	if err != nil {
 		return err
@@ -660,7 +657,7 @@ func (w *watch) write(name string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("making %s: %w", tmp, err)
 	}
-	if _, err = f.Write(data); err == nil {
+	if err = put(f); err == nil {
 		err = f.Close()
 	} else {
 		_ = f.Close()
@@ -675,8 +672,6 @@ func (w *watch) write(name string, data []byte) error {
 	return nil
 }
 
-// trash takes a file of the folder to .trash/ under its own path — or under the first name that is free
-// there — so nothing already in it is ever erased.
 func (w *watch) trash(name string) error {
 	rt, err := w.root()
 	if err != nil {

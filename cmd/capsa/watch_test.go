@@ -310,7 +310,8 @@ func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeExport is an export's archive as the route answers it: its entry first, then index.md and each
-// concept's file in path order.
+// concept's file in path order — a Document's followed by its source under files/<sha256> when the store
+// holds it, once a hash.
 func writeExport(w io.Writer, store map[string]string, head service.ExportHead) error {
 	zw := gzip.NewWriter(w)
 	tw := tar.NewWriter(zw)
@@ -326,9 +327,20 @@ func writeExport(w io.Writer, store map[string]string, head service.ExportHead) 
 	if err == nil {
 		err = put(apiIndex, []byte("# kb\n"))
 	}
+	seen := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(store)) {
-		if err == nil {
-			err = put(name, []byte(store[name]))
+		if err != nil {
+			break
+		}
+		if _, source := service.SourceOf(name); source {
+			continue // carried after its Document's file
+		}
+		err = put(name, []byte(store[name]))
+		if sum, ok := documentSource(name, []byte(store[name])); err == nil && ok && !seen[sum] {
+			if source, held := store[service.SourceName(sum)]; held {
+				seen[sum] = true
+				err = put(service.SourceName(sum), []byte(source))
+			}
 		}
 	}
 	if err == nil {

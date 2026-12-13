@@ -255,3 +255,25 @@ func TestWatchSendsAFailedSourceAgain(t *testing.T) {
 	assert.Equal(t, files[:4], files[4:], "the same bytes again, in the same order")
 	st.close()
 }
+
+// A state file written before sources were held loads as it did — `refused` absent is whole — and the
+// pass writes it back: the version stands, and a refused hash is written only when there is one.
+func TestWatchLoadsAnOlderStateFile(t *testing.T) {
+	st := syncSetup(t)
+	older := `{"version":` + strconv.Itoa(watchStateVersion) + `,"cursor":1,"files":{"a.md":` + strconv.Quote(st.sumOf(t, "a.md")) +
+		`,"specs/spec.pdf":` + strconv.Quote(sumOfBytes([]byte(watchSources["specs/spec.pdf"]))) + `},"remote":{}}`
+	require.NoError(t, os.WriteFile(st.statePath(), []byte(older), 0o600))
+	st.put(t, watchSources)
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	// notes/b.md the export brought since the cursor, as the folder holds it: it is the store's own.
+	assert.Contains(t, out.stderr, "watch kb: 3 sent, 3 unchanged, 0 failed, ", "what the state holds is not sent again")
+	state, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+	assert.Equal(t, watchStateVersion, state.Version)
+	assert.Empty(t, state.Refused)
+	written, err := os.ReadFile(st.statePath())
+	require.NoError(t, err)
+	assert.NotContains(t, string(written), `"refused"`, "an empty map is written as nothing: an older file writes back whole")
+	st.close()
+}
