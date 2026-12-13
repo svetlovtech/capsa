@@ -76,11 +76,11 @@ Non-goals:
 
 - A model on a write (§3): an agent stores while the session lives, and no
   worker of capsa's consolidates or rewrites behind an LLM endpoint.
-- Files and assets (PDF, images) and text extraction — by choice: capsa takes Markdown,
-  the agent reads the rest with its own tools and stores what it learned. An OCR engine
-  of capsa's own is ruled out for the same reason (§7): extraction differs from one
-  production to the next, and a tool of the operator's brings its Markdown to the doors
-  every writer uses.
+- Files and assets: a file goes in through the HTTP API as written, its text is read by
+  a reader of its format — never a model — and becomes a `Document` that keeps the source's
+  hash (§7). An OCR engine of capsa's own is ruled out for the same reason: extraction of a
+  scan differs from one production to the next, and a tool of the operator's brings its text
+  to the doors every writer uses.
 - Restoring an old version: `memory_get` reads one (`version`) and a write stores what was
   read — the agent's act, not a tool's, by choice.
 - Typed relations in OKF (the spec defers them).
@@ -340,6 +340,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | 2026-12-03 | No latent memory tokens | Useful only to the model whose embedding space they were trained for; capsa hands text to any model ([arXiv:2610.21375v3](https://arxiv.org/abs/2610.21375)) | Soft tokens in a decoder's embedding space |
 | 2026-12-11 | An `llms.txt` at the root is the first page a web chat reads: what capsa is, its documents by section, and what capsa is not (the convention of llmstxt.org, v2.1, read 2026-12-11) | A web chat's first answer should be capsa's own words; a store's facts drift when everything else is read before them | Leaving the repository without one: a web chat answers from whatever a crawler cached last |
 | 2026-12-12 | A PDF, a scan or an image is read outside capsa: no OCR engine and no text extraction of its own | Extraction differs from one production to the next — a scanned invoice, a slide deck and a photographed whiteboard are each their own problem — so one built in would serve few and make capsa heavier, and retrieval no better. A tool of the operator's writes Markdown and comes in through `capsa import`, `memory_store` or the HTTP API (§6) | An OCR engine of capsa's own |
+| 2026-12-13 | A file is stored as written through the HTTP API, and its text — read by a reader of its format, never a model — becomes a `Document`; no OCR is capsa's | The row above moved: the documents were asked to stand in PostgreSQL beside their text. A source sent once is kept by its hash, and what a reader made of it is searched as any concept's. A scan or a picture stays the operator's — a reader of capsa's would serve few and read nothing where it matters | A file read by a model; an OCR engine of capsa's; a multipart body |
 
 **Why the BM25 is pg_textsearch's.** Both extensions capsa needs, pgvector and
 pg_textsearch, are under the PostgreSQL Licence — the database's own, a
@@ -455,9 +456,9 @@ the lint. The answers are as they were — the shape, the order and the figures
 - The reranker stage, opt-in — done (§3).
 - `memory_edit` on one section with a version check — done, with the change
   feed.
-- Files and assets: blobs, upload, text extraction — not planned, by choice: the agent
-  reads a file with its own tools and stores what it learned. An external extractor does the same through the
-  import, `memory_store` and the API (§7).
+- Files and assets — done: a file goes in through the HTTP API as written, its text —
+  read by no model — becomes a concept `type: Document` that keeps its source's hash; no OCR
+  is capsa's (§7).
 - Tasks: concepts of type `Task` with a claim under a lease — done (§9,
   [tasks.md](tasks.md)).
 - stdio transport (`capsa mcp`), the admin console, the OKF linter
