@@ -415,8 +415,17 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   start it changes one thing: the parameter `shared_preload_libraries`, said before
   it is written; it never restarts and never signals the server — the packages of the
   two extensions and the restart are the administrator's. The role it makes may log in
-  and nothing more (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`) and owns its
-  database. The superuser's address serves this one preparation and is kept nowhere:
+  and make a database (`NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION`) and owns its
+  database. `CREATEDB` is what a base in a database of its own needs
+  (`CAPSA_DATABASE_PER_BASE`, on by default), and it gives that role no way into a
+  database of another's on the instance: on the image the repository pins (PostgreSQL
+  17.12, measured on 2026-12-13) the role may neither copy one it does not own —
+  `CREATE DATABASE … TEMPLATE <another's>` is refused — nor alter or drop it, and
+  connected to one it reads no table of another's and creates nothing in it; what it may
+  do is make databases of its own, which take the server's disk (`CREATE DATABASE` and
+  §21.2, PostgreSQL 17 docs, read on 2026-12-13). `off` is the way of an installation
+  that wants no wider right: every base lives then in the home. The superuser's address
+  serves this one preparation and is kept nowhere:
   no file, no log, no error and no summary carries it.
 - **Under the shipped settings the server's log carries no parameter of capsa's
   statements.** Where the repository starts the database, the compose file's server
