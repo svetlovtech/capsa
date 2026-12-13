@@ -97,22 +97,19 @@ func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID 
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	var ords []int
-	var texts []string
-	for i := range pending {
-		ords, texts = append(ords, pending[i].Ord), append(texts, s.chunkInput(&pending[i]))
-	}
-	if len(ords) == 0 {
+	if len(pending) == 0 {
 		return nil
+	}
+	texts := make([]string, len(pending))
+	for i := range pending {
+		texts[i] = s.chunkInput(&pending[i])
 	}
 	vecs, err := s.embed.Embed(ctx, texts, embed.Document)
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	if _, err := repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.chunkIdentity(), ords, vecs); err != nil {
-		return fmt.Errorf("index concept: %w", err)
-	}
-	return nil
+	_, _, err = s.storeVectors(ctx, repo, pending, vecs)
+	return wrap("index concept", err)
 }
 
 // indexProbe is how many chunks one by one a failed batch is retried before the provider is taken for
