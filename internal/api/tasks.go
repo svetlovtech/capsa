@@ -199,7 +199,7 @@ func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.RenewTask(service.WithCaller(r.Context(), callerOf(r)), actorToken(r), slug, req.Path, req.Holder)
+	task, err := h.svc.RenewTask(service.WithCaller(r.Context(), callerOf(r)), actorToken(r), slug, req.Path)
 	respond(w, claimed(r, task), err)
 }
 
@@ -225,7 +225,7 @@ func (h *Handler) transition(w http.ResponseWriter, r *http.Request, run func(co
 
 func (h *Handler) completeTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
-		return h.svc.CompleteTask(ctx, tok, slug, path, "")
+		return h.svc.CompleteTask(ctx, tok, slug, path)
 	})
 }
 
@@ -239,7 +239,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := h.svc.FailTask(r.Context(), actorToken(r), slug, req.Path, "", req.Reason)
+	v, err := h.svc.FailTask(r.Context(), actorToken(r), slug, req.Path, req.Reason)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -285,13 +285,13 @@ func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
 // claimed one is cancelled by the token that holds it.
 func (h *Handler) cancelTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
-		return h.svc.CancelTask(ctx, tok, slug, path, "")
+		return h.svc.CancelTask(ctx, tok, slug, path)
 	})
 }
 
 func (h *Handler) reopenTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
-		return h.svc.ReopenTask(ctx, tok, slug, path, "")
+		return h.svc.ReopenTask(ctx, tok, slug, path)
 	})
 }
 
