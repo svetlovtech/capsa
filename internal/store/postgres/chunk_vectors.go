@@ -66,7 +66,8 @@ const adoptedOnly = ` AND NOT EXISTS (SELECT 1 FROM meta WHERE name = '` + embed
 
 // setVectors is one statement of a transaction that holds the adoption's lock: each chunk named takes its vector
 // and the model that made it, and leaves the page of the pending — only while the concept stands at the version,
-// the chunk is pending for the model, and no adoption replaced the model (adoptedOnly). A chunk that takes
+// the chunk is pending for the model — by the rule or by its flag: an adoption flags a vector of another width
+// whatever its recorded model, which the rule alone leaves out — and no adoption replaced the model (adoptedOnly). A chunk that takes
 // nothing here is the adopted model's to make again, and the next pass lists it. The count is the chunks it set.
 func setVectors(ctx context.Context, tx *sql.Tx, op string, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
 	if len(ords) == 0 {
@@ -76,7 +77,7 @@ func setVectors(ctx context.Context, tx *sql.Tx, op string, conceptID int64, ver
 	res, err := tx.ExecContext(ctx, `UPDATE chunks k SET embedding = v.vec, embedding_model = $3, pending = false, queued = NULL
 		FROM unnest($4::int[], $5::vector[]) AS v(ord, vec)
 		WHERE k.concept_id = $1 AND k.ord = v.ord AND $2 = (SELECT c.version FROM concepts c WHERE c.id = $1)
-			AND `+fmt.Sprintf(chunkPending, "k", 3)+fmt.Sprintf(adoptedOnly, 3),
+			AND (`+fmt.Sprintf(chunkPending, "k", 3)+` OR k.pending)`+fmt.Sprintf(adoptedOnly, 3),
 		conceptID, version, model, ords, vectorArray(vecs))
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", op, mapErr(err))
