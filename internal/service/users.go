@@ -656,7 +656,7 @@ func (s *Service) isEnvAdmin(login string) bool {
 	return s.cfg.EnvAdmin != "" && normalizeLogin(login) == s.cfg.EnvAdmin
 }
 
-// AddUser makes a user as an admin, given no bundle: the way every user was made before roles were recorded.
+// AddUser is a seam the tests read: AddUserAs with the role admin and no base.
 func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
 	return s.AddUserAs(ctx, actor, login, password, store.RoleAdmin, nil)
 }

@@ -31,10 +31,9 @@ var ErrInvalidTokenName = errors.New("invalid token name")
 // refuses it, so the form stays the revoke's alone.
 var revokedNameForm = regexp.MustCompile(regexp.QuoteMeta(store.RevokedMark) + `[0-9a-f]{8}$`)
 
-// CreateToken issues a bearer token and returns its value once: a token of the installation's tool
-// groups. A name a live token has is ErrExists, and nothing is minted.
+// CreateToken is a seam the tests read: the installation's token, of every tool group and with no life of its own.
 func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
-	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
+	return s.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles})
 }
 
 // The two names the server's rule reads in a tool group list: core is within memory, and memory
@@ -88,16 +87,12 @@ func toolGroupsOn(list []string) []string {
 // ErrInvalidToolGroup is a token's tool group that is no group's name.
 var ErrInvalidToolGroup = errors.New("invalid tool group")
 
-// CreateTokenWithGroups is CreateToken with the token's own tool groups (Token.ToolGroups, `token create
-// --tools`): the catalog the token is shown is the installation's groups met with these; nil or empty is
-// the installation's. The names are trimmed, sorted, deduplicated and each must be one of TokenGroups.
+// CreateTokenWithGroups is a seam the tests read: CreateToken with the token's own tool groups.
 func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
-	return s.CreateTokenWithExpiry(ctx, actor, name, scopes, bundles, tools, nil)
+	return s.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools})
 }
 
-// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt is when the token runs out,
-// refused from then on as a revoked one is. Nil is no expiry. A moment that has passed is ErrInvalidExpiry, and
-// nothing is minted. An expiry is never edited: revoke the token and mint another.
+// CreateTokenWithExpiry is a seam the tests read: CreateToken with the token's own tool groups and its life.
 func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string, scopes, bundles, tools []string, expiresAt *time.Time) (string, *store.Token, error) {
 	return s.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools, ExpiresAt: expiresAt})
 }
@@ -361,8 +356,7 @@ func (s *Service) ListTokensAs(ctx context.Context, sess *store.Session) ([]stor
 	return slices.DeleteFunc(tokens, func(t store.Token) bool { return t.UserID != sess.UserID }), nil
 }
 
-// RevokeToken revokes a token as an administrator — the command line's, a bearer of the admin scope —
-// to whom every token's revoke is open. The name it held is free from here on.
+// RevokeToken is a seam the tests read: RevokeTokenAs with no session, an administrator's.
 func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
 	return s.RevokeTokenAs(ctx, nil, actor, id)
 }
@@ -394,7 +388,7 @@ func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) err
 		if !tok.Active() {
 			return nil // revoked before the revoke freed names: nothing to write
 		}
-		return s.RevokeToken(ctx, actor, tok.ID)
+		return s.RevokeTokenAs(ctx, nil, actor, tok.ID)
 	case !errors.Is(err, store.ErrNotFound):
 		return wrap("revoke token", err)
 	}
