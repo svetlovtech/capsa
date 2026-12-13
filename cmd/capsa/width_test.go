@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -27,7 +28,7 @@ func widthProvider(t *testing.T) {
 			Dimensions int      `json:"dimensions"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req) //nolint:errchkjson // a test double answers whatever it is asked
-		vectors, err := embed.NewFake(req.Dimensions).Embed(r.Context(), req.Input, embed.Document)
+		vectors, err := embedtest.NewFake(req.Dimensions).Embed(r.Context(), req.Input, embed.Document)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			return

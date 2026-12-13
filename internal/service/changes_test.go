@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -116,7 +116,7 @@ func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 // writes of one concept are two rows with two versions. It does not show what is not a change of
 // knowledge — a token, an empty bundle's creation, a lint run's summary, a no-op write.
 func TestChangesShowsWhatChanged(t *testing.T) {
-	svc, _ := newService(t, embed.NewFake(store.VectorDim))
+	svc, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	page, err := svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
@@ -312,7 +312,7 @@ func TestChangesDeletes(t *testing.T) {
 // its body — is in the database, and in no page. Identifiers and versions
 // only, whatever was written.
 func TestChangesOpenNothing(t *testing.T) {
-	svc, _ := newService(t, embed.NewFake(store.VectorDim))
+	svc, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	writer := token(t, svc, store.ScopeWrite)
 	const marker = "FEED-91cc-content-never-in-a-page"
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", notePathA, "---\ntype: Note\ntitle: "+marker+"\n---\n"+marker+"\n")

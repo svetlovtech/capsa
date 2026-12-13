@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -298,7 +299,7 @@ func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
 		f.all = append(f.all, b)
 		return b, nil
 	}
-	f.svc = New(f.home, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
+	f.svc = New(f.home, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
 	t.Cleanup(func() { _ = f.svc.CloseBaseStores() })
 	return f
 }
@@ -326,7 +327,7 @@ func (f *everyBaseFixture) heldNow() int {
 // flakyProvider is an embeddings provider that counts its calls and fails its first: what a search over several
 // databases must read as one outcome, never as one database's vectors and another's words.
 type flakyProvider struct {
-	*embed.Fake
+	*embedtest.Fake
 	calls atomic.Int64
 }
 
@@ -358,7 +359,7 @@ func TestASearchMakesTheQueryVectorOnceForEveryDatabase(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := everyBaseOf(t, rows...)
-			p := &flakyProvider{Fake: embed.NewFake(store.VectorDim)}
+			p := &flakyProvider{Fake: embedtest.NewFake(store.VectorDim)}
 			if !tc.failsFirst {
 				_, _ = p.Embed(t.Context(), nil, embed.Query) // the failed call is spent before the search
 			}

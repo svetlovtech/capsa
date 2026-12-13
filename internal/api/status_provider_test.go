@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -27,7 +28,7 @@ func (p renamedProvider) Name() string { return "other-model" }
 // all pending, the totals unchanged.
 func TestAdminStatusWithAProvider(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
@@ -77,7 +78,7 @@ func TestAdminStatusWithAProvider(t *testing.T) {
 	// The same repo under another model's name: a vector of another known
 	// model is never ranked — none indexed, every one stale — and the row
 	// waits whole, its chunks unchanged.
-	svc2 := service.New(repo, renamedProvider{embed.NewFake(store.VectorDim)}, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc2 := service.New(repo, renamedProvider{embedtest.NewFake(store.VectorDim)}, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	handler2 := NewHandler(svc2)
 	h2 := http.NewServeMux()
 	handler2.Register(h2)
@@ -112,7 +113,7 @@ func TestAdminStatusWithAProvider(t *testing.T) {
 // for each class the last indexing pass failed by — absent before any pass and after a pass that
 // embedded everything it tried — while `embeddings` stays true, since a provider is configured.
 func TestAdminStatusNamesTheProviderFailureByClassAlone(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc := service.New(teststore.Store(t), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()

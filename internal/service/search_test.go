@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
@@ -39,7 +40,7 @@ func seedMany(t *testing.T, svc *Service, n int) {
 // The answer honours the limit asked for: 0 is the default, anything else is clamped
 // to 1..MaxLimit (the tool schema promises 1–50).
 func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc := quietService(t, fake, Config{})
 	seedMany(t, svc, 60)
 	reader := token(t, svc, store.ScopeRead)
@@ -69,7 +70,7 @@ func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
 func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	// The reranker sees the candidate pool, never the limit.
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
-	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
+	svc := quietService(t, embedtest.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	seedMany(t, svc, 60)
 	reader := token(t, svc, store.ScopeRead)
 	for _, limit := range []int{1, 5} {
@@ -83,7 +84,7 @@ func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	// The diversifier keeps its window on the real paths: three concepts of several equal
 	// chunks each answer three hits of five asked for — one a concept; a page of fewer
 	// distinct concepts ends shorter than the limit.
-	plain := quietService(t, embed.NewFake(store.VectorDim), Config{})
+	plain := quietService(t, embedtest.NewFake(store.VectorDim), Config{})
 	writer := token(t, plain, store.ScopeWrite)
 	body := strings.Repeat("Деплой идёт через ansible. ", 200)
 	require.Greater(t, len(chunkInputs(body)), 2, "a long body is several chunks")
@@ -240,7 +241,7 @@ func TestAKeyOfASearchStateCarriesTheBase(t *testing.T) {
 	assert.Equal(t, []string{"kb/one#0", "own/uno#0"}, named(diversify(hits, 4)), "a chunk of each stays")
 	assert.Equal(t, []string{"kb/one", "own/uno"}, hitKeys(hits), "the log's keys name each base")
 
-	svc := New(nil, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	st := searchState{mode: ModeHybrid, hits: hits, vecScore: map[hitKey]float32{{bundle: "a", concept: 1, ord: 0}: 0.9}}
 	res := svc.hitsView(st, time.Now())
 	placed := make([]string, 0, len(res.Hits))
@@ -418,7 +419,7 @@ func TestDiversifyKeepsTheRankOfEveryFile(t *testing.T) {
 // paths and `limit: 3` answers three, on the vector leg and on the word leg. A hit's text is
 // one chunk as the chunker made it.
 func TestSearchPageHoldsOneChunkAConcept(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc := quietService(t, fake, Config{})
 	writer := token(t, svc, store.ScopeWrite)
 	one := strings.Repeat("Деплой ansible alpha beta gamma delta. ", 24) + "\n"
@@ -493,7 +494,7 @@ func TestOnePerConcept(t *testing.T) {
 // order sends one chunk, and the other candidates are other concepts.
 func TestSearchRerankerSeesOneChunkPerConcept(t *testing.T) {
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
-	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
+	svc := quietService(t, embedtest.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	writer := token(t, svc, store.ScopeWrite)
 	// One long concept whose every chunk carries the query's rare word, so its
 	// chunks rank ahead of the short concepts' — more than twenty of them.
@@ -543,7 +544,7 @@ const stopChunk = "STOP-CHUNK-7d2"
 // calls holds the size of every call; off: the marker refuses nothing; cancel: the call at ends
 // the caller's time.
 type picky struct {
-	*embed.Fake
+	*embedtest.Fake
 	calls  []int
 	off    bool
 	cancel context.CancelFunc
@@ -590,7 +591,7 @@ func poisonBundle(t *testing.T, svc *Service) *store.Bundle {
 // it fails, the pass tries that batch one chunk at a time, stores what it takes, and leaves
 // the chunk pending for the next pass, not for the rest of this one. The result counts it.
 func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
-	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
+	picky := &picky{Fake: embedtest.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
 	b := poisonBundle(t, svc)
 
@@ -632,7 +633,7 @@ func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
 // the first indexProbe chunks alone, not after all of them: nothing could be stored, and every
 // text alone against an endpoint that times out would cost three timeouts. The chunks stay pending.
 func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
-	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
+	picky := &picky{Fake: embedtest.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
 	root := writeFiles(t, map[string]string{
 		fileNameA: "---\ntype: Note\ntitle: A\n---\n" + paragraph(t, "") + "\n" + paragraph(t, ""),
@@ -672,7 +673,7 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 // The caller's own time ends the pass at once: with the batch, or with a
 // chunk tried alone, nothing more is asked for, and what was stored stands.
 func TestIndexPassEndsWithTheCallersContext(t *testing.T) {
-	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
+	picky := &picky{Fake: embedtest.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
 	b := poisonBundle(t, svc)
 

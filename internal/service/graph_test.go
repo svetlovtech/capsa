@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -243,7 +243,7 @@ func TestGraphLeavesAnUnknownStatusOut(t *testing.T) {
 // the same, and a limit leaves out an edge with an end outside the view. Not asked for, the answer
 // carries neither.
 func TestGraphAnswersTheNearEdgesWhenAsked(t *testing.T) {
-	svc, _ := newService(t, embed.NewFake(1024))
+	svc, _ := newService(t, embedtest.NewFake(1024))
 	graphFixture(t, svc, "ops")
 	reader := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeRead}}
 	drawn := map[string]bool{notePathA: true, notePathB: true, "notes/c": true, "notes/hub": true, "notes/d": true, "notes/e": true, "notes/f": true}
@@ -316,7 +316,7 @@ func TestGraphAnswersTheNearEdgesWhenAsked(t *testing.T) {
 // The near edges are asked through the same read as the stars: a bundle the token may not read answers
 // ErrNoBundle, like an unknown one, and its own answers them.
 func TestGraphKeepsAForeignBundleUnreadWhenNearIsAsked(t *testing.T) {
-	svc, repo := newService(t, embed.NewFake(1024))
+	svc, repo := newService(t, embedtest.NewFake(1024))
 	graphFixture(t, svc, "ops")
 	graphFixture(t, svc, "beta")
 	other, err := repo.GetBundle(t.Context(), "ops")

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -58,7 +58,7 @@ func TestSearchCutsAQueryOverItsBound(t *testing.T) {
 // had, and asks the provider with the cut text — a smaller request than the
 // refusal let through. One at the bound answers without the field.
 func TestASearchAnswersTheCut(t *testing.T) {
-	provider := &countingProvider{Provider: embed.NewFake(store.VectorDim)}
+	provider := &countingProvider{Provider: embedtest.NewFake(store.VectorDim)}
 	svc, _ := newService(t, provider)
 	reader := token(t, svc, store.ScopeRead)
 
