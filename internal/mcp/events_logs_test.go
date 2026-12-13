@@ -112,33 +112,32 @@ func eventKey(eventID string, data map[string]any) string {
 	return log + "/" + eventID
 }
 
-// intPtr is a number of one log as a cursor gives it.
-func intPtr(n int64) *int64 { return &n }
-
 // pollCursor reads a number of one log and a position's text over several logs; anything else is refused as not
 // issued, as a number's shape that is not one always was.
 func TestPollCursorReadsANumberAndAPosition(t *testing.T) {
 	var pos service.FeedPosition
-	pos.Set("", 12)
-	pos.Set("base_ops", 7)
-	text, err := pos.Encode()
+	pos.Move("", 12)
+	pos.Move("base_ops", 7)
+	text, err := pos.Cursor()
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name, cursor string
-		given        bool
-		since        *int64
-		position     string
-		refused      bool
+		// given says the cursor was sent — a string, empty or not —; null and absent are one, a nil pointer.
+		given bool
+		// number is the cursor's number when it is a number's, and byNumber says it is one.
+		number   int64
+		byNumber bool
+		position string
+		refused  bool
 	}{
-		// Null and absent are one here: the transport reads null as a nil pointer.
-		{"null or absent", "", false, nil, "", false},
-		{"zero: the beginning of every log", "0", true, intPtr(0), "", false},
-		{"a number of one log", "12", true, intPtr(12), "", false},
-		{"a position over several logs", text, true, nil, text, false},
-		{"an empty string", "", true, nil, "", true},
-		{"a cursor of words", "head", true, nil, "", true},
-		{"digits and a letter", "12x", true, nil, "", true},
-		{"a negative cursor", "-1", true, nil, "", true},
+		{"null or absent", "", false, 0, false, "", false},
+		{"zero: the beginning of every log", "0", true, 0, true, "", false},
+		{"a number of one log", "12", true, 12, true, "", false},
+		{"a position over several logs", text, true, 0, false, text, false},
+		{"an empty string", "", true, 0, false, "", true},
+		{"a cursor of words", "head", true, 0, false, "", true},
+		{"digits and a letter", "12x", true, 0, false, "", true},
+		{"a negative cursor", "-1", true, 0, false, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var raw *string
@@ -154,12 +153,11 @@ func TestPollCursorReadsANumberAndAPosition(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.position, cursor)
-			switch {
-			case tc.since == nil:
-				assert.Nil(t, since)
-			default:
+			if tc.byNumber {
 				require.NotNil(t, since)
-				assert.Equal(t, *tc.since, *since)
+				assert.Equal(t, tc.number, *since)
+			} else {
+				assert.Nil(t, since)
 			}
 		})
 	}
@@ -202,7 +200,7 @@ func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 	// From the beginning, a page of one row at a time: every row once.
 	_, _, whole := pollCall(t, e, `{"name":"memory.changed","cursor":"0"}`)
 	require.Nil(t, whole.Error)
-	var every []string
+	every := make([]string, 0, len(whole.Result.Events))
 	for _, event := range whole.Result.Events {
 		every = append(every, eventKey(event.EventID, event.Data))
 	}
@@ -226,7 +224,7 @@ func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 			break
 		}
 	}
-	var once []string
+	once := make([]string, 0, len(seen))
 	for key, count := range seen {
 		assert.Equal(t, 1, count, "a row shown twice: "+key)
 		once = append(once, key)

@@ -4,19 +4,19 @@ package service
 // (docs/mcp.md §6a) holds a position a stream and moves it by the pages it reads. The feed's own page changes
 // nothing here: every way below is the position's, as changes.go and feed.go read and write it.
 
-// DecodeFeedPosition reads a cursor the feed issued: one that does not decode, is of another listing or stands past
+// ReadFeedPosition reads a cursor the feed issued: one that does not decode, is of another listing or stands past
 // its bound is ErrBadFeedCursor, never read as a position.
-func DecodeFeedPosition(s string) (FeedPosition, error) { return decodeFeedPosition(s) }
+func ReadFeedPosition(s string) (FeedPosition, error) { return decodeFeedPosition(s) }
 
-// Encode is the position as a cursor: the base64url of a JSON object, not signed. One whose cursor stands past
+// Cursor is the position as a cursor: the base64url of a JSON object, not signed. One whose cursor stands past
 // MaxFeedCursorBytes is ErrFeedCursorBound — never answered for the decoder to refuse.
-func (p FeedPosition) Encode() (string, error) { return p.encode() }
+func (p FeedPosition) Cursor() (string, error) { return p.encode() }
 
-// After is the number a log's page is read after: 0 for a log the position does not know.
-func (p FeedPosition) After(log string) int64 { return p.after(log) }
+// ReadAfter is the number a log's page is read after: 0 for a log the position does not know.
+func (p FeedPosition) ReadAfter(log string) int64 { return p.after(log) }
 
-// Set moves a log's entry to a number, or makes its entry.
-func (p *FeedPosition) Set(log string, after int64) { p.set(log, after) }
+// Move moves a log's entry to a number, or makes its entry.
+func (p *FeedPosition) Move(log string, after int64) { p.set(log, after) }
 
 // Below moves each entry of p to the lesser number of its own and other's — a log one of the two does not know is
 // read from its beginning there, which is the lesser number: the position a group of readers is read from, so that

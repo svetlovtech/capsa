@@ -193,7 +193,7 @@ func pollCursor(raw *string) (since *int64, cursor string, err error) {
 	if seq, ok := feedNumber(*raw); ok {
 		return &seq, "", nil
 	}
-	if _, err := service.DecodeFeedPosition(*raw); err != nil {
+	if _, err := service.ReadFeedPosition(*raw); err != nil {
 		return nil, "", eventsError(jsonrpc.CodeInvalidParams, nil)
 	}
 	return nil, *raw, nil
