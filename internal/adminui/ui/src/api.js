@@ -98,3 +98,47 @@ export async function raw(method, url, body) {
   if (res.status === 401) sessionEnded()
   return { status: res.status, contentType: res.headers.get('Content-Type'), text }
 }
+
+// probe sends one GET and answers what its headers say — the status, the
+// content type and the length — keeping no body: one that answered is
+// released unread, and one that refused is read for its detail, answered as
+// error, an ApiError. The session is told as on every route: a 401 ends it,
+// and a 403 or a 404 reads it again.
+export async function probe(url) {
+  let res
+  try {
+    res = await fetch(url, { credentials: 'same-origin' })
+  } catch {
+    throw new ApiError(0, detailOf(null, 0))
+  }
+  let data = null
+  if (res.ok) {
+    try {
+      await res.body?.cancel()
+    } catch {
+      // The bytes are the door's to release.
+    }
+  } else {
+    let text
+    try {
+      text = await res.text()
+    } catch {
+      // The answer broke off before its detail could be read.
+      throw new ApiError(0, detailOf(null, 0))
+    }
+    try {
+      data = JSON.parse(text)
+    } catch {
+      // An answer that is not JSON: its status says what it is.
+    }
+  }
+  if (res.status === 401) sessionEnded()
+  if (res.status === 403 || res.status === 404) sessionRefused(res)
+  return {
+    ok: res.ok,
+    status: res.status,
+    type: res.headers.get('Content-Type'),
+    length: res.headers.get('Content-Length'),
+    error: res.ok ? null : new ApiError(res.status, detailOf(data, res.status), res.headers.get('Retry-After')),
+  }
+}

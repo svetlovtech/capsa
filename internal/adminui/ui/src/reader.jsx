@@ -5,7 +5,7 @@
 // unsafe-inline, and ui_test.go guards the bundle).
 import { Fragment, useEffect, useId, useState } from 'react'
 import { Link } from './router.jsx'
-import { api } from './api.js'
+import { probe } from './api.js'
 import { Failure } from './ui.jsx'
 
 // browseTo is the route of a concept in the browser, under the console's
@@ -474,77 +474,44 @@ function grouped(n) {
   return /^\d+$/.test(String(n)) ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : String(n ?? '')
 }
 
-// useSource is a Document's source, learned by the reader itself — the pages
-// pass a body and not the frontmatter. The concept's view gives the two keys;
-// the door of files is asked for the type and the size alone, its bytes
-// released unread. A hash the door does not know is said, not hidden; a door
-// that failed is said apart from the concept, whose read is the page's own,
-// with the way to ask it again. The first render draws nothing of it: a
-// concept that is not a Document never asks the door.
-function useSource(slug, path, body) {
+// useSource is a Document's source. The page read the concept with the body,
+// and hands its frontmatter: the two keys name the source, and the door of
+// files is the reader's one request — asked for the type and the size alone,
+// its bytes released unread. A hash the door does not know is said, not
+// hidden; a door that failed is said apart from the concept, which is the
+// page's own read, with the way to ask the door again. The first render draws
+// nothing of it: a concept that is not a Document never asks the door.
+function useSource(slug, path, frontmatter, body) {
   const [source, setSource] = useState(null)
   const [attempt, again] = useState(0)
   useEffect(() => {
     setSource(null)
-    if (!slug || !path) return undefined
+    const keys = sourceKeys(frontmatter)
+    if (!slug || !path || !keys) return undefined
     let live = true
     const base = `/api/admin/bundles/${encodeURIComponent(slug)}`
-    const concept = `${base}/concepts/${String(path).split('/').map(encodeURIComponent).join('/')}`
-    const ask = async () => {
-      let keys
-      try {
-        const view = await api.get(concept)
-        if (!live) return
-        keys = sourceKeys(splitFile(view.content).frontmatter)
-        if (!keys) return
-      } catch {
-        // The page's own reads say a failure of the server; this one adds nothing.
-        return
-      }
-      // From here a failure is the original's own: the concept was read.
-      let answer
-      try {
-        const res = await fetch(`${base}/files/${keys.sha256}`, { credentials: 'same-origin' })
-        if (res.ok) {
-          try {
-            await res.body?.cancel()
-          } catch {
-            // The bytes are the door's to release.
-          }
-          answer = { type: res.headers.get('Content-Type') || '', size: res.headers.get('Content-Length') }
-        } else {
-          // A failed answer carries no file: its small body is read, so released.
-          const failed = await refusal(res)
-          answer = res.status === 404 ? { missing: true } : { failed }
-        }
-      } catch {
+    probe(`${base}/files/${keys.sha256}`).then(
+      (res) => {
+        if (live) setSource({ ...keys, ...sourceAnswer(res) })
+      },
+      (error) => {
         // The request did not reach the server, or its answer broke off.
-        answer = { failed: UNREACHED }
-      }
-      if (live) setSource({ ...keys, ...answer })
-    }
-    ask()
+        if (live) setSource({ ...keys, failed: error })
+      },
+    )
     return () => {
       live = false
     }
-  }, [slug, path, attempt])
+  }, [slug, path, frontmatter, attempt])
   return sourceView(source, slug, path, body, () => again((n) => n + 1))
 }
 
-// UNREACHED is a request that did not reach the server, in the words api.js
-// gives it.
-const UNREACHED = { status: 0, detail: 'The server may be down, or the tunnel closed.' }
-
-// refusal is the door's failed answer as the console shows one: its status and
-// the API's detail, or the status alone when the body says none.
-async function refusal(res) {
-  let data = null
-  try {
-    data = JSON.parse(await res.text())
-  } catch {
-    // An answer that is not JSON: its status says what it is.
-  }
-  return { status: res.status, detail: data && typeof data.detail === 'string' ? data.detail : `HTTP ${res.status}.` }
+// sourceAnswer is what the door's answer says of a source: the facts of one
+// that stands; missing for a 404 — nothing answers its hash; failed for every
+// other refusal, with its status and detail.
+export function sourceAnswer(res) {
+  if (res.ok) return { type: res.type || '', size: res.length }
+  return res.status === 404 ? { missing: true } : { failed: res.error }
 }
 
 // sourceView is what Source is given for the door's answer: nothing for none;
@@ -636,12 +603,13 @@ export function Source({ source }) {
 // Reader is a concept's body: the text, with a table of contents beside it
 // when two headings or more earn one (sticky on wide screens, a row of chips
 // under 960px — styles.css). title is the concept's: a body that opens with
-// it as a heading does not say it twice. A Document's original, when the
-// store holds its source, is opened from above the text.
-export function Reader({ body, slug, path, title }) {
+// it as a heading does not say it twice. frontmatter is the concept's, as the
+// page read it with the body: a Document's original, when the store holds its
+// source, is opened from above the text — the concept is not read again.
+export function Reader({ body, frontmatter, slug, path, title }) {
   const { nodes, headings } = useBody(body, slug, path, 3, title)
   const titleId = `toc-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
-  const source = useSource(slug, path, body)
+  const source = useSource(slug, path, frontmatter, body)
   return (
     <>
       {source && <Source source={source} />}

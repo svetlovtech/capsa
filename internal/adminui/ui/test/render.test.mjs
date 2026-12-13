@@ -8,7 +8,7 @@
 // test. The bundle is Vite's own build of a virtual entry, written under
 // node_modules — where its bare imports resolve — and removed afterwards.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -41,7 +41,7 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
 import { MissList } from '../../src/misses.jsx'
-import { Reader, Source, sourceKeys, sourceName, sourceView } from '../../src/reader.jsx'
+import { Reader, Source, sourceAnswer, sourceKeys, sourceName, sourceView } from '../../src/reader.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
 }
@@ -56,6 +56,7 @@ export function readerTitled(body) {
   return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain', title: 'Plain' }))
 }
 export const keys = sourceKeys
+export const answer = sourceAnswer
 export const nameOf = sourceName
 export function render(me, route) {
   window.location.pathname = '/admin' + route
@@ -207,6 +208,12 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.deepEqual(bundle.keys(`type: Document # a note\nx-capsa-source-sha256: '${doorSum}'\n`), { sha256: doorSum, reader: '' })
   assert.equal(bundle.keys(`"type": Note # not one\nx-capsa-source-sha256: ${doorSum}\n`), null)
   assert.equal(bundle.keys(`type: Document\nx-capsa-source-sha256: ${doorSum.slice(1)} # a short one\n`), null)
+  // What the door's answer says of a source: the facts of one that stands, the
+  // type and the size its headers give; missing for a 404; the door's own
+  // error, with its status and detail, for every other refusal.
+  assert.deepEqual(bundle.answer({ ok: true, status: 200, type: 'application/pdf', length: '526425', error: null }), { type: 'application/pdf', size: '526425' })
+  assert.deepEqual(bundle.answer({ ok: false, status: 404, type: null, length: null, error: { status: 404, detail: 'No file.' } }), { missing: true })
+  assert.deepEqual(bundle.answer({ ok: false, status: 500, type: null, length: null, error: { status: 500, detail: 'HTTP 500.' } }), { failed: { status: 500, detail: 'HTTP 500.' } })
   // One table, a type a reader takes to an extension; a type of the door as it
   // comes — with its parameter, in any case — is the same type; and any other
   // is .bin: never the stem alone, which no program knows how to open.
@@ -235,4 +242,15 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(twoHeadings, /source|Open the original/)
   // Nothing of it is an inline style: the policy has no unsafe-inline.
   for (const html of [pdfSource, htmlSource, scanSource, absentSource, failedSource, unreachedSource, twoHeadings]) assert.doesNotMatch(html, /\sstyle=/)
+  // The concept is the page's read, once: both pages hand the reader the
+  // frontmatter they read with the body, and the reader sends one request of
+  // its own — the door of files, through api.js's probe, which tells the
+  // session what a 401, a 403 or a 404 means. It reads no concept and calls no
+  // fetch of its own: before, every open of a reader read the concept again,
+  // a note without a source alike, and a 401 of the door left a session open.
+  const source = (name) => readFileSync(path.join(ui, 'src', name), 'utf8')
+  for (const page of ['browse.jsx', 'map.jsx']) assert.ok(source(page).includes('<Reader body={file.body} frontmatter={file.frontmatter} '), page)
+  const readerSource = source('reader.jsx')
+  assert.doesNotMatch(readerSource, /api\.get\(|\bfetch\(/)
+  assert.match(readerSource, /probe\(`\$\{base\}\/files\/\$\{keys\.sha256\}`\)/)
 })
