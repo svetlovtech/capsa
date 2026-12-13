@@ -65,3 +65,14 @@ func TestATestBinarySaysDev(t *testing.T) {
 	assert.Equal(t, "capsa version dev\n", out.stdout)
 	assert.Empty(t, out.stderr)
 }
+
+// The build answers of this binary: the version says `dev`; the commit is the revision the test build was
+// stamped with, or empty where stamping is off; the backup's build is the commit with `-dirty` when the tree
+// the binary was built from was not clean.
+func TestBuildAnswersOfThisBinary(t *testing.T) {
+	assert.Equal(t, versionDev, buildVersion())
+	assert.Regexp(t, `^([0-9a-f]{40})?$`, buildCommit())
+	b := build()
+	assert.Equal(t, versionDev, b.Version)
+	assert.Regexp(t, `^([0-9a-f]{40}(-dirty)?)?$`, b.Commit)
+}
