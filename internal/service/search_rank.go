@@ -226,7 +226,9 @@ func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 
 // rerank lets the configured reranker order the candidates: the best chunk of each of the first
 // RerankCandidates concepts goes to it with its heading; hits under RerankMinScore are dropped, and the
-// diversity rule still applies.
+// diversity rule still applies. The hits it keeps are made with the capacity of the reranker's scores —
+// a score adds one hit at most — and never with the limit asked for: a request sizes no allocation here,
+// and the limit cuts the answer in diversify alone.
 func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
 	cand := onePerConcept(hits, s.cfg.RerankCandidates)
 	n := len(cand)
@@ -242,7 +244,7 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, li
 	if err != nil {
 		return nil, fmt.Errorf("rerank %s: %w", s.cfg.Reranker.Name(), err)
 	}
-	out := make([]store.Hit, 0, min(limit, len(scores)))
+	out := make([]store.Hit, 0, len(scores))
 	for _, sc := range scores {
 		if sc.Index < 0 || sc.Index >= n || sc.Value < s.cfg.RerankMinScore || math.IsNaN(float64(sc.Value)) {
 			continue
