@@ -47,7 +47,7 @@ it would take — and exits 0. The command refuses while CAPSA_DATABASE_PER_BASE
 			if err != nil {
 				return err
 			}
-			out, err := svc.MigrateBases(cmd.Context(), migrateActor, split(slugs), yes)
+			out, err := svc.MigrateBases(cmd.Context(), migrateActor, splitCommas(slugs), yes)
 			// A run that stopped answers its document first: it says how far the run went. The line of the order goes
 			// with a document alone — a refusal names the setting itself.
 			if out != nil {

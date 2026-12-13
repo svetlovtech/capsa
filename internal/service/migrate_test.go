@@ -251,7 +251,7 @@ func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
 	assert.Positive(t, named.Bases[0].Head, "the move's row has a number above the home's rows")
 	assert.Equal(t, before[slugs[1]], exportOf(t, svc, slugs[1]), "the export is the same bytes after the move")
 	assert.Zero(t, homeConcepts(t, home, slugs[1]), "the home forgot the base")
-	audit := mustAudit(t, home, baseMigrateAction, slugs[1])
+	audit := mustAudit(t, home, store.ActionBundleMigrate, slugs[1])
 	assert.Equal(t, actor, audit.Actor)
 	assert.Contains(t, string(audit.Detail), `"database": `+strconv.Quote(named.Bases[0].Database))
 
