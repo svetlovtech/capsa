@@ -18,24 +18,21 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// writeBundle writes the concepts as OKF files under dir and generates the root index.md from the
+// writeBundleTo writes the concepts as OKF files under dir and generates the root index.md from the
 // bundle metadata: its title, description and manifest as frontmatter, then one link per concept in path order,
 // each with the concept's title as its text. It is the inverse of ImportBundle for concept files (stored
 // verbatim); index.md and log.md are not stored, so index.md is regenerated — without the prose the
 // original may have had — and log.md is not written.
-func writeBundle(dir string, b *store.Bundle, rows []store.ConceptContent) error {
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create bundle directory: %w", err)
-	}
-	// Everything is written through an os.Root: neither a path from the
-	// database nor a symbolic link left in the directory can direct a write
-	// outside dir.
-	root, err := os.OpenRoot(dir)
+func writeBundleTo(dir string, b *store.Bundle, rows []store.ConceptContent) error {
+	root, err := openExportDir(dir)
 	if err != nil {
-		return fmt.Errorf("open bundle directory: %w", err)
+		return err
 	}
 	defer func() { _ = root.Close() }()
-	return walkBundle(b, rows, &dirExport{root: root})
+	if err := walkBundle(b, rows, &dirExport{root: root}); err != nil {
+		return fmt.Errorf("export bundle: %w", err)
+	}
+	return nil
 }
 
 // exportSink is where an export puts a bundle as it walks it: a concept's file as the export writes it, and
@@ -432,7 +429,8 @@ func (s *Service) writeDelta(ctx context.Context, repo store.Store, b *store.Bun
 }
 
 // openExportDir is the export's directory, made when it is missing and opened as a root: every file is
-// written and removed through it, so a path from the feed cannot direct a write outside dir.
+// written and removed through it, so neither a path from the database nor a symbolic link left in the
+// directory can direct a write outside dir.
 func openExportDir(dir string) (*os.Root, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("export bundle: create bundle directory: %w", err)
@@ -659,6 +657,7 @@ func (s *Service) ExportBundle(ctx context.Context, slug, dir string, overwrite 
 	if err := exportDirState(dir, overwrite); err != nil {
 		return 0, err // worded for the caller, who names the command
 	}
+	// The store is asked once, for the listing the files are written from: nothing is held while they are.
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return 0, err
@@ -667,8 +666,8 @@ func (s *Service) ExportBundle(ctx context.Context, slug, dir string, overwrite 
 	if err != nil {
 		return 0, fmt.Errorf("export bundle: %w", err)
 	}
-	if err := writeBundle(dir, b, rows); err != nil {
-		return 0, fmt.Errorf("export bundle: %w", err)
+	if err := writeBundleTo(dir, b, rows); err != nil {
+		return 0, err
 	}
 	return len(rows), nil
 }
