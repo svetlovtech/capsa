@@ -394,8 +394,11 @@ func (s *Server) taskNote(ctx context.Context, _ *gomcp.CallToolRequest, in task
 	return nil, out, nil
 }
 
-func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
+func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
 	var out taskUpdateOutput
+	if in == nil { // a call with no arguments gives a pointer input as nil: it reads as the zero value
+		in = new(taskUpdateInput)
+	}
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
 		return res, out, nil
@@ -404,7 +407,7 @@ func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 		// The schema cannot refuse the mix of two optional properties.
 		return invalid("task_update", "handoff goes with action release alone: a %s writes no handoff", in.Action), out, nil
 	}
-	v, note, res := s.taskTransition(ctx, tok, &in)
+	v, note, res := s.taskTransition(ctx, tok, in)
 	if res != nil {
 		return res, out, nil
 	}

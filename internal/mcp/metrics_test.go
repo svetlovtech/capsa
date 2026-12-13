@@ -45,7 +45,7 @@ func TestToolCallsAreCountedByTheirName(t *testing.T) {
 	before := seriesOf(t, string(metrics.Default().Body()))
 	// The registry is the process's: a server another test made, with the literal group on, has declared its tool
 	// there too. So a name in the label is a name of the whole catalog, as a server with every group lists it.
-	whole := mustNames(t, f.served(t, New(f.svc, Options{Version: testVersion, Groups: groupNames}), f.plain[tokenAdmin]))
+	whole := mustNames(t, f.served(t, New(f.svc, &Options{Version: testVersion, Groups: groupNames}), f.plain[tokenAdmin]))
 	assert.Len(t, whole, len(everyTool())+1, "every group on: the whole catalog, memory_grep beside the rest")
 	admin.must(toolMemorySearch, `{"query":"`+text+`"}`)
 	admin.must(toolMemorySearch, `{"query":"`+text+`"}`)

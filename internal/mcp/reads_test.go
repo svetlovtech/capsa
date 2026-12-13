@@ -260,7 +260,7 @@ func TestGetCountsAnOpeningAfterItsChecks(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\n## One\n\nFirst.\n")
 	require.NoError(t, err)
-	e := &endpoint{t: t, url: served(t, New(svc, Options{Version: testVersion})), token: plain}
+	e := &endpoint{t: t, url: served(t, New(svc, &Options{Version: testVersion})), token: plain}
 	opened := func() float64 {
 		r, ok := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)["reads"].(map[string]any)
 		require.True(t, ok, "memory_get answers reads")
