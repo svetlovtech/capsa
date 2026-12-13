@@ -192,7 +192,7 @@ func TestAnUnchangedImportLeavesADeltaExportEmpty(t *testing.T) {
 	mirror := t.TempDir()
 	_, err = svc.ExportBundle(t.Context(), "smoke", mirror, false)
 	require.NoError(t, err)
-	next, err := svc.FeedHead(t.Context())
+	next, err := svc.FeedHead(t.Context(), "smoke")
 	require.NoError(t, err)
 
 	_, err = svc.ImportBundle(t.Context(), "import", src, "smoke", false, false)

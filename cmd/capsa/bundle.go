@@ -356,10 +356,10 @@ func exportVectorsUsage(svc *service.Service, vectors bool) error {
 	return nil
 }
 
-// exportBundle writes a whole bundle into a directory. The head is read before
-// the files, so nothing committed meanwhile is missed.
+// exportBundle writes a whole bundle into a directory. The head of the base's
+// own log is read before the files, so nothing committed meanwhile is missed.
 func exportBundle(cmd *cobra.Command, svc *service.Service, slug, dir string, yes, vectors bool) error {
-	cursor, err := svc.FeedHead(cmd.Context())
+	cursor, err := svc.FeedHead(cmd.Context(), slug)
 	if err != nil {
 		return fmt.Errorf("export: %w", err)
 	}

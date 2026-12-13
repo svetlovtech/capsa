@@ -26,7 +26,7 @@ func TestImportHidingItsDirReadsAsAWholeBundleChange(t *testing.T) {
 	// The window starts at the head, after a write of capsa's own: the feed names a concept in it.
 	_, _, err = svc.PutConcept(t.Context(), token(t, svc, store.ScopeWrite), "kb", "a", importNote("A", "Changed in capsa."))
 	require.NoError(t, err)
-	since, err := svc.FeedHead(t.Context())
+	since, err := svc.FeedHead(t.Context(), "kb")
 	require.NoError(t, err)
 
 	// The remote import stores a new file: a run that changed nothing writes no row, and a file capsa

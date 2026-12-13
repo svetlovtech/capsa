@@ -265,7 +265,7 @@ func TestAStreamReturnsFromTheCursorItSends(t *testing.T) {
 				f.put(t, "kb", "stream/during/"+strconv.Itoa(i), note)
 			}
 			head := f.head(t)
-			restarted := New(f.svc, Options{Version: testVersion, Wake: f.wake})
+			restarted := New(f.svc, &Options{Version: testVersion, Wake: f.wake})
 			e := &endpoint{t: t, url: served(t, restarted) + "/mcp", token: f.plain[tokenReader]}
 			s := openStream(t, e, `{"name":"memory.changed","cursor":"`+feedCursorText(at)+`"}`)
 			active := s.next(t)
@@ -394,7 +394,7 @@ func TestEventsStreamHoldsTheTokensRestriction(t *testing.T) {
 			restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{"ops"})
 			require.NoError(t, err)
 			f.plain["ops-only"] = restricted
-			f.srv = New(f.svc, Options{Version: testVersion}) // no wake: the test runs the reader's passes
+			f.srv = New(f.svc, &Options{Version: testVersion}) // no wake: the test runs the reader's passes
 			e := f.endpoint(t, f.plain[tc.token])
 			s := openStream(t, e, tc.params)
 			f.put(t, "ops", "stream/ops", note)

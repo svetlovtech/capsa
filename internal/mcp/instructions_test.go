@@ -120,7 +120,7 @@ func TestInstructionsFileStandsAfterTheAgreement(t *testing.T) {
 	require.GreaterOrEqual(t, i, 0, "the read profile")
 	tok := scopeProfiles[i].token()
 	_, alone := listedTools(t, tok, []string{GroupMemory})
-	srv := New(nil, Options{Version: testVersion, Instructions: house, Groups: []string{GroupMemory}})
+	srv := New(nil, &Options{Version: testVersion, Instructions: house, Groups: []string{GroupMemory}})
 	_, after := servedTools(t, srv, tok)
 	assert.Equal(t, alone+"\n\n"+house, after, "the agreement, one blank line, the file's text")
 	assert.True(t, strings.HasPrefix(after, alone), "the file stands after the agreement, never in its place")

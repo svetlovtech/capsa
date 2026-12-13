@@ -39,12 +39,13 @@ const defaultPageDoc = "0: the default page"
 // queryDescription is what the document says of q: the service's bound, read
 // from it, so the two cannot drift apart.
 func queryDescription() string {
-	return "what to find; over " + withComma(service.MaxQueryRunes) + " characters it is searched as its first " + withComma(service.MaxQueryRunes)
+	return "what to find; over " + queryBound() + " characters it is searched as its first " + queryBound()
 }
 
-// withComma writes a count as a document does, a comma every three digits.
-func withComma(n int) string {
-	digits := strconv.Itoa(n)
+// queryBound is the service's bound on a query, as a document writes it: a
+// comma every three digits.
+func queryBound() string {
+	digits := strconv.Itoa(service.MaxQueryRunes)
 	for i := len(digits) - 3; i > 0; i -= 3 {
 		digits = digits[:i] + "," + digits[i:]
 	}
@@ -96,7 +97,7 @@ func forAnySession(method, pattern string, h http.HandlerFunc) route {
 // reaches, the route's own where it names one — /api/v1 has it too, or it is the console's —, the admin scope
 // on any other route of the admin API alone. An admin's session answers the admin scope on every route
 // whatever this says (bearer.scopeOfSession).
-func (rt *route) sessionScope() string {
+func (rt route) sessionScope() string { //nolint:gocritic // hugeParam: a line of the table's literal is a value
 	switch {
 	case rt.anySession:
 		return ""
@@ -110,7 +111,7 @@ func (rt *route) sessionScope() string {
 // where /api/v1 does not have it for a token of read or write — an admin scope alone stands for neither, as
 // there —; the admin scope on every other line, and on a console's line where an administrator's token alone
 // goes (adminBearer).
-func (rt *route) bearerScope() string {
+func (rt route) bearerScope() string { //nolint:gocritic // hugeParam: a line of the table's literal is a value
 	if rt.console && !rt.adminBearer {
 		return rt.scope
 	}

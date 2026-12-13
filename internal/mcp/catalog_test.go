@@ -57,7 +57,7 @@ var coreTools = []string{searchTool.Name, getTool.Name, putTool.Name, editTool.N
 // SDK's own transport: the exact bytes on the wire.
 func listedTools(t *testing.T, tok *store.Token, groups []string) (tools *gomcp.ListToolsResult, instructions string) {
 	t.Helper()
-	return servedTools(t, New(nil, Options{Version: testVersion, Groups: groups}), tok)
+	return servedTools(t, New(nil, &Options{Version: testVersion, Groups: groups}), tok)
 }
 
 // servedTools is tools/list and the instructions as a client of the token receives srv.
@@ -287,7 +287,7 @@ func TestCatalogRatchet(t *testing.T) {
 		searchTool:     {"any language", "low_confidence"},
 		getTool:        {"trimmed", "offset=next_offset"},
 		putTool:        {"frontmatter", "new version", "answers near"},
-		changesTool:    {"since a cursor", "never content", "Home database's feed alone"},
+		changesTool:    {"since a cursor", "never content", "reads its log, wherever it lives"},
 		lintTool:       {"Changes nothing unless fix is apply"},
 		healthTool:     {"okf_lint", "changes nothing"},
 		taskClaimTool:  {"renewed", "task:null", "lease_expires_at"},
@@ -571,9 +571,9 @@ func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
 		own[p.name], _, err = f.svc.CreateTokenWithGroups(t.Context(), testCompany, "core-"+p.fixture, p.scopes, nil, []string{GroupCore})
 		require.NoError(t, err)
 	}
-	every := New(f.svc, Options{Version: testVersion})
+	every := New(f.svc, &Options{Version: testVersion})
 	for _, set := range groupSets {
-		srv := New(f.svc, Options{Version: testVersion, Groups: set.groups})
+		srv := New(f.svc, &Options{Version: testVersion, Groups: set.groups})
 		for _, p := range scopeProfiles {
 			raw := listing(srv, f.plain[p.fixture])
 			if set.name == GroupCore {
@@ -594,7 +594,7 @@ func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
 	}
 	live.Instructions = discover(every, f.plain[tokenAdmin])
 	live.InstructionsBytes = len(live.Instructions)
-	live.InstructionsFour = discover(New(f.svc, Options{Version: testVersion, Groups: []string{GroupMemory}}), f.plain[tokenWriter])
+	live.InstructionsFour = discover(New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory}}), f.plain[tokenWriter])
 	live.InstructionsFourBytes = len(live.InstructionsFour)
 	live.InstructionsThree = discover(every, f.plain[tokenReader])
 	live.InstructionsThreeBytes = len(live.InstructionsThree)
