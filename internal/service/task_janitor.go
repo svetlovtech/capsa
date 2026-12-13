@@ -60,7 +60,7 @@ func (s *Service) releaseStale(ctx context.Context, repo store.Store, st store.S
 		return false, nil // written back, or closed, by someone else since
 	}
 	_, _, err = s.writeTask(ctx, janitorToken, st.Slug, c, okf.TaskOpen, nil, asJanitor(),
-		auditAs("task.release", map[string]any{"reason": "lease_expired", "holder": st.Holder}))
+		auditAs(store.ActionTaskRelease, map[string]any{auditKeyReason: "lease_expired", "holder": st.Holder}))
 	if err != nil {
 		if !errors.Is(err, store.ErrLeaseHeld) && !errors.Is(err, ErrVersionConflict) {
 			// The path is an identifier and stays; both values go through oneLine, so neither

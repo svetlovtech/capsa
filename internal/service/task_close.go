@@ -11,16 +11,15 @@ import (
 )
 
 // CompleteTask writes status done as a new version and releases the lease.
-// Only the holder may; the holder argument is ignored, as in RenewTask.
-func (s *Service) CompleteTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
-	return s.closeTask(ctx, tok, slug, conceptPath, okf.TaskDone, "", "task.complete")
+// Only the holder may.
+func (s *Service) CompleteTask(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
+	return s.closeTask(ctx, tok, slug, conceptPath, okf.TaskDone, "", store.ActionTaskComplete)
 }
 
 // FailTask writes status failed as a new version and releases the lease. The reason goes into
-// the body under `## Outcome` — content like the rest of the concept. Only the holder may; the
-// holder argument is ignored.
-func (s *Service) FailTask(ctx context.Context, tok *store.Token, slug, conceptPath, _, reason string) (*ConceptView, error) {
-	return s.closeTask(ctx, tok, slug, conceptPath, okf.TaskFailed, reason, "task.fail")
+// the body under `## Outcome` — content like the rest of the concept. Only the holder may.
+func (s *Service) FailTask(ctx context.Context, tok *store.Token, slug, conceptPath, reason string) (*ConceptView, error) {
+	return s.closeTask(ctx, tok, slug, conceptPath, okf.TaskFailed, reason, store.ActionTaskFail)
 }
 
 // closeTask is CompleteTask and FailTask: the status and the outcome are one
@@ -61,7 +60,7 @@ func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bund
 // as every put's does. A claimed one (in_progress) is the holder's alone: cancelled without an
 // outcome, the lease released after the write. A task in progress with no lease — its holder is gone
 // — is free, as it is to a claim.
-func (s *Service) CancelTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
+func (s *Service) CancelTask(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
@@ -78,7 +77,7 @@ func (s *Service) CancelTask(ctx context.Context, tok *store.Token, slug, concep
 	if err != nil {
 		return nil, err
 	}
-	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskCancelled, nil, holdingLease(tok.ID), auditAs("task.cancel", detail))
+	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskCancelled, nil, holdingLease(tok.ID), auditAs(store.ActionTaskCancel, detail))
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +108,7 @@ func (s *Service) cancelLease(ctx context.Context, repo store.Store, tok *store.
 // ReopenTask writes status open as a new version: a done, failed or cancelled task is work
 // again, by any token with the write scope. A lease left on a closed task is not touched: until the
 // janitor clears it, another token's write is refused as every put's is.
-func (s *Service) ReopenTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
+func (s *Service) ReopenTask(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
@@ -122,7 +121,7 @@ func (s *Service) ReopenTask(ctx context.Context, tok *store.Token, slug, concep
 	if st != okf.TaskDone && st != okf.TaskFailed && st != okf.TaskCancelled {
 		return nil, fmt.Errorf("%w: %s is %s, not a closed task", ErrInvalidTask, c.Path, st)
 	}
-	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskOpen, nil, auditAs("task.reopen", map[string]any{"from": st}))
+	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskOpen, nil, auditAs(store.ActionTaskReopen, map[string]any{"from": st}))
 	return v, err
 }
 

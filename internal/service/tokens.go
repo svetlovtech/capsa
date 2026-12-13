@@ -126,7 +126,7 @@ func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string,
 	// The row is written in the token's request; the value exists once, so a token that could not be
 	// recorded is not minted at all. The audit detail carries the prefix — an identifier, like the
 	// scopes — and never the value.
-	extra := map[string]any{"scopes": scopes, "bundles": ids, "prefix": plaintext[:mintPrefixLen]}
+	extra := map[string]any{"scopes": scopes, auditKeyBundles: ids, "prefix": plaintext[:mintPrefixLen]}
 	if len(tools) > 0 {
 		extra["tools"] = tools // the audit detail carries identifiers, never a secret
 	}
@@ -169,7 +169,7 @@ func validTokenName(name string) (string, error) {
 func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, expiresAt *time.Time, extra map[string]any) (*store.Token, error) {
 	return s.mintUnderName(ctx, name, func() (*store.Token, error) {
 		return s.repo.CreateTokenWithExpiry(ctx, name, hash, prefix, scopes, bundleIDs, tools, expiresAt,
-			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
+			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
 	})
 }
 
@@ -364,7 +364,7 @@ func (s *Service) RevokeTokenAs(ctx context.Context, minter *store.Session, acto
 	if tok.UserID != "" {
 		extra = map[string]any{"user_id": tok.UserID}
 	}
-	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke", Extra: extra}))
+	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke, Extra: extra}))
 }
 
 // RevokeTokenByName revokes the live token with that name. A name a token was revoked under is a

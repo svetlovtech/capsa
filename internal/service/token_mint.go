@@ -106,7 +106,7 @@ func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor st
 	if err != nil {
 		return "", nil, err
 	}
-	extra := map[string]any{"scopes": scopes, "bundles": ids, "prefix": plaintext[:mintPrefixLen], "user_id": acc.ID}
+	extra := map[string]any{"scopes": scopes, auditKeyBundles: ids, "prefix": plaintext[:mintPrefixLen], "user_id": acc.ID}
 	if minter != nil && !self {
 		extra["by"] = minter.UserID // who made it: an identifier, as the account's; the actor names the command line's
 	}
@@ -118,7 +118,7 @@ func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor st
 	}
 	tok, err := s.mintUnderName(ctx, name, func() (*store.Token, error) {
 		return s.repo.CreateTokenFor(ctx, acc.ID, name, hashToken(plaintext), plaintext[:mintPrefixLen], scopes, ids, tools, expiresAt,
-			&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
+			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
 	})
 	if err != nil {
 		return "", nil, mintRefused(name, err)

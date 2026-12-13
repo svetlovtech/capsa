@@ -631,8 +631,8 @@ type feedChanges struct {
 func (f *feedChanges) note(ch *Change) {
 	switch {
 	case ch.Path == "":
-		f.whole = f.whole || ch.Kind == "bundle.import" || ch.Kind == "bundle.import_skills"
-	case ch.Kind == "concept.delete":
+		f.whole = f.whole || ch.Kind == store.ActionBundleImport || ch.Kind == store.ActionBundleImportSkills
+	case ch.Kind == store.ActionConceptDelete:
 		f.paths[ch.Path] = true
 	default:
 		if _, seen := f.paths[ch.Path]; !seen {

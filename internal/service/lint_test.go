@@ -196,7 +196,7 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 	require.NoError(t, err)
 
 	// Once the task is free, the CLI fixes it.
-	_, err = svc.ReleaseTask(t.Context(), owner, f.slug, "tasks/held", "")
+	_, err = svc.ReleaseTask(t.Context(), owner, f.slug, "tasks/held")
 	require.NoError(t, err)
 	_, fixed, err = svc.FixBundleAs(t.Context(), "cli:lint", f.slug, true)
 	require.NoError(t, err)
