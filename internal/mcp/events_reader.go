@@ -201,7 +201,10 @@ func (r *feedReader) handOut(ctx context.Context, f feedFilter, group []*stream)
 // the service reads that position as the log's number, and the pages are as
 // they always were. log is the log a base named was read in, when its rows
 // need it; end is where the last page ended; overLogs says whether the read
-// spanned several logs, as the event ids of its rows say their log then.
+// spanned several logs, as the event ids of its rows say their log then. A
+// page that stands where it opened ends the read — a log that could not be
+// opened keeps its entry and makes has_more true —: nothing turns on itself
+// while the database is away, and the next wake or heartbeat asks again.
 func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.FeedPosition) (rows []service.Change, log string, end feedPos, overLogs bool, err error) {
 	s := r.s
 	tok := &store.Token{}
@@ -224,14 +227,18 @@ func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.Fee
 		}
 		rows = append(rows, page.Changes...)
 		overLogs = overSeveralLogs(f.bundle, page)
-		if !page.HasMore {
-			end, err := positionAt(pageCursor(page))
-			if err != nil {
-				return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
-			}
-			return rows, log, end, overLogs, nil
+		next := pageCursor(page)
+		if page.HasMore && next != text {
+			text = next
+			continue
 		}
-		text = pageCursor(page)
+		// The page is the last, or it stands where it opened: a log that could not be opened keeps its entry
+		// and makes has_more true. What was read is delivered, and the next wake or heartbeat asks again.
+		end, err := positionAt(next)
+		if err != nil {
+			return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
+		}
+		return rows, log, end, overLogs, nil
 	}
 }
 

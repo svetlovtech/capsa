@@ -83,10 +83,24 @@ func dropDatabases(t *testing.T, db *sql.DB, names ...string) {
 // every store the registry opens — and the stream's reader is wired to it.
 func newFixtureOn(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureGated(t, nil)
+}
+
+// newFixtureGated is newFixtureOn with databases the opener refuses — refused names each, as a dropped
+// database's answers an error; none when it is nil. A store the registry opened before stands open: the gate is
+// read by an opening alone.
+func newFixtureGated(t *testing.T, refused func(database string) bool) *fixture {
+	t.Helper()
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
+	opener := baseOpener(t, dsn)
 	svc := service.New(home, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
-		service.Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+		service.Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {
+			if refused != nil && refused(database) {
+				return nil, errDatabaseShut
+			}
+			return opener(ctx, database)
+		}})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	f := &fixture{svc: svc, repo: home, plain: map[string]string{}, wake: feedsignal.New()}
 	svc.SetWake(f.wake)
