@@ -219,3 +219,35 @@ func TestPutFileStores(t *testing.T) {
 		})
 	}
 }
+
+// The door answers a session of the console as it answers a bearer: a member with write on the base stores a file
+// and reads its source back; a bundle outside the member's bases is as unknown, before a byte is read.
+func TestTheDoorOfAFileAnswersASession(t *testing.T) {
+	f := newFileFix(t, &service.Config{})
+	require.Equal(t, http.StatusCreated, call(t, f.h, http.MethodPost, "/api/admin/bundles", f.admin, `{"slug":"beta","title":"beta"}`).status)
+	_, err := f.svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
+	require.NoError(t, err)
+	cookie := signIn(t, f.h, "worker", "127.0.0.2:4000")
+	as := func(method, path string, body io.Reader, declared int64) (int, http.Header, string) {
+		r := fileRequest(method, path, "", body, declared, "text/plain")
+		r.RemoteAddr, r.Host = "127.0.0.1:4000", "127.0.0.1:8116"
+		r.Header.Set(headerSecFetchSite, "same-origin")
+		return serve(f.h, carrying(r, cookie))
+	}
+	const content = "# Run book\n\nRestart the worker first.\n"
+
+	status, _, raw := as(http.MethodPut, "/api/admin/bundles/ops/files/run.txt", strings.NewReader(content), int64(len(content)))
+	require.Equal(t, http.StatusCreated, status, raw)
+	sum := objOf(t, raw)["sha256"].(string)
+
+	status, head, back := as(http.MethodGet, "/api/admin/bundles/ops/files/"+sum, nil, -1)
+	require.Equal(t, http.StatusOK, status, back)
+	assert.Equal(t, content, back, "the source as it was written")
+	assert.Equal(t, "text/plain", head.Get("Content-Type"))
+
+	foreign := &countedBody{data: strings.NewReader(content)}
+	status, _, raw = as(http.MethodPut, "/api/admin/bundles/beta/files/run.txt", foreign, int64(len(content)))
+	assert.Equal(t, http.StatusNotFound, status, "a bundle outside the member's bases: %s", raw)
+	assert.Zero(t, foreign.reads, "no byte of the body was read")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, "/api/admin/bundles/beta/concepts/run", f.admin, "").status, "nothing was stored there")
+}

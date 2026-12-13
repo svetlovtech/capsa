@@ -156,3 +156,28 @@ func TestLintBundleIsCleanOnAStoredDocument(t *testing.T) {
 	assert.Zero(t, rep.Errors, "%v", keysOf(rep))
 	assert.Zero(t, rep.Warnings, "%v", keysOf(rep))
 }
+
+// A file over a task another token's lease holds is refused as every write of the concept is: the lease is named,
+// the task stands and no blob stays.
+func TestAFileOverAClaimedTaskIsRefused(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	_, err := f.svc.CreateBundle(ctx, "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	holder := token(t, f.svc, store.ScopeRead, store.ScopeWrite)
+	_, err = f.svc.TaskCreate(ctx, holder, f.slug, TaskInput{Title: "made"})
+	require.NoError(t, err)
+	_, err = f.svc.ClaimTask(ctx, holder, f.slug, "tasks/made", "")
+	require.NoError(t, err)
+	before := f.get(t, "tasks/made")
+
+	rival := token(t, f.svc, store.ScopeRead, store.ScopeWrite)
+	_, err = f.svc.PutFile(ctx, rival, f.slug, "tasks/made.txt", "", "text/plain", 6, strings.NewReader("a note"))
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	after := f.get(t, "tasks/made")
+	assert.Equal(t, before.Version, after.Version, "the task stands")
+	assert.Equal(t, okf.TaskInProgress, after.Status)
+	n, err := f.repo.CountBlobs(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, store.BlobSizes{}, n, "no blob")
+}
