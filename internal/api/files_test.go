@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"image"
+	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"log/slog"
@@ -255,14 +257,24 @@ func TestTheDoorOfAFileAnswersASession(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, "/api/admin/bundles/beta/concepts/run", f.admin, "").status, "nothing was stored there")
 }
 
-// pngOne is a one-pixel picture, made as a picture is made: the bytes, no fixture.
-var pngOne = func() []byte {
+// picture is a plain picture a pixel high, as an encoder of the standard library writes it: the bytes, no
+// fixture. A blob stands by its hash and under the type of its first write, so a type the table declares
+// over a PNG's bytes gets bytes of their own — another width.
+func picture(width int, encode func(io.Writer, image.Image) error) []byte {
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+	if err := encode(&buf, image.NewRGBA(image.Rect(0, 0, width, 1))); err != nil {
 		panic(err)
 	}
 	return buf.Bytes()
-}()
+}
+
+var (
+	pngOne   = picture(1, png.Encode)
+	pngTwo   = picture(2, png.Encode)
+	pngThree = picture(3, png.Encode)
+	jpegOne  = picture(1, func(w io.Writer, m image.Image) error { return jpeg.Encode(w, m, nil) })
+	gifOne   = picture(1, func(w io.Writer, m image.Image) error { return gif.Encode(w, m, nil) })
+)
 
 // attach is the disposition of a source the browser saves, named by the hash — the only name of the bytes
 // capsa owns.
@@ -270,10 +282,14 @@ func attach(sum string) string {
 	return `attachment; filename="` + sum + `"`
 }
 
-// TestGetFileDisposition: the answer of a stored source is inline by an allow-list alone — a PDF, a picture
-// but an SVG, a plain text — and every other type is an attachment under the hash's name, with nosniff on
-// the answer and the body and the type as they were; a refusal of the door carries neither header. Both
-// doors, the console's session among them.
+// TestGetFileDisposition: the answer of a stored source is inline by an allow-list alone — the console's
+// own: a PDF, a PNG, a JPEG, a GIF, a WebP, a plain text — and every other type is an attachment under the
+// hash's name: an HTML, an SVG, an XML, a type whose subtype ends in +xml over an XHTML's bytes, which a
+// browser reads as XML and would run the scripts of, and a picture of a type the list does not name. A type
+// is the client's claim while its bytes are new, and the door answers under it: the WebP's and the BMP's
+// bytes are a PNG's, which the standard library has an encoder of and the picture's reader takes. With
+// nosniff on the answer and the body and the type as they were; a refusal of the door carries neither
+// header. Both doors, the console's session among them.
 func TestGetFileDisposition(t *testing.T) {
 	f := newFileFix(t, &service.Config{})
 	_, err := f.svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
@@ -294,12 +310,19 @@ func TestGetFileDisposition(t *testing.T) {
 			body: []byte("<!doctype html><html><body><script>document.title='x'</script></body></html>"), want: attach},
 		{name: "an svg source", path: "pic.svg", contentType: "image/svg+xml",
 			body: []byte(`<svg xmlns="http://www.w3.org/2000/svg"><text>hi</text></svg>`), want: attach},
+		{name: "an xhtml source under a type that ends in +xml", path: "x-page.html", contentType: "image/x-test+xml",
+			body: []byte(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Note</title></head><body><script>document.title='x'</script><p>plain words</p></body></html>`),
+			want: attach},
 		{name: "an xml source", path: "doc.xml", contentType: "text/xml",
 			body: []byte(`<?xml version="1.0"?><note>plain</note>`), want: attach},
 		{name: "an octet-stream source", path: "raw.bin", contentType: "application/octet-stream",
 			body: []byte("words the store holds"), want: attach},
 		{name: "a pdf source", path: "spec.pdf", contentType: "application/pdf", body: pdfBytes, want: inline},
 		{name: "a png source", path: "pix.png", contentType: "image/png", body: pngOne, want: inline},
+		{name: "a picture of a type the list does not name", path: "pix.bmp", contentType: "image/bmp", body: pngTwo, want: attach},
+		{name: "a jpeg source", path: "pix.jpg", contentType: "image/jpeg", body: jpegOne, want: inline},
+		{name: "a gif source", path: "pix.gif", contentType: "image/gif", body: gifOne, want: inline},
+		{name: "a webp source", path: "pix.webp", contentType: "image/webp", body: pngThree, want: inline},
 		{name: "a text source", path: "run.txt", contentType: "text/plain",
 			body: []byte("# Run book\n\nRestart the worker first.\n"), want: inline},
 	} {

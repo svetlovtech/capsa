@@ -33,9 +33,11 @@ const fileBodyDoc = "The file's bytes as they are: one file, the whole body — 
 
 const fileAnswerDoc = "The stored file's bytes as they were written, under the type it came with; Content-Length is its size. " +
 	"X-Content-Type-Options: nosniff stands on the answer, and Content-Disposition goes by the type: inline for " +
-	"application/pdf, a picture's type but image/svg+xml, and text/plain — the three a browser may be handed to show; " +
-	"attachment, named by the sha256, for every other type, so a browser navigated to an HTML, an SVG, an XML or any other " +
-	"source saves it and runs none of it under capsa's origin. The body and the type are as they were."
+	"application/pdf, image/png, image/jpeg, image/gif, image/webp and text/plain alone — a PDF, a PNG, a JPEG, a GIF, " +
+	"a WebP and a plain text, the console's own list of the types a browser may be handed to show; attachment, named by " +
+	"the sha256, for every other type — an HTML, an SVG, any type whose subtype ends in +xml, and a picture of a type " +
+	"the list does not name, a BMP, an AVIF or a TIFF — so a browser navigated to such a source saves it and runs none " +
+	"of it under capsa's origin. The body and the type are as they were."
 
 // putFile stores the file in the body as written and its text as a Document. The bundle is asked before a
 // byte is read — the token's restriction as on every write into a bundle —, then the shape: multipart is
@@ -67,10 +69,10 @@ func (h *Handler) putFile(w http.ResponseWriter, r *http.Request) {
 
 // getFile streams a stored file's bytes as they were written, by its SHA-256: the same rights to read as
 // every read of the bundle. The answer carries nosniff, and its Content-Disposition is inline by an
-// allow-list alone — a PDF, a picture but an SVG, a plain text; every other type is an attachment named by
-// the hash, so a browser navigated to the source saves it and runs none of it under capsa's origin. An
-// error before the first byte is answered in its status; one after it ends the answer — a file cut short
-// must not read as a whole one.
+// allow-list alone — the console's own: a PDF, a PNG, a JPEG, a GIF, a WebP, a plain text; every other type
+// is an attachment named by the hash, so a browser navigated to the source saves it and runs none of it
+// under capsa's origin. An error before the first byte is answered in its status; one after it ends the
+// answer — a file cut short must not read as a whole one.
 func (h *Handler) getFile(w http.ResponseWriter, r *http.Request) {
 	slug, sum := r.PathValue("slug"), r.PathValue("sha256")
 	if err := h.existingBundle(r, slug); err != nil {
@@ -103,19 +105,20 @@ func fileDisposition(mediaType, sum string) string {
 	return `attachment; filename="` + sum + `"`
 }
 
-// fileShown says whether a source's type is one a browser may be handed to show: a PDF, a plain text, and
-// a picture — an SVG is no picture here, it carries scripts. A type that does not parse is nobody's: it is
-// an attachment.
+// fileShown says whether a source's type is one a browser may be handed to show — the console's own list,
+// SHOWN of its reader: a PDF, a PNG, a JPEG, a GIF, a WebP and a plain text, and no other. The parameter of
+// a type is parsed away before the list is asked. The list is closed because a type is the client's claim
+// and a browser believes it: an SVG and every type whose subtype ends in +xml are XML to a browser, which
+// runs an XHTML's scripts on this origin, and a picture of a type the list does not name — a BMP, an AVIF,
+// a TIFF — is nobody's to show. Every other type, and one that does not parse, is an attachment.
 func fileShown(mediaType string) bool {
 	mt, _, err := mime.ParseMediaType(mediaType)
 	if err != nil {
 		return false
 	}
-	switch {
-	case mt == "application/pdf", mt == "text/plain":
+	switch mt {
+	case "application/pdf", "text/plain", "image/png", "image/jpeg", "image/gif", "image/webp":
 		return true
-	case strings.HasPrefix(mt, "image/"):
-		return mt != "image/svg+xml"
 	}
 	return false
 }

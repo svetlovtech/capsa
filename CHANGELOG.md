@@ -100,9 +100,12 @@
 - **cli** — `capsa export` against a server ends with the close of its directory, and a close that fails is the export's error: beside the export's own when the export failed already, and the export's whole otherwise — exit 1 and no document. Before, the close answered an error of its own making on every success («close the directory: %!w(<nil>)») and the command dropped what it answered.
 - **import** — a source an import stores for a Document that stands unchanged is a change the feed names: the run's row is written, as after any change, and the next export by `--since` is a whole window that carries the source. Before, such a run wrote no row, the change feed never named the source, and a folder kept in step with the bundle never received the file. A run that stores nothing still writes no row, and one that fails after it stored a source keeps its row with `complete: false`.
 - **api** — `GET /bundles/{slug}/files/{sha256}` answers a stored source as an attachment for every type
-  but the allow-list's three — `inline` for `application/pdf`, a picture's type but `image/svg+xml`, and
-  `text/plain`; `attachment`, named by the hash, for an HTML, an XHTML, an SVG, an XML, `application/octet-stream`
-  and any other type, with `X-Content-Type-Options: nosniff` on the answer. A source is anybody's bytes, and a
+  but the allow-list's — the console's own: `inline` for `application/pdf`, `image/png`, `image/jpeg`,
+  `image/gif`, `image/webp` and `text/plain`, a PDF, a PNG, a JPEG, a GIF, a WebP and a plain text;
+  `attachment`, named by the hash, for an HTML, an XHTML, an SVG, an XML, any type whose subtype ends in
+  `+xml` — a browser reads it as XML and would run an XHTML's scripts —, a picture of a type the list does
+  not name (a BMP, an AVIF, a TIFF), `application/octet-stream` and any other type, with
+  `X-Content-Type-Options: nosniff` on the answer. A source is anybody's bytes, and a
   browser navigated to one it runs would run its scripts under the console's origin, where the session cookie
   is read; the rule no longer relies on the console's own «Open the original». The body, the type and the
   length are as they were ([SECURITY.md](SECURITY.md), [docs/files.md](docs/files.md)).
