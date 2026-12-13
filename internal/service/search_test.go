@@ -243,7 +243,7 @@ func TestAKeyOfASearchStateCarriesTheBase(t *testing.T) {
 
 	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	st := searchState{mode: ModeHybrid, hits: hits, vecScore: map[hitKey]float32{{bundle: "a", concept: 1, ord: 0}: 0.9}}
-	res := svc.hitsView(st, time.Now())
+	res := svc.hitsView(&st, time.Now())
 	placed := make([]string, 0, len(res.Hits))
 	for _, h := range res.Hits {
 		placed = append(placed, h.Source)

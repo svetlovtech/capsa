@@ -70,7 +70,7 @@ func (st *searchState) order(text string, limit int) {
 	}
 }
 
-func (s *Service) hitsView(st searchState, start time.Time) *Result {
+func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.rerankerOf(st.mode), Filtered: st.filtered}
 	// placed is the leg that set a hit: one leg's answer names it whole; the hybrid's names
 	// each hit by the vector leg's cosines — a chunk of that map the vectors placed.
@@ -108,7 +108,7 @@ func (s *Service) hitsView(st searchState, start time.Time) *Result {
 			Pending:        identity != "" && h.EmbeddingModel != identity,
 		})
 	}
-	res.LowConfidence = lowConfidenceOf(&st)
+	res.LowConfidence = lowConfidenceOf(st)
 	if st.similar {
 		res.Similar = FallbackSimilar
 	}

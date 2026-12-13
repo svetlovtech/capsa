@@ -228,7 +228,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	st.keepStale(filter.Stale, start)
 	s.rerankStage(ctx, text, &st, q, limit)
 	st.order(text, limit)
-	res := s.hitsView(st, start)
+	res := s.hitsView(&st, start)
 	res.QueryRunes = cutFrom
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, &st, len(res.Hits), res.LowConfidence, start)

@@ -28,7 +28,7 @@ func TestShownDeltasCountAConceptOnceAtItsFirstPlaceByItsLeg(t *testing.T) {
 		{ConceptID: 7, Ord: 0}, {ConceptID: 9, Ord: 2}, {ConceptID: 25}, {ConceptID: 26}, {ConceptID: 27},
 	}}
 	st.vecScore = map[hitKey]float32{{concept: 7, ord: 1}: 0.9, {concept: 11}: 0.8, {concept: 26}: 0.7}
-	res := svc.hitsView(st, time.Now())
+	res := svc.hitsView(&st, time.Now())
 	require.Len(t, res.Hits, 10)
 	batches := shownBatches(&st, res)
 	require.Len(t, batches, 1, "one database answered")
