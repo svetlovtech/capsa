@@ -40,11 +40,8 @@ func (s *Service) importVault(ctx context.Context, actor, dir, slug string, opts
 	}
 	// The adapter reads no clock, so no file needs the hash of its source: the same bytes are the
 	// same concept, and a second import changes nothing.
-	title := out.Title
-	if title == "" {
-		title = slug
-	}
-	st, err := s.runImport(ctx, actor, out, slug, title, indexManifest(out), opts, lint, secrets, nil)
+	src := &importSource{bundle: out, manifest: indexManifest(out), lint: lint, secrets: secrets}
+	st, err := s.runImport(ctx, actor, src, slug, opts)
 	if st != nil {
 		st.Obsidian = &vst
 	}
