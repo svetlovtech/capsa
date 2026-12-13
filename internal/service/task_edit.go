@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -194,80 +192,4 @@ func editTaskFields(content string, in TaskEdit) (edited string, fields []string
 	}
 	edited, err = setFrontmatterKeys(content, kv)
 	return edited, fields, err
-}
-
-func dependsOnLines(content string, deps []string) (string, error) {
-	return editFrontmatter(content, func(lines []string, nl string) []string {
-		return withDependsOn(lines, dependsOnBlock(deps, nl))
-	})
-}
-
-// dependsOnBlock is the dependencies' block as the YAML encoder writes a list of strings, each line
-// with the file's line break; nothing when there are no dependencies.
-func dependsOnBlock(deps []string, nl string) []string {
-	if len(deps) == 0 {
-		return nil
-	}
-	raw, _ := yaml.Marshal(deps) //nolint:errchkjson // a list of strings
-	block := []string{okf.DependsOnKey + ":" + nl}
-	for item := range strings.SplitSeq(strings.TrimRight(string(raw), "\n"), "\n") {
-		block = append(block, item+nl)
-	}
-	return block
-}
-
-// withDependsOn is the frontmatter's lines with the dependencies' block in place of the old one; a
-// task without the key gets it right after `type:`, as a new task does.
-func withDependsOn(lines, block []string) []string {
-	out := make([]string, 0, len(lines)+len(block))
-	placed := false
-	// put writes the block once, at the first place met.
-	put := func() {
-		if !placed && len(block) > 0 {
-			out = append(out, block...)
-			placed = true
-		}
-	}
-	inBlock := false
-	for _, line := range lines {
-		if inBlock {
-			if isItem(line) {
-				continue
-			}
-			inBlock = false
-		}
-		if strings.HasPrefix(line, okf.DependsOnKey+":") {
-			inBlock = true
-			put()
-			continue
-		}
-		out = append(out, line)
-		if strings.HasPrefix(line, "type:") {
-			put()
-		}
-	}
-	put()
-	return out
-}
-
-// isItem says a frontmatter line is an item of the list above it: indented, or a dash at the key's own column.
-func isItem(line string) bool {
-	return strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "- ")
-}
-
-// editTaskBody replaces the work: the frontmatter as it is, then the body given, trimmed. The body
-// may carry one `## Outcome` section; two are refused.
-func editTaskBody(content, body string) (string, error) {
-	front, oldBody, ok := okf.SplitFrontmatter(content)
-	if !ok {
-		return "", ErrInvalidConcept
-	}
-	body = strings.TrimSpace(body)
-	if n := len(okf.SplitSections(body).FindAll(outcomeName)); n > 1 {
-		return "", fmt.Errorf("%w: the body has %d sections named %s", ErrInvalidTask, n, outcomeName)
-	}
-	if body == "" {
-		return front.String(), nil
-	}
-	return front.String() + bodyLineBreak(oldBody) + body + bodyLineBreak(oldBody), nil
 }
