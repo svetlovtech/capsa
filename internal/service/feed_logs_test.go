@@ -272,3 +272,31 @@ func TestADatabaseLeftOutOfTheFeedKeepsItsEntryAndMakesMoreFollow(t *testing.T) 
 	assert.Equal(t, []string{"ops/notes/one", "ops/notes/two", "ops/notes/three", "ops/notes/four"}, rowPlaces(rest))
 	assert.False(t, rest.HasMore)
 }
+
+// A door that cuts a page by its byte budget resumes after the rows it kept: over several logs CursorAfter answers
+// the position moved past the first rows of the page — an entry a log at its last row kept —, and the page from
+// there shows the rest once.
+func TestAPageCutByTheBudgetOverSeveralLogsResumesAfterItsRows(t *testing.T) {
+	svc, _, _, own, every := twoLogs(t)
+	ctx := t.Context()
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+	from := int64(0)
+	page, err := svc.ChangesCursor(ctx, reader, &from, "", "", "", 0)
+	require.NoError(t, err)
+	require.Equal(t, every, rowPlaces(page))
+	for _, kept := range []int{0, 1, 4, 5, 6} {
+		after, err := page.CursorAfter(kept)
+		require.NoError(t, err)
+		p, err := decodeFeedPosition(after)
+		require.NoError(t, err)
+		// The home's rows are the fourth and the sixth; the base's own the rest.
+		assert.Equal(t, map[int]int64{0: 0, 1: 0, 4: page.Changes[3].Cursor, 5: page.Changes[3].Cursor, 6: page.Changes[5].Cursor}[kept],
+			p.after(""), "%d kept: the home's entry", kept)
+		assert.Equal(t, map[int]int64{0: 0, 1: page.Changes[0].Cursor, 4: page.Changes[2].Cursor, 5: page.Changes[4].Cursor, 6: page.Changes[4].Cursor}[kept],
+			p.after(own.Database), "%d kept: the base's own", kept)
+		rest, err := svc.ChangesCursor(ctx, reader, nil, after, "", "", 0)
+		require.NoError(t, err)
+		assert.Equal(t, every[kept:], rowPlaces(rest), "%d kept: the rest follows once", kept)
+		assert.False(t, rest.HasMore)
+	}
+}
