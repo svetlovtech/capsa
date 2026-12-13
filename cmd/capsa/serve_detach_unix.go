@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -84,7 +85,8 @@ func spawnServer(pidf *os.File, logPath string) (*exec.Cmd, error) {
 	}
 	defer func() { _ = log.Close() }()
 	exe, args := serveSpawn()
-	child := exec.Command(exe, args...) // #nosec G204 -- the binary that runs is this one, and its word `serve`
+	// With a context of its own: the server outlives this process, and no cancellation of the starter's reaches it.
+	child := exec.CommandContext(context.Background(), exe, args...) // #nosec G204 -- the binary that runs is this one, and its word `serve`
 	child.Env = append(os.Environ(), serveDetachEnv+"="+logPath)
 	child.Stdout, child.Stderr = log, log
 	child.ExtraFiles = []*os.File{pidf}
@@ -124,7 +126,7 @@ func awaitServer(addr, envFile string, end <-chan error) error {
 				return fmt.Errorf("port %s is taken on %s by another process — name a free one with %s in the env file%s",
 					port, loopbackHost, initKeyHTTPPort, namedEnvFile(envFile))
 			}
-			return fmt.Errorf("the server ended before it answered on %s (%v) — its log says why", addr, err)
+			return fmt.Errorf("the server ended before it answered on %s (%w) — its log says why", addr, err)
 		case <-time.After(serveProbeEvery):
 			if time.Now().After(deadline) {
 				return fmt.Errorf("the server did not answer on %s in %s — its log says what it does", addr, serveStartTimeout)
@@ -179,7 +181,7 @@ func stopServer(c *cli) error {
 		return nil
 	}
 	if parseErr != nil {
-		return fmt.Errorf("serve stop: %s is held by a process and %v — stop it by hand", servePIDName, parseErr)
+		return fmt.Errorf("serve stop: %s is held by a process and %w — stop it by hand", servePIDName, parseErr)
 	}
 	if err := syscall.Kill(rec.pid, syscall.SIGTERM); err != nil {
 		return fmt.Errorf("serve stop: signal pid %d: %w", rec.pid, err)
@@ -213,7 +215,7 @@ func awaitEnded(fd int, rec serveRecord) error {
 
 // portHeld says whether another process holds the address: the question is asked by listening on it.
 func portHeld(addr string) bool {
-	l, err := net.Listen("tcp", addr)
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err == nil {
 		_ = l.Close()
 		return false

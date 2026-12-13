@@ -192,14 +192,17 @@ func openServeLog(path string) (*serveLog, error) {
 
 // turnServeLog makes the full file the one before: serve.log becomes serve.log.1, whatever stood there.
 func turnServeLog(path string) error {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) // #nosec G703 -- the home's log, made of the home and its own name
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Size() < serveLogMax) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("the log %s: %w", path, err)
 	}
-	return os.Rename(path, path+serveLogOlder) //nolint:wrapcheck // the system's own error names both files
+	if err := os.Rename(path, path+serveLogOlder); err != nil { // #nosec G703 -- the same file and its one before
+		return fmt.Errorf("the log %s: %w", path, err)
+	}
+	return nil
 }
 
 func (l *serveLog) open() error {
@@ -228,9 +231,12 @@ func (l *serveLog) Write(p []byte) (int, error) {
 	if len(p) > serveLogMax {
 		p = p[len(p)-serveLogMax:]
 	}
-	n, err := l.f.Write(p) //nolint:wrapcheck // the file's own error, under the path's name
+	n, err := l.f.Write(p)
 	l.size += int64(n)
-	return n, err
+	if err != nil {
+		return n, fmt.Errorf("the log %s: %w", l.path, err)
+	}
+	return n, nil
 }
 
 // turn closes the file and makes it the one before, whatever stood there.

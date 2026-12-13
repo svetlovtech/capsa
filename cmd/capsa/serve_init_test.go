@@ -107,6 +107,7 @@ func TestInitWhereTheServerIsStartedByHand(t *testing.T) {
 	assert.Contains(t, out.stderr, "error: init stopped at server: "+cause.Error())
 	assert.NoFileExists(t, filepath.Join(home, initUnitName), "no systemd: no unit is written")
 	assert.NotContains(t, out.stdout+out.stderr, "systemctl")
+	assert.Equal(t, 1, *calls, "the start that failed was asked once")
 
 	calls = useStart(t, func(*cli) (serveState, error) { return serveState{rec: serveRecord{pid: 4242, start: 7}}, nil })
 	code, out, doc = initRun(t, append([]string{"init", "--yes"}, args...)...)

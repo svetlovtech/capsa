@@ -22,11 +22,11 @@ func systemStart(pid string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("process %s: %w", pid, err)
 	}
-	i := bytes.LastIndexByte(raw, ')')
-	if i < 0 {
+	_, after, found := bytes.CutLast(raw, []byte(")"))
+	if !found {
 		return 0, fmt.Errorf("process %s: no start in its stat", pid)
 	}
-	fields := strings.Fields(string(raw[i+1:]))
+	fields := strings.Fields(string(after))
 	if len(fields) < 20 {
 		return 0, fmt.Errorf("process %s: no start in its stat", pid)
 	}

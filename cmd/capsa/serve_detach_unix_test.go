@@ -36,7 +36,7 @@ func standInArgs(test string) []string {
 }
 
 // serveStandIn is the server's command line in a test of the start: the test binary, asked to serve.
-func serveStandIn() (string, []string) {
+func serveStandIn() (exe string, args []string) {
 	return testBinary, standInArgs("TestServeStandIn")
 }
 
@@ -59,9 +59,7 @@ func TestServeStarter(t *testing.T) {
 		return
 	}
 	serveSpawn = serveStandIn
-	if err := os.Setenv(serveServerEnv, "1"); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv(serveServerEnv, "1")
 	os.Args = []string{"capsa", "serve", "start"}
 	if code := run(); code != exitOK {
 		t.Errorf("serve start ended with exit code %d", code)
@@ -70,19 +68,20 @@ func TestServeStarter(t *testing.T) {
 
 // startThroughAStarter runs `capsa serve start` in a process of the test's that ends with it: the
 // command's exit code and output are the starter's own.
-func startThroughAStarter(t *testing.T, envFile string) (int, string) {
+func startThroughAStarter(t *testing.T, envFile string) (code int, out string) {
 	t.Helper()
 	exe, args := testBinary, standInArgs("TestServeStarter")
 	child := exec.Command(exe, args...) // #nosec G204 -- the test binary, asked to run one test
 	child.Env = append(os.Environ(), serveStarterEnv+"=1", "ENV_FILE="+envFile)
 	child.Dir = t.TempDir()
-	out, err := child.CombinedOutput()
+	raw, err := child.CombinedOutput()
+	out = string(raw)
 	if err == nil {
-		return exitOK, string(out)
+		return exitOK, out
 	}
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit, "the starter: %v\n%s", err, out)
-	return exit.ExitCode(), string(out)
+	return exit.ExitCode(), out
 }
 
 // A server `capsa serve start` starts is out of its starter's session: the starter ends and the server
@@ -188,7 +187,7 @@ func TestServeStartIsOutOfItsStarterAndStopEndsIt(t *testing.T) {
 func sessionOf(pid int) (int, error) {
 	sid, _, errno := syscall.Syscall(syscall.SYS_GETSID, uintptr(pid), 0, 0)
 	if errno != 0 {
-		return 0, errno //nolint:wrapcheck // the system's own answer
+		return 0, errno
 	}
 	return int(sid), nil
 }
