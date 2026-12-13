@@ -245,8 +245,10 @@ func (w *watch) getJSON(ctx context.Context, route string, q url.Values, into an
 	return nil
 }
 
-// take walks the export's archive: the files of the removed concepts, then each entry. An archive that is
-// not what the route answers ends the pass with nothing more written.
+// take walks the export's archive: the files of the removed concepts, then each entry — a concept's file, or
+// a Document's source under files/<sha256>, written into the folder as capsa export against a server writes
+// one and carried back with the folder's archive. An archive that is not what the route answers ends the
+// pass with nothing more written.
 func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, synced map[string]string, rows map[string]*change, c *storeCounts) error {
 	for _, p := range head.Removed {
 		if !plainPath(p) {
@@ -277,6 +279,19 @@ func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, syn
 		}
 		if err != nil {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("it ends early"))
+		}
+		if _, source := service.SourceOf(hdr.Name); source {
+			if hdr.Typeflag != tar.TypeReg || hdr.Size > maxSource {
+				return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("a source that is not one of the route's"))
+			}
+			written, err := w.takeSource(hdr.Name, hdr.Size, tr)
+			if err != nil {
+				return fmt.Errorf("watch %s: %w", w.slug, err)
+			}
+			if written {
+				c.written++
+			}
+			continue // a source is no concept's file: nothing is compared, nothing is sent back
 		}
 		if hdr.Typeflag != tar.TypeReg || !entryName(hdr.Name) || hdr.Size > maxEntry {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("an entry that is not one of the route's"))
@@ -595,6 +610,22 @@ func (w *watch) root() (*os.Root, error) {
 		return nil, fmt.Errorf("opening the folder: %w", err)
 	}
 	return rt, nil
+}
+
+// takeSource writes a Document's source the export carries into the folder, as an export into a directory
+// writes one: streamed from the archive, held whole by nobody, and left alone when the one there has the
+// hash's bytes. It says whether a file was written.
+func (w *watch) takeSource(name string, size int64, r io.Reader) (bool, error) {
+	rt, err := w.root()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rt.Close() }()
+	written, err := service.PutSource(rt, name, size, r)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", name, err)
+	}
+	return written, nil
 }
 
 // write puts a concept's file into the folder as an editor saves: a temporary file beside it — a dot-file
