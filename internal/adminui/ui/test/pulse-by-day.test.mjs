@@ -26,10 +26,13 @@ const windowOf = (n, rule = (i) => (i % 3) + 1) =>
 const ENTRY = `
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { QueriesByDay, byDay, dayLabel, bundleName, tokenName } from '../../src/pulse.jsx'
+import { QueriesByDay, Refusal, byDay, dayLabel, bundleName, tokenName } from '../../src/pulse.jsx'
 export { byDay, dayLabel, bundleName, tokenName }
 export function block(counts, props = {}) {
   return renderToString(createElement(QueriesByDay, { n: 7, day: null, onDay() {}, answer: counts, ...props }))
+}
+export function refusal(error) {
+  return renderToString(createElement(Refusal, { error }))
 }
 `
 
@@ -167,4 +170,13 @@ test('until the answer comes the block says it is counting and draws no mark; no
   const none = text(block({ days: [], bundles: [], tokens: [] }))
   assert.match(none, /The answer names no day\./)
   assert.doesNotMatch(none, /pulse-day|<table/)
+})
+
+test('a refusal is the API’s detail with its status — a network failure’s too — and Refresh asks again', async (t) => {
+  const { refusal } = await built(t)
+  const refused = text(refusal({ status: 503, detail: 'the database is away' }))
+  assert.match(refused, /<p class="state"><strong>capsa answered 503\.<\/strong> the database is away The searches by day are not counted — Refresh asks again\.<\/p>/)
+  const unreachable = text(refusal({ status: 0, detail: 'The server may be down, or the tunnel closed.' }))
+  assert.match(unreachable, /<strong>capsa did not answer\.<\/strong> The server may be down, or the tunnel closed\. The searches by day are not counted/)
+  assert.doesNotMatch(refused, /pulse-day|<table|<details/, 'the refusal is one line and draws no mark')
 })

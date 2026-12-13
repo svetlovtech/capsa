@@ -462,6 +462,18 @@ function CountList({ title, head, rows = [], name }) {
   )
 }
 
+// Refusal is the block's line when capsa refuses or does not answer: the API's
+// detail with its status, as Failure writes it, and the way forward — the
+// page's Refresh draws the page again, and the block asks anew.
+export function Refusal({ error }) {
+  return (
+    <p className="state">
+      <strong>{error.status ? `capsa answered ${error.status}.` : 'capsa did not answer.'}</strong> {error.detail} The searches by day are not
+      counted — Refresh asks again.
+    </p>
+  )
+}
+
 // QueriesByDay is «The queries by day»: the window's days across — a cell a
 // day, its shade the count against the window's busiest day; under it the
 // share that came back empty, as the fill's height, so the row reads without
@@ -472,7 +484,8 @@ function CountList({ title, head, rows = [], name }) {
 // session asks; else the block asks it once, when the section mounts — a
 // change of the window or a refresh draws the page again, and it mounts anew.
 // Until the answer comes the block says it is counting; when capsa refuses,
-// the block says so and the rest of the page stands.
+// the block says so — the API's detail with its status — and the rest of the
+// page stands.
 export function QueriesByDay({ n, day, onDay, answer }) {
   const [asked, setAsked] = useState(null)
   const [error, setError] = useState(null)
@@ -523,12 +536,7 @@ export function QueriesByDay({ n, day, onDay, answer }) {
           Counting the searches by day…
         </p>
       )}
-      {error && (
-        <p className="state">
-          {error.status ? `capsa answered ${error.status}. ` : 'capsa did not answer. '}
-          The searches by day are not counted — Refresh asks again.
-        </p>
-      )}
+      {error && <Refusal error={error} />}
       {counts && rows.length === 0 && <p className="state">The answer names no day.</p>}
       {counts && rows.length > 0 && (
         <>
