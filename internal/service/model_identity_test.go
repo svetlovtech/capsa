@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
@@ -28,7 +29,7 @@ func (p *renamedProvider) Name() string { return p.name }
 // noise — `capsa stats` and the admin status count them as stale and as pending, and the worker, or
 // `capsa index`, makes them again with no new command. A write to a concept heals that concept on its own.
 func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
@@ -120,7 +121,7 @@ func TestNoProviderMeansNoStaleVectors(t *testing.T) {
 func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 	// Vectors made before the model was recorded are 1024 wide — the first
 	// width, where an unrecorded vector is ranked, and only there.
-	fake := embed.NewFake(store.FirstVectorDim)
+	fake := embedtest.NewFake(store.FirstVectorDim)
 	client, db, _ := teststore.StoreOnDB(t, store.FirstVectorDim)
 	svc := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)

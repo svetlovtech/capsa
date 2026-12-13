@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/metrics"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -34,7 +35,7 @@ func seriesOf(t *testing.T) map[string]float64 {
 }
 
 // deadProvider is a provider that answers nothing: every call fails with a message of its own.
-type deadProvider struct{ *embed.Fake }
+type deadProvider struct{ *embedtest.Fake }
 
 func (deadProvider) Embed(context.Context, []string, embed.Kind) ([][]float32, error) {
 	return nil, errors.New("a provider's message nobody scrapes")
@@ -47,8 +48,8 @@ func TestSearchesAreCountedByDoorAndMode(t *testing.T) {
 	f := newServiceFixture(t)
 	quiet := f.svc.logger
 	none := f.svc
-	cached := New(f.repo, embed.NewFake(store.VectorDim), quiet, Config{})
-	dead := New(f.repo, deadProvider{embed.NewFake(store.VectorDim)}, quiet, Config{})
+	cached := New(f.repo, embedtest.NewFake(store.VectorDim), quiet, Config{})
+	dead := New(f.repo, deadProvider{embedtest.NewFake(store.VectorDim)}, quiet, Config{})
 	tok := token(t, none, store.ScopeRead)
 	const query, message = "a query nobody scrapes", "a provider's message nobody scrapes"
 	run := func(svc *Service, door, mode string) {

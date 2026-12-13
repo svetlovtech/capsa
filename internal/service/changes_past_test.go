@@ -6,14 +6,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // No path writes skill.put, skill.replace_files or bundle.import_skills any more: a row of a past
 // build reads in the change feed as it was written — a kind like another, never an error.
 func TestChangesReadsTheRowsOfAPastBuild(t *testing.T) {
-	svc, repo := newService(t, embed.NewFake(store.VectorDim))
+	svc, repo := newService(t, embedtest.NewFake(store.VectorDim))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "skills/deploy", "---\ntype: Skill\nname: deploy\ndescription: d\n---\n# Deploy\n\nHow to.\n")
 	require.NoError(t, err)

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -356,7 +357,7 @@ type listFixture struct {
 
 func newListFixture(t *testing.T) *listFixture {
 	t.Helper()
-	cp := &countingProvider{Provider: embed.NewFake(store.VectorDim)}
+	cp := &countingProvider{Provider: embedtest.NewFake(store.VectorDim)}
 	logs := &bytes.Buffer{}
 	repo := teststore.Store(t)
 	svc := service.New(repo, cp, slog.New(slog.NewTextHandler(logs, nil)), service.Config{})

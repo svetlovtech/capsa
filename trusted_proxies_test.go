@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
@@ -23,7 +23,7 @@ func TestATrustedProxyMovesTheThrottleAlone(t *testing.T) {
 	st := teststore.Store(t)
 	trusted, err := bearer.ParseTrustedProxies("127.0.0.1, 192.0.2.1")
 	require.NoError(t, err)
-	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake, TrustedProxies: trusted}, embed.NewFake(store.VectorDim))
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake, TrustedProxies: trusted}, embedtest.NewFake(store.VectorDim))
 	require.NoError(t, srv.Start(t.Context(), st, quietLogger()))
 	const password = "a password long enough"
 	for _, login := range []string{"alice", "bob", "carol", "dave"} {
