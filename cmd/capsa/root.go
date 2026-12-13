@@ -113,7 +113,8 @@ func (c *cli) wire(st store.Store) (*service.Service, error) {
 }
 
 func (c *cli) close() {
-	// What the meter holds is sent before the connection goes: a command's end.
+	// What the meter holds is sent before the connection goes: a command's end and a server's. A server comes here
+	// already stopped, and the signal that ends a server cancels its own context, so the flush takes none of it.
 	_ = c.cfg.Meter.Close(context.Background())
 	if c.st != nil {
 		_ = c.st.Close()
