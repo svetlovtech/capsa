@@ -179,7 +179,7 @@ func (r *feedReader) handOut(ctx context.Context, f feedFilter, group []*stream)
 		}
 		st.writes.Unlock()
 	}
-	rows, log, end, err := r.readAll(ctx, f, from)
+	rows, log, end, overLogs, err := r.readAll(ctx, f, from)
 	if err != nil {
 		if ctx.Err() == nil && !errors.Is(err, service.ErrNoBundle) {
 			s.opts.Logger.Warn("mcp: the event streams could not read the change feed", "streams", len(group), "error", err)
@@ -190,7 +190,7 @@ func (r *feedReader) handOut(ctx context.Context, f feedFilter, group []*stream)
 		return
 	}
 	for _, st := range group {
-		st.deliver(rows, log, end)
+		st.deliver(rows, log, end, overLogs)
 	}
 }
 
@@ -200,8 +200,9 @@ func (r *feedReader) handOut(ctx context.Context, f feedFilter, group []*stream)
 // own, each next opened at the position the one before answered; over one log
 // the service reads that position as the log's number, and the pages are as
 // they always were. log is the log a base named was read in, when its rows
-// need it; end is where the last page ended.
-func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.FeedPosition) (rows []service.Change, log string, end feedPos, err error) {
+// need it; end is where the last page ended; overLogs says whether the read
+// spanned several logs, as the event ids of its rows say their log then.
+func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.FeedPosition) (rows []service.Change, log string, end feedPos, overLogs bool, err error) {
 	s := r.s
 	tok := &store.Token{}
 	if f.ids != "" {
@@ -209,25 +210,26 @@ func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.Fee
 	}
 	text, err := from.Cursor()
 	if err != nil {
-		return nil, "", feedPos{}, fmt.Errorf("the change feed: %w", err)
+		return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
 	}
 	log, err = s.bundleLog(ctx, tok, f.bundle, text)
 	if err != nil {
-		return nil, "", feedPos{}, fmt.Errorf("the change feed: %w", err)
+		return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
 	}
 	for {
 		page, err := s.svc.ChangesCursor(ctx, tok, nil, text, f.bundle, "", service.MaxChangesLimit)
 		r.reads.Add(1)
 		if err != nil {
-			return nil, "", feedPos{}, fmt.Errorf("the change feed: %w", err)
+			return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
 		}
 		rows = append(rows, page.Changes...)
+		overLogs = overSeveralLogs(f.bundle, page)
 		if !page.HasMore {
 			end, err := positionAt(pageCursor(page))
 			if err != nil {
-				return nil, "", feedPos{}, fmt.Errorf("the change feed: %w", err)
+				return nil, "", feedPos{}, false, fmt.Errorf("the change feed: %w", err)
 			}
-			return rows, log, end, nil
+			return rows, log, end, overLogs, nil
 		}
 		text = pageCursor(page)
 	}
@@ -264,14 +266,14 @@ func (st *stream) finish() {
 
 // deliver hands a stream the rows past its own entry in their logs, one frame
 // each and in order, and takes its position to where the read ended.
-func (st *stream) deliver(rows []service.Change, log string, end feedPos) {
+func (st *stream) deliver(rows []service.Change, log string, end feedPos, overLogs bool) {
 	st.writes.Lock()
 	defer st.writes.Unlock()
 	for i := range rows {
 		if !st.pos.past(&rows[i], log) {
 			continue
 		}
-		if !st.write(st.event(&rows[i], log)) {
+		if !st.write(st.event(&rows[i], log, overLogs)) {
 			return
 		}
 		if !st.pos.byNumber {
@@ -284,8 +286,8 @@ func (st *stream) deliver(rows []service.Change, log string, end feedPos) {
 
 // event is one row of the feed as the stream's frame: identifiers only, in
 // the shape events/list announces, and the position after the row.
-func (st *stream) event(c *service.Change, log string) notification {
-	o := occurrenceOf(c)
+func (st *stream) event(c *service.Change, log string, overLogs bool) notification {
+	o := occurrenceOf(c, overLogs)
 	return notification{JSONRPC: rpcVersion, Method: notifyEvent, Params: eventParams{
 		EventID: o.EventID, Name: o.Name, Timestamp: o.Timestamp, Data: o.Data, Cursor: st.pos.after(c, log), Meta: st.meta,
 	}}

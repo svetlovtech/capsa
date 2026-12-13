@@ -45,7 +45,7 @@ func rowLog(row *service.Change, bundleLog string) string {
 
 // after is the position past a row, as the client carries it: over one log the row's number, over several
 // logs the position with the row's log moved to it.
-func (p feedPos) after(row *service.Change, bundleLog string) string {
+func (p *feedPos) after(row *service.Change, bundleLog string) string {
 	if p.byNumber {
 		return feedCursorText(row.Cursor)
 	}
@@ -71,7 +71,7 @@ func (p *feedPos) advance(row *service.Change, bundleLog, text string) {
 }
 
 // past says whether a row stands past the position's own entry in its log: a stream skips one that does not.
-func (p feedPos) past(row *service.Change, bundleLog string) bool {
+func (p *feedPos) past(row *service.Change, bundleLog string) bool {
 	if p.byNumber {
 		return row.Cursor > p.number
 	}

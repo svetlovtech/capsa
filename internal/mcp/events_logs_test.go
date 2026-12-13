@@ -109,10 +109,11 @@ func newFixtureOn(t *testing.T) *fixture {
 	return f
 }
 
-// eventKey tells two occurrences apart: the log and the row's number in it, as a client discards duplicates by it.
-func eventKey(eventID string, data map[string]any) string {
+// idOf is the eventId of a row over several logs, as docs/mcp.md §6a says it: the log's name, a colon and the
+// row's number in it. The home's log has no name.
+func idOf(data map[string]any) string {
 	log, _ := data["log"].(string)
-	return log + "/" + eventID
+	return log + ":" + strconv.Itoa(intOf(data["cursor"]))
 }
 
 // pollCursor reads a number of one log and a position's text over several logs; anything else is refused as not
@@ -168,7 +169,8 @@ func TestPollCursorReadsANumberAndAPosition(t *testing.T) {
 
 // events/poll spans every log the token may read: with a base in a database of its own, the home's rows and the
 // base's are one page in the order the feed defines, and its cursor is a position's text. A page followed to its
-// end shows every row once — none missed, none repeated — and eventId is the row's number in its own log.
+// end shows every row once — none missed, none repeated — and eventId is the log's name and the row's number in
+// it.
 func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 	f := newFixtureOn(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -206,7 +208,7 @@ func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 			ownLog, _ := event.Data["log"].(string)
 			assert.NotEmpty(t, ownLog)
 		}
-		assert.Equal(t, strconv.Itoa(intOf(event.Data["cursor"])), event.EventID, "eventId is the row's number in its own log")
+		assert.Equal(t, idOf(event.Data), event.EventID, "eventId is the log's name and the row's number in it")
 	}
 	assert.Equal(t, false, page.Result.HasMore)
 	_, _, again := pollCall(t, e, `{"name":"memory.changed","cursor":"`+page.Result.Cursor+`"}`)
@@ -216,8 +218,9 @@ func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 	_, _, whole := pollCall(t, e, `{"name":"memory.changed","cursor":"0"}`)
 	require.Nil(t, whole.Error)
 	every := make([]string, 0, len(whole.Result.Events))
+	// The id alone tells two occurrences apart: a client discards duplicates by it.
 	for _, event := range whole.Result.Events {
-		every = append(every, eventKey(event.EventID, event.Data))
+		every = append(every, event.EventID)
 	}
 	assert.NotEmpty(t, every)
 	seen := map[string]int{}
@@ -231,7 +234,7 @@ func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 		pages++
 		require.Less(t, pages, 500, "a page that never ends")
 		for _, event := range part.Result.Events {
-			seen[eventKey(event.EventID, event.Data)]++
+			seen[event.EventID]++
 		}
 		assert.NotRegexp(t, `^[0-9]+$`, part.Result.Cursor, "the page ends at a position, never at a number of no one log")
 		cursor = part.Result.Cursor
@@ -290,17 +293,17 @@ func keysGone(part, gone []string) bool {
 	return true
 }
 
-// pageKeys are the keys of a page's events, in its order.
+// pageKeys are the ids of a page's events, in its order.
 func pageKeys(page *eventsAnswer) []string {
 	keys := make([]string, 0, len(page.Result.Events))
 	for _, event := range page.Result.Events {
-		keys = append(keys, eventKey(event.EventID, event.Data))
+		keys = append(keys, event.EventID)
 	}
 	return keys
 }
 
-// frameKey is the key of an event frame: its log and the row's number in it.
-func frameKey(frame *streamFrame) string { return eventKey(frame.Params.EventID, frame.Params.Data) }
+// frameKey is the id of an event frame.
+func frameKey(frame *streamFrame) string { return frame.Params.EventID }
 
 // A write in a base's own database wakes a stream of the home's process at once: the signal is set on every
 // store the registry opens, and the frame comes with no heartbeat to wait for — none is due for a minute.
@@ -318,7 +321,7 @@ func TestAWriteInABaseDatabaseWakesAStreamOfTheHome(t *testing.T) {
 	assert.Equal(t, "notes/own", frame.Params.Data["path"])
 	ownLog, _ := frame.Params.Data["log"].(string)
 	assert.NotEmpty(t, ownLog, "the row names its log: the base's database")
-	assert.Equal(t, strconv.Itoa(intOf(frame.Params.Data["cursor"])), frame.Params.EventID)
+	assert.Equal(t, idOf(frame.Params.Data), frame.Params.EventID)
 	assert.NotRegexp(t, `^[0-9]+$`, frame.Params.Cursor, "the frame's cursor is the position after the row")
 	// That position is a page's: what follows it is nothing, and the next write of the home is one frame.
 	_, _, after := pollCall(t, e, `{"name":"memory.changed","cursor":"`+frame.Params.Cursor+`"}`)
@@ -379,9 +382,11 @@ func TestAStreamReplaysFromAPositionAcrossTwoLogs(t *testing.T) {
 	assert.Equal(t, "notes/after", s.untilPath(t, "notes/after").Params.Data["path"])
 }
 
-// eventId is the row's number in its own log — the same from a poll and from a stream, and from a page asked
-// again. One number stands in several logs: a client tells the rows apart by the id and the log.
-func TestEventIdIsStableForARowAcrossLogs(t *testing.T) {
+// Over several logs eventId is the log's name and the row's number in it: ":5" for a row of the home's, whose log
+// has no name, and "b_ops_…:5" for a base's. One number stands in several logs — the first write of each log
+// here takes the same — and two rows under one number are two events: two ids, and a client that keeps one of
+// each id keeps both. The id is the same from a poll and from a stream, and from a page asked again.
+func TestEventIdIsTheLogAndTheNumberAcrossLogs(t *testing.T) {
 	f := newFixtureOn(t)
 	e := f.endpoint(t, f.plain[tokenReader])
 	_, _, base := pollCall(t, e, `{"name":"memory.changed","cursor":null}`)
@@ -390,17 +395,58 @@ func TestEventIdIsStableForARowAcrossLogs(t *testing.T) {
 	f.put(t, homeBundle, "notes/two", note)
 	params := `{"name":"memory.changed","cursor":"` + base.Result.Cursor + `"}`
 	_, _, first := pollCall(t, e, params)
+	require.Nil(t, first.Error)
+	at := map[string]int{}
+	for i := range first.Result.Events {
+		at[first.Result.Events[i].Data["path"].(string)] = i
+	}
+	require.Contains(t, at, "notes/one")
+	require.Contains(t, at, "notes/four")
+	home, own := first.Result.Events[at["notes/one"]], first.Result.Events[at["notes/four"]]
+	require.Equal(t, home.Data["cursor"], own.Data["cursor"], "one number in two logs")
+	_, inHome := home.Data["log"]
+	assert.False(t, inHome, "a row of the home names no log")
+	assert.Equal(t, ":"+strconv.Itoa(intOf(home.Data["cursor"])), home.EventID, "the home's row: its number alone")
+	ownLog, _ := own.Data["log"].(string)
+	require.NotEmpty(t, ownLog, "a base's row names its log: the database")
+	assert.Equal(t, ownLog+":"+strconv.Itoa(intOf(own.Data["cursor"])), own.EventID, "a base's row: the log, the number")
+	// A client that discards duplicates by the id alone keeps both — and every other row.
+	kept := map[string]struct{}{}
+	for _, event := range first.Result.Events {
+		assert.Equal(t, idOf(event.Data), event.EventID)
+		kept[event.EventID] = struct{}{}
+	}
+	assert.Len(t, kept, len(first.Result.Events), "a dedup by the id alone keeps every row")
+
 	_, _, again := pollCall(t, e, params)
 	s := openStream(t, e, params)
 	_ = s.next(t)
 	for i := range first.Result.Events {
 		event := first.Result.Events[i]
 		assert.Equal(t, event.EventID, again.Result.Events[i].EventID, "a page asked again")
-		assert.Equal(t, strconv.Itoa(intOf(event.Data["cursor"])), event.EventID, "the row's number in its log")
 		frame := s.until(t, notifyEvent)
 		assert.Equal(t, event.EventID, frame.Params.EventID, "the stream's frame of the row")
 		assert.Equal(t, event.Data["log"], frame.Params.Data["log"])
 	}
+}
+
+// A base named is one log's, in a database of its own too: the id of its row is the number alone, as over one log
+// and as it always was, from a poll and from a stream.
+func TestABaseNamedKeepsTheBareEventId(t *testing.T) {
+	f := newFixtureOn(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, ownBundle, "notes/four", note)
+	_, _, page := pollCall(t, e, `{"name":"memory.changed","arguments":{"bundle":"`+ownBundle+`"},"cursor":"0"}`)
+	require.Nil(t, page.Error)
+	require.NotEmpty(t, page.Result.Events)
+	for _, event := range page.Result.Events {
+		assert.Regexp(t, `^[0-9]+$`, event.EventID, "one log: the id is the number alone")
+		_, named := event.Data["log"]
+		assert.False(t, named, "a page of one log names no log")
+	}
+	s := openStream(t, e, `{"name":"memory.changed","arguments":{"bundle":"`+ownBundle+`"},"cursor":"0"}`)
+	_ = s.next(t)
+	assert.Regexp(t, `^[0-9]+$`, s.untilPath(t, "notes/four").Params.EventID, "the stream of one log too")
 }
 
 // A stream that returns past a page starts at the baseline at every head and is told so: nothing of the backlog

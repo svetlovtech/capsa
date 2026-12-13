@@ -227,8 +227,9 @@ func (s *Server) pollPage(ctx context.Context, tok *store.Token, bundle string, 
 		ResultType: resultComplete, Events: []eventOccurrence{}, Cursor: pageCursor(page),
 		HasMore: page.HasMore, NextPollMs: int(heartbeatInterval / time.Millisecond),
 	}
+	overLogs := overSeveralLogs(bundle, page)
 	for i := range page.Changes {
-		out.Events = append(out.Events, occurrenceOf(&page.Changes[i]))
+		out.Events = append(out.Events, occurrenceOf(&page.Changes[i], overLogs))
 	}
 	whole := len(out.Events)
 	kept := fitRows(s, out.Events, func(kept []eventOccurrence) any {
@@ -253,13 +254,35 @@ func (s *Server) pollPage(ctx context.Context, tok *store.Token, bundle string, 
 	return out, nil
 }
 
-// occurrenceOf is a row of the feed as one event: the row's seq is the event's
-// id, the upstream's own identifier.
-func occurrenceOf(c *service.Change) eventOccurrence {
+// occurrenceOf is a row of the feed as one event. Over one log the event's id
+// is the row's seq, the upstream's own identifier, as it always was. Over
+// several logs one number stands in several logs, and the id is the log's name,
+// eventLogSeparator and the row's number in it — ":13" for a row of the home's,
+// whose log has no name, as in log; "b_ops_9f1c2e3:8" for a base's —: two rows
+// under one number are two events with two ids, and a client that discards
+// duplicates keeps one of each id.
+func occurrenceOf(c *service.Change, overLogs bool) eventOccurrence {
+	id := feedCursorText(c.Cursor)
+	if overLogs {
+		id = c.Log + eventLogSeparator + id
+	}
 	return eventOccurrence{
-		EventID: feedCursorText(c.Cursor), Name: EventMemoryChanged,
+		EventID: id, Name: EventMemoryChanged,
 		Timestamp: c.At.UTC().Format(time.RFC3339Nano), Data: *c,
 	}
+}
+
+// eventLogSeparator stands between a log's name and a row's number in an
+// eventId over several logs. A database's name is of a-z, 0-9 and _ alone, so
+// the name ends at the first of it.
+const eventLogSeparator = ":"
+
+// overSeveralLogs says whether a page of the feed spans several logs: no base
+// named, and a position answered. A base named is one log's — in a database of
+// its own too, where its page answers a position as well — and there the id of
+// a row is its number.
+func overSeveralLogs(bundle string, page *service.ChangePage) bool {
+	return bundle == "" && page.NextCursor != ""
 }
 
 // feedCursorText is a position of the feed as the client carries it.
