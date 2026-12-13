@@ -26,7 +26,7 @@ func updatedKeptBy(i, n int, f *store.Filter) bool {
 
 // UpdatedRange is the suite of the updated range on a search: what it keeps, in both modes, and the
 // token's restriction inside it. The dater writes the time of a last change, not of a first write.
-func UpdatedRange(t *testing.T, open Dated) {
+func UpdatedRange(t *testing.T, open DatedStore) {
 	t.Helper()
 	runRangeSuite(t, open, rangeBounds{
 		noun:       "updated",

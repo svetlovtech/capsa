@@ -22,8 +22,8 @@ import (
 // the test's own write on the store's server, where the store reads the clock at a write and nothing else sets it.
 type Dater func(tb testing.TB, st store.Store, key string, at time.Time)
 
-// Dated gives a test an empty store and the way a created time is written on it.
-type Dated func(tb testing.TB) (store.Store, Dater)
+// DatedStore gives a test an empty store and the way a created time is written on it.
+type DatedStore func(tb testing.TB) (store.Store, Dater)
 
 // datedBase is where a dated litter's year starts.
 var datedBase = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -131,7 +131,7 @@ type rangeBounds struct {
 }
 
 // runRangeSuite is the range suite's body, written once.
-func runRangeSuite(t *testing.T, open Dated, b rangeBounds) {
+func runRangeSuite(t *testing.T, open DatedStore, b rangeBounds) {
 	t.Helper()
 
 	// A range that keeps every concept leaves the answer as it was: in both
