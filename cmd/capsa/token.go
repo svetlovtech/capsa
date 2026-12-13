@@ -80,7 +80,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 				expiresAt = &at
 			}
 			plaintext, tok, err := svc.MintToken(cmd.Context(), nil, "cli", &service.MintRequest{
-				For: tokenFor, Name: tokenName, Scopes: split(tokenScopes), Bundles: split(tokenBundles), Tools: split(tokenTools), ExpiresAt: expiresAt,
+				For: tokenFor, Name: tokenName, Scopes: splitCommas(tokenScopes), Bundles: splitCommas(tokenBundles), Tools: splitCommas(tokenTools), ExpiresAt: expiresAt,
 			})
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
@@ -545,7 +545,7 @@ func tokenLife(flag string) (time.Duration, error) {
 
 // checkToolGroups refuses an unknown tool group as a usage error, before a token is minted.
 func checkToolGroups(flag string) error {
-	for _, name := range split(flag) {
+	for _, name := range splitCommas(flag) {
 		if !slices.Contains(service.TokenGroups, name) {
 			return usagef("--tools is a comma-separated list of %s, got %q", strings.Join(service.TokenGroups, ", "), name)
 		}

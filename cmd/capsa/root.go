@@ -142,7 +142,7 @@ func printJSON(v any) {
 	_ = enc.Encode(v)
 }
 
-func split(s string) []string {
+func splitCommas(s string) []string {
 	var out []string
 	for p := range strings.SplitSeq(s, ",") {
 		if p = strings.TrimSpace(p); p != "" {

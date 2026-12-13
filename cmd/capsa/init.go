@@ -1259,7 +1259,7 @@ func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token,
 			doc.Tokens = append(doc.Tokens, initTokenView{Name: tokens[i].Name, Scopes: tokens[i].Scopes, Kept: true})
 			continue
 		}
-		plaintext, tok, err := svc.CreateTokenWithGroups(ctx, initActor, t.name, split(t.scopes), nil, nil)
+		plaintext, tok, err := svc.CreateTokenWithGroups(ctx, initActor, t.name, splitCommas(t.scopes), nil, nil)
 		if err != nil {
 			return "", fmt.Errorf("token create %s: %w", t.name, err)
 		}
