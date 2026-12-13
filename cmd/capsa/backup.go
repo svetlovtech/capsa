@@ -82,9 +82,6 @@ func writeBackup(cmd *cobra.Command, path string, about postgres.About, sources 
 	if err := tmp.Close(); err != nil {
 		return postgres.Manifest{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
-		return postgres.Manifest{}, fmt.Errorf("%s: %w", path, err)
-	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return postgres.Manifest{}, fmt.Errorf("%s: %w", path, err)
 	}
