@@ -150,8 +150,6 @@ type ImportOptions struct {
 	// From names what the directory is, when it is not an OKF bundle: FromObsidian converts an
 	// Obsidian vault once (importVault); "" is the plain import, which stores nothing converted.
 	From string
-	// notice is the line the document carries (ImportStats.Notice); set by the plain import alone.
-	notice string
 }
 
 // rowDir is what the import's audit rows name: the directory, or nothing when HideDir keeps it out.
@@ -202,16 +200,7 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	if err != nil {
 		return nil, err
 	}
-	opts.notice = src.notice
-	return s.runImport(ctx, actor, src.bundle, slug, importTitle(src.bundle, slug), src.manifest, opts, src.lint, src.secrets, src.wrapped)
-}
-
-// importTitle is what a bundle is called: what its index.md says, else the slug.
-func importTitle(b *okf.Bundle, slug string) string {
-	if b.Title != "" {
-		return b.Title
-	}
-	return slug
+	return s.runImport(ctx, actor, src, slug, opts)
 }
 
 // importSource is what an import reads of its directory before anything else, a write or a plan.
@@ -292,10 +281,11 @@ func indexManifest(b *okf.Bundle) *okf.Manifest {
 	return &m
 }
 
-// runImport is the body of an import: the sequence of its requests. Nothing is
-// read from the directory inside it: the first write stands after every read.
-func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, manifest *okf.Manifest, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
-	bundle, written, err := s.importTarget(ctx, actor, slug, title, b.Description, b.Version, manifest)
+// runImport is the body of an import: the sequence of its requests over what was read of the directory.
+// Nothing is read from the directory inside it: the first write stands after every read.
+func (s *Service) runImport(ctx context.Context, actor string, src *importSource, slug string, opts ImportOptions) (*ImportStats, error) {
+	b := src.bundle
+	bundle, written, err := s.importTarget(ctx, actor, slug, cmp.Or(b.Title, slug), b.Description, b.Version, src.manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -305,10 +295,10 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 		return nil, err
 	}
 	defer done()
-	concepts, sourceHashes := importConcepts(b, wrapped)
+	concepts, sourceHashes := importConcepts(b, src.wrapped)
 	r := &importRun{
-		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(manifest, bundle),
-		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets, Notice: opts.notice},
+		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(src.manifest, bundle),
+		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: src.lint, SecretsAllowed: src.secrets, Notice: src.notice},
 		record: written, repo: repo,
 	}
 	if opts.Prune {

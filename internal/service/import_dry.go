@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -62,7 +63,7 @@ func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportO
 		return nil, err
 	}
 	concepts, sourceHashes := importConcepts(src.bundle, src.wrapped)
-	bundle, _, record, err := s.importRecord(ctx, slug, importTitle(src.bundle, slug), src.bundle.Description, src.bundle.Version, src.manifest)
+	bundle, _, record, err := s.importRecord(ctx, slug, cmp.Or(src.bundle.Title, slug), src.bundle.Description, src.bundle.Version, src.manifest)
 	if err != nil {
 		return nil, err
 	}
