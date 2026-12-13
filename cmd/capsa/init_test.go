@@ -907,12 +907,8 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	// The names are the run's own: whatever an earlier test's home left on them is dropped, so the run
 	// meets a server that carries nothing of capsa's.
 	// The names are the run's own: whatever an earlier test's home left on them is dropped, so the run
-	// meets a server that carries nothing of capsa's.
-	_, err = admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
-	require.NoError(t, err)
-	dropTemplate(t, admin)
+	// meets a server that carries nothing of capsa's — the template first: an init stands it as the role's.
+	dropInitNames(t, admin)
 	useSystemd(t, true)
 	home := filepath.Join(t.TempDir(), "home")
 	args := []string{"--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
@@ -1099,11 +1095,9 @@ func initDockerReady(t *testing.T) string {
 	t.Cleanup(func() { initGeneratePassword = prev })
 	p := testdb.NewPG(t)
 	admin := p.DB(t)
-	_, err := admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `CREATE ROLE capsa LOGIN PASSWORD '`+initTestPassword+`'`)
+	// The template goes first: a template an init stood is the role's, and a role is dropped once nothing depends on it.
+	dropInitNames(t, admin)
+	_, err := admin.ExecContext(t.Context(), `CREATE ROLE capsa LOGIN PASSWORD '`+initTestPassword+`'`)
 	require.NoError(t, err)
 	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE capsa OWNER capsa`)
 	require.NoError(t, err)
@@ -1123,19 +1117,24 @@ func initDockerReady(t *testing.T) string {
 }
 
 // roleDatabase is a ready database as an administrator leaves it for capsa: both extensions and the ledger in
-// it, owned by a LOGIN role that is not a superuser's. Its connection string is answered — `capsa init
-// --database` reads it, writes nothing on the server, and goes on with the console's login and the tokens.
+// it, owned by a LOGIN role that is not a superuser's and may make a database; and the template a base's own is
+// made from, stood as the documents tell an administrator — its database as the role, which owns it then, the two
+// extensions in it as the superuser. Its connection string is answered — `capsa init --database` reads it, writes
+// nothing on the server, and goes on with the console's login and the tokens.
 func roleDatabase(t *testing.T) string {
 	t.Helper()
 	p := testdb.NewPG(t)
 	admin := p.DB(t)
 	name := "cli_" + p.Name // a role is the server's; the database's name is this test's own
+	dropInitNames(t, admin)
+	t.Cleanup(func() { dropTemplate(t, admin) })
 	_, err := admin.ExecContext(t.Context(),
-		`CREATE ROLE `+name+` LOGIN NOSUPERUSER PASSWORD '`+dsnPassword+`'`)
+		`CREATE ROLE `+name+` LOGIN NOSUPERUSER CREATEDB NOCREATEROLE PASSWORD '`+dsnPassword+`'`)
 	require.NoError(t, err)
 	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE `+name+` OWNER `+name)
 	require.NoError(t, err)
-	// The extensions are a superuser's act, in the database the role owns.
+	// The extensions are a superuser's act, in the database the role owns — and in the template, which the role
+	// makes and is refused the extensions in.
 	adminDSN, err := initAddressAs(p.URL, "", "", name)
 	require.NoError(t, err)
 	adb, err := postgres.Open(adminDSN)
@@ -1149,6 +1148,17 @@ func roleDatabase(t *testing.T) string {
 	require.NoError(t, err)
 	db, err := postgres.Open(dsn)
 	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `CREATE DATABASE `+store.TemplateDatabase+` TEMPLATE template0`)
+	require.NoError(t, err)
+	templateDSN, err := initAddressAs(p.URL, "", "", store.TemplateDatabase)
+	require.NoError(t, err)
+	tdb, err := postgres.Open(templateDSN)
+	require.NoError(t, err)
+	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
+		_, err := tdb.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		require.NoError(t, err)
+	}
+	require.NoError(t, tdb.Close())
 	schema, err := postgres.Schema()
 	require.NoError(t, err)
 	require.NoError(t, postgres.Apply(t.Context(), db, schema))
