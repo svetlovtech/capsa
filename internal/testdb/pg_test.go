@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,26 +121,28 @@ func TestPGANamedImageThatDoesNotStartIsFatal(t *testing.T) {
 
 // The server of PG_BIN keeps its socket in the cluster's working directory, so that it starts as a user on a
 // distribution whose own directory only root may write; the line of the three libraries (auto_explain loaded
-// and off), the guard beside it and loopback alone come with it.
+// and off), the guard beside it and loopback alone come with it, and last what a throwaway server gives up:
+// nothing synced to disk, and the log bounded where the server's default lets it grow to 1 GB.
 func TestPGServerArgsKeepTheSocketInTheClusterDirectory(t *testing.T) {
 	args := pgServerArgs("/cluster/data", 54329, "/cluster", true)
 	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
 		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster",
 		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
 		"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0",
-		"-c", "auto_explain.log_min_duration=-1", "-c", "fsync=off"}, args)
+		"-c", "auto_explain.log_min_duration=-1", "-c", "fsync=off", "-c", "max_wal_size=32MB"}, args)
 	for _, a := range args {
 		require.NotContains(t, a, "/var/run")
 	}
 	// Without the line: the server that lost it starts on the same cluster, and the guard goes with the line.
 	plain := pgServerArgs("/cluster/data", 54329, "/cluster", false)
 	require.Equal(t, []string{"-D", "/cluster/data", "-p", "54329",
-		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster", "-c", "fsync=off"}, plain)
+		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=/cluster",
+		"-c", "fsync=off", "-c", "max_wal_size=32MB"}, plain)
 }
 
 // A container of the image starts with the same line and the same guard as the child and the compose file: the
-// three libraries, auto_explain loaded and off. The plain server's second
-// life, on the volume the first made, starts without either.
+// three libraries, auto_explain loaded and off, and last what the child gives up. The plain server's second
+// life, on the volume the first made, starts without either line and with the same last two.
 func TestPGContainerArgsCarryTheLibrariesAndTheGuard(t *testing.T) {
 	t.Setenv("PG_IMAGE", "capsa-pg:test")
 	args := containerArgs("capsa-pg-test-1", "", true)
@@ -148,12 +151,60 @@ func TestPGContainerArgsCarryTheLibrariesAndTheGuard(t *testing.T) {
 		"capsa-pg:test", "postgres",
 		"-c", "shared_preload_libraries=pg_textsearch,pg_stat_statements,auto_explain",
 		"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0",
-		"-c", "auto_explain.log_min_duration=-1", "-c", "fsync=off"}, args)
+		"-c", "auto_explain.log_min_duration=-1", "-c", "fsync=off", "-c", "max_wal_size=32MB"}, args)
 	plain := containerArgs("capsa-pg-plain-1-second", "capsa-pg-plain-1", false)
 	require.Equal(t, []string{"run", "-d", "--rm", "--name", "capsa-pg-plain-1-second",
 		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
 		"-v", "capsa-pg-plain-1:/var/lib/postgresql/data",
-		"capsa-pg:test", "postgres", "-c", "fsync=off"}, plain)
+		"capsa-pg:test", "postgres", "-c", "fsync=off", "-c", "max_wal_size=32MB"}, plain)
+}
+
+// A server the package started runs with what its command line gives: both of the binary's servers are asked, and
+// the answer is the line's. A given server's (DATABASE_URL) setting is its administrator's: the test says nothing
+// of it there.
+func TestPGAServerOfThePackagesBoundsItsLog(t *testing.T) {
+	own, err := sharedPG()
+	if err != nil {
+		answer(t, err)
+		return
+	}
+	if own.shared {
+		return
+	}
+	plain, err := plainServer()
+	if err != nil {
+		answer(t, err)
+		return
+	}
+	for _, srv := range []*pgServer{own, plain} {
+		var room, synced string
+		require.NoError(t, srv.admin.QueryRowContext(t.Context(), `SHOW max_wal_size`).Scan(&room))
+		require.Equal(t, "32MB", room)
+		require.NoError(t, srv.admin.QueryRowContext(t.Context(), `SHOW fsync`).Scan(&synced))
+		require.Equal(t, "off", synced)
+	}
+}
+
+// A server given (DATABASE_URL) is asked for none of the line: a container of the image started as an administrator
+// may run one, with the library the tests need and neither of the two settings, is adopted by its address alone.
+// Without Docker and the image the test is skipped, as the tests' server there comes another way.
+func TestPGAGivenServerIsAskedForNoneOfTheLine(t *testing.T) {
+	docker := dockerPath(t)
+	out := dockerOut(t, docker, "run", "-d", "--rm", "--name", fmt.Sprintf("capsa-pg-given-%d", os.Getpid()),
+		"-p", "127.0.0.1::5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", pgImage(), "postgres",
+		"-c", "shared_preload_libraries=pg_textsearch")
+	container := strings.TrimSpace(out)
+	t.Cleanup(func() { (&pgServer{container: container}).stop(context.Background()) })
+	_, port, found := strings.Cut(strings.TrimSpace(dockerOut(t, docker, "port", container, "5432/tcp")), ":")
+	require.True(t, found, "the container's port is an address")
+	srv, err := adoptPG(t.Context(), "postgres://postgres@127.0.0.1:"+port+"/postgres?sslmode=disable")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.admin.Close() })
+	var room, synced string
+	require.NoError(t, srv.admin.QueryRowContext(t.Context(), `SHOW max_wal_size`).Scan(&room))
+	require.NotEqual(t, "32MB", room, "the given server keeps the room its administrator gave its log")
+	require.NoError(t, srv.admin.QueryRowContext(t.Context(), `SHOW fsync`).Scan(&synced))
+	require.Equal(t, "on", synced)
 }
 
 // A handle to no server, and one to an adopted server, have no log to read: an adopted one's is its

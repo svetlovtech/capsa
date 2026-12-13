@@ -17,6 +17,8 @@
 // (auto_explain.log_min_duration = -1), as every start of the image's server has them.
 // auto_explain never comes without auto_explain.log_parameter_max_length = 0: its default writes every
 // parameter of a statement into the server's log, and a parameter of capsa's is content.
+// A started server is the tests' own throwaway: nothing it writes is synced to disk and its log is bounded
+// (pgEphemeral); a server adopted by DATABASE_URL keeps its own settings.
 // PG.ServerLog gives a test that log; an adopted server's is not read.
 package testdb
 

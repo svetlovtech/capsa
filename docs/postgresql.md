@@ -255,7 +255,11 @@ and stopped by `testdb.Main`, so a package keeps one `TestMain`. Never
 The variables are read in that order: the first that is set decides. A server
 the package starts asks no password, listens on loopback and carries the three libraries and the guard on its
 command line, as the compose file does, so a test creates both extensions in its
-database. `PG.ServerLog` gives a test the server's log — a container's through `docker logs`, a child's from a file
+database. It is started with `fsync=off` and `max_wal_size=32MB`: nothing of it has to outlive the test binary, and
+its log is bounded: 32 MB of it stand after a suite where the server's default leaves 80 MB in the cluster of the
+root package's tests, which stood at 103 MB and stands at 55 MB (2026-12-13).
+A server adopted by `DATABASE_URL` is asked for none of it and keeps its own settings.
+`PG.ServerLog` gives a test the server's log — a container's through `docker logs`, a child's from a file
 beside its cluster; an adopted server's is not read. Without one of the three the test is skipped, and a skip is not
 a pass: the `test` job of CI builds the image from the tree and names it in
 `PG_IMAGE`.
@@ -397,9 +401,13 @@ none.
   that refreshes it tells the base's own row in its database, so the two never
   disagree. A plan of its import (`capsa import --dry-run`) reads the same
   store, writes nothing and makes no base.
-- **The audit.** `bundle.create` and `bundle.delete` stand in the home, their
-  detail naming the database. The other rows of a base — its concepts', its
-  import's, its lint's — stand in its own database.
+- **The audit.** The making's row, `bundle.create`, stands in both
+  logs under one number — the home's next at the making —, its detail
+  naming the database. It is a move's way (below): so the base's log
+  starts above the home's head, and the base's next number is one past
+  that row. `bundle.delete` stands in the home alone, its detail naming
+  the database. The other rows of a base — its concepts', its import's,
+  its lint's — stand in its own database.
 - **Deleting.** The base's store is closed, the home's row and the grants go,
   then `DROP DATABASE … WITH (FORCE)`. The row goes first, so a row never names
   a database that is gone. A database the server refused to drop stands without
@@ -1208,7 +1216,7 @@ The bundle restriction is a filter of each statement. On the query log the
 bound is met by the rows answered: a row of another bundle is not read, and
 `cut` is true only when the rows kept reached the number asked for.
 `QueryTicks` never names the query's text: of a row's `data` it reads the
-latency, the count of the results and the bundle.
+latency, the count of the results, the bundle and the token.
 
 #### The usage
 
