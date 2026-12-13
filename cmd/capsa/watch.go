@@ -362,11 +362,13 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	}
 	n.failed, n.note, n.skipped = st.Kept+st.Conflicts+st.ClaimedLeft+len(pack.skipped), doorNote(&st), pack.skipped
 	if st.Kept+st.Conflicts > 0 {
-		// A conflict the feed had not shown when the archive was posted — the door kept the store's own.
-		// Nothing is written to the state: the next pass finds each by the feed and the walk, and writes
-		// the store's version beside the person's instead of losing either.
-		return n, fmt.Errorf("watch %s: the store kept %d and named %d in conflict — a change the feed had not shown; "+
-			"the pass is taken again and writes the store's version beside", w.slug, st.Kept, st.Conflicts)
+		// The door keeps a file of a concept changed in capsa since the last import wrote it, or one no
+		// import wrote. What the pass carried for a change goes through the concept's door; a file the
+		// folder did not change is found by the feed of the next pass.
+		if err := w.throughDoor(ctx, &n, &c, now, synced, &st, pack); err != nil {
+			return n, err
+		}
+		return n, nil
 	}
 	if st.Prune != nil && st.Prune.NeedsYes {
 		n.note = strings.TrimSpace(n.note + " " + fmt.Sprintf("the prune took nothing: %d would go, more than a tenth of "+

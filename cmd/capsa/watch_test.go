@@ -152,6 +152,23 @@ func (d *watchDoor) hold(t *testing.T, files map[string]string, removed []string
 // after the cursor of the bundle named, and an archive of the base since the cursor. own, when set, is
 // the status both answer.
 func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
+	if name, ok := strings.CutPrefix(r.URL.Path, "/api/v1/bundles/kb/concepts/"); ok {
+		d.mu.Lock()
+		data, version, there := "", 0, false
+		if d.store != nil {
+			data, there = d.store[name+".md"]
+			version = d.vers[name+".md"]
+		}
+		d.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if !there {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"detail":"concept %s not found"}`, name)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"path": name, "version": version, "content": data})
+		return
+	}
 	d.mu.Lock()
 	if strings.HasSuffix(r.URL.Path, "/export") {
 		d.exports = append(d.exports, r.URL.Query().Get("since"))
@@ -250,7 +267,7 @@ func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
 	status, detail, answer := d.status, d.detail, d.answer
 	// An import the door takes is stored as it stores it: the base holds what the archive carried, one
 	// row a file.
-	if err == nil && d.status == 0 {
+	if err == nil && d.status == 0 && answer == nil {
 		if d.store == nil {
 			d.store = map[string]string{}
 		}
@@ -626,20 +643,71 @@ func TestWatchRefusals(t *testing.T) {
 }
 
 // What the door did not store as the folder has them is said by the door's own counts — a change made in
-// capsa stands. The route's document carries counts and never a path, and neither does the line.
+// capsa stands. The route's document carries counts and never a path, and neither does the line. A file
+// the door kept is never taken from an archive again — the concept changed in capsa since the last import
+// wrote it, as one does after a conflict's send through the concept's door —, so the file the pass carried
+// goes through that door, and the pass does not stand still.
 func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
-	st := watchSetup(t)
-	st.door.document(func(int) string { return `{"concepts":2,"created":1,"kept":1,"complete":true}` })
+	second := "---\ntype: Document\n---\n# A\n\nChanged in the folder a second time.\n"
+	st := syncSetup(t)
+	st.door.hold(t, map[string]string{"a.md": byAgent}, nil)
+	st.put(t, map[string]string{"a.md": byPerson})
 	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
-	require.Equal(t, exitFail, code, out.stderr)
-	assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 1 failed, ")
+	require.Equal(t, exitOK, code, out.stderr)
+	require.Len(t, st.door.putsOf(), 1, "the first edit is a conflict, sent through the concept's door")
+
+	// The second edit: the import's door keeps it — the concept changed in capsa since the last import.
+	st.door.document(func(int) string { return `{"concepts":2,"created":0,"kept":1,"complete":true}` })
+	st.put(t, map[string]string{"a.md": second})
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stderr, "watch kb: the store did not take them as the folder has them: 1 kept (changed in capsa "+
-		"since the last import), 0 in conflict, 0 held by a live lease")
-	// A kept file is a conflict the feed had not shown: no state is written, and the next pass finds it.
-	assert.Contains(t, out.stderr, "the store kept 1 and named 0 in conflict — a change the feed had not shown")
-	_, written := stateOf(t, st.statePath())
-	assert.False(t, written, "the pass that the door kept on writes no state")
-	assert.NotContains(t, out.stderr, "The first note.", "no content reaches a line")
+		"since the last import), 0 in conflict, 0 held by a live lease; 1 changed in the folder went through the concept's door")
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 2 unchanged, 0 failed, ")
+	puts := st.door.putsOf()
+	require.Len(t, puts, 2, "the second edit goes through the concept's door, not the archive")
+	assert.Equal(t, second, puts[1].content)
+	assert.Equal(t, 3, deref(puts[1].version), "with the version the store stands at")
+	beside, _ := st.textOf(t, "a.conflict.md")
+	assert.True(t, strings.HasSuffix(beside, "-->\n"+byAgent), "the store changed nothing since: no conflict is written")
+	state, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+	assert.Equal(t, st.sumOf(t, "a.md"), state.Files["a.md"], "the state holds the second edit as known to the store")
+
+	// The pass after sends nothing: the store's own copy of what went through the door is nobody's change.
+	st.door.document(nil)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 2 unchanged, 0 failed, ")
+	st.close()
+	hits, _, _ := st.door.kept()
+	assert.Equal(t, 1, hits, "one archive: the pass that the door kept")
+	assert.Len(t, st.door.putsOf(), 2, "and nothing more through the concept's door")
+	assert.NotContains(t, out.stderr, "Changed in the folder", "no content reaches a line")
+
+	// The store changed the file too, after the feed was read: the store's version is written beside, and
+	// the file goes through the concept's door the same way.
+	st = syncSetup(t)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	st.door.document(func(int) string { return `{"concepts":2,"created":0,"kept":1,"complete":true}` })
+	st.put(t, map[string]string{"a.md": second})
+	st.door.mu.Lock()
+	st.door.store["a.md"] = byAgent // after the feed was read: the feed has no row of it yet
+	st.door.mu.Unlock()
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "from the store 0 written, 1 conflicts, 0 left")
+	beside, there := st.textOf(t, "a.conflict.md")
+	require.True(t, there)
+	assert.Contains(t, beside, "a.md, as the store changed it at before this pass.")
+	assert.True(t, strings.HasSuffix(beside, "-->\n"+byAgent))
+	puts = st.door.putsOf()
+	require.Len(t, puts, 1)
+	assert.Equal(t, second, puts[0].content)
+	got, _ := st.textOf(t, "a.md")
+	assert.Equal(t, second, got, "the person sees their file as they left it")
+
 	// A prune the door refused above its tenth is no failed pass: the files are stored, and the refusal is said.
 	st = watchSetup(t)
 	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
@@ -651,7 +719,7 @@ func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
 	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once", "--prune")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stderr, "the prune took nothing: 15 would go, more than a tenth of what an import gave")
-	state, ok := stateOf(t, st.statePath())
+	state, ok = stateOf(t, st.statePath())
 	require.True(t, ok)
 	assert.Equal(t, []string{"a.md"}, watchKeys(state.Files))
 }

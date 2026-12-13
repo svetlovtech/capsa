@@ -98,12 +98,14 @@ type storeCounts struct {
 	cursor int64
 	// asked says an export was read: the pass has a line of its own.
 	asked bool
+	// rows is the feed's last row of each path, when there is one.
+	rows map[string]*change
 }
 
 // took says the pass brought something from the store: a line of its own; an export that took nothing
 // moves the cursor and is not spoken of.
 func (c *storeCounts) took() bool {
-	return c.asked && c.written+c.conflicts+c.left+c.trashed > 0
+	return c.written+c.conflicts+c.left+c.trashed > 0
 }
 
 // line is the pass's account of what came from the store.
@@ -137,7 +139,7 @@ func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]strin
 		// differs on both sides is a conflict here as anywhere, and its line names the change.
 		since = 0
 	}
-	c.asked = true
+	c.asked, c.rows = true, rows
 	if c.remote = maps.Clone(w.state.Remote); c.remote == nil {
 		c.remote = map[string]string{}
 	}
@@ -325,7 +327,14 @@ const watchConflictMark = "<!-- capsa: the store's version of "
 func (w *watch) writeConflict(name string, row *change, data []byte) error {
 	who, when := "the store", "before the first sync"
 	if row != nil {
-		who, when = row.Actor, row.At.UTC().Format(time.RFC3339)
+		if who = row.Actor; who == "" {
+			who = "the store"
+		}
+		if when = row.At.UTC().Format(time.RFC3339); row.At.IsZero() {
+			when = "before this pass"
+		}
+	} else if !w.fresh {
+		when = "before this pass"
 	}
 	text := fmt.Sprintf("%s%s, as %s changed it at %s. The version that was in the folder went to the store; delete this file when it is read. -->\n%s",
 		watchConflictMark, name, who, when, data)
@@ -421,6 +430,15 @@ type conceptPut struct {
 	ExpectedVersion *int   `json:"expected_version,omitempty"`
 }
 
+// conceptRoute is the concept's door of a file's path: each part of the path as a route carries it.
+func (w *watch) conceptRoute(name string) string {
+	parts := strings.Split(strings.TrimSuffix(name, ".md"), "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return "/api/v1/bundles/" + url.PathEscape(w.slug) + "/concepts/" + strings.Join(parts, "/")
+}
+
 // putConcept sends one file through the concept's door.
 func (w *watch) putConcept(ctx context.Context, p put, data []byte) error {
 	body := conceptPut{Content: string(data)}
@@ -436,8 +454,7 @@ func (w *watch) putConcept(ctx context.Context, p put, data []byte) error {
 	for i, part := range parts {
 		parts[i] = url.PathEscape(part)
 	}
-	route := "/api/v1/bundles/" + url.PathEscape(w.slug) + "/concepts/" + strings.Join(parts, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, w.cl.base+route, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, w.cl.base+w.conceptRoute(p.name), bytes.NewReader(raw))
 	if err != nil {
 		return fmt.Errorf("the request could not be made: %w", err)
 	}
@@ -457,6 +474,95 @@ func (w *watch) putConcept(ctx context.Context, p put, data []byte) error {
 		return fmt.Errorf("watch %s: the store no longer holds %s; the pass is taken again", w.slug, p.name)
 	}
 	return answered(w.slug, readRefusal(res))
+}
+
+// throughDoor is what becomes of a pass whose archive the import's door kept files of. The door takes
+// from an archive a file only over what the last import wrote: a concept an agent changed since — or the
+// watch itself, through the concept's door — and one no import wrote are refused at every pass, and a
+// file changed in the folder would never reach the store again. So what the pass carried for a change
+// goes through that door, a path at a time, the store's file read first. A store holding what the folder
+// held at the last pass changed nothing since: the change is the folder's alone, and the file is stored
+// with the version the store stands at. A store holding other bytes changed too: they are written beside
+// as a conflict's are, and the file is stored the same way. Then the state is written — the door's
+// counts are said — and a file the door kept that the folder did not change is the next pass's, by the
+// feed. A refusal of the concept's door writes none, and the pass is taken again.
+func (w *watch) throughDoor(ctx context.Context, n *watchCounts, c *storeCounts, now snapshot, synced map[string]string, st *service.ImportStats, pack packResult) error {
+	if c.remote == nil {
+		c.remote = map[string]string{}
+	}
+	carried := 0
+	for _, name := range slices.Sorted(maps.Keys(now.sums)) {
+		if synced[name] == now.sums[name] || slices.Contains(now.unread, name) {
+			continue
+		}
+		var data []byte
+		var err error
+		if w.from == "" {
+			data, err = w.bytesOf(name, &now)
+		} else {
+			data, err = w.convertedOf(name, &now, c)
+		}
+		if err != nil {
+			return err
+		}
+		if err := w.putChanged(ctx, name, data, c); err != nil {
+			return err
+		}
+		synced[name], c.remote[name] = now.sums[name], sumOfBytes(data)
+		carried++
+	}
+	m := compare(synced, now)
+	n.sent, n.unchanged, n.gone = m.sent, m.unchanged, m.gone
+	n.store = *c
+	n.failed, n.note = st.ClaimedLeft+len(pack.skipped), strings.TrimSpace(doorNote(st)+"; "+fmt.Sprintf(
+		"%d changed in the folder went through the concept's door", carried))
+	w.follow(synced, now.sums)
+	if c.remote == nil {
+		c.remote = map[string]string{}
+	}
+	w.state.Remote = c.remote
+	maps.Copy(w.state.Remote, pack.sent)
+	return w.save()
+}
+
+// putChanged stores one file the pass carried, through the concept's door, as the store stands: its
+// version is read first, and is the one the door expects. The store's bytes are the file's own when the
+// door took it with the archive; the folder's as the last pass left them when the store changed nothing
+// since — and anything else is the store's own change, written beside.
+func (w *watch) putChanged(ctx context.Context, name string, data []byte, c *storeCounts) error {
+	var view conceptView
+	if err := w.getJSON(ctx, w.conceptRoute(name), url.Values{}, &view); err != nil {
+		if a, ok := errors.AsType[refusal](err); ok && a.status == http.StatusNotFound {
+			return fmt.Errorf("watch %s: the store no longer holds %s; the pass is taken again", w.slug, name)
+		}
+		return answered(w.slug, err)
+	}
+	switch sum := sumOfBytes([]byte(view.Content)); {
+	case sum == sumOfBytes(data):
+		return nil // the door stored it with the archive
+	case sum != w.knownOf(name, c):
+		if err := w.writeConflict(name, c.rows[name], []byte(view.Content)); err != nil {
+			return err
+		}
+		c.conflicts++
+	}
+	return w.putConcept(ctx, put{name: name, version: view.Version, named: true, data: data}, data)
+}
+
+// conceptView is the concept's door's document, as the watch reads it.
+type conceptView struct {
+	Version int    `json:"version"`
+	Content string `json:"content"`
+}
+
+// knownOf is the store's file of a path as the last pass left it known: in the Obsidian way the hash the
+// state keeps of the store's bytes; in the plain way the folder's own, for a file the store holds as the
+// folder has it when a pass completes.
+func (w *watch) knownOf(name string, c *storeCounts) string {
+	if w.from != "" {
+		return c.remote[name]
+	}
+	return w.state.Files[name]
 }
 
 // root opens the folder as the walk reads it.
