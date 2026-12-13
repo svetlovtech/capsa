@@ -315,7 +315,8 @@ func (s *Service) runImport(ctx context.Context, actor string, src *importSource
 		// stores nothing creates nothing and writes no row.
 		if r.bundle, err = s.storedDraft(ctx, slug, bundle); errors.Is(err, ErrNoBundle) {
 			return r.st, nil
-		} else if err != nil {
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -754,9 +755,6 @@ func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 // storedDraft answers the bundle a draft stood for once a write of this run created it; ErrNoBundle when nobody did.
 func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bundle) (*store.Bundle, error) {
 	stored, err := s.bundle(ctx, slug)
-	if errors.Is(err, ErrNoBundle) {
-		return draft, fmt.Errorf("%w: nothing was stored into %s", ErrNoBundle, slug)
-	}
 	if err != nil {
 		return draft, err
 	}
