@@ -538,7 +538,7 @@ None of it dated:
 2. Restoring an old version — not planned, by choice: `memory_get` reads a version (`version`), and a write stores what was read.
 3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them.
 
-**Decided:** push is the Events extension's stream — a subscription the client opens, since the official Go SDK cannot send a server notification outside one; no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
+**Decided:** push is the Events extension's stream — a subscription the client opens, over every log the token may read as its poll is, since the official Go SDK cannot send a server notification outside one; no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
 
 ## License
 
