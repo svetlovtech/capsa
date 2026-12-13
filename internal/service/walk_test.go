@@ -198,7 +198,7 @@ type chunkCountStore struct {
 func (c *chunkCountStore) CountChunks(context.Context) (int64, error) { return c.chunks, nil }
 
 // The totals of the indexing are summed over the walk, and a count that fails in a database ends the read
-// with the word of the totals before the statement's own.
+// with the word of the totals once, around the count's own.
 func TestTheIndexingTotalsAreSummedOverTheWalkAndNameAFailure(t *testing.T) {
 	home := &chunkCountStore{chunks: 10}
 	home.rows, home.pending = walkRows, 2
@@ -214,7 +214,7 @@ func TestTheIndexingTotalsAreSummedOverTheWalkAndNameAFailure(t *testing.T) {
 
 	home.fail = errors.New("the statement failed")
 	_, _, err = svc.IndexingTotals(t.Context())
-	require.EqualError(t, err, "indexing totals: indexing totals: the statement failed")
+	require.EqualError(t, err, "indexing totals: count the pending chunks: the statement failed")
 }
 
 // walkRefuser is a home whose registry cannot be read.

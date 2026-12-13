@@ -61,11 +61,11 @@ func (s *Service) IndexingTotals(ctx context.Context) (indexed, total int64, err
 	err = s.walkDatabases(ctx, "indexing_totals", func(ctx context.Context, repo store.Store, _ string) error {
 		n, err := repo.CountChunks(ctx)
 		if err != nil {
-			return fmt.Errorf("indexing totals: %w", err)
+			return fmt.Errorf("count the chunks: %w", err)
 		}
 		p, err := repo.CountPendingChunks(ctx, "", s.chunkIdentity())
 		if err != nil {
-			return fmt.Errorf("indexing totals: %w", err)
+			return fmt.Errorf("count the pending chunks: %w", err)
 		}
 		total += n
 		pending += int64(p)
