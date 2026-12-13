@@ -1178,10 +1178,11 @@ func TestHealthReview(t *testing.T) {
 
 	// The schema names the reasons of the service, all last, and the document says them in their order.
 	_, listing := e.rpc("tools/list", "")
-	names := append(service.ReviewNames(), service.ReviewAll)
+	names := []service.ReviewReason{service.ReviewStale, service.ReviewSharedTitle, service.ReviewSupersededLoop,
+		service.ReviewLinksToDeprecated, service.ReviewIsland, service.ReviewDanglingLink, service.ReviewAll}
 	want := make([]any, 0, len(names))
 	for _, name := range names {
-		want = append(want, name)
+		want = append(want, string(name))
 	}
 	for _, tool := range listing.Result.Tools {
 		if tool.Name != toolMemoryHealth {
@@ -1200,7 +1201,7 @@ func TestHealthReview(t *testing.T) {
 	doc := strings.Join(docsSection(t, "### Lint"), "\n")
 	at := 0
 	for _, name := range names {
-		i := strings.Index(doc[at:], name)
+		i := strings.Index(doc[at:], string(name))
 		assert.Positive(t, i, "docs/mcp.md says %s after the reason before it", name)
 		if i > 0 {
 			at += i

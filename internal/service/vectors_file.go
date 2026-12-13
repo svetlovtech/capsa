@@ -5,7 +5,7 @@ package service
 // that has none stores them instead of embedding the whole bundle again.
 // JSON Lines under gzip; a header on the first line, then one line a
 // concept. It carries no text: a path, two hashes and vectors. The format
-// is ruled so that two binaries agree on it (service.VectorHeader).
+// is ruled so that two binaries agree on it (vectorsHeader).
 
 import (
 	"bufio"
@@ -46,10 +46,10 @@ var (
 	ErrVectorsRefused = errors.New("capsa: a vectors line refused")
 )
 
-// VectorHeader is the sidecar's first line: the format, its version, the
+// vectorsHeader is the sidecar's first line: the format, its version, the
 // identity the vectors were recorded with (service.VectorIdentity, as
 // stored), the width, and the counts — of concepts and of chunks.
-type VectorHeader struct {
+type vectorsHeader struct {
 	Format   string `json:"format"`
 	Version  int    `json:"version"`
 	Identity string `json:"identity"`
@@ -58,21 +58,23 @@ type VectorHeader struct {
 	Chunks   int    `json:"chunks"`
 }
 
-// VectorRecord is one chunk of a concept's line: its ordinal, the hash of
-// the text the chunk was embedded as (Service.chunkInput) and the vector —
+// vectorRecord is one chunk of a concept's line: its ordinal, the hash of
+// the text the chunk was embedded as (Service.inputHash) and the vector —
 // base64 of the float32 values, little-endian.
-type VectorRecord struct {
-	Ord   int    `json:"ord"`
-	Input string `json:"input"`
-	V     string `json:"v"`
+type vectorRecord struct {
+	Ord       int    `json:"ord"`
+	InputHash string `json:"input"`
+	V         string `json:"v"`
+	// vec is V decoded, set by the reader: a line carries its vectors.
+	vec []float32
 }
 
-// ConceptVectors is one line of the sidecar: a concept's path, the hash of
+// conceptVectors is one line of the sidecar: a concept's path, the hash of
 // its content as exported, and its chunks by ordinal.
-type ConceptVectors struct {
+type conceptVectors struct {
 	Path   string         `json:"path"`
 	Hash   string         `json:"hash"`
-	Chunks []VectorRecord `json:"chunks"`
+	Chunks []vectorRecord `json:"chunks"`
 }
 
 // encodeVector is the sidecar's spelling of a vector: the float32 values,
@@ -113,7 +115,7 @@ type vectorsWriter struct {
 }
 
 // add appends a concept's line, in the order the caller gives it.
-func (w *vectorsWriter) add(c ConceptVectors) error {
+func (w *vectorsWriter) add(c *conceptVectors) error {
 	c.Chunks = slices.Clone(c.Chunks) // the caller's slice is not kept
 	b, err := json.Marshal(c)
 	if err != nil {
@@ -142,7 +144,7 @@ func (w *vectorsWriter) write(root *os.Root, identity string, dim int) (int, err
 	if err != nil {
 		return 0, fmt.Errorf("write the vectors file: %w", err)
 	}
-	h, err := json.Marshal(VectorHeader{Format: vectorsFormat, Version: vectorsVersion, Identity: identity, Dim: dim,
+	h, err := json.Marshal(vectorsHeader{Format: vectorsFormat, Version: vectorsVersion, Identity: identity, Dim: dim,
 		Concepts: w.concepts, Chunks: w.chunks})
 	if err != nil {
 		return 0, fmt.Errorf("write the vectors file: %w", err)
@@ -162,8 +164,8 @@ func (w *vectorsWriter) write(root *os.Root, identity string, dim int) (int, err
 	return w.chunks, nil
 }
 
-// VectorsReader streams a sidecar: the header once, then one concept a line.
-type VectorsReader struct {
+// vectorsReader streams a sidecar: the header once, then one concept a line.
+type vectorsReader struct {
 	f *os.File
 	z *gzip.Reader
 	r *bufio.Reader
@@ -171,18 +173,18 @@ type VectorsReader struct {
 	line int
 	// done is set when the reading ended on a refusal: nothing follows.
 	done bool
-	// Refused counts what the reading could not take — a line that does not
-	// parse as one, a vector as one — and Note says why it ended.
-	Refused int
-	Note    string
-	// Header is the file's first line, read by OpenVectors.
-	Header VectorHeader
+	// refused counts what the reading could not take — a line that does not
+	// parse as one, a vector as one — and note says why it ended.
+	refused int
+	note    string
+	// header is the file's first line, read by openVectors.
+	header vectorsHeader
 }
 
-// OpenVectors opens the sidecar at path and reads its header. A file that
+// openVectors opens the sidecar at path and reads its header. A file that
 // is not there is ErrNoVectorsFile; another format or version is
 // ErrVectorsFormat; neither is a file to take anything from.
-func OpenVectors(name string) (*VectorsReader, error) {
+func openVectors(name string) (*vectorsReader, error) {
 	f, err := os.Open(name)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -195,7 +197,7 @@ func OpenVectors(name string) (*VectorsReader, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("%w: not gzip", ErrVectorsFormat)
 	}
-	vr := &VectorsReader{f: f, z: z, r: bufio.NewReaderSize(z, 64<<10)}
+	vr := &vectorsReader{f: f, z: z, r: bufio.NewReaderSize(z, 64<<10)}
 	first, err := vr.readLine()
 	if err != nil {
 		// A file that ends before its header does — cut, or not this format:
@@ -203,19 +205,19 @@ func OpenVectors(name string) (*VectorsReader, error) {
 		_ = vr.Close()
 		return nil, fmt.Errorf("%w: no header that can be read: %w", ErrVectorsFormat, err)
 	}
-	if err := json.Unmarshal(first, &vr.Header); err != nil || vr.Header.Format != vectorsFormat || vr.Header.Version != vectorsVersion {
+	if err := json.Unmarshal(first, &vr.header); err != nil || vr.header.Format != vectorsFormat || vr.header.Version != vectorsVersion {
 		_ = vr.Close()
-		return nil, fmt.Errorf("%w: %q version %d", ErrVectorsFormat, vr.Header.Format, vr.Header.Version)
+		return nil, fmt.Errorf("%w: %q version %d", ErrVectorsFormat, vr.header.Format, vr.header.Version)
 	}
-	if vr.Header.Dim <= 0 {
+	if vr.header.Dim <= 0 {
 		_ = vr.Close()
-		return nil, fmt.Errorf("%w: the width %d", ErrVectorsFormat, vr.Header.Dim)
+		return nil, fmt.Errorf("%w: the width %d", ErrVectorsFormat, vr.header.Dim)
 	}
 	return vr, nil
 }
 
 // readLine is the next line without its newline; io.EOF at the end.
-func (vr *VectorsReader) readLine() ([]byte, error) {
+func (vr *vectorsReader) readLine() ([]byte, error) {
 	b, err := vr.r.ReadBytes('\n')
 	vr.line++
 	if len(b) > 0 && b[len(b)-1] == '\n' {
@@ -227,57 +229,57 @@ func (vr *VectorsReader) readLine() ([]byte, error) {
 	return b, nil
 }
 
-// Next is the next concept: its line and its vectors decoded, chunk for
-// chunk. io.EOF at the end. A line that does not parse, or a vector of
+// Next is the next line of the sidecar, its vectors decoded onto its
+// records. io.EOF at the end. A line that does not parse, or a vector of
 // another width than the header's or one that cannot be stored (NaN, Inf,
-// all zero), ends the reading at that concept and is never an error: the
-// concept's chunks before the bad one are answered (a line that does not
-// parse answers no concept: nil), Refused counts the ones not taken (a line
-// as one), Note says why, and every later call is io.EOF — as after a
-// file that cannot be read to its end.
-func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error) {
+// all zero), ends the reading at that line and is never an error: the
+// line's records before the bad one are answered (a line that does not
+// parse answers none: nil), Refused counts the ones not taken (a line as
+// one), Note says why, and every later call is io.EOF — as after a file
+// that cannot be read to its end.
+func (vr *vectorsReader) Next() (c *conceptVectors, err error) {
 	if vr.done {
-		return nil, nil, io.EOF
+		return nil, io.EOF
 	}
 	b, err := vr.readLine()
 	if err != nil {
 		vr.done = true
 		if errors.Is(err, io.EOF) {
-			return nil, nil, err
+			return nil, err
 		}
 		// A file that cannot be read to its end: the reading stops there,
 		// and what came before is the caller's — never an error.
 		vr.end("the reading failed: %v", err)
-		return nil, nil, io.EOF
+		return nil, io.EOF
 	}
 	// A record is one only with a chunk: a page is bounded by its vectors,
 	// and records without chunks would pass through that bound uncounted.
 	c, ok := parseVectorsLine(b)
 	if !ok || len(c.Chunks) == 0 {
-		vr.Refused++
+		vr.refused++
 		vr.end("line %d does not parse", vr.line)
-		return nil, nil, nil // nothing of the line is answered
+		return nil, nil // nothing of the line is answered
 	}
 	for i := range c.Chunks {
-		v, err := decodeVector(c.Chunks[i].V, vr.Header.Dim)
+		v, err := decodeVector(c.Chunks[i].V, vr.header.Dim)
 		if err == nil && !validSidecarVector(v) {
 			err = errors.New("NaN, Inf or all zero")
 		}
 		if err != nil {
-			vr.Refused += len(c.Chunks) - i
+			vr.refused += len(c.Chunks) - i
 			vr.end("line %d, chunk %d: %v", vr.line, c.Chunks[i].Ord, err)
 			c.Chunks = c.Chunks[:i]
 			break
 		}
-		vecs = append(vecs, v)
+		c.Chunks[i].vec = v
 	}
-	return c, vecs, nil
+	return c, nil
 }
 
 // parseVectorsLine reads a line as a concept's: false when it does not
 // parse as one, or names no path.
-func parseVectorsLine(b []byte) (*ConceptVectors, bool) {
-	c := &ConceptVectors{}
+func parseVectorsLine(b []byte) (*conceptVectors, bool) {
+	c := &conceptVectors{}
 	if err := json.Unmarshal(b, c); err != nil || c.Path == "" {
 		return nil, false
 	}
@@ -286,14 +288,15 @@ func parseVectorsLine(b []byte) (*ConceptVectors, bool) {
 
 // end is a refusal: the reading is over, and Note says where and why —
 // identifiers and counts, never a text.
-func (vr *VectorsReader) end(format string, args ...any) {
+func (vr *vectorsReader) end(format string, args ...any) {
 	vr.done = true
-	vr.Note = fmt.Sprintf("the vectors file: "+format+"; the rest of it is not taken", args...)
+	vr.note = fmt.Sprintf("the vectors file: "+format+"; the rest of it is not taken", args...)
 }
 
-// validSidecarVector is the store's rule for a vector's values
-// (store.validVector): finite, not all zero. The width was checked by
-// decodeVector.
+// validSidecarVector is the store's rule for a vector's values, written
+// again here: the store's own (usableVector, in internal/store/postgres) is
+// a method of the PostgreSQL store, not of its contract. Finite, not all
+// zero; the width was checked by decodeVector.
 func validSidecarVector(v []float32) bool {
 	var norm float64
 	for _, x := range v {
@@ -306,7 +309,7 @@ func validSidecarVector(v []float32) bool {
 }
 
 // Close closes the file.
-func (vr *VectorsReader) Close() error {
+func (vr *vectorsReader) Close() error {
 	_ = vr.z.Close()
 	if err := vr.f.Close(); err != nil {
 		return fmt.Errorf("close the vectors file: %w", err)
