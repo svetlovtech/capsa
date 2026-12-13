@@ -51,7 +51,9 @@ The diagram does not show the server's background worker — the lease janitor,
   `CREATE EXTENSION`, which takes a superuser ([postgresql.md](postgresql.md)).
 - The data can be taken out at any moment. A bundle is a directory of OKF
   Markdown files: `capsa import` stores it and `capsa export` gives the same
-  files back, byte for byte.
+  files back, byte for byte. Each concept's file comes back as it was stored;
+  `index.md` is made again from the bundle's record, without the prose an
+  imported one may have had, and `log.md` is not written.
 
 The store's contract is [postgresql.md](postgresql.md).
 
