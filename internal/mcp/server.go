@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -439,7 +440,7 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order
 func addTool[In, Out any](order *[]string, bounds argumentBounds, sdk *gomcp.Server, t *gomcp.Tool, h gomcp.ToolHandlerFor[In, Out]) {
 	bounds.read(t)
 	if t.OutputSchema == nil {
-		if schema, err := jsonschema.For[Out](nil); err == nil {
+		if schema, err := jsonschema.For[Out](outputSchemas); err == nil {
 			slimOutput(schema)
 			t.OutputSchema = schema
 		}
@@ -447,6 +448,12 @@ func addTool[In, Out any](order *[]string, bounds argumentBounds, sdk *gomcp.Ser
 	gomcp.AddTool(sdk, t, countedTool(t, markStarted(h)))
 	*order = append(*order, t.Name)
 }
+
+// outputSchemas gives the schema of an output type that marshals itself — one that does derives none of its
+// own: feedNext, memory_changes' next_cursor, a log's number over one log or a position's text over several.
+var outputSchemas = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+	reflect.TypeFor[feedNext](): {AnyOf: []*jsonschema.Schema{{Type: "integer"}, {Type: "string"}}},
+}}
 
 // slimOutput drops the validation-only keys of a derived output schema,
 // recursively.

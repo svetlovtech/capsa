@@ -442,6 +442,10 @@ type Change struct {
 	// Version is the concept's version after the change; for a delete, the
 	// version it had; 0 for a bundle-wide change.
 	Version int `json:"version,omitempty"`
+	// Log is the database a row of a page over several logs was read from —
+	// "" the home's log. A page over several logs alone writes it, so over
+	// one log a row is as it always was.
+	Log string `json:"log,omitempty"`
 }
 
 // QueryLogEntry is one logged search. Hits are the keys (`slug/path`) of the

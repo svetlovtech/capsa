@@ -61,11 +61,11 @@ func (s *Service) IndexingTotals(ctx context.Context) (indexed, total int64, err
 	err = s.walkDatabases(ctx, "indexing_totals", func(ctx context.Context, repo store.Store, _ string) error {
 		n, err := repo.CountChunks(ctx)
 		if err != nil {
-			return fmt.Errorf("indexing totals: %w", err)
+			return fmt.Errorf("count the chunks: %w", err)
 		}
 		p, err := repo.CountPendingChunks(ctx, "", s.chunkIdentity())
 		if err != nil {
-			return fmt.Errorf("indexing totals: %w", err)
+			return fmt.Errorf("count the pending chunks: %w", err)
 		}
 		total += n
 		pending += int64(p)
@@ -97,27 +97,28 @@ func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID 
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	var ords []int
-	var texts []string
-	for i := range pending {
-		ords, texts = append(ords, pending[i].Ord), append(texts, s.chunkInput(&pending[i]))
-	}
-	if len(ords) == 0 {
+	if len(pending) == 0 {
 		return nil
+	}
+	texts := make([]string, len(pending))
+	for i := range pending {
+		texts[i] = s.chunkInput(&pending[i])
 	}
 	vecs, err := s.embed.Embed(ctx, texts, embed.Document)
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	if _, err := repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.chunkIdentity(), ords, vecs); err != nil {
-		return fmt.Errorf("index concept: %w", err)
-	}
-	return nil
+	_, _, err = s.storeVectors(ctx, repo, pending, vecs)
+	return wrap("index concept", err)
 }
 
 // indexProbe is how many chunks one by one a failed batch is retried before the provider is taken for
 // down: it tells one text a model cannot take from a model that cannot take any.
 const indexProbe = 8
+
+// defaultBatch is how many chunks a pass asks of a database at once when its caller names no figure: a
+// batch of the pending chunks and a page of the chunks that wait for their normalised words.
+const defaultBatch = 256
 
 // IndexResult is what an attempt to embed the pending chunks did. A chunk the provider refused is not
 // an error of the attempt: it stays pending, and the next pass tries it again.
@@ -192,7 +193,7 @@ type indexStep struct {
 // before the end; then the result holds what the pass had done.
 func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error) {
 	if batch <= 0 {
-		batch = 256
+		batch = defaultBatch
 	}
 	var total IndexResult
 	err := s.walkDatabases(ctx, "index", func(ctx context.Context, repo store.Store, _ string) error {
@@ -243,7 +244,7 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 		return 0, nil
 	}
 	if page <= 0 {
-		page = 256
+		page = defaultBatch
 	}
 	total := 0
 	err := s.walkDatabases(ctx, "normalised_words", func(ctx context.Context, repo store.Store, _ string) error {
@@ -281,7 +282,7 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 		return indexStep{}, ErrNoEmbeddings
 	}
 	if batch <= 0 {
-		batch = 256
+		batch = defaultBatch
 	}
 	pending, err := repo.ListPendingChunksAfter(ctx, batch, s.chunkIdentity(), after)
 	if err != nil {
