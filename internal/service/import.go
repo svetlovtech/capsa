@@ -483,12 +483,6 @@ func (p *prunePlan) named() []string { return p.missing[:min(pruneNamed, len(p.m
 // namedNative is the first native paths a warning names: identifiers, at most pruneNamed.
 func (p *prunePlan) namedNative() []string { return p.native[:min(pruneNamed, len(p.native))] }
 
-// recordFailure ends a run that failed after it changed something: what it wrote stands, and its row says
-// so. A change is what isChange names: a link the run made an edge before the failure counts.
-func (r *importRun) recordFailure(ctx context.Context, err error) (*ImportStats, error) {
-	return importFailed(ctx, r.repo, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, r.isChange(), err)
-}
-
 // importWay is what the import does with one file.
 type importWay uint8
 
@@ -775,40 +769,35 @@ func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bun
 	return stored, nil
 }
 
-// importProgress is what a failed import says of itself: how many concepts it changed, and its row's document.
-type importProgress interface {
-	changed() int
-	row(complete bool) (json.RawMessage, error)
-}
-
-// importFailed ends an import that failed after it began to write; changed is isChange's answer, read
-// after the failure. The row goes to the store given — the one the run wrote on, where its unawaited
-// requests are made durable by it. A run that changed something writes its row with complete:false, the awaited write
-// that makes the rest durable; a run that changed nothing writes none.
-func importFailed[P importProgress](ctx context.Context, repo store.Store, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, changed bool, err error) (P, error) {
+// recordFailure ends a run that failed after it began to write: what it wrote stands, and its row says so.
+// A change is what isChange names, read after the failure: a link the run made an edge before it counts.
+// A run that changed something writes its row with complete:false, the awaited write that makes the rest
+// durable, on the store the run wrote on; a run that changed nothing writes none.
+func (r *importRun) recordFailure(ctx context.Context, err error) (*ImportStats, error) {
+	bundle := r.bundle
 	if fresh(bundle) {
-		stored, derr := s.storedDraft(ctx, slug, bundle)
+		stored, derr := r.s.storedDraft(ctx, r.slug, bundle)
 		if errors.Is(derr, ErrNoBundle) {
-			return st, err // nothing was stored, and nothing is to record
+			return r.st, err // nothing was stored, and nothing is to record
 		}
 		if derr != nil {
-			return st, errors.Join(err, derr)
+			return r.st, errors.Join(err, derr)
 		}
 		bundle = stored
 	}
-	if !changed {
-		return st, err
+	if !r.isChange() {
+		return r.st, err
 	}
-	detail, derr := st.row(false)
+	detail, derr := r.st.row(false)
 	if derr != nil {
-		return st, errors.Join(err, fmt.Errorf("%s: %w", action, derr))
+		return r.st, errors.Join(err, fmt.Errorf("bundle.import: %w", derr))
 	}
-	if aerr := repo.Audit(ctx, "", actor, action, bundle.ID, root, detail); aerr != nil {
-		return st, errors.Join(err, fmt.Errorf("%s: the row of the failed run was not written: %w", action, aerr))
+	if aerr := r.repo.Audit(ctx, "", r.actor, "bundle.import", bundle.ID, r.root, detail); aerr != nil {
+		return r.st, errors.Join(err, fmt.Errorf("bundle.import: the row of the failed run was not written: %w", aerr))
 	}
-	s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", action, "bundle", slug,
-		"changed", st.changed(), "error", shortErr(err))
-	return st, err
+	r.s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", "bundle.import", "bundle", r.slug,
+		"changed", r.st.changed(), "error", shortErr(err))
+	return r.st, err
 }
 
 // importLeftAlone warns of the tasks the import did not touch, by path
