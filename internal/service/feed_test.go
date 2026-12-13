@@ -253,7 +253,8 @@ func TestFeedPositionTravels(t *testing.T) {
 	assert.Equal(t, pos, back)
 	assert.Equal(t, int64(410), back.after(""))
 	assert.Equal(t, int64(0), back.after("b_never_seen"))
-	assert.True(t, FeedPosition{}.isZero())
+	empty := FeedPosition{}
+	assert.True(t, empty.isZero())
 	assert.False(t, back.isZero())
 
 	for name, text := range map[string]string{
@@ -277,11 +278,11 @@ func TestFeedPositionTravels(t *testing.T) {
 }
 
 func TestChangePageWritesOneLogAsItAlwaysDid(t *testing.T) {
-	raw, err := json.Marshal(ChangePage{Changes: []Change{}, Next: 410})
+	raw, err := json.Marshal(&ChangePage{Changes: []Change{}, Next: 410})
 	require.NoError(t, err)
 	assert.Equal(t, `{"changes":[],"next":410,"has_more":false}`, string(raw))
 
-	raw, err = json.Marshal(ChangePage{Changes: []Change{}, Next: 0, HasMore: true})
+	raw, err = json.Marshal(&ChangePage{Changes: []Change{}, Next: 0, HasMore: true})
 	require.NoError(t, err)
 	assert.Equal(t, `{"changes":[],"next":0,"has_more":true}`, string(raw), "a head of 0 is written")
 

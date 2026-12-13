@@ -60,11 +60,20 @@ type changePageAtJSON struct {
 
 // MarshalJSON writes one log's page as it always was, and a page over several logs with its position in
 // next_cursor: next is the number of no one log there, and is not written.
-func (p ChangePage) MarshalJSON() ([]byte, error) {
+func (p *ChangePage) MarshalJSON() ([]byte, error) {
+	var (
+		raw []byte
+		err error
+	)
 	if p.NextCursor == "" {
-		return json.Marshal(changePageJSON{Changes: p.Changes, Next: p.Next, HasMore: p.HasMore})
+		raw, err = json.Marshal(changePageJSON{Changes: p.Changes, Next: p.Next, HasMore: p.HasMore})
+	} else {
+		raw, err = json.Marshal(changePageAtJSON{Changes: p.Changes, NextCursor: p.NextCursor, HasMore: p.HasMore})
 	}
-	return json.Marshal(changePageAtJSON{Changes: p.Changes, NextCursor: p.NextCursor, HasMore: p.HasMore})
+	if err != nil {
+		return nil, fmt.Errorf("a page of the feed: %w", err)
+	}
+	return raw, nil
 }
 
 // feedLimit is the page size asked for: 0 is a page of DefaultChangesLimit, anything else is
@@ -280,9 +289,9 @@ func (s *Service) ChangesCursor(ctx context.Context, tok *store.Token, since *in
 		return nil, err
 	}
 	if open == nil {
-		return s.feedBaselineOver(ctx, dbs)
+		return s.feedBaselineOver(ctx, &dbs)
 	}
-	return s.feedPageOver(ctx, dbs, tok.BundleIDs, limit, *open)
+	return s.feedPageOver(ctx, &dbs, tok.BundleIDs, limit, *open)
 }
 
 // ErrFeedTimeCursor: a cursor beside since_time — two openings of the feed.
@@ -309,7 +318,7 @@ func (s *Service) ChangesAtCursor(ctx context.Context, tok *store.Token, at time
 	if !several {
 		return s.feedFromTime(ctx, tok, at, bundle, conceptPath, limit)
 	}
-	return s.feedSeekOver(ctx, dbs, at, tok.BundleIDs, limit)
+	return s.feedSeekOver(ctx, &dbs, at, tok.BundleIDs, limit)
 }
 
 // RecentChangesCursor is RecentChanges as the doors take it: the newest page, which goes without a cursor.
@@ -329,7 +338,7 @@ func (s *Service) RecentChangesCursor(ctx context.Context, tok *store.Token, cur
 	if !several {
 		return s.RecentChanges(ctx, tok, bundle, limit)
 	}
-	return s.feedNewestOver(ctx, dbs, tok.BundleIDs, feedLimit(limit))
+	return s.feedNewestOver(ctx, &dbs, tok.BundleIDs, feedLimit(limit))
 }
 
 // AuditSince returns the audit rows after the cursor since, oldest first. It is the whole

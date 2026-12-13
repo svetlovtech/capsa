@@ -44,7 +44,11 @@ type feedPlace struct {
 }
 
 func (p feedPlace) MarshalJSON() ([]byte, error) {
-	return json.Marshal([2]any{p.Log, p.After})
+	raw, err := json.Marshal([2]any{p.Log, p.After})
+	if err != nil {
+		return nil, fmt.Errorf("a position's entry: %w", err)
+	}
+	return raw, nil
 }
 
 func (p *feedPlace) UnmarshalJSON(raw []byte) error {
@@ -77,12 +81,12 @@ type FeedPosition struct {
 	places []feedPlace // by the log's name, ascending: one encoding for one position
 }
 
-func (p FeedPosition) search(log string) (int, bool) {
+func (p *FeedPosition) search(log string) (int, bool) {
 	return slices.BinarySearchFunc(p.places, log, func(a feedPlace, log string) int { return strings.Compare(a.Log, log) })
 }
 
 // after is the number a log's page is read after: 0 for a log the position does not know.
-func (p FeedPosition) after(log string) int64 {
+func (p *FeedPosition) after(log string) int64 {
 	if i, found := p.search(log); found {
 		return p.places[i].After
 	}
@@ -100,12 +104,12 @@ func (p *FeedPosition) set(log string, after int64) {
 }
 
 // isZero says whether the position is the beginning of every log: no entry.
-func (p FeedPosition) isZero() bool {
+func (p *FeedPosition) isZero() bool {
 	return len(p.places) == 0
 }
 
 // encode is the position as a cursor: the base64url of a JSON object, not signed.
-func (p FeedPosition) encode() (string, error) {
+func (p *FeedPosition) encode() (string, error) {
 	raw, err := json.Marshal(feedCursorJSON{Listing: feedListing, Places: p.places})
 	if err != nil {
 		return "", errors.ErrUnsupported
@@ -278,7 +282,7 @@ func (s *Service) feedSpan(ctx context.Context, tok *store.Token) (everyBase, bo
 // A database that cannot be opened is left out — holdRows names the base in the log — and its name is answered
 // among the left-out: the page keeps the log's entry and is never the last while it waits. Another error of a
 // read ends the walk with it, as one log's does.
-func (s *Service) feedWalk(ctx context.Context, dbs everyBase, ask func(log string, st store.Store) error) ([]string, error) {
+func (s *Service) feedWalk(ctx context.Context, dbs *everyBase, ask func(log string, st store.Store) error) ([]string, error) {
 	if err := ask("", s.repo); err != nil {
 		return nil, err
 	}
@@ -326,7 +330,7 @@ func feedCursorOf(page *ChangePage, pos FeedPosition) (*ChangePage, error) {
 // log, limit+1 rows after the log's entry —, the lists merged and cut once, and each log's entry moved to its
 // last row shown. A log the position does not know is read from its beginning. More follows when the union
 // stood over limit or a log was left out.
-func (s *Service) feedPageOver(ctx context.Context, dbs everyBase, bundleIDs []string, limit int, pos FeedPosition) (*ChangePage, error) {
+func (s *Service) feedPageOver(ctx context.Context, dbs *everyBase, bundleIDs []string, limit int, pos FeedPosition) (*ChangePage, error) {
 	var lists []feedList
 	left, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
 		rows, _, err := feedRows(ctx, st, pos.after(log), limit+1, bundleIDs, "")
@@ -348,7 +352,7 @@ func (s *Service) feedPageOver(ctx context.Context, dbs everyBase, bundleIDs []s
 
 // feedBaselineOver is the baseline at every head: a position a log at its head, the home's first. The stores
 // of a batch are opened before its heads are read, so the heads follow one another within milliseconds.
-func (s *Service) feedBaselineOver(ctx context.Context, dbs everyBase) (*ChangePage, error) {
+func (s *Service) feedBaselineOver(ctx context.Context, dbs *everyBase) (*ChangePage, error) {
 	pos := FeedPosition{}
 	left, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
 		head, err := st.AuditHead(ctx)
@@ -366,7 +370,7 @@ func (s *Service) feedBaselineOver(ctx context.Context, dbs everyBase) (*ChangeP
 
 // feedSeekOver is the feed from a time over several logs: the seek — the row before the first at or after the
 // time, or the head where no row is — in every log, then the ordinary page from those entries.
-func (s *Service) feedSeekOver(ctx context.Context, dbs everyBase, at time.Time, bundleIDs []string, limit int) (*ChangePage, error) {
+func (s *Service) feedSeekOver(ctx context.Context, dbs *everyBase, at time.Time, bundleIDs []string, limit int) (*ChangePage, error) {
 	pos := FeedPosition{}
 	_, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {
 		seq, ok, err := st.FirstChangeSince(ctx, millisAfter(at))
@@ -392,7 +396,7 @@ func (s *Service) feedSeekOver(ctx context.Context, dbs everyBase, at time.Time,
 
 // feedNewestOver is the newest page over several logs: the newest rows by the stamp across the logs, newest
 // first, cut once to limit, and the position at every head after it.
-func (s *Service) feedNewestOver(ctx context.Context, dbs everyBase, bundleIDs []string, limit int) (*ChangePage, error) {
+func (s *Service) feedNewestOver(ctx context.Context, dbs *everyBase, bundleIDs []string, limit int) (*ChangePage, error) {
 	pos := FeedPosition{}
 	var lists []feedList
 	left, err := s.feedWalk(ctx, dbs, func(log string, st store.Store) error {

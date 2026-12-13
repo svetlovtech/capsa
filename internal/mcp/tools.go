@@ -566,10 +566,14 @@ type feedNext struct {
 }
 
 func (c feedNext) MarshalJSON() ([]byte, error) {
+	raw, err := json.Marshal(c.number)
 	if c.text != "" {
-		return json.Marshal(c.text)
+		raw, err = json.Marshal(c.text)
 	}
-	return json.Marshal(c.number)
+	if err != nil {
+		return nil, fmt.Errorf("the feed's cursor: %w", err)
+	}
+	return raw, nil
 }
 
 // changesOutput is a page of the feed, oldest first; a row is the store's Change, defined once.
