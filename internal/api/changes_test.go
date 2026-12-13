@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -252,4 +254,52 @@ func TestAdminChangesLogsNoContent(t *testing.T) {
 	assert.NotContains(t, r.raw, secret, "the audit's detail opens no body either")
 	assert.NotContains(t, logs.String(), secret)
 	assert.NotContains(t, logs.String(), admin, "nor a token")
+}
+
+// The feed's two routes take a cursor. Over one log — every base of the token's in the home — a cursor the feed
+// issued is read as the home's number, and both doors answer the page since gives; one that does not decode, or
+// beside since, is 400 naming the cursor, never read as a position; and the position of a page over several logs
+// is written in no answer over one log.
+func TestAdminChangesTakesACursor(t *testing.T) {
+	svc, h, admin, _ := loggedAPI(t)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
+	require.NoError(t, err)
+	for _, p := range []string{"notes/a", "notes/b", "notes/c"} {
+		putNote(t, svc, tok, slugOps, p, "body")
+	}
+	whole := call(t, h, methodGET, "/api/admin/changes?since=0", admin, "")
+	require.Equal(t, http.StatusOK, whole.status, whole.raw)
+	rows := rowsOf(t, whole.obj()["changes"])
+	require.Len(t, rows, 3)
+	after := num(t, rows[0]["cursor"])
+	cursor := url.QueryEscape(base64.RawURLEncoding.EncodeToString(
+		[]byte(fmt.Sprintf(`{"l":"feed","p":[["",%d]]}`, after))))
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	for name, door := range map[string][2]string{"the admin API": {"/api/admin", admin}, "the HTTP API": {"/api/v1", reader}} {
+		t.Run(name, func(t *testing.T) {
+			byCursor := call(t, h, methodGET, door[0]+"/changes?cursor="+cursor, door[1], "")
+			require.Equal(t, http.StatusOK, byCursor.status, byCursor.raw)
+			bySince := call(t, h, methodGET, fmt.Sprintf("%s/changes?since=%d", door[0], after), door[1], "")
+			require.Equal(t, http.StatusOK, bySince.status, bySince.raw)
+			assert.Equal(t, bySince.raw, byCursor.raw, "the cursor is read as the log's number")
+			assert.Contains(t, byCursor.raw, `"next":`)
+			assert.NotContains(t, byCursor.raw, `"next_cursor"`, "over one log no position is written")
+			assert.Len(t, rowsOf(t, byCursor.obj()["changes"]), 2)
+		})
+	}
+	for name, tc := range map[string]struct {
+		path, words, bearer string
+	}{
+		"a cursor that does not decode": {"/api/admin/changes?cursor=not-a-position", "the cursor is not one this server issued", admin},
+		"since beside a cursor":         {"/api/v1/changes?since=1&cursor=" + cursor, "since and cursor are both given", reader},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, methodGET, tc.path, tc.bearer, "")
+			assert.Equal(t, http.StatusBadRequest, r.status, r.raw)
+			assert.Contains(t, r.raw, tc.words)
+		})
+	}
 }
