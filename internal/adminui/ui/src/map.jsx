@@ -355,7 +355,7 @@ export function StarReader({ slug, path, star, lines, nearest = null, onClose, o
       {st.data && (
         <>
           <Frontmatter raw={file.frontmatter} />
-          <Reader body={file.body} slug={slug} path={path} />
+          <Reader body={file.body} frontmatter={file.frontmatter} slug={slug} path={path} />
         </>
       )}
       <p onClick={onBrowse}>

@@ -328,7 +328,9 @@ func respond(w http.ResponseWriter, v any, err error) {
 // refusals: a login, a password, a role, a level or a tool group outside its grammar is 400; a login taken,
 // the last admin and a user left with no base are 409; an unknown login is 404, as store.ErrNotFound.
 // ErrSectionNotFound — a heading the body
-// does not have — is 404, like a version that is no version.
+// does not have — is 404, like a version that is no version. ErrSourcePath — an export of a bundle where a
+// concept stands under files/<sha256>/ and a Document's source goes to files/<sha256>, refused before the
+// archive's first byte — is 409: the bundle's state, not the request, is what stands in the way.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
 	if code, ok := httpx.StatusCodeOf(err); ok {
@@ -360,7 +362,8 @@ func errorStatus(err error) int {
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
 		errors.Is(err, store.ErrLeaseHeld), errors.Is(err, service.ErrVersionConflict),
-		errors.Is(err, store.ErrLoginTaken), errors.Is(err, store.ErrLastAdmin), errors.Is(err, store.ErrUserNoBundle):
+		errors.Is(err, store.ErrLoginTaken), errors.Is(err, store.ErrLastAdmin), errors.Is(err, store.ErrUserNoBundle),
+		errors.Is(err, service.ErrSourcePath):
 		status = http.StatusConflict
 	case errors.Is(err, service.ErrBaseDatabase),
 		errors.Is(err, service.ErrNoCreatedB), errors.Is(err, service.ErrNoTemplate):

@@ -83,7 +83,7 @@ func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportO
 			return nil, err
 		}
 	}
-	plan, err := r.dryRun(ctx, concepts, sourceHashes, opts)
+	plan, err := r.dryRun(ctx, concepts, sourceHashes, dir, src.sources, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,10 @@ func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportO
 // concepts, and the prune's plan and its line. A lease is read for what the write's own condition and the
 // delete would refuse: a file the import would send that a live lease sits on is left alone, and so is a
 // concept the prune would take.
-func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, opts ImportOptions) (*ImportPlan, error) {
+func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, dir string, held map[string]bool, opts ImportOptions) (*ImportPlan, error) {
+	if err := r.storeSources(ctx, dir, concepts, held, true); err != nil {
+		return nil, err
+	}
 	rows := r.s.importRows(r.bundle.ID, concepts, sourceHashes)
 	stored, err := r.repo.StoredHashes(ctx, r.bundle.ID)
 	if err != nil {

@@ -248,6 +248,18 @@ opened. A 409 is answered in place with two ways out, each asking once: load the
 stored version, or overwrite anyway. Leaving an edited concept asks through the
 browser's own confirm.
 
+**«The original»** (`reader.jsx`, `Source`). Under the body of a `type: Document`
+concept: one link to the source by its hash — opened in a new tab where a
+browser shows the type, saved where it does not, HTML and SVG always — and
+the facts the door of files answers: the name, the bytes, the type, the hash
+and the reader. A picture or a scan says that no text was read; a source the
+store does not hold says so in one sentence and gives no way to it; a door of
+files that failed once the concept was read says so in its own line, with the
+status and «Try again», and the body stands. The page read the concept once and
+hands the reader its frontmatter, read as the server reads it — a key in quotes,
+a comment after a value — so the door of files is the reader's one request:
+«Try again» asks it again, and its 401 ends the session as on every route.
+
 **Memory — Galaxy** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.
 
