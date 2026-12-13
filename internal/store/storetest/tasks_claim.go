@@ -90,7 +90,7 @@ func leaseTimesAreTheServers(t *testing.T, r store.Store) {
 	require.True(t, ok)
 	assert.Equal(t, testLease, lease.LeaseUntil.Sub(lease.ClaimedAt), "the length asked, not a clock's rounding")
 	assert.WithinDuration(t, time.Now(), lease.ClaimedAt, time.Minute, "and not this process's clock by hours")
-	renewed, ok, err := r.RenewTaskLease(t.Context(), task, tokenID(1), 2*testLease)
+	renewed, ok, err := r.RenewTaskLease(t.Context(), b.ID, task, tokenID(1), 2*testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.True(t, renewed.ClaimedAt.Equal(lease.ClaimedAt), "a renewal keeps the claim time")
@@ -137,17 +137,17 @@ func claimLifecycle(t *testing.T, r store.Store) {
 	assert.Equal(t, tokenID(1), got.TokenID, "the holder did not change")
 
 	// Renewal: only the holder's token, and only while the lease is live.
-	_, ok, err = r.RenewTaskLease(ctx, open, tokenID(2), testLease)
+	_, ok, err = r.RenewTaskLease(ctx, b.ID, open, tokenID(2), testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "another token cannot renew")
-	renewed, ok, err := r.RenewTaskLease(ctx, open, tokenID(1), 2*testLease)
+	renewed, ok, err := r.RenewTaskLease(ctx, b.ID, open, tokenID(1), 2*testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, tokenID(1), renewed.TokenID)
 	assert.WithinDuration(t, time.Now().Add(2*testLease), renewed.LeaseUntil, time.Minute)
 
 	// A lease that ran out is not renewed — the holder has to claim again — and the task is free, for anybody.
-	_, ok, err = r.RenewTaskLease(ctx, ranOut, tokenID(1), testLease)
+	_, ok, err = r.RenewTaskLease(ctx, b.ID, ranOut, tokenID(1), testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "a lease that ran out is not renewed")
 	got, ok, err = r.GetTaskLease(ctx, ranOut)
@@ -178,16 +178,16 @@ func claimLifecycle(t *testing.T, r store.Store) {
 	assert.Equal(t, tokenID(2), leases[1].TokenID)
 
 	// Release: only the holder's token removes the lease.
-	ok, err = r.ReleaseTaskLease(ctx, ranOut, tokenID(1))
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, ranOut, tokenID(1))
 	require.NoError(t, err)
 	assert.False(t, ok, "not this token's lease")
-	ok, err = r.ReleaseTaskLease(ctx, ranOut, tokenID(2))
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, ranOut, tokenID(2))
 	require.NoError(t, err)
 	assert.True(t, ok)
 	_, ok, err = r.GetTaskLease(ctx, ranOut)
 	require.NoError(t, err)
 	assert.False(t, ok, "released")
-	ok, err = r.ReleaseTaskLease(ctx, ranOut, tokenID(2))
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, ranOut, tokenID(2))
 	require.NoError(t, err)
 	assert.False(t, ok, "released already: nothing to release")
 }
@@ -203,11 +203,11 @@ func renewAndReleaseAreTheHolders(t *testing.T, r store.Store) {
 	leaseRanOut(t, r, ranOut, "owner", "the holder")
 	before := leaseOf(t, r, live).LeaseUntil
 
-	_, ok, err := r.RenewTaskLease(t.Context(), live, "rival", time.Minute)
+	_, ok, err := r.RenewTaskLease(t.Context(), b.ID, live, "rival", time.Minute)
 	require.NoError(t, err)
 	assert.False(t, ok, "another token cannot renew")
 	assert.Equal(t, before, leaseOf(t, r, live).LeaseUntil, "and its request wrote nothing")
-	ok, err = r.ReleaseTaskLease(t.Context(), live, "rival")
+	ok, err = r.ReleaseTaskLease(t.Context(), b.ID, live, "rival")
 	require.NoError(t, err)
 	assert.False(t, ok, "another token cannot release")
 	got := leaseOf(t, r, live)
@@ -215,13 +215,13 @@ func renewAndReleaseAreTheHolders(t *testing.T, r store.Store) {
 	assert.Equal(t, "the holder", got.Holder)
 
 	// A ran-out lease still names its holder, and only that holder releases it.
-	ok, err = r.ReleaseTaskLease(t.Context(), ranOut, "rival")
+	ok, err = r.ReleaseTaskLease(t.Context(), b.ID, ranOut, "rival")
 	require.NoError(t, err)
 	assert.False(t, ok)
 	got = leaseOf(t, r, ranOut)
 	assert.False(t, got.Live)
 	assert.Equal(t, "the holder", got.Holder, "a lease that ran out names its holder")
-	ok, err = r.ReleaseTaskLease(t.Context(), ranOut, "owner")
+	ok, err = r.ReleaseTaskLease(t.Context(), b.ID, ranOut, "owner")
 	require.NoError(t, err)
 	assert.True(t, ok, "a ran-out lease is its holder's to release")
 }
