@@ -41,7 +41,7 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
 import { MissList } from '../../src/misses.jsx'
-import { Reader, Source, sourceAnswer, sourceKeys, sourceName, sourceView } from '../../src/reader.jsx'
+import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
 }
@@ -55,7 +55,6 @@ export function reader(body) {
 export function readerTitled(body) {
   return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain', title: 'Plain' }))
 }
-export const keys = sourceKeys
 export const answer = sourceAnswer
 export const nameOf = sourceName
 export function render(me, route) {
@@ -195,19 +194,11 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const standing = view({ sha256: doorSum, reader: 'pdftotext', type: 'application/pdf', size: '526425' }, retry)
   assert.equal(standing.name, 'invoice.pdf')
   assert.equal(standing.onRetry, undefined)
-  // The two keys of a frontmatter, and the name a saved original takes.
-  assert.deepEqual(bundle.keys(`type: Document\nstatus: stable\nx-capsa-source-sha256: ${doorSum}\nx-capsa-source-reader: pdftotext\n`), { sha256: doorSum, reader: 'pdftotext' })
-  assert.equal(bundle.keys(`type: Note\nx-capsa-source-sha256: ${doorSum}\n`), null)
-  assert.equal(bundle.keys(`type: Document\nx-capsa-source-sha256: ${doorSum.slice(1)}\n`), null)
-  assert.equal(bundle.keys(`type: Document\n  x-capsa-source-sha256: ${doorSum}\n`), null)
-  // The keys are read as the server reads a frontmatter: a quoted key, a value
-  // with a comment after it and a quoted value find the same Document — the
-  // reader read them as text alone, and a Document the server takes drew no
-  // original. A # inside quotes is a character, and the hash is still checked.
-  assert.deepEqual(bundle.keys(`"type": Document\n"x-capsa-source-sha256": ${doorSum} # the sum\n'x-capsa-source-reader': "pdftotext #1" # who\n`), { sha256: doorSum, reader: 'pdftotext #1' })
-  assert.deepEqual(bundle.keys(`type: Document # a note\nx-capsa-source-sha256: '${doorSum}'\n`), { sha256: doorSum, reader: '' })
-  assert.equal(bundle.keys(`"type": Note # not one\nx-capsa-source-sha256: ${doorSum}\n`), null)
-  assert.equal(bundle.keys(`type: Document\nx-capsa-source-sha256: ${doorSum.slice(1)} # a short one\n`), null)
+  // The source is the view's, as the server parsed the frontmatter: a reader
+  // in a quoted value with an escape, a hash after a comment — forms a reader
+  // of lines missed — draw the original from what the answer carries. The
+  // name a saved original takes is read off the concept's path and the type.
+  assert.match(drawSource(view({ sha256: doorSum, reader: 'pdftotext\t#1', type: 'application/pdf', size: '526425' }, retry)), /read by<\/dt><dd>pdftotext\t#1<\/dd>/)
   // What the door's answer says of a source: the facts of one that stands, the
   // type and the size its headers give; missing for a 404; the door's own
   // error, with its status and detail, for every other refusal.
@@ -242,15 +233,20 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(twoHeadings, /source|Open the original/)
   // Nothing of it is an inline style: the policy has no unsafe-inline.
   for (const html of [pdfSource, htmlSource, scanSource, absentSource, failedSource, unreachedSource, twoHeadings]) assert.doesNotMatch(html, /\sstyle=/)
-  // The concept is the page's read, once: both pages hand the reader the
-  // frontmatter they read with the body, and the reader sends one request of
+  // The concept is the page's read, once: both pages hand the reader the source
+  // of the view they read with the body, and the reader sends one request of
   // its own — the door of files, through api.js's probe, which tells the
   // session what a 401, a 403 or a 404 means. It reads no concept and calls no
   // fetch of its own: before, every open of a reader read the concept again,
   // a note without a source alike, and a 401 of the door left a session open.
+  // A view with no source asks the door nothing, and no reader of lines is
+  // left in the console: the server parsed the frontmatter.
   const source = (name) => readFileSync(path.join(ui, 'src', name), 'utf8')
-  for (const page of ['browse.jsx', 'map.jsx']) assert.ok(source(page).includes('<Reader body={file.body} frontmatter={file.frontmatter} '), page)
+  assert.ok(source('browse.jsx').includes('<Reader body={file.body} source={view.source} '))
+  assert.ok(source('map.jsx').includes('<Reader body={file.body} source={source} '))
+  for (const page of ['reader.jsx', 'browse.jsx', 'map.jsx']) assert.doesNotMatch(source(page), /sourceKeys|function scalar\(|x-capsa-source-reader/, page)
   const readerSource = source('reader.jsx')
   assert.doesNotMatch(readerSource, /api\.get\(|\bfetch\(/)
-  assert.match(readerSource, /probe\(`\$\{base\}\/files\/\$\{keys\.sha256\}`\)/)
+  assert.match(readerSource, /probe\(`\$\{base\}\/files\/\$\{sha256\}`\)/)
+  assert.match(readerSource, /if \(!slug \|\| !path \|\| !sha256\) return undefined/)
 })

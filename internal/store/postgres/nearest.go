@@ -33,36 +33,27 @@ func (s *Store) NearestPaths(ctx context.Context, bundleID, path string, n int) 
 		if _, err := tx.ExecContext(ctx, nearestFloor); err != nil {
 			return fmt.Errorf("nearest paths: %w", mapErr(err))
 		}
-		found, err := nearestRows(ctx, tx, bundleID, path, n)
+		// The read itself, under the floor the transaction has set.
+		rows, err := tx.QueryContext(ctx, nearestSQL, path, bundleID, n)
 		if err != nil {
-			return err
+			return fmt.Errorf("nearest paths: %w", mapErr(err))
 		}
-		near = found
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var p store.NearPath
+			if err := rows.Scan(&p.Path, &p.Score); err != nil {
+				return fmt.Errorf("nearest paths: %w", mapErr(err))
+			}
+			near = append(near, p)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("nearest paths: %w", mapErr(err))
+		}
+		near = slices.Clip(near)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return near, nil
-}
-
-// nearestRows is the read itself, under the floor the transaction has set.
-func nearestRows(ctx context.Context, q querier, bundleID, path string, n int) ([]store.NearPath, error) {
-	rows, err := q.QueryContext(ctx, nearestSQL, path, bundleID, n)
-	if err != nil {
-		return nil, fmt.Errorf("nearest paths: %w", mapErr(err))
-	}
-	defer func() { _ = rows.Close() }()
-	var near []store.NearPath
-	for rows.Next() {
-		var p store.NearPath
-		if err := rows.Scan(&p.Path, &p.Score); err != nil {
-			return nil, fmt.Errorf("nearest paths: %w", mapErr(err))
-		}
-		near = append(near, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("nearest paths: %w", mapErr(err))
-	}
-	return slices.Clip(near), nil
 }

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -64,6 +65,71 @@ type watchDoor struct {
 	// moved, when set, is the number of the base's move into a database of its own: the export's door
 	// refuses a cursor below it, as the route does.
 	moved int64
+	// files is what the file's door was asked, in order: a path, the type it came with and its bytes.
+	// fileRefuse, by a path, is the status that door answers; a path it does not name is stored — the
+	// base holds a file for the concept, as the door's text became it — and has a row in the feed.
+	files      []doorFile
+	fileRefuse map[string]int
+}
+
+// doorFile is one request of the file's door as the stand read it.
+type doorFile struct {
+	name, ctype, data string
+}
+
+// file is the file's door: the whole body is the source's bytes.
+func (d *watchDoor) file(w http.ResponseWriter, r *http.Request) {
+	data, _ := io.ReadAll(r.Body)
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/bundles/kb/files/"), "/")
+	for i, part := range parts {
+		parts[i], _ = url.PathUnescape(part)
+	}
+	name := strings.Join(parts, "/")
+	d.mu.Lock()
+	d.files = append(d.files, doorFile{name: name, ctype: r.Header.Get("Content-Type"), data: string(data)})
+	status := http.StatusCreated
+	if refused, ok := d.fileRefuse[name]; ok {
+		status = refused
+	}
+	if status == http.StatusCreated {
+		if d.store == nil {
+			d.store = map[string]string{}
+		}
+		if d.vers == nil {
+			d.vers = map[string]int{}
+		}
+		concept := strings.TrimSuffix(name, path.Ext(name)) + ".md"
+		d.store[concept] = "---\ntype: Document\n---\n# Read from " + name + "\n\n" + name + "\n"
+		d.vers[concept]++
+		d.head++
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "blob.put", Actor: "api:watch", Bundle: "kb", Path: strings.TrimSuffix(concept, ".md"), Version: d.vers[concept]})
+	}
+	d.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if status == http.StatusCreated {
+		_, _ = fmt.Fprintf(w, `{"path":%q,"version":1,"sha256":"%s","bytes":%d,"text":{"characters":1,"reader":"txt","ms":1},"chunks":1}`,
+			strings.TrimSuffix(name, path.Ext(name)), sumOfBytes(data), len(data))
+		return
+	}
+	_, _ = fmt.Fprintf(w, `{"detail":"the file's door refuses %s with %d"}`, name, status)
+}
+
+// filesOf is what the file's door was asked.
+func (d *watchDoor) filesOf() []doorFile {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.files)
+}
+
+// refuseFile makes the file's door answer a path with a status.
+func (d *watchDoor) refuseFile(name string, status int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fileRefuse == nil {
+		d.fileRefuse = map[string]int{}
+	}
+	d.fileRefuse[name] = status
 }
 
 // move stands for the base's move into a database of its own, at the head of the feed.
@@ -244,7 +310,8 @@ func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeExport is an export's archive as the route answers it: its entry first, then index.md and each
-// concept's file in path order.
+// concept's file in path order — a Document's followed by its source under files/<sha256> when the store
+// holds it, once a hash.
 func writeExport(w io.Writer, store map[string]string, head service.ExportHead) error {
 	zw := gzip.NewWriter(w)
 	tw := tar.NewWriter(zw)
@@ -260,9 +327,20 @@ func writeExport(w io.Writer, store map[string]string, head service.ExportHead) 
 	if err == nil {
 		err = put(apiIndex, []byte("# kb\n"))
 	}
+	seen := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(store)) {
-		if err == nil {
-			err = put(name, []byte(store[name]))
+		if err != nil {
+			break
+		}
+		if _, source := service.SourceOf(name); source {
+			continue // carried after its Document's file
+		}
+		err = put(name, []byte(store[name]))
+		if sum, ok := documentSource(name, []byte(store[name])); err == nil && ok && !seen[sum] {
+			if source, held := store[service.SourceName(sum)]; held {
+				seen[sum] = true
+				err = put(service.SourceName(sum), []byte(source))
+			}
 		}
 	}
 	if err == nil {
@@ -278,6 +356,10 @@ func writeExport(w io.Writer, store map[string]string, head service.ExportHead) 
 func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		d.storeSide(w, r)
+		return
+	}
+	if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/files/") {
+		d.file(w, r)
 		return
 	}
 	if r.Method == http.MethodPut {
@@ -358,7 +440,8 @@ func (d *watchDoor) kept() (hits int, archives [][]string, queries []string) {
 
 var watchToken = "mem_not_a_token"
 
-// watchFiles is a vault as a person has it: two notes and what capsa never takes.
+// watchFiles is a vault as a person has it: two notes and what capsa never takes — among the pictures,
+// one of a format no reader takes; a picture a reader takes is a Document's source, the watch's.
 var watchFiles = map[string]string{
 	"a.md":                  "---\ntype: Document\n---\n# A\n\nThe first note.\n",
 	"notes/b.md":            "---\ntype: Document\n---\n# B\n\nThe second note.\n",
@@ -366,7 +449,7 @@ var watchFiles = map[string]string{
 	".hidden.md":            "a dot-file\n",
 	"notes/.trash/c.md":     "in the trash\n",
 	"notes/d.conflict.md":   "the store's version of a note\n",
-	"notes/pic.png":         "not markdown\n",
+	"notes/pic.bmp":         "not markdown\n",
 	"notes/.capsa/keep.txt": "capsa's own directory\n",
 }
 

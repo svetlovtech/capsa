@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -26,10 +25,10 @@ type conceptData struct {
 	StaleAfter *int64 `json:"stale_after,omitempty"`
 	// StaleMalformed says the file's `stale_after` could not be read as an instant.
 	StaleMalformed bool `json:"stale_malformed,omitempty"`
-	// LinkPaths are the distinct paths the concept's links name, in order: what a relink reads.
 	// Tags are the concept's tags as its file names them, a name twice kept twice: what a read of the concept
 	// answers. concept_tags holds each name once, for a search and a listing that filter by a tag.
-	Tags        []string `json:"tags,omitempty"`
+	Tags []string `json:"tags,omitempty"`
+	// LinkPaths are the distinct paths the concept's links name, in order: what a relink reads.
 	LinkPaths   []string `json:"link_paths,omitempty"`
 	Frontmatter string   `json:"frontmatter"`
 	Body        string   `json:"body"`
@@ -40,10 +39,11 @@ type conceptData struct {
 // conceptColumns is what every read of one concept selects, in scanConcept's order.
 const conceptColumns = `c.id, c.bundle_id, c.path, c.type, c.status, c.version, c.content_hash, c.rank, c.data, c.created_at, c.updated_at`
 
-// querier is what a read asks of: the pool, or the transaction of a write.
+// querier is what a statement asks of: the pool, or the transaction of a write.
 type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 func (d *conceptData) raw() ([]byte, error) {
@@ -54,6 +54,30 @@ func (d *conceptData) raw() ([]byte, error) {
 	return raw, nil
 }
 
+// staleAfter is the instant the data's stale_after names, nil when it names none.
+func (d *conceptData) staleAfter() *time.Time {
+	if d.StaleAfter == nil {
+		return nil
+	}
+	at := time.UnixMilli(*d.StaleAfter).UTC()
+	return &at
+}
+
+// setStaleAfter is the write's twin of staleAfter: the instant as the data stores it. nil leaves the field absent.
+func (d *conceptData) setStaleAfter(at *time.Time) {
+	if at == nil {
+		return
+	}
+	ms := at.UnixMilli()
+	d.StaleAfter = &ms
+}
+
+// head is what a read answers of a concept's data beside its file: the title, the description, the trust tier and
+// the stale stamp. A concept and a hit alike read them here, decoded once.
+func (d *conceptData) head() (title, description, tier string, stale *time.Time, malformed bool) {
+	return d.Title, d.Description, d.TrustTier, d.staleAfter(), d.StaleMalformed
+}
+
 // conceptDataOf is the concept as a write stores it. The write names who made it: the actor at a creation, the stored
 // name at a rewrite.
 func conceptDataOf(c *store.Concept, linkPaths []string) conceptData {
@@ -62,10 +86,7 @@ func conceptDataOf(c *store.Concept, linkPaths []string) conceptData {
 		StaleMalformed: c.StaleMalformed, Tags: c.Tags, LinkPaths: linkPaths, CreatedBy: c.CreatedBy,
 		Frontmatter: string(c.Frontmatter), Body: c.Body, Content: c.Content,
 	}
-	if c.StaleAfter != nil {
-		at := c.StaleAfter.UnixMilli()
-		d.StaleAfter = &at
-	}
+	d.setStaleAfter(c.StaleAfter)
 	return d
 }
 
@@ -83,13 +104,8 @@ func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, fmt.Errorf("a concept's data: %w", err)
 	}
-	c.Title, c.Description, c.SupersededBy, c.TrustTier = d.Title, d.Description, d.SupersededBy, d.TrustTier
-	if d.StaleAfter != nil {
-		at := time.UnixMilli(*d.StaleAfter).UTC()
-		c.StaleAfter = &at
-	}
-	c.StaleMalformed = d.StaleMalformed
-	c.Tags = d.Tags
+	c.Title, c.Description, c.TrustTier, c.StaleAfter, c.StaleMalformed = d.head()
+	c.SupersededBy, c.Tags = d.SupersededBy, d.Tags
 	c.Frontmatter, c.Body, c.Content, c.CreatedBy = []byte(d.Frontmatter), d.Body, d.Content, d.CreatedBy
 	if rank.Valid {
 		r := rank.Int64
@@ -102,12 +118,12 @@ func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 // GetConcept returns the concept by bundle and path: the bundle's slug by its id, then the concept by its key — two
 // indexed lookups. A bundle that is not there answers ErrNotFound too, as a path that is not.
 func (s *Store) GetConcept(ctx context.Context, bundleID, path string) (*store.Concept, error) {
-	var slug string
-	if err := s.db.QueryRowContext(ctx, `SELECT slug FROM bundles WHERE id = $1`, bundleID).Scan(&slug); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, store.ErrNotFound
-		}
-		return nil, fmt.Errorf("get concept: %w", mapErr(err))
+	slug, err := s.bundleSlugByID(ctx, bundleID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, err
+	case err != nil:
+		return nil, fmt.Errorf("get concept: %w", err)
 	}
 	return s.conceptByKey(ctx, slug+"/"+path)
 }
@@ -127,16 +143,4 @@ func (s *Store) conceptByKey(ctx context.Context, key string) (*store.Concept, e
 		return nil, fmt.Errorf("get concept: %w", mapErr(err))
 	}
 	return c, nil
-}
-
-// linkPaths are the distinct targets of a concept's links, in order: what the concept carries beside its links.
-func linkPaths(links []store.LinkInput) []string {
-	var paths []string
-	for _, l := range links {
-		if !slices.Contains(paths, l.Path) {
-			paths = append(paths, l.Path)
-		}
-	}
-	slices.Sort(paths)
-	return paths
 }
