@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/metrics"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -20,7 +20,7 @@ import (
 // metricsServer is a started server on the test store, with a fake provider.
 func metricsServer(t *testing.T) *Server {
 	t.Helper()
-	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embedtest.NewFake(store.VectorDim))
 	require.NoError(t, srv.Start(context.Background(), teststore.Store(t), quietLogger()))
 	return srv
 }
@@ -172,7 +172,7 @@ func TestTheGaugesOfTheStoreAreReadAtAScrape(t *testing.T) {
 
 	// A server with a provider over the same store: its pass gives the waiting chunks their vectors, and the gauges
 	// read its service — the last wired.
-	with := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	with := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embedtest.NewFake(store.VectorDim))
 	require.NoError(t, with.Start(context.Background(), st, quietLogger()))
 	pass, err := with.svc.IndexPass(context.Background(), 256)
 	require.NoError(t, err)

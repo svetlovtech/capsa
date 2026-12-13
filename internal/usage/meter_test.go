@@ -54,6 +54,12 @@ func call(kind Kind, failed bool, tokens int64) Call {
 	return Call{Role: RoleEmbeddings, Kind: kind, Model: model, Host: hostA, Texts: 3, Failed: failed, Tokens: tokens, NoUsage: tokens == 0}
 }
 
+func withInterval(d time.Duration) MeterOption { return func(m *Meter) { m.interval = d } }
+func withTimeout(d time.Duration) MeterOption  { return func(m *Meter) { m.timeout = d } }
+func withClock(now func() time.Time) MeterOption {
+	return func(m *Meter) { m.now = now }
+}
+
 // A meter holds what its clients report, by the row it belongs to, and a flush by hand sends the sums in one batch.
 func TestMeterHoldsAndFlushesByHand(t *testing.T) {
 	s := &sink{}

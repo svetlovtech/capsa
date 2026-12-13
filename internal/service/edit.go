@@ -317,33 +317,6 @@ func headingPosition(o *okf.Outline, i int) int {
 	return n
 }
 
-// sectionText is the text of an edit as the body will hold it: trimmed, with the body's own line break.
-func sectionText(text, nl string) string {
-	return strings.ReplaceAll(strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")), "\n", nl)
-}
-
-// bodyLineBreak is the line break a body is written with: CRLF when it has one, a line feed otherwise.
-func bodyLineBreak(body string) string {
-	if strings.Contains(body, "\r\n") {
-		return "\r\n"
-	}
-	return "\n"
-}
-
-// spliceSection replaces the text of section i, from past its heading line to end, with text. The
-// heading line stays as written; a blank line separates the new text from what comes after it.
-func spliceSection(body string, o *okf.Outline, i, end int, text, nl string) string {
-	sec := o.At(i)
-	out := body[:sec.Start+sec.HeadingLen]
-	if text != "" {
-		out += nl + text + nl // a blank line after the heading
-	}
-	if end < len(body) {
-		out += nl // and one before what follows
-	}
-	return out + body[end:]
-}
-
 // cutSection removes section i with everything under it; what follows the removed range keeps the
 // blank line that separated it.
 func cutSection(body string, o *okf.Outline, i int) string {
@@ -364,27 +337,6 @@ func renameSection(body string, o *okf.Outline, i int, name string) string {
 	line := body[sec.Start : sec.Start+sec.HeadingLen]
 	text := strings.TrimRight(line, "\r\n")
 	return body[:sec.Start] + strings.Repeat("#", sec.Level) + " " + name + line[len(text):] + body[sec.Start+sec.HeadingLen:]
-}
-
-// appendSection adds a section at the end of the body, after a blank line (one line break when the
-// body is empty). A heading written with its hashes ("### Notes") takes that level; a bare name takes
-// okf.Outline.DocumentLevel.
-func appendSection(body string, o *okf.Outline, heading, text, nl string) (string, error) {
-	level, title, err := appendedHeading(heading, o)
-	if err != nil {
-		return "", err
-	}
-	out := strings.TrimRight(body, "\r\n")
-	if out == "" {
-		out = nl // an empty body: one line break after the frontmatter
-	} else {
-		out += nl + nl // a blank line before the new section
-	}
-	out += strings.Repeat("#", level) + " " + title + nl
-	if text != "" {
-		out += nl + text + nl
-	}
-	return out, nil
 }
 
 // appendedHeading reads the heading an append adds.

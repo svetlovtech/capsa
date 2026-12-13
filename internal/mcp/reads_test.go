@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -253,7 +253,7 @@ func (noNear) NearOf(context.Context, int64, string, int) ([]store.NearEdge, boo
 // file or of a section — and a near pass that fails are refused calls, and a refused request counts
 // nothing. The call that follows sees none of them.
 func TestGetCountsAnOpeningAfterItsChecks(t *testing.T) {
-	svc := service.New(noNear{teststore.Store(t)}, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(noNear{teststore.Store(t)}, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	tok, err := svc.Authenticate(t.Context(), plain)

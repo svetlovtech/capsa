@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -21,7 +21,7 @@ import (
 // reached — on the clock of this process, which a mint with a past moment could not have written.
 func TestWrapRefusesATokenThatRanOutAsARevokedOne(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	const plaintext = "mem_brief0000000000000000000000"
 	sum := sha256.Sum256([]byte(plaintext))
 	ranOut := time.Now().Add(-time.Second)

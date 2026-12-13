@@ -8,8 +8,9 @@ import (
 	"unicode"
 )
 
-// Fake is a deterministic Provider for tests and CI, a hashed bag of words: texts that share words land close together.
-// It imitates a lexical embedder, not a semantic one: a quality claim needs a real model.
+// Fake is a deterministic Provider for this package's own tests, a hashed bag of words: texts that share words land
+// close together. It imitates a lexical embedder, not a semantic one: a quality claim needs a real model.
+// It is embedtest.Fake, which these tests cannot read because that package imports this one, and it fails with a class.
 type Fake struct {
 	dim int
 	// Err is returned by Embed when it is not nil.
@@ -38,7 +39,7 @@ func (f *Fake) Embed(_ context.Context, texts []string, _ Kind) ([][]float32, er
 		return nil, f.Err
 	}
 	if f.Class != "" {
-		return nil, &failure{f.Class}
+		return nil, &ClassError{Class: f.Class}
 	}
 	out := make([][]float32, len(texts))
 	for i, t := range texts {

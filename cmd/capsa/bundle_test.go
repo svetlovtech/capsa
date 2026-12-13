@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -338,7 +339,7 @@ func TestEmbedPending(t *testing.T) {
 
 	// A provider that was down at import time leaves the chunks pending; embedPending embeds them,
 	// batch by batch, and says so on stderr as it goes.
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc := service.New(client, fake, slog.New(slog.NewTextHandler(stderr{}, nil)), service.Config{})
 	dir := longBundle(t)
 	st, err := svc.ImportBundle(t.Context(), "test", dir, "kb", false, false)
