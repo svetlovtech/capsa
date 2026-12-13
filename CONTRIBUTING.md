@@ -19,7 +19,10 @@ From a clone to a passing pull request. How the pieces fit and why:
   where the server finds them), and `PG_IMAGE` runs a container —
   `ghcr.io/svetlovtech/capsa-pg:17`, the repository's database image, when none
   is named. A server the harness starts carries the three libraries, auto_explain
-  loaded and off, and its guard, as the compose file does. The ways and what each
+  loaded and off, and its guard, as the compose file does. It is the tests' own
+  throwaway: nothing it writes is synced to disk and its log is bounded, so a
+  suite's cluster takes little of the host's disk; a server named by
+  `DATABASE_URL` keeps its administrator's settings. The ways and what each
   needs: [docs/postgresql.md](docs/postgresql.md) §2. How the
   data is protected: [docs/hardening.md](docs/hardening.md).
 
