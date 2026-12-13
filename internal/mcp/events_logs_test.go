@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -230,4 +232,204 @@ func TestEventsPollSpansEveryLogTheTokenMayRead(t *testing.T) {
 		once = append(once, key)
 	}
 	assert.ElementsMatch(t, every, once, "none missed, none repeated")
+}
+
+// untilPath waits for the event frame of a concept's path, past the other rows that reach the stream.
+func (c *streamClient) untilPath(t *testing.T, path string) streamFrame {
+	t.Helper()
+	for {
+		f := c.next(t)
+		switch f.Method {
+		case notifyEvent:
+			if f.Params.Data["path"] == path {
+				return f
+			}
+		case notifyHeartbeat:
+		default:
+			t.Fatalf("expected an event, got %s", f.Method)
+		}
+	}
+}
+
+// inOrder says whether part is a subsequence of whole: each of its keys in whole, after the one before.
+func keysInOrder(part, whole []string) bool {
+	next := 0
+	for _, key := range part {
+		for next < len(whole) && whole[next] != key {
+			next++
+		}
+		if next == len(whole) {
+			return false
+		}
+		next++
+	}
+	return true
+}
+
+// pageKeys are the keys of a page's events, in its order.
+func pageKeys(page *eventsAnswer) []string {
+	keys := make([]string, 0, len(page.Result.Events))
+	for _, event := range page.Result.Events {
+		keys = append(keys, eventKey(event.EventID, event.Data))
+	}
+	return keys
+}
+
+// frameKey is the key of an event frame: its log and the row's number in it.
+func frameKey(frame streamFrame) string { return eventKey(frame.Params.EventID, frame.Params.Data) }
+
+// A write in a base's own database wakes a stream of the home's process at once: the signal is set on every
+// store the registry opens, and the frame comes with no heartbeat to wait for — none is due for a minute.
+func TestAWriteInABaseDatabaseWakesAStreamOfTheHome(t *testing.T) {
+	f := newFixtureOn(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	s := openStream(t, e, `{"name":"memory.changed","heartbeatMs":60000}`)
+	active := s.next(t)
+	require.Equal(t, notifyActive, active.Method)
+	assert.NotRegexp(t, `^[0-9]+$`, active.Params.Cursor, "over several logs the baseline is a position's text")
+
+	f.put(t, ownBundle, "notes/own", note)
+	frame := s.untilPath(t, "notes/own")
+	assert.Equal(t, ownBundle, frame.Params.Data["bundle"])
+	assert.Equal(t, "notes/own", frame.Params.Data["path"])
+	ownLog, _ := frame.Params.Data["log"].(string)
+	assert.NotEmpty(t, ownLog, "the row names its log: the base's database")
+	assert.Equal(t, strconv.Itoa(intOf(frame.Params.Data["cursor"])), frame.Params.EventID)
+	assert.NotRegexp(t, `^[0-9]+$`, frame.Params.Cursor, "the frame's cursor is the position after the row")
+	// That position is a page's: what follows it is nothing, and the next write of the home is one frame.
+	_, _, after := pollCall(t, e, `{"name":"memory.changed","cursor":"`+frame.Params.Cursor+`"}`)
+	assert.Empty(t, after.Result.Events)
+	f.put(t, homeBundle, "notes/home", note)
+	frame = s.untilPath(t, "notes/home")
+	_, inHome := frame.Params.Data["log"]
+	assert.False(t, inHome, "a row of the home names no log")
+}
+
+// A stream that returns with the position a page over two logs answered replays from it: every row of both
+// logs once, in the page's order, none missed and none repeated; each frame carries the position after its
+// row, which opens the rest of the page and nothing again; and what is written from now on reaches it.
+func TestAStreamReplaysFromAPositionAcrossTwoLogs(t *testing.T) {
+	f := newFixtureOn(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	_, _, base := pollCall(t, e, `{"name":"memory.changed","cursor":null}`)
+	f.put(t, homeBundle, "notes/one", note)
+	f.put(t, ownBundle, "notes/four", note)
+	f.put(t, homeBundle, "notes/two", note)
+	f.put(t, ownBundle, "notes/five", note)
+	_, _, page := pollCall(t, e, `{"name":"memory.changed","cursor":"`+base.Result.Cursor+`"}`)
+	require.Len(t, page.Result.Events, 4)
+	// Nothing listens to a wake while the stream opens: it is the backlog the cursor names.
+	restarted := New(f.svc, &Options{Version: testVersion, Wake: f.wake})
+	streamed := &endpoint{t: t, url: served(t, restarted) + "/mcp", token: f.plain[tokenReader]}
+	s := openStream(t, streamed, `{"name":"memory.changed","cursor":"`+base.Result.Cursor+`"}`)
+	active := s.next(t)
+	assert.Equal(t, notifyActive, active.Method)
+	assert.False(t, active.Params.Truncated)
+	assert.Equal(t, base.Result.Cursor, active.Params.Cursor, "the confirmation carries the cursor the client sent")
+	frames := make([]streamFrame, 0, len(page.Result.Events))
+	for range page.Result.Events {
+		frames = append(frames, s.until(t, notifyEvent))
+	}
+	got := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		got = append(got, frameKey(frame))
+	}
+	assert.Equal(t, pageKeys(&page), got, "none missed, none repeated, in the page's order")
+	seen := map[string]int{}
+	for _, key := range got {
+		seen[key]++
+		assert.Equal(t, 1, seen[key], "a row shown twice: "+key)
+	}
+	for i, frame := range frames {
+		// What the pass of the near edges writes after a concept stands follows the page's rows.
+		_, _, rest := pollCall(t, e, `{"name":"memory.changed","cursor":"`+frame.Params.Cursor+`"}`)
+		// A row the pass writes later stands in that page too, and a row of a lesser number written late is
+		// nobody's: the page's remaining rows are there, in their order.
+		assert.True(t, keysInOrder(pageKeys(&page)[i+1:], pageKeys(&rest)), "the position after a row opens the rest of the page")
+	}
+	f.put(t, homeBundle, "notes/after", note)
+	assert.Equal(t, "notes/after", s.untilPath(t, "notes/after").Params.Data["path"])
+}
+
+// eventId is the row's number in its own log — the same from a poll and from a stream, and from a page asked
+// again. One number stands in several logs: a client tells the rows apart by the id and the log.
+func TestEventIdIsStableForARowAcrossLogs(t *testing.T) {
+	f := newFixtureOn(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	_, _, base := pollCall(t, e, `{"name":"memory.changed","cursor":null}`)
+	f.put(t, homeBundle, "notes/one", note)
+	f.put(t, ownBundle, "notes/four", note)
+	f.put(t, homeBundle, "notes/two", note)
+	params := `{"name":"memory.changed","cursor":"` + base.Result.Cursor + `"}`
+	_, _, first := pollCall(t, e, params)
+	_, _, again := pollCall(t, e, params)
+	s := openStream(t, e, params)
+	_ = s.next(t)
+	for i := range first.Result.Events {
+		event := first.Result.Events[i]
+		assert.Equal(t, event.EventID, again.Result.Events[i].EventID, "a page asked again")
+		assert.Equal(t, strconv.Itoa(intOf(event.Data["cursor"])), event.EventID, "the row's number in its log")
+		frame := s.until(t, notifyEvent)
+		assert.Equal(t, event.EventID, frame.Params.EventID, "the stream's frame of the row")
+		assert.Equal(t, event.Data["log"], frame.Params.Data["log"])
+	}
+}
+
+// A stream that returns past a page starts at the baseline at every head and is told so: nothing of the backlog
+// is replayed, over two logs as over one, and what is written from now on reaches it.
+func TestAStreamPastAPageIsTruncatedAcrossTwoLogs(t *testing.T) {
+	f := newFixtureOn(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	_, _, base := pollCall(t, e, `{"name":"memory.changed","cursor":null}`)
+	for i := range 12 {
+		f.put(t, homeBundle, "notes/home/"+strconv.Itoa(i), note)
+		f.put(t, ownBundle, "notes/own/"+strconv.Itoa(i), note)
+	}
+	_, _, page := pollCall(t, e, `{"name":"memory.changed","cursor":"`+base.Result.Cursor+`"}`)
+	require.Len(t, page.Result.Events, 24)
+	// The page under a budget that cannot hold it: more follows.
+	f.srv.opts.MaxResultBytes = jsonBytes(page.Result.Events[0]) * 20
+	_, _, cut := pollCall(t, e, `{"name":"memory.changed","cursor":"`+base.Result.Cursor+`"}`)
+	require.True(t, cut.Result.HasMore, "the page is cut by the budget")
+
+	s := openStream(t, e, `{"name":"memory.changed","cursor":"`+base.Result.Cursor+`"}`)
+	active := s.next(t)
+	assert.Equal(t, notifyActive, active.Method)
+	assert.True(t, active.Params.Truncated)
+	assert.NotRegexp(t, `^[0-9]+$`, active.Params.Cursor)
+	_, _, afterHead := pollCall(t, e, `{"name":"memory.changed","cursor":"`+active.Params.Cursor+`"}`)
+	assert.Empty(t, afterHead.Result.Events, "the confirmation's cursor is the baseline at every head")
+	f.put(t, ownBundle, "notes/after", note)
+	assert.Equal(t, "notes/after", s.untilPath(t, "notes/after").Params.Data["path"])
+}
+
+// The refusals are the extension's, and events/poll and events/stream answer the same: a cursor that does not
+// decode is not one this server issued. The extension takes no since: a request that carries one beside a
+// cursor is opened by the cursor alone.
+func TestEventsRefuseACursorThatDoesNotDecodeAcrossLogs(t *testing.T) {
+	f := newFixtureOn(t)
+	_, _, base := pollCall(t, f.endpoint(t, f.plain[tokenReader]), `{"name":"memory.changed","cursor":null}`)
+	f.put(t, ownBundle, "notes/own", note)
+	garbage := base64.RawURLEncoding.EncodeToString([]byte("not a position"))
+	type answer struct {
+		Error *errorDetail `json:"error"`
+	}
+	e := f.endpoint(t, f.plain[tokenReader])
+	status, raw := e.post(methodStream, revisionBody(t, streamID, methodStream, `{"name":"memory.changed","cursor":"`+garbage+`"}`), nil)
+	var refused answer
+	require.NoError(t, json.Unmarshal([]byte(raw), &refused))
+	require.NotNil(t, refused.Error, "refused: %s", raw)
+	pollStatus, pollRaw := e.request(methodPoll, `{"name":"memory.changed","cursor":"`+garbage+`"}`)
+	var poll answer
+	require.NoError(t, json.Unmarshal([]byte(pollRaw), &poll))
+	assert.Equal(t, poll.Error, refused.Error, "the same error as events/poll")
+	assert.Equal(t, pollStatus, status, "and the same HTTP status")
+	require.Zero(t, f.srv.reader.count(), "no stream opened")
+
+	both := `{"name":"memory.changed","since":0,"cursor":"` + base.Result.Cursor + `"}`
+	s := openStream(t, e, both)
+	active := s.next(t)
+	assert.Equal(t, notifyActive, active.Method)
+	assert.False(t, active.Params.Truncated)
+	assert.Equal(t, "notes/own", s.untilPath(t, "notes/own").Params.Data["path"])
 }
