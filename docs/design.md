@@ -245,9 +245,11 @@ Any OpenAI-compatible `/embeddings` endpoint. A vector's identity is the model
     models are never mixed in a ranking: a model switch is the setting changed and
     `capsa index` run. The width is part of that record (`<model>@768` at
     every width but the first), so a change of width under one model is the
-    same path: every vector is pending, `capsa index` makes it again at the
-    new width, and a vector of the old width is ranked by no store meanwhile.
-    Nothing is cleared by hand.
+    same path: every vector is pending whatever its recorded identity — one
+    made before the width was a setting carries the bare name of its model and
+    is left out by none — `capsa index` makes it again at the new width and
+    counts them (`at_another_width`), and a vector of the old width is ranked
+    by no store meanwhile. Nothing is cleared by hand.
 
 The default model is `perplexity/pplx-embed-v2-context-0.6b`, 1024 wide: open
     weights under MIT, served hosted or from a local endpoint. Its price is the
