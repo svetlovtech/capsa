@@ -21,7 +21,8 @@ func sourceDocument(title, sum string) string {
 
 // What the second of two imports is to the change feed when its Documents stand unchanged. A run that stores
 // a source is a change: its row is written, the feed names it, and the export by --since after the cursor
-// read before it is a whole window that carries the source.
+// read before it is a whole window that carries the source. A run that stores nothing writes no row, and
+// its window is empty.
 func TestAnImportThatStoresASourceIsAChangeTheFeedNames(t *testing.T) {
 	source := []byte("the file a Document was read from")
 	sum := sumOf(source)
@@ -42,6 +43,8 @@ func TestAnImportThatStoresASourceIsAChangeTheFeedNames(t *testing.T) {
 			files:  map[string]string{SourceName(sum): string(source)},
 			stored: 1, rows: 2, complete: true,
 			fed: []string{auditBundleImport}, carried: []string{SourceName(sum)}},
+		{name: "the source is nowhere again",
+			rows: 1, complete: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
