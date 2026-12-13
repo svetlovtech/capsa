@@ -68,3 +68,27 @@ func TestTheStoresRefusalOfATakenSlugIsAnsweredAsTheServicesOwn(t *testing.T) {
 	}
 }
 
+// A token restricted to some bundles makes none. The creation is refused before the slug is read: 403 under a
+// slug its restriction hides — the same status and the same words as under a slug nothing stands under — so
+// the token learns nothing of the bundle under the first, not even that it stands.
+func TestARestrictedTokenIsRefusedABundlesCreationUnderAnySlug(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	hidden, err := svc.CreateBundle(t.Context(), "admin", "kb", "The Base It May Not See", "")
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	require.NoError(t, err)
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+
+	answers := make([]string, 0, 2)
+	for _, slug := range []string{"kb", "ghost"} {
+		t.Run("under "+slug, func(t *testing.T) {
+			r := call(t, h, methodPOST, "/api/admin/bundles", restricted, fmt.Sprintf(`{"slug":%q}`, slug))
+			assert.Equal(t, http.StatusForbidden, r.status, r.raw)
+			assert.NotContains(t, r.raw, hidden.ID)
+			assert.NotContains(t, r.raw, hidden.Title)
+			answers = append(answers, r.raw)
+		})
+	}
+	assert.Equal(t, answers[0], answers[1], "a hidden slug and a free one are answered alike")
+}
