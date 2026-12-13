@@ -142,6 +142,8 @@ func (s *Service) ConceptAtVersion(ctx context.Context, tok *store.Token, slug, 
 		return nil, err
 	}
 	v.Content = old.Content
+	// The answer is a version's: the source is named of the concept's current file alone.
+	v.Source = nil
 	return v, nil
 }
 
