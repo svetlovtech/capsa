@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"os"
@@ -125,4 +126,42 @@ func TestAnImportThatStoresASourceIsAChangeTheFeedNames(t *testing.T) {
 			assert.ElementsMatch(t, tc.carried, written(t, mirror, before), "the files the window carries")
 		})
 	}
+}
+
+// Through the door a source is stored with its Document in one request. The feed names the Document's
+// write — a concept.put row with its path — and never the blob's own row; an export by --since carries the
+// Document's file and the source.
+func TestAFileStoredThroughTheDoorIsNamedByTheFeed(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	_, err := f.svc.CreateBundle(ctx, "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	mirror := t.TempDir()
+	_, err = f.svc.ExportBundle(ctx, f.slug, mirror, false)
+	require.NoError(t, err)
+	before := treeOf(t, mirror)
+	cursor, err := f.svc.FeedHead(ctx, f.slug)
+	require.NoError(t, err)
+
+	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
+	file, err := putFile(f, "docs/deploy.txt", "text/plain", "The deploy flow", content, bytes.NewReader(content))
+	require.NoError(t, err)
+
+	since := cursor
+	page, err := f.svc.Changes(ctx, systemToken("cli:import"), &since, f.slug, MaxChangesLimit)
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 1, "one write: the Document's")
+	assert.Equal(t, store.ActionConceptPut, page.Changes[0].Kind)
+	assert.Equal(t, "docs/deploy", page.Changes[0].Path)
+	assert.Equal(t, "agent", page.Changes[0].Actor)
+	assert.NotNil(t, auditOf(auditEntries(t, f.repo), store.ActionBlobPut, file.SHA256), "the blob's row is in the audit log")
+
+	d, err := f.svc.ExportBundleSince(ctx, f.slug, mirror, cursor, true)
+	require.NoError(t, err)
+	assert.False(t, d.Whole, "a concept's row names a concept, not the whole bundle")
+	assert.Equal(t, 1, d.Changed)
+	assert.ElementsMatch(t, []string{"docs/deploy.md", filepath.FromSlash(SourceName(file.SHA256))}, written(t, mirror, before))
+	raw, err := os.ReadFile(filepath.Join(mirror, filepath.FromSlash(SourceName(file.SHA256))))
+	require.NoError(t, err)
+	assert.Equal(t, content, raw, "the source as it was written")
 }
