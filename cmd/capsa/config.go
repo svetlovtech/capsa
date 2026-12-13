@@ -387,7 +387,7 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 			if err := exportUsage(format, out, redact, force); err != nil {
 				return err
 			}
-			return c.load(cmd.Name())
+			return c.load()
 		},
 		RunE: func(_ *cobra.Command, _ []string) error {
 			text, sum, err := renderExport(&c.cfg, format, redact, time.Now().UTC())
