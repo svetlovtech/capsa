@@ -31,7 +31,7 @@ func TestTaskRankGivenOnEveryPath(t *testing.T) {
 	ctx := t.Context()
 	creationInstant := func(c *store.Concept) {
 		require.NotNil(t, c.Rank)
-		assert.LessOrEqual(t, diff64(*c.Rank, store.Millis(c.CreatedAt)), int64(2), "the rank is the creation's instant, in milliseconds")
+		assert.LessOrEqual(t, diff64(*c.Rank, c.CreatedAt.UnixMilli()), int64(2), "the rank is the creation's instant, in milliseconds")
 	}
 
 	created, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: "Deploy the thing"})

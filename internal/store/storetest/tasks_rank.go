@@ -181,7 +181,7 @@ func updateIntoTaskGetsTheDefaultRank(t *testing.T, r store.Store) {
 	stored, err = r.GetConceptOf(ctx, b, path)
 	require.NoError(t, err)
 	require.NotNil(t, stored.Rank, "the same write gave it a rank")
-	assert.Equal(t, store.Millis(createdAt), *stored.Rank, "the creation's instant, in milliseconds")
+	assert.Equal(t, createdAt.UnixMilli(), *stored.Rank, "the creation's instant, in milliseconds")
 
 	again := coreConcept(b.ID, path, "a note, and now a task, edited")
 	again.Type, again.Status = okf.TaskType, okf.TaskOpen
