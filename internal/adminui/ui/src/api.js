@@ -103,7 +103,8 @@ export async function raw(method, url, body) {
 // content type and the length — keeping no body: one that answered is
 // released unread, and one that refused is read for its detail, answered as
 // error, an ApiError. The session is told as on every route: a 401 ends it,
-// and a 403 or a 404 reads it again.
+// and a 403 or a 404 reads it again — told before the refusal's body is read,
+// for one that broke off is no reason to keep a session the server ended.
 export async function probe(url) {
   let res
   try {
@@ -111,6 +112,8 @@ export async function probe(url) {
   } catch {
     throw new ApiError(0, detailOf(null, 0))
   }
+  if (res.status === 401) sessionEnded()
+  if (res.status === 403 || res.status === 404) sessionRefused(res)
   let data = null
   if (res.ok) {
     try {
@@ -132,8 +135,6 @@ export async function probe(url) {
       // An answer that is not JSON: its status says what it is.
     }
   }
-  if (res.status === 401) sessionEnded()
-  if (res.status === 403 || res.status === 404) sessionRefused(res)
   return {
     ok: res.ok,
     status: res.status,

@@ -73,4 +73,16 @@ test('probe answers a door’s headers and keeps no body of a file that answered
   } })
   await assert.rejects(probe('/api/admin/bundles/notes/files/abc'), (err) => err instanceof ApiError && err.status === 0)
   assert.deepEqual(told, [])
+
+  // A 401 whose answer broke off before its detail could be read is still the
+  // end of the session; a 404 and a 403 that broke off still ask for the
+  // session's read again — told before the body is read, never after it.
+  for (const [status, toldNow] of [[401, 'ended'], [404, 404], [403, 403]]) {
+    told.length = 0
+    globalThis.fetch = async () => ({ ok: false, status, headers: { get: () => null }, text: async () => {
+      throw new TypeError('terminated')
+    } })
+    await assert.rejects(probe('/api/admin/bundles/notes/files/abc'), (err) => err instanceof ApiError && err.status === 0, String(status))
+    assert.deepEqual(told, [toldNow], String(status))
+  }
 })
