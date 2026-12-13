@@ -752,20 +752,36 @@ what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request
 of its own while its two listings hold their rows: the page counts
 `/api/admin/audit` and `/api/admin/queries` (a page of 1,000 each) and asks
 `GET /api/admin/pulse?days=` only when a listing is cut at its page or answers
-403 to a bundle-restricted admin token. Identifiers and counters only, never a
-query's text. The timeline is a lane a kind and a column a day on a square-root
-scale; the heat map is weekday × hour, the count as the fill and the share that
-came back empty as the danger ink from the top of the cell; under them two lines,
-the latency's p50 and p95 an hour, with the empty share on a scale of its own
-(0–100 %). The route answers three more lists of the same searches under `queries`:
-`days` — a row a day of the window, its searches, the empty ones and the two
-latencies of that day alone; `bundles` — the busiest ten, and one row for the rest;
-`tokens` — the busiest eight, and one row for the rest. The screen draws none of the
-three yet. A click on a day filters the listings through `?day=`: the URL is the
-filter. Three tables carry the same numbers, two closed until a keyboard opens
-them. What it leaves out: a write that changed nothing, a kind the feed does not
-carry, an import's concepts (an import is one `bundle.import` row), and a lone
-hour of searches, which draws no line.
+403 to a bundle-restricted admin token — with one exception, below. Identifiers
+and counters only, never a query's text. The timeline is a lane a kind and a column
+a day on a square-root scale; the heat map is weekday × hour, the count as the fill
+and the share that came back empty as the danger ink from the top of the cell;
+under them two lines, the latency's p50 and p95 an hour, with the empty share on
+a scale of its own (0–100 %).
+**The queries by day** stand first in the section of the queries: the window's
+days across, a cell a day, its shade the searches against the window's busiest
+day on a square-root scale; under it a row of cells of its own, the share that
+came back empty as the fill's height (0–100 %), so the row reads without colour;
+under both the `pulse-lines` SVG, the day's p50 and p95, a tick a day — its date
+every day up to two weeks, the day of the month up to a month, every seventh day
+on a longer window — and the scale in ms at the left. The page counts none of it:
+the block reads the route's three lists under `queries` — `days`, a row a day of
+the window with its searches, the empty ones and the two latencies of that day
+alone; `bundles`, the busiest ten and one row for the rest; `tokens`, the busiest
+eight and one row for the rest. **The block's one exception to the page's
+economy:** when the page does not hold the route's answer — both listings held
+their rows — the block asks `GET /api/admin/pulse?days=` once, when the section
+mounts; a cut listing or a user's session already has it. Until the answer comes
+the block says it is counting; a refusal is one line and the rest of the page
+stands. A day before the answer's `oldest` — the walk's bound cut it — is hatched
+and says «uncounted» in the table: it is never drawn as a day without searches, and
+a zero is a day the log holds that no search fell on. A click on a day filters the
+listings through `?day=`: the URL is the filter, and the changes' timeline does
+the same. Six tables carry the same numbers — the days, the bundles searched and
+the tokens that asked under the block, «every base» the name of a search of them
+all — three closed until a keyboard opens them. What it leaves out: a write that
+changed nothing, a kind the feed does not carry, an import's concepts (an import
+is one `bundle.import` row), and a lone hour of searches, which draws no line.
 
 **The replay** (`/replay`, `/replay/<slug>`). Activity's third screen: `/admin/replay`
 lists the bundles, and `/admin/replay/<slug>` plays one. It answers «how does the
