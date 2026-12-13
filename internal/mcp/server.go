@@ -45,6 +45,12 @@ type Options struct {
 	// event streams (docs/mcp.md §6a) read the feed at once. Nil: they read on
 	// their heartbeat's tick alone.
 	Wake *feedsignal.Signal
+	// FetchAllow is CAPSA_FETCH_ALLOW as the configuration read it: the addresses and ranges memory_attach may fetch a
+	// file from although they are not on the public Internet. Empty: every one is refused.
+	FetchAllow bearer.TrustedProxies
+	// FileRoots is CAPSA_FILE_ROOTS: the absolute paths memory_attach may read a file from by its path. Empty: by URL
+	// alone.
+	FileRoots []string
 }
 
 // The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
