@@ -830,7 +830,7 @@ func TestThePasswordHashIsPBKDF2HMACSHA256(t *testing.T) {
 // the count read from the stored string is bounded. This pins that it is the one comparison.
 func TestThePasswordsKeyIsComparedInConstantTime(t *testing.T) {
 	const compare = "subtle.ConstantTimeCompare"
-	nodes := tracedFunc(t, "users.go", "verifyPassword")
+	nodes := tracedFunc(t, "password.go", "verifyPassword")
 	comparisons := 0
 	for _, tr := range nodes {
 		ident, ok := tr.node.(*ast.Ident)
@@ -896,37 +896,43 @@ func TestAnUnknownLoginCostsTheSameWork(t *testing.T) {
 	require.Equal(t, []string{"dummyHash()", "u.PasswordHash"}, against)
 }
 
-// No log call of the file takes a password, a hash or a token: not as an
-// argument, not as the attribute of one.
+// No log call of the login's files takes a password, a hash or a token: not
+// as an argument, not as the attribute of one.
 func TestNoLogCallNamesThePasswordOrAToken(t *testing.T) {
-	parsed, err := parser.ParseFile(gotoken.NewFileSet(), "users.go", nil, 0)
-	require.NoError(t, err)
+	parsed := make([]*ast.File, 0, 4)
+	for _, file := range []string{"users.go", "password.go", "login_throttle.go", "session.go"} {
+		f, err := parser.ParseFile(gotoken.NewFileSet(), file, nil, 0)
+		require.NoError(t, err)
+		parsed = append(parsed, f)
+	}
 	var logs int
-	ast.Inspect(parsed, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		fn, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		switch fn.Sel.Name {
-		case "Warn", "Info", "Error", "Debug": // a logger's
-		default:
-			return true
-		}
-		logs++
-		for _, arg := range call.Args {
-			text := exprText(arg)
-			for _, word := range []string{"assword", "oken", "ash"} {
-				if strings.Contains(text, word) {
-					t.Errorf("a log call takes %q: %s", text, exprText(call))
+	for _, f := range parsed {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			fn, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch fn.Sel.Name {
+			case "Warn", "Info", "Error", "Debug": // a logger's
+			default:
+				return true
+			}
+			logs++
+			for _, arg := range call.Args {
+				text := exprText(arg)
+				for _, word := range []string{"assword", "oken", "ash"} {
+					if strings.Contains(text, word) {
+						t.Errorf("a log call takes %q: %s", text, exprText(call))
+					}
 				}
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
 	require.Positive(t, logs, "the capture met the calls: %d", logs)
 }
 
