@@ -19,7 +19,7 @@ import (
 )
 
 // auditKey names an audit row across two logs: its number, its action, its path and its stamp.
-func auditKey(e store.AuditEntry) string {
+func auditKey(e *store.AuditEntry) string {
 	return fmt.Sprintf("%d|%s|%s|%s", e.ID, e.Action, e.Path, e.CreatedAt.Format(time.RFC3339Nano))
 }
 
@@ -42,7 +42,7 @@ func everyAuditRow(t *testing.T, home, own store.Store) map[string]store.AuditEn
 		rows, err := st.AuditAfter(ctx, 0, 1000)
 		require.NoError(t, err)
 		for _, row := range rows {
-			out[auditKey(row)] = row
+			out[auditKey(&row)] = row
 		}
 	}
 	return out
@@ -65,7 +65,7 @@ func TestTheAuditLogOverSeveralLogsShowsEveryRowOnceWithItsDetail(t *testing.T) 
 	require.Len(t, page.Audit, len(every), "every row of both logs")
 	seen := map[string]bool{}
 	for _, row := range page.Audit {
-		key := auditKey(row)
+		key := auditKey(&row)
 		assert.False(t, seen[key], "a row once: %s", key)
 		seen[key] = true
 		kept, ok := every[key]
@@ -115,8 +115,8 @@ func TestAPageOfTheAuditLogOverSeveralLogsIsFollowedToItsEnd(t *testing.T) {
 				require.NoError(t, err)
 				assert.LessOrEqual(t, len(page.Audit), limit)
 				for _, row := range page.Audit {
-					seen[auditKey(row)]++
-					kept, ok := every[auditKey(row)]
+					seen[auditKey(&row)]++
+					kept, ok := every[auditKey(&row)]
 					require.True(t, ok, "a row of one of the two logs")
 					assert.Equal(t, string(kept.Detail), string(row.Detail), "the detail whole")
 				}

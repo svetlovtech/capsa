@@ -61,7 +61,7 @@ func TestTheAuditRowsGoThroughTheFeedsMerge(t *testing.T) {
 	pos := FeedPosition{}
 	shown, hasMore := feedAudit.cut(lists, 5)
 	assert.True(t, hasMore)
-	first := []int64{}
+	first := make([]int64, 0, len(shown))
 	for _, r := range shown {
 		first = append(first, lists[r.list].rows[r.row].ID)
 	}
@@ -77,7 +77,7 @@ func TestTheAuditRowsGoThroughTheFeedsMerge(t *testing.T) {
 	}
 	shown, hasMore = feedAudit.cut(rest, 5)
 	assert.False(t, hasMore)
-	second := []int64{}
+	second := make([]int64, 0, len(shown))
 	for _, r := range shown {
 		second = append(second, rest[r.list].rows[r.row].ID)
 	}

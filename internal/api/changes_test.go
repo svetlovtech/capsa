@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -345,7 +346,7 @@ func TestAdminAuditAnswersOneLogAsItAlwaysDid(t *testing.T) {
 		"from the beginning":    urlAudit + "?since=0",
 		"cut by the limit":      urlAudit + "?since=0&limit=2",
 		"past the last row":     urlAudit + "?since=999999",
-		"a cursor past the log": urlAudit + "?since=" + fmt.Sprintf("%d", int64(1<<40)),
+		"a cursor past the log": urlAudit + "?since=" + strconv.FormatInt(1<<40, 10),
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := call(t, h, methodGET, path, admin, "")
