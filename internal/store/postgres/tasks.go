@@ -164,12 +164,6 @@ func (s *Store) ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID str
 		func(ctx context.Context, tx *sql.Tx) error { return holdConceptBase(ctx, tx, conceptID) })
 }
 
-// ClaimTask is ClaimTaskRowBy with the holder alone.
-func (s *Store) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration, opts ...store.SendOption) (store.TaskLease, bool, error) {
-	got, ok, err := s.ClaimTaskRowBy(ctx, conceptID, tokenID, store.Claimant{Holder: holder}, lease, opts...)
-	return got.TaskLease, ok, err
-}
-
 // RenewTaskLease extends a live lease held by the token to now + lease. Nothing renewed answers false. The base's
 // registry row — found by the base's id, as a write finds it, and never through the concept — is held FOR SHARE to
 // the end (holdBase): a renewal that waited for a move of the base answers ErrMoved, and so does one whose base
