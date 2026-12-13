@@ -2808,9 +2808,16 @@ paths:
         - name: since
           in: query
           required: false
-          description: the cursor; absent is a baseline at the head, 0 the beginning
+          description: the cursor over one log; absent is a baseline at the head, 0 the beginning
           schema:
             type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            the last page's next_cursor when it is a text: a feed over several logs; not with since
+          schema:
+            type: string
         - name: bundle
           in: query
           required: false

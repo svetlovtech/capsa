@@ -290,7 +290,7 @@ func (h *Handler) routes() []route {
 				{keyBundle, typeString, "one bundle by its slug; absent is every base the caller may read"}},
 			refuses: "a days outside 1 to 31, a cursor this route did not make, one of another window or one older than a day"}).namesBundle(),
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
-			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}).namesBundle(),
+			query: []queryDoc{{"since", typeInteger, "the cursor over one log; absent is a baseline at the head, 0 the beginning"}, {"cursor", typeString, "the last page's next_cursor when it is a text: a feed over several logs; not with since"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}).namesBundle(),
 		adminOnly("GET", "/audit", h.audit),
 		consoleOnly("GET", "/journal", store.ScopeRead, h.journal).byAdminBearer().unjournaled(),
 		// The two writes MCP has and the admin API has not: /api/v1 alone, their bodies the memory tools'
