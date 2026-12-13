@@ -55,6 +55,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 		`INSERT INTO near_edges (src_id, dst_id, score, embedding_model) VALUES (7, 8, 0.5, 'fake')`,
 		`INSERT INTO task_notes (id, concept_id, at, data) OVERRIDING SYSTEM VALUE VALUES (21, 7, now(), '{}'::jsonb)`,
 		`INSERT INTO concept_reads (concept_id, shown_vector) VALUES (7, 5)`,
+		`INSERT INTO blobs (bundle_id, sha256, size, media_type, content) VALUES ('b1', repeat('a', 64), 5, 'text/plain', '\x0102030405'::bytea)`,
 		`INSERT INTO audit_log (seq, action, bundle_id, path, data)
 			VALUES (900, 'concept.put', 'b1', 'one/x', '{}'::jsonb), (901, 'concept.put', 'b2', 'two/z', '{}'::jsonb)`,
 	} {
@@ -85,7 +86,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, before, len(baseTables), "every table that holds a base's rows is counted")
 	assert.Equal(t, map[string]int64{"bundles": 1, "concepts": 2, "chunks": 1, "versions": 2, "tags": 1, "concept_tags": 1,
-		"links": 1, "near_edges": 1, "task_notes": 1, "concept_reads": 1, "audit_log": 1}, before)
+		"links": 1, "near_edges": 1, "task_notes": 1, "concept_reads": 1, "blobs": 1, "audit_log": 1}, before)
 	assert.Equal(t, before, got, "the copy answers what it wrote")
 	assert.Equal(t, before, after, "the other database holds what the home holds")
 
@@ -103,6 +104,9 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 	assert.EqualValues(t, 11, tag, "a tag keeps its id")
 	assert.EqualValues(t, 900, seq, "an audit row keeps its number")
 	assert.Equal(t, "[1,2,3]", embedding, "a vector is carried as it was")
+	var content []byte
+	require.NoError(t, ddb.QueryRowContext(ctx, `SELECT content FROM blobs`).Scan(&content))
+	assert.Equal(t, []byte{1, 2, 3, 4, 5}, content, "a blob is carried as it was written")
 
 	// The other base's rows are not there, and the home still holds them all.
 	there := map[string]int64{"concepts": 2, "tags": 1, "audit_log": 1}
