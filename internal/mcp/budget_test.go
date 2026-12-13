@@ -39,7 +39,7 @@ func TestFitSearchUnderOneHit(t *testing.T) {
 	bare.Text = ""
 	assert.Greater(t, jsonBytes(bare), budgetFloor, "the metadata of one hit is over the floor")
 
-	floor := New(nil, Options{MaxResultBytes: budgetFloor})
+	floor := New(nil, &Options{MaxResultBytes: budgetFloor})
 	out := &searchOutput{Mode: modeVector, Hits: []hitView{heavy}}
 	floor.fitSearch(out)
 	assert.Empty(t, out.Hits, "not one hit fits: the answer holds none")
@@ -82,7 +82,7 @@ func TestSearchUnderOneHitOverMCP(t *testing.T) {
 	assert.Greater(t, len(compact(t, hit)), budgetFloor, "the metadata of the hit is over the floor")
 
 	// At the floor: no hit, and the answer says so.
-	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: budgetFloor})
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: budgetFloor})
 	answer := f.endpoint(t, f.plain[tokenReader]).must(toolMemorySearch, `{"bundle":"ops","query":"the answer"}`)
 	assert.LessOrEqual(t, len(compact(t, answer)), budgetFloor, "the answer is within the budget")
 	assert.Empty(t, answer["hits"], "not one hit fits: the answer holds none")
@@ -118,7 +118,7 @@ func TestConceptWindowIsMadeAgainAfterACut(t *testing.T) {
 		// No neighbour fits beside three edges: every one goes, then the farthest edge, and the window is made again.
 		"the neighbours and the farthest near edge are cut": {measured(0, 2) + 20, 0, 2},
 	} {
-		s := New(nil, Options{MaxResultBytes: tc.budget})
+		s := New(nil, &Options{MaxResultBytes: tc.budget})
 		out := s.concept(&base, content, 0, 0)
 		raw, err := json.Marshal(out)
 		require.NoError(t, err)

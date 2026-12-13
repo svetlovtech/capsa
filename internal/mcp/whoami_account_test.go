@@ -23,7 +23,7 @@ func rowHash(plain string) string {
 // request after the account lost a base. The installation's token answers no login. Never the value.
 func TestWhoamiAnswersTheRightsAsReadNow(t *testing.T) {
 	f := newFixture(t)
-	srv := New(f.svc, Options{Version: baseVersion, Groups: []string{GroupMemory, GroupTasks, GroupLint}})
+	srv := New(f.svc, &Options{Version: baseVersion, Groups: []string{GroupMemory, GroupTasks, GroupLint}})
 	ctx := t.Context()
 	ops, err := f.svc.CreateBundle(ctx, "admin", "ops", "", "")
 	require.NoError(t, err)

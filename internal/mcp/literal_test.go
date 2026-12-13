@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -26,7 +27,7 @@ var grepGroups = []string{GroupMemory, GroupLiteral}
 // memory_grep is in a catalog.
 func (f *fixture) grepServer(t *testing.T, token string) *endpoint {
 	t.Helper()
-	return f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups}), token)
+	return f.served(t, New(f.svc, &Options{Version: testVersion, Groups: grepGroups}), token)
 }
 
 // grepLine is one match of an answer as a test reads it.
@@ -164,7 +165,7 @@ func TestGrepIsCutByTheByteBudget(t *testing.T) {
 
 	var out map[string]any
 	for budget := 300; budget < 2000; budget += 10 {
-		small := f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: budget}), f.plain[tokenReader])
+		small := f.served(t, New(f.svc, &Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: budget}), f.plain[tokenReader])
 		env, _ := small.call("memory_grep", `{"bundle":"ops","needle":"8115"}`)
 		if env.Result.IsError {
 			continue // too small for one line: refused
@@ -193,7 +194,7 @@ func TestGrepIsCutByTheByteBudget(t *testing.T) {
 
 	// A budget that cannot hold one line is refused, not answered with an
 	// empty page.
-	tiny := f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: 64}), f.plain[tokenReader])
+	tiny := f.served(t, New(f.svc, &Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: 64}), f.plain[tokenReader])
 	assert.Contains(t, tiny.fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), "cannot hold one line")
 }
 
@@ -240,7 +241,7 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	assert.Contains(t, f.grepServer(t, f.plain["write-only"]).fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), `"read"`)
 
 	// Off by default: an unknown tool, and in no listing.
-	def := f.served(t, New(f.svc, Options{Version: testVersion}), f.plain[tokenReader])
+	def := f.served(t, New(f.svc, &Options{Version: testVersion}), f.plain[tokenReader])
 	_, env := def.rpc("tools/call", `{"name":"memory_grep","arguments":{"bundle":"ops","needle":"8115"}}`)
 	require.NotNil(t, env.Error)
 	assert.Equal(t, -32602, env.Error.Code, "off by default: an unknown tool")
@@ -386,4 +387,28 @@ func TestGrepIsNarrowedToACreatedRange(t *testing.T) {
 func TestAGrepWithNoRangeDigestsAsBefore(t *testing.T) {
 	sum := sha256.Sum256([]byte("ops\x00реестр порта\x00true\x00facts/\x00any"))
 	assert.Equal(t, hex.EncodeToString(sum[:8]), grepOf(&grepInput{Bundle: "ops", Needle: "реестр порта", PathPrefix: "facts/", Stale: "any"}))
+}
+
+// The handler takes its input by pointer, and the SDK gives a pointer input nil
+// when a call carries no arguments: no input reads as the zero value. The
+// schema's required fields keep such a call from the handler over a transport,
+// so the handler is asked directly. The answer is asked for too: a token
+// without the scope refuses both calls alike, before the input is read, and
+// proves nothing. An empty needle is refused before the store is asked, so the
+// server has no service.
+func TestGrepWithNoInputReadsAsEmpty(t *testing.T) {
+	s := New(nil, &Options{})
+	s.fixed = &store.Token{Name: tokenReader, Scopes: []string{store.ScopeRead}}
+	for _, c := range []struct {
+		name string
+		in   *grepInput
+	}{{"no input", nil}, {"an empty input", new(grepInput)}} {
+		res, out, err := s.grep(t.Context(), nil, c.in)
+		require.NoError(t, err, c.name)
+		assert.Empty(t, out, c.name)
+		require.NotNil(t, res, c.name)
+		assert.True(t, res.IsError, c.name)
+		require.Len(t, res.Content, 1, c.name)
+		assert.Equal(t, "Error: memory_grep: "+service.ErrInvalidNeedle.Error()+", not 0", res.Content[0].(*gomcp.TextContent).Text, c.name)
+	}
 }
