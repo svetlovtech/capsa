@@ -529,9 +529,24 @@ The page, the baseline, the seek by a time and the newest rows are asked of
 the store that serves the base, and so is the export by `--since`: the cursor
 is that log's own number, exact. A base whose database cannot be opened
 answers `ErrBaseDatabase`, never a page without the base's rows. **The feed
-that names no base stays the home's:** its cursor is a counter's and a counter
-is one database's, and a merge by time could skip a late row. The home's audit
-log holds what the home wrote of a base in a database of its own: its
+that names no base spans every log the token may read:** the home's and every
+database with a base of the token's. Its cursor is a position, one number a
+log — a log named by its database, `""` the home —, the number after the last
+row of that log the page showed. A page is one read a log, `limit+1` rows after
+the log's number; the lists are merged by their stamps, ties by the log's name
+and the row's number, and cut once to `limit`; `has_more` is true when the
+union stands over `limit`. A log's entry moves to its last row shown and a log
+whose rows were all cut keeps its entry, so no row is missed between two pages
+and none is repeated. A log the position does not know — a base made, moved or
+granted after the page — is read from its beginning. The baseline is a position
+a log at its head: the stores of a batch are opened before its heads are read.
+A token whose every base lives in the home is over one log, the home's, and is
+answered as it always was: integers, exact. A database that cannot be opened is
+left out of a page over several logs and named in the server's log, and it
+keeps its entry in the position and makes `has_more` true: a client that pages
+to the end meets the log again when it opens, and never pages past its rows.
+The home's audit log holds what the home wrote of a base in a database of its
+own: its
 `bundle.create`, which the feed never shows — the feed's kinds do not move —
 and its `bundle.delete`, a row of the home's feed, answered to a call that
 names no base, for one naming the deleted base finds none. No store of a base is
