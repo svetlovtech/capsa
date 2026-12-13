@@ -19,7 +19,7 @@ const testLease = 15 * time.Minute
 // leaseHeldBy claims the task for the token, as a worker does, and demands that it took it.
 func leaseHeldBy(t *testing.T, r store.Store, task int64, token, holder string, lease time.Duration) {
 	t.Helper()
-	_, ok, err := r.ClaimTask(t.Context(), task, token, holder, lease)
+	_, ok, err := r.ClaimTaskRowBy(t.Context(), task, token, store.Claimant{Holder: holder}, lease)
 	require.NoError(t, err)
 	require.True(t, ok, "the claim took the task")
 }
@@ -53,7 +53,7 @@ func claimRace(t *testing.T, r store.Store) {
 	for i := range workers {
 		wg.Go(func() {
 			<-start
-			_, ok, err := r.ClaimTask(t.Context(), task, tokenID(i), fmt.Sprintf("worker-%d", i), testLease)
+			_, ok, err := r.ClaimTaskRowBy(t.Context(), task, tokenID(i), store.Claimant{Holder: fmt.Sprintf("worker-%d", i)}, testLease)
 			assert.NoError(t, err)
 			results <- ok
 		})
@@ -85,7 +85,8 @@ func leaseTimesAreTheServers(t *testing.T, r store.Store) {
 	b := seedBundle(t, r, "clock")
 	task := seedTask(t, r, b, "tasks/one")
 
-	lease, ok, err := r.ClaimTask(t.Context(), task, tokenID(1), "", testLease)
+	row, ok, err := r.ClaimTaskRowBy(t.Context(), task, tokenID(1), store.Claimant{Holder: ""}, testLease)
+	lease := row.TaskLease
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, testLease, lease.LeaseUntil.Sub(lease.ClaimedAt), "the length asked, not a clock's rounding")
@@ -111,15 +112,16 @@ func claimLifecycle(t *testing.T, r store.Store) {
 	leaseRanOut(t, r, ranOut, tokenID(1), "")
 
 	// A task that is not claimable (closed): no lease, no error.
-	_, ok, err := r.ClaimTask(ctx, done, tokenID(1), "", testLease)
+	_, ok, err := r.ClaimTaskRowBy(ctx, done, tokenID(1), store.Claimant{Holder: ""}, testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "a done task is not claimable")
-	_, ok, err = r.ClaimTask(ctx, goneID, tokenID(1), "", testLease)
+	_, ok, err = r.ClaimTaskRowBy(ctx, goneID, tokenID(1), store.Claimant{Holder: ""}, testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "an unknown id")
 
 	// First claim wins, holder defaults to "".
-	lease, ok, err := r.ClaimTask(ctx, open, tokenID(1), "", testLease)
+	row, ok, err := r.ClaimTaskRowBy(ctx, open, tokenID(1), store.Claimant{Holder: ""}, testLease)
+	lease := row.TaskLease
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, open, lease.ConceptID)
@@ -128,7 +130,7 @@ func claimLifecycle(t *testing.T, r store.Store) {
 	assert.True(t, lease.Live)
 
 	// A live lease is not overwritten: the second claim loses.
-	_, ok, err = r.ClaimTask(ctx, open, tokenID(2), "worker-2", testLease)
+	_, ok, err = r.ClaimTaskRowBy(ctx, open, tokenID(2), store.Claimant{Holder: "worker-2"}, testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "a live lease is held")
 	got, ok, err := r.GetTaskLease(ctx, open)
@@ -154,7 +156,8 @@ func claimLifecycle(t *testing.T, r store.Store) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.False(t, got.Live, "the lease is still there, and it is not live")
-	lease, ok, err = r.ClaimTask(ctx, ranOut, tokenID(2), "worker-2", testLease)
+	row, ok, err = r.ClaimTaskRowBy(ctx, ranOut, tokenID(2), store.Claimant{Holder: "worker-2"}, testLease)
+	lease = row.TaskLease
 	require.NoError(t, err)
 	require.True(t, ok, "a lease that ran out leaves the task free")
 	assert.Equal(t, tokenID(2), lease.TokenID)
@@ -163,7 +166,7 @@ func claimLifecycle(t *testing.T, r store.Store) {
 
 	// An in_progress task with no lease (its worker died before the status write, or after a janitor pass) is
 	// claimable too.
-	_, ok, err = r.ClaimTask(ctx, inProgress, tokenID(3), "worker-3", testLease)
+	_, ok, err = r.ClaimTaskRowBy(ctx, inProgress, tokenID(3), store.Claimant{Holder: "worker-3"}, testLease)
 	require.NoError(t, err)
 	assert.True(t, ok, "an in_progress task without a live lease is claimable")
 

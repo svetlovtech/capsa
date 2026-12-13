@@ -102,12 +102,12 @@ func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 // GetConcept returns the concept by bundle and path: the bundle's slug by its id, then the concept by its key — two
 // indexed lookups. A bundle that is not there answers ErrNotFound too, as a path that is not.
 func (s *Store) GetConcept(ctx context.Context, bundleID, path string) (*store.Concept, error) {
-	var slug string
-	if err := s.db.QueryRowContext(ctx, `SELECT slug FROM bundles WHERE id = $1`, bundleID).Scan(&slug); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, store.ErrNotFound
-		}
-		return nil, fmt.Errorf("get concept: %w", mapErr(err))
+	slug, err := s.bundleSlugByID(ctx, bundleID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, err
+	case err != nil:
+		return nil, fmt.Errorf("get concept: %w", err)
 	}
 	return s.conceptByKey(ctx, slug+"/"+path)
 }

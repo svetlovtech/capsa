@@ -106,7 +106,7 @@ func Tasks(t *testing.T, newStore Factory) {
 			{name: "another token's lease", arrange: func(t *testing.T) arranged {
 				t.Helper()
 				id := seedTaskStatus(t, r, b, "tasks/held", okf.TaskInProgress)
-				_, ok, err := r.ClaimTask(t.Context(), id, other, "other", 10*time.Minute)
+				_, ok, err := r.ClaimTaskRowBy(t.Context(), id, other, store.Claimant{Holder: "other"}, 10*time.Minute)
 				require.NoError(t, err)
 				require.True(t, ok)
 				return arranged{id, openTask(b, "tasks/held"), releaseOptions(1, me, held)}
