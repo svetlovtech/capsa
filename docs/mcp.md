@@ -371,11 +371,14 @@ event in one `Mcp-Name` header; a header that does not match the body is HTTP
 may read, as `memory_changes` does (§6): the page merges them by their stamps,
 and its `cursor` is the position the page answered, sent back as it came. Over
 one log — a token whose every base lives in the home, or a `bundle` named — the
-cursor is the log's number, as it always was. `eventId` is the row's number in
-its own log: one number stands in several logs, and a client that discards
-duplicates by it tells the rows apart by `log` in `data`, which a row of a
-base's own database carries. A stream's frames carry that position after each
-row and its heartbeat the position the reader checked it up to.
+cursor is the log's number, as it always was. `eventId` over several logs is the
+log's name, a colon and the row's number in it: `:13` for a row of the
+home's, whose log has no name — as in `log` —, `b_ops_9f1c2e3:8` for a row of
+a base's database. One number stands in several logs, and two rows under one
+number are two events: the id is unique within a subscription, so a client
+discards duplicates by it alone. Over one log it is the number alone, as it
+always was. A stream's frames carry that position after each row and its
+heartbeat the position the reader checked it up to.
 
 **The stream.** A POST to `/mcp` for `events/stream` — a request with an
 `id` — is answered with `text/event-stream`. Every message is one frame,
@@ -409,8 +412,8 @@ written as what it decodes to, in the order of §6:
 
 ```json
 {"jsonrpc":"2.0","method":"notifications/events/active","params":{"cursor":"<the home after 12, b_ops_9f1c2e3 after 7>","truncated":false,"heartbeatMs":30000,"_meta":{…}}}
-{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"13","name":"memory.changed","timestamp":"…","data":{"cursor":13,"at":"…","kind":"concept.put","actor":"writer","bundle":"home-base","path":"notes/one","version":1},"cursor":"<the home after 13, b_ops_9f1c2e3 after 7>","_meta":{…}}}
-{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"8","name":"memory.changed","timestamp":"…","data":{"cursor":8,"at":"…","kind":"concept.put","actor":"writer","bundle":"ops","path":"hosts/four","version":1,"log":"b_ops_9f1c2e3"},"cursor":"<the home after 13, b_ops_9f1c2e3 after 8>","_meta":{…}}}
+{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":":13","name":"memory.changed","timestamp":"…","data":{"cursor":13,"at":"…","kind":"concept.put","actor":"writer","bundle":"home-base","path":"notes/one","version":1},"cursor":"<the home after 13, b_ops_9f1c2e3 after 7>","_meta":{…}}}
+{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"b_ops_9f1c2e3:8","name":"memory.changed","timestamp":"…","data":{"cursor":8,"at":"…","kind":"concept.put","actor":"writer","bundle":"ops","path":"hosts/four","version":1,"log":"b_ops_9f1c2e3"},"cursor":"<the home after 13, b_ops_9f1c2e3 after 8>","_meta":{…}}}
 {"jsonrpc":"2.0","method":"notifications/events/heartbeat","params":{"cursor":"<the home after 13, b_ops_9f1c2e3 after 8>","_meta":{…}}}
 ```
 
