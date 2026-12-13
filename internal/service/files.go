@@ -30,6 +30,10 @@ const (
 
 	// octetStream is a file's media type when the client named none that parses.
 	octetStream = "application/octet-stream"
+
+	// NoReader is what a Document's frontmatter names as its source's reader when none read the text — a PDF
+	// with no reader set.
+	NoReader = "none"
 )
 
 // ErrUnsupportedFile marks a file of a format no reader takes: refused whole, nothing stored. The error names
@@ -90,7 +94,7 @@ func (s *Service) PutFile(ctx context.Context, tok *store.Token, slug, name, tit
 		return nil, err
 	}
 	defer src.close()
-	text, body, err := s.readText(ctx, name, src)
+	text, body, by, err := s.readText(ctx, name, src)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +102,7 @@ func (s *Service) PutFile(ctx context.Context, tok *store.Token, slug, name, tit
 	if stored := s.storedAt(ctx, b, p); stored != nil {
 		at = sameSourceAt(stored, src.sum, at)
 	}
-	c := okf.WrapSource(p, path.Dir(p), title, body, src.sum, text.Reader, at)
+	c := okf.WrapSource(p, path.Dir(p), title, body, src.sum, by, at)
 	return s.writeFile(ctx, tok, b, p, c, src, text)
 }
 
@@ -194,13 +198,14 @@ func spool(r io.Reader, declared int64, mediaType string) (*spooled, error) {
 	return &spooled{f: f, size: n, sum: hex.EncodeToString(h.Sum(nil)), mediaType: mediaType}, nil
 }
 
-// readText reads a spooled file's text without a model: the body of the Document and what the answer says of
-// the text. A PDF with no reader set is no text read — the answer says so, never an error — and so are a
-// picture and a scan. A format no reader takes is refused with its format named; a reader that fails, or
-// answers past its bound, is an error. Nothing is stored on either.
-func (s *Service) readText(ctx context.Context, name string, src *spooled) (text FileText, body string, err error) {
+// readText reads a spooled file's text without a model: the body of the Document, the reader the Document's
+// frontmatter names and what the answer says of the text. A PDF with no reader set is no text read — the
+// answer says so in its reader, never an error, and the Document names none — and so are a picture and a scan.
+// A format no reader takes is refused with its format named; a reader that fails, or answers past its bound,
+// is an error. Nothing is stored on either.
+func (s *Service) readText(ctx context.Context, name string, src *spooled) (text FileText, body, by string, err error) {
 	if err := src.rewind(); err != nil {
-		return text, "", err
+		return text, "", "", err
 	}
 	started := time.Now()
 	res, rerr := s.fileReader().Read(ctx, name, src.mediaType, src.f, src.size)
@@ -211,13 +216,13 @@ func (s *Service) readText(ctx context.Context, name string, src *spooled) (text
 		if res.NoText && src.size > 0 {
 			body = noOCRNote
 		}
-		return FileText{Characters: res.Chars, Reader: res.Reader, Ms: ms}, body, nil
+		return FileText{Characters: res.Chars, Reader: res.Reader, Ms: ms}, body, res.Reader, nil
 	case errors.Is(rerr, filetext.ErrNoPDFReader):
-		return FileText{Ms: ms}, pdfNoReaderNote, nil
+		return FileText{Reader: pdfNoReaderNote, Ms: ms}, pdfNoReaderNote, NoReader, nil
 	case errors.Is(rerr, filetext.ErrUnsupported):
-		return text, "", fmt.Errorf("%w: %w", ErrUnsupportedFile, rerr)
+		return text, "", "", fmt.Errorf("%w: %w", ErrUnsupportedFile, rerr)
 	default:
-		return text, "", fmt.Errorf("%w: the reader of %q failed or answered past its bound: %w", ErrFileReader, path.Ext(name), rerr)
+		return text, "", "", fmt.Errorf("%w: the reader of %q failed or answered past its bound: %w", ErrFileReader, path.Ext(name), rerr)
 	}
 }
 
