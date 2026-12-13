@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
@@ -22,7 +22,7 @@ import (
 // the vectors, the rest by the words. The concept twice counts once, at its first place, by the leg that
 // placed that hit; the discount is the formula at the first, third, fifth and tenth place.
 func TestShownDeltasCountAConceptOnceAtItsFirstPlaceByItsLeg(t *testing.T) {
-	svc := New(nil, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	st := searchState{mode: ModeHybrid, hits: []store.Hit{
 		{ConceptID: 7, Ord: 1}, {ConceptID: 20}, {ConceptID: 9, Ord: 0}, {ConceptID: 11}, {ConceptID: 24},
 		{ConceptID: 7, Ord: 0}, {ConceptID: 9, Ord: 2}, {ConceptID: 25}, {ConceptID: 26}, {ConceptID: 27},
@@ -73,7 +73,7 @@ var scriptPaths = []string{"notes/latin", "notes/cyrillic", "notes/unspaced", "n
 // token and the four concepts' ids in the order of scriptPaths.
 func readable(t *testing.T) (*Service, store.Store, *store.Token, []int64) {
 	t.Helper()
-	svc, repo := newService(t, embed.NewFake(store.VectorDim))
+	svc, repo := newService(t, embedtest.NewFake(store.VectorDim))
 	fourScripts(t, svc, "kb")
 	_, err := svc.IndexPass(t.Context(), 64)
 	require.NoError(t, err)

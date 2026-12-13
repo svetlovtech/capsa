@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -40,7 +41,7 @@ func (r *recorder) sent() []string {
 // valid. Under v2 a chunk is embedded as `title: … | text: …` and recorded as `<model>@v2`: a server
 // configured with v1 does not rank it and makes it again at its next pass, as after a model switch.
 func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
-	rec := &recorder{Provider: embed.NewFake(store.VectorDim)}
+	rec := &recorder{Provider: embedtest.NewFake(store.VectorDim)}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	f := newServiceFixtureIn(t, "kb", Config{})
 	repo, v1 := f.repo, f.svc

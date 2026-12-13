@@ -1,4 +1,5 @@
-package embed
+// Package embedtest holds the test doubles of internal/embed.
+package embedtest
 
 import (
 	"context"
@@ -6,17 +7,22 @@ import (
 	"math"
 	"strings"
 	"unicode"
+
+	"github.com/svetlovtech/capsa/internal/embed"
 )
 
-// Fake is a deterministic Provider for tests and CI, a hashed bag of words: texts that share words land close together.
-// It imitates a lexical embedder, not a semantic one: a quality claim needs a real model.
+// Fake is a test double of embed.Provider: deterministic vectors of the width asked for, a hashed bag of words, so
+// texts that share words land close together. It imitates a lexical embedder, not a semantic one: a quality claim
+// needs a real model.
 type Fake struct {
 	dim int
 	// Err is returned by Embed when it is not nil.
 	Err error
 	// Class is the class Embed fails with when it is not "" and Err is nil.
-	Class FailureClass
+	Class embed.FailureClass
 }
+
+var _ embed.Provider = (*Fake)(nil)
 
 // NewFake returns a Fake with the given dimension (<= 0 = 64).
 func NewFake(dim int) *Fake {
@@ -33,12 +39,12 @@ func (f *Fake) Name() string { return "fake" }
 func (f *Fake) Dim() int { return f.dim }
 
 // Embed hashes the words of every text into a unit vector; the first five runes of a word stand for the word, a crude stem.
-func (f *Fake) Embed(_ context.Context, texts []string, _ Kind) ([][]float32, error) {
+func (f *Fake) Embed(_ context.Context, texts []string, _ embed.Kind) ([][]float32, error) {
 	if f.Err != nil {
 		return nil, f.Err
 	}
 	if f.Class != "" {
-		return nil, &failure{f.Class}
+		return nil, embed.Failure(f.Class)
 	}
 	out := make([][]float32, len(texts))
 	for i, t := range texts {

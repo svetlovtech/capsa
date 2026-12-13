@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
@@ -26,7 +26,7 @@ func (s wordless) SearchFTS(_ context.Context, _ string, _ *store.Filter, _ int)
 // the fusion — its mode says hybrid, its scores are the ranks' shares, and the query log's row
 // says hybrid.
 func TestSearchHybridIsTheDefault(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc, repo := newService(t, fake)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", fixtureDeploy, "---\ntype: Playbook\n---\nДеплой идёт через ansible\n")
@@ -55,7 +55,7 @@ func TestSearchHybridIsTheDefault(t *testing.T) {
 // names the word leg as its source, and the answer is low-confident — the vector leg has no
 // cosine behind that hit.
 func TestSearchHybridCarriesAChunkThatWaitsForItsVector(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", fixtureDeploy, "---\ntype: Playbook\n---\nДеплой идёт через ansible\n")
@@ -81,7 +81,7 @@ func TestSearchHybridCarriesAChunkThatWaitsForItsVector(t *testing.T) {
 // A mode that names no leg is refused before anything is asked. The three the service takes
 // are the default and the two legs by name.
 func TestSearchRefusesAnUnknownMode(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	reader := token(t, svc, store.ScopeRead)
 	for _, mode := range []string{"nope", "vector+fts", "fts"} {
@@ -97,7 +97,7 @@ func TestSearchRefusesAnUnknownMode(t *testing.T) {
 // One leg failing leaves the other to answer, and the reason names which: the words failing
 // alone is the vectors' order with the lexical pass, named; both failing is the error.
 func TestSearchHybridLegFallbacks(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	up := teststore.Store(t)
 	svc := New(wordless{up}, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -112,7 +112,7 @@ func TestSearchHybridLegFallbacks(t *testing.T) {
 	assert.False(t, res.LowConfidence, "the fallback names the leg, and the vector's confidence stands")
 
 	// Both legs failing is the error, and no answer stands in for it.
-	down := embed.NewFake(store.VectorDim)
+	down := embedtest.NewFake(store.VectorDim)
 	down.Err = errors.New("provider down")
 	_, err = New(wordless{up}, down, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).
 		Search(t.Context(), writer, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"})
@@ -124,7 +124,7 @@ func TestSearchHybridLegFallbacks(t *testing.T) {
 // hybrid+rerank, and the fused score of a hit stays beside the reranker's.
 func TestSearchHybridReranksTheFusedOrder(t *testing.T) {
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4}}
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc := New(teststore.Store(t), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20, RerankVector: true})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -158,15 +158,15 @@ func (s vectorless) SearchVector(_ context.Context, _ []float32, _ *store.Filter
 func TestSearchNamesTheFailureOfTheVectorLeg(t *testing.T) {
 	up := teststore.Store(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	seed := New(up, embed.NewFake(store.VectorDim), log, Config{})
+	seed := New(up, embedtest.NewFake(store.VectorDim), log, Config{})
 	writer := token(t, seed, store.ScopeRead, store.ScopeWrite)
 	_, _, err := seed.PutConcept(t.Context(), writer, "kb", "deploy", "---\ntype: Playbook\n---\nThe deploy goes through ansible\n")
 	require.NoError(t, err)
-	weak := embed.NewFake(store.VectorDim)
+	weak := embedtest.NewFake(store.VectorDim)
 	weak.Err = errors.New("provider down")
 	asked := &Query{Text: "ansible deploy", Bundle: "kb"}
 
-	res, err := New(vectorless{up}, embed.NewFake(store.VectorDim), log, Config{}).Search(t.Context(), writer, asked)
+	res, err := New(vectorless{up}, embedtest.NewFake(store.VectorDim), log, Config{}).Search(t.Context(), writer, asked)
 	require.NoError(t, err)
 	assert.Equal(t, modeFTS, res.Mode, "the words answer the vector leg's failure")
 	assert.NotEmpty(t, res.Hits)
@@ -182,7 +182,7 @@ func TestSearchNamesTheFailureOfTheVectorLeg(t *testing.T) {
 	res, err = New(up, weak, log, Config{}).Search(t.Context(), writer, named)
 	require.NoError(t, err)
 	assert.Equal(t, modeFTS, res.Mode, "by name, the provider's failure is still the words' to stand in for")
-	_, err = New(vectorless{up}, embed.NewFake(store.VectorDim), log, Config{}).Search(t.Context(), writer, named)
+	_, err = New(vectorless{up}, embedtest.NewFake(store.VectorDim), log, Config{}).Search(t.Context(), writer, named)
 	require.Error(t, err, "the store's failure is answered, as it always was")
 	assert.Contains(t, err.Error(), "vector search down")
 }

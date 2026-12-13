@@ -66,3 +66,6 @@ func Classify(err error) FailureClass {
 type failure struct{ class FailureClass }
 
 func (e *failure) Error() string { return "embed: provider failed: " + string(e.class) }
+
+// Failure returns an error that is the class and nothing else: a provider's test double fails with it as the client would.
+func Failure(class FailureClass) error { return &failure{class} }
