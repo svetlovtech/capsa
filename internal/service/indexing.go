@@ -124,6 +124,9 @@ const indexProbe = 8
 type IndexResult struct {
 	// Embedded is how many chunks were stored.
 	Embedded int `json:"embedded"`
+	// AnotherWidth is how many of the stored took the place of a vector at a width other than the store's: a
+	// change of the width under one model, made again. Absent when none.
+	AnotherWidth int `json:"at_another_width,omitempty"`
 	// Failed is how many chunks the provider refused, each tried alone, and First
 	// says why the first of them was: a fact the error does not carry.
 	Failed int   `json:"failed,omitempty"`
@@ -151,6 +154,7 @@ func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
 // add sums another step's outcome into r.
 func (r *IndexResult) add(o IndexResult) {
 	r.Embedded += o.Embedded
+	r.AnotherWidth += o.AnotherWidth
 	r.Failed += o.Failed
 	if r.First == nil {
 		r.First = o.First
@@ -295,8 +299,8 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 	}
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
-		n, err := s.storeVectors(ctx, repo, pending, vecs)
-		step.result.Embedded = n
+		n, again, err := s.storeVectors(ctx, repo, pending, vecs)
+		step.result.Embedded, step.result.AnotherWidth = n, again
 		return step, err
 	}
 	err = s.embedAlone(ctx, repo, pending, texts, batchErr, &step)
@@ -343,37 +347,48 @@ func (s *Service) embedChunk(ctx context.Context, repo store.Store, chunk *store
 		step.result.refuse(chunk, err)
 		return nil
 	}
-	n, err := s.storeVectors(ctx, repo, []store.PendingChunk{*chunk}, one)
+	n, again, err := s.storeVectors(ctx, repo, []store.PendingChunk{*chunk}, one)
 	if err != nil {
 		return err
 	}
 	step.result.Embedded += n
+	step.result.AnotherWidth += again
 	return nil
 }
 
 // storeVectors stores the vectors of the chunks, per concept, under the
 // version its chunks were cut from: the store takes a vector only under that version.
-func (s *Service) storeVectors(ctx context.Context, repo store.Store, pending []store.PendingChunk, vecs [][]float32) (int, error) {
+// It answers how many chunks were stored, and how many of those took the place
+// of a vector at another width: counted for a concept whose chunks were all
+// stored — a part stored means another pass made the rest meanwhile, and this
+// pass cannot say which.
+func (s *Service) storeVectors(ctx context.Context, repo store.Store, pending []store.PendingChunk, vecs [][]float32) (stored, again int, err error) {
 	if len(vecs) != len(pending) {
 		// A provider answers one vector per text or an error; one that answers
 		// less is refused here, not read past its end.
-		return 0, fmt.Errorf("store embeddings: %d vectors for %d chunks", len(vecs), len(pending))
+		return 0, 0, fmt.Errorf("store embeddings: %d vectors for %d chunks", len(vecs), len(pending))
 	}
 	byConcept := map[int64][]int{}
 	vecsBy := map[int64][][]float32{}
 	versionBy := map[int64]int{}
+	atAnotherWidth := map[int64]int{}
 	for i, p := range pending {
 		byConcept[p.ConceptID] = append(byConcept[p.ConceptID], p.Ord)
 		vecsBy[p.ConceptID] = append(vecsBy[p.ConceptID], vecs[i])
 		versionBy[p.ConceptID] = p.Version
-	}
-	n := 0
-	for conceptID, ords := range byConcept {
-		stored, err := repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.chunkIdentity(), ords, vecsBy[conceptID])
-		if err != nil {
-			return n, fmt.Errorf("store embeddings: %w", err)
+		if p.OtherWidth {
+			atAnotherWidth[p.ConceptID]++
 		}
-		n += stored // a concept written again meanwhile kept its old vectors out: those chunks are the new write's to embed
 	}
-	return n, nil
+	for conceptID, ords := range byConcept {
+		n, err := repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.chunkIdentity(), ords, vecsBy[conceptID])
+		if err != nil {
+			return stored, again, fmt.Errorf("store embeddings: %w", err)
+		}
+		stored += n // a concept written again meanwhile kept its old vectors out: those chunks are the new write's to embed
+		if n == len(ords) {
+			again += atAnotherWidth[conceptID]
+		}
+	}
+	return stored, again, nil
 }
