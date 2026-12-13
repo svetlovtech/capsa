@@ -1,0 +1,299 @@
+package service
+
+import (
+	"bytes"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// A concept's file names a source when it is a Document's with a well-formed hash; any other concept, a
+// Document of a wrapped file, and a key that is not a hash name none. A name under files/ is a source's by
+// the same rule.
+func TestASourceIsNamedByItsHash(t *testing.T) {
+	const sum = "0f343b0931126a20f133d67c2b018a3b0f343b0931126a20f133d67c2b018a3b"
+	hashed := "---\ntype: Document\n" + okf.SourceSHAKey + ": " + sum + "\n" + okf.SourceReaderKey + ": txt\n---\nthe text\n"
+	for name, tc := range map[string]struct {
+		content string
+		want    string
+	}{
+		"a Document with its source": {content: hashed, want: sum},
+		"a wrapped file":             {content: "---\ntype: Document\n---\na plain file\n"},
+		"another type with the key":  {content: "---\ntype: Note\n" + okf.SourceSHAKey + ": " + sum + "\n---\n"},
+		"a key that is not a hash": {
+			content: "---\ntype: Document\n" + okf.SourceSHAKey + ": ../../etc/passwd\n---\n",
+		},
+		"an upper-case hash":         {content: "---\ntype: Document\n" + okf.SourceSHAKey + ": " + strings.ToUpper(sum) + "\n---\n"},
+		"a file that does not parse": {content: "---\ntype: [Document\n---\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ok := sourceHashOf(store.ConceptContent{Path: "docs/spec", Content: tc.content})
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want != "", ok)
+		})
+	}
+	for name, want := range map[string]bool{
+		SourceName(sum):      true,
+		"files/" + sum + "/": false,
+		"files/notes.md":     false,
+		"docs/" + sum:        false,
+		"index.md":           false,
+	} {
+		_, ok := SourceOf(name)
+		assert.Equal(t, want, ok, name)
+	}
+}
+
+// writeSource writes the bytes under files/<sha256>, private as a concept's file. A delta leaves a file that
+// is there with the hash's bytes alone — nothing is read of the stream —, writes over one that is another,
+// and a whole export writes again. Bytes that are not the ones the name says leave nothing: a half-written
+// source is removed.
+func TestWriteSourceKeepsWhatHolds(t *testing.T) {
+	content := []byte("%PDF-1.7 a file as it was written\n")
+	sum := sumOf(content)
+	wrong := []byte("another file, as long as the first\n")
+	for name, changedOnly := range map[string]bool{"a whole export": false, "a delta": true} {
+		t.Run(name, func(t *testing.T) {
+			root := openRoot(t, t.TempDir())
+			wrote, err := writeSource(root, sum, int64(len(content)), bytes.NewReader(content), changedOnly)
+			require.NoError(t, err)
+			assert.True(t, wrote)
+			raw, err := root.ReadFile(SourceName(sum))
+			require.NoError(t, err)
+			assert.Equal(t, content, raw, "the bytes as they were")
+			info, err := root.Stat(SourceName(sum))
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "private to the owner, as a concept's file")
+
+			if changedOnly {
+				wrote, err = writeSource(root, sum, int64(len(content)), failingReader{}, true)
+				require.NoError(t, err)
+				assert.False(t, wrote, "the one there holds: nothing is read, nothing is written")
+			}
+			require.NoError(t, root.WriteFile(SourceName(sum), wrong, 0o600))
+			wrote, err = writeSource(root, sum, int64(len(content)), bytes.NewReader(content), changedOnly)
+			require.NoError(t, err)
+			assert.True(t, wrote, "written over: the one there was another")
+			raw, err = root.ReadFile(SourceName(sum))
+			require.NoError(t, err)
+			assert.Equal(t, content, raw)
+
+			_, err = writeSource(root, sum, int64(len(wrong)), bytes.NewReader(wrong), changedOnly)
+			require.ErrorIs(t, err, store.ErrBlobHash)
+			_, statErr := root.Stat(SourceName(sum))
+			assert.ErrorIs(t, statErr, os.ErrNotExist, "nothing stays of bytes that are not the hash's")
+		})
+	}
+}
+
+// failingReader fails on the first read: a source that holds is not read.
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// sink is an ExportSink that keeps what it was given: the names and bytes of Put, the names, sizes and
+// bytes of PutFile.
+type sink struct {
+	names []string
+	files map[string][]byte
+	begin ExportHead
+}
+
+func newSink() *sink { return &sink{files: map[string][]byte{}} }
+
+func (s *sink) Begin(h ExportHead) error { s.begin = h; return nil }
+
+func (s *sink) Put(name string, data []byte) error {
+	s.names = append(s.names, name)
+	s.files[name] = bytes.Clone(data)
+	return nil
+}
+
+func (s *sink) PutFile(name string, size int64, r io.Reader) error {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) != size {
+		return store.ErrBlobHash
+	}
+	return s.Put(name, data)
+}
+
+func openRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	return root
+}
+
+// withDocument makes a bundle holding one Document — a text file stored through the door — and answers
+// its content and the file the door answered.
+func withDocument(t *testing.T, f serviceFixture, name string) (*File, []byte) {
+	t.Helper()
+	_, err := f.svc.CreateBundle(t.Context(), "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n\n## Steps\n\n- step one\n- step two\n")
+	file, err := putFile(f, name, "text/plain; charset=utf-8", "The deploy flow", content, bytes.NewReader(content))
+	require.NoError(t, err)
+	return file, content
+}
+
+// The export of a bundle with a Document carries the source under files/<sha256>, once a hash, with the bytes
+// as they were written; the stream an archive is made from carries it after the Document's file.
+func TestAnExportCarriesADocumentsSource(t *testing.T) {
+	f := newServiceFixture(t)
+	file, content := withDocument(t, f, "docs/deploy.txt")
+	ctx := t.Context()
+
+	dir := t.TempDir()
+	n, err := f.svc.ExportBundle(ctx, f.slug, dir, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(SourceName(file.SHA256))))
+	require.NoError(t, err)
+	assert.Equal(t, content, raw, "the source as it was written")
+	tree := treeOf(t, dir)
+	assert.ElementsMatch(t, []string{"docs", "docs/deploy.md", "files", SourceName(file.SHA256), "index.md"}, slices.Collect(maps.Keys(tree)))
+	assert.Equal(t, content, tree[SourceName(file.SHA256)])
+
+	s := newSink()
+	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, nil, s))
+	assert.Equal(t, []string{"docs/deploy.md", SourceName(file.SHA256), "index.md"}, s.names, "the source after the Document's file, before index.md")
+	assert.Equal(t, content, s.files[SourceName(file.SHA256)])
+	assert.Zero(t, s.begin.Since, "a whole export: no since")
+	assert.Empty(t, s.begin.Removed)
+}
+
+// A bundle with a Document round-trips: an export imported into another bundle exports as the same listing,
+// and the concept's file and the source are the same bytes; the source is taken back by the hash, with the
+// type its bytes say.
+func TestABundleWithADocumentRoundTrips(t *testing.T) {
+	f := newServiceFixture(t)
+	file, content := withDocument(t, f, "docs/deploy.txt")
+	ctx := t.Context()
+	first := t.TempDir()
+	_, err := f.svc.ExportBundle(ctx, f.slug, first, false)
+	require.NoError(t, err)
+	was := treeOf(t, first)
+
+	other := newServiceFixture(t)
+	st, err := other.svc.ImportBundle(ctx, "import", first, other.slug, false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.SourcesStored, "the source is stored by the hash")
+	assert.Zero(t, st.SourcesMissing)
+	meta, rc, err := other.svc.GetFile(ctx, token(t, other.svc, store.ScopeRead), other.slug, file.SHA256)
+	require.NoError(t, err)
+	back, err := io.ReadAll(rc)
+	require.NoError(t, rc.Close())
+	assert.Equal(t, content, back)
+	assert.Equal(t, "text/plain", meta.MediaType, "the type the bytes say, not the one the client gave the door")
+	assert.EqualValues(t, len(content), meta.Size)
+
+	// The same import again: the concept is unchanged and the blob that stands is not written again.
+	again, err := other.svc.ImportBundle(ctx, "import", first, other.slug, false, false)
+	require.NoError(t, err)
+	assert.Zero(t, again.SourcesStored, "a blob that stands is not written again")
+	assert.Equal(t, 1, again.Unchanged)
+
+	second := t.TempDir()
+	_, err = other.svc.ExportBundle(ctx, other.slug, second, false)
+	require.NoError(t, err)
+	assert.Equal(t, was, treeOf(t, second), "the same listing, the same bytes")
+}
+
+// A delta export carries the source of every Document whose row is in the window, once: a later window
+// writes nothing of it.
+func TestADeltaExportCarriesTheSourceOfADocumentInTheWindow(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	_, err := f.svc.CreateBundle(ctx, "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	_, _, err = f.svc.PutConcept(ctx, token(t, f.svc, store.ScopeRead, store.ScopeWrite), f.slug, "notes/plain", "---\ntype: Note\n---\na note before the window\n")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	_, err = f.svc.ExportBundle(ctx, f.slug, dir, false)
+	require.NoError(t, err)
+	before := treeOf(t, dir)
+	cursor, err := f.svc.FeedHead(ctx, f.slug)
+	require.NoError(t, err)
+
+	file, content := withFile(t, f, "docs/deploy.txt")
+	d, err := f.svc.ExportBundleSince(ctx, f.slug, dir, cursor, true)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"docs/deploy.md", filepath.FromSlash(SourceName(file.SHA256))}, written(t, dir, before), "the Document's file and its source are new; index.md was made again")
+	assert.Equal(t, 3, d.Written)
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(SourceName(file.SHA256))))
+	require.NoError(t, err)
+	assert.Equal(t, content, raw)
+
+	stamp := stampOf(t, dir, SourceName(file.SHA256))
+	later, err := f.svc.ExportBundleSince(ctx, f.slug, dir, d.Cursor, true)
+	require.NoError(t, err)
+	assert.Zero(t, later.Written, "nothing changed: nothing is written")
+	assert.Equal(t, stamp, stampOf(t, dir, SourceName(file.SHA256)), "the source that holds is left alone")
+
+	s := newSink()
+	require.NoError(t, f.svc.ExportBundleTo(ctx, f.slug, &d.Cursor, s))
+	assert.Equal(t, []string{"index.md"}, s.names, "an empty window carries no source")
+}
+
+// withFile stores a text file through the door in a bundle that stands.
+func withFile(t *testing.T, f serviceFixture, name string) (*File, []byte) {
+	t.Helper()
+	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
+	file, err := putFile(f, name, "text/plain", "The deploy flow", content, bytes.NewReader(content))
+	require.NoError(t, err)
+	return file, content
+}
+
+// written names the files under dir that were not in before.
+func written(t *testing.T, dir string, before map[string][]byte) []string {
+	t.Helper()
+	var out []string
+	for rel, data := range treeOf(t, dir) {
+		if _, old := before[rel]; !old && data != nil {
+			out = append(out, rel)
+		}
+	}
+	return out
+}
+
+func stampOf(t *testing.T, dir, rel string) int64 {
+	t.Helper()
+	info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel)))
+	require.NoError(t, err)
+	return info.ModTime().UnixNano()
+}
+
+// An import that meets a Document whose source is in neither the directory nor the store stores the concept
+// and counts it; the plan says the same and writes nothing.
+func TestAnImportCountsASourceItCannotFind(t *testing.T) {
+	svc, _ := newService(t, nil)
+	ctx := t.Context()
+	sum := sumOf([]byte("a file the directory does not hold"))
+	dir := writeFiles(t, map[string]string{
+		"spec.md": "---\ntype: Document\ntitle: Spec\n" + okf.SourceSHAKey + ": " + sum + "\n" + okf.SourceReaderKey + ": pdf\n---\nthe text that was read\n",
+	})
+	plan, err := svc.PlanImport(ctx, dir, "docs", ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, plan.SourcesMissing, "the plan counts it")
+	assert.Zero(t, plan.SourcesStored)
+
+	st, err := svc.ImportBundle(ctx, "import", dir, "docs", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.Created)
+	assert.Equal(t, 1, st.SourcesMissing, "the concept is stored, the source is nowhere")
+	assert.Zero(t, st.SourcesStored)
+}

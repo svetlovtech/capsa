@@ -1260,6 +1260,8 @@ func (b *begunSink) Begin(ExportHead) error {
 
 func (b *begunSink) Put(string, []byte) error { return nil }
 
+func (b *begunSink) PutFile(string, int64, io.Reader) error { return nil }
+
 // A registry past the listing's bound — ten thousand and one bases beside the one to move — has a base to move,
 // and the move does not go through the listing, which refuses there. The base named by its slug moves, and with
 // nothing named every row is read, a page at a time. Before the fix the run ended at the listing's refusal.

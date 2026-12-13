@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -47,6 +48,27 @@ func (f *Files) Put(name string, data []byte) (bool, error) {
 		return false, fmt.Errorf("export %s: not a concept's file", name)
 	}
 	return writeConceptFile(f.root, store.ConceptContent{Path: p, Content: string(data)}, true)
+}
+
+// SourceOf is the hash a name of an export carries a Document's source under — files/<sha256> — and false
+// for any other name.
+func SourceOf(name string) (string, bool) {
+	sum, ok := strings.CutPrefix(name, SourceDir+"/")
+	if !ok || !validSourceHash(sum) {
+		return "", false
+	}
+	return sum, true
+}
+
+// PutSource writes a Document's source the archive carries — files/<sha256> — under the root as an export
+// into a directory writes it: size bytes of r, left alone when the one there has the hash's bytes. It says
+// whether a file was written. Any other name is refused before a byte is read.
+func (f *Files) PutSource(name string, size int64, r io.Reader) (bool, error) {
+	sum, ok := SourceOf(name)
+	if !ok {
+		return false, fmt.Errorf("export %s: not a source's name", name)
+	}
+	return writeSource(f.root, sum, size, r, true)
 }
 
 // index writes index.md as the archive has it — left alone when the one there has the same bytes — with

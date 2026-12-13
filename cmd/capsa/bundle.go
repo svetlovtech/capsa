@@ -179,8 +179,8 @@ func importDryRun(cmd *cobra.Command, svc *service.Service, dir, slug string, op
 }
 
 // dryRunVerdict is the exit of a dry run: nil when the import would change nothing. A concept created,
-// updated or pruned, the bundle's own record, or a prune the tenth refuses is a change. A file kept or in
-// conflict is not: the import writes nothing for it.
+// updated or pruned, the bundle's own record, a source of a Document the import would store, or a prune the
+// tenth refuses is a change. A file kept or in conflict is not: the import writes nothing for it.
 func dryRunVerdict(plan *service.ImportPlan) error {
 	var changes []error
 	if n := plan.Created + plan.Updated + plan.Removed; n > 0 {
@@ -188,6 +188,9 @@ func dryRunVerdict(plan *service.ImportPlan) error {
 	}
 	if plan.Record {
 		changes = append(changes, errors.New("the bundle's own record would change"))
+	}
+	if plan.SourcesStored > 0 {
+		changes = append(changes, fmt.Errorf("%d source(s) of Documents would be stored", plan.SourcesStored))
 	}
 	if plan.Prune != nil && plan.Prune.NeedsYes {
 		refused := &service.PruneNeedsYesError{WouldDelete: plan.Prune.WouldDelete, Of: plan.Prune.Of, Paths: plan.Paths.Refused.Paths}

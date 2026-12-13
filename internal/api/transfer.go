@@ -70,8 +70,8 @@ const importBodyDoc = "A tar archive in gzip of the bundle directory, as capsa e
 // exportBodyDoc is what the document says of an export's answer.
 const exportBodyDoc = "A tar archive in gzip: .capsa/export.json first — since, the cursor asked; cursor, the head of the change feed " +
 	"when it was read, where the next export starts; whole, whether the feed showed a change of the whole bundle; removed, the paths of " +
-	"the concepts a delete took away — then each concept's <path>.md exactly as capsa export writes it and index.md, in path order. " +
-	"The vectors sidecar is not carried."
+	"the concepts a delete took away — then each concept's <path>.md exactly as capsa export writes it and index.md, in path order, " +
+	"and after a Document's file its source under files/<sha256>, once a hash — as large as its files. The vectors sidecar is not carried."
 
 // importBundle stores the archive in the body as the bundle's import, the query being the command's flags.
 // The body is unpacked into a private temporary directory and the import runs there unchanged: the lint and
@@ -348,6 +348,18 @@ func (a *archiveSink) Put(name string, data []byte) error {
 		return archiveWrite(err)
 	}
 	if _, err := a.tw.Write(data); err != nil {
+		return archiveWrite(err)
+	}
+	return nil
+}
+
+// PutFile writes one entry from a stream — a Document's source, as large as a file: the header says its
+// size, and the bytes are copied as they come, held whole by nobody.
+func (a *archiveSink) PutFile(name string, size int64, r io.Reader) error {
+	if err := a.tw.WriteHeader(&tar.Header{Name: name, Mode: exportMode, Size: size}); err != nil {
+		return archiveWrite(err)
+	}
+	if _, err := io.Copy(a.tw, r); err != nil {
 		return archiveWrite(err)
 	}
 	return nil

@@ -26,7 +26,7 @@ func TestWriteBundle(t *testing.T) {
 		{ID: 3, Path: "z", Content: "---\ntype: Note\ntitle: 'The [zero] case'\n---\nz\n"},
 	}
 	dir := filepath.Join(t.TempDir(), "out")
-	require.NoError(t, writeBundleTo(dir, withMetadata, rows))
+	require.NoError(t, writeBundleTo(t.Context(), dir, withMetadata, rows, nil))
 
 	raw, err := os.ReadFile(filepath.Join(dir, "services", "chat.md"))
 	require.NoError(t, err)
@@ -52,7 +52,7 @@ description: "The knowledge base"
 
 	// No metadata: no frontmatter, and the slug is the title.
 	plain := filepath.Join(t.TempDir(), fixturePlain)
-	require.NoError(t, writeBundleTo(plain, &store.Bundle{Slug: fixturePlain}, nil))
+	require.NoError(t, writeBundleTo(t.Context(), plain, &store.Bundle{Slug: fixturePlain}, nil, nil))
 	index, err = os.ReadFile(filepath.Join(plain, fileNameIndex))
 	require.NoError(t, err)
 	assert.Equal(t, "# plain\n\n", string(index))
@@ -60,20 +60,20 @@ description: "The knowledge base"
 	// A file where the bundle directory should go.
 	inTheWay := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(inTheWay, []byte("x"), 0o600))
-	err = writeBundleTo(inTheWay, withMetadata, rows)
+	err = writeBundleTo(t.Context(), inTheWay, withMetadata, rows, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "create bundle directory:")
 
 	// A directory where a concept file should go.
 	blocked := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(blocked, fileNameA), 0o755))
-	err = writeBundleTo(blocked, withMetadata, rows)
+	err = writeBundleTo(t.Context(), blocked, withMetadata, rows, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "write a:")
 
 	// The index itself cannot be written when a directory holds its name.
 	require.NoError(t, os.MkdirAll(filepath.Join(blocked, fileNameIndex), 0o755))
-	err = writeBundleTo(blocked, withMetadata, rows[:1])
+	err = writeBundleTo(t.Context(), blocked, withMetadata, rows[:1], nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "write index.md:")
 }
@@ -93,7 +93,7 @@ func TestWriteBundleEscapesIndexLinks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			rows := []store.ConceptContent{{Path: tc.path, Content: content}}
-			require.NoError(t, writeBundleTo(dir, &store.Bundle{Slug: "kb"}, rows))
+			require.NoError(t, writeBundleTo(t.Context(), dir, &store.Bundle{Slug: "kb"}, rows, nil))
 			index, err := os.ReadFile(filepath.Join(dir, fileNameIndex))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"- [Runbook](" + tc.target + ")"}, linksOf(string(index)))
