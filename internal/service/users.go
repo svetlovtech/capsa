@@ -502,7 +502,10 @@ func tokenOn(tok *store.Token, sess *store.Session, slug string) (*store.Token, 
 			continue
 		}
 		tok.Scopes, tok.AllBundles, tok.BundleIDs = scopesOfLevel(g.Level), false, []string{g.ID}
-		tok.ToolGroups = groupsOf(g)
+		tok.ToolGroups = nil // every group, where the grant names none
+		if len(g.Groups) > 0 {
+			tok.ToolGroups = g.Groups
+		}
 		return tok, nil
 	}
 	return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
@@ -517,14 +520,6 @@ func scopesOfLevel(level string) []string {
 	default:
 		return []string{store.ScopeRead}
 	}
-}
-
-// groupsOf is a grant's groups as the token carries them: nil — every group — where the grant names none.
-func groupsOf(g store.Grant) []string {
-	if len(g.Groups) == 0 {
-		return nil
-	}
-	return g.Groups
 }
 
 // groupsShared is what the grants of a session share, for a route that names no base: a group every grant

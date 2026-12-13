@@ -114,7 +114,10 @@ func (s *Service) mintInstalled(ctx context.Context, actor string, asked *MintRe
 		return "", nil, err
 	}
 	prefix := plaintext[:mintPrefixLen]
-	tok, err := s.storeMint(ctx, actor, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt, req.auditDetail(prefix))
+	tok, err := s.mintUnderName(ctx, req.name, func() (*store.Token, error) {
+		return s.repo.CreateTokenWithExpiry(ctx, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt,
+			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: req.auditDetail(prefix)})
+	})
 	if err != nil {
 		return "", nil, mintRefused(req.name, err)
 	}
@@ -193,14 +196,6 @@ func validTokenName(name string) (string, error) {
 		return "", fmt.Errorf("%w: %q ends in %q and eight characters of an id, the form of a revoked token", ErrInvalidTokenName, name, store.RevokedMark)
 	}
 	return name, nil
-}
-
-// storeMint stores a token made for the installation; mintUnderName holds the rule of a name that is taken.
-func (s *Service) storeMint(ctx context.Context, actor, name, hash, prefix string, scopes, bundleIDs, tools []string, expiresAt *time.Time, extra map[string]any) (*store.Token, error) {
-	return s.mintUnderName(ctx, name, func() (*store.Token, error) {
-		return s.repo.CreateTokenWithExpiry(ctx, name, hash, prefix, scopes, bundleIDs, tools, expiresAt,
-			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
-	})
 }
 
 // mintUnderName stores a minted token through mint — the installation's or an account's — under the rule of a
@@ -304,14 +299,7 @@ func mintToken() (string, error) {
 // normalizeToolGroups reads a token's tool groups as given: trimmed, the empty names dropped, sorted
 // and deduplicated; an empty list is none (nil). A name that is no group's is ErrInvalidToolGroup.
 func normalizeToolGroups(tools []string) ([]string, error) {
-	var out []string
-	for _, name := range tools {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		out = append(out, name)
-	}
+	out := toolGroupsOn(tools)
 	slices.Sort(out)
 	out = slices.Compact(out)
 	for _, name := range out {
