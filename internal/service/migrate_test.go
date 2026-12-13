@@ -1226,7 +1226,7 @@ func TestAnExportSinceOfAMovedBaseWritesWhatChangedBeforeTheMove(t *testing.T) {
 	dir := t.TempDir()
 	delta, err := svc.ExportBundleSince(t.Context(), "older", dir, head, false)
 	require.NoError(t, err)
-	assert.Equal(t, int64(head), delta.Since)
+	assert.Equal(t, head, delta.Since)
 	assert.Equal(t, 1, delta.Changed, "the concept changed before the move is among the changed")
 	assert.Equal(t, move, delta.Cursor, "the cursor is the head of the base's own log")
 	file, err := os.ReadFile(filepath.Join(dir, "notes", "one.md"))

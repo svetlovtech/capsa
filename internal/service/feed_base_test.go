@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,10 +20,10 @@ import (
 
 // ownBase is a base made with the setting on, in a database of its own, with three concepts; a write of the home's
 // stands between the first and the second, and is in the base's log by none. It answers the service, the home, the
-// home's database and its address, the base and the head of the base's own log.
-func ownBase(t *testing.T, slug string) (svc *Service, home store.Store, db *sql.DB, dsn string, b *store.Bundle, ownHead int64) {
+// home's address, the base and the head of the base's own log.
+func ownBase(t *testing.T, slug string) (svc *Service, home store.Store, dsn string, b *store.Bundle, ownHead int64) {
 	t.Helper()
-	home, db, dsn = teststore.StoreOnDB(t)
+	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
 	ctx := t.Context()
 	svc = New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
@@ -44,7 +43,7 @@ func ownBase(t *testing.T, slug string) (svc *Service, home store.Store, db *sql
 	require.NoError(t, err)
 	ownHead, err = st.AuditHead(ctx)
 	require.NoError(t, err)
-	return svc, home, db, dsn, b, ownHead
+	return svc, home, dsn, b, ownHead
 }
 
 // ownPaths are the paths of a page's rows, in the page's order.
@@ -63,7 +62,7 @@ var nobody = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
 // answers its rows from the first — the page, the baseline, the seek by a time and the newest page — under the
 // numbers of its own log, and its cursor is its head: before, every one read the home's, an empty page for ever.
 func TestTheFeedThatNamesABaseReadsItsOwnLog(t *testing.T) {
-	svc, home, _, _, _, ownHead := ownBase(t, "ops")
+	svc, home, _, _, ownHead := ownBase(t, "ops")
 	ctx := t.Context()
 	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
 	homeHead, err := home.AuditHead(ctx)
@@ -152,7 +151,7 @@ func fromZero(t *testing.T, svc *Service, tok *store.Token, slug string) *Change
 // answers ErrBaseDatabase naming it, never a page without the base's rows. The base's row stands in the registry, so
 // it is found and allowed first; the refusal is the store's.
 func TestTheFeedOfABaseWhoseDatabaseIsClosedAnswersErrBaseDatabase(t *testing.T) {
-	_, home, _, dsn, b, _ := ownBase(t, "closed")
+	_, home, dsn, b, _ := ownBase(t, "closed")
 	ctx := t.Context()
 	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
 	from := int64(0)
