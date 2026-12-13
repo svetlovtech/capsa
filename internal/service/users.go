@@ -417,11 +417,17 @@ func (s *Service) Login(ctx context.Context, login, password, peer string) (stri
 	return token, sess, nil
 }
 
+// Keys of an audit row's detail that more than one file of the package writes.
+const (
+	auditKeyBundles = "bundles"
+	auditKeyReason  = "reason"
+)
+
 // auditRefused records a refused login: an audit row with the reason and the peer, the user by its actor
 // when the login exists. A login that does not exist is not named in the row: a password typed into
 // the login's field would otherwise reach the log.
 func (s *Service) auditRefused(ctx context.Context, actor, reason, peer string) {
-	detail := map[string]any{"reason": reason}
+	detail := map[string]any{auditKeyReason: reason}
 	if peer != "" {
 		detail["peer"] = peer
 	}
@@ -693,7 +699,7 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 		return nil, err
 	}
 	u, err := s.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: "user.add",
-		Extra: map[string]any{"login": normalizeLogin(login), "role": role, "bundles": grantNames(grants)}})
+		Extra: map[string]any{"login": normalizeLogin(login), "role": role, auditKeyBundles: grantNames(grants)}})
 	if err != nil {
 		return nil, wrap("add user", err)
 	}
@@ -744,7 +750,7 @@ func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs
 		return err
 	}
 	return wrap("set user bundles", s.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: "user.bundles",
-		Extra: map[string]any{"login": u.Login, "bundles": grantNames(grants)}}))
+		Extra: map[string]any{"login": u.Login, auditKeyBundles: grantNames(grants)}}))
 }
 
 // UserGrants answers the bases a user is given with the level and the tool groups on each, in slug order: what
@@ -880,7 +886,7 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 			return wrap(op, err)
 		}
 		if _, err := s.repo.CreateUserAs(ctx, login, h, store.RoleAdmin, nil, &store.AuditRow{Actor: envAdminActor,
-			Action: "user.add", Extra: map[string]any{"login": login, "role": store.RoleAdmin, "bundles": grantNames(nil)}}); err != nil {
+			Action: "user.add", Extra: map[string]any{"login": login, "role": store.RoleAdmin, auditKeyBundles: grantNames(nil)}}); err != nil {
 			return wrap(op, err)
 		}
 		return nil

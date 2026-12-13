@@ -48,10 +48,10 @@ func TestLeaseRaceHolderWritesAfterAClaimTookOver(t *testing.T) {
 	require.True(t, has)
 	assert.Equal(t, rival.ID, row.TokenID, "and the other's claim stands")
 	// Through the service, the completion is refused too.
-	_, err = svc.CompleteTask(t.Context(), worker, f.slug, taskPathA, "")
+	_, err = svc.CompleteTask(t.Context(), worker, f.slug, taskPathA)
 	require.ErrorIs(t, err, ErrForbidden)
 	// The holder of the day completes it.
-	_, err = svc.CompleteTask(t.Context(), rival, f.slug, taskPathA, "")
+	_, err = svc.CompleteTask(t.Context(), rival, f.slug, taskPathA)
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskDone, f.get(t, taskPathA).Status)
 }
@@ -180,7 +180,7 @@ func TestLeaseRaceInPlainOrder(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), worker, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	_, err = svc.RenewTask(t.Context(), worker, f.slug, taskPathA, "") // the holder's last renewal
+	_, err = svc.RenewTask(t.Context(), worker, f.slug, taskPathA) // the holder's last renewal
 	require.NoError(t, err)
 	f.expire(t, taskPathA)
 
@@ -188,17 +188,17 @@ func TestLeaseRaceInPlainOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Equal(t, 3, f.get(t, taskPathA).Version)
-	_, err = svc.RenewTask(t.Context(), worker, f.slug, taskPathA, "")
+	_, err = svc.RenewTask(t.Context(), worker, f.slug, taskPathA)
 	require.ErrorIs(t, err, ErrTaskNotClaimed, "the janitor took the lease: renewing it is not possible")
 
 	_, err = svc.ClaimTask(t.Context(), rival, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	_, err = svc.CompleteTask(t.Context(), worker, f.slug, taskPathA, "")
+	_, err = svc.CompleteTask(t.Context(), worker, f.slug, taskPathA)
 	require.Error(t, err, "the first holder completes after the janitor and a second claim")
 	require.ErrorIs(t, err, ErrForbidden)
 	assert.Equal(t, okf.TaskInProgress, f.get(t, taskPathA).Status)
 	assert.Equal(t, 4, f.get(t, taskPathA).Version)
-	_, err = svc.CompleteTask(t.Context(), rival, f.slug, taskPathA, "")
+	_, err = svc.CompleteTask(t.Context(), rival, f.slug, taskPathA)
 	require.NoError(t, err)
 	assert.Len(t, f.versions(t, taskPathA), 5, "create, claim, janitor, claim, complete: one version per change")
 }
@@ -254,7 +254,7 @@ func TestLeaseInvariantAHeldTaskIsWrittenByItsHolderOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before.Version+1, f.get(t, taskPathA).Version)
 	// Released: the task is anyone's to write.
-	_, err = svc.ReleaseTask(t.Context(), holder, f.slug, taskPathA, "")
+	_, err = svc.ReleaseTask(t.Context(), holder, f.slug, taskPathA)
 	require.NoError(t, err)
 	released := f.get(t, taskPathA)
 	done, err = setFrontmatterKeys(released.Content, map[string]string{fixtureStatus: okf.TaskDone})

@@ -138,7 +138,7 @@ func TestAuditRowsAreWritten(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), writer, "kb", "tasks/t", "")
 	require.NoError(t, err)
-	_, err = svc.CompleteTask(t.Context(), writer, "kb", "tasks/t", "")
+	_, err = svc.CompleteTask(t.Context(), writer, "kb", "tasks/t")
 	require.NoError(t, err)
 	audit, err := svc.RecentAudit(t.Context(), 100)
 	require.NoError(t, err)

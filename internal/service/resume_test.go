@@ -29,9 +29,9 @@ func seedResume(t *testing.T, svc *Service) *store.Token {
 		_, err := svc.ClaimTask(ctx, writer, "kb", step.path, "holder-one")
 		require.NoError(t, err)
 		if step.kind == "complete" {
-			_, err = svc.CompleteTask(ctx, writer, "kb", step.path, "")
+			_, err = svc.CompleteTask(ctx, writer, "kb", step.path)
 		} else {
-			_, err = svc.FailTask(ctx, writer, "kb", step.path, "", "a reason the brief never carries")
+			_, err = svc.FailTask(ctx, writer, "kb", step.path, "a reason the brief never carries")
 		}
 		require.NoError(t, err)
 	}

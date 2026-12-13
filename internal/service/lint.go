@@ -58,7 +58,7 @@ func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string,
 
 // LintBundleAs is LintBundle on the CLI's behalf: no calling token, so every bundle is visible.
 func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOptions) (*LintReport, error) {
-	return s.LintBundle(ctx, &store.Token{Name: "cli"}, slug, opts)
+	return s.LintBundle(ctx, systemToken("cli"), slug, opts)
 }
 
 // FixBundle applies the safe fixes to a stored bundle: a dry run returns what would change and
