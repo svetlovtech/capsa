@@ -7,15 +7,18 @@ import (
 	"log/slog"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
+	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
@@ -88,6 +91,151 @@ func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	_, err = cliRun(t, "export", flagDir, own, flagSlug, "own")
 	require.NoError(t, err)
 	assert.Equal(t, treeFiles(t, inTheHome), treeFiles(t, own), "the export is the home's, file for file and byte for byte")
+}
+
+// With CAPSA_DATABASE_PER_BASE on, what `capsa init --database … --bundle` reads at its import depends on the rights of the
+// role the home's env file names, on a home no start has stood the template on — the role's attributes set one by one. Without
+// CREATEDB the import is refused naming the grant, and neither a template nor a base is made. With it and no superuser's right
+// the role makes the template's database and not its extensions — on an image whose extensions are not trusted — and is
+// refused: the three statements are named with what stood in the way, and nothing half-made stands. With the superuser's right
+// too the import stands the template through the door — a making's own work, as a start's — and the init runs to its end: the
+// bundle is a base in a database of its own. Each refusal leaves the rest of the home standing.
+func TestWithTheSettingOnInitReadsTheRolesRightsAtItsImport(t *testing.T) {
+	clearSettings(t)
+	p := testdb.NewPG(t)
+	admin := p.DB(t)
+	// The names are the run's own: whatever an earlier test's home left on them is dropped, so the run meets a server that
+	// carries nothing of capsa's and no template.
+	dropInitNames(t, admin)
+	t.Cleanup(func() { dropInitNames(t, admin) })
+	useSystemd(t, true)
+	home := filepath.Join(t.TempDir(), "home")
+	bundle, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+
+	// The home as capsa init makes it, with the setting off: the role, the database, the login and the tokens.
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
+	code, out, _ := initRun(t, "init", "--home", home, "--database", p.URL, "--login", "owner")
+	require.Equal(t, exitOK, code, out.stderr)
+	env, err := godotenv.Read(filepath.Join(home, initEnvName))
+	require.NoError(t, err)
+	role, err := postgres.Open(env[initKeyDatabaseURL])
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = role.Close() })
+	st, err := postgres.New(t.Context(), role)
+	require.NoError(t, err)
+
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
+	// rerun grants the role what the run gives it, then imports the bundle under a new slug: the init stops at its
+	// import, the rest of the home kept, and what it printed on stderr is the answer.
+	rerun := func(grant string) string {
+		t.Helper()
+		_, err := admin.ExecContext(t.Context(), grant)
+		require.NoError(t, err)
+		code, out, doc := initRun(t, "init", "--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke", "--yes")
+		require.Equal(t, exitFail, code, out.stderr)
+		assert.Equal(t, "import", doc.Stopped)
+		assert.Equal(t, initDatabaseKept, doc.Database.Status, "the role and the database stand: nothing is made again")
+		return out.stderr
+	}
+	templateStands := func() bool {
+		t.Helper()
+		stands, err := hasDatabase(t, admin, store.TemplateDatabase)
+		require.NoError(t, err)
+		return stands
+	}
+	noBase := func(message string) {
+		t.Helper()
+		_, err := st.GetBundle(t.Context(), "smoke")
+		assert.ErrorIs(t, err, store.ErrNotFound, message)
+	}
+
+	// Without CREATEDB: the grant is named, the template is not asked for.
+	stderr := rerun(`ALTER ROLE capsa NOCREATEDB`)
+	assert.Contains(t, stderr, "ALTER ROLE capsa CREATEDB")
+	assert.NotContains(t, stderr, store.TemplateStatements, "the template is not asked for")
+	assert.False(t, templateStands(), "no template was made")
+	noBase("no base was made")
+
+	// With CREATEDB and no superuser's right: the template's database is made and its extensions are not. The refusal names
+	// the three statements and what stood in the way — the server's code, never its message — and takes the half-made
+	// template back.
+	stderr = rerun(`ALTER ROLE capsa CREATEDB`)
+	assert.Contains(t, stderr, store.TemplateStatements)
+	assert.Contains(t, stderr, store.TemplateOwnership)
+	assert.Contains(t, stderr, "make the extension vector: postgres: the server answered SQLSTATE 42501")
+	assert.False(t, templateStands(), "nothing half-made stands")
+	noBase("no base was made")
+
+	// With the superuser's right too: the import stands the template through the door and runs to its end.
+	_, err = admin.ExecContext(t.Context(), `ALTER ROLE capsa SUPERUSER`)
+	require.NoError(t, err)
+	code, out, doc := initRun(t, "init", "--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke", "--yes")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, initDatabaseKept, doc.Database.Status)
+	require.Len(t, doc.Imports, 1)
+	assert.True(t, doc.Imports[0].Complete)
+	assert.EqualValues(t, 3, doc.Imports[0].Stats.Created)
+	assert.True(t, templateStands(), "the import stood the template")
+
+	// The bundle is a base in a database of its own: the home holds none of it, and the base's database all of it.
+	b, err := st.GetBundle(t.Context(), "smoke")
+	require.NoError(t, err)
+	require.NotEmpty(t, b.Database, "the registry names the base's database")
+	stands, err := st.HasDatabase(t.Context(), b.Database)
+	require.NoError(t, err)
+	assert.True(t, stands)
+	contents, err := st.ListConceptContents(t.Context(), "smoke")
+	require.NoError(t, err)
+	assert.Empty(t, contents, "the home holds none of the base's concepts")
+	in, err := postgres.InDatabase(env[initKeyDatabaseURL], b.Database)
+	require.NoError(t, err)
+	own, err := postgres.Open(in)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = own.Close() })
+	base, err := postgres.New(t.Context(), own)
+	require.NoError(t, err)
+	contents, err = base.ListConceptContents(t.Context(), "smoke")
+	require.NoError(t, err)
+	assert.Len(t, contents, 3)
+}
+
+// hasDatabase says whether a database of the name stands on the server the pool reaches.
+func hasDatabase(t *testing.T, db *sql.DB, name string) (bool, error) {
+	t.Helper()
+	var stands bool
+	err := db.QueryRowContext(t.Context(), `SELECT count(*) > 0 FROM pg_database WHERE datname = $1`, name).Scan(&stands)
+	return stands, err
+}
+
+// ownedDatabases names the databases a role owns on the server the pool reaches.
+func ownedDatabases(t *testing.T, db *sql.DB, role string) []string {
+	t.Helper()
+	rows, err := db.QueryContext(context.Background(), `SELECT datname FROM pg_database WHERE pg_get_userbyid(datdba) = $1`, role)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var owned []string
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		owned = append(owned, name)
+	}
+	require.NoError(t, rows.Err())
+	return owned
+}
+
+// dropInitNames drops what capsa init leaves on a server as a superuser — every database the role it makes owns, the role,
+// and the template — so a run meets nothing of capsa's, and a later one drops a role nothing owns.
+func dropInitNames(t *testing.T, db *sql.DB) {
+	t.Helper()
+	dropTemplate(t, db)
+	for _, name := range slices.Concat(ownedDatabases(t, db, "capsa"), []string{"capsa"}) {
+		_, err := db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+		require.NoError(t, err)
+	}
+	_, err := db.ExecContext(context.Background(), `DROP ROLE IF EXISTS "capsa"`)
+	require.NoError(t, err)
 }
 
 // With the setting on, the CLI's import as a role without CREATEDB is refused before anything is written: the grant
