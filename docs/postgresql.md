@@ -1216,7 +1216,7 @@ The bundle restriction is a filter of each statement. On the query log the
 bound is met by the rows answered: a row of another bundle is not read, and
 `cut` is true only when the rows kept reached the number asked for.
 `QueryTicks` never names the query's text: of a row's `data` it reads the
-latency, the count of the results and the bundle.
+latency, the count of the results, the bundle and the token.
 
 #### The usage
 

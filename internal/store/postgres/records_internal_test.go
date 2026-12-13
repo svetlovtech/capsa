@@ -44,7 +44,7 @@ func plan(t *testing.T, db *sql.DB, statement string, args ...any) string {
 	return strings.Join(lines, "\n")
 }
 
-// The walk of the query log names the query's text nowhere: once the table, and of a row's data three keys and
+// The walk of the query log names the query's text nowhere: once the table, and of a row's data four keys and
 // the bundle.
 func TestThePulseNamesNoQuery(t *testing.T) {
 	for _, c := range []struct {
