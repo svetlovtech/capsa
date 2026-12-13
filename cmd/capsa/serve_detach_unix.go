@@ -12,51 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
-
-// parseServeRecord reads the pid file. A file that names no pid and no start is not one this command wrote.
-func parseServeRecord(raw []byte) (serveRecord, error) {
-	var r serveRecord
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		key, v, found := strings.Cut(strings.TrimSpace(line), "=")
-		if !found {
-			continue
-		}
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return r, fmt.Errorf("its %s line is not a number", key)
-		}
-		switch key {
-		case "pid":
-			r.pid = n
-		case "start":
-			r.start = n
-		}
-	}
-	if r.pid <= 0 || r.start <= 0 {
-		return r, errors.New("it names no pid and no start")
-	}
-	return r, nil
-}
-
-// serveStartedLine is the start's one line: the pid, the address and the log.
-func serveStartedLine(what string, rec serveRecord, addr, log string) string {
-	line := fmt.Sprintf("server: %s on %s", what, addr)
-	if rec.pid > 0 {
-		line = fmt.Sprintf("server: %s — pid %d on %s", what, rec.pid, addr)
-	}
-	return line + " (log: " + log + ")"
-}
-
-// serveState is what became of a start: the server's record, whether it ran already, and its log.
-type serveState struct {
-	rec     serveRecord
-	running bool
-	log     string
-}
 
 // serveSpawn is the server's command line as `capsa serve start` runs it: the binary, and `serve` after it.
 // A test puts a helper of its own there.
