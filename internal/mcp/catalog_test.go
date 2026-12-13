@@ -287,7 +287,7 @@ func TestCatalogRatchet(t *testing.T) {
 		searchTool:     {"any language", "low_confidence"},
 		getTool:        {"trimmed", "offset=next_offset"},
 		putTool:        {"frontmatter", "new version", "answers near"},
-		changesTool:    {"since a cursor", "never content", "Home database's feed alone"},
+		changesTool:    {"since a cursor", "never content", "reads its log, wherever it lives"},
 		lintTool:       {"Changes nothing unless fix is apply"},
 		healthTool:     {"okf_lint", "changes nothing"},
 		taskClaimTool:  {"renewed", "task:null", "lease_expires_at"},
