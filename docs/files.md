@@ -63,16 +63,23 @@ took text from, says that no text was read and names the operator's OCR. A
 Document whose source the store does not hold says so in one sentence, and a
 concept that is not a Document reads as before.
 
-**In a watch.** `capsa watch` writes what an export carries into the folder,
-and a source comes back under `files/<sha256>`: written when the folder does
-not hold it, left alone when it does. It goes back to the server with the
-folder's next archive by itself, and the door does not write it again: a
-source the folder holds — one an export wrote, or one put there beside its
-Document — is carried with the folder's Markdown (`--from obsidian` packs
-the vault alone), and is no concept's file. A file
-under a source's name whose bytes are not the name's is left out. A
-source stays in the folder after its Document is deleted: it is named by its
-bytes, not by a concept.
+**In a watch.** `capsa watch` writes what an export carries into the folder, and
+a Document's source comes under the Document's own name: `X.md` is the
+concept's file, as every concept's, and the source is written beside it as
+`X.<ext>` — the extension by the bytes (`pdf`, `png`, `jpg`, `gif`, `webp`,
+`docx`, `xlsx`, `html`, `txt`; `bin` for a format no name covers) — so a
+Document is two files in the folder, and the first sync brings every Document
+as its text beside its source. A file of the folder that already holds the
+source's bytes is the source, whatever its name, and nothing is written; a
+file of other bytes under that name is yours — left, counted, and sent to the
+server by the file's door — and a source you let go is not brought back. A
+`files/<sha256>` in the folder — one that came from an export — is a source
+like another: it stays as it is named and goes back to the server with the
+folder's next archive (`--from obsidian` packs the vault alone), and the door
+does not write it again; it is no concept's file. A file under a source's
+name whose bytes are not the name's is left out. Under `--prune` a removed
+concept's `X.md` goes to `.trash/` and its source stays: it is named by its
+bytes, not by a concept, and it is your file.
 
 The source is the database's data, with the concept's text: its protection is
 the host's ([docs/hardening.md](hardening.md)).
