@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,15 +22,21 @@ func sourceDocument(title, sum string) string {
 
 // What the second of two imports is to the change feed when its Documents stand unchanged. A run that stores
 // a source is a change: its row is written, the feed names it, and the export by --since after the cursor
-// read before it is a whole window that carries the source. A run that stores nothing writes no row, and
-// its window is empty.
+// read before it is a whole window that carries the source. A run that stores nothing writes no row. A run
+// that fails after it stored one keeps its row, complete:false.
 func TestAnImportThatStoresASourceIsAChangeTheFeedNames(t *testing.T) {
 	source := []byte("the file a Document was read from")
 	sum := sumOf(source)
+	// other names a file whose bytes are not the ones its name says: the store refuses it whole.
+	other := sumOf([]byte("another file"))
 	cases := []struct {
 		name string
+		// beside is a second Document of the directory, at both runs.
+		beside map[string]string
 		// files is what the directory holds under files/ at its second run.
 		files map[string]string
+		// refused says the second run fails after it stored a source.
+		refused bool
 		// stored is how many sources the second run stored, and rows how many of the import's rows stand
 		// after it.
 		stored, rows int
@@ -45,12 +52,20 @@ func TestAnImportThatStoresASourceIsAChangeTheFeedNames(t *testing.T) {
 			fed: []string{auditBundleImport}, carried: []string{SourceName(sum)}},
 		{name: "the source is nowhere again",
 			rows: 1, complete: true},
+		{name: "a source is stored and a later one is refused",
+			beside:  map[string]string{"b.md": sourceDocument("B", other)},
+			files:   map[string]string{SourceName(sum): string(source), SourceName(other): "bytes its name does not say"},
+			refused: true,
+			stored:  1, rows: 2, complete: false,
+			fed: []string{auditBundleImport}, carried: []string{SourceName(sum)}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, repo := rowService(t)
 			ctx := t.Context()
-			dir := writeFiles(t, map[string]string{"a.md": sourceDocument("A", sum)})
+			files := map[string]string{"a.md": sourceDocument("A", sum)}
+			maps.Copy(files, tc.beside)
+			dir := writeFiles(t, files)
 			_, err := svc.ImportBundle(ctx, "import", dir, "kb", false, false)
 			require.NoError(t, err)
 			assertImportRows(t, svc, repo, 1)
@@ -69,7 +84,12 @@ func TestAnImportThatStoresASourceIsAChangeTheFeedNames(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), []byte(data), 0o600))
 			}
 			st, err := svc.ImportBundle(ctx, "import", dir, "kb", false, false)
-			require.NoError(t, err)
+			require.NotNil(t, st)
+			if tc.refused {
+				require.ErrorIs(t, err, store.ErrBlobHash)
+			} else {
+				require.NoError(t, err)
+			}
 			assert.Equal(t, tc.stored, st.SourcesStored)
 			assert.Zero(t, st.changed(), "no concept was stored")
 			assert.Equal(t, tc.complete, st.Complete)
