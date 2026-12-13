@@ -331,19 +331,19 @@ func TestTaskLifecycle(t *testing.T) {
 	require.ErrorIs(t, err, ErrTaskClaimed, "a live lease is someone's")
 	for name, call := range map[string]func(tok *store.Token) error{
 		fixtureRenew: func(tok *store.Token) error {
-			_, err := svc.RenewTask(t.Context(), tok, "kb", taskPathA, "")
+			_, err := svc.RenewTask(t.Context(), tok, "kb", taskPathA)
 			return err
 		},
 		fixtureComplete: func(tok *store.Token) error {
-			_, err := svc.CompleteTask(t.Context(), tok, "kb", taskPathA, "")
+			_, err := svc.CompleteTask(t.Context(), tok, "kb", taskPathA)
 			return err
 		},
 		fixtureFail: func(tok *store.Token) error {
-			_, err := svc.FailTask(t.Context(), tok, "kb", taskPathA, "", "x")
+			_, err := svc.FailTask(t.Context(), tok, "kb", taskPathA, "x")
 			return err
 		},
 		fixtureRelease: func(tok *store.Token) error {
-			_, err := svc.ReleaseTask(t.Context(), tok, "kb", taskPathA, "")
+			_, err := svc.ReleaseTask(t.Context(), tok, "kb", taskPathA)
 			return err
 		},
 	} {
@@ -359,7 +359,7 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.False(t, tasks[0].Ready)
 
 	// Renewal extends the lease and writes no version.
-	renewed, err := svc.RenewTask(t.Context(), worker, "kb", taskPathA, "")
+	renewed, err := svc.RenewTask(t.Context(), worker, "kb", taskPathA)
 	require.NoError(t, err)
 	assert.Equal(t, 2, renewed.Version, "no version bump")
 	assert.Equal(t, worker.Name, renewed.Holder)
@@ -370,10 +370,16 @@ func TestTaskLifecycle(t *testing.T) {
 
 	// A task that was never claimed cannot be renewed, closed or released.
 	for name, call := range map[string]func() error{
-		fixtureRenew:    func() error { _, err := svc.RenewTask(t.Context(), worker, "kb", "tasks/free", ""); return err },
-		fixtureComplete: func() error { _, err := svc.CompleteTask(t.Context(), worker, "kb", "tasks/free", ""); return err },
-		fixtureRelease:  func() error { _, err := svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free", ""); return err },
-		fixtureFail:     func() error { _, err := svc.FailTask(t.Context(), worker, "kb", "tasks/free", "", "x"); return err },
+		fixtureRenew: func() error { _, err := svc.RenewTask(t.Context(), worker, "kb", "tasks/free"); return err },
+		fixtureComplete: func() error {
+			_, err := svc.CompleteTask(t.Context(), worker, "kb", "tasks/free")
+			return err
+		},
+		fixtureRelease: func() error { _, err := svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free"); return err },
+		fixtureFail: func() error {
+			_, err := svc.FailTask(t.Context(), worker, "kb", "tasks/free", "x")
+			return err
+		},
 	} {
 		t.Run("unclaimed "+name, func(t *testing.T) {
 			assert.ErrorIs(t, call(), ErrTaskNotClaimed)
@@ -384,10 +390,10 @@ func TestTaskLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	for name, call := range map[string]func() error{
 		fixtureClaim:    func() error { _, err := svc.ClaimTask(t.Context(), worker, "kb", "notes/x", ""); return err },
-		fixtureRenew:    func() error { _, err := svc.RenewTask(t.Context(), worker, "kb", "notes/x", ""); return err },
-		fixtureComplete: func() error { _, err := svc.CompleteTask(t.Context(), worker, "kb", "notes/x", ""); return err },
-		fixtureFail:     func() error { _, err := svc.FailTask(t.Context(), worker, "kb", "notes/x", "", "x"); return err },
-		fixtureRelease:  func() error { _, err := svc.ReleaseTask(t.Context(), worker, "kb", "notes/x", ""); return err },
+		fixtureRenew:    func() error { _, err := svc.RenewTask(t.Context(), worker, "kb", "notes/x"); return err },
+		fixtureComplete: func() error { _, err := svc.CompleteTask(t.Context(), worker, "kb", "notes/x"); return err },
+		fixtureFail:     func() error { _, err := svc.FailTask(t.Context(), worker, "kb", "notes/x", "x"); return err },
+		fixtureRelease:  func() error { _, err := svc.ReleaseTask(t.Context(), worker, "kb", "notes/x"); return err },
 	} {
 		t.Run("not a task "+name, func(t *testing.T) {
 			assert.ErrorIs(t, call(), ErrNotATask)
@@ -397,7 +403,7 @@ func TestTaskLifecycle(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 
 	// Fail with a reason: the outcome is in the body, the lease is gone.
-	failed, err := svc.FailTask(t.Context(), worker, "kb", taskPathA, "", "The API answered 503 three times.")
+	failed, err := svc.FailTask(t.Context(), worker, "kb", taskPathA, "The API answered 503 three times.")
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskFailed, failed.Status)
 	assert.Equal(t, 3, failed.Version)
@@ -418,7 +424,7 @@ func TestTaskLifecycle(t *testing.T) {
 
 	// The queue's claim carries the token's name.
 	assert.Equal(t, worker.Name, next.Holder)
-	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free", "")
+	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free")
 	require.NoError(t, err)
 	// A holder is a bounded identifier; a refused claim changes nothing.
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/free", strings.Repeat("h", maxHolder+1))
@@ -431,7 +437,7 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.Equal(t, "worker-7", claimed.Holder)
 
 	// Release: back to open, the lease gone, the queue's again.
-	released, err := svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free", "")
+	released, err := svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free")
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskOpen, released.Status)
 	assert.Equal(t, 5, released.Version, "create, queue claim, release, claim, release")
@@ -445,7 +451,7 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.Equal(t, 6, claimed.Version, "one version per transition")
 
 	// Complete: done, no outcome section, the lease gone.
-	done, err := svc.CompleteTask(t.Context(), worker, "kb", "tasks/free", "")
+	done, err := svc.CompleteTask(t.Context(), worker, "kb", "tasks/free")
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskDone, done.Status)
 	assert.Equal(t, 7, done.Version)
@@ -453,7 +459,7 @@ func TestTaskLifecycle(t *testing.T) {
 	_, has = f.lease(t, "tasks/free")
 	assert.False(t, has)
 	assert.Len(t, f.versions(t, "tasks/free"), 7, "the history is one row per transition")
-	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free", "")
+	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free")
 	require.ErrorIs(t, err, ErrTaskNotClaimed, "a closed task has no lease to release")
 
 	// Audit: every transition once, with identifiers only.
@@ -534,10 +540,10 @@ func TestTaskJanitor(t *testing.T) {
 	// b's lease runs out: its holder cannot renew it any more, but work that is done
 	// can still be recorded until someone else takes the task.
 	f.expire(t, taskPathB)
-	_, err = svc.RenewTask(t.Context(), worker, "kb", taskPathB, "")
+	_, err = svc.RenewTask(t.Context(), worker, "kb", taskPathB)
 	require.ErrorIs(t, err, ErrLeaseExpired)
 	assert.Contains(t, err.Error(), "claim it again")
-	done, err := svc.CompleteTask(t.Context(), worker, "kb", taskPathB, "")
+	done, err := svc.CompleteTask(t.Context(), worker, "kb", taskPathB)
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskDone, done.Status)
 }
@@ -580,15 +586,15 @@ func TestTaskBundleRestriction(t *testing.T) {
 			return err
 		}, ErrNoBundle},
 		fixtureRenew: {func(tok *store.Token) error {
-			_, err := svc.RenewTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
+			_, err := svc.RenewTask(t.Context(), tok, fixtureBeta, "tasks/one")
 			return err
 		}, ErrNoBundle},
 		fixtureComplete: {func(tok *store.Token) error {
-			_, err := svc.CompleteTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
+			_, err := svc.CompleteTask(t.Context(), tok, fixtureBeta, "tasks/one")
 			return err
 		}, ErrNoBundle},
 		fixtureRelease: {func(tok *store.Token) error {
-			_, err := svc.ReleaseTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
+			_, err := svc.ReleaseTask(t.Context(), tok, fixtureBeta, "tasks/one")
 			return err
 		}, ErrNoBundle},
 		fixturePut: {func(tok *store.Token) error {
@@ -928,7 +934,7 @@ func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
 
 	_, err = svc.ClaimTask(t.Context(), writer, "kb", first.Path, "")
 	require.NoError(t, err)
-	_, err = svc.CompleteTask(t.Context(), writer, "kb", first.Path, "")
+	_, err = svc.CompleteTask(t.Context(), writer, "kb", first.Path)
 	require.NoError(t, err)
 
 	for name, tc := range map[string]struct {
@@ -971,10 +977,10 @@ func TestTaskCancelAndReopen(t *testing.T) {
 	rival := token(t, svc, store.ScopeWrite)
 	reader := token(t, svc, store.ScopeRead)
 	cancel := func(tok *store.Token, p string) (*ConceptView, error) {
-		return svc.CancelTask(t.Context(), tok, "kb", p, "")
+		return svc.CancelTask(t.Context(), tok, "kb", p)
 	}
 	reopen := func(tok *store.Token, p string) (*ConceptView, error) {
-		return svc.ReopenTask(t.Context(), tok, "kb", p, "")
+		return svc.ReopenTask(t.Context(), tok, "kb", p)
 	}
 
 	for i, c := range []struct {
@@ -1060,13 +1066,13 @@ func TestTaskCancelAndReopen(t *testing.T) {
 		close func(tok *store.Token, p string) (*ConceptView, error)
 	}{
 		{okf.TaskDone, func(tok *store.Token, p string) (*ConceptView, error) {
-			return svc.CompleteTask(t.Context(), tok, "kb", p, "")
+			return svc.CompleteTask(t.Context(), tok, "kb", p)
 		}},
 		{okf.TaskFailed, func(tok *store.Token, p string) (*ConceptView, error) {
-			return svc.FailTask(t.Context(), tok, "kb", p, "", "why")
+			return svc.FailTask(t.Context(), tok, "kb", p, "why")
 		}},
 		{okf.TaskCancelled, func(tok *store.Token, p string) (*ConceptView, error) {
-			return svc.CancelTask(t.Context(), tok, "kb", p, "")
+			return svc.CancelTask(t.Context(), tok, "kb", p)
 		}},
 	} {
 		t.Run("reopen from "+c.from, func(t *testing.T) {

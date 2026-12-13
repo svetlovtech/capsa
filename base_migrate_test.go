@@ -103,9 +103,9 @@ func TestWithTheSettingOnAMovedBaseAnswersAsItDidInTheHome(t *testing.T) {
 	assert.Equal(t, got.Version, again.Version)
 	assert.Equal(t, before, exportedFiles(t, svc, "older"))
 	other := &store.Token{ID: "tok-other", Name: "other", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
-	_, err = svc.RenewTask(ctx, other, "older", "tasks/one", "")
+	_, err = svc.RenewTask(ctx, other, "older", "tasks/one")
 	require.Error(t, err, "another token's renewal is refused: the lease still names its holder")
-	_, err = svc.RenewTask(ctx, tok, "older", "tasks/one", "")
+	_, err = svc.RenewTask(ctx, tok, "older", "tasks/one")
 	require.NoError(t, err, "the holder's lease renews in the base's database")
 
 	// A write after the move lands in the base's database, and the feed resumes past the move.

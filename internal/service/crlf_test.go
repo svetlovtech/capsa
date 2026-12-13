@@ -49,7 +49,7 @@ func TestWritersKeepCRLFLineEndings(t *testing.T) {
 		claimed, err := svc.ClaimTask(t.Context(), writer, f.slug, path, "")
 		require.NoError(t, err, path)
 		assert.Contains(t, claimed.Content, "status: in_progress", path)
-		done, err := svc.CompleteTask(t.Context(), writer, f.slug, path, "")
+		done, err := svc.CompleteTask(t.Context(), writer, f.slug, path)
 		require.NoError(t, err, path)
 		assert.Contains(t, done.Content, "status: done", path)
 		assert.Equal(t, okf.TaskDone, done.Status)

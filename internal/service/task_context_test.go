@@ -108,7 +108,7 @@ func TestTaskContextAnswersTheNearestConceptsAndTheDependencies(t *testing.T) {
 	}
 	_, err := svc.ClaimTask(t.Context(), writer, contextSlug, "tasks/first", "")
 	require.NoError(t, err)
-	_, err = svc.CompleteTask(t.Context(), writer, contextSlug, "tasks/first", "")
+	_, err = svc.CompleteTask(t.Context(), writer, contextSlug, "tasks/first")
 	require.NoError(t, err)
 	_, err = svc.TaskCreate(t.Context(), writer, contextSlug, TaskInput{Path: "tasks/waiting", Title: contextTitle, Body: "## Work\n\ndo it",
 		DependsOn: []string{"tasks/first", "tasks/second"}})
