@@ -68,6 +68,10 @@ function merge(fresh, old, key) {
   return out
 }
 
+// feedKey tells two logs' rows of one number apart: over several logs a row
+// carries its log — the home's is absent — and its number is its own log's.
+const feedKey = (r) => `${r.log ?? ''}:${r.cursor}`
+
 // targetOf is where a change opens: a concept in the reader, a task on its
 // board, a bundle in the browser — null when nothing is left to open.
 export function targetOf(change) {
@@ -460,8 +464,14 @@ export default function LogsScreen({ me }) {
   const auditPending = useRef(false)
   const visible = useVisible()
 
+  // A page over several logs answers where it stopped in next_cursor, a text
+  // — sent back as cursor. Over one log next is the log's number, sent as
+  // since.
   const feedURL = useCallback(
-    (since) => `/api/admin/changes?since=${since}&limit=${PAGE}${bundle ? `&bundle=${enc(bundle)}` : ''}`,
+    (at) =>
+      typeof at === 'string'
+        ? `/api/admin/changes?cursor=${enc(at)}&limit=${PAGE}${bundle ? `&bundle=${enc(bundle)}` : ''}`
+        : `/api/admin/changes?since=${at}&limit=${PAGE}${bundle ? `&bundle=${enc(bundle)}` : ''}`,
     [bundle],
   )
 
@@ -508,7 +518,7 @@ export default function LogsScreen({ me }) {
       try {
         const page = await api.get(`/api/admin/changes?newest&limit=${PAGE}${bundle ? `&bundle=${enc(bundle)}` : ''}`)
         if (!alive) return
-        cursor.current = page?.next ?? 0
+        cursor.current = page?.next_cursor ?? page?.next ?? 0
         setRows(Array.isArray(page?.changes) ? page.changes : [])
         setUpdatedAt(Date.now())
       } catch (err) {
@@ -534,8 +544,8 @@ export default function LogsScreen({ me }) {
         if (!alive) return
         setPollError(null)
         const fresh = (page?.changes || []).slice().reverse()
-        cursor.current = page?.next ?? before
-        if (fresh.length > 0) setRows((old) => merge(fresh, old, (r) => r.cursor))
+        cursor.current = page?.next_cursor ?? page?.next ?? before
+        if (fresh.length > 0) setRows((old) => merge(fresh, old, feedKey))
         setUpdatedAt(Date.now())
         // The feed's page skips what this session may not see, so its cursor
         // can pass audit rows that were never read: the audit is read on
@@ -634,7 +644,7 @@ export default function LogsScreen({ me }) {
               </thead>
               <tbody>
                 {shown.map((change) => (
-                  <ChangeRow key={change.cursor} change={change} />
+                  <ChangeRow key={feedKey(change)} change={change} />
                 ))}
               </tbody>
             </table>
