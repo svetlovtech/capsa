@@ -257,14 +257,6 @@ type ChunkKey struct {
 	Ord       int
 }
 
-// EdgeInput is an edge of the bundle's link graph between two concepts, by
-// path. A write carries its links as LinkInput.
-type EdgeInput struct {
-	Src  string
-	Dst  string
-	Kind string
-}
-
 // Neighbor is a concept one edge away.
 type Neighbor struct {
 	Path string `json:"path"`
@@ -597,15 +589,6 @@ type ClaimedTaskRow struct {
 	// read it back: the newest notes, at most ClaimNotes, newest first —
 	// nil when the task has none (the task journal, task_notes.go).
 	Notes []TaskNote
-}
-
-// HeldTask is a task a live lease sits on, with the file that is stored:
-// what an import reads to leave the task alone — its dependencies are rebuilt from
-// the stored file, not from the directory's — and to name it.
-type HeldTask struct {
-	ID      int64
-	Path    string
-	Content string
 }
 
 // StaleTask is an in_progress task whose lease the janitor took away: no
