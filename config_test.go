@@ -82,7 +82,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_INDEX_BUILD_MEM",
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
@@ -176,6 +176,35 @@ func TestSearchConfig(t *testing.T) {
 	assert.True(t, cfg.FTSNorm)
 
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FTS_NORM": "maybe"}), `CAPSA_FTS_NORM must be a boolean, got "maybe"`)
+}
+
+// The bound of a file's write is 50 MB until CAPSA_FILE_MAX_MB names another, from 1 to 1024; its bytes are the
+// store's bound. Anything else is refused at the load.
+func TestFileMaxConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 50, cfg.FileMaxMB, "unset is 50")
+	assert.EqualValues(t, 50<<20, cfg.FileMaxBytes())
+
+	for _, mb := range []string{"1", "1024"} {
+		t.Setenv("CAPSA_FILE_MAX_MB", mb)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err)
+		assert.Equal(t, mb, strconv.Itoa(cfg.FileMaxMB))
+		assert.EqualValues(t, int64(cfg.FileMaxMB)<<20, cfg.FileMaxBytes())
+	}
+
+	for _, tc := range []struct{ name, mb, want string }{
+		{"not a number", "x", "CAPSA_FILE_MAX_MB must be an integer"},
+		{"zero", "0", "CAPSA_FILE_MAX_MB must be from 1 to 1024, got 0"},
+		{"over the bound", "1025", "CAPSA_FILE_MAX_MB must be from 1 to 1024, got 1025"},
+		{"negative", "-5", "CAPSA_FILE_MAX_MB must be from 1 to 1024, got -5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Contains(t, refusal(t, map[string]string{"CAPSA_FILE_MAX_MB": tc.mb}), tc.want)
+		})
+	}
 }
 
 // The memory of the vector index's build is empty — the server's own value stands — or a number and its unit, read

@@ -8,7 +8,7 @@ package postgres
 // own; every other lock takes the next of the family beside it. The code reads a row through keyOf, by the name the
 // row declares. TestAdvisoryLockKeysAreApart refuses two rows on one number, a number outside its family's range, a
 // row whose key no lock operation takes, and a key declared in another form, whatever the form: an identifier
-// ending in Lock that is no row's name.
+// ending in Lock that is no row's name. One row is a lock by hash, the blob's: lockBlob takes its key and the hash.
 
 // lockFamily is a family of keys: the range a number of it is taken from.
 type lockFamily struct {
@@ -41,6 +41,8 @@ var lockKeys = []lockRow{
 		holds: "an adoption: two at once take the marker in order, and no vector is written beside one"},
 	{name: "movesLock", key: 5211037703, family: storeKeys,
 		holds: "the bases' move: one run at a time in an installation, a dry run's alike"},
+	{name: "blobLock", key: 5211037704, family: storeKeys,
+		holds: "two writes of one hash into one base: the second sees the row the first made — a lock by hash, on this key's low word"},
 }
 
 // keyOf answers the key of the row a name names. A name that is no row's is a mistake of the code, and panics
@@ -60,4 +62,5 @@ var (
 	auditLock  = keyOf("auditLock")
 	adoptLock  = keyOf("adoptLock")
 	movesLock  = keyOf("movesLock")
+	blobLock   = keyOf("blobLock")
 )

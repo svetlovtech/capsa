@@ -1464,6 +1464,48 @@ transaction answers those the identity made and whether each concept waits for
 the pass. It is the store's one read that is not a page, on purpose: a degree is
 known only once every link is.
 
+### The blobs
+
+A blob is a file of a base as it was written, found by its content. The table
+`blobs` (`0019_blobs.sql`) holds a base's rows by `bundle_id`, and the primary
+key is the base and the SHA-256 of the bytes; a row says its size, the media
+type the client gave it with, the time it was made, and carries the bytes — a
+`bytea` stored `EXTERNAL`, out of line. The store compresses nothing and
+changes nothing of them: a blob is stored as written, and the column's comment
+says so. A row goes when its base goes.
+
+| Call (`internal/store/blobs.go`) | Input | Output |
+| --- | --- | --- |
+| `PutBlob(ctx, bundle, sha256, size, mediaType, r, audit)` | A stream and the size it will have, or a reader of a known length. | The row's `BlobMeta`. |
+| `BlobMeta(ctx, bundle, sha256)` | A base and a hash. | The size, the type and the time — no byte is read. |
+| `GetBlob(ctx, bundle, sha256)` | A base and a hash. | The row and the bytes as a stream. |
+| `CountBlobs(ctx)` | — | How many blobs the database holds, and their bytes: `capsa stats` answers them as `blobs`. |
+
+- **One write, one transaction.** The bound is asked of the size before a byte
+  is read. The bytes are hashed on their way in and copied into the table
+  through the driver's binary `COPY`; the audit row `blob.put` is the
+  transaction's last entry, and names the hash, the size and the type — never
+  a byte. The same bytes again answer the row that stands, and read nothing of
+  the stream: content-addressing is the write's idempotence.
+- **The bound** is `CAPSA_FILE_MAX_MB` (50 by default, 1 to 1024), handed to
+  every store the configuration opens — the home, the template, a base's own
+  (`openDatabase`, `config.go`). A blob over it is refused whole, by its count:
+  `store.ErrBlobTooLarge` says the size and the bound. Nothing is cut. Bytes
+  that are not the ones their hash names are refused whole too
+  (`store.ErrBlobHash`).
+- **Never held whole.** A write streams, and `GetBlob` reads the row a piece
+  at a time — 256 KB a tuple, through `COPY … TO STDOUT` — so a 50 MB blob
+  takes the server's memory by a piece, never by the blob. The snapshot, a
+  restore and a base's copy stream their rows as `COPY` does, and hold one row
+  whole: a blob is held whole there, once.
+- **Carried.** The snapshot and the restore carry the table as the others:
+  the tables come from the catalog, and a restore loads what the manifest
+  names. A base's copy carries it by `bundle_id`, and when a base moves into
+  a database of its own the home forgets its blobs with its concepts.
+- **Apart from the search.** No statement of a search names the table: it
+  stands beside the chunks. A blob no concept cites stays — there is no prune
+  of blobs.
+
 ### The doctor
 
 `capsa doctor` and `capsa config check` examine a PostgreSQL database through

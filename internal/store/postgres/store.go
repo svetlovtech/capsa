@@ -39,6 +39,9 @@ type Store struct {
 	// buildMem is the memory the build of the vector index takes for itself alone (Options.IndexBuildMem): a size
 	// with its unit spelled. Empty: the server's own value stands.
 	buildMem string
+	// fileMax is the bound of a blob's write in bytes (SetFileMax, CAPSA_FILE_MAX_MB). Zero stands for the store's
+	// default, DefaultFileMax: read by every write of a blob, so it is an atomic.
+	fileMax atomic.Int64
 }
 
 // Options is what a store is opened with, beyond its width. The zero value is the store as it was.
