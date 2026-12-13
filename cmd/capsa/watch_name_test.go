@@ -195,3 +195,31 @@ func TestWatchNamesADocumentsSourceUnderItsOwnName(t *testing.T) {
 		st.close()
 	})
 }
+
+// documentSource names a source's hash for a Document's file alone: a key that is not a hash — short,
+// upper-case, not hex — a file that does not parse and a concept of another type name none.
+func TestWatchDocumentSource(t *testing.T) {
+	sum := sumOfBytes([]byte(pdfBytes))
+	for _, tc := range []struct {
+		name string
+		file string
+		data string
+		want string
+	}{
+		{name: "a Document", file: "d.md", data: aDocument("d", sum), want: sum},
+		{name: "a Document in a folder", file: "specs/d.md", data: aDocument("specs/d", sum), want: sum},
+		{name: "a file that is not Markdown", file: service.SourceName(sum), data: pdfBytes},
+		{name: "a file that does not parse", file: "d.md", data: "---\ntype: [Document\n---\n"},
+		{name: "another type with the key", file: "d.md", data: "---\ntype: Note\nx-capsa-source-sha256: " + sum + "\n---\n"},
+		{name: "no key", file: "d.md", data: "---\ntype: Document\n---\n"},
+		{name: "a short hash", file: "d.md", data: aDocument("d", sum[1:])},
+		{name: "an upper-case hash", file: "d.md", data: aDocument("d", strings.ToUpper(sum))},
+		{name: "a key that is not hex", file: "d.md", data: aDocument("d", strings.Repeat("z", 64))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := documentSource(tc.file, []byte(tc.data))
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want != "", ok)
+		})
+	}
+}

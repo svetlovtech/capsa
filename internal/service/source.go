@@ -10,7 +10,7 @@ import (
 
 // A Document's source. A Document is a concept whose text was read from a file, and the file is in the
 // store by the SHA-256 its frontmatter names (okf.SourceSHAKey); the reader that made the text is named
-// beside it (okf.SourceReaderKey). What says a concept is such a Document is one rule, documentSource: every
+// beside it (okf.SourceReaderKey). What says a concept is such a Document is one rule, DocumentSource: every
 // reader of the two keys asks it.
 
 // ConceptSource is a Document's source in the answer of its concept: the SHA-256 of the file as the
@@ -21,11 +21,11 @@ type ConceptSource struct {
 	Reader string `json:"reader"`
 }
 
-// documentSource is the one rule that says a parsed concept is a Document with a source: its type is
+// DocumentSource is the one rule that says a parsed concept is a Document with a source: its type is
 // Document and its frontmatter carries a well-formed x-capsa-source-sha256 — 64 lower-case hex
 // characters, as a source is named by it. The sum is the source's hash, and the reader is what
 // x-capsa-source-reader names. Any other concept, and a Document whose key is not a hash, names none.
-func documentSource(c *okf.Concept) (ConceptSource, bool) {
+func DocumentSource(c *okf.Concept) (ConceptSource, bool) {
 	if c.Type != okf.DocumentType {
 		return ConceptSource{}, false
 	}
@@ -57,7 +57,7 @@ func sourceAnswered(c *store.Concept) *ConceptSource {
 	if err != nil {
 		return nil
 	}
-	src, ok := documentSource(parsed)
+	src, ok := DocumentSource(parsed)
 	if !ok {
 		return nil
 	}

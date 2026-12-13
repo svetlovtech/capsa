@@ -133,7 +133,7 @@ func sameSourceAt(stored *store.Concept, sum string, now time.Time) time.Time {
 	if err != nil {
 		return now
 	}
-	src, has := documentSource(c)
+	src, has := DocumentSource(c)
 	if c.Generated == nil || !c.Generated.HasAt || !has || src.SHA256 != sum {
 		return now
 	}
