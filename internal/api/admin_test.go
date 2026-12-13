@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -357,7 +357,7 @@ func (s *stubReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 func TestAdminSearchPlayground(t *testing.T) {
 	var logs bytes.Buffer
 	rr := &stubReranker{}
-	svc := service.New(teststore.Store(t), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
+	svc := service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
@@ -473,7 +473,7 @@ func TestAdminSearchPlayground(t *testing.T) {
 // configured; the route's rerank chooses for one search over the switch of the mode that answers.
 func TestAdminSearchRerankSwitches(t *testing.T) {
 	st := teststore.Store(t)
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	off := service.New(st, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}})
 	admin, _, err := off.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
@@ -520,7 +520,7 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 // list's own, core alone — in the order the README documents them, which is not the parsed list's.
 func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 	st := teststore.Store(t)
-	plain := service.New(st, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	plain := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	admin, _, err := plain.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	for _, c := range []struct{ variable, want string }{
@@ -531,7 +531,7 @@ func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 	} {
 		groups, err := mcp.ParseGroups(c.variable)
 		require.NoError(t, err)
-		svc := service.New(st, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
+		svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
 		h := http.NewServeMux()
 		NewHandler(svc).Register(h)
 		r := call(t, h, methodGET, "/api/admin/status", admin, "")

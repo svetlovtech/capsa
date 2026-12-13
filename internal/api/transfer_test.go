@@ -237,9 +237,9 @@ func callReader(t *testing.T, h http.Handler, method, path, jwt, contentType str
 }
 
 // feedHead is the head of the change feed: the cursor an export names.
-func feedHead(t *testing.T, f *v1Fix) int64 {
+func feedHead(t *testing.T, f *v1Fix, slug string) int64 {
 	t.Helper()
-	head, err := f.svc.FeedHead(t.Context())
+	head, err := f.svc.FeedHead(t.Context(), slug)
 	require.NoError(t, err)
 	return head
 }
@@ -404,7 +404,7 @@ func TestV1TransferIsTheLocalOne(t *testing.T) {
 			assert.Zero(t, head.Since)
 			assert.False(t, head.Whole)
 			assert.Empty(t, head.Removed)
-			assert.Equal(t, feedHead(t, &f), head.Cursor)
+			assert.Equal(t, feedHead(t, &f, b.remote), head.Cursor)
 			assert.Equal(t, "api:full", importRow(t, &f, b.remote).Actor, "the audit names the token under the API's name")
 			// The same bytes at every export until the bundle changes.
 			assert.Equal(t, out.body, exportOverHTTP(t, &f, b.remote, -1).body)
@@ -446,7 +446,7 @@ func TestV1ExportSince(t *testing.T) {
 
 	// After a change: the changed file alone, and index.md.
 	since := exportCursor(t, exportOverHTTP(t, &f, "step", -1))
-	before := feedHead(t, &f)
+	before := feedHead(t, &f, "step")
 	changed := "---\ntype: How-to\ntitle: Deploy Harbor\ndescription: The steps, once more.\n---\n\n# Deploy Harbor\n\n1. Start it again.\n"
 	for _, slug := range []string{"step", "step-local"} {
 		r := call(t, f.h, http.MethodPut, V1Prefix+"/bundles/"+slug+"/concepts/guides/deploy/harbor", f.full, `{"content":`+strconv.Quote(changed)+`}`)
@@ -458,7 +458,7 @@ func TestV1ExportSince(t *testing.T) {
 	assert.Equal(t, since, head.Since)
 	assert.False(t, head.Whole)
 	assert.Empty(t, head.Removed)
-	assert.Equal(t, feedHead(t, &f), head.Cursor)
+	assert.Equal(t, feedHead(t, &f, "step"), head.Cursor)
 	_, err = f.svc.ExportBundleSince(t.Context(), "step-local", local, before, true) // the directory rule is the export's
 	require.NoError(t, err)
 	stored := dirFiles(t, local)
@@ -468,7 +468,7 @@ func TestV1ExportSince(t *testing.T) {
 	// After a prune: the entry names what the prune took away, and every concept is in the archive —
 	// the feed shows an import, a change of the whole bundle.
 	since = exportCursor(t, exportOverHTTP(t, &f, "step", -1))
-	before = feedHead(t, &f)
+	before = feedHead(t, &f, "step")
 	r := importOverHTTP(t, &f, "step", "?prune=true&yes=true", filesOf(without(files, ownNotePath+".md"))...)
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
 	out = exportOverHTTP(t, &f, "step", since)

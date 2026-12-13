@@ -471,11 +471,9 @@ none.
   answers it by the same guard — after a release, a completion or a failure,
   and after a claim that is undone —, and the lease is released in the
   database the registry names: none stays live there until it runs out. An
-  export with `--since` from a cursor below the move's number is refused,
-  naming the remedy: a whole export of the base, once, into an empty
-  directory — what changed before the move is not in the feed an export
-  reads, and a whole export over an earlier one takes nothing away. The
-  archive the HTTP API streams is refused by the same line, with 409.
+  export with `--since` from a cursor below the move's number goes on: the
+  base's own log holds what changed before the move under the number it
+  had, and the archive the HTTP API streams walks the same log.
 - **The guard of a write.** In the home every write of a base's rows holds the
   base's row in the registry in share mode for its transaction, so a move waits
   for every write in flight — its rows are in the copy — and a write that
@@ -526,14 +524,17 @@ is the home's: a search is one row there, whatever databases it asked.
 A database that still cannot be opened is left out of such a read — the search,
 the figures, the pulse — and the server's log names the base. No answer says so.
 
-**Not yet.** The change feed stays the home's, a base named or not: its cursor
-is a counter's and a counter is one database's, and a merge by time could skip
-a late row. The home's audit log holds what the home wrote of a base in a
-database of its own: its `bundle.create`, which the feed never shows — the
-feed's kinds do not move — and its `bundle.delete`, a row of the home's feed,
-answered to a call that names no base, for one naming the deleted base finds
-none. The base's concepts' changes are rows of its own database's feed: no
-read of the feed reaches them, the base named or not. No store of a base is
+**The change feed that names a base reads that base's log wherever it lives.**
+The page, the baseline, the seek by a time and the newest rows are asked of
+the store that serves the base, and so is the export by `--since`: the cursor
+is that log's own number, exact. A base whose database cannot be opened
+answers `ErrBaseDatabase`, never a page without the base's rows. **The feed
+that names no base stays the home's:** its cursor is a counter's and a counter
+is one database's, and a merge by time could skip a late row. The home's audit
+log holds what the home wrote of a base in a database of its own: its
+`bundle.create`, which the feed never shows — the feed's kinds do not move —
+and its `bundle.delete`, a row of the home's feed, answered to a call that
+names no base, for one naming the deleted base finds none. No store of a base is
 given the feed's wake, so a write in a base's own database wakes no event
 stream; no store of a base is bound to the meter, so `/metrics` counts the
 home's calls alone. `capsa doctor` and `capsa ready` ask the home alone.

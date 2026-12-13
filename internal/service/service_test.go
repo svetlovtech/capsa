@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -367,7 +368,7 @@ func TestImportLeavesATaskTheDirectoryStillCallsOpen(t *testing.T) {
 }
 
 func TestPutAndIndex(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc, repo := newService(t, fake)
 	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "howto/vectors", "---\ntitle: no type\n---\nbody")
@@ -490,7 +491,7 @@ func TestSetFrontmatterKeys(t *testing.T) {
 }
 
 func TestSearchFallbackAndScope(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeWrite)
 	tok := token(t, svc, store.ScopeRead)
@@ -609,7 +610,7 @@ func TestATokenMintNamesItsPrefixInTheAudit(t *testing.T) {
 }
 
 func TestIndexPendingAndStats(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	fake.Err = errors.New("down at import time")
 	svc, repo := newService(t, fake)
 	root := writeFiles(t, map[string]string{
@@ -655,7 +656,7 @@ func TestTerms(t *testing.T) {
 }
 
 func TestSearchAcrossBundlesAndFilters(t *testing.T) {
-	svc, _ := newService(t, embed.NewFake(store.VectorDim))
+	svc, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	for _, slug := range []string{"kb", fixtureOps} {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, fixtureDeploy, "---\ntype: Playbook\ntags: [prod]\n---\nДеплой через ansible playbook\n")
@@ -713,7 +714,7 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 // never under only. A prefix nothing is under is an empty page, not an
 // error; a page under a stale filter continues behind its last line kept.
 func TestGrepIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	for path, frontmatter := range map[string]string{
@@ -775,7 +776,7 @@ func TestGrepIsNarrowedToAPathPrefixAndToStale(t *testing.T) {
 // a database of its own is the root package's case, through the server's wiring:
 // TestWithTheSettingOnTheRestrictionHoldsInEveryDatabaseAsked (base_own_test.go).
 func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeWrite)
 	var err error
@@ -1100,7 +1101,7 @@ func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 // the search order stands and the answer says why; a floor drops the weak ones.
 func TestSearchWithReranker(t *testing.T) {
 	client := teststore.Store(t)
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	rr := &fakeReranker{order: []int{2, 0, 1}}
 	svc := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20, RerankWords: true, RerankVector: true})
