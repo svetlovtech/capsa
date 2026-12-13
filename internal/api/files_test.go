@@ -1,0 +1,221 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
+)
+
+// The door of a file, over a store of its own: the service is built by hand — the bound small, the PDF's
+// reader the test's own —, a bundle stands, and a token of each scope is on it. With the test server.
+
+// fileBound is the door's bound in these tests, in place of CAPSA_FILE_MAX_MB's 50 MB.
+const fileBound = 1024
+
+// pdfBytes is a PDF's head as the bytes name it: the first eight are the mark every reader of PDFs goes by.
+var pdfBytes = []byte("%PDF-1.7\n%âãÏÓ\n1 0 obj\n<< /Type /Catalog >>\nendobj\n")
+
+type fileFix struct {
+	svc          *service.Service
+	h            http.Handler
+	admin, write string
+}
+
+// newFileFix mounts the doors over a store of the test server, the service under cfg (the bound: fileBound
+// when none is named) and two tokens — the installation's and one of the write and read scopes — on the bundle ops.
+func newFileFix(t *testing.T, cfg service.Config) fileFix {
+	t.Helper()
+	if cfg.FileMaxBytes == 0 {
+		cfg.FileMaxBytes = fileBound
+	}
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+	h := NewHandler(svc)
+	mux := http.NewServeMux()
+	h.Register(mux)
+	admin, _, err := svc.CreateToken(t.Context(), nameTest, "files-admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	write, _, err := svc.CreateToken(t.Context(), nameTest, "files-writer", []string{store.ScopeWrite, store.ScopeRead}, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, call(t, mux, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"ops"}`).status)
+	return fileFix{svc: svc, h: mux, admin: admin, write: write}
+}
+
+// countedBody is a body that counts its reads: a door that refused before a byte leaves the count at 0.
+type countedBody struct {
+	data  *strings.Reader
+	reads int
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	b.reads++
+	return b.data.Read(p)
+}
+
+func (b *countedBody) Close() error { return nil }
+
+// fileRequest is a request to the door as the wire brings it: the length the client declared — −1 for none —
+// and the type it named.
+func fileRequest(method, path, jwt string, body io.Reader, declared int64, contentType string) *http.Request {
+	r := httptest.NewRequest(method, path, body)
+	r.ContentLength = declared
+	if jwt != "" {
+		r.Header.Set("Authorization", "Bearer "+jwt)
+	}
+	if contentType != "" {
+		r.Header.Set("Content-Type", contentType)
+	}
+	return r
+}
+
+// serve answers a request's status, headers and body.
+func serve(h http.Handler, r *http.Request) (int, http.Header, string) {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec.Code, rec.Header(), rec.Body.String()
+}
+
+// TestPutFileRefusedBeforeAByte: the rights and the shape are asked before a byte is read, and a refusal of
+// the bytes stores nothing — the concept's path stays free.
+func TestPutFileRefusedBeforeAByte(t *testing.T) {
+	f := newFileFix(t, service.Config{})
+	require.Equal(t, http.StatusCreated, call(t, f.h, http.MethodPost, "/api/admin/bundles", f.admin, `{"slug":"beta","title":"beta"}`).status)
+	restricted, _, err := f.svc.CreateToken(t.Context(), nameTest, "files-beta", []string{store.ScopeWrite}, []string{"beta"})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, jwt, contentType string
+		declared               int64
+		want                   int
+		detail                 string
+	}{
+		{name: "a read-scoped token", jwt: f.read(t), declared: 10, want: http.StatusForbidden, detail: "write"},
+		{name: "a token restricted to another bundle", jwt: restricted, declared: 10, want: http.StatusNotFound, detail: "bundle not found"},
+		{name: "multipart", jwt: f.write, declared: 10, contentType: "multipart/form-data; boundary=x", want: http.StatusUnsupportedMediaType, detail: "multipart/form-data"},
+		{name: "a length declared over the bound", jwt: f.write, declared: fileBound + 1, want: http.StatusRequestEntityTooLarge, detail: "1025 bytes, and the bound is 1024"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := &countedBody{data: strings.NewReader("0123456789")}
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/spec.txt", tc.jwt, body, tc.declared, tc.contentType))
+			assert.Equal(t, tc.want, status, raw)
+			assert.Contains(t, raw, tc.detail)
+			assert.Zero(t, body.reads, "no byte of the body was read")
+		})
+	}
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, "/api/admin/bundles/ops/concepts/spec", f.admin, "").status, "nothing was stored")
+}
+
+// objOf is a JSON answer's object.
+func objOf(t *testing.T, raw string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &m), raw)
+	return m
+}
+
+// detailOf is an error answer's detail, as a client reads it.
+func detailOf(raw string) string {
+	var e struct {
+		Detail string `json:"detail"`
+	}
+	_ = json.Unmarshal([]byte(raw), &e)
+	return e.Detail
+}
+
+// noReaderOf is what the service names as a Document's reader when none read the text.
+func noReaderOf(t *testing.T) string {
+	t.Helper()
+	require.NotEmpty(t, service.NoReader)
+	return service.NoReader
+}
+
+// read mints a token of the read scope alone.
+func (f fileFix) read(t *testing.T) string {
+	t.Helper()
+	plaintext, _, err := f.svc.CreateToken(t.Context(), nameTest, "files-reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	return plaintext
+}
+
+// TestPutFileRefusedWhole: the bytes themselves refuse the write — over the bound as they stream, short of
+// their length, of a format no reader takes, or under a reader that ran past its time — and nothing is stored.
+func TestPutFileRefusedWhole(t *testing.T) {
+	for _, tc := range []struct {
+		name, contentType, detail string
+		cfg                       service.Config
+		body                      string
+		declared                  int64
+		want                      int
+	}{
+		{name: "a stream over the bound, counted", body: strings.Repeat("a", fileBound+1), declared: -1, want: http.StatusRequestEntityTooLarge, detail: "the bound is 1024"},
+		{name: "a short stream", body: "0123456789", declared: 100, contentType: "text/plain", want: http.StatusBadRequest, detail: "ended before the length it declared"},
+		{name: "a format no reader takes, named", body: "Rar!\x1a\x07\x00 rest", declared: -1, want: http.StatusUnsupportedMediaType, detail: `no reader takes the format "rar"`},
+		{name: "a reader past its time bound", body: string(pdfBytes), declared: -1, contentType: "application/pdf", want: http.StatusUnprocessableEntity,
+			detail: "the PDF reader ran past its time bound", cfg: service.Config{TextPDFCommand: []string{"sleep", "10"}, PDFTimeout: 200 * time.Millisecond}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFileFix(t, tc.cfg)
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/spec.pdf", f.write, strings.NewReader(tc.body), tc.declared, tc.contentType))
+			assert.Equal(t, tc.want, status, raw)
+			assert.Contains(t, detailOf(raw), tc.detail)
+			assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, "/api/admin/bundles/ops/concepts/spec", f.admin, "").status, "nothing was stored")
+		})
+	}
+}
+
+// TestPutFileStores: a file is stored as written — a PDF named .txt is a PDF to the bytes —, its text is a
+// Document with the source's hash and its reader, and the source comes back by its hash under its type. With
+// no PDF reader set the text is not read, and the answer says so; with a command of the test's own it is.
+func TestPutFileStores(t *testing.T) {
+	sum := sha256.Sum256(pdfBytes)
+	hash := hex.EncodeToString(sum[:])
+	for _, tc := range []struct {
+		name, path, contentType, reader string
+		cfg                             service.Config
+		characters                      int
+		by                              string
+	}{
+		{name: "a PDF named .txt, no reader set", path: "spec.txt", contentType: "text/plain", by: noReaderOf(t), reader: "no text was read: no PDF reader is set — CAPSA_TEXT_PDF_COMMAND"},
+		// cat gives the PDF's bytes back: a letter outside ASCII is a character each.
+		{name: "a PDF by a command of the test's own", path: "spec.pdf", contentType: "application/pdf", reader: "pdf", by: "pdf", characters: utf8.RuneCount(pdfBytes),
+			cfg: service.Config{TextPDFCommand: []string{"cat"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFileFix(t, tc.cfg)
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/"+tc.path, f.write, strings.NewReader(string(pdfBytes)), int64(len(pdfBytes)), tc.contentType))
+			require.Equal(t, http.StatusCreated, status, raw)
+			answer := objOf(t, raw)
+			assert.Equal(t, "spec", answer["path"])
+			assert.Equal(t, hash, answer["sha256"])
+			assert.EqualValues(t, len(pdfBytes), answer["bytes"])
+			text, _ := answer["text"].(map[string]any)
+			assert.Equal(t, tc.reader, text["reader"])
+			assert.EqualValues(t, tc.characters, text["characters"])
+			assert.GreaterOrEqual(t, answer["chunks"], float64(1), "the text is chunked as any concept's")
+
+			c := call(t, f.h, http.MethodGet, "/api/admin/bundles/ops/concepts/spec", f.admin, "")
+			require.Equal(t, http.StatusOK, c.status, c.raw)
+			assert.Contains(t, c.raw, "type: Document")
+			assert.Contains(t, c.raw, "x-capsa-source-sha256: "+hash)
+			assert.Contains(t, c.raw, "x-capsa-source-reader: "+tc.by)
+
+			got, head, raw := serve(f.h, fileRequest(http.MethodGet, V1Prefix+"/bundles/ops/files/"+hash, f.write, nil, 0, ""))
+			assert.Equal(t, http.StatusOK, got, raw)
+			assert.Equal(t, string(pdfBytes), raw, "the bytes as they were written")
+			assert.Equal(t, tc.contentType, head.Get("Content-Type"))
+		})
+	}
+}
