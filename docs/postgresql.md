@@ -1497,6 +1497,9 @@ says so. A row goes when its base goes.
   at a time — 256 KB a tuple, through `COPY … TO STDOUT` — so a 50 MB blob
   takes the server's memory by a piece, never by the blob. The snapshot, a
   restore and a base's copy stream their rows as `COPY` does, and hold one row
+- **The WAL.** A base of blobs takes about as much again in the WAL while
+  it is written: 50 MB of WAL for a file of 50 MB. Leave the volume room
+  for the blobs twice.
   whole: a blob is held whole there, once.
 - **Carried.** The snapshot and the restore carry the table as the others:
   the tables come from the catalog, and a restore loads what the manifest
