@@ -27,7 +27,7 @@ func SourceName(sum string) string { return SourceDir + "/" + sum }
 
 // sourceHashOf is the hash of the source a concept's file names, as an export reads a stored row
 // (sourceSum); a file that does not parse names none.
-func sourceHashOf(c store.ConceptContent) (string, bool) {
+func sourceHashOf(c *store.ConceptContent) (string, bool) {
 	parsed, err := okf.ParseConcept(c.Path, path.Dir(c.Path), []byte(c.Content))
 	if err != nil {
 		return "", false
@@ -41,7 +41,7 @@ func validSourceHash(sum string) bool {
 		return false
 	}
 	for _, ch := range sum {
-		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
 			return false
 		}
 	}
@@ -52,7 +52,6 @@ func validSourceHash(sum string) bool {
 // its source under files/<sha256> when the store holds it — once a hash in the export. A source the store
 // does not hold is not carried, and nothing says so: the concept's file names it, as before the export.
 type exportWalk struct {
-	ctx  context.Context
 	repo store.Store
 	b    *store.Bundle
 	e    exportSink
@@ -60,8 +59,8 @@ type exportWalk struct {
 }
 
 // concept writes a concept's file and carries the source of a Document.
-func (w *exportWalk) concept(c store.ConceptContent) error {
-	if err := w.e.file(c); err != nil {
+func (w *exportWalk) concept(ctx context.Context, c *store.ConceptContent) error {
+	if err := w.e.file(*c); err != nil {
 		return err
 	}
 	if w.repo == nil {
@@ -72,7 +71,7 @@ func (w *exportWalk) concept(c store.ConceptContent) error {
 		return nil
 	}
 	w.seen[sum] = true
-	meta, rc, err := w.repo.GetBlob(w.ctx, w.b, sum)
+	meta, rc, err := w.repo.GetBlob(ctx, w.b, sum)
 	switch {
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrBlobInvalid):
 		return nil

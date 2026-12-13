@@ -30,7 +30,7 @@ func writeBundleTo(ctx context.Context, dir string, b *store.Bundle, rows []stor
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	if err := walkBundle(b, rows, &exportWalk{ctx: ctx, repo: repo, b: b, e: &dirExport{root: root}, seen: map[string]bool{}}); err != nil {
+	if err := walkBundle(ctx, b, rows, &exportWalk{repo: repo, b: b, e: &dirExport{root: root}, seen: map[string]bool{}}); err != nil {
 		return fmt.Errorf("export bundle: %w", err)
 	}
 	return nil
@@ -110,10 +110,10 @@ func (e *streamExport) index(b *store.Bundle, entries []indexEntry) error {
 
 // walkBundle feeds a whole bundle to an export's walk: each concept's file in the store's order — a
 // Document's with its source —, then index.md — its title as each concept's own file states it.
-func walkBundle(b *store.Bundle, rows []store.ConceptContent, w *exportWalk) error {
+func walkBundle(ctx context.Context, b *store.Bundle, rows []store.ConceptContent, w *exportWalk) error {
 	entries := make([]indexEntry, 0, len(rows))
 	for _, r := range rows {
-		if err := w.concept(r); err != nil {
+		if err := w.concept(ctx, &r); err != nil {
 			return err
 		}
 		entries = append(entries, indexEntry{path: r.Path, title: indexLinkText(r)})
@@ -194,8 +194,8 @@ func (s *Service) exportWholeTo(ctx context.Context, repo store.Store, b *store.
 	if err := sink.Begin(ExportHead{Cursor: cursor, Removed: []string{}}); err != nil {
 		return fmt.Errorf("export bundle: %w", err)
 	}
-	w := &exportWalk{ctx: ctx, repo: repo, b: b, e: &streamExport{sink: sink}, seen: map[string]bool{}}
-	if err := walkBundle(b, rows, w); err != nil {
+	w := &exportWalk{repo: repo, b: b, e: &streamExport{sink: sink}, seen: map[string]bool{}}
+	if err := walkBundle(ctx, b, rows, w); err != nil {
 		return fmt.Errorf("export bundle: %w", err)
 	}
 	return nil
@@ -456,7 +456,7 @@ func (s *Service) writeDelta(ctx context.Context, repo store.Store, b *store.Bun
 			return err
 		}
 	}
-	k := &exportWalk{ctx: ctx, repo: repo, b: b, e: e, seen: map[string]bool{}}
+	k := &exportWalk{repo: repo, b: b, e: e, seen: map[string]bool{}}
 	stored, err := s.exportWhole(ctx, repo, b, k, w.whole)
 	if err != nil {
 		return err
@@ -554,7 +554,7 @@ func (s *Service) exportWhole(ctx context.Context, repo store.Store, b *store.Bu
 	}
 	for _, r := range rows {
 		stored[r.Path] = true
-		if err := k.concept(r); err != nil {
+		if err := k.concept(ctx, &r); err != nil {
 			return nil, err
 		}
 	}
@@ -589,7 +589,7 @@ func (s *Service) exportOne(ctx context.Context, repo store.Store, b *store.Bund
 	case err != nil:
 		return fmt.Errorf("export bundle: %w", err)
 	default:
-		return k.concept(store.ConceptContent{ID: c.ID, Path: c.Path, Content: c.Content, Rank: c.Rank})
+		return k.concept(ctx, &store.ConceptContent{ID: c.ID, Path: c.Path, Content: c.Content, Rank: c.Rank})
 	}
 }
 

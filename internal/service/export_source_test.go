@@ -37,7 +37,7 @@ func TestASourceIsNamedByItsHash(t *testing.T) {
 		"a file that does not parse": {content: "---\ntype: [Document\n---\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, ok := sourceHashOf(store.ConceptContent{Path: "docs/spec", Content: tc.content})
+			got, ok := sourceHashOf(&store.ConceptContent{Path: "docs/spec", Content: tc.content})
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, tc.want != "", ok)
 		})
@@ -140,12 +140,12 @@ func openRoot(t *testing.T, dir string) *os.Root {
 
 // withDocument makes a bundle holding one Document — a text file stored through the door — and answers
 // its content and the file the door answered.
-func withDocument(t *testing.T, f serviceFixture, name string) (*File, []byte) {
+func withDocument(t *testing.T, f serviceFixture, name string) (file *File, content []byte) {
 	t.Helper()
 	_, err := f.svc.CreateBundle(t.Context(), "test", f.slug, "Knowledge", "")
 	require.NoError(t, err)
-	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n\n## Steps\n\n- step one\n- step two\n")
-	file, err := putFile(f, name, "text/plain; charset=utf-8", "The deploy flow", content, bytes.NewReader(content))
+	content = []byte("# Deploy flow\n\nEverything deploys from the repo root.\n\n## Steps\n\n- step one\n- step two\n")
+	file, err = putFile(f, name, "text/plain; charset=utf-8", "The deploy flow", content, bytes.NewReader(content))
 	require.NoError(t, err)
 	return file, content
 }
@@ -196,6 +196,7 @@ func TestABundleWithADocumentRoundTrips(t *testing.T) {
 	meta, rc, err := other.svc.GetFile(ctx, token(t, other.svc, store.ScopeRead), other.slug, file.SHA256)
 	require.NoError(t, err)
 	back, err := io.ReadAll(rc)
+	require.NoError(t, err)
 	require.NoError(t, rc.Close())
 	assert.Equal(t, content, back)
 	assert.Equal(t, "text/plain", meta.MediaType, "the type the bytes say, not the one the client gave the door")
@@ -250,9 +251,9 @@ func TestADeltaExportCarriesTheSourceOfADocumentInTheWindow(t *testing.T) {
 }
 
 // withFile stores a text file through the door in a bundle that stands.
-func withFile(t *testing.T, f serviceFixture, name string) (*File, []byte) {
+func withFile(t *testing.T, f serviceFixture, name string) (file *File, content []byte) {
 	t.Helper()
-	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
+	content = []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
 	file, err := putFile(f, name, "text/plain", "The deploy flow", content, bytes.NewReader(content))
 	require.NoError(t, err)
 	return file, content
