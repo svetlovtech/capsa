@@ -661,12 +661,9 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 	}
 	// The audit lock, held to the commit: no row of any log in the home takes a number meanwhile, so the one read
 	// now is the one the move's row takes in both.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, auditLock); err != nil {
-		return mapErr(err)
-	}
-	var head int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(seq), 0) + 1 FROM audit_log`).Scan(&head); err != nil {
-		return mapErr(err)
+	head, err := nextAuditNumber(ctx, tx)
+	if err != nil {
+		return err
 	}
 	rows, err := baseRowCounts(ctx, tx, b.ID)
 	if err != nil {
@@ -735,8 +732,9 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 	return nil
 }
 
-// migrateRow is the move's audit row in the base's database: the row auditRow writes in the home, under the number
-// the home's takes — written by hand, for here the number is given and auditRow reads it.
+// migrateRow is an audit row written by hand under a number given — the one the home's log takes too: a move's
+// row, and a base's making's (StartOwnBase), in the base's database. It is the row auditRow writes in the home;
+// here the number is given and auditRow reads it.
 func migrateRow(ctx context.Context, tx *sql.Tx, seq int64, a store.AuditRow, b *store.Bundle, detail map[string]any) error {
 	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers and counts
 	if err != nil {

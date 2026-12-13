@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/url"
@@ -49,13 +50,16 @@ func standTemplate(t *testing.T, db *sql.DB, dsn string) {
 
 // A base made with the setting on is made in a database of its own: the registry's row in the home names the
 // database, the base's row in it names none, the database stands at the head of the ledger with both extensions, and
-// the audit row bundle.create is in the home alone, naming the database.
+// the audit row bundle.create stands in both logs under one number, the home's next: the base's log starts above the
+// home's head, and the base's next write takes one past it.
 func TestABaseIsMadeInADatabaseOfItsOwn(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
 	standTemplate(t, db, dsn)
 	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	// The home's log holds a row before the making: the making's stands above it.
+	require.NoError(t, home.Audit(ctx, "", "cli:x", "token.create", "", "", json.RawMessage(`{}`)))
 
 	b, err := svc.CreateBundle(ctx, "agent", "runet-notes", "Runet notes", "")
 	require.NoError(t, err)
@@ -86,7 +90,18 @@ func TestABaseIsMadeInADatabaseOfItsOwn(t *testing.T) {
 	audit := mustAudit(t, home, "bundle.create", "runet-notes")
 	assert.Contains(t, string(audit.Detail), `"database": `+strconv.Quote(name), "the audit row names the database")
 	entries := auditEntries(t, st)
-	assert.Len(t, entries, 0, "no audit row is written in the base's own database")
+	require.Len(t, entries, 1, "the making's row is the first and only row of the base's own database")
+	assert.Equal(t, audit.ID, entries[0].ID, "the same number in both logs: the home's next")
+	assert.EqualValues(t, 2, audit.ID, "one past the home's head before the making")
+	assert.Equal(t, audit.Action, entries[0].Action)
+	assert.Equal(t, audit.Actor, entries[0].Actor)
+	assert.JSONEq(t, string(audit.Detail), string(entries[0].Detail))
+
+	// The base's next write stands one past the making's row; the home's next is its own.
+	require.NoError(t, st.Audit(ctx, "", "agent", "concept.put", b.ID, "runet-notes/x", json.RawMessage(`{}`)))
+	entries = auditEntries(t, st)
+	require.Len(t, entries, 2)
+	assert.EqualValues(t, 3, entries[0].ID, "the newest of the base's log, one past the making's row")
 }
 
 // A base in a database of its own is refused before anything is written when the role may not make a database, and
@@ -138,8 +153,8 @@ func TestABaseInItsOwnDatabaseIsRefusedBeforeItIsWritten(t *testing.T) {
 		"refused-template-who", ErrNoTemplate, store.TemplateOwnership)
 }
 
-// With the setting off a base is made in the home, as every base was: its row names no database, and no database is
-// asked of the server.
+// With the setting off a base is made in the home, as every base was: its row names no database, no database is
+// asked of the server, and its audit row bundle.create stands in the home's log alone, under the home's own next.
 func TestABaseMadeWithTheSettingOffIsTheHomes(t *testing.T) {
 	home, db, _ := teststore.StoreOnDB(t)
 	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
@@ -150,6 +165,11 @@ func TestABaseMadeWithTheSettingOffIsTheHomes(t *testing.T) {
 	var withDatabase int
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM bundles WHERE database IS NOT NULL`).Scan(&withDatabase))
 	assert.Zero(t, withDatabase)
+	audit := mustAudit(t, home, "bundle.create", "runet-home")
+	assert.EqualValues(t, 1, audit.ID, "the home's own next number: no second log is asked")
+	assert.Equal(t, "agent", audit.Actor)
+	assert.JSONEq(t, `{"slug": "runet-home"}`, string(audit.Detail))
+	assert.Len(t, auditEntries(t, home), 1, "one row, in the home's log alone")
 }
 
 // A base a first write makes is made in a database of its own before the concept's request, and so is one an import
