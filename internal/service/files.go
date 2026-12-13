@@ -125,7 +125,11 @@ func sameSourceAt(stored *store.Concept, sum string, now time.Time) time.Time {
 	c, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content))
 	// A concept that is no Document of a file has no stamp of a source: whatever stands under the path, the
 	// write is a change and its stamp is now.
-	if err != nil || c.Generated == nil || !c.Generated.HasAt || c.Frontmatter[okf.SourceSHAKey] != sum {
+	if err != nil {
+		return now
+	}
+	src, has := documentSource(c)
+	if c.Generated == nil || !c.Generated.HasAt || !has || src.SHA256 != sum {
 		return now
 	}
 	return c.Generated.At

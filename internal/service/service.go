@@ -84,6 +84,11 @@ type Config struct {
 	// HomeURL is the home's connection string. MigrateBases hands it to the store's move of a base, which reads it
 	// when a missing template is stood and keeps it nowhere else; empty, a template that does not stand is not stood.
 	HomeURL string
+	// StandTemplate stands the template database a base's own is made from when a making finds it missing: the root
+	// package sets it where it builds the service, and it is the work of a start — made from template0 with both
+	// extensions, brought to the head. Nil — a service built by hand — a missing template is refused, as it always
+	// was. The service reads no connection string of its own for it: the error of the door is the refusal's cause.
+	StandTemplate func(ctx context.Context) error
 	// EnvAdmin is the login of the administrator the environment names, while CAPSA_ADMIN_PASSWORD is
 	// set: every hand's change to that account is refused with ErrEnvAdmin. Empty — the password
 	// unset — no account is named, and none is protected. The protection is read from this field at

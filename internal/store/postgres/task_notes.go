@@ -126,7 +126,7 @@ func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text 
 	if err != nil {
 		return store.TaskNote{}, fmt.Errorf("%s: %w", op, err)
 	}
-	bundleID, err := s.taskBundle(ctx, b.Slug)
+	bundleID, err := s.bundleIDBySlug(ctx, b.Slug)
 	if err != nil {
 		return store.TaskNote{}, fmt.Errorf("%s: %w", op, err)
 	}
@@ -145,16 +145,23 @@ func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text 
 			return fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		note.At, note.Actor, note.Text = utc(at), tokenID, text
-		// The row's action is the store's to name, whatever the caller passed.
-		audit.Action = store.ActionTaskNote
-		detail := map[string]any{"task": conceptID, detailChanged: true}
-		maps.Copy(detail, audit.Extra)
-		return auditRow(ctx, tx, audit, &store.Bundle{ID: bundleID, Slug: b.Slug}, path, detail)
+		return taskAuditRow(ctx, tx, conceptID, store.ActionTaskNote, audit, &store.Bundle{ID: bundleID, Slug: b.Slug}, path, nil)
 	})
 	if err == nil {
 		s.wakeFeed()
 	}
 	return note, err
+}
+
+// taskAuditRow writes the audit row of a task's write — a note's, a reorder's — in the write's transaction, under
+// the bundle the write found. The action is the store's to name, whatever the caller passed. The detail carries the
+// task's id, whether the write changed anything, more (the write's own identifiers) and what the caller's row adds.
+func taskAuditRow(ctx context.Context, tx *sql.Tx, task int64, action string, audit store.AuditRow, b *store.Bundle, path string, more map[string]any) error {
+	audit.Action = action
+	detail := map[string]any{"task": task, detailChanged: true}
+	maps.Copy(detail, more)
+	maps.Copy(detail, audit.Extra)
+	return auditRow(ctx, tx, audit, b, path, detail)
 }
 
 // ListTaskNotes reads a page of the task's journal, newest first: the notes whose id is below before (0 is the
