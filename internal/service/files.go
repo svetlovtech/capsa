@@ -123,19 +123,21 @@ func (s *Service) storedAt(ctx context.Context, b *store.Bundle, p string) *stor
 	return stored
 }
 
-// sameSource says whether the concept standing under a file's path is a Document made from the source sum:
-// its file names the hash and carries a stamp of its own. It answers that stamp. A file that does not parse, a
-// Document of another source and a concept with no stamp of a source are not: a write over them is a change.
-func sameSource(stored *store.Concept, sum string) (time.Time, bool) {
+// sameSourceAt is the stamp of a Document written again from the same source — the one it has: the file is the
+// same, the text is the same, and the write is no change, never a version. Another source, a concept with no
+// stamp of its own, is now.
+func sameSourceAt(stored *store.Concept, sum string, now time.Time) time.Time {
 	c, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content))
+	// A concept that is no Document of a file has no stamp of a source: whatever stands under the path, the
+	// write is a change and its stamp is now.
 	if err != nil {
-		return time.Time{}, false
+		return now
 	}
 	src, has := documentSource(c)
 	if c.Generated == nil || !c.Generated.HasAt || !has || src.SHA256 != sum {
-		return time.Time{}, false
+		return now
 	}
-	return c.Generated.At, true
+	return c.Generated.At
 }
 
 // writtenAgainAt is the stamp of a Document the door writes again over a concept that stands under its path.
@@ -147,8 +149,10 @@ func sameSource(stored *store.Concept, sum string) (time.Time, bool) {
 // once. A clock that has not moved past the stored stamp gives the write the second after it: the file
 // written is never the stored one.
 func (s *Service) writtenAgainAt(ctx context.Context, b *store.Bundle, stored *store.Concept, sum string, now time.Time) (time.Time, error) {
-	stamp, same := sameSource(stored, sum)
-	if !same {
+	// sameSourceAt asked with the zero time for now answers the zero time for every source but the stored
+	// Document's own.
+	stamp := sameSourceAt(stored, sum, time.Time{})
+	if stamp.IsZero() {
 		return now, nil
 	}
 	repo, err := s.storeOf(ctx, b)

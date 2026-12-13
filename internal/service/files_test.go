@@ -229,6 +229,7 @@ func TestTheSameFileAgainIsAChangeWhileTheStoreDoesNotHoldItsSource(t *testing.T
 		{
 			name: "a Document holding its source",
 			stands: func(t *testing.T, f serviceFixture) {
+				t.Helper()
 				_, err := putFile(f, "docs/deploy.txt", "text/plain", "The deploy flow", content, bytes.NewReader(content))
 				require.NoError(t, err)
 			},
@@ -237,6 +238,7 @@ func TestTheSameFileAgainIsAChangeWhileTheStoreDoesNotHoldItsSource(t *testing.T
 		{
 			name: "a Document whose source the store does not hold",
 			stands: func(t *testing.T, f serviceFixture) {
+				t.Helper()
 				// Stored through the door elsewhere, exported and imported without files/: the state the
 				// import's line tells a person to mend through the door.
 				other := newServiceFixture(t)
@@ -256,6 +258,7 @@ func TestTheSameFileAgainIsAChangeWhileTheStoreDoesNotHoldItsSource(t *testing.T
 		{
 			name: "a Note that names no source",
 			stands: func(t *testing.T, f serviceFixture) {
+				t.Helper()
 				_, _, err := f.svc.PutConcept(t.Context(), token(t, f.svc, store.ScopeRead, store.ScopeWrite), f.slug, "docs/deploy", "---\ntype: Note\ntitle: The deploy flow\n---\na note before\n")
 				require.NoError(t, err)
 			},
