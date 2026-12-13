@@ -138,13 +138,25 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	if !ValidSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
-	draft := store.DraftBundle(slug, "", "", "0.3", s.bundleSettings())
-	if s.baseStores == nil {
-		return draft, nil
-	}
 	// A base in a database of its own is made before the concept's request — never inside it: its database stands
 	// when the request is sent to it. A write refused after this leaves the base, empty.
-	return s.makeOwnBase(ctx, tok.Name, draft)
+	b, _, err = s.makeIfOwn(ctx, tok.Name, s.draftBundle(slug, "", ""))
+	return b, err
+}
+
+// draftBundle is a bundle no request has stored yet: at the version capsa consumes, with this server's settings.
+func (s *Service) draftBundle(slug, title, description string) *store.Bundle {
+	return store.DraftBundle(slug, title, description, okf.KnownVersion, s.bundleSettings())
+}
+
+// makeIfOwn makes a fresh bundle when the base would live in a database of its own, and says so. In the home
+// nothing is made: the draft is left to the caller, whose own request stores it.
+func (s *Service) makeIfOwn(ctx context.Context, actor string, draft *store.Bundle) (b *store.Bundle, made bool, err error) {
+	if s.baseStores == nil {
+		return draft, false, nil
+	}
+	b, err = s.makeOwnBase(ctx, actor, draft)
+	return b, true, err
 }
 
 // bundlePolicy is what a write asks of a stored bundle before anything else: the token's restriction,
@@ -190,11 +202,8 @@ func (s *Service) importTarget(ctx context.Context, actor, slug string, want bun
 		return nil, false, err
 	}
 	if fresh(b) {
-		if s.baseStores == nil {
-			return b, false, nil
-		}
 		// Made with a row of its own (bundle.create): the import's row says what the import changed, not this.
-		made, err := s.makeOwnBase(ctx, actor, b)
+		made, _, err := s.makeIfOwn(ctx, actor, b)
 		return made, false, err
 	}
 	if written {
@@ -216,7 +225,7 @@ func (s *Service) importTarget(ctx context.Context, actor, slug string, want bun
 func (s *Service) importRecord(ctx context.Context, slug string, want bundleRecord, manifest *okf.Manifest) (b *store.Bundle, rec bundleRecord, written bool, err error) {
 	rec = want
 	if rec.Version == "" {
-		rec.Version = "0.3"
+		rec.Version = okf.KnownVersion
 	}
 	b, err = s.bundle(ctx, slug)
 	switch {
@@ -290,12 +299,13 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	} else if !errors.Is(err, ErrNoBundle) {
 		return nil, err
 	}
+	draft := s.draftBundle(slug, title, description)
 	// A base in a database of its own is made by its own sequence: the registry's row, the database, the base's row
 	// in it, the audit row.
-	if s.baseStores != nil {
-		return s.makeOwnBase(ctx, actor, store.DraftBundle(slug, title, description, "0.3", s.bundleSettings()))
+	if b, made, err := s.makeIfOwn(ctx, actor, draft); made {
+		return b, err
 	}
-	b, err := s.repo.CreateBundle(ctx, slug, title, description, "0.3", s.bundleSettings(),
+	b, err := s.repo.CreateBundle(ctx, slug, title, description, draft.OKFVersion, draft.Settings,
 		&store.AuditRow{Actor: actor, Action: "bundle.create", Extra: map[string]any{"slug": slug}})
 	if err != nil {
 		return nil, fmt.Errorf("create bundle %s: %w", slug, err)
