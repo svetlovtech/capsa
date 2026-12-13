@@ -58,6 +58,7 @@
 - **service** — the pulse clamps its window once, where the window is taken: the two refusals that a clamped window never reached are gone, the order of the ticks and the pair of the p50 and p95 are each one named function, and the rounding of a concept's reads names ten no more; the answers are the same bytes.
 - **service** — the fix of a bundle is one function over one list: `FixBundle` holds the run's body and `FixBundleAs` calls it, a concept's fixed content and its error are made once, and a planned fix carries what the run answers for it; nothing a client reads changes.
 - **serve** — `capsa serve` keeps its store where every other command keeps its own, and the root's close releases it at the command's end: the meter's last flush, then the connection. Before, the server closed the two by defers of its own beside that close. The order of a shutdown is the same, and a test holds it.
+- **store** — a page of a bundle's concepts with its chunks is one statement a mode: the page's part — by keys or by a range — and the chunks' — every chunk with the model that made its vector, or the identity's with their vectors — each answer their text and their arguments once in a helper of their own; a row is read by the model's scan or by the identity's, never through an `any`. What a page answers, its order, `last`, `more` and every error's word are as they were, and tests hold them: a page by keys with an identity, a page that reads nothing, a cancelled query, a vector the column cannot parse and a row the scan cannot take.
 
 ### Fixed
 
