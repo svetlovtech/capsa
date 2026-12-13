@@ -9,7 +9,6 @@ package store
 
 import (
 	"encoding/json"
-	"math"
 	"slices"
 	"time"
 )
@@ -33,23 +32,6 @@ const VectorDim = 1024
 // under the bare names are another identity's there — pending, until
 // `capsa index` has made them again.
 const FirstVectorDim = 1024
-
-// validVector reports whether v can be stored and compared at the width dim:
-// exactly that wide, finite components, not all zero (a zero vector has no
-// cosine). A store without a width (0: no provider) takes no vector.
-func validVector(v []float32, dim int) bool {
-	if len(v) != dim || dim <= 0 {
-		return false
-	}
-	var norm float64
-	for _, x := range v {
-		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
-			return false
-		}
-		norm += float64(x) * float64(x)
-	}
-	return norm > 0
-}
 
 // Bundle is a knowledge base: one OKF bundle. ID is the bundle's uuid, the
 // `id` of its node — what a token's restriction and a search's filter name;
