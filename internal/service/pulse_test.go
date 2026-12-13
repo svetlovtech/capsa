@@ -450,6 +450,46 @@ func TestPulseWindowIsTheUTCCalendar(t *testing.T) {
 	assert.Equal(t, utc.AddDate(0, 0, -(DefaultPulseDays-1)).Format(pulseDay), since.Format(pulseDay))
 }
 
+// bothWalksStore is the pulse's two walks over no server: each answers no tick, not cut, and keeps the first
+// day it was asked from, under its name.
+type bothWalksStore struct {
+	store.Store
+	since map[string]time.Time
+}
+
+func (s *bothWalksStore) ChangeTicks(_ context.Context, since time.Time, _ []string, _ int) ([]store.ChangeTick, bool, error) {
+	s.since["changes"] = since
+	return nil, false, nil
+}
+
+func (s *bothWalksStore) QueryTicks(_ context.Context, since time.Time, _ []string, _ int) ([]store.QueryTick, bool, error) {
+	s.since["queries"] = since
+	return nil, false, nil
+}
+
+// A window asked of more days than MaxPulseDays, or of fewer than one, is the bound's from both counts: each
+// answers that many days from the same first day, and neither refuses it.
+func TestPulseWindowIsClampedInBothCounts(t *testing.T) {
+	now := time.Date(2026, 11, 5, 12, 30, 0, 0, time.UTC)
+	tok := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}}
+	for _, c := range []struct{ asked, days int }{{MaxPulseDays + 1, MaxPulseDays}, {-5, 1}} {
+		walk := &bothWalksStore{since: map[string]time.Time{}}
+		svc := New(walk, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+
+		days, err := svc.ChangesByDay(t.Context(), tok, c.asked, now)
+		require.NoError(t, err, "%d days asked: the change feed", c.asked)
+		assert.Len(t, days.Days, c.days)
+		hours, err := svc.QueriesByHour(t.Context(), tok, c.asked, now)
+		require.NoError(t, err, "%d days asked: the query log", c.asked)
+		assert.Len(t, hours.Days, c.days)
+		first := now.AddDate(0, 0, -(c.days - 1)).Format(pulseDay)
+		assert.Equal(t, first, days.From)
+		assert.Equal(t, first, hours.From)
+		assert.Equal(t, first, walk.since["changes"].Format(pulseDay), "the feed's walk is asked from the window's first day")
+		assert.Equal(t, first, walk.since["queries"].Format(pulseDay), "and the query log's")
+	}
+}
+
 // ticksOfWalk is what the walk k answers: the cap, the tick i at (3i + k) seconds — three walks interleave without a tie.
 func ticksOfWalk(since time.Time, k int) []store.ChangeTick {
 	ticks := make([]store.ChangeTick, MaxPulseRows)
@@ -459,8 +499,8 @@ func ticksOfWalk(since time.Time, k int) []store.ChangeTick {
 	return ticks
 }
 
-// newestFirst says the ticks run from the newest, a tie in any order.
-func newestFirst(ticks []store.ChangeTick) bool {
+// isNewestFirst says the ticks run from the newest, a tie in any order.
+func isNewestFirst(ticks []store.ChangeTick) bool {
 	return slices.IsSortedFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
 }
 
@@ -477,7 +517,7 @@ func TestMergeTicksKeepsTheCapAsEachWalkFoldsIn(t *testing.T) {
 	}
 	assert.True(t, cut)
 	require.Len(t, ticks, MaxPulseRows)
-	assert.True(t, newestFirst(ticks))
+	assert.True(t, isNewestFirst(ticks))
 	// Of the 3 × MaxPulseRows ticks, numbered 0 to 3·MaxPulseRows − 1 by time, the newest MaxPulseRows stand.
 	assert.Equal(t, since.Add(time.Duration(3*(MaxPulseRows-1)+2)*time.Second), ticks[0].At, "the newest of every walk is first")
 	assert.Equal(t, since.Add(time.Duration(2*MaxPulseRows)*time.Second), ticks[MaxPulseRows-1].At, "and the oldest kept is the cap's last by time")
@@ -501,7 +541,7 @@ func TestThePulseCountsTheNewestRowsOfEveryDatabaseWithinTheCap(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cut)
 	require.Len(t, ticks, MaxPulseRows)
-	assert.True(t, newestFirst(ticks))
+	assert.True(t, isNewestFirst(ticks))
 	assert.Equal(t, since.Add(time.Duration(3*(MaxPulseRows-1)+2)*time.Second), ticks[0].At)
 	assert.Equal(t, since.Add(time.Duration(2*MaxPulseRows)*time.Second), ticks[MaxPulseRows-1].At)
 	assert.Len(t, f.made, 3, "every database was asked once")
