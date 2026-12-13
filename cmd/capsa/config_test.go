@@ -410,7 +410,8 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
-	assert.Equal(t, map[string]any{keyURL: maskDSN(os.Getenv(envDatabaseURL)), "reachable": true}, got["database"])
+	home, _ := maskAddress(os.Getenv(envDatabaseURL), "***")
+	assert.Equal(t, map[string]any{keyURL: home, "reachable": true}, got["database"])
 	assert.NotContains(t, warningsOf(t, got), "placeholder", "nothing is left to fill")
 
 	// A key that is set travels as <set>: the check names it.
@@ -461,17 +462,19 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 	_, err := godotenv.Parse(strings.NewReader("K=" + envQuote("ends with \\") + "\n"))
 	require.Error(t, err, "a trailing backslash escapes the closing quote: the one value an env file cannot carry")
 	dsn := "http://u:sec%40ret@h:6969"
-	masked, changed := dsnWithPassword(dsn, "***")
+	masked, changed := maskAddress(dsn, "***")
 	assert.True(t, changed)
 	assert.Equal(t, "http://u:***@h:6969", masked)
-	redacted, changed := redactDSN(dsn)
+	redacted, changed := maskAddress(dsn, placeholderPassword)
 	assert.True(t, changed)
 	assert.Equal(t, "http://u:<password>@h:6969", redacted)
-	_, changed = dsnWithPassword("http://u@h/db", "***")
+	_, changed = maskAddress("http://u@h/db", "***")
 	assert.False(t, changed, "no password to mask")
-	assert.Equal(t, "http://u@h/db", maskDSN("http://u@h/db"))
-	assert.Equal(t, "(not a URL)", maskDSN("host=h password=secret"), "an address that is not a URL is not echoed: it may hold a password")
-	redacted, changed = redactDSN("host=h password=secret")
+	masked, _ = maskAddress("http://u@h/db", "***")
+	assert.Equal(t, "http://u@h/db", masked)
+	masked, _ = maskAddress("host=h password=secret", "***")
+	assert.Equal(t, "(not a URL)", masked, "an address that is not a URL is not echoed: it may hold a password")
+	redacted, changed = maskAddress("host=h password=secret", placeholderPassword)
 	assert.True(t, changed)
 	assert.Equal(t, "(not a URL)", redacted)
 }
@@ -505,12 +508,22 @@ func TestAddressMaskedAsWritten(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.masked, maskDSN(tt.address))
-			redacted, changed := redactDSN(tt.address)
+			masked, _ := maskAddress(tt.address, "***")
+			assert.Equal(t, tt.masked, masked)
+			redacted, changed := maskAddress(tt.address, placeholderPassword)
 			assert.Equal(t, tt.redacted, redacted)
 			assert.Equal(t, tt.redactedChanged, changed)
 		})
 	}
+}
+
+// An address with no scheme is masked as any other: its userinfo follows // alone.
+func TestAddressMaskedWithoutAScheme(t *testing.T) {
+	masked, _ := maskAddress("//u:p@h/a://b", "***")
+	assert.Equal(t, "//u:***@h/a://b", masked)
+	redacted, changed := maskAddress("//u:p@h/a://b", placeholderPassword)
+	assert.True(t, changed)
+	assert.Equal(t, "//u:<password>@h/a://b", redacted)
 }
 
 // The mark is the caller's, whatever its length: the address is written with it as it is.
@@ -524,7 +537,7 @@ func TestAddressMaskedWithAnotherMark(t *testing.T) {
 		{"a b", "http://u:a b@h:6969"},
 	} {
 		t.Run(tt.mark, func(t *testing.T) {
-			got, changed := dsnWithPassword(address, tt.mark)
+			got, changed := maskAddress(address, tt.mark)
 			assert.True(t, changed)
 			assert.Equal(t, tt.want, got)
 		})
@@ -550,8 +563,9 @@ func TestAddressListMaskedAsWritten(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.masked, maskDSNList(tt.list))
-			redacted, changed := redactDSNList(tt.list)
+			masked, _ := mapAddresses(tt.list, masking("***"))
+			assert.Equal(t, tt.masked, masked)
+			redacted, changed := mapAddresses(tt.list, masking(placeholderPassword))
 			assert.Equal(t, tt.redacted, redacted)
 			assert.Equal(t, tt.redactedChanged, changed)
 		})
@@ -578,7 +592,8 @@ func TestConfigCheck(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
-	assert.Equal(t, map[string]any{keyURL: maskDSN(url), "reachable": true}, got["database"])
+	masked, _ := maskAddress(url, "***")
+	assert.Equal(t, map[string]any{keyURL: masked, "reachable": true}, got["database"])
 	assert.NotContains(t, got, "schema_version", "the store has no schema version to name")
 	assert.Empty(t, got["indexes_built"], "the harness built them: nothing left to build")
 	assert.Contains(t, warningsOf(t, got), "storage:", "the throwaway server keeps its data in memory, and the check says so")
@@ -712,11 +727,13 @@ func TestConfigCheckAsksEveryDatabase(t *testing.T) {
 	assert.Equal(t, exitFail, code)
 	got := mustJSON(t, out)
 	assert.Equal(t, false, got["ok"])
-	assert.Equal(t, map[string]any{keyURL: maskDSN(home), "reachable": true}, got["database"], "the home first, as it answered")
+	maskedHome, _ := maskAddress(home, "***")
+	assert.Equal(t, map[string]any{keyURL: maskedHome, "reachable": true}, got["database"], "the home first, as it answered")
 	rows, ok := got["databases"].([]any)
 	require.True(t, ok, "databases: %v", got["databases"])
 	require.Len(t, rows, 3)
-	assert.Equal(t, map[string]any{"name": "work", "url": maskDSN(ready), "reachable": true, "ready": true}, rows[0], "the warnings of the check: %s", warningsOf(t, got))
+	maskedReady, _ := maskAddress(ready, "***")
+	assert.Equal(t, map[string]any{"name": "work", "url": maskedReady, "reachable": true, "ready": true}, rows[0], "the warnings of the check: %s", warningsOf(t, got))
 	freshRow, ok := rows[1].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "fresh", freshRow["name"])
