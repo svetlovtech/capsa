@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -250,4 +253,98 @@ func TestTheDoorOfAFileAnswersASession(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, status, "a bundle outside the member's bases: %s", raw)
 	assert.Zero(t, foreign.reads, "no byte of the body was read")
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, "/api/admin/bundles/beta/concepts/run", f.admin, "").status, "nothing was stored there")
+}
+
+// pngOne is a one-pixel picture, made as a picture is made: the bytes, no fixture.
+var pngOne = func() []byte {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}()
+
+// attach is the disposition of a source the browser saves, named by the hash — the only name of the bytes
+// capsa owns.
+func attach(sum string) string {
+	return `attachment; filename="` + sum + `"`
+}
+
+// TestGetFileDisposition: the answer of a stored source is inline by an allow-list alone — a PDF, a picture
+// but an SVG, a plain text — and every other type is an attachment under the hash's name, with nosniff on
+// the answer and the body and the type as they were; a refusal of the door carries neither header. Both
+// doors, the console's session among them.
+func TestGetFileDisposition(t *testing.T) {
+	f := newFileFix(t, &service.Config{})
+	_, err := f.svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
+	require.NoError(t, err)
+	cookie := signIn(t, f.h, "worker", "127.0.0.2:4000")
+	asSession := func(r *http.Request) *http.Request {
+		r.RemoteAddr, r.Host = "127.0.0.1:4000", "127.0.0.1:8116"
+		r.Header.Set(headerSecFetchSite, "same-origin")
+		return carrying(r, cookie)
+	}
+	inline := func(string) string { return "inline" }
+	for _, tc := range []struct {
+		name, path, contentType string
+		body                    []byte
+		want                    func(sum string) string
+	}{
+		{name: "an html source", path: "page.html", contentType: "text/html",
+			body: []byte("<!doctype html><html><body><script>document.title='x'</script></body></html>"), want: attach},
+		{name: "an svg source", path: "pic.svg", contentType: "image/svg+xml",
+			body: []byte(`<svg xmlns="http://www.w3.org/2000/svg"><text>hi</text></svg>`), want: attach},
+		{name: "an xml source", path: "doc.xml", contentType: "text/xml",
+			body: []byte(`<?xml version="1.0"?><note>plain</note>`), want: attach},
+		{name: "an octet-stream source", path: "raw.bin", contentType: "application/octet-stream",
+			body: []byte("words the store holds"), want: attach},
+		{name: "a pdf source", path: "spec.pdf", contentType: "application/pdf", body: pdfBytes, want: inline},
+		{name: "a png source", path: "pix.png", contentType: "image/png", body: pngOne, want: inline},
+		{name: "a text source", path: "run.txt", contentType: "text/plain",
+			body: []byte("# Run book\n\nRestart the worker first.\n"), want: inline},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The source goes in by the agent's door: one file, the whole body, its type in Content-Type.
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/"+tc.path, f.write,
+				bytes.NewReader(tc.body), int64(len(tc.body)), tc.contentType))
+			require.Equal(t, http.StatusCreated, status, raw)
+			sum := objOf(t, raw)["sha256"].(string)
+			for _, door := range []struct {
+				name, prefix, token string
+				wrap                func(*http.Request) *http.Request
+			}{
+				{name: "v1, a bearer", prefix: V1Prefix, token: f.write},
+				{name: "admin, a bearer", prefix: "/api/admin", token: f.admin},
+				{name: "admin, the console's session", prefix: "/api/admin", wrap: asSession},
+			} {
+				t.Run(door.name, func(t *testing.T) {
+					r := fileRequest(http.MethodGet, door.prefix+"/bundles/ops/files/"+sum, door.token, nil, -1, "")
+					if door.wrap != nil {
+						r = door.wrap(r)
+					}
+					got, head, body := serve(f.h, r)
+					require.Equal(t, http.StatusOK, got, body)
+					assert.Equal(t, string(tc.body), body, "the bytes as they were written, whole")
+					assert.Equal(t, tc.contentType, head.Get("Content-Type"), "the type as it came")
+					assert.Equal(t, "nosniff", head.Get("X-Content-Type-Options"))
+					assert.Equal(t, tc.want(sum), head.Get("Content-Disposition"))
+				})
+			}
+		})
+	}
+	// A refusal is answered before a header is set: neither stands on it.
+	for _, tc := range []struct {
+		name, hash string
+		want       int
+	}{
+		{name: "a hash that is not one", hash: "nothex", want: http.StatusBadRequest},
+		{name: "a source the store does not hold", hash: strings.Repeat("ab", 32), want: http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, head, raw := serve(f.h, fileRequest(http.MethodGet, V1Prefix+"/bundles/ops/files/"+tc.hash, f.write, nil, -1, ""))
+			assert.Equal(t, tc.want, status, raw)
+			assert.Empty(t, head.Get("Content-Disposition"))
+			assert.Empty(t, head.Get("X-Content-Type-Options"))
+		})
+	}
 }
