@@ -17,7 +17,7 @@ capsa X.Y.Z runs
 next: capsa doctor --fix   (CAPSA_DATABASE_URL names the database; settings are CAPSA_* variables)
 ```
 
-`X.Y.Z`, `linux` and `amd64` are whatever the release and your system say; the binary goes to `/usr/local/bin` where you may write it. The `note:` line comes when `~/.local/bin` is not on your PATH: run the `export` it shows.
+`X.Y.Z`, `linux` and `amd64` are whatever the release and your system say; the binary goes to `/usr/local/bin` where you may write it; a `note:` line names the `export` to run when `~/.local/bin` is not on your PATH.
 
 ## 2. Write a small example
 
