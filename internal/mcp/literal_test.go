@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -391,13 +392,23 @@ func TestAGrepWithNoRangeDigestsAsBefore(t *testing.T) {
 // The handler takes its input by pointer, and the SDK gives a pointer input nil
 // when a call carries no arguments: no input reads as the zero value. The
 // schema's required fields keep such a call from the handler over a transport,
-// so the handler is asked directly.
+// so the handler is asked directly. The answer is asked for too: a token
+// without the scope refuses both calls alike, before the input is read, and
+// proves nothing. An empty needle is refused before the store is asked, so the
+// server has no service.
 func TestGrepWithNoInputReadsAsEmpty(t *testing.T) {
 	s := New(nil, &Options{})
-	s.fixed = &store.Token{Name: tokenReader}
-	none, _, err := s.grep(t.Context(), nil, nil)
-	require.NoError(t, err)
-	empty, _, err := s.grep(t.Context(), nil, new(grepInput))
-	require.NoError(t, err)
-	assert.Equal(t, empty, none)
+	s.fixed = &store.Token{Name: tokenReader, Scopes: []string{store.ScopeRead}}
+	for _, c := range []struct {
+		name string
+		in   *grepInput
+	}{{"no input", nil}, {"an empty input", new(grepInput)}} {
+		res, out, err := s.grep(t.Context(), nil, c.in)
+		require.NoError(t, err, c.name)
+		assert.Empty(t, out, c.name)
+		require.NotNil(t, res, c.name)
+		assert.True(t, res.IsError, c.name)
+		require.Len(t, res.Content, 1, c.name)
+		assert.Equal(t, "Error: memory_grep: "+service.ErrInvalidNeedle.Error()+", not 0", res.Content[0].(*gomcp.TextContent).Text, c.name)
+	}
 }
