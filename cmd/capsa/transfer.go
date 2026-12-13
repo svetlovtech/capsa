@@ -351,7 +351,7 @@ func putFile(tw *tar.Writer, rt *os.Root, rel string, d fs.DirEntry) error {
 // archive is unpacked through an os.Root and written as an export into a directory writes it, and the
 // document is the local command's — the numbers the client's own, what it wrote and removed. The door is
 // the plan throughDoor read before any file.
-func exportRemote(cmd *cobra.Command, c *cli, plan door, slug, dir string, from int64, withSince, yes, vectors bool) error {
+func exportRemote(cmd *cobra.Command, c *cli, plan door, slug, dir string, from int64, withSince, yes, vectors bool) (err error) {
 	if vectors {
 		return usagef("--vectors needs the database: the route carries files alone — run the export where the database is "+
 			"(unset %s, name %s)", serverEnv, databaseEnv)
@@ -367,7 +367,15 @@ func exportRemote(cmd *cobra.Command, c *cli, plan door, slug, dir string, from 
 	if err != nil {
 		return fmt.Errorf("export: %w", err)
 	}
-	defer func() { _ = files.Close() }()
+	// The root closes on every way out, and a close that fails is the export's error beside the export's own.
+	// The way that succeeded closes before the document is printed — an export that answers an error prints
+	// none — and the deferred close stands for the other ways.
+	closed := false
+	defer func() {
+		if !closed {
+			err = closeExport(err, files)
+		}
+	}()
 	q := url.Values{}
 	if withSince {
 		q.Set(keySince, strconv.FormatInt(from, 10))
@@ -391,8 +399,21 @@ func exportRemote(cmd *cobra.Command, c *cli, plan door, slug, dir string, from 
 	if err != nil {
 		return fmt.Errorf("export: %w", err)
 	}
+	closed = true
+	if err := closeExport(nil, files); err != nil {
+		return err
+	}
 	printJSON(exportDocument(slug, dir, n, withSince))
 	return nil
+}
+
+// closeExport is the close an export over HTTP ends with: a close that fails is the export's error — `export:`
+// before it, beside err when the export has one of its own — and a close that holds leaves err as it is.
+func closeExport(err error, files io.Closer) error {
+	if cerr := files.Close(); cerr != nil {
+		return errors.Join(err, fmt.Errorf("export: %w", cerr))
+	}
+	return err
 }
 
 // exportDirError is the directory rule's refusal, worded as the local command words it.
