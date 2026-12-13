@@ -277,3 +277,56 @@ func TestWatchLoadsAnOlderStateFile(t *testing.T) {
 	assert.NotContains(t, string(written), `"refused"`, "an empty map is written as nothing: an older file writes back whole")
 	st.close()
 }
+
+// The sources go before the archive of Markdown, so X.md beside X.<ext> has the last word on the
+// concept's text: through the import's door, and through the concept's door when the import's kept the
+// file — a concept the file's door wrote in the pass is no change of the store's own, and no conflict.
+func TestWatchAMarkdownBesideASourceHasTheLastWord(t *testing.T) {
+	source := "%PDF-1.7\na spec\n"
+	mine := "---\ntype: Document\n---\n# Spec\n\nThe person's text beside the source.\n"
+	for _, kept := range []bool{false, true} {
+		t.Run(strconv.FormatBool(kept), func(t *testing.T) {
+			st := syncSetup(t)
+			st.put(t, map[string]string{"specs/spec.pdf": source, "specs/spec.md": mine})
+			if kept {
+				st.door.document(func(int) string {
+					return `{"concepts":2,"created":0,"kept":1,"complete":true}`
+				})
+			}
+			code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+			require.Equal(t, exitOK, code, out.stderr)
+			st.door.mu.Lock()
+			got := st.door.store["specs/spec.md"]
+			st.door.mu.Unlock()
+			assert.Equal(t, mine, got, "the text the store holds after the pass is the Markdown's")
+			_, there := st.textOf(t, "specs/spec.conflict.md")
+			assert.False(t, there, "the Markdown beside the source is the person's word on the text")
+			st.close()
+		})
+	}
+}
+
+// A token the file's door refuses ends the watch, as on every door: 401 and 403 stop it, 404 is the
+// bundle's, and the state stands as it was.
+func TestWatchStopsOnTheFileDoorsRefusal(t *testing.T) {
+	for status, said := range map[int]string{
+		http.StatusUnauthorized: "the server answers 401 for the token",
+		http.StatusForbidden:    "the server answers 403 for the token",
+		http.StatusNotFound:     "the store holds no bundle kb for this token",
+	} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			st := syncSetup(t)
+			before, _ := stateOf(t, st.statePath())
+			st.put(t, watchSources)
+			st.door.refuseFile("notes/n.txt", status)
+			code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+			require.Equal(t, exitFail, code, out.stderr)
+			assert.Contains(t, out.stderr, said)
+			after, ok := stateOf(t, st.statePath())
+			require.True(t, ok)
+			assert.Equal(t, before, after, "the state is kept: the pass is taken again")
+			assert.NotContains(t, out.stderr, "not sent again until its bytes change", "it is no refusal by name")
+			st.close()
+		})
+	}
+}
