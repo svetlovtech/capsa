@@ -25,15 +25,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-const serverName = "capsa"
-
-const (
-	transportHTTP  = "http"
-	transportStdio = "stdio"
-)
-
-const mcpCommand = "mcp"
-
 // The keys of a client configuration that read the same in every client.
 const (
 	typeKey    = "type"
@@ -43,11 +34,6 @@ const (
 	argsKey    = "args"
 	envKey     = "env"
 )
-
-const httpScheme = "http"
-
-// loopbackHost is what a wildcard bound reads as in an address handed out.
-const loopbackHost = "127.0.0.1"
 
 // newTokenCmd is `capsa token create|list|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
