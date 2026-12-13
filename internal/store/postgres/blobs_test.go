@@ -330,3 +330,30 @@ func TestABlobSurvivesABackupAndARestore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, store.BlobSizes{Count: 1, Bytes: int64(len(content))}, sizes)
 }
+
+// A base's move into a database of its own carries its blobs — byte for byte, under their hash — and the home
+// holds none of them after it.
+func TestAMoveCarriesTheBaseBlobs(t *testing.T) {
+	s, homeDB, dsn, name, open := migrateFixture(t)
+	ctx := t.Context()
+	b := &store.Bundle{ID: "b1", Slug: "one"}
+	content := blobBytes(3<<20 + 7)
+	m := putBlob(t, s, b, content, "image/png", &store.AuditRow{Actor: "cli:test", Action: blobPut})
+
+	moved, err := s.MigrateBase(ctx, b, dsn, open, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
+	require.NoError(t, err)
+	assert.Equal(t, name, moved.Database)
+	assert.Positive(t, moved.Rows["blobs"], "the move counts the blob among the rows it carried")
+
+	_, _, err = s.GetBlob(ctx, b, m.SHA256)
+	require.ErrorIs(t, err, store.ErrNotFound, "the home holds the blob no more")
+	var left int
+	require.NoError(t, homeDB.QueryRowContext(ctx, `SELECT count(*) FROM blobs`).Scan(&left))
+	assert.Zero(t, left)
+
+	base, err := open(ctx, name)
+	require.NoError(t, err)
+	got, back := getBlob(t, base.(*Store), b, m.SHA256)
+	assert.Equal(t, m, got, "the row as it stood")
+	assert.True(t, bytes.Equal(content, back), "the bytes as they were written")
+}
