@@ -116,6 +116,10 @@ func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID 
 // down: it tells one text a model cannot take from a model that cannot take any.
 const indexProbe = 8
 
+// defaultBatch is how many chunks a pass asks of a database at once when its caller names no figure: a
+// batch of the pending chunks and a page of the chunks that wait for their normalised words.
+const defaultBatch = 256
+
 // IndexResult is what an attempt to embed the pending chunks did. A chunk the provider refused is not
 // an error of the attempt: it stays pending, and the next pass tries it again.
 type IndexResult struct {
@@ -189,7 +193,7 @@ type indexStep struct {
 // before the end; then the result holds what the pass had done.
 func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error) {
 	if batch <= 0 {
-		batch = 256
+		batch = defaultBatch
 	}
 	var total IndexResult
 	err := s.walkDatabases(ctx, "index", func(ctx context.Context, repo store.Store, _ string) error {
@@ -240,7 +244,7 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 		return 0, nil
 	}
 	if page <= 0 {
-		page = 256
+		page = defaultBatch
 	}
 	total := 0
 	err := s.walkDatabases(ctx, "normalised_words", func(ctx context.Context, repo store.Store, _ string) error {
@@ -278,7 +282,7 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 		return indexStep{}, ErrNoEmbeddings
 	}
 	if batch <= 0 {
-		batch = 256
+		batch = defaultBatch
 	}
 	pending, err := repo.ListPendingChunksAfter(ctx, batch, s.chunkIdentity(), after)
 	if err != nil {
