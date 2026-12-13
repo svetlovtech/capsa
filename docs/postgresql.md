@@ -363,12 +363,16 @@ none.
   refuses a copy from a template another session holds. A role without
   `CREATEDB` is refused at the making of a base before anything is written,
   the grant named, and the template is not asked for; a role that has it and a
-  template that cannot be stood read the statements an administrator runs. Two
-  makings at once on an installation without the template both go on: the
-  second finds it made and reads the name again. Nothing fails at the start. A
-  template that stands behind the head of the migrations is left to a start: a
-  base's database is brought to the head at its first open. An administrator
-  runs:
+  template that cannot be stood read the statements an administrator runs. A
+  role with `CREATEDB` and no superuser's right is such a role on the image
+  capsa pins: it makes the template's database and not its extensions, which
+  are not trusted there, and the server answers `42501` (2026-12-13). Its
+  making of a base is refused with the statements and the code, and nothing
+  half-made stands. Two makings at once on an installation without the
+  template both go on: the second finds it made and reads the name again.
+  Nothing fails at the start. A template that stands behind the head of the
+  migrations is left to a start: a base's database is brought to the head at
+  its first open. An administrator runs:
 
   ```
   ALTER ROLE <the role> CREATEDB;
