@@ -325,3 +325,35 @@ func TestAnEmptySourceIsStoredByTheHash(t *testing.T) {
 	assert.Empty(t, back)
 	assert.EqualValues(t, 0, meta.Size)
 }
+
+// Two Documents naming one source: the source is counted stored once — in a plan as in an import, into a
+// bundle that stands and into a fresh one — and a source nowhere is counted for each Document naming it.
+func TestASourceIsCountedStoredOnce(t *testing.T) {
+	svc, _ := newService(t, nil)
+	ctx := t.Context()
+	sum := sumOf([]byte("one file two Documents were read from"))
+	note := func(title string) string {
+		return "---\ntype: Document\ntitle: " + title + "\n" + okf.SourceSHAKey + ": " + sum + "\n" + okf.SourceReaderKey + ": txt\n---\nthe text that was read\n"
+	}
+	plain := writeFiles(t, map[string]string{"one.md": note("One"), "two.md": note("Two")})
+	plan, err := svc.PlanImport(ctx, plain, "docs", ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, plan.SourcesMissing, "a source nowhere is counted for each Document")
+	assert.Zero(t, plan.SourcesStored)
+	st, err := svc.ImportBundle(ctx, "import", plain, "docs", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 2, st.SourcesMissing)
+	assert.Zero(t, st.SourcesStored)
+
+	held := writeFiles(t, map[string]string{"one.md": note("One"), "two.md": note("Two"), SourceName(sum): "one file two Documents were read from"})
+	for _, slug := range []string{"docs", "later"} {
+		plan, err = svc.PlanImport(ctx, held, slug, ImportOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, 1, plan.SourcesStored, "%s: a hash is counted once in a plan", slug)
+		assert.Zero(t, plan.SourcesMissing)
+		st, err = svc.ImportBundle(ctx, "import", held, slug, false, false)
+		require.NoError(t, err)
+		assert.Equal(t, 1, st.SourcesStored, "%s: and once by the import", slug)
+		assert.Zero(t, st.SourcesMissing)
+	}
+}

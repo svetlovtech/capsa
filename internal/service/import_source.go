@@ -46,9 +46,10 @@ func sourceSum(c *okf.Concept) (string, bool) {
 }
 
 // storeSources takes the sources of the directory's Documents back into the store, by the hash. A blob
-// that stands is not written again and is not counted; one the directory holds is written and counted; a
-// Document whose source is in neither is counted missing, and its path is kept for the run's line. With
-// dry nothing is written: the counts say what the import would do.
+// that stands is not written again and is not counted; one the directory holds is written and counted —
+// once a hash, whatever many Documents name it; a Document whose source is in neither is counted missing,
+// and its path is kept for the run's line. With dry nothing is written: the counts say what the import
+// would do.
 func (r *importRun) storeSources(ctx context.Context, dir string, concepts []*okf.Concept, held map[string]bool, dry bool) error {
 	var root *os.Root
 	defer func() {
@@ -56,9 +57,12 @@ func (r *importRun) storeSources(ctx context.Context, dir string, concepts []*ok
 			_ = root.Close()
 		}
 	}()
+	// stored is the hashes this run stored, or would: a hash is counted once, whatever many
+	// Documents name it — as the import counts it when a blob stands.
+	stored := make(map[string]bool)
 	for _, c := range concepts {
 		sum, ok := sourceSum(c)
-		if !ok {
+		if !ok || stored[sum] {
 			continue
 		}
 		if !fresh(r.bundle) { // a bundle nothing stored yet holds no blob
@@ -73,8 +77,9 @@ func (r *importRun) storeSources(ctx context.Context, dir string, concepts []*ok
 		if !held[sum] {
 			r.st.SourcesMissing++
 			r.noSource = append(r.noSource, c.ID)
-			continue
+			continue // a source nowhere is counted for each Document that names it
 		}
+		stored[sum] = true
 		if dry {
 			r.st.SourcesStored++
 			continue
