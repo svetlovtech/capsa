@@ -16,6 +16,10 @@ type Store interface {
 	RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 	AuditAfter(ctx context.Context, since int64, limit int) ([]AuditEntry, error)
 	AuditHead(ctx context.Context) (int64, error)
+	// BundleAuditHead is the greatest number of the audit log's rows of one bundle — zero when it has none. Every
+	// write of a bundle carries its row, so the number moves with a write of that bundle and with nothing else: it is
+	// the key a read of the bundle's lint is answered under. One statement, read from an index at any size.
+	BundleAuditHead(ctx context.Context, bundleID string) (int64, error)
 	FirstChangeSince(ctx context.Context, at time.Time) (seq int64, ok bool, err error)
 	Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error)
 	ChangesOf(ctx context.Context, since int64, limit int, bundleIDs []string, path string) ([]Change, int64, error)
@@ -26,6 +30,9 @@ type Store interface {
 	// naming its database, and the base's row in that database — and never updates.
 	StoreBundle(ctx context.Context, b *Bundle, audit *AuditRow) (*Bundle, error)
 	GetBundle(ctx context.Context, slug string) (*Bundle, error)
+	// BundleSlugs answers the slugs of the bundles of the given ids — the names of bases a row carries as ids. An id
+	// no bundle has is left out; none asked is none answered.
+	BundleSlugs(ctx context.Context, ids []string) (map[string]string, error)
 	ListBundles(ctx context.Context, model string) ([]BundleWithCount, error)
 	// BundleDatabases reads the registry by its databases, a page at a time: one row a database a base of the
 	// caller's lives in, with that base — the first by slug —, by name from the cursor; "" is the home's row, and
@@ -85,7 +92,12 @@ type Store interface {
 	CountNearWaiting(ctx context.Context) (int64, error)
 	ChangeTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []ChangeTick, cut bool, err error)
 	QueryTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []QueryTick, cut bool, err error)
-	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, opts ...SendOption) error
+	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, lowConfidence *bool, opts ...SendOption) error
+	// QueryMisses is the list of what the agents asked and did not find over the window [from, until), in the
+	// given bundles — none given, every bundle — after a cursor (the zero one: from the first row), at most
+	// limit rows: the empty lines first, then the most asked, the newest asked, by the query. Both ends bound
+	// the counts and the page alike: the window is the first page's read's on every page.
+	QueryMisses(ctx context.Context, from, until time.Time, bundleIDs []string, after *QueryMissCursor, limit int) (*QueryMisses, error)
 	RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, error)
 	QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error)
 	QueryByID(ctx context.Context, id int64) (QueryLogEntry, error)

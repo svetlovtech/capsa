@@ -318,7 +318,7 @@ service's decision.
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
 | `links` | `src_id`, `kind`, `dst_id` | the primary key, `links_to_concept` |
-| `audit_log` | `seq`, `at`, `action`, `bundle_id`, `path`, `changed` | the primary key, `audit_of_bundle`, `audit_by_action`, `audit_that_changed`, `audit_of_path` |
+| `audit_log` | `seq`, `at`, `action`, `bundle_id`, `path`, `changed` | the primary key, `audit_of_bundle`, `audit_of_bundle_by_seq`, `audit_by_action`, `audit_that_changed`, `audit_of_path` |
 | `near_edges` | `src_id` with `dst_id`, `embedding_model` | the primary key, `near_edges_to_concept` |
 | `task_notes` | `concept_id` with `id` | the primary key, `task_notes_of_task` |
 | `query_log` | `id`, `at`, `tool`, `mode` | the primary key, `query_log_by_tool`, `query_log_by_mode` |
@@ -958,8 +958,25 @@ search: the search is answered, and its row of the log is missing.
 | `QueryStats` | the fold's counters and the rows after the watermark, one statement | `counters_pkey`, `query_log_pkey` |
 | `FoldQueryLog` | one transaction: the page, the watermark, the counters | `query_log_pkey` |
 | `PruneQueryLog` | `DELETE … WHERE id IN (SELECT id … ORDER BY at, id LIMIT $3)` | `query_log_by_at` |
+| `QueryMisses` | `WHERE at >= $1 AND at < $2`, the bundle filter in the statement: the window's rows grouped by the query, the tool, the mode and the base — the lines whose newest ask found nothing or weakly — the searches behind them, their count and one page, in one statement | `query_log_by_at`, a bitmap |
 
 A limit of zero or less answers no rows on every read.
+
+`QueryMisses` reads the window alone, never the log whole. With 200,000 rows
+over thirty days — 46,531 of them in the seven days asked — it reads the
+window's rows by `query_log_by_at`, a bitmap over 950 heap blocks, sorts them
+on disk (7.4 MB) and groups them into 7,000 lines: a page of 21 and the counts
+in 262 ms, in one statement (2026-12-12, a stand of the image's). The counts
+are of searches: `empty` and `weak` sum how often each line of the list was
+asked, `words` is the lines themselves, and the three are the same from page to
+page: the window is `[from, until)`, the first page's read fixes `until`, and
+every page after is read over the same two bounds — a search logged between two
+pages is on neither page nor in their counts. A fold
+changes no answer — a row folded is still a row — and a prune that took the
+window's oldest rows moves `since`, the oldest row the window holds; two tests
+of the suite pin both. A row keeps the search's own signal, `low_confidence`
+in its `data`: a line is weak by that key alone and by no threshold of the read,
+and a row logged before the key was kept is on the list by an empty ask alone.
 
 `QueryStats` adds up two parts in one statement, so they are one snapshot:
 the counters the fold keeps — rows of `counters`, named `query_log:` and the
@@ -1048,10 +1065,15 @@ keeps its id on the row and names itself in the detail.
 The head of the log is its newest `seq`. A row takes its number under a lock
 held to its commit, so no number is still in flight below the head.
 
+A bundle's head is the newest `seq` of its own rows: every write of a bundle
+carries its row, so it moves with a write of that bundle and with nothing
+else. It is the key a bundle's lint is answered under (docs/design.md §7).
+
 | Method | The statement | The index it reads |
 | --- | --- | --- |
 | `Audit`, `WriteAudit` | one transaction: the audit row | `audit_log_pkey` |
 | `AuditAfter` | `WHERE seq > $1 ORDER BY seq LIMIT $2` | `audit_log_pkey` |
+| `BundleAuditHead` | `SELECT COALESCE(max(seq), 0) FROM audit_log WHERE bundle_id = $1` | `audit_of_bundle_by_seq`, one entry backwards |
 | `Changes`, `ChangesOf` | one statement: the page `WHERE seq > $1 … ORDER BY seq LIMIT $n`, and the head beside it | the page `audit_that_changed`, a concept's rows `audit_of_path`; the head `audit_log_pkey`, backwards |
 | `RecentChanges` | the same page, `ORDER BY seq DESC` | `audit_that_changed`, backwards; `audit_of_bundle` under a restriction, then a sort |
 

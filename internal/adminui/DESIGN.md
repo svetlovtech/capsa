@@ -34,9 +34,9 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 
 | section | routes, and the heading a screen keeps | the task | what it reads |
 |---|---|---|---|
-| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board |
-| Search | `/search` — Search | is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion |
+| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses` |
+| Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries`, `/queries/misses` |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users | is it healthy; a token; a bundle; who signs in as what | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users` |
@@ -65,7 +65,8 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
 offers Find on every screen. A switcher below the introduction connects
-sibling routes. A route change moves focus to the view heading. An unknown
+sibling routes and marks the route's own: **Catalogue · Galaxy · Hygiene · Bases · Review**,
+**The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. A route change moves focus to the view heading. An unknown
 route offers a way home.
 
 Under 760px, Menu opens the sections. Escape returns focus to Menu. Choosing a
@@ -95,6 +96,23 @@ Open work comes from the boards. Refresh requests fresh data. An empty workspace
 offers the administrator a way to create a bundle and tells a member who can
 grant access.
 
+**What the agents asked and did not find** is the memory's gaps made for a
+person — the loop an agent cannot close alone: the searches of the last seven
+days whose newest ask found nothing (`results` at zero) or found weakly — the
+search's own `low_confidence` on the row, never a threshold of the page's — the
+empty first, at most five, from `GET /api/admin/queries/misses`. A row: the
+words, the base as a way to its catalogue — «a deleted base» for one that is
+gone, which is no way anywhere and is never read as every base —, «asked N
+times», what was found and how long ago. The line above the rows says the searches of the window and how
+many of them are on the list: the counts are of searches, so a wording asked
+five times is five of them behind one row, and the sentence reads true beside
+the hook's. The words are the way to read what the search answered: Search
+opens with them in its field and runs them there — the words travel in the
+page's memory, never in the address. «Every one» goes to the whole list, whose
+one home is Search. On Today the card stands third in the first row, beside
+the changes, in sight at 1440×900 without a scroll; a session is answered
+the bases it is given, and a failure of the read is the card's own line.
+
 **The login.** A labelled login and password form with a password visibility
 control and help for the first administrator. The wide layout places the brand
 illustration next to the form. Keep the form in view on a phone.
@@ -118,6 +136,16 @@ chunk (`#chunk-<ord>`). «What the agent gets», closed under a table, is the an
 as `memory_search` shapes it. The query is content: it lives in the page's memory
 alone, never in the address, a link or a history row; the request is
 `GET /api/admin/search?q=`, whose query string carries the text.
+Under the hits stands the one home of **what they asked and did not find**
+(`ui/src/misses.jsx`): the list of Today's card whole, twenty rows and more by
+the cursor, in a window of seven days or thirty — two quiet choices. A row's
+words run on the screen at once, in the leg the search was logged with and in
+its own base — the picker shows the row's —; its base is a way to the catalogue.
+The block is asked when the screen opens, beside the screen's own reads; «More»
+carries the continuation of the page the list ends with, so no page is read
+twice and the last one ends the control; the counts stay the first page's, and
+every page is read in the window the first page fixed. A failure of the block is
+its own line and the screen stands.
 
 ```
 Search
@@ -132,6 +160,10 @@ Word   fts · 6 ms · 4 hits
                   Open in the reader · More like this chunk
      #2   0.404   Cover design …
 ▸ What the agent gets · 1,618 bytes
+WHAT THEY ASKED AND DID NOT FIND       [7 days] 30 days
+12 searches · 2 found nothing · 1 weakly
+when do the proofs have to be checked
+guide · asked 4 times · found nothing · 3 min ago    More
 ```
 
 **Memory — the catalogue** (`/browse`). The bundles with their counts, then a
@@ -169,7 +201,7 @@ not given.
 
 ```
 Memory
-Catalogue · Map · Hygiene · Bases
+Catalogue · Map · Hygiene · Bases · Review
 All bundles   smoke   Prefix [        ]  Type [Every type ▾]  Status [Every status ▾]  [ ] Current only
 Second print run       Dec.     │ Harbor operations
   decisions/second-run           │ A sample project decision …                         [New concept]
@@ -230,6 +262,21 @@ read once and paged on the page, fifty rows a page, errors first. The safe fixes
 are one button behind the dialog, `POST /api/admin/bundles/{slug}/lint/fix` with
 `apply`; no other fix is made here, and the screen describes no rule (`capsa
 lint --rules` does).
+
+**Memory — Review** (`/review`, `/review/<slug>`). What is stale, doubled or
+broken. `/review` is one row a bundle the session is answered the review of —
+the slug, its candidates and the six counts. `/review/<slug>`: the six reasons
+of the review as figures, each a filter (`?reason=<one>`: the URL is the
+filter), over the candidates, twenty a page and more by the cursor the route
+answers; every path is a way to the concept in the catalogue, and under it a
+line a reason — the rule, its name and its figures. `age_days` is «last written
+N days ago»: a figure, never a verdict. Nothing is edited here; the line edits
+and the safe fixes stay on Hygiene, and the screen says so. The answer of
+`GET /api/admin/bundles/{slug}/review` is identifiers and figures alone — no
+title, no description and no line of a body. A screen of its own, and not a
+block on Hygiene: Hygiene reads the lint once and cuts its pages on the page,
+and the review's pages are the server's, by a cursor under a filter of six; on
+a phone Hygiene's tables are cards already.
 
 **Memory — Bases** (`/base`, `/base/<slug>`). An owner's hand on a base, and an
 administrator's. `/base` is one row a base the session owns — the slug, the title,
@@ -503,8 +550,8 @@ Every screen has each of the five.
 
 | the screen | empty | long |
 |---|---|---|
-| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board | five changes before expansion, up to eight tasks |
-| Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle» | a hit's text is the chunk as the agent gets it |
+| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one» |
+| Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
 | Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
@@ -608,7 +655,9 @@ and the switcher), `palette.jsx` with `locator.js`, `app.jsx` (the session and t
 shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
 `search.jsx`, `browse.jsx` with `reader.jsx` (the catalogue, the reader and the
 editor) and `diff.js` (the line diff of two texts, drawn by the compare of the
-versions), `map.jsx`, `hygiene.jsx`, `board.jsx`, `logs.jsx`,
+versions), `map.jsx`, `hygiene.jsx`, `review.jsx`, `board.jsx`, `logs.jsx`, `misses.jsx` (what the agents
+asked and did not find: a card on Today, the whole list on Search) with
+`misses-data.js` (its pages joined in one list, and a row's ask),
 `pulse.jsx`, `state.jsx`, `tokens.jsx`. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces; a screen whose own pieces outgrow
 it has a stylesheet beside it.
@@ -668,7 +717,11 @@ mark whose meaning is not written here is not drawn.
 walks linked notes from the busiest hub. The arms keep adjacent notes together
 where possible. The stable layout makes it possible to compare direct links
 with Near while keeping the same note selected. A label and its star open the
-same reader. Fit restores the full view. Use Map for the force-directed layout.
+same reader. Drag to rotate the camera, Shift-drag to pan and scroll to zoom.
+The arrow keys pan and Shift with an arrow rotates. Fit or Home restores the
+full view. Rotation stops on hover or selection. Motion can be paused and
+starts paused with reduced motion. Full screen keeps the reader beside the
+galaxy on wide displays. Use Map for the force-directed layout.
 The dust behind the graph marks no notes. All interactive stars correspond
 to concepts in the response. No demo records enter the application.
 
@@ -770,7 +823,8 @@ the canvas.
   item has `min-width: 0`, so a wide table never widens the page; the wrap is the
   containing block of a hidden header.
 - Every view has loading, empty and error states with a way forward; a failed
-  request shows the API's `detail` with its status and a retry.
+  request shows the API's `detail` with its status and a retry. A card that is
+  one of several on a screen fails alone: its own line, and the others stand.
 - One question per decision. An action that already confirmed in the console's
   dialog must not hit the leave guard again.
 - A dialog stays while its request is in flight. Every dialog that runs a request

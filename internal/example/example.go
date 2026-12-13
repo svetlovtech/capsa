@@ -1,5 +1,5 @@
-// Package example holds the starter bundle `capsa example` writes: the smoke
-// test's three fictional concepts, as the binary ships them.
+// Package example holds the starter bundle `capsa example` writes: three
+// fictional concepts of a first project, as the binary ships them.
 package example
 
 import (
@@ -13,8 +13,8 @@ import (
 )
 
 // Bundle is the starter bundle: an OKF v0.3 directory — index.md and three
-// concepts under concepts/ — about a fictional monitoring stack. The files are
-// testdata/smoke's; a test holds the two as one.
+// concepts under concepts/ — about a fictional monitoring stack, written to
+// lint to no finding. The files are testdata/smoke's; a test holds the two as one.
 //
 //go:embed index.md concepts
 var Bundle embed.FS

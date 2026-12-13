@@ -1,0 +1,429 @@
+package main
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa"
+)
+
+// watchDoor is a server's import door as a test stands it: it reads every archive whole, keeps what each
+// carried — the names in order, and for a path its bytes — and the query it came with, and answers as the
+// test says. What it keeps is read after close.
+type watchDoor struct {
+	mu       sync.Mutex
+	status   int // 0: 200 and a complete document
+	detail   string
+	answer   func(created int) string
+	hits     int
+	archives [][]string
+	held     []map[string]string
+	queries  []string
+}
+
+// serve is the door.
+func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
+	names, files, err := archiveFiles(r.Body)
+	d.mu.Lock()
+	d.hits++
+	d.archives = append(d.archives, names)
+	d.held = append(d.held, files)
+	d.queries = append(d.queries, r.URL.Query().Encode())
+	status, detail, answer := d.status, d.detail, d.answer
+	d.mu.Unlock()
+	if err != nil {
+		http.Error(w, "the archive was not read", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `{"detail":%q}`, detail)
+		return
+	}
+	if answer != nil {
+		_, _ = fmt.Fprintln(w, answer(len(names)))
+		return
+	}
+	_, _ = fmt.Fprintf(w, `{"concepts":%d,"created":%d,"complete":true}`, len(names), len(names))
+}
+
+// refuse makes the door answer a status with its detail.
+func (d *watchDoor) refuse(status int, detail string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.status, d.detail = status, detail
+}
+
+// document makes the door answer the document a test writes.
+func (d *watchDoor) document(answer func(created int) string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.answer = answer
+}
+
+// kept is what the door was asked: how many times, the names of each archive and the query of each.
+func (d *watchDoor) kept() (hits int, archives [][]string, queries []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.hits, d.archives, d.queries
+}
+
+var watchToken = "mem_not_a_token"
+
+// watchFiles is a vault as a person has it: two notes and what capsa never takes.
+var watchFiles = map[string]string{
+	"a.md":                  "---\ntype: Document\n---\n# A\n\nThe first note.\n",
+	"notes/b.md":            "---\ntype: Document\n---\n# B\n\nThe second note.\n",
+	".obsidian/app.json":    `{"a":1}`,
+	".hidden.md":            "a dot-file\n",
+	"notes/.trash/c.md":     "in the trash\n",
+	"notes/d.conflict.md":   "the store's version of a note\n",
+	"notes/pic.png":         "not markdown\n",
+	"notes/.capsa/keep.txt": "capsa's own directory\n",
+}
+
+// watchStand is a watch against a door of its own: capsa's home an empty directory, the server and a
+// token the only settings, and a folder of the files the test names.
+type watchStand struct {
+	home string
+	door *watchDoor
+	dir  string
+	srv  *httptest.Server
+}
+
+func watchSetup(t *testing.T) *watchStand {
+	t.Helper()
+	root := t.TempDir()
+	previous := capsa.SetHomeLookup(func() (string, error) { return root, nil })
+	t.Cleanup(func() { capsa.SetHomeLookup(previous) })
+	home, err := capsa.DefaultHome()
+	require.NoError(t, err)
+	door := &watchDoor{}
+	srv := httptest.NewServer(http.HandlerFunc(door.serve))
+	t.Cleanup(srv.Close)
+	clearSettings(t)
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+	t.Setenv(serverEnv, srv.URL)
+	t.Setenv(tokenEnv, watchToken)
+	st := &watchStand{home: home, door: door, dir: t.TempDir(), srv: srv}
+	st.put(t, watchFiles)
+	return st
+}
+
+// put writes files under the folder; an empty content removes the file.
+func (st *watchStand) put(t *testing.T, files map[string]string) {
+	t.Helper()
+	for name, data := range files {
+		path := filepath.Join(st.dir, filepath.FromSlash(name))
+		if data == "" {
+			require.NoError(t, os.Remove(path))
+			continue
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	}
+}
+
+// statePath is the state file of the slug.
+func (st *watchStand) statePath() string {
+	return filepath.Join(st.home, watchDirName, "kb.json")
+}
+
+// close ends the door's requests, so what it kept is read whole.
+func (st *watchStand) close() { st.srv.Close() }
+
+// sumOf is the SHA-256 of a file under the folder.
+func (st *watchStand) sumOf(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(st.dir, filepath.FromSlash(name)))
+	require.NoError(t, err)
+	s := sha256.Sum256(data)
+	return hex.EncodeToString(s[:])
+}
+
+// stateOf is the state file's content, and whether it stands.
+func stateOf(t *testing.T, path string) (watchState, bool) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return watchState{}, false
+	}
+	require.NoError(t, err)
+	var st watchState
+	require.NoError(t, json.Unmarshal(data, &st))
+	return st, true
+}
+
+// lastHeld is what the door took at its last request: for a path, its bytes. Nothing yet: nil.
+func (d *watchDoor) lastHeld() map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.held) == 0 {
+		return nil
+	}
+	return d.held[len(d.held)-1]
+}
+
+// archiveFiles reads an import's archive to its end and names its entries in order, with their bytes.
+func archiveFiles(body io.Reader) (names []string, files map[string]string, err error) {
+	zr, err := gzip.NewReader(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	tr := tar.NewReader(zr)
+	files = map[string]string{}
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return names, files, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, nil, err
+		}
+		names = append(names, h.Name)
+		files[h.Name] = string(data)
+	}
+}
+
+// keysOf is a map's keys in order.
+func watchKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// The first pass sends the folder's Markdown alone, as one archive through the import's door, and keeps
+// the hash of each file in capsa's home. A save sends the folder again — the door stores what differs —
+// and a pass with nothing changed sends nothing. A file removed is counted and deprecates nothing: without
+// --prune no request is made.
+func TestWatchOnceSendsTheFolderWhenItDiffers(t *testing.T) {
+	st := watchSetup(t)
+	statePath := st.statePath()
+
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, "", out.stdout, "the watch's lines are diagnostics: stdout stays a script's")
+	assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 0 failed, ")
+	state, ok := stateOf(t, statePath)
+	require.True(t, ok, "the state is written after a pass that succeeded")
+	assert.Equal(t, map[string]string{"a.md": st.sumOf(t, "a.md"), "notes/b.md": st.sumOf(t, "notes/b.md")}, state.Files)
+	assert.Equal(t, int64(0), state.Cursor)
+
+	// A note saved: one file differs, and the archive is the folder whole.
+	st.put(t, map[string]string{"a.md": "---\ntype: Document\n---\n# A\n\nThe first note, saved again.\n"})
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 1 sent, 1 unchanged, 0 failed, ")
+
+	// Nothing changed: no request, and the line says so.
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 2 unchanged, 0 failed, ")
+
+	// A dry run after a save: the change is reported and nothing is sent.
+	st.put(t, map[string]string{"notes/b.md": "---\ntype: Document\n---\n# B\n\nThe second note, edited.\n"})
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--dry-run")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 1 sent, 1 unchanged, 0 failed, ")
+
+	// A file removed: gone, counted, and nothing deprecated — no request without --prune. The edit the
+	// dry run reported went with it: nothing of it was sent for.
+	st.put(t, map[string]string{"notes/b.md": ""})
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 1 unchanged, 0 failed, 1 gone, ")
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 1 unchanged, 0 failed, ")
+
+	st.close()
+	hits, archives, queries := st.door.kept()
+	assert.Equal(t, 2, hits, "nothing is sent when nothing differs and when a file is only gone")
+	assert.Equal(t, [][]string{{"a.md", "notes/b.md"}, {"a.md", "notes/b.md"}}, archives,
+		"each archive is the folder's Markdown whole: never a dot-path, the trash, a conflict's file or a picture")
+	assert.Equal(t, []string{"", ""}, queries, "without --prune the door is asked to prune nothing")
+	state, ok = stateOf(t, statePath)
+	require.True(t, ok)
+	assert.Equal(t, []string{"a.md"}, watchKeys(state.Files), "a file gone from the folder is dropped from the state")
+}
+
+// With --prune a file gone from the folder is a request with the flag: the door takes from the store what
+// the folder no longer holds, as `capsa import --prune` does.
+func TestWatchPruneAsksTheDoorForWhatTheFolderLost(t *testing.T) {
+	st := watchSetup(t)
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	st.put(t, map[string]string{"notes/b.md": ""})
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once", "--prune")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 1 unchanged, 0 failed, 1 gone, ")
+	st.close()
+	_, archives, queries := st.door.kept()
+	assert.Equal(t, []string{"", "prune=true"}, queries)
+	assert.Equal(t, [][]string{{"a.md", "notes/b.md"}, {"a.md"}}, archives)
+}
+
+// The watch is a client alone and its flags are answered first: no server named is a usage error naming
+// the setting, and so are a slug that is not one's and an interval that is not a duration's. A token the
+// server refuses ends the watch with the line to run and leaves the state as it stood; a server not
+// reached, or a refusal of the files, is the pass's error — the state is not written, for what was not
+// stored must be sent again.
+func TestWatchRefusals(t *testing.T) {
+	t.Run("no server named", func(t *testing.T) {
+		clearSettings(t)
+		t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+		// As `capsa import` answers it: the configuration's refusal, naming the setting.
+		code, out := runArgs(t, "watch", "--dir", t.TempDir(), "--slug", "kb", "--once")
+		asImport, importOut := runArgs(t, "import", "--dir", t.TempDir(), "--slug", "kb")
+		assert.Equal(t, asImport, code, out.stderr)
+		assert.Equal(t, exitFail, code, importOut.stderr)
+		assert.Contains(t, out.stderr, serverEnv)
+	})
+	t.Run("a database alone is no door", func(t *testing.T) {
+		clearSettings(t)
+		t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+		t.Setenv(databaseEnv, "postgres://"+closedPort(t)+"/capsa")
+		code, out := runArgs(t, "watch", "--dir", t.TempDir(), "--slug", "kb", "--once")
+		assert.Equal(t, exitUsage, code, out.stderr)
+		assert.Contains(t, out.stderr, serverEnv)
+	})
+	t.Run("the flags", func(t *testing.T) {
+		st := watchSetup(t)
+		st.close()
+		for _, args := range [][]string{
+			{"--interval", "0"},
+			{"--interval", "soon"},
+			{"--slug", "not/a/slug"},
+			{"--from", "notmuch"},
+		} {
+			code, _ := runArgs(t, append([]string{"watch", "--dir", st.dir, "--slug", "kb", "--once"}, args...)...)
+			assert.Equal(t, exitUsage, code, args)
+		}
+		code, _ := runArgs(t, "watch", "--once")
+		assert.Equal(t, exitUsage, code)
+	})
+	t.Run("no token", func(t *testing.T) {
+		st := watchSetup(t)
+		st.close()
+		t.Setenv(tokenEnv, "")
+		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		assert.Equal(t, exitUsage, code)
+		assert.Contains(t, out.stderr, tokenEnv)
+		assert.NoFileExists(t, st.statePath())
+	})
+	t.Run("a folder that is not there", func(t *testing.T) {
+		st := watchSetup(t)
+		st.close()
+		code, out := runArgs(t, "watch", "--dir", filepath.Join(st.dir, "elsewhere"), "--slug", "kb", "--once")
+		assert.Equal(t, exitFail, code)
+		assert.Contains(t, out.stderr, "watch kb:")
+	})
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(fmt.Sprintf("the token refused with %d", status), func(t *testing.T) {
+			st := watchSetup(t)
+			code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+			require.Equal(t, exitOK, code, out.stderr)
+			before, err := os.ReadFile(st.statePath())
+			require.NoError(t, err)
+			// A save after the token went bad: nothing is stored, and the state says so at the next start.
+			st.put(t, map[string]string{"a.md": "---\ntype: Document\n---\n# A\n\nSaved after the token ran out.\n"})
+			st.door.refuse(status, "")
+			code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+			st.close()
+			assert.Equal(t, exitFail, code, out.stderr)
+			assert.Contains(t, out.stderr, "capsa token create --name watch --scopes write")
+			assert.Contains(t, out.stderr, fmt.Sprintf("the server answers %d for the token in %s", status, tokenEnv))
+			after, err := os.ReadFile(st.statePath())
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "the state stands as it was: what was not stored is sent again")
+			hits, _, _ := st.door.kept()
+			assert.Equal(t, 2, hits)
+		})
+	}
+	t.Run("a bundle the store does not hold", func(t *testing.T) {
+		st := watchSetup(t)
+		// The door's own answer to a slug it does not hold — and to one outside a token's list.
+		st.door.refuse(http.StatusNotFound, "capsa: bundle not found: kb")
+		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		assert.Equal(t, exitFail, code, out.stderr)
+		assert.Contains(t, out.stderr, "the store holds no bundle kb for this token")
+		assert.Contains(t, out.stderr, "capsa import --dir DIR --slug kb")
+		assert.Contains(t, out.stderr, "/api/admin/bundles")
+		assert.Contains(t, out.stderr, "(capsa: bundle not found: kb)")
+		assert.NoFileExists(t, st.statePath(), "the state is written after a pass that succeeded alone")
+		// The bundle made: the next pass goes in as on any first pass.
+		st.door.refuse(0, "")
+		code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		st.close()
+		require.Equal(t, exitOK, code, out.stderr)
+		assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 0 failed, ")
+		hits, archives, _ := st.door.kept()
+		assert.Equal(t, 2, hits)
+		assert.Equal(t, []string{"a.md", "notes/b.md"}, archives[1])
+	})
+	t.Run("the files refused", func(t *testing.T) {
+		st := watchSetup(t)
+		st.door.refuse(http.StatusUnprocessableEntity, "a line looks like a secret")
+		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		st.close()
+		assert.Equal(t, exitFail, code)
+		assert.Contains(t, out.stderr, "a line looks like a secret")
+		assert.NoFileExists(t, st.statePath(), "the state is written after a pass that succeeded alone")
+	})
+	t.Run("the server not reached", func(t *testing.T) {
+		st := watchSetup(t)
+		st.close()
+		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		assert.Equal(t, exitFail, code)
+		assert.Contains(t, out.stderr, "is not reached")
+		assert.NoFileExists(t, st.statePath())
+	})
+}
+
+// What the door did not store as the folder has them is said by the door's own counts — a change made in
+// capsa stands. The route's document carries counts and never a path, and neither does the line.
+func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
+	st := watchSetup(t)
+	st.door.document(func(int) string { return `{"concepts":2,"created":1,"kept":1,"complete":true}` })
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 1 failed, ")
+	assert.Contains(t, out.stderr, "watch kb: the store did not take them as the folder has them: 1 kept (changed in capsa "+
+		"since the last import), 0 in conflict, 0 held by a live lease")
+	assert.NotContains(t, out.stderr, "The first note.", "no content reaches a line")
+	// A prune the door refused above its tenth is no failed pass: the files are stored, and the refusal is said.
+	st.door.document(func(int) string {
+		return `{"concepts":1,"created":1,"complete":true,"prune":{"of":20,"deleted":0,"would_delete":15,"needs_yes":true}}`
+	})
+	st.put(t, map[string]string{"notes/b.md": ""})
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once", "--prune")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "the prune took nothing: 15 would go, more than a tenth of what an import gave")
+	state, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+	assert.Equal(t, []string{"a.md"}, watchKeys(state.Files))
+}

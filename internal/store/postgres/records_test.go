@@ -263,10 +263,10 @@ func TestThePulseOnPostgreSQL(t *testing.T) {
 	assert.Empty(t, ticks, "nothing at or since a time to come")
 
 	for range 3 {
-		require.NoError(t, s.QueryLog(ctx, "tok", "memory_search", "a search", alpha.ID, "vector", 0, 1, nil, nil))
+		require.NoError(t, s.QueryLog(ctx, "tok", "memory_search", "a search", alpha.ID, "vector", 0, 1, nil, nil, nil))
 	}
-	require.NoError(t, s.QueryLog(ctx, "tok", "memory_search", "a search", beta.ID, "vector", 0, 2, nil, nil))
-	require.NoError(t, s.QueryLog(ctx, "tok", "memory_search", "a search", "", "vector", 0, 3, nil, nil))
+	require.NoError(t, s.QueryLog(ctx, "tok", "memory_search", "a search", beta.ID, "vector", 0, 2, nil, nil, nil))
+	require.NoError(t, s.QueryLog(ctx, "tok", "memory_search", "a search", "", "vector", 0, 3, nil, nil, nil))
 	queries, cut, err := s.QueryTicks(ctx, since, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, queries, 5)

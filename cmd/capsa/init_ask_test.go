@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -238,8 +239,76 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 	}
 }
 
+// lowHeldPort is a port a listener of the test's own holds until the test ends, below where the systems'
+// ephemeral ports begin, with a free one among the initFreePorts after it. A port taken on `:0` is never
+// among those: where the OS hands its ephemeral ports out in order, it is the very one the setup proposes
+// after a port taken the same way — and refused as the one capsa answers on.
+func lowHeldPort(t *testing.T) string {
+	t.Helper()
+	for p := 20000; p < 20064; p++ {
+		l, err := net.Listen("tcp", net.JoinHostPort(loopbackHost, strconv.Itoa(p)))
+		if err != nil {
+			continue // another server's on this host, or one the OS keeps
+		}
+		if initFreePort(t.Context(), strconv.Itoa(p)) == strconv.Itoa(p) {
+			_ = l.Close()
+			continue
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return strconv.Itoa(p)
+	}
+	require.FailNow(t, "no port to hold", "each of the ports 20000 to 20063 is taken, or has none free after it")
+	return ""
+}
+
 // The address is built in memory: the password is escaped as a URL escapes it and read back whole; to
 // another host the connection verifies a certificate, and the loopback carries no such demand.
+// Where Compose is the way, the port the database is published on is asked when another server holds it and
+// no flag named it: the first free one is proposed, and the answer sets the port — before anything is written.
+// A container of the home's own holds it on a rerun: nothing is asked. The test holds the port.
+func TestInitSetupAsksTheDatabasePortAnotherServerHolds(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	taken := lowHeldPort(t)
+	http := freePort(t)
+	useDockerPath(t, true)
+	t.Setenv("PATH", clientsPath(t))
+	unchanged := func(string) bool { return false }
+	proposed := initFreePort(t.Context(), taken)
+	require.NotEqual(t, taken, proposed, "a port after the one that is taken is free")
+
+	var ask initAsker
+	prev := initAsk
+	initAsk = func(<-chan os.Signal) initAsker { return ask }
+	t.Cleanup(func() { initAsk = prev })
+
+	// Another server holds the port.
+	var out bytes.Buffer
+	ask = scripted("\n"+proposed+"\n\n\n\n", &out)
+	in := &initOptions{httpPort: http, databasePort: taken}
+	require.NoError(t, in.setup(context.Background(), &fakeDocker{foreign: true}, filepath.Join(home, initEnvName), unchanged))
+	assert.True(t, in.docker)
+	assert.Equal(t, proposed, in.databasePort, "the answer sets the port the database is published on")
+	assert.Equal(t, http, in.httpPort)
+	assert.Contains(t, out.String(), "port "+taken+" is taken: the port the database is published on, on "+loopbackHost+" ["+proposed+"]: ")
+
+	// The home's own container holds it: a rerun keeps its server, and nothing is asked.
+	out.Reset()
+	ask = scripted("\n\n\n\n", &out)
+	in = &initOptions{httpPort: http, databasePort: taken}
+	require.NoError(t, in.setup(context.Background(), &fakeDocker{}, filepath.Join(home, initEnvName), unchanged))
+	assert.True(t, in.docker)
+	assert.Equal(t, taken, in.databasePort)
+	assert.NotContains(t, out.String(), "the database is published on")
+
+	// An answer that is the port capsa answers on is refused, and asked again.
+	out.Reset()
+	ask = scripted("\n"+http+"\n"+proposed+"\n\n\n\n", &out)
+	in = &initOptions{httpPort: http, databasePort: taken}
+	require.NoError(t, in.setup(context.Background(), &fakeDocker{foreign: true}, filepath.Join(home, initEnvName), unchanged))
+	assert.Equal(t, proposed, in.databasePort)
+	assert.Contains(t, out.String(), "a port is 1 to 65535, free on "+loopbackHost+", and not the one capsa answers on\n")
+}
+
 func TestInitAskAddressIsBuiltInMemory(t *testing.T) {
 	address, err := initAskAddress("127.0.0.1", "5432", "postgres", "postgres", askSecret)
 	require.NoError(t, err)

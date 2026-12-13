@@ -18,10 +18,11 @@ The brief, in this order:
 1. The token: its name, and the bundles it may read.
 2. The open and the in-progress tasks of the bundle named: a path, a status, and the time of the last change or of the claim.
 3. The last changes of the token's reach, newest first: an age, a kind, a path and the actor.
-4. The parts that could not be read, each with a class of why.
-5. The last line: where the resume skill is ([skills/capsa-resume/SKILL.md](../skills/capsa-resume/SKILL.md)).
+4. What the agents asked in the last seven days and did not find — when there is one: the counts of the window and the first words of the list, each with how often it was asked. With `--format json` it is the object `unanswered`; nothing when every search found something.
+5. The parts that could not be read, each with a class of why.
+6. The last line: where the resume skill is ([skills/capsa-resume/SKILL.md](../skills/capsa-resume/SKILL.md)).
 
-Identifiers and times alone: never a body, a note, a title or a query.
+Identifiers and times alone — never a body, a note or a title — with the one exception of the words a search asked by: a search that found nothing is in the brief for the agent to store what is missing, and the whole list is `GET /api/v1/queries/misses` ([docs/api.md](api.md)).
 
 | Flag | Default | What it does |
 |---|---|---|

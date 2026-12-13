@@ -326,7 +326,7 @@ func TestWithTheSettingOnARefreshedRecordStandsInBothRows(t *testing.T) {
 	s := ownBaseOf(t)
 	svc, home, p := s.svc, s.home, s.p
 	ctx := t.Context()
-	const title, renamed = `title: "Capsa smoke bundle"`, `title: "Capsa smoke bundle, renamed"`
+	const title, renamed = `title: "Harbor: a starter project"`, `title: "Harbor: a starter project, renamed"`
 	changed := t.TempDir() + "/smoke"
 	require.NoError(t, os.CopyFS(changed, os.DirFS("testdata/smoke")))
 	index, err := os.ReadFile(changed + "/index.md")
@@ -351,7 +351,7 @@ func TestWithTheSettingOnARefreshedRecordStandsInBothRows(t *testing.T) {
 	assert.Contains(t, own["index.md"], renamed)
 	b, err := home.GetBundle(ctx, "own")
 	require.NoError(t, err)
-	assert.Equal(t, "Capsa smoke bundle, renamed", b.Title, "the home's row")
+	assert.Equal(t, "Harbor: a starter project, renamed", b.Title, "the home's row")
 	dsn, err := postgres.InDatabase(p.URL, b.Database)
 	require.NoError(t, err)
 	database, err := postgres.Open(dsn)
