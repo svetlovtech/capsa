@@ -265,7 +265,6 @@ func (s *Service) countReads(ctx context.Context, repo store.Store, deltas []sto
 // rounded is a figure to readDecimals: the store keeps integers, and a figure answered with more digits would claim
 // a precision the counts do not have.
 func rounded(v float64) float64 {
-	const ten = 10
-	scale := math.Pow(ten, readDecimals)
+	scale := math.Pow(10, readDecimals)
 	return math.Round(v*scale) / scale
 }
