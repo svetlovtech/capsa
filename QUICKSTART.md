@@ -12,11 +12,12 @@ curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/inst
 capsa vX.Y.Z for linux/amd64 -> ~/.local/bin/capsa
 downloading capsa_X.Y.Z_linux_amd64.tar.gz
 installed ~/.local/bin/capsa
+note: ~/.local/bin is not on your PATH — add it: export PATH="~/.local/bin:$PATH"
 capsa X.Y.Z runs
 next: capsa doctor --fix   (CAPSA_DATABASE_URL names the database; settings are CAPSA_* variables)
 ```
 
-`X.Y.Z`, `linux` and `amd64` are whatever the release and your system say; the binary goes to `/usr/local/bin` where you may write it.
+`X.Y.Z`, `linux` and `amd64` are whatever the release and your system say; the binary goes to `/usr/local/bin` where you may write it. The `note:` line comes when `~/.local/bin` is not on your PATH: run the `export` it shows.
 
 ## 2. Write a small example
 
