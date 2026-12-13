@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -160,12 +161,8 @@ func (p *baseStores) dropped(ctx context.Context, o *openStore, name string) boo
 
 // toBack marks a name the most recently used: the caller holds the lock, and the name is open.
 func (p *baseStores) toBack(name string) {
-	for i, n := range p.order {
-		if n == name {
-			copy(p.order[i:], p.order[i+1:])
-			p.order[len(p.order)-1] = name
-			return
-		}
+	if i := slices.Index(p.order, name); i >= 0 {
+		p.order = append(slices.Delete(p.order, i, i+1), name)
 	}
 }
 
@@ -221,7 +218,7 @@ func (p *baseStores) closeIdle(since time.Time) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	closed := 0
-	for _, name := range append([]string(nil), p.order...) {
+	for _, name := range slices.Clone(p.order) {
 		if !p.open[name].used.Before(since) || p.open[name].held > 0 {
 			continue
 		}
@@ -236,7 +233,7 @@ func (p *baseStores) closeAll() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var errs []error
-	for _, name := range append([]string(nil), p.order...) {
+	for _, name := range slices.Clone(p.order) {
 		if err := p.close(name); err != nil {
 			errs = append(errs, err)
 		}
@@ -261,11 +258,8 @@ func (p *baseStores) close(name string) error {
 // forget takes a name out of the registry: the caller holds the lock, and the name is open.
 func (p *baseStores) forget(name string) {
 	delete(p.open, name)
-	for i, n := range p.order {
-		if n == name {
-			p.order = append(p.order[:i], p.order[i+1:]...)
-			return
-		}
+	if i := slices.Index(p.order, name); i >= 0 {
+		p.order = slices.Delete(p.order, i, i+1)
 	}
 }
 

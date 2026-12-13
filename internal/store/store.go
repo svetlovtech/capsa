@@ -189,6 +189,13 @@ type Store interface {
 	// read nothing of r. A base whose row does not stand is ErrNotFound; one that moved is ErrMoved.
 	PutBlob(ctx context.Context, b *Bundle, sha256 string, size int64, mediaType string, r io.Reader, audit *AuditRow) (*BlobMeta, error)
 	// BlobMeta answers a blob's row without its bytes. An unknown blob of the base is ErrNotFound.
+	// PutBlobConcept is PutBlob and one concept's write in ONE transaction: the file, the concept with what hangs
+	// under it and its own audit row land together, or nothing of them does — a concept its options refuse takes
+	// the file back with it, its audit row among it. The blob is PutBlob's (the same bytes again answer the row
+	// that stands and read nothing of r) and the concept is UpsertConceptIn's, under the options of its own
+	// write. One round: a concept that moved on under an unchecked write answers VersionConflictError, and the
+	// caller sends the whole write again. The write's handoff is asked before a byte is read.
+	PutBlobConcept(ctx context.Context, b *Bundle, sha256 string, size int64, mediaType string, r io.Reader, audit *AuditRow, w ConceptWrite, actor string) (*BlobMeta, UpsertConceptResult, error)
 	BlobMeta(ctx context.Context, b *Bundle, sha256 string) (*BlobMeta, error)
 	// GetBlob answers a blob's bytes as they were written — a stream over the driver's binary COPY of the row,
 	// never the bytes held whole — beside its row. The caller closes the stream, and the connection it reads on

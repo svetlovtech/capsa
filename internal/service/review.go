@@ -203,15 +203,6 @@ func carriesRule(c *ReviewCandidate, rule string) bool {
 	return slices.ContainsFunc(c.Reasons, func(f ReviewFinding) bool { return f.Rule == rule })
 }
 
-// ReviewNames is the name of every reason of a review, in their order: the catalog's schema names them.
-func ReviewNames() []string {
-	names := make([]string, len(reviewReasons))
-	for i, r := range reviewReasons {
-		names[i] = string(r.reason)
-	}
-	return names
-}
-
 // ReviewPlace is a reason's rule's place in reviewReasons: 0 for the first; -1 for a rule that is none.
 // A page of a review is placed by it and by the path — a ranked list is not ordered by the path alone.
 func ReviewPlace(rule string) int {

@@ -380,6 +380,45 @@ func WrapDocument(id, dir string, raw []byte, now time.Time) *Concept {
 	return c
 }
 
+// SourceSHAKey and SourceReaderKey are a Document's keys for the file its text was read from: the SHA-256 of
+// the source's bytes as they were stored, and the name of the reader that made the text. A source comes back
+// by its hash; the two are what ties a Document to its file.
+const (
+	SourceSHAKey    = "x-capsa-source-sha256"
+	SourceReaderKey = "x-capsa-source-reader"
+)
+
+// FileReader is what `generated.by` names when a Document was made from a file's text: the door that stored the
+// file, never a model.
+const FileReader = "process:file"
+
+// WrapSource turns a document's text — as a reader answers it — into a Document, as WrapDocument does a plain
+// file's: a title, a description from the first prose line, `generated` by the door that stored the file, and
+// the source's hash and the reader's name in the frontmatter. The text is the body as it is. An empty title is
+// the path's base.
+func WrapSource(id, dir, title, text, sha256, reader string, now time.Time) *Concept {
+	if title == "" {
+		title = path.Base(id)
+	}
+	fm := map[string]any{
+		"type":          DocumentType,
+		"title":         title,
+		"description":   firstProseLine(text),
+		"status":        StatusStable,
+		"generated":     map[string]any{"by": FileReader, "at": now.UTC().Format(time.RFC3339)},
+		SourceSHAKey:    sha256,
+		SourceReaderKey: reader,
+	}
+	head, _ := yaml.Marshal(fm)
+	content := "---\n" + string(head) + "---\n\n" + strings.TrimPrefix(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	c, err := ParseConcept(id, dir, []byte(content))
+	if err != nil {
+		// A synthesized frontmatter with plain values cannot fail to parse.
+		panic("okf: wrap source: " + err.Error())
+	}
+	return c
+}
+
 // firstProseLine is the first line of the body that reads as text: not blank, not a heading, not a table row, not code, cut to 200 runes.
 func firstProseLine(text string) string {
 	inFence := false

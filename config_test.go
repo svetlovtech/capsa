@@ -82,7 +82,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_INDEX_BUILD_MEM",
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
@@ -205,6 +205,25 @@ func TestFileMaxConfig(t *testing.T) {
 			assert.Contains(t, refusal(t, map[string]string{"CAPSA_FILE_MAX_MB": tc.mb}), tc.want)
 		})
 	}
+}
+
+// CAPSA_TEXT_PDF_COMMAND names the program that reads a PDF's text: its words apart. Unset and blank are no
+// reader — a PDF is stored as written.
+func TestTextPDFCommandConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.TextPDFCommand, "unset is no PDF reader")
+
+	t.Setenv("CAPSA_TEXT_PDF_COMMAND", "   ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.TextPDFCommand, "blank is no PDF reader")
+
+	t.Setenv("CAPSA_TEXT_PDF_COMMAND", "pdftotext -layout - -")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pdftotext", "-layout", "-", "-"}, cfg.TextPDFCommand)
 }
 
 // The memory of the vector index's build is empty — the server's own value stands — or a number and its unit, read

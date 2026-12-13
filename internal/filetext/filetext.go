@@ -114,6 +114,11 @@ type Options struct {
 	// shell. Empty: pdftotext -layout - - when pdftotext is on the path, and
 	// otherwise no PDF is read (ErrNoPDFReader).
 	PDFCommand []string
+	// NoPDFReader reads no PDF whatever stands on the path: the administrator
+	// named no command, and the door that stores the file answers so rather
+	// than read by a program nobody chose. It wins over pdftotext on the path,
+	// and PDFCommand over it.
+	NoPDFReader bool
 	// PDFTimeout is how long the command may run; zero is the package's default.
 	PDFTimeout time.Duration
 	// PDFMaxBytes is the largest text the command may answer, the rest cut and
