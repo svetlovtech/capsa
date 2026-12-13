@@ -53,7 +53,7 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 		}
 		// lines is the page's, and keys the tasks among them: their hash
 		// is read once the page is walked.
-		var lines []*ConceptVectors
+		var lines []*conceptVectors
 		var keys []string
 		for i := range page {
 			line := s.vectorsLineOf(&page[i])
@@ -92,7 +92,7 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 // hashAsExported sets a task's hash to the bytes its export writes: its
 // file carries the rank as x-capsa-rank, a line the stored content may
 // lack, and the import hashes what it stores. One read for the page's tasks.
-func (s *Service) hashAsExported(ctx context.Context, repo store.Store, lines []*ConceptVectors, keys []string) error {
+func (s *Service) hashAsExported(ctx context.Context, repo store.Store, lines []*conceptVectors, keys []string) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -126,15 +126,15 @@ func (s *Service) inputHash(heading, text, title string) string {
 // vectorsLineOf is a concept's line: its content's hash as stored, and a
 // record a chunk the identity made — the hash of the text it was embedded
 // as (inputHash) and the vector.
-func (s *Service) vectorsLineOf(c *store.ConceptChunks) *ConceptVectors {
-	line := &ConceptVectors{Path: c.Path, Hash: c.Hash}
+func (s *Service) vectorsLineOf(c *store.ConceptChunks) *conceptVectors {
+	line := &conceptVectors{Path: c.Path, Hash: c.Hash}
 	for i := range c.Chunks {
 		if len(c.Chunks[i].Vector) == 0 {
 			continue // the identity's chunks alone are in the page
 		}
-		line.Chunks = append(line.Chunks, VectorRecord{Ord: c.Chunks[i].Ord,
-			Input: s.inputHash(c.Chunks[i].Heading, c.Chunks[i].Text, c.Title),
-			V:     encodeVector(c.Chunks[i].Vector)})
+		line.Chunks = append(line.Chunks, vectorRecord{Ord: c.Chunks[i].Ord,
+			InputHash: s.inputHash(c.Chunks[i].Heading, c.Chunks[i].Text, c.Title),
+			V:         encodeVector(c.Chunks[i].Vector)})
 	}
 	return line
 }
@@ -180,7 +180,7 @@ type VectorsOutcome struct {
 // No provider, another identity than the configured one, another format:
 // skipped, and said why.
 func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out VectorsOutcome, err error) {
-	vr, err := OpenVectors(filepath.Join(dir, VectorsFile))
+	vr, err := openVectors(filepath.Join(dir, VectorsFile))
 	switch {
 	case errors.Is(err, ErrNoVectorsFile):
 		// The import of every directory without a sidecar, with a model or
@@ -204,15 +204,15 @@ func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out Vect
 	}
 	defer done()
 	identity := s.chunkIdentity()
-	if vr.Header.Identity != identity || vr.Header.Dim != s.embedDim() {
+	if vr.header.Identity != identity || vr.header.Dim != s.embedDim() {
 		// Both are quoted: the sidecar's identity is a file's, and a control
 		// character in it must move no terminal.
-		return vectorsSkipped(fmt.Sprintf("another identity: %q, the width %d; the configured one is %q", vr.Header.Identity, vr.Header.Dim, identity)), nil
+		return vectorsSkipped(fmt.Sprintf("another identity: %q, the width %d; the configured one is %q", vr.header.Identity, vr.header.Dim, identity)), nil
 	}
 	st, err := s.takeVectors(ctx, repo, slug, identity, vr)
 	out.VectorStats = st
-	out.Refused += vr.Refused
-	out.Note = vr.Note
+	out.Refused += vr.refused
+	out.Note = vr.note
 	return out, err
 }
 
@@ -228,7 +228,7 @@ func vectorsSkipped(why string) VectorsOutcome {
 // vectors to store, awaited when it has none or the reading ended — the last
 // write of the sequence is awaited (doc.go). A run that stops leaves what it
 // stored; the rest is pending, and the next import or `capsa index` finishes it.
-func (s *Service) takeVectors(ctx context.Context, repo store.Store, slug, identity string, vr *VectorsReader) (st VectorStats, err error) {
+func (s *Service) takeVectors(ctx context.Context, repo store.Store, slug, identity string, vr *vectorsReader) (st VectorStats, err error) {
 	send := func(reqs [][]store.ConceptVectorsIn, awaited bool) error {
 		for i := range reqs {
 			set, err := repo.StoreChunkVectors(ctx, identity, reqs[i], awaited && i == len(reqs)-1)
@@ -269,7 +269,7 @@ func (s *Service) takeVectors(ctx context.Context, repo store.Store, slug, ident
 
 // readVectorPage reads the next page of the sidecar: whole lines, until
 // sidecarVectorsPage vectors are read or the reading ends.
-func readVectorPage(vr *VectorsReader) (page []*ConceptVectors, err error) {
+func readVectorPage(vr *vectorsReader) (page []*conceptVectors, err error) {
 	n := 0
 	for n < sidecarVectorsPage {
 		line, err := vr.Next()
@@ -317,7 +317,7 @@ func splitVectorPage(in []store.ConceptVectorsIn) (out [][]store.ConceptVectorsI
 // one read — and says of each record whether it is the stored chunk's: the
 // vectors to store, and the counts. A concept the bundle does not have is
 // stale, as one whose content moved is.
-func (s *Service) matchVectorPage(ctx context.Context, repo store.Store, slug, identity string, page []*ConceptVectors) (in []store.ConceptVectorsIn, st VectorStats, err error) {
+func (s *Service) matchVectorPage(ctx context.Context, repo store.Store, slug, identity string, page []*conceptVectors) (in []store.ConceptVectorsIn, st VectorStats, err error) {
 	keys := make([]string, len(page))
 	for i := range page {
 		keys[i] = slug + "/" + page[i].Path
@@ -345,7 +345,7 @@ func (s *Service) matchVectorPage(ctx context.Context, repo store.Store, slug, i
 // is not there, or whose content moved: stale, all of it. A record whose
 // ordinal the concept does not have: refused. It answers the vectors to
 // store and the counts.
-func (s *Service) matchVectors(line *ConceptVectors, stored *store.ConceptChunks, identity string) (store.ConceptVectorsIn, VectorStats) {
+func (s *Service) matchVectors(line *conceptVectors, stored *store.ConceptChunks, identity string) (store.ConceptVectorsIn, VectorStats) {
 	var in store.ConceptVectorsIn
 	var st VectorStats
 	if stored == nil || stored.Hash != line.Hash {
@@ -361,7 +361,7 @@ func (s *Service) matchVectors(line *ConceptVectors, stored *store.ConceptChunks
 		switch {
 		case !ok:
 			st.Refused++
-		case s.inputHash(c.Heading, c.Text, stored.Title) != r.Input:
+		case s.inputHash(c.Heading, c.Text, stored.Title) != r.InputHash:
 			st.Stale++
 		case c.Model == identity:
 			st.Kept++
