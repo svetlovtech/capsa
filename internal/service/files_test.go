@@ -181,3 +181,138 @@ func TestAFileOverAClaimedTaskIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, store.BlobSizes{}, n, "no blob")
 }
+
+// withoutSources is an export's tree without the sources under files/: the directory of one who copied a
+// bundle's files and not its originals. A Document imported from it stands without its source.
+func withoutSources(tree map[string][]byte) map[string]string {
+	out := map[string]string{}
+	for rel, data := range tree {
+		if top, _, _ := strings.Cut(rel, string(filepath.Separator)); data != nil && top != SourceDir {
+			out[rel] = string(data)
+		}
+	}
+	return out
+}
+
+// rewritten names the files under dir whose bytes are not those of before: written again, or new.
+func rewritten(t *testing.T, dir string, before map[string][]byte) []string {
+	t.Helper()
+	var out []string
+	for rel, data := range treeOf(t, dir) {
+		if old, had := before[rel]; data != nil && (!had || !bytes.Equal(old, data)) {
+			out = append(out, rel)
+		}
+	}
+	return out
+}
+
+// The same file stored again through the door over a concept that stands under its path. Over a Document that
+// holds its source the write is no change, as it always was: the version stands, the feed names nothing and a
+// mirror's window writes nothing. Over a Document whose source the store does not hold — imported without
+// files/<sha256> — and over a Note that names no source, the write is a change: the concept takes a version,
+// the feed names its write by the path and never by the blob's own row, and the window carries the file and
+// the source to the mirror. Once the store holds the source, the next write of the same file is no change.
+func TestTheSameFileAgainIsAChangeWhileTheStoreDoesNotHoldItsSource(t *testing.T) {
+	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
+	sum := sumOf(content)
+	source := SourceName(sum)
+	for _, tc := range []struct {
+		name string
+		// stands lays under docs/deploy the concept the door's write meets.
+		stands func(t *testing.T, f serviceFixture)
+		// version is what the door answers, fed the kinds the feed names since the cursor and carried the
+		// files of the mirror the window writes.
+		version int
+		fed     []string
+		carried []string
+	}{
+		{
+			name: "a Document holding its source",
+			stands: func(t *testing.T, f serviceFixture) {
+				_, err := putFile(f, "docs/deploy.txt", "text/plain", "The deploy flow", content, bytes.NewReader(content))
+				require.NoError(t, err)
+			},
+			version: 1,
+		},
+		{
+			name: "a Document whose source the store does not hold",
+			stands: func(t *testing.T, f serviceFixture) {
+				// Stored through the door elsewhere, exported and imported without files/: the state the
+				// import's line tells a person to mend through the door.
+				other := newServiceFixture(t)
+				_, err := other.svc.CreateBundle(t.Context(), "test", other.slug, "Knowledge", "")
+				require.NoError(t, err)
+				_, err = putFile(other, "docs/deploy.txt", "text/plain", "The deploy flow", content, bytes.NewReader(content))
+				require.NoError(t, err)
+				exported := t.TempDir()
+				_, err = other.svc.ExportBundle(t.Context(), other.slug, exported, false)
+				require.NoError(t, err)
+				st, err := f.svc.ImportBundle(t.Context(), "import", writeFiles(t, withoutSources(treeOf(t, exported))), f.slug, false, false)
+				require.NoError(t, err)
+				require.Equal(t, 1, st.SourcesMissing, "the Document stands without its source")
+			},
+			version: 2, fed: []string{store.ActionConceptPut}, carried: []string{"docs/deploy.md", source},
+		},
+		{
+			name: "a Note that names no source",
+			stands: func(t *testing.T, f serviceFixture) {
+				_, _, err := f.svc.PutConcept(t.Context(), token(t, f.svc, store.ScopeRead, store.ScopeWrite), f.slug, "docs/deploy", "---\ntype: Note\ntitle: The deploy flow\n---\na note before\n")
+				require.NoError(t, err)
+			},
+			version: 2, fed: []string{store.ActionConceptPut}, carried: []string{"docs/deploy.md", source},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newServiceFixture(t)
+			ctx := t.Context()
+			_, err := f.svc.CreateBundle(ctx, "test", f.slug, "Knowledge", "")
+			require.NoError(t, err)
+			tc.stands(t, f)
+
+			// A folder kept in step with the bundle, and the cursor its next export starts from.
+			mirror := t.TempDir()
+			_, err = f.svc.ExportBundle(ctx, f.slug, mirror, false)
+			require.NoError(t, err)
+			before := treeOf(t, mirror)
+			cursor, err := f.svc.FeedHead(ctx, f.slug)
+			require.NoError(t, err)
+
+			again, err := putFile(f, "docs/deploy.txt", "text/plain", "The deploy flow", content, bytes.NewReader(content))
+			require.NoError(t, err)
+			assert.Equal(t, sum, again.SHA256)
+			assert.Equal(t, tc.version, again.Version)
+
+			since := cursor
+			page, err := f.svc.Changes(ctx, systemToken("cli:import"), &since, f.slug, MaxChangesLimit)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.fed, kinds(page), "the feed since the cursor")
+			for _, c := range page.Changes {
+				assert.Equal(t, "docs/deploy", c.Path, "the row names the Document's path")
+			}
+			assert.NotNil(t, auditOf(auditEntries(t, f.repo), store.ActionBlobPut, sum), "the blob's row is in the audit log")
+
+			d, err := f.svc.ExportBundleSince(ctx, f.slug, mirror, cursor, true)
+			require.NoError(t, err)
+			assert.False(t, d.Whole, "a concept's row names a concept, not the whole bundle")
+			assert.Equal(t, len(tc.fed), d.Changed)
+			assert.ElementsMatch(t, tc.carried, rewritten(t, mirror, before), "the files the window carries")
+			raw, err := os.ReadFile(filepath.Join(mirror, filepath.FromSlash(source)))
+			require.NoError(t, err, "the source is in the mirror: carried by the window, or there from the whole export")
+			assert.Equal(t, content, raw, "the source as it was written")
+
+			// The store holds the source now: the same file again is no change.
+			before, cursor = treeOf(t, mirror), d.Cursor
+			third, err := putFile(f, "docs/deploy.txt", "text/plain", "The deploy flow", content, bytes.NewReader(content))
+			require.NoError(t, err)
+			assert.Equal(t, tc.version, third.Version, "the version stands")
+			since = cursor
+			page, err = f.svc.Changes(ctx, systemToken("cli:import"), &since, f.slug, MaxChangesLimit)
+			require.NoError(t, err)
+			assert.Empty(t, page.Changes, "the feed names nothing")
+			later, err := f.svc.ExportBundleSince(ctx, f.slug, mirror, cursor, true)
+			require.NoError(t, err)
+			assert.Zero(t, later.Written, "nothing changed: nothing is written")
+			assert.Empty(t, rewritten(t, mirror, before))
+		})
+	}
+}
