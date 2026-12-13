@@ -609,7 +609,7 @@ func urlWarnings(flag string) []string {
 
 func httpURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == httpScheme || u.Scheme == "https") && u.Host != ""
+	return err == nil && (u.Scheme == httpScheme || u.Scheme == httpsScheme) && u.Host != ""
 }
 
 // capsaPath is where the capsa that runs now is: a client may start its servers

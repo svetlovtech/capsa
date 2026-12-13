@@ -11,7 +11,11 @@ const (
 	transportStdio = "stdio"
 )
 
-const httpScheme = "http"
+// httpScheme and httpsScheme are the schemes of a server's address.
+const (
+	httpScheme  = "http"
+	httpsScheme = "https"
+)
 
 // loopbackHost is what a wildcard bound reads as in an address handed out.
 const loopbackHost = "127.0.0.1"

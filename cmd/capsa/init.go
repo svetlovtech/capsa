@@ -358,7 +358,7 @@ func initProject(home string) string {
 // given.
 func initMaskURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "postgres" && u.Scheme != "postgresql") {
+	if err != nil || u.Host == "" || (u.Scheme != httpScheme && u.Scheme != httpsScheme && u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return "(not a URL with a host)"
 	}
 	if _, ok := u.User.Password(); !ok {
