@@ -2,19 +2,11 @@ package service
 
 import (
 	"context"
-	"crypto/pbkdf2"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -27,28 +19,8 @@ import (
 // same error at the same cost; the audit log alone tells them apart.
 
 const (
-	// passwordIterations is PBKDF2's count: 600,000 for PBKDF2-HMAC-SHA256 —
-	// what the OWASP Password Storage Cheat Sheet recommends (read 2026-12-05).
-	passwordIterations = 600_000
-	// DefaultSessionTTL is a session's length: twelve hours, absolute — the cookie is not renewed by use.
-	DefaultSessionTTL = 12 * time.Hour
-	// loginWindow and LoginFailures are the throttle: the fifth failed login of
-	// one login, or of one peer, inside the window is refused for the rest of it.
-	loginWindow    = time.Minute
-	LoginFailures  = 4
-	sessionJanitor = 256
-	// passwordScheme names the format in the stored string: the scheme's name, not a credential.
-	passwordScheme   = "pbkdf2-sha256" //nolint:gosec // a format's name
-	saltBytes        = 16
-	keyBytes         = 32
-	minPasswordBytes = 8
-	maxPasswordBytes = 1024
-	maxLoginBytes    = 64
-	// throttleSweep is where the throttle's map is swept of windows that ended.
-	throttleSweep = 1024
-	// throttleCap is where the map takes no new key: a caller that keeps
-	// inventing login names cannot grow the map past it.
-	throttleCap = 4096
+	maxLoginBytes = 64
+
 	// envAdminActor is the audit actor of the rows the start's assertion writes: the settings' hand,
 	// not a person's and not the command line's.
 	envAdminActor = "env:admin"
@@ -57,12 +29,10 @@ const (
 var (
 	// ErrBadLoginName marks a login outside the grammar.
 	ErrBadLoginName = errors.New("capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-'")
-	// ErrBadPassword marks a password outside the bounds.
-	ErrBadPassword = errors.New("capsa: a password is 8 to 1024 bytes")
+
 	// ErrBadLogin is the one refusal of a login: unknown login, wrong password or disabled user — it says which never.
 	ErrBadLogin = errors.New("capsa: the login or the password is wrong")
-	// ErrLoginThrottled marks a login refused before its password was looked at: the login or its peer has spent its failures in the minute.
-	ErrLoginThrottled = errors.New("capsa: too many failed logins; try again in a minute")
+
 	// ErrBadRole marks a role outside the two, admin and user.
 	ErrBadRole = errors.New("capsa: a role is admin or user")
 	// ErrEnvAdmin marks a hand's change to the administrator the environment names, while the settings name one:
@@ -184,61 +154,6 @@ func grantNames(grants []Grant) []string {
 	return out
 }
 
-// hashPassword makes what the store holds for a password:
-// `pbkdf2-sha256$<iterations>$<salt>$<key>`, salt and key base64url.
-func hashPassword(password string) (string, error) {
-	salt := make([]byte, saltBytes)
-	if _, err := rand.Read(salt); err != nil {
-		return "", fmt.Errorf("password salt: %w", err)
-	}
-	return pbkdf2Encoded(password, salt, passwordIterations)
-}
-
-func pbkdf2Encoded(password string, salt []byte, iter int) (string, error) {
-	key, err := pbkdf2.Key(sha256.New, password, salt, iter, keyBytes)
-	if err != nil {
-		return "", fmt.Errorf("password hash: %w", err)
-	}
-	return passwordScheme + "$" + strconv.Itoa(iter) + "$" +
-		base64.RawURLEncoding.EncodeToString(salt) + "$" + base64.RawURLEncoding.EncodeToString(key), nil
-}
-
-// dummyHash is the hash an unknown login is checked against: the work of a wrong password is done for
-// a login that does not exist, so the time of a refusal tells nothing. Empty when it could not be made.
-var dummyHash = sync.OnceValue(func() string {
-	salt := make([]byte, saltBytes)
-	if _, err := rand.Read(salt); err != nil {
-		return ""
-	}
-	h, _ := pbkdf2Encoded("", salt, passwordIterations)
-	return h
-})
-
-// verifyPassword tells whether password is the one the stored string was made of. A stored string that
-// is not the scheme's costs the same work and refuses; the count is read from the string and bounded.
-func verifyPassword(stored, password string) bool {
-	parts := strings.Split(stored, "$")
-	if len(parts) != 4 || parts[0] != passwordScheme {
-		_, _ = pbkdf2.Key(sha256.New, password, []byte("capsa: no such hash"), passwordIterations, keyBytes)
-		return false
-	}
-	iter, err := strconv.Atoi(parts[1])
-	if err != nil || iter < 1 || iter > 10_000_000 {
-		_, _ = pbkdf2.Key(sha256.New, password, []byte("capsa: no such hash"), passwordIterations, keyBytes)
-		return false
-	}
-	salt, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil {
-		return false
-	}
-	want, err := base64.RawURLEncoding.DecodeString(parts[3])
-	if err != nil || len(want) == 0 {
-		return false
-	}
-	key, err := pbkdf2.Key(sha256.New, password, salt, iter, len(want))
-	return err == nil && subtle.ConstantTimeCompare(key, want) == 1
-}
-
 // normalizeLogin is the login as it is stored and looked up: case-insensitive.
 func normalizeLogin(login string) string { return strings.ToLower(strings.TrimSpace(login)) }
 
@@ -262,114 +177,6 @@ func refusedLogin(login string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
-}
-
-// ValidPassword tells whether the password is inside the bounds.
-func ValidPassword(password string) bool {
-	return len(password) >= minPasswordBytes && len(password) <= maxPasswordBytes
-}
-
-// loginThrottle counts failed logins per key — a login, a peer — in memory, on an injectable clock. The
-// LoginFailures-th failure inside loginWindow refuses until the window ends, and a refusal writes nothing
-// to the count. The state is one process's: replicas throttle apart.
-type loginThrottle struct {
-	mu    sync.Mutex
-	now   func() time.Time
-	fails map[string]loginFailure
-}
-
-type loginFailure struct {
-	since time.Time
-	n     int
-}
-
-func newLoginThrottle() *loginThrottle {
-	return &loginThrottle{now: time.Now, fails: make(map[string]loginFailure)}
-}
-
-func (t *loginThrottle) live(now time.Time, f loginFailure) bool {
-	return now.Sub(f.since) < loginWindow
-}
-
-// refused tells whether any of the keys has spent its failures.
-func (t *loginThrottle) refused(keys ...string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := t.now()
-	for _, k := range keys {
-		if k == "" {
-			continue // no peer: not a key
-		}
-		if f, ok := t.fails[k]; ok && t.live(now, f) && f.n >= LoginFailures {
-			return true
-		}
-	}
-	return false
-}
-
-// fail counts one failure for each key.
-func (t *loginThrottle) fail(keys ...string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := t.now()
-	if len(t.fails) >= throttleSweep {
-		for k, f := range t.fails {
-			if !t.live(now, f) {
-				delete(t.fails, k)
-			}
-		}
-	}
-	for _, k := range keys {
-		if k == "" {
-			continue // no peer: not a key
-		}
-		if f, ok := t.fails[k]; ok && t.live(now, f) {
-			f.n++
-			t.fails[k] = f
-		} else if _, ok := t.fails[k]; ok || len(t.fails) < throttleCap {
-			// At the cap a key that is not in stays out: a new caller is held by its peer's.
-			t.fails[k] = loginFailure{since: now, n: 1}
-		}
-	}
-}
-
-// forget ends the count of each key: a login that succeeded.
-func (t *loginThrottle) forget(keys ...string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, k := range keys {
-		delete(t.fails, k) // an empty key is no key: deleting it is nothing
-	}
-}
-
-// size is what the tests read: the map's bound shows in no answer, so only the size says that the cap
-// and the sweep hold.
-func (t *loginThrottle) size() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return len(t.fails)
-}
-
-// loginKey is the throttle's key of a login. A login outside the grammar shares one single key, so a
-// caller that keeps inventing names does not grow the map.
-func loginKey(login string) string {
-	login = normalizeLogin(login)
-	if !ValidLogin(login) {
-		return "login:"
-	}
-	return "login:" + login
-}
-
-func peerKey(peer string) string {
-	if peer == "" {
-		return ""
-	}
-	return "peer:" + peer
-}
-
-// loginKeys are the two keys a login is throttled by; an empty one (no peer) is skipped.
-func loginKeys(login, peer string) []string {
-	return []string{loginKey(login), peerKey(peer)}
 }
 
 // Login checks a login and makes its session. It answers the token the cookie carries — raw, once: the
@@ -452,215 +259,6 @@ func (s *Service) auditRefused(ctx context.Context, actor, reason, peer string) 
 
 // userActor names a user in the audit log: its login, an identifier.
 func userActor(u *store.User) string { return "user:" + u.Login }
-
-// newSessionToken makes what the cookie carries: 32 random bytes, base64url.
-func newSessionToken() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("session token: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
-// SessionToken resolves what a cookie carries into the token the admin API admits: ONE read, on the
-// server's clock. The token is named by the session's user as the session carries it — the login. A route
-// naming no base, it is the union of the member's grants; SessionOn is the read a route's own base narrows.
-// A test's seam: no route reads it — the product's read is SessionOn — and a test of another package does, so
-// it stays exported.
-func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
-	tok, _, err := s.SessionOn(ctx, token, "")
-	return tok, err
-}
-
-// SessionOn resolves what a cookie carries for a request: ONE read, on the server's clock — the token the
-// admin API admits and the session it was built from. The token is built with the route's base in view. A
-// route naming a base (slug, from its path) gets the member's level on that base: the scopes of the level over
-// that base alone, and ErrNoBundle when the member is not given it — as an unknown base is, so the token
-// learns no slug it was not given. A route naming none gets the union: read always, write when some grant is
-// at write or owner, over the granted bases. The token carries the
-// caller's tool groups — the grant's on a route naming a base, what the grants share on one naming none, every
-// group for an admin — and HoldsGroup is the door that holds them to a route's. An admin's session is the admin scope over every base, whatever
-// the route names. Read at every request, so a level or the groups changed are seen at the next one.
-func (s *Service) SessionOn(ctx context.Context, token, slug string) (*store.Token, *store.Session, error) {
-	const op = "session"
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return nil, nil, store.ErrNotFound
-	}
-	sess, err := s.repo.GetSession(ctx, hashToken(token))
-	if err != nil {
-		return nil, nil, wrap(op, err)
-	}
-	if sess.Role == store.RoleUser && len(sess.Grants) == 0 {
-		return nil, nil, wrap(op, store.ErrUserDisabled) // closed out: an empty list is every bundle, and is never one
-	}
-	tok := sessionToken(sess)
-	if slug != "" {
-		tok, err = tokenOn(tok, sess, slug)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	return tok, sess, nil
-}
-
-// tokenOn narrows a session's token to the base a route names: the member's level and the grant's tool groups
-// on it, over that base alone. An admin's token stands as it is: every base is theirs, and every group.
-func tokenOn(tok *store.Token, sess *store.Session, slug string) (*store.Token, error) {
-	if tok.HasScope(store.ScopeAdmin) {
-		return tok, nil
-	}
-	for _, g := range sess.Grants {
-		if g.Slug != slug {
-			continue
-		}
-		tok.Scopes, tok.AllBundles, tok.BundleIDs = scopesOfLevel(g.Level), false, []string{g.ID}
-		tok.ToolGroups = nil // every group, where the grant names none
-		if len(g.Groups) > 0 {
-			tok.ToolGroups = g.Groups
-		}
-		return tok, nil
-	}
-	return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
-}
-
-// scopesOfLevel is what a level lets a member do on a base, in the names of the scopes: read at read; read
-// and write at write and at owner.
-func scopesOfLevel(level string) []string {
-	switch level {
-	case store.LevelWrite, store.LevelOwner:
-		return []string{store.ScopeRead, store.ScopeWrite}
-	default:
-		return []string{store.ScopeRead}
-	}
-}
-
-// groupsShared is what the grants of a session share, for a route that names no base: a group every grant
-// gives. A grant that names none gives every group on its base, so it limits nothing and takes nothing
-// from the answer; where every grant names none, the answer is nil, every group. One grant narrowed is
-// enough: a token that reached every group beside it would reach a group that grant withholds. The grants
-// are met as holdsGroup reads them, never by their names alone: a list narrowed to core gives no memory,
-// so where one grant in view is, the meet names core and gives no memory; where every grant gives memory
-// and they share no other name, the answer is memory by name. It is never an empty list: at the HTTP door
-// an empty list is none but memory, and in a catalog every group of the installation.
-func groupsShared(grants []store.Grant) []string {
-	var out []string
-	narrowed := false
-	for _, g := range grants {
-		if len(g.Groups) == 0 {
-			continue
-		}
-		narrowed = narrowed || !holdsGroup(g.Groups, groupMemory)
-		if out == nil {
-			out = slices.Clone(g.Groups)
-			continue
-		}
-		out = slices.DeleteFunc(out, func(name string) bool { return !slices.Contains(g.Groups, name) })
-	}
-	if out == nil {
-		if len(grants) == 0 {
-			return []string{groupMemory}
-		}
-		return nil
-	}
-	if len(out) > 0 && (!narrowed || slices.Contains(out, groupCore)) {
-		return out // read as it stands: the names every grant gives, and memory where none is narrowed
-	}
-	if len(out) == 0 && !narrowed {
-		return []string{groupMemory}
-	}
-	return append([]string{groupCore}, out...)
-}
-
-// sessionToken is what a session's cookie becomes — the session is a token, read with the user's grants at
-// every request. An admin's: the admin scope alone and no bundle restriction, and every group. A user's: the
-// read and write scopes over the user's bundles alone, and no admin — every check that holds for a
-// bundle-restricted token holds for it — with the tool groups the grants share. Its id is the session's, so a task a session claims is held by that session. It is named
-// `user:<login>` when the session carries its user's login and `user:<uuid>` when it does not: the
-// absence of the property is the default.
-func sessionToken(sess *store.Session) *store.Token {
-	name := "user:" + sess.UserID
-	if sess.UserLogin != "" {
-		name = "user:" + sess.UserLogin
-	}
-	tok := &store.Token{
-		ID: sess.ID, Name: name, Prefix: "session", CreatedAt: sess.CreatedAt,
-		Scopes: []string{store.ScopeAdmin}, AllBundles: true,
-	}
-	if sess.Role == store.RoleUser {
-		ids := make([]string, 0, len(sess.Grants))
-		scopes := []string{store.ScopeRead}
-		for _, g := range sess.Grants {
-			ids = append(ids, g.ID)
-			if g.Level != store.LevelRead {
-				scopes = []string{store.ScopeRead, store.ScopeWrite}
-			}
-		}
-		tok.Scopes, tok.AllBundles, tok.BundleIDs, tok.ToolGroups = scopes, false, ids, groupsShared(sess.Grants)
-	}
-	return tok
-}
-
-// HoldsGroup is the door of the tool groups on the HTTP API — the one for a bearer token and for a session:
-// whether the caller may use a route of the group. memory is never refused: a caller that holds a base reads
-// it. Another group is held when the installation's groups and the caller's own — a token's ToolGroups, the
-// groups of a session's grant — both name it: a grant may name a group CAPSA_TOOLS leaves out, and at the door
-// it is as a token's, which is shown no tool of a group the installation has off. A caller's own list that is
-// empty is every group of the installation. A route of no group — the console's own — refuses nobody.
-func (s *Service) HoldsGroup(tok *store.Token, group string) bool {
-	if group == "" || group == groupMemory {
-		return true
-	}
-	if !holdsGroup(s.ToolGroups(), group) {
-		return false
-	}
-	if tok == nil || tok.ToolGroups == nil {
-		return true
-	}
-	return holdsGroup(tok.ToolGroups, group)
-}
-
-// holdsGroup says whether a list of groups names group: a list that holds memory holds core, and memory is in
-// every list but the one narrowed to core.
-func holdsGroup(list []string, group string) bool {
-	memory := slices.Contains(list, groupMemory) || !slices.Contains(list, groupCore)
-	switch group {
-	case groupMemory:
-		return memory
-	case groupCore:
-		return memory || slices.Contains(list, groupCore)
-	}
-	return slices.Contains(list, group)
-}
-
-// UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
-func (s *Service) UserOfSession(ctx context.Context, token string) (*store.User, error) {
-	sess, err := s.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
-	if err != nil {
-		return nil, wrap("session", err)
-	}
-	return s.publicUser(ctx, sess.UserID)
-}
-
-// Logout ends the session a token carries, with its audit row `session.logout` in the request that
-// deletes it. A token that is unknown is ErrNotFound; one whose session ran out is removed, with no row.
-func (s *Service) Logout(ctx context.Context, token string) error {
-	const op = "logout"
-	hash := hashToken(strings.TrimSpace(token))
-	sess, err := s.repo.GetSession(ctx, hash)
-	switch {
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
-		return wrap(op, s.repo.DeleteSession(ctx, hash, nil))
-	case err != nil:
-		return wrap(op, err)
-	}
-	// The row names the user as the login's row does — by its login.
-	u, err := s.repo.GetUser(ctx, sess.UserID)
-	if err != nil {
-		return wrap(op, err)
-	}
-	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: store.ActionSessionLogout}))
-}
 
 // isEnvAdmin says whether login is the administrator the environment names, while the settings name one:
 // CAPSA_ADMIN_PASSWORD set and the login theirs. It is read from the configuration at the call — a mark is
