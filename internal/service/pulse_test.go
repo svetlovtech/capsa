@@ -237,7 +237,7 @@ func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
 	for i := range bundles {
 		b, err := svc.repo.UpsertBundle(ctx, fmt.Sprintf("list-%d", i), "", "", "0.3", nil)
 		require.NoError(t, err)
-		ids[fmt.Sprint(i)] = b.ID
+		ids[strconv.Itoa(i)] = b.ID
 	}
 	// Bundle i is searched 12 − i times, the searches of one bundle by one token — the same i. The last
 	// write is awaited; the ones before it are made durable by it.
@@ -247,7 +247,7 @@ func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
 			if i == bundles-1 && n == 0 {
 				opts = nil
 			}
-			require.NoError(t, svc.repo.QueryLog(ctx, fmt.Sprintf("t-%02d", i), "memory_search", "q", ids[fmt.Sprint(i)], "vector",
+			require.NoError(t, svc.repo.QueryLog(ctx, fmt.Sprintf("t-%02d", i), "memory_search", "q", ids[strconv.Itoa(i)], "vector",
 				time.Millisecond, 1, nil, nil, nil, opts...))
 		}
 	}
@@ -260,16 +260,17 @@ func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
 		{Bundle: ids["0"], Queries: 12}, {Bundle: ids["1"], Queries: 11}, {Bundle: ids["2"], Queries: 10}, {Bundle: ids["3"], Queries: 9},
 		{Bundle: ids["4"], Queries: 8}, {Bundle: ids["5"], Queries: 7}, {Bundle: ids["6"], Queries: 6}, {Bundle: ids["7"], Queries: 5},
 		{Bundle: ids["8"], Queries: 4}, {Bundle: ids["9"], Queries: 3},
+		{Queries: 3, Others: 2}, // the last row: 2 + 1 searches of 2 bundles
 	}
-	assert.Equal(t, append(wantBundles, BundleCount{Queries: 3, Others: 2}), hours.Bundles,
-		"ten named, the busiest first; the rest is one last row: 2 + 1 searches of 2 bundles")
+	assert.Len(t, wantBundles, PulseBundles+1, "ten named and one row of others")
+	assert.Equal(t, wantBundles, hours.Bundles, "the busiest first; the rest is one last row")
 	wantTokens := []TokenCount{
 		{Token: "t-00", Queries: 12}, {Token: "t-01", Queries: 11}, {Token: "t-02", Queries: 10}, {Token: "t-03", Queries: 9},
 		{Token: "t-04", Queries: 8}, {Token: "t-05", Queries: 7}, {Token: "t-06", Queries: 6}, {Token: "t-07", Queries: 5},
+		{Queries: 10, Others: 4}, // the last row: 4 + 3 + 2 + 1 searches of 4 tokens
 	}
-	assert.Len(t, wantTokens, PulseActors)
-	assert.Equal(t, append(wantTokens, TokenCount{Queries: 10, Others: 4}), hours.Tokens,
-		"PulseActors named; the rest is one last row: 4 + 3 + 2 + 1 searches of 4 tokens")
+	assert.Len(t, wantTokens, PulseActors+1, "PulseActors named and one row of others")
+	assert.Equal(t, wantTokens, hours.Tokens, "the busiest first; the rest is one last row")
 	assert.Equal(t, 78, sumDays(hours, func(d QueryDay) int { return d.Queries }))
 	assert.False(t, hours.Cut)
 
