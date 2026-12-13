@@ -429,10 +429,14 @@ type importRun struct {
 	became int
 }
 
-// isChange says whether the run changed the bundle: a concept, the bundle's own record, or a link
-// that became an edge. The change feed is a log of changes, so the run's row is written when this is
-// true, and then only.
-func (r *importRun) isChange() bool { return r.st.changed() > 0 || r.record || r.became > 0 }
+// isChange says whether the run changed the bundle: a concept, the bundle's own record, a link that became
+// an edge, or a source stored for a Document that stands as it is. A stored source is a change because a
+// row in the feed is how an export in step with the bundle learns of it: the row makes the next window
+// whole, and the window carries the source. The change feed is a log of changes, so the run's row is
+// written when this is true, and then only.
+func (r *importRun) isChange() bool {
+	return r.st.changed() > 0 || r.record || r.became > 0 || r.st.SourcesStored > 0
+}
 
 // prunePlan is what a prune would do, read before the import's first write: missing, the paths the
 // directory does not hold and an import gave, in path order; native, the paths of the others the directory
