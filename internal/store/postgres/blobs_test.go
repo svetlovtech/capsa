@@ -2,12 +2,15 @@ package postgres
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -356,4 +359,39 @@ func TestAMoveCarriesTheBaseBlobs(t *testing.T) {
 	got, back := getBlob(t, base.(*Store), b, m.SHA256)
 	assert.Equal(t, m, got, "the row as it stood")
 	assert.True(t, bytes.Equal(content, back), "the bytes as they were written")
+}
+
+// A blob's lock is taken on its row of lockKeys and meets no other row's: with every row's lock held by another
+// session, a blob's lock is taken at once, whatever the first four bytes of the hash — every row's low word and
+// high word among them. A lock that waited would end here by lock_timeout, and not hang.
+func TestABlobsLockMeetsNoRowOfTheTable(t *testing.T) {
+	_, db := opened(t)
+	ctx := t.Context()
+	holder, err := db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		for _, row := range lockKeys {
+			var freed bool
+			assert.NoError(t, holder.QueryRowContext(context.Background(), `SELECT pg_advisory_unlock($1)`, row.key).Scan(&freed))
+		}
+		assert.NoError(t, holder.Close())
+	})
+	for _, row := range lockKeys {
+		_, err := holder.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, row.key)
+		require.NoError(t, err, "%s is held by another session", row.name)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }() // before any assertion can end the test with the transaction open
+	_, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout = '2s'`)
+	require.NoError(t, err)
+
+	words := make([]uint32, 0, 2+2*len(lockKeys))
+	for _, row := range lockKeys {
+		words = append(words, uint32(row.key), uint32(row.key>>32))
+	}
+	for _, word := range words {
+		sum := hex.EncodeToString(binary.BigEndian.AppendUint32(nil, word)) + strings.Repeat("0", 56)
+		require.NoError(t, lockBlob(ctx, tx, blobLock, sum), "the lock of the hash %s… waited for a row's", sum[:8])
+	}
 }

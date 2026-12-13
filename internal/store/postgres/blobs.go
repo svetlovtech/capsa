@@ -76,12 +76,20 @@ func (s *Store) fileMaxOf() int64 {
 	return DefaultFileMax
 }
 
-// blobLock is the key of the advisory lock two writes of one content take, in a transaction: the hash's first
-// sixteen hex characters as two words. The second write sees the row the first made.
-func blobLock(sum string) (high, low int32) {
-	var words [8]byte
-	_, _ = hex.Decode(words[:], []byte(sum[:16]))
-	return int32(binary.BigEndian.Uint32(words[:4])), int32(binary.BigEndian.Uint32(words[4:])) //nolint:gosec // G115: the eight bytes of a key as they stand
+// lockBlob takes the transaction's advisory lock of a blob's write on its row of lockKeys: two words, the row's
+// key's low word and the hash's first four bytes. Two writes of one content into one base take one lock, and the
+// second reads the row the first made; two of other contents take none of each other's. Every other row takes its
+// lock by one number, and a lock of two words never meets a lock of one number (PostgreSQL 17, the functions of
+// advisory locks, read 2026-12-13); the low word — a word is 32 bits and a key of the family 33 — tells a class
+// of locks by hash from another, when one comes. TestABlobsLockMeetsNoRowOfTheTable holds it on the server.
+func lockBlob(ctx context.Context, tx *sql.Tx, key int64, sum string) error {
+	var first [4]byte
+	_, _ = hex.Decode(first[:], []byte(sum[:8]))
+	class, word := int32(key), int32(binary.BigEndian.Uint32(first[:])) //nolint:gosec // G115: the low word of a key and four bytes of a hash, as they stand
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, class, word); err != nil {
+		return fmt.Errorf("put blob: %w", mapErr(err))
+	}
+	return nil
 }
 
 // PutBlob is Store.PutBlob.
@@ -113,9 +121,8 @@ func (s *Store) PutBlob(ctx context.Context, b *store.Bundle, sum string, size i
 	if err := holdBase(ctx, tx, b.ID); err != nil {
 		return nil, err
 	}
-	word, rest := blobLock(sum)
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, word, rest); err != nil {
-		return nil, fmt.Errorf("put blob: %w", mapErr(err))
+	if err := lockBlob(ctx, tx, blobLock, sum); err != nil {
+		return nil, err
 	}
 	// The same bytes again: the row that stands answers, and nothing of the stream is read.
 	standing, err := blobMetaIn(ctx, tx, b.ID, sum)
