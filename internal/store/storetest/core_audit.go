@@ -26,9 +26,10 @@ func CoreAudit(t *testing.T, newStore Factory) {
 	t.Run("a bundle's creation carries its row", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
-		_, err := r.CreateBundle(ctx, "kb", "Knowledge", "d", "0.3", nil,
+		b, err := r.CreateBundle(ctx, "kb", "Knowledge", "d", "0.3", nil,
 			&store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate, Extra: map[string]any{"slug": "kb"}})
 		require.NoError(t, err)
+		assert.Len(t, b.ID, 36)
 		rows, err := r.RecentAudit(ctx, 10)
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
@@ -36,10 +37,10 @@ func CoreAudit(t *testing.T, newStore Factory) {
 		assert.Equal(t, "kb", rows[0].Path)
 		assert.Equal(t, "kb", auditDetail(t, &rows[0])["slug"])
 
-		// A taken slug is refused and nothing is written: no node, no row.
+		// A taken slug is refused by the contract and nothing is written: no node, no row.
 		_, err = r.CreateBundle(ctx, "kb", "Again", "", "0.3", nil, &store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "is taken")
+		require.ErrorIs(t, err, store.ErrExists)
+		assert.EqualError(t, err, "create bundle: slug kb is taken")
 		stored, err := r.GetBundle(ctx, "kb")
 		require.NoError(t, err)
 		assert.Equal(t, "Knowledge", stored.Title, "nothing was written over it")

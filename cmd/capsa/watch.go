@@ -162,6 +162,11 @@ type snapshot struct {
 	sums   map[string]string
 	sizes  map[string]int64
 	unread []string
+	// sources are the Documents' sources the folder holds — files/<sha256>, as an export writes one — by
+	// name, with the count of bytes the walk saw. A source is no concept's file: it is not compared with
+	// the state, counted or pruned, and goes with the archive the Markdown is packed into. Its name is
+	// the hash its bytes must have, read at the pack and nowhere else.
+	sources map[string]int64
 }
 
 // movedUnder walks the folder again and names a file of the snapshot that is gone or holds other bytes
@@ -186,13 +191,33 @@ func watchTakes(rel string, d fs.DirEntry) bool {
 	return d.Type().IsRegular() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") && !strings.HasSuffix(rel, watchConflict)
 }
 
+// sourceSize is whether a file of the folder is a Document's source the archive may carry — a regular
+// file named files/<sha256>, no larger than the door takes — and how many bytes the walk saw in it. The
+// bytes are said at the pack to be the name's or the file is left out.
+func sourceSize(rel string, d fs.DirEntry) (int64, bool) {
+	if !d.Type().IsRegular() {
+		return 0, false
+	}
+	if _, ok := service.SourceOf(rel); !ok {
+		return 0, false
+	}
+	info, err := d.Info()
+	if err != nil || info.Size() > maxSource {
+		return 0, false
+	}
+	return info.Size(), true
+}
+
 // walkFolder reads the folder as the import's scan reads it and hashes every Markdown file. A file that
 // cannot be read is counted by its path and sent never: one vanishing under an atomic save is read by the
 // next walk.
 func walkFolder(dir string) (snapshot, error) {
-	s := snapshot{sums: map[string]string{}, sizes: map[string]int64{}}
+	s := snapshot{sums: map[string]string{}, sizes: map[string]int64{}, sources: map[string]int64{}}
 	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
 		if !watchTakes(rel, d) {
+			if size, ok := sourceSize(rel, d); ok {
+				s.sources[rel] = size
+			}
 			return nil
 		}
 		sum, size, ok := sumOf(rt, rel)
@@ -516,16 +541,20 @@ func (w *watch) post(ctx context.Context, now snapshot) (service.ImportStats, pa
 }
 
 // packMarkdown writes the folder's Markdown as the route's archive to w — one regular file an entry under
-// its name relative to the root, `/` between its parts, in the walk's order — and closes w with the walk's
-// error when there is one. Each entry is the bytes the walk hashed, and no others: a file the walk did not
-// see is left to the next pass, and one gone or changed since is errFolderMoved — the archive ends cut,
-// so the door stores nothing of it and --prune takes nothing for an absence the walk did not see.
+// its name relative to the root, `/` between its parts, in the walk's order — and the Documents' sources
+// under files/<sha256> — and closes w with the walk's error when there is one. Each entry is the bytes the
+// walk hashed, and no others: a file the walk did not see is left to the next pass, and one gone or changed
+// since is errFolderMoved — the archive ends cut, so the door stores nothing of it and --prune takes
+// nothing for an absence the walk did not see.
 func packMarkdown(w *io.PipeWriter, dir string, now snapshot) error {
 	zw := gzip.NewWriter(w)
 	tw := tar.NewWriter(zw)
 	packed := make(map[string]bool, len(now.sums))
 	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
 		if !watchTakes(rel, d) {
+			if size, seen := now.sources[rel]; seen {
+				return putSource(tw, rt, rel, size)
+			}
 			return nil
 		}
 		sum, seen := now.sums[rel]
@@ -559,6 +588,19 @@ func packMarkdown(w *io.PipeWriter, dir string, now snapshot) error {
 		return fmt.Errorf("the directory was not packed: %w", err)
 	}
 	return nil
+}
+
+// putSource is a Document's source of the folder in the archive. Its name is the hash its bytes must
+// have: read once, they are — and the file goes in as putHashed writes one, against the walk's count;
+// are not, and it is left out — a person's file under a source's name, which the door would refuse. A
+// source the walk did not see waits for the next pass, as a Markdown file new does.
+func putSource(tw *tar.Writer, rt *os.Root, rel string, size int64) error {
+	sum, _ := service.SourceOf(rel)
+	got, _, ok := sumOf(rt, rel)
+	if !ok || got != sum {
+		return nil
+	}
+	return putHashed(tw, rt, rel, sum, size)
 }
 
 // putHashed is one file of the archive as the walk hashed it: the count the walk saw in the header, the
@@ -733,7 +775,9 @@ pass, and at least every --interval a pass walks what is there: a file's SHA-256
 An event is a wake-up alone — a doubled or a dropped one costs nothing.
 
 Not concepts: .obsidian/, .trash/, a dot-file, a symbolic link, anything but Markdown, and
-name.conflict.md. A file removed from the folder deprecates nothing by itself: it is counted (gone) and
+name.conflict.md. A Document's source under files/<sha256> — as an export writes one — goes with the
+archive as the export carries it and is counted as no file: the door stores it by its hash. A file
+removed from the folder deprecates nothing by itself: it is counted (gone) and
 taken from the store only with --prune, as the import's own flag is opt-in.
 
 The state — the hash of what was sent for a path — stands in capsa's home, in watch/<slug>.json, never

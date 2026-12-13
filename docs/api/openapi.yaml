@@ -228,6 +228,10 @@ paths:
                         type: integer
                   notice:
                     type: string
+                  sources_stored:
+                    type: integer
+                  sources_missing:
+                    type: integer
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, an archive that is not one or that ends early, an entry that is not a regular file or a directory, a name that is not a plain relative path, an exclude the scan cannot read, a bundle whose line looks like a secret (allow-secrets stores it as written); 415 a body of another content type, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -273,7 +277,7 @@ paths:
                 type: string
                 format: binary
                 description: >-
-                  A tar archive in gzip: .capsa/export.json first — since, the cursor asked; cursor, the head of the change feed when it was read, where the next export starts; whole, whether the feed showed a change of the whole bundle; removed, the paths of the concepts a delete took away — then each concept's <path>.md exactly as capsa export writes it and index.md, in path order. The vectors sidecar is not carried.
+                  A tar archive in gzip: .capsa/export.json first — since, the cursor asked; cursor, the head of the change feed when it was read, where the next export starts; whole, whether the feed showed a change of the whole bundle; removed, the paths of the concepts a delete took away — then each concept's <path>.md exactly as capsa export writes it and index.md, in path order, and after a Document's file its source under files/<sha256>, once a hash — as large as its files. The vectors sidecar is not carried. A bundle where a concept stands under files/<sha256>/ while a Document's source goes to files/<sha256> is refused — 409, before the archive's first byte: one path cannot be a file and a directory.
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, a since that is not a cursor, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.

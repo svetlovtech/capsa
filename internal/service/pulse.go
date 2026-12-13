@@ -142,10 +142,6 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 	if err != nil {
 		return nil, err
 	}
-	// pulseWindow clamps its days; the check is made again where n sizes the two allocations below.
-	if n < 1 || n > MaxPulseDays {
-		return nil, fmt.Errorf("changes by day: a window of %d days", n)
-	}
 	ticks, cut, err := s.changeTicks(ctx, tok, bundleIDs, since)
 	if err != nil {
 		return nil, fmt.Errorf("changes by day: %w", err)
@@ -212,7 +208,7 @@ func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs [
 		batch.release()
 	}
 	if asked > 1 {
-		slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+		slices.SortStableFunc(ticks, newestFirst)
 	}
 	return ticks, cut, nil
 }
@@ -226,9 +222,12 @@ func mergeTicks(ticks, part []store.ChangeTick, cut, partCut bool) ([]store.Chan
 	if len(ticks) <= MaxPulseRows {
 		return ticks, cut
 	}
-	slices.SortStableFunc(ticks, func(a, b store.ChangeTick) int { return b.At.Compare(a.At) })
+	slices.SortStableFunc(ticks, newestFirst)
 	return ticks[:MaxPulseRows], true
 }
+
+// newestFirst is the ticks' order for a sort: the newest first.
+func newestFirst(a, b store.ChangeTick) int { return b.At.Compare(a.At) }
 
 // countChanges is the feed's ticks counted: the days of the window laid out first, oldest first,
 // the empty days among them; a day by its kinds, in the feed's order; who wrote, the busiest first,
@@ -292,10 +291,6 @@ func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int,
 	bundleIDs, since, n, err := pulseWindow(tok, days, now)
 	if err != nil {
 		return nil, err
-	}
-	// pulseWindow clamps its days; the check is made again where n sizes the window's days.
-	if n < 1 || n > MaxPulseDays {
-		return nil, fmt.Errorf("queries by hour: a window of %d days", n)
 	}
 	ticks, cut, err := s.repo.QueryTicks(ctx, since, bundleIDs, MaxPulseRows)
 	if err != nil {
@@ -365,7 +360,7 @@ func countQueries(ticks []store.QueryTick, since time.Time, n int, cut bool) *Qu
 	for i := range out.Days {
 		if len(aDay[i]) > 0 {
 			slices.Sort(aDay[i])
-			out.Days[i].P50Ms, out.Days[i].P95Ms = nearestRank(aDay[i], 0.50), nearestRank(aDay[i], 0.95)
+			out.Days[i].P50Ms, out.Days[i].P95Ms = ranks(aDay[i])
 		}
 	}
 	out.Hours = hourLines(out.Cells, latency)
@@ -373,7 +368,7 @@ func countQueries(ticks []store.QueryTick, since time.Time, n int, cut bool) *Qu
 	// are the ranks over all of them, not a mean of the hours'.
 	window := slices.Concat(latency...)
 	slices.Sort(window)
-	out.P50Ms, out.P95Ms = nearestRank(window, 0.50), nearestRank(window, 0.95)
+	out.P50Ms, out.P95Ms = ranks(window)
 	out.Bundles = busiestCounts(bundles, PulseBundles, func(name string, c nameCount, others int) BundleCount {
 		return BundleCount{Bundle: name, Queries: c.queries, Empty: c.empty, Others: others}
 	})
@@ -427,7 +422,7 @@ func hourLines(cells []HourCell, latency [][]int) []HourLine {
 		if len(latency[h]) > 0 {
 			sorted := latency[h]
 			slices.Sort(sorted)
-			line.P50Ms, line.P95Ms = nearestRank(sorted, 0.50), nearestRank(sorted, 0.95)
+			line.P50Ms, line.P95Ms = ranks(sorted)
 		}
 		hours[h] = line
 	}
@@ -441,4 +436,9 @@ func nearestRank(sorted []int, p float64) int {
 	}
 	i := int(math.Ceil(p*float64(len(sorted)))) - 1
 	return sorted[min(max(i, 0), len(sorted)-1)]
+}
+
+// ranks is a sorted sample's p50 and p95 by the nearest rank.
+func ranks(sorted []int) (p50, p95 int) {
+	return nearestRank(sorted, 0.50), nearestRank(sorted, 0.95)
 }

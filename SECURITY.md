@@ -441,7 +441,9 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   writes its file with mode `0600` — on Windows the folder's access list alone; keep it
   as the database's own disk is kept ([the backup and the restore](docs/hardening.md)).
   `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`,
-  directories `0750`): treat the directory as you treat the database.
+  directories `0750`) and a `type: Document` concept's source under `files/` as
+  it was written ([docs/files.md](docs/files.md)): treat the directory as you
+  treat the database.
   Its sidecar (`.capsa/vectors.jsonl.gz`, from `capsa export --vectors`) is derived
   from that text: treat it the same.
   An export over the HTTP API (`GET /api/v1/bundles/{slug}/export`) answers the same

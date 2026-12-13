@@ -54,6 +54,12 @@ type ImportStats struct {
 	// Notice is one line the command's stderr says beside the document: a vault imported without
 	// --from obsidian. Identifiers and no text of a file.
 	Notice string `json:"notice,omitempty"`
+	// SourcesStored is how many Documents' sources the directory held and the import stored by their hash; a
+	// blob that stands is not written again and is not counted.
+	SourcesStored int `json:"sources_stored,omitempty"`
+	// SourcesMissing is how many Documents the import met whose source is in neither the directory nor the
+	// store: the concept is stored — or stands — as its text, without its file. A line names their paths.
+	SourcesMissing int `json:"sources_missing,omitempty"`
 }
 
 // PruneOutcome is the `prune` of an import's stats. The prune takes back only what an import gave: Of is
@@ -213,6 +219,8 @@ type importSource struct {
 	wrapped map[string][]byte
 	// notice is the line the document of a plain import of a vault carries.
 	notice string
+	// sources is the hashes of the Documents' sources the directory holds under files/.
+	sources map[string]bool
 }
 
 // readImport is the scan, the lint and its gate, and the wrapped files. The gate stands before the first
@@ -247,7 +255,7 @@ func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSourc
 	if err := gateWrapped(wrapped, opts.AllowSecrets); err != nil {
 		return nil, err
 	}
-	return &importSource{bundle: b, manifest: indexManifest(b), lint: lint, secrets: secrets, wrapped: wrapped, notice: notice}, nil
+	return &importSource{bundle: b, manifest: indexManifest(b), lint: lint, secrets: secrets, wrapped: wrapped, notice: notice, sources: heldSources(b)}, nil
 }
 
 // runImport is the body of an import: the sequence of its requests over what was read of the directory.
@@ -289,6 +297,9 @@ func (s *Service) runImport(ctx context.Context, actor string, src *importSource
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := r.storeSources(ctx, src.bundle.Root, concepts, src.sources, false); err != nil {
+		return r.recordFailure(ctx, err)
 	}
 	return r.finish(ctx, paths, left, opts)
 }
@@ -409,8 +420,9 @@ type importRun struct {
 	// plan is what the prune would do; set when one was asked for, before the first write.
 	plan *prunePlan
 	// conflicts and noBase name, by path, the files the import did not store and those it took with no
-	// base on record; over, those Yes stored over what capsa held.
-	conflicts, noBase, over []string
+	// base on record; over, those Yes stored over what capsa held; noSource, the Documents met whose source
+	// is in neither the directory nor the store.
+	conflicts, noBase, over, noSource []string
 	// record says the run wrote the bundle's own record, and became how many links it made edges.
 	// Neither is printed: with the concepts they say whether the run is a change.
 	record bool
@@ -624,6 +636,7 @@ func (r *importRun) finish(ctx context.Context, paths, left []string, opts Impor
 	}
 	r.s.importLeftAlone(r.slug, r.st, left)
 	r.s.importNotTaken(r.slug, r.st, r.conflicts, r.noBase, r.over)
+	r.s.importNoSource(r.slug, r.st, r.noSource)
 	if r.plan != nil {
 		r.s.importKeptNative(r.slug, r.st.Prune.KeptNative, namedPaths(r.plan.native))
 	}
@@ -710,6 +723,9 @@ func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 	}
 	if r.st.Prune != nil && r.st.Prune.KeptNative > 0 {
 		args = append(args, "kept_native", r.st.Prune.KeptNative)
+	}
+	if n := r.st.SourcesStored + r.st.SourcesMissing; n > 0 {
+		args = append(args, "sources_stored", r.st.SourcesStored, "sources_missing", r.st.SourcesMissing)
 	}
 	if top := r.st.Lint.TopRules; len(top) > 0 {
 		keys := make([]string, len(top))

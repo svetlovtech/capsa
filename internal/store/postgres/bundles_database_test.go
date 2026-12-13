@@ -53,8 +53,8 @@ func TestStoreBundleNamesTheDatabaseAndNeverUpdates(t *testing.T) {
 
 	// The base's row in its own database: the same id, slug and data, and no database.
 	_, err = s.StoreBundle(ctx, &store.Bundle{ID: registry.ID, Slug: "kb", Title: "Knowledge", OKFVersion: "0.3", Settings: json.RawMessage(`{}`)}, nil)
-	require.Error(t, err, "a slug that stands is refused")
-	assert.Contains(t, err.Error(), "is taken")
+	require.ErrorIs(t, err, store.ErrExists, "a slug that stands is refused by the contract")
+	assert.EqualError(t, err, "create bundle: slug kb is taken")
 
 	if _, err := s.UpsertBundle(ctx, "kb", "Knowledge, again", "", "0.3", json.RawMessage(`{"embedding":{}}`)); err != nil {
 		t.Fatal(err)

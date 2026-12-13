@@ -50,6 +50,12 @@ An opaque key a page returns, naming the last row the page kept; send it back fo
 
 Links: [docs/mcp.md §5](mcp.md#5-pagination), [the README](../README.md#mcp-tools)
 
+### Document
+
+A concept `type: Document` whose text was read from a file — by a reader of its format, never a model — and whose file, the source, is kept in the store under its SHA-256. The source travels with an export, and the console's reader opens it.
+
+Links: [docs/files.md](files.md), [the README](../README.md#an-http-api-for-automations)
+
 ### embeddings model
 
 The model that makes a chunk's vector. A vector's identity is the model, the [recipe](#recipe-v1-v2) and the [width](#width); the model is recorded on each chunk, so a vector another known model made is never ranked — it stays pending until `capsa index` makes it again.
