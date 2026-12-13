@@ -442,6 +442,13 @@ func (d *watchDoor) lastHeld() map[string]string {
 	return d.held[len(d.held)-1]
 }
 
+// stored is the base as the door holds it: for a path, the bytes it stored.
+func (d *watchDoor) stored() map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(d.store)
+}
+
 // archiveFiles reads an import's archive to its end and names its entries in order, with their bytes.
 func archiveFiles(body io.Reader) (names []string, files map[string]string, err error) {
 	zr, err := gzip.NewReader(body)
@@ -756,9 +763,11 @@ func (st *watchStand) watchOf(t *testing.T, prune bool, from string) *watch {
 }
 
 // The archive of a pass is the bytes the walk hashed. A file gone or changed between the walk and the pack
-// ends the pack: the archive reaches the door cut, and nothing is stored of it — so under --prune the store
-// keeps a concept the walk saw, and nothing is pruned for an absence the walk did not see. The state stands
-// and the pass is taken again. A file new since the walk is left to the next pass.
+// ends the pack: the archive is cut — it reaches the door, or the request is dropped before its first
+// byte — and nothing is stored of it: under --prune the store keeps a concept the walk saw, and nothing is
+// pruned for an absence the walk did not see. The state stands and the pass is taken again. A file new
+// since the walk is left to the next pass. Whether a cut request reached the door is the transport's, by
+// timing: it is not counted, and what was stored is.
 func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
 	saved := "---\ntype: Document\n---\n# A\n\nThe first note, saved again.\n"
 	cases := []struct {
@@ -805,6 +814,7 @@ func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
 				code, out := runArgs(t, args...)
 				require.Equal(t, exitOK, code, out.stderr)
 				before, _ := stateOf(t, st.statePath())
+				stored := st.door.stored()
 				st.put(t, map[string]string{"a.md": saved}) // a save: the pass has something to send
 				w := st.watchOf(t, true, from)
 				w.afterWalk = func() { c.under(t, st) }
@@ -817,29 +827,36 @@ func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
 					after, ok := stateOf(t, st.statePath())
 					require.True(t, ok)
 					assert.Equal(t, before, after, "the state stands: the pass is taken again")
+					assert.Equal(t, stored, st.door.stored(), "nothing was stored of the cut archive, and nothing pruned for an absence the walk did not see")
 				}
 				w.afterWalk = nil
 				_, err = w.pass(context.Background(), false)
 				require.NoError(t, err)
 				st.close()
 				_, archives, queries := st.door.kept()
-				asked := 3
-				if from != "" {
-					asked = 2 // the store is read first, and its reading of the vault finds the move before the pack
-				}
-				assert.Len(t, queries, asked)
 				for _, q := range queries {
 					assert.Equal(t, "prune=true", q)
+				}
+				// A cut archive is read as nothing, when its request reached the door at all.
+				read := [][]string{}
+				for _, a := range archives {
+					if a != nil {
+						read = append(read, a)
+					}
 				}
 				if from != "" && c.moved != "" {
 					assert.Equal(t, [][]string{c.then}, archives[1:], "nothing was posted under the move; the next pass sends what its own walk saw")
 					return
 				}
 				if c.moved != "" {
-					assert.Equal(t, [][]string{{"a.md", "notes/b.md"}, nil, c.then}, archives,
-						"the cut archive was read whole by nobody; the next pass sends what its own walk saw")
+					assert.Equal(t, [][]string{c.then}, read[1:], "the cut archive was read whole by nobody; the next pass sends what its own walk saw")
 					return
 				}
+				asked := 3
+				if from != "" {
+					asked = 2 // in the Obsidian way the first pass carries a file new since the walk, and the next sends nothing
+				}
+				assert.Len(t, queries, asked)
 				want := c.after
 				if from != "" {
 					want = c.afterVault
