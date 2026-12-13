@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -38,7 +38,7 @@ func storeNear(t *testing.T, svc *Service, reader *store.Token) *Near {
 // new concept itself, never a Task.
 func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	rr := &fakeReranker{order: []int{0}}
-	svc, _ := newService(t, embed.NewFake(store.VectorDim))
+	svc, _ := newService(t, embedtest.NewFake(store.VectorDim))
 	svc.cfg.Reranker = rr
 	seedContext(t, svc)
 	reader := token(t, svc, store.ScopeRead)

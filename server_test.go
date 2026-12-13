@@ -22,6 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -39,7 +40,7 @@ func logging() (*slog.Logger, *bytes.Buffer) {
 
 func TestServerWiresEverything(t *testing.T) {
 	st := teststore.Store(t)
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 50 * time.Millisecond, EmbeddingsModel: providerFake}, fake)
 	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
@@ -145,11 +146,11 @@ func TestServerWiresEverything(t *testing.T) {
 	<-done
 
 	// A bad configuration is reported at startup with an injected provider too: Validate always runs.
-	bad := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 63}, embed.NewFake(store.VectorDim))
+	bad := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 63}, embedtest.NewFake(store.VectorDim))
 	err = bad.Start(context.Background(), st, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), msgDimRange)
-	mismatch := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 512}, embed.NewFake(768))
+	mismatch := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: 512}, embedtest.NewFake(768))
 	err = mismatch.Start(context.Background(), st, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "768 dimensions")
@@ -160,7 +161,7 @@ func TestServerWiresEverything(t *testing.T) {
 // path; from loopback a wrong method keeps the mux's 405, the Allow included.
 func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {
 	st := teststore.Store(t)
-	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embedtest.NewFake(store.VectorDim))
 	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
 	type answer struct {
 		code   int
@@ -236,7 +237,7 @@ func TestStartNamesTheConsoleLoopbackRule(t *testing.T) {
 // name, and nothing of the request. A wrong method keeps the mux's 405.
 func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
 	st := teststore.Store(t)
-	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embedtest.NewFake(store.VectorDim))
 	logger, logs := logging()
 	require.NoError(t, srv.Start(context.Background(), st, logger))
 	h := srv.Handler()
@@ -286,7 +287,7 @@ func TestRootLeadsToTheConsoleFromLoopback(t *testing.T) {
 // a refusal by Host, with the peer's address and the route's name.
 func TestLoopbackRoutesAnswerAsAnUnknownPathToAnotherHost(t *testing.T) {
 	st := teststore.Store(t)
-	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embed.NewFake(store.VectorDim))
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embedtest.NewFake(store.VectorDim))
 	logger, logs := logging()
 	require.NoError(t, srv.Start(context.Background(), st, logger))
 	h := srv.Handler()
@@ -413,7 +414,7 @@ func TestServerStartRefusals(t *testing.T) {
 		want string
 	}{
 		{"a provider that cannot be built", NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: urlXV1}, nil), "embeddings provider:"},
-		{"a reranker that cannot be built", NewServer(&Config{DatabaseURL: urlLocalDatabase, RerankBaseURL: "https://x/v1", RerankAPI: tokenNope}, embed.NewFake(store.VectorDim)), "unknown rerank API"},
+		{"a reranker that cannot be built", NewServer(&Config{DatabaseURL: urlLocalDatabase, RerankBaseURL: "https://x/v1", RerankAPI: tokenNope}, embedtest.NewFake(store.VectorDim)), "unknown rerank API"},
 		{"a password outside the rule", NewServer(&Config{DatabaseURL: urlLocalDatabase, AdminPassword: "short"}, nil), "CAPSA_ADMIN_PASSWORD must be 8 to 1024 bytes"},
 		{"a login that is not a login", NewServer(&Config{DatabaseURL: urlLocalDatabase, AdminLogin: "bad login!", AdminPassword: "correct horse battery staple"}, nil), "CAPSA_ADMIN_LOGIN must be"},
 	}
@@ -434,7 +435,7 @@ func TestServerStartRefusals(t *testing.T) {
 func TestServerWithReranker(t *testing.T) {
 	st := teststore.Store(t)
 	cfg := &Config{DatabaseURL: urlLocalDatabase, RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
-	srv := NewServer(cfg, embed.NewFake(store.VectorDim))
+	srv := NewServer(cfg, embedtest.NewFake(store.VectorDim))
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), st, logger))
 	assert.Contains(t, logs.String(), "capsa: reranker on")
@@ -448,7 +449,7 @@ func TestServerWithReranker(t *testing.T) {
 // One pass of the worker: nothing pending, a provider down, and the chunks embedded once it answers.
 func TestIndexOnce(t *testing.T) {
 	st := teststore.Store(t)
-	fake := embed.NewFake(store.VectorDim)
+	fake := embedtest.NewFake(store.VectorDim)
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, fake)
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), st, logger))
@@ -487,7 +488,7 @@ func TestIndexOnce(t *testing.T) {
 
 	// A chunk the provider cannot take does not hold the others back: it stays pending, and is named.
 	logs.Reset()
-	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
+	picky := &picky{Fake: embedtest.NewFake(store.VectorDim)}
 	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase}, picky)
 	require.NoError(t, srv.Start(t.Context(), st, logger))
 	root = t.TempDir()
@@ -518,7 +519,7 @@ func TestIndexOnce(t *testing.T) {
 // concepts their vectors; a concept whose chunk is still pending waits on.
 func TestIndexOnceMakesNearEdges(t *testing.T) {
 	st := teststore.Store(t)
-	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, embed.NewFake(store.VectorDim))
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, embedtest.NewFake(store.VectorDim))
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), st, logger))
 	logs.Reset()
@@ -552,7 +553,7 @@ func TestIndexOnceMakesNearEdges(t *testing.T) {
 
 	// A concept whose chunk the provider refuses keeps waiting: the pass leaves it alone.
 	logs.Reset()
-	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase}, &picky{Fake: embed.NewFake(store.VectorDim)})
+	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase}, &picky{Fake: embedtest.NewFake(store.VectorDim)})
 	require.NoError(t, srv.Start(t.Context(), st, logger))
 	root = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "d.md"), []byte("---\ntype: Note\n---\n# d\n\n"+pickyChunk+" is a chunk the model cannot take.\n"), 0o644))
@@ -570,7 +571,7 @@ const pickyChunk = "PICKY-CHUNK-5e1"
 
 // picky refuses every text carrying the marker and answers the others; its error carries no word of the text.
 type picky struct {
-	*embed.Fake
+	*embedtest.Fake
 }
 
 func (p *picky) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
