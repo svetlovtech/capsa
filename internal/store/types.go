@@ -262,6 +262,10 @@ type PendingChunk struct {
 	// Title is the concept's: the embedding recipe v2 puts it before the
 	// chunk's text (Service.chunkInput), so the listing carries it.
 	Title string
+	// OtherWidth says the chunk carries a vector at a width other than the
+	// store's: a change of the width under one model. The listing says it of
+	// its own rows alone, and the pass counts the ones it makes again.
+	OtherWidth bool
 }
 
 // ChunkKey is a chunk's place in the listing of pending chunks: its
