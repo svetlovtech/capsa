@@ -1201,6 +1201,17 @@ the database.
 concept stands without a path, and a row of a bundle as a whole is not one
 of them.
 
+The administrator's log (`GET /api/admin/audit`) is one more reader of that
+machinery: it spans the logs the same way — the home's and every database of
+the registry, whatever a token may read — with `AuditAfter` a log, the
+statement of one log and no other, and the pages merged by the stamp and cut
+once as the feed's are: every row once, with its detail whole. Over one log —
+every base in the home — the route answers as it always did and `since` is an
+integer. Over several logs `since` is `0` or absent alone, the page answers
+its position in `next_cursor`, and a database that cannot be opened is named
+in the log and left out: it keeps its entry and `has_more` stands until it
+opens.
+
 #### The seek by a time
 
 `FirstChangeSince` is one statement: `SELECT min(seq) FROM audit_log WHERE
