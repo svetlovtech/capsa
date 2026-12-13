@@ -32,10 +32,9 @@ type BundleInfo struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// ListBundles returns every bundle with its counts. One request: the store's listing answers
-// them for every bundle together — never a count a bundle, which was 1 + 2N requests for N bundles.
-// A base in a database of its own has its numbers read there, one request a database more
-// (countsOfOwnBases): the home's row of it counts nothing.
+// ListBundles returns every bundle with its counts. One request: the store's listing answers them for every bundle
+// together, never a count a bundle. A base in a database of its own has its numbers read there, one request a
+// database more (countsOfOwnBases): the home's row of it counts nothing.
 func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
@@ -119,12 +118,10 @@ func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error
 	return b, nil
 }
 
-// bundleForWrite resolves the bundle of a write and checks the token against
-// it. A bundle that does not exist yet is a draft — nothing is stored, and
-// its id is a fresh one no read can find: the write creates the bundle in
-// its own request, so a refused write leaves no empty bundle behind. A
-// token restricted to a list of bundles makes no draft: a slug that is not
-// one of them answers as one that does not exist, whichever is true.
+// bundleForWrite resolves the bundle of a write and checks the token against it. A bundle that does not exist yet is
+// a draft — nothing is stored, and its id is a fresh one no read can find: the write creates the bundle in its own
+// request, so a refused write leaves no empty bundle behind. A token restricted to a list of bundles makes no draft:
+// a slug that is not one of them answers as one that does not exist, whichever is true.
 func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
 	b, err := s.bundle(ctx, slug)
 	switch {
@@ -173,7 +170,7 @@ func bundlePolicy(tok *store.Token, b *store.Bundle) error {
 // A stored one carries the instant the server made it.
 func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 
-// bundleRecord is what a bundle's row carries beside its slug: what an import, a creation or a refresh writes of it.
+// bundleRecord is what a bundle's row carries beside its slug: what an import, a creation or a refresh writes.
 type bundleRecord struct {
 	Title       string
 	Description string
@@ -189,9 +186,9 @@ func recordOf(b *store.Bundle) bundleRecord {
 // importTarget is the bundle an import writes into: a stored one, or a draft that its first stored concept creates
 // — in a database of its own when bases have one, made before the first request. A stored bundle's record is
 // refreshed when the directory says something else, by one request of its own, sent unawaited: the sequence's one
-// awaited write is the audit row that ends it (store/doc.go). The answer says whether a record was written, since
-// the bundle changed then. A record that already says what the import would write is not sent — not in the home,
-// and not in the database of a base of its own.
+// awaited write is the audit row that ends it (store/doc.go). The answer is the stored bundle, and it says whether a
+// record was written — the bundle changed then. A record that already says what the import would write is not sent
+// — not in the home, and not in the database of a base of its own.
 //
 // manifest is what the imported index.md states. Nil is a file that stated none readably (CAPSA-W008): a stored
 // bundle then keeps the manifest it had. The defaults take the bundle's away — the store says what the last
