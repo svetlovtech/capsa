@@ -220,8 +220,9 @@ func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logg
 	// The store's switch is the service's: a write carries a chunk's normalised words and a search reads them
 	// under one setting. A store the configuration opened has it already; one given by hand takes it here.
 	st.SetNormalisedWords(s.cfg.FTSNorm)
-	// The writes of this process wake the change feed's reader as they commit.
-	st.SetWake(s.feed)
+	// The writes of this process wake the change feed's reader as they commit — in the home and in a base's own
+	// database alike: the service sets the signal on every store it opens.
+	svc.SetWake(s.feed)
 	if name := svc.RerankerName(); name != "" {
 		words, vector := svc.RerankSwitches()
 		logger.Info("capsa: reranker on", "reranker", name, "CAPSA_RERANK_WORDS", words, "CAPSA_RERANK_VECTOR", vector, "candidates", s.cfg.RerankCandidates)
