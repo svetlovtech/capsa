@@ -59,9 +59,9 @@ func TestARefusalAtTheCommitIsTheMigrationsAndCarriesNoMessage(t *testing.T) {
 	assert.Zero(t, advisoryLocks(t, pg.DB(t)))
 	ctx, cancel := context.WithTimeout(t.Context(), unlockTimeout)
 	defer cancel()
-	conn, pid, err := lockLedger(ctx, db)
+	conn, pid, err := lockAdvisory(ctx, db, ledgerLock)
 	require.NoError(t, err)
-	unlock(t.Context(), conn, pid, db)
+	unlock(t.Context(), conn, pid, db, ledgerLock)
 }
 
 // A release that fails ends the session that holds the lock, and the lock with it: no connection goes back to the
@@ -73,7 +73,7 @@ func TestAReleaseThatFailsTakesTheLockWithTheSession(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(t.Context(), unlockTimeout)
 	defer cancel()
-	conn, pid, err := lockLedger(ctx, db)
+	conn, pid, err := lockAdvisory(ctx, db, ledgerLock)
 	require.NoError(t, err)
 	other := pg.DB(t)
 	require.Equal(t, 1, advisoryLocks(t, other))
@@ -83,12 +83,12 @@ func TestAReleaseThatFailsTakesTheLockWithTheSession(t *testing.T) {
 	_, err = conn.ExecContext(ctx, `SET ROLE pg_read_all_data`)
 	require.NoError(t, err)
 
-	unlock(ctx, conn, pid, db)
+	unlock(ctx, conn, pid, db, ledgerLock)
 
 	assert.Zero(t, advisoryLocks(t, other))
-	conn, pid, err = lockLedger(ctx, db)
+	conn, pid, err = lockAdvisory(ctx, db, ledgerLock)
 	require.NoError(t, err, "the next one takes the lock at once")
-	unlock(ctx, conn, pid, db)
+	unlock(ctx, conn, pid, db, ledgerLock)
 }
 
 // advisoryLocks counts the ledger's lock over this database's sessions, from a connection of its own: the pool that

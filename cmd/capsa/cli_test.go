@@ -3,12 +3,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,21 +67,44 @@ func capsys(t *testing.T) func() captured {
 	prevOut, prevErr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = outW, errW
 	var out, errs bytes.Buffer
-	done := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(&out, outR)
-		_, _ = io.Copy(&errs, errR)
-		close(done)
-	}()
+	// Both ends are read at once: a pipe holds little on some systems, and a run that prints more on one
+	// end than that before it ends waits for its reader.
+	var drained sync.WaitGroup
+	drained.Add(2)
+	go func() { defer drained.Done(); _, _ = io.Copy(&out, outR) }()
+	go func() { defer drained.Done(); _, _ = io.Copy(&errs, errR) }()
 	return func() captured {
 		os.Stdout, os.Stderr = prevOut, prevErr
 		_ = outW.Close()
 		_ = errW.Close()
-		<-done
+		drained.Wait()
 		_ = outR.Close()
 		_ = errR.Close()
 		return captured{stdout: out.String(), stderr: errs.String()}
 	}
+}
+
+// A run prints more on the standard error than a pipe holds before it ends: the end is read while the run
+// stands, and the run never waits for its reader. The bound is of that wait alone: no machine needs it for
+// these bytes.
+func TestCapturedReadsEachEndWhileTheRunStands(t *testing.T) {
+	const want = 256 << 10
+	read := capsys(t)
+	var written atomic.Int64
+	go func() {
+		for written.Load() < want {
+			n, err := fmt.Fprintln(os.Stderr, "a line of the standard error, printed while the run stands")
+			if err != nil {
+				return
+			}
+			written.Add(int64(n))
+		}
+	}()
+	require.Eventually(t, func() bool { return written.Load() >= want }, 10*time.Second, time.Millisecond,
+		"the standard error is read while the run stands")
+	out := read()
+	assert.GreaterOrEqual(t, len(out.stderr), want)
+	assert.Empty(t, out.stdout)
 }
 
 // runArgs runs `capsa args...` the way main does, in an empty working directory: no stray .env.

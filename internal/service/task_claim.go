@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -50,49 +51,58 @@ func (s *Service) task(ctx context.Context, repo store.Store, b *store.Bundle, c
 
 // ClaimTask takes the lease of a task for the token: the task must be open
 // (or in_progress with a lease that ran out) and every dependency done. The
-// lease is taken atomically, then the status in_progress is written as a new version.
+// lease is taken atomically, then the status in_progress is written as a new version. A claim that waited for a
+// move of the base is made again in the base's database (onMoved).
 func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, conceptPath, holder string) (*ClaimedTask, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, repo, b, conceptPath)
-	if err != nil {
-		return nil, err
+	run := func(ctx context.Context, b *store.Bundle, repo store.Store) (*ClaimedTask, error) {
+		c, err := s.task(ctx, repo, b, conceptPath)
+		if err != nil {
+			return nil, err
+		}
+		lease, has, err := repo.GetTaskLease(ctx, c.ID)
+		if err != nil {
+			return nil, wrap("claim task", err)
+		}
+		var held *store.TaskLease
+		if has {
+			held = &lease
+		}
+		if err := claimable(c, held); err != nil {
+			return nil, err
+		}
+		if err := s.checkReady(ctx, repo, c); err != nil {
+			return nil, err
+		}
+		holder, err := taskHolder(holder, tok.Name)
+		if err != nil {
+			return nil, err
+		}
+		// The lease is the first request of a sequence whose awaited write is the status in_progress: sent
+		// Unawaited, the claim waits one flush of the write-ahead log where it waited two.
+		got, ok, err := repo.ClaimTaskRowBy(ctx, c.ID, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
+		if err != nil {
+			return nil, wrap("claim task", err)
+		}
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", ErrTaskClaimed, c.Path)
+		}
+		return s.claimed(ctx, tok, repo, b, &got, c.Version)
 	}
-	lease, has, err := repo.GetTaskLease(ctx, c.ID)
-	if err != nil {
-		return nil, wrap("claim task", err)
+	out, err := run(ctx, b, repo)
+	if errors.Is(err, store.ErrMoved) {
+		return onMoved(ctx, s, b, run)
 	}
-	var held *store.TaskLease
-	if has {
-		held = &lease
-	}
-	if err := claimable(c, held); err != nil {
-		return nil, err
-	}
-	if err := s.checkReady(ctx, repo, c); err != nil {
-		return nil, err
-	}
-	holder, err = taskHolder(holder, tok.Name)
-	if err != nil {
-		return nil, err
-	}
-	// The lease is the first request of a sequence whose awaited write is the status in_progress: sent
-	// Unawaited, the claim waits one flush of the write-ahead log where it waited two.
-	got, ok, err := repo.ClaimTaskRowBy(ctx, c.ID, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
-	if err != nil {
-		return nil, wrap("claim task", err)
-	}
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrTaskClaimed, c.Path)
-	}
-	return s.claimed(ctx, tok, repo, b, &got, c.Version)
+	return out, err
 }
 
 // ClaimNextTask is the work queue: it claims one ready task of the bundle, the first in path order
 // under the prefix ("" is the whole bundle). Two workers calling it at once get two different tasks;
-// nil when nothing is ready.
+// nil when nothing is ready. A claim that waited for a move of the base is made again in the base's database
+// (onMoved).
 func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, prefix, holder string) (*ClaimedTask, error) {
 	if prefix = strings.TrimSpace(prefix); prefix != "" {
 		if err := ValidatePath(prefix); err != nil {
@@ -104,18 +114,25 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 	if err != nil {
 		return nil, err
 	}
-	holder, err = taskHolder(holder, tok.Name)
-	if err != nil {
-		return nil, err
+	run := func(ctx context.Context, b *store.Bundle, repo store.Store) (*ClaimedTask, error) {
+		holder, err := taskHolder(holder, tok.Name)
+		if err != nil {
+			return nil, err
+		}
+		got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
+		if err != nil {
+			return nil, wrap("claim next task", err)
+		}
+		if !ok {
+			return nil, nil
+		}
+		return s.claimed(ctx, tok, repo, b, &got, got.Version)
 	}
-	got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
-	if err != nil {
-		return nil, wrap("claim next task", err)
+	out, err := run(ctx, b, repo)
+	if errors.Is(err, store.ErrMoved) {
+		return onMoved(ctx, s, b, run)
 	}
-	if !ok {
-		return nil, nil
-	}
-	return s.claimed(ctx, tok, repo, b, &got, got.Version)
+	return out, err
 }
 
 // claimable reports whether the task can be claimed: open, or in_progress
@@ -165,17 +182,17 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 	lease := &got.TaskLease
 	c, err := s.task(ctx, repo, b, got.Path)
 	if err != nil {
-		s.undoClaim(ctx, repo, lease.ConceptID, got.Path, tok)
+		s.undoClaim(ctx, repo, b, lease.ConceptID, got.Path, tok)
 		return nil, err
 	}
 	if st := okf.TaskStatusOf(c.Status); st != okf.TaskOpen && st != okf.TaskInProgress {
-		s.undoClaim(ctx, repo, c.ID, c.Path, tok)
+		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
 	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
 		inBundle(b), justRead(c), auditAs("task.claim", withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
-		s.undoClaim(ctx, repo, c.ID, c.Path, tok)
+		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
 		return nil, err
 	}
 	// The journal's head came back in the claim's own request: no request more is sent for it.
@@ -184,39 +201,53 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 }
 
 // undoClaim gives a lease back when its claim could not be written, and says so when even that
-// failed: the janitor sweeps the lease once it expires. The release runs without the caller's cancellation.
-func (s *Service) undoClaim(ctx context.Context, repo store.Store, conceptID int64, conceptPath string, tok *store.Token) {
+// failed: the janitor sweeps the lease once it expires. The release runs without the caller's cancellation. The
+// base may have moved between the lease's taking and the status write — the task is gone from the home's rows
+// then —: the home's store answers ErrMoved and the lease is released in the base's database.
+func (s *Service) undoClaim(ctx context.Context, repo store.Store, b *store.Bundle, conceptID int64, conceptPath string, tok *store.Token) {
 	ctx = context.WithoutCancel(ctx)
-	if _, err := repo.ReleaseTaskLease(ctx, conceptID, tok.ID); err != nil {
+	_, err := repo.ReleaseTaskLease(ctx, b.ID, conceptID, tok.ID)
+	if errors.Is(err, store.ErrMoved) {
+		_, err = s.releaseMoved(ctx, b, conceptID, tok)
+	}
+	if err != nil {
 		s.logger.Warn("capsa: task claim not written, its lease stays until it expires", "path", conceptPath, "error", err)
 	}
 }
 
 // RenewTask extends the lease of a task the token holds to now + the lease length; no version is
 // written. Only the token that claimed may: another token gets ErrForbidden, and a lease that ran out
-// is not extended — claim again. The holder argument is ignored: a lease keeps its holder.
+// is not extended — claim again. The holder argument is ignored: a lease keeps its holder. A renewal that
+// waited for a move of the base is made again in the base's database (onMoved).
 func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ClaimedTask, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.task(ctx, repo, b, conceptPath)
-	if err != nil {
-		return nil, err
+	run := func(ctx context.Context, b *store.Bundle, repo store.Store) (*ClaimedTask, error) {
+		c, err := s.task(ctx, repo, b, conceptPath)
+		if err != nil {
+			return nil, err
+		}
+		lease, ok, err := repo.RenewTaskLease(ctx, b.ID, c.ID, tok.ID, s.lease())
+		if err != nil {
+			return nil, wrap("renew task", err)
+		}
+		if !ok {
+			return nil, s.leaseLost(ctx, repo, c, tok)
+		}
+		v, err := s.view(ctx, b, c)
+		if err != nil {
+			return nil, err
+		}
+		return &ClaimedTask{ConceptView: v, Holder: lease.Holder, Session: known(lease.Session), Harness: known(lease.Harness),
+			Machine: known(lease.Machine), ClaimedAt: lease.ClaimedAt, LeaseExpiresAt: lease.LeaseUntil}, nil
 	}
-	lease, ok, err := repo.RenewTaskLease(ctx, c.ID, tok.ID, s.lease())
-	if err != nil {
-		return nil, wrap("renew task", err)
+	out, err := run(ctx, b, repo)
+	if errors.Is(err, store.ErrMoved) {
+		return onMoved(ctx, s, b, run)
 	}
-	if !ok {
-		return nil, s.leaseLost(ctx, repo, c, tok)
-	}
-	v, err := s.view(ctx, b, c)
-	if err != nil {
-		return nil, err
-	}
-	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, Session: known(lease.Session), Harness: known(lease.Harness),
-		Machine: known(lease.Machine), ClaimedAt: lease.ClaimedAt, LeaseExpiresAt: lease.LeaseUntil}, nil
+	return out, err
 }
 
 // ReleasedTask is a task given back: the task as it stands, and the note when the release carried
@@ -274,7 +305,7 @@ func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, c
 	if err != nil {
 		return nil, err
 	}
-	s.releaseQuietly(ctx, repo, c, tok, releaseReleased)
+	s.releaseQuietly(ctx, repo, b, c, tok, releaseReleased)
 	return out, nil
 }
 
@@ -351,9 +382,14 @@ func (s *Service) leaseLost(ctx context.Context, repo store.Store, c *store.Conc
 
 // releaseQuietly deletes the lease once a status write landed, and only says so when that failed:
 // the janitor sweeps an expired lease whatever the status of its task. A lease it took is counted by
-// the reason that released it.
-func (s *Service) releaseQuietly(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token, reason string) {
-	gone, err := repo.ReleaseTaskLease(context.WithoutCancel(ctx), c.ID, tok.ID)
+// the reason that released it. The status may have been written in the base's database — the base was
+// moved after the task was read, or while the write waited — while repo is the home's: the home answers ErrMoved
+// at the registry's row, found by the base's id, and the lease is released there (releaseMoved).
+func (s *Service) releaseQuietly(ctx context.Context, repo store.Store, b *store.Bundle, c *store.Concept, tok *store.Token, reason string) {
+	gone, err := repo.ReleaseTaskLease(context.WithoutCancel(ctx), b.ID, c.ID, tok.ID)
+	if errors.Is(err, store.ErrMoved) {
+		gone, err = s.releaseMoved(ctx, b, c.ID, tok)
+	}
 	switch {
 	case err != nil:
 		s.logger.Warn("capsa: task written, its lease stays until it expires", "path", c.Path, "error", err)
