@@ -1,0 +1,397 @@
+{
+ "a baseline": {
+  "active": {
+   "method": "notifications/events/active",
+   "params": {
+    "cursor": "3",
+    "data": null,
+    "error": null,
+    "eventId": "",
+    "heartbeatMs": 60000,
+    "name": "",
+    "timestamp": "\u003cat\u003e",
+    "truncated": false
+   }
+  }
+ },
+ "a bundle named": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "_meta": {
+    "io.modelcontextprotocol/serverInfo": {
+     "name": "capsa",
+     "title": "capsa memory",
+     "version": "test"
+    }
+   },
+   "cursor": "6",
+   "events": [
+    {
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 4,
+      "kind": "concept.put",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "eventId": "4",
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e"
+    },
+    {
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 5,
+      "kind": "concept.edit",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 2
+     },
+     "eventId": "5",
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e"
+    },
+    {
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 6,
+      "kind": "concept.put",
+      "path": "hosts/kept-b",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "eventId": "6",
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e"
+    }
+   ],
+   "hasMore": false,
+   "nextPollMs": 30000,
+   "resultType": "complete",
+   "truncated": false
+  }
+ },
+ "a bundle named, replayed": {
+  "active": {
+   "method": "notifications/events/active",
+   "params": {
+    "cursor": "3",
+    "data": null,
+    "error": null,
+    "eventId": "",
+    "heartbeatMs": 20,
+    "name": "",
+    "timestamp": "\u003cat\u003e",
+    "truncated": false
+   }
+  },
+  "events": [
+   {
+    "method": "notifications/events/event",
+    "params": {
+     "cursor": "4",
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 4,
+      "kind": "concept.put",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "error": null,
+     "eventId": "4",
+     "heartbeatMs": 0,
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e",
+     "truncated": false
+    }
+   },
+   {
+    "method": "notifications/events/event",
+    "params": {
+     "cursor": "5",
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 5,
+      "kind": "concept.edit",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 2
+     },
+     "error": null,
+     "eventId": "5",
+     "heartbeatMs": 0,
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e",
+     "truncated": false
+    }
+   },
+   {
+    "method": "notifications/events/event",
+    "params": {
+     "cursor": "6",
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 6,
+      "kind": "concept.put",
+      "path": "hosts/kept-b",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "error": null,
+     "eventId": "6",
+     "heartbeatMs": 0,
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e",
+     "truncated": false
+    }
+   }
+  ]
+ },
+ "a heartbeat": {
+  "heartbeat": {
+   "method": "notifications/events/heartbeat",
+   "params": {
+    "cursor": "6",
+    "data": null,
+    "error": null,
+    "eventId": "",
+    "heartbeatMs": 0,
+    "name": "",
+    "timestamp": "\u003cat\u003e",
+    "truncated": false
+   }
+  }
+ },
+ "a page that cannot be held": {
+  "active": {
+   "method": "notifications/events/active",
+   "params": {
+    "cursor": "6",
+    "data": null,
+    "error": null,
+    "eventId": "",
+    "heartbeatMs": 20,
+    "name": "",
+    "timestamp": "\u003cat\u003e",
+    "truncated": true
+   }
+  }
+ },
+ "baseline": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "_meta": {
+    "io.modelcontextprotocol/serverInfo": {
+     "name": "capsa",
+     "title": "capsa memory",
+     "version": "test"
+    }
+   },
+   "cursor": "6",
+   "events": [],
+   "hasMore": false,
+   "nextPollMs": 30000,
+   "resultType": "complete",
+   "truncated": false
+  }
+ },
+ "cut by a limit": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "_meta": {
+    "io.modelcontextprotocol/serverInfo": {
+     "name": "capsa",
+     "title": "capsa memory",
+     "version": "test"
+    }
+   },
+   "cursor": "4",
+   "events": [
+    {
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 4,
+      "kind": "concept.put",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "eventId": "4",
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e"
+    }
+   ],
+   "hasMore": true,
+   "nextPollMs": 30000,
+   "resultType": "complete",
+   "truncated": false
+  }
+ },
+ "from the beginning": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "_meta": {
+    "io.modelcontextprotocol/serverInfo": {
+     "name": "capsa",
+     "title": "capsa memory",
+     "version": "test"
+    }
+   },
+   "cursor": "6",
+   "events": [
+    {
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 4,
+      "kind": "concept.put",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "eventId": "4",
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e"
+    },
+    {
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 5,
+      "kind": "concept.edit",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 2
+     },
+     "eventId": "5",
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e"
+    },
+    {
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 6,
+      "kind": "concept.put",
+      "path": "hosts/kept-b",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "eventId": "6",
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e"
+    }
+   ],
+   "hasMore": false,
+   "nextPollMs": 30000,
+   "resultType": "complete",
+   "truncated": false
+  }
+ },
+ "the stream's replay": {
+  "active": {
+   "method": "notifications/events/active",
+   "params": {
+    "cursor": "3",
+    "data": null,
+    "error": null,
+    "eventId": "",
+    "heartbeatMs": 20,
+    "name": "",
+    "timestamp": "\u003cat\u003e",
+    "truncated": false
+   }
+  },
+  "events": [
+   {
+    "method": "notifications/events/event",
+    "params": {
+     "cursor": "4",
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 4,
+      "kind": "concept.put",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "error": null,
+     "eventId": "4",
+     "heartbeatMs": 0,
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e",
+     "truncated": false
+    }
+   },
+   {
+    "method": "notifications/events/event",
+    "params": {
+     "cursor": "5",
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 5,
+      "kind": "concept.edit",
+      "path": "hosts/kept-a",
+      "token_id": "\u003ctoken\u003e",
+      "version": 2
+     },
+     "error": null,
+     "eventId": "5",
+     "heartbeatMs": 0,
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e",
+     "truncated": false
+    }
+   },
+   {
+    "method": "notifications/events/event",
+    "params": {
+     "cursor": "6",
+     "data": {
+      "actor": "writer",
+      "at": "\u003cat\u003e",
+      "bundle": "ops",
+      "cursor": 6,
+      "kind": "concept.put",
+      "path": "hosts/kept-b",
+      "token_id": "\u003ctoken\u003e",
+      "version": 1
+     },
+     "error": null,
+     "eventId": "6",
+     "heartbeatMs": 0,
+     "name": "memory.changed",
+     "timestamp": "\u003cat\u003e",
+     "truncated": false
+    }
+   }
+  ]
+ }
+}
