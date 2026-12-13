@@ -304,6 +304,132 @@ circle.pulse-dot {
   }
 }
 
+/* The queries by day: the window’s days across, a cell a day — the shade is
+   the count, the row under it the empty answers’ share as the fill’s height
+   (it reads without colour) — and the day’s latency under them, a tick a day.
+   The scale of each row is written at its right end. A day outside what was
+   counted is hatched: it is never drawn as a day without searches. */
+.pulse-by-day h3 {
+  margin: 0 0 var(--space-2);
+}
+
+.pulse-by-day > p {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+}
+
+.pulse-day {
+  width: 100%;
+  min-width: 600px;
+  max-width: 720px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-2);
+}
+
+/* A label column and a scale column stand beside the cells; the lines’ plot
+   is drawn between the two, so a tick stands under its day. */
+.pulse-day-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 48px;
+  column-gap: var(--space-2);
+  align-items: center;
+  margin-bottom: 2px;
+}
+
+.pulse-day-row:last-child {
+  margin-bottom: 0;
+}
+
+.pulse-day-label,
+.pulse-day-scale {
+  font-family: var(--font-mono);
+  font-size: var(--type-data);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.pulse-day-scale {
+  justify-self: end;
+}
+
+.pulse-day-cell {
+  display: block;
+  position: relative;
+  height: 18px;
+  border-radius: 2px;
+}
+
+.pulse-day-shade {
+  background: color-mix(in oklch, var(--color-accent) var(--shade, 0%), var(--color-bg));
+}
+
+.pulse-day-share {
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.pulse-day-share::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  height: var(--share, 0%);
+  background: var(--color-danger);
+  border-radius: 1px;
+}
+
+/* A day without a search keeps the lane’s place: a hairline. */
+.pulse-day-cell.pulse-cell-zero {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.pulse-day-cell.pulse-day-out {
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--color-border) 3px 4px);
+}
+
+.pulse-by-day .pulse-lines {
+  margin-top: var(--space-2);
+}
+
+circle.pulse-line-dot {
+  fill: var(--color-accent);
+  stroke: var(--color-bg);
+}
+
+.pulse-shade-key,
+.pulse-share-key,
+.pulse-out-key {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  vertical-align: middle;
+  margin-right: var(--space-1);
+  border-radius: 2px;
+}
+
+.pulse-shade-key {
+  background: color-mix(in oklch, var(--color-accent) 50%, var(--color-bg));
+}
+
+.pulse-share-key {
+  box-shadow: inset 0 0 0 1px var(--color-border);
+  background: linear-gradient(to top, var(--color-danger) 40%, transparent 40%);
+}
+
+.pulse-out-key {
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--color-border) 3px 4px);
+}
+
+.pulse-others {
+  color: var(--color-muted);
+}
+
+.pulse-cells-table .pulse-lists {
+  margin-top: var(--space-3);
+}
+
 /* A narrow page: the timeline's columns are 6 px apart, and a label every
    five days ran into its neighbour (the drive at 390) — every tenth day and
    the last are named; the rest are the table's. A label within two labels'

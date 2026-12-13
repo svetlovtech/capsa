@@ -12,7 +12,9 @@ import './pulse.css'
 // /api/admin/queries, a page of LIMIT rows each); when a listing is cut at
 // its limit, or a restricted token may not read it, the counts come from
 // /api/admin/pulse — the server's own count of the token's bundles. The page
-// costs no request beyond its two listings unless one is cut.
+// costs no request beyond its two listings unless one is cut — with one
+// exception: «The queries by day» reads its three lists from that route
+// alone, and asks it once when the page does not hold its answer yet.
 //
 // What is drawn is identifiers and counters: never a query's text. A search's
 // row carries its tool, mode, latency and count; the text the listing holds
@@ -303,6 +305,340 @@ function Lines({ hours }) {
   )
 }
 
+// dayLabel is the tick a day writes under the lines: its date every day in a
+// window of two weeks, its number of the month every day up to a month — the
+// date would run into its neighbour — and in a long window every seventh day
+// and the last, its date.
+export function dayLabel(day, i, n) {
+  const date = day.slice(5)
+  if (n > 31) return i % 7 === 0 || i === n - 1 ? date : ''
+  return n > 14 ? String(Number(day.slice(8))) : date
+}
+
+// byDay is the route's days as the block draws them, and counts nothing: the
+// shade is the day's searches against the window's busiest day, on the
+// square-root scale of the page's other counts; the share is of the day's
+// searches alone. A day before the answer's `oldest` is out — the walk's bound
+// cut it — and is never a day without searches: a zero is a day the log holds
+// and no search fell on. Top is the latency's scale: the largest p95 counted.
+export function byDay(counts) {
+  const days = counts?.days || []
+  const oldest = counts?.cut && counts.oldest ? counts.oldest : null
+  const busiest = Math.max(1, ...days.map((d) => d.queries))
+  const rows = days.map((d, i) => {
+    const out = Boolean(oldest) && d.day < oldest
+    return {
+      day: d.day,
+      queries: d.queries,
+      empty: d.empty,
+      p50_ms: d.p50_ms,
+      p95_ms: d.p95_ms,
+      out,
+      label: dayLabel(d.day, i, days.length),
+      shade: out || !d.queries ? 0 : Number((Math.sqrt(d.queries / busiest) * 100).toFixed(1)),
+      share: d.queries ? Number(((100 * d.empty) / d.queries).toFixed(1)) : 0,
+    }
+  })
+  const top = Math.max(1, ...rows.filter((r) => !r.out).map((r) => r.p95_ms || 0))
+  return { rows, busiest, top, oldest, uncounted: rows.filter((r) => r.out).length }
+}
+
+// A row of the two lists under the table: a bundle unnamed is every base, a
+// token unnamed is no token, and a row of others says so.
+export const bundleName = (b) => (b.bundle ? b.bundle : b.others ? 'others' : 'every base')
+export const tokenName = (t) => (t.token ? t.token : t.others ? 'others' : 'no token')
+
+// DayLines is the day's latency under the cells — p50 and p95 — with a tick a
+// day and the scale in milliseconds at the left. A path opens at the first day
+// counted that has a search, and again after every day without one: a d that
+// opens with L is refused by the browser.
+function DayLines({ rows, top }) {
+  const W = 720
+  const H = 132
+  // The plot sits between the label column of the cells and their scale, so
+  // a tick stands under its day.
+  const X0 = 68
+  const X1 = 660
+  const Y0 = 10
+  const Y1 = H - 22
+  const x = (i) => X0 + ((X1 - X0) * (i + 0.5)) / rows.length
+  const y = (ms) => Y1 - ((Y1 - Y0) * ms) / top
+  const path = (pick) => {
+    let d = ''
+    let open = false
+    rows.forEach((r, i) => {
+      if (r.out || !r.queries) {
+        open = false
+        return
+      }
+      d += `${open ? 'L' : 'M'}${x(i).toFixed(1)},${y(pick(r)).toFixed(1)}`
+      open = true
+    })
+    return d
+  }
+  return (
+    <svg className="pulse-lines" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="The latency of a day’s searches: p50 and p95 in milliseconds">
+      <line className="pulse-grid" x1={X0} x2={X1} y1={Y1} y2={Y1} />
+      <line className="pulse-grid" x1={X0} x2={X1} y1={Y0} y2={Y0} />
+      {rows.map((r, i) => (
+        <g key={r.day}>
+          <line className="pulse-grid" x1={x(i)} x2={x(i)} y1={Y1} y2={Y1 + 3} />
+          {r.label && (
+            <text className="pulse-tick" x={x(i)} y={H - 6} textAnchor="middle">
+              {r.label}
+            </text>
+          )}
+        </g>
+      ))}
+      <text className="pulse-tick" x={X0 - 6} y={Y1 + 4} textAnchor="end">
+        0
+      </text>
+      <text className="pulse-tick" x={X0 - 6} y={Y0 + 4} textAnchor="end">
+        {top} ms
+      </text>
+      {rows.map((r, i) => {
+        if (r.out || !r.queries) return null
+        const title = `${r.day} — ${r.queries} searches, ${r.empty} empty, p50 ${r.p50_ms} ms, p95 ${r.p95_ms} ms`
+        const at = x(i)
+        return (
+          <g key={r.day}>
+            <rect x={at - 6} y={Y0} width={12} height={Y1 - Y0} fill="transparent">
+              <title>{title}</title>
+            </rect>
+            <circle className="pulse-line-dot" cx={at} cy={y(r.p95_ms)} r={2}>
+              <title>{title}</title>
+            </circle>
+          </g>
+        )
+      })}
+      <path className="pulse-line pulse-line-p95" d={path((r) => r.p95_ms)} />
+      <path className="pulse-line" d={path((r) => r.p50_ms)} />
+    </svg>
+  )
+}
+
+// CountList is one of the two lists under the table — the bundles searched,
+// the tokens that asked — as the route answers it: the busiest first, each
+// with its searches and its empty answers.
+function CountList({ title, head, rows = [], name }) {
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <caption>{title}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{head}</th>
+            <th scope="col" className="num">
+              Searches
+            </th>
+            <th scope="col" className="num">
+              Empty
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={3} className="pulse-empty">
+                No search in the window.
+              </td>
+            </tr>
+          )}
+          {rows.map((row, i) => (
+            <tr key={`${i}`}>
+              <th scope="row">
+                <span className="mono">{name(row)}</span>
+                {row.others ? <span className="pulse-others"> — {row.others} more, summed</span> : null}
+              </th>
+              <td className="num">{row.queries}</td>
+              <td className="num">{row.empty}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// QueriesByDay is «The queries by day»: the window's days across — a cell a
+// day, its shade the count against the window's busiest day; under it the
+// share that came back empty, as the fill's height, so the row reads without
+// colour; under both the day's p50 and p95. The block's one exception to the
+// page's economy: its three lists are the route's alone (`days`, `bundles`
+// and `tokens` of /api/admin/pulse) and the page counts none of them its own
+// way. The page already holds that answer when a listing is cut or a user's
+// session asks; else the block asks it once, when the section mounts — a
+// change of the window or a refresh draws the page again, and it mounts anew.
+// Until the answer comes the block says it is counting; when capsa refuses,
+// the block says so and the rest of the page stands.
+export function QueriesByDay({ n, day, onDay, answer }) {
+  const [asked, setAsked] = useState(null)
+  const [error, setError] = useState(null)
+  useEffect(() => {
+    if (answer) return undefined
+    let live = true
+    setAsked(null)
+    setError(null)
+    api.get(`/api/admin/pulse?days=${n}`).then(
+      (p) => {
+        if (!live) return
+        if (p?.queries?.days) setAsked(p.queries)
+        else setError({ status: 200, detail: 'the answer names no day.' })
+      },
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [n, answer])
+  const counts = answer || asked
+  const { rows, busiest, top, oldest, uncounted } = byDay(counts)
+  // A click on the cells is the day under the pointer, as the timeline's is.
+  const pick = (event) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    const i = Math.min(rows.length - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * rows.length)))
+    onDay(rows[i].day)
+  }
+  const cell = (r, kind) => {
+    const zero = r.out || !r.queries ? 'pulse-cell-zero' : ''
+    const note = r.out ? 'outside the count' : r.queries ? `${r.queries} searches, ${r.empty} empty` : 'no search'
+    return (
+      <span
+        key={r.day}
+        tabIndex={-1}
+        className={`pulse-day-cell ${kind} ${zero} ${r.out ? 'pulse-day-out' : ''} ${day === r.day ? 'pulse-cell-on' : ''}`}
+        style={kind === 'pulse-day-share' ? { '--share': `${r.share}%` } : { '--shade': `${r.shade}%` }}
+        title={`${r.day}: ${note}`}
+      />
+    )
+  }
+  return (
+    <div className="pulse-by-day" aria-labelledby="pulse-by-day-h">
+      <h3 id="pulse-by-day-h">The queries by day</h3>
+      {!counts && !error && (
+        <p className="state" role="status">
+          Counting the searches by day…
+        </p>
+      )}
+      {error && (
+        <p className="state">
+          {error.status ? `capsa answered ${error.status}. ` : 'capsa did not answer. '}
+          The searches by day are not counted — Refresh asks again.
+        </p>
+      )}
+      {counts && rows.length === 0 && <p className="state">The answer names no day.</p>}
+      {counts && rows.length > 0 && (
+        <>
+          <p>
+            <span className="num">{count(counts.rows)}</span> searches in the window.
+            {oldest && (
+              <>
+                {' '}
+                The window holds more than capsa read: the newest are counted, from <span className="mono">{oldest}</span>; the{' '}
+                <span className="num">{uncounted}</span> day{uncounted === 1 ? '' : 's'} before are outside the count.
+              </>
+            )}
+          </p>
+          <div className="pulse-scroll">
+            <div className="pulse-day">
+              <div className="pulse-day-row" role="img" aria-label={`The searches by day over ${rows.length} days: the shade is the count against the busiest day, ${busiest}`}>
+                <span className="pulse-day-label" aria-hidden="true">
+                  searches
+                </span>
+                <div className="pulse-cells pulse-hit" onClick={pick}>
+                  {rows.map((r) => cell(r, 'pulse-day-shade'))}
+                </div>
+                <span className="pulse-day-scale" aria-hidden="true">
+                  0–{busiest}
+                </span>
+              </div>
+              <div className="pulse-day-row" role="img" aria-label="The share of each day’s searches that came back empty, as the fill’s height on a scale of 0 to 100 percent">
+                <span className="pulse-day-label" aria-hidden="true">
+                  empty
+                </span>
+                <div className="pulse-cells pulse-hit" onClick={pick}>
+                  {rows.map((r) => cell(r, 'pulse-day-share'))}
+                </div>
+                <span className="pulse-day-scale" aria-hidden="true">
+                  0–100 %
+                </span>
+              </div>
+            </div>
+            <DayLines rows={rows} top={top} />
+          </div>
+          <ul className="pulse-legend">
+            <li>
+              <span className="pulse-shade-key" aria-hidden="true" /> the shade: the day’s searches against the busiest day, on a square-root scale
+            </li>
+            <li>
+              <span className="pulse-share-key" aria-hidden="true" /> the row under it: the share that came back empty, 0–100 % of the cell’s height
+            </li>
+            <li>
+              <span className="pulse-line-key" aria-hidden="true" /> p50 of the day’s latency, in ms on the left scale
+            </li>
+            <li>
+              <span className="pulse-line-key pulse-line-key-p95" aria-hidden="true" /> p95
+            </li>
+            {oldest && (
+              <li>
+                <span className="pulse-out-key" aria-hidden="true" /> a day outside the count: the walk was cut before it
+              </li>
+            )}
+          </ul>
+          <details className="pulse-cells-table">
+            <summary>The same numbers: a day, its searches, the empty ones and the latency — and the bundles and the tokens</summary>
+            <div className="table-wrap">
+              <table className="table">
+                <caption>The window’s days in UTC: a day outside the count says so, a day of zeros is one the log holds without a search</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
+                    <th scope="col" className="num">
+                      Searches
+                    </th>
+                    <th scope="col" className="num">
+                      Empty
+                    </th>
+                    <th scope="col" className="num">
+                      p50 ms
+                    </th>
+                    <th scope="col" className="num">
+                      p95 ms
+                    </th>
+                    <th scope="col">Rows</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.day} className={day === r.day ? 'pulse-row-on' : ''}>
+                      <th scope="row">
+                        <span className="mono">{r.day}</span>
+                      </th>
+                      <td className="num">{r.out ? 'uncounted' : r.queries}</td>
+                      <td className="num">{r.out || !r.queries ? '' : `${r.empty} (${pct(r.empty, r.queries)})`}</td>
+                      <td className="num">{r.out || !r.queries ? '' : r.p50_ms}</td>
+                      <td className="num">{r.out || !r.queries ? '' : r.p95_ms}</td>
+                      <td>
+                        <button type="button" className="btn btn-quiet btn-sm" aria-pressed={day === r.day} onClick={() => onDay(day === r.day ? null : r.day)}>
+                          {day === r.day ? 'Clear' : 'Rows'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="pulse-lists">
+              <CountList title="The bundles searched — the busiest first; «every base» is a search of them all" head="Bundle" rows={counts.bundles} name={bundleName} />
+              <CountList title="The tokens that asked — the busiest first, by the token’s identifier" head="Token" rows={counts.tokens} name={tokenName} />
+            </div>
+          </details>
+        </>
+      )}
+    </div>
+  )
+}
+
 export const emptyCells = (cells) => cells.reduce((sum, c) => sum + c.empty, 0)
 
 export default function PulseScreen({ me }) {
@@ -475,6 +811,7 @@ export default function PulseScreen({ me }) {
       {hours && (
         <section className="pulse-block" aria-labelledby="pulse-queries-h">
           <h2 id="pulse-queries-h">The queries: when, and what came back empty</h2>
+          <QueriesByDay n={days} day={day} onDay={setDay} answer={byServer && hours.days ? hours : null} />
           <p>
             <span className="num">{count(hours.rows)}</span> searches, <span className="num">{emptyCells(hours.cells)}</span> empty (
             {pct(emptyCells(hours.cells), hours.rows)}). The fill is the count on a square-root scale; the red from the top of a cell is the share
