@@ -785,8 +785,8 @@ func TestBridgeAddress(t *testing.T) {
 }
 
 // The end says how capsa runs on the system found: Compose's command for its service; a systemd user unit's
-// commands where one is written; and one line where no systemd is — the server is started by hand, or the
-// client starts capsa mcp itself. No unit is written there.
+// commands where one is written; and one line where no systemd is — what became of the server that
+// `capsa serve start` would start. No unit is written there.
 func TestInitSaysHowTheServerRuns(t *testing.T) {
 	clearSettings(t)
 	cmd := &cobra.Command{Use: "init"}
@@ -816,7 +816,7 @@ func TestInitSaysHowTheServerRuns(t *testing.T) {
 	none := &initDoc{Home: home, EnvFile: filepath.Join(home, initEnvName), defaultHome: true, Login: "owner",
 		Server: initServerView{Mode: initModeDatabase, ConsoleURL: "http://127.0.0.1:8116/admin/"}}
 	got := line(none)
-	assert.Contains(t, got, " (no systemd here: once it runs — start the server with capsa serve in a terminal or by the system's own means, or let the client start capsa mcp itself)")
+	assert.Contains(t, got, " (no systemd here: the server is not started — capsa serve start)")
 	assert.NotContains(t, got, "systemctl")
 	assert.NoFileExists(t, filepath.Join(home, initUnitName), "no systemd: no unit is written")
 }
