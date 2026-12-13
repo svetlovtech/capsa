@@ -1,0 +1,110 @@
+{
+ "after the head": {
+  "changes": [],
+  "has_more": false,
+  "next_cursor": 6
+ },
+ "baseline": {
+  "changes": [],
+  "has_more": false,
+  "next_cursor": 6
+ },
+ "cut by a limit": {
+  "changes": [
+   {
+    "actor": "writer",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 4,
+    "kind": "concept.put",
+    "path": "hosts/kept-a",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   },
+   {
+    "actor": "writer",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 5,
+    "kind": "concept.edit",
+    "path": "hosts/kept-a",
+    "token_id": "\u003ctoken\u003e",
+    "version": 2
+   }
+  ],
+  "has_more": true,
+  "next_cursor": 5
+ },
+ "from a time": {
+  "changes": [
+   {
+    "actor": "writer",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 4,
+    "kind": "concept.put",
+    "path": "hosts/kept-a",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   },
+   {
+    "actor": "writer",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 5,
+    "kind": "concept.edit",
+    "path": "hosts/kept-a",
+    "token_id": "\u003ctoken\u003e",
+    "version": 2
+   },
+   {
+    "actor": "writer",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 6,
+    "kind": "concept.put",
+    "path": "hosts/kept-b",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   }
+  ],
+  "has_more": false,
+  "next_cursor": 6
+ },
+ "page": {
+  "changes": [
+   {
+    "actor": "writer",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 4,
+    "kind": "concept.put",
+    "path": "hosts/kept-a",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   },
+   {
+    "actor": "writer",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 5,
+    "kind": "concept.edit",
+    "path": "hosts/kept-a",
+    "token_id": "\u003ctoken\u003e",
+    "version": 2
+   },
+   {
+    "actor": "writer",
+    "at": "\u003cat\u003e",
+    "bundle": "ops",
+    "cursor": 6,
+    "kind": "concept.put",
+    "path": "hosts/kept-b",
+    "token_id": "\u003ctoken\u003e",
+    "version": 1
+   }
+  ],
+  "has_more": false,
+  "next_cursor": 6
+ }
+}
