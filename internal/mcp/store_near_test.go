@@ -75,7 +75,7 @@ func newFixtureWith(t *testing.T, repo store.Store, svc *service.Service) *fixtu
 	t.Helper()
 	f := &fixture{svc: svc, plain: map[string]string{}, wake: feedsignal.New()}
 	repo.SetWake(f.wake)
-	f.srv = New(svc, Options{Version: testVersion, Wake: f.wake})
+	f.srv = New(svc, &Options{Version: testVersion, Wake: f.wake})
 	for name, scopes := range map[string][]string{tokenReader: {store.ScopeRead}, tokenWriter: {store.ScopeRead, store.ScopeWrite}} {
 		plain, _, err := svc.CreateToken(t.Context(), testCompany, name, scopes, nil)
 		require.NoError(t, err)

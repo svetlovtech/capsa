@@ -32,13 +32,13 @@ const fieldType = "type"
 const fieldVersion = "version"
 
 // changesTool is memory_changes: the feed of what changed, for a client that caches and
-// refetches exactly what moved. The feed is the home database's, a base named or not — its cursor is a counter's,
-// and a counter is one database's —: a base in a database of its own has its concepts' changes in that database's
-// own feed, which the tool never reads, so a page naming it is empty while its concepts change.
+// refetches exactly what moved. A base named is read in its own log, wherever it lives — the home's, or the
+// database of its own —: the cursor is that log's. A base named that was deleted finds none of its rows: they
+// left the home's log with it, and its `bundle.delete` row answers a call that names no bundle.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
 	Description: "To refetch what moved, list what changed since a cursor or since_time: concepts, tasks, imports. Identifiers only, never content. " +
-		"path: one concept's rows. Home database's feed alone, never a base's own database; a deleted base's `bundle.delete` row answers a call naming no bundle, and naming the base finds none.",
+		"path: one concept's rows. A feed naming a base reads its log, wherever it lives; a deleted base's `bundle.delete` row answers a call naming no bundle; naming the base finds none.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }

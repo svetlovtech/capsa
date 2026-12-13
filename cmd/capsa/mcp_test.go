@@ -263,7 +263,7 @@ func mcpDoor(t *testing.T) (address, token string) {
 	t.Helper()
 	repo := teststore.Store(t)
 	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	srv := mcp.New(svc, mcp.Options{Version: "test"})
+	srv := mcp.New(svc, &mcp.Options{Version: "test"})
 	plain, _, err := svc.CreateToken(t.Context(), "test", "agent", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	server := httptest.NewServer(srv.Handler())

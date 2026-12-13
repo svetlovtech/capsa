@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1198,11 +1197,10 @@ func TestAMovedBaseWhoseRereadFailedStopsTheRun(t *testing.T) {
 	assert.Zero(t, out.Moved)
 }
 
-// An export by --since of a base that moved after its cursor is refused, in one line that names the remedy: what
-// changed before the move left the feed the export reads, and an export that went on would pass it without writing
-// the file. Nothing is written into the directory, and a cursor at the move's number goes on. The export that
-// streams — the HTTP API's — is refused by the same line before its archive begins.
-func TestAnExportSinceIsRefusedWhenTheBaseMovedAfterTheCursor(t *testing.T) {
+// An export by --since of a base that moved after its cursor goes on: the base's own log holds what changed before
+// the move, under the number it had, so the file the feed changed is written — the directory's export and the archive
+// the HTTP API streams alike. The head an export of the base answers is its own log's: the next one starts there.
+func TestAnExportSinceOfAMovedBaseWritesWhatChangedBeforeTheMove(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -1213,8 +1211,8 @@ func TestAnExportSinceIsRefusedWhenTheBaseMovedAfterTheCursor(t *testing.T) {
 	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	_, _, err = older.PutConcept(t.Context(), writer, "older", "notes/one", noteOf("older", "one"))
 	require.NoError(t, err)
-	// The cursor of a whole export, and a change after it — the file the next export by --since was to write.
-	head, err := older.FeedHead(t.Context())
+	// The cursor of a whole export, and a change after it — the file the next export by --since writes.
+	head, err := older.FeedHead(t.Context(), "older")
 	require.NoError(t, err)
 	_, _, err = older.PutConcept(t.Context(), writer, "older", "notes/one", noteOf("older", "one")+"\nChanged before the move.\n")
 	require.NoError(t, err)
@@ -1223,28 +1221,31 @@ func TestAnExportSinceIsRefusedWhenTheBaseMovedAfterTheCursor(t *testing.T) {
 	moved, err := svc.MigrateBases(t.Context(), "cli:migrate-bases", []string{"older"}, true)
 	require.NoError(t, err)
 	move := moved.Bases[0].Head
-	require.Greater(t, move, head)
+	require.Greater(t, move, head, "the move's row stands above the cursor")
 
 	dir := t.TempDir()
-	_, err = svc.ExportBundleSince(t.Context(), "older", dir, head, true)
-	require.ErrorIs(t, err, ErrExportSinceMoved)
-	assert.Equal(t, 1, strings.Count(err.Error(), "\n")+1, "the refusal is one line")
-	assert.Contains(t, err.Error(), "export the whole base once")
-	assert.Contains(t, err.Error(), "into an empty directory", "the remedy names the directory its rule asks for")
-	entries, err := os.ReadDir(dir)
+	delta, err := svc.ExportBundleSince(t.Context(), "older", dir, head, false)
 	require.NoError(t, err)
-	assert.Empty(t, entries, "a refusal writes nothing")
+	assert.Equal(t, head, delta.Since)
+	assert.Equal(t, 1, delta.Changed, "the concept changed before the move is among the changed")
+	assert.Equal(t, move, delta.Cursor, "the cursor is the head of the base's own log")
+	file, err := os.ReadFile(filepath.Join(dir, "notes", "one.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(file), "Changed before the move.", "the file is written as it is stored")
 
-	// The archive's path — the HTTP API's export — is refused by the same line, and no archive is begun.
+	// The archive's path — the HTTP API's export — walks the same log and is begun.
 	stream := &begunSink{}
 	err = svc.ExportBundleTo(t.Context(), "older", &head, stream)
-	require.ErrorIs(t, err, ErrExportSinceMoved, "the export that streams is refused as the directory's is")
-	assert.Equal(t, 1, strings.Count(err.Error(), "\n")+1, "one line")
-	assert.Contains(t, err.Error(), "into an empty directory")
-	assert.False(t, stream.begun, "no archive is begun")
+	require.NoError(t, err)
+	assert.True(t, stream.begun, "the archive is begun")
 
-	_, err = svc.ExportBundleSince(t.Context(), "older", t.TempDir(), move, false)
-	require.NoError(t, err, "a cursor at the move's number goes on")
+	own, err := svc.FeedHead(t.Context(), "older")
+	require.NoError(t, err)
+	assert.Equal(t, move, own, "a whole export of the base answers the head of its own log")
+	page, err := svc.Changes(t.Context(), systemToken("cli:x"), &head, "older", 0)
+	require.NoError(t, err)
+	assert.Len(t, page.Changes, 2, "the change before the move under its number, and the move's row")
+	assert.Equal(t, move, page.Next)
 }
 
 // begunSink is an export's sink that says whether an archive was begun.

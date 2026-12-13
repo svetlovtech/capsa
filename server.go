@@ -273,7 +273,7 @@ func (s *Server) routes() {
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ready"})
 	})))
-	mux.Handle("/mcp", measured(mcp.New(s.svc, mcp.Options{
+	mux.Handle("/mcp", measured(mcp.New(s.svc, &mcp.Options{
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 		Wake: s.feed,
 	}).Handler()))

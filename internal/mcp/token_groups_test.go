@@ -125,7 +125,7 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 
 	// The installation's groups are met with the token's: a group the
 	// installation leaves out is on no token's listing.
-	srv := New(f.svc, Options{Version: testVersion, Groups: []string{GroupMemory, GroupTasks}})
+	srv := New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory, GroupTasks}})
 	assert.Equal(t, slices.Concat(core, tasks, []string{toolMemoryWhoami}), mustNames(t, f.served(t, srv, plain)))
 	literalPlain, _, err := f.svc.CreateTokenWithGroups(t.Context(), testCompany, "literal-lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{GroupCore, "literal"})
 	require.NoError(t, err)

@@ -111,7 +111,7 @@ func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
 	svc := service.New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	plain, _, err := svc.CreateToken(t.Context(), testCompany, "journal-agent", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	srv := New(svc, Options{Version: testVersion})
+	srv := New(svc, &Options{Version: testVersion})
 	f := &fixture{srv: srv, svc: svc}
 	e := f.endpoint(t, plain)
 	for range 3 {

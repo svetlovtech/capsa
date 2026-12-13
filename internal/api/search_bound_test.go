@@ -50,6 +50,6 @@ func TestSearchQueryOverItsBoundIsCutOnBothRoutes(t *testing.T) {
 // The document's line for q says the service's bound: the number is read from
 // the service, never copied into the description by hand.
 func TestSearchQueryDocNamesTheServicesBound(t *testing.T) {
-	want := "what to find; over " + withComma(service.MaxQueryRunes) + " characters it is searched as its first " + withComma(service.MaxQueryRunes)
+	want := "what to find; over " + queryBound() + " characters it is searched as its first " + queryBound()
 	assert.Equal(t, want, queryDescription())
 }

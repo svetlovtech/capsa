@@ -50,7 +50,7 @@ func newFixture(t *testing.T) *fixture {
 	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, repo: repo, plain: map[string]string{}, wake: feedsignal.New()}
 	repo.SetWake(f.wake)
-	f.srv = New(svc, Options{Version: testVersion, Wake: f.wake})
+	f.srv = New(svc, &Options{Version: testVersion, Wake: f.wake})
 	for name, scopes := range map[string][]string{
 		tokenReader: {store.ScopeRead},
 		tokenWriter: {store.ScopeRead, store.ScopeWrite},
@@ -483,7 +483,7 @@ func TestToolGroups(t *testing.T) {
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv := New(f.svc, Options{Version: testVersion, Groups: strings.Split(c.env, ",")})
+			srv := New(f.svc, &Options{Version: testVersion, Groups: strings.Split(c.env, ",")})
 			e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenAdmin]}
 			assert.Equal(t, c.want, mustNames(t, e))
 			// A disabled group's tool is an unknown tool on this server.
@@ -698,7 +698,7 @@ func TestSearchFields(t *testing.T) {
 	}
 
 	// A hit cut by the budget keeps the keys it was asked for.
-	tight := New(f.svc, Options{Version: testVersion, MaxResultBytes: 900})
+	tight := New(f.svc, &Options{Version: testVersion, MaxResultBytes: 900})
 	te := &endpoint{t: t, url: served(t, tight), token: f.plain[tokenReader]}
 	cut := te.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","text"]}`)
 	assert.Equal(t, true, cut["truncated"])
@@ -757,7 +757,7 @@ func TestListFields(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","fields":[]}`), keyFields)
 	// With a budget the whole rows do not fit and the page is cut; the
 	// default page, slim, fits — and a projection does.
-	tight := New(f.svc, Options{Version: testVersion, MaxResultBytes: 20000})
+	tight := New(f.svc, &Options{Version: testVersion, MaxResultBytes: 20000})
 	te := &endpoint{t: t, url: served(t, tight), token: f.plain[tokenReader]}
 	cut := te.must(toolMemoryList, `{"bundle":"ops","limit":100}`)
 	assert.Contains(t, cut, "next_cursor", "cut by the budget: a cursor follows")
@@ -801,7 +801,7 @@ func TestListSlimFollowsTheRowCount(t *testing.T) {
 // of a search are shortened with a marker, and a listing is a page with a cursor.
 func TestByteBudget(t *testing.T) {
 	f := newFixture(t)
-	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: 700})
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: 700})
 	e := f.endpoint(t, f.plain[tokenReader])
 	content := longFile(120)
 	f.put(t, opsBundle, "notes/long", content)
@@ -886,7 +886,7 @@ func TestFitSearch(t *testing.T) {
 		}
 		return out
 	}
-	room := New(nil, Options{MaxResultBytes: 1500})
+	room := New(nil, &Options{MaxResultBytes: 1500})
 	out := answer()
 	room.fitSearch(out)
 	assert.Len(t, out.Hits, 5, "every hit stays")
@@ -898,7 +898,7 @@ func TestFitSearch(t *testing.T) {
 	}
 	assert.LessOrEqual(t, jsonBytes(out), 1500)
 
-	tight := New(nil, Options{MaxResultBytes: 700})
+	tight := New(nil, &Options{MaxResultBytes: 700})
 	out = answer()
 	tight.fitSearch(out)
 	assert.Positive(t, out.HitsDropped, "the metadata of five hits alone is too much: hits go from the end")
@@ -908,7 +908,7 @@ func TestFitSearch(t *testing.T) {
 
 	small := answer()
 	small.Hits = small.Hits[:1]
-	New(nil, Options{}).fitSearch(small)
+	New(nil, &Options{}).fitSearch(small)
 	assert.False(t, small.Truncated, "an answer within the budget is not touched")
 	assert.Equal(t, strings.Repeat("слово ", 50), small.Hits[0].Text)
 }
@@ -1075,7 +1075,7 @@ func TestHealthTool(t *testing.T) {
 	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryHealth, `{}`), `this token (write-only) has no "read" scope`)
-	nolint := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, Groups: []string{GroupMemory}})), token: f.plain[tokenAdmin]}
+	nolint := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory}})), token: f.plain[tokenAdmin]}
 	assert.NotContains(t, mustNames(t, nolint), toolMemoryHealth)
 	status, unknown := nolint.rpc("tools/call", `{"name":"`+toolMemoryHealth+`","arguments":{}}`)
 	assert.Equal(t, http.StatusBadRequest, status)
@@ -1085,7 +1085,7 @@ func TestHealthTool(t *testing.T) {
 	// Over the byte budget the block's rows go first — by writer, by type, by folder — and the figures
 	// stay, with where the whole is read. A line is never cut under its figures.
 	whole := len(compact(t, block))
-	small := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: whole - 150})), token: f.plain[tokenReader]}
+	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: whole - 150})), token: f.plain[tokenReader]}
 	cutOut := small.must(toolMemoryHealth, `{"bundle":"ops"}`)
 	cut, _ := cutOut["hygiene"].(map[string]any)
 	assert.Equal(t, true, cutOut["truncated"])
@@ -1098,7 +1098,7 @@ func TestHealthTool(t *testing.T) {
 	assert.Len(t, cut["by_folder"], 2)
 
 	// A line is never cut under its figures: the lines that fit stay whole.
-	tiny := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: len(compact(t, list)) + 110})), token: f.plain[tokenReader]}
+	tiny := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: len(compact(t, list)) + 110})), token: f.plain[tokenReader]}
 	cutList := tiny.must(toolMemoryHealth, `{}`)
 	kept := cutList["bundles"].([]any)
 	assert.Equal(t, true, cutList["truncated"])
@@ -1308,10 +1308,10 @@ func TestHealthReview(t *testing.T) {
 	// room is the answer with its rows gone and no candidate: the figures, the review's figures and where
 	// the rows are read.
 	bare := &healthOutput{Hygiene: h, Review: &reviewPage{Total: revS.Total, ByReason: revS.ByReason, Candidates: []service.ReviewCandidate{}}}
-	bare.fitSummary(New(nil, Options{Version: testVersion, MaxResultBytes: 1}))
+	bare.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 	room := len(compact(t, bare))
 	budget := room + 400
-	small := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: budget})), token: f.plain[tokenReader]}
+	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})), token: f.plain[tokenReader]}
 	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
 	kept := reviewPaths(t, cut)
 	assert.NotEmpty(t, kept, "a candidate fits beside the figures")
@@ -1336,7 +1336,7 @@ func TestHealthReview(t *testing.T) {
 
 	// Under a budget that holds no candidate beside the figures the page is an error naming the budget:
 	// it is never answered empty.
-	tiny := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: room})), token: f.plain[tokenReader]}
+	tiny := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: room})), token: f.plain[tokenReader]}
 	assert.Contains(t, tiny.fails(toolMemoryHealth, `{"bundle":"ops","review":"all"}`), "cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES")
 }
 
@@ -1382,7 +1382,7 @@ func TestHealthReviewOfNothingAtTheFloor(t *testing.T) {
 				string(rune('a'+j))+", at: \"2026-06-20T00:00:00Z\" }\n---\n# "+name+"\n\nFresh.\n")
 		}
 	}
-	floor := &endpoint{t: t, url: served(t, New(f.svc, Options{Version: testVersion, MaxResultBytes: 1024})), token: f.plain[tokenReader]}
+	floor := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1024})), token: f.plain[tokenReader]}
 	out := floor.must(toolMemoryHealth, `{"bundle":"wide","review":"stale"}`)
 	rev, ok := out["review"].(map[string]any)
 	require.True(t, ok)
@@ -1593,19 +1593,19 @@ func TestTaskListCarriesRank(t *testing.T) {
 // upgrade, new instructions) from the one it cached — without a tools/list.
 func TestWhoamiTellsTheCatalog(t *testing.T) {
 	f := newFixture(t)
-	base := New(f.svc, Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
+	base := New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
 	who := f.served(t, base, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)
 	assert.Equal(t, baseVersion, who[keyVersion])
 	hash, _ := who["catalog_hash"].(string)
 	require.Len(t, hash, 16, "eight bytes in hex")
 	// The same inputs: the same hash. A changed version, instructions or
 	// groups: another one.
-	same := New(f.svc, Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
+	same := New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
 	assert.Equal(t, hash, f.served(t, same, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)["catalog_hash"])
 	for name, srv := range map[string]*Server{
-		keyVersion:      New(f.svc, Options{Version: "1.2.4", Instructions: "a", Groups: []string{GroupMemory}}),
-		keyInstructions: New(f.svc, Options{Version: baseVersion, Instructions: "b", Groups: []string{GroupMemory}}),
-		"groups":        New(f.svc, Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory, "lint"}}),
+		keyVersion:      New(f.svc, &Options{Version: "1.2.4", Instructions: "a", Groups: []string{GroupMemory}}),
+		keyInstructions: New(f.svc, &Options{Version: baseVersion, Instructions: "b", Groups: []string{GroupMemory}}),
+		"groups":        New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory, "lint"}}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.NotEqual(t, hash, f.served(t, srv, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)["catalog_hash"])
@@ -1842,7 +1842,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.Contains(t, reader.fails(toolMemoryChanges, `{"limit":0}`), keyLimit)
 
 	// The byte budget cuts a page, and the cursor follows the last row kept.
-	tight := New(f.svc, Options{Version: testVersion, MaxResultBytes: 400})
+	tight := New(f.svc, &Options{Version: testVersion, MaxResultBytes: 400})
 	te := &endpoint{t: t, url: served(t, tight), token: f.plain[tokenReader]}
 	cut := te.must(toolMemoryChanges, `{"since":0,"limit":500}`)
 	assert.LessOrEqual(t, len(compact(t, cut)), 400)
@@ -1853,7 +1853,7 @@ func TestMemoryChanges(t *testing.T) {
 
 	// A budget that cannot hold one row is refused — not an empty page a
 	// client would read as "nothing changed".
-	tiny := New(f.svc, Options{Version: testVersion, MaxResultBytes: 60})
+	tiny := New(f.svc, &Options{Version: testVersion, MaxResultBytes: 60})
 	te2 := &endpoint{t: t, url: served(t, tiny), token: f.plain[tokenReader]}
 	assert.Contains(t, te2.fails(toolMemoryChanges, `{"since":0}`), "cannot hold one change's row")
 	// A baseline needs no row: it fits anywhere.
@@ -2411,7 +2411,7 @@ func TestMemoryGetSectionAndVersion(t *testing.T) {
 
 	// A long section is a window within the section: the rest follows from next_offset, to
 	// the section's end, and an offset is the section's own.
-	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: 700})
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: 700})
 	small := f.endpoint(t, f.plain[tokenReader])
 	text := "\n" + long + "\n\n"
 	var whole strings.Builder

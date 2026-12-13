@@ -104,19 +104,6 @@ func agreement(tasks, writing bool) string {
 	return b.String()
 }
 
-// instructionsFor is what a scope set reads about capsa: the agreement, each rule that names a
-// tool only where the set lists the tool — and after it, one blank line and the house's own
-// text. The file stands after the agreement, never in its place.
-func (s *Server) instructionsFor(set scopes, eff groups) string {
-	// memory_store is a core tool of the write scope; the task tools need the scope and the group.
-	writing := set&scWrite != 0
-	text := agreement(writing && eff.has(GroupTasks), writing)
-	if s.opts.Instructions != "" {
-		text += "\n\n" + s.opts.Instructions
-	}
-	return text
-}
-
 // Server is the MCP server: one SDK server per scope set, built on first use and reused.
 type Server struct {
 	svc     *service.Service
@@ -138,6 +125,19 @@ type Server struct {
 	servers map[catalogKey]*gomcp.Server
 }
 
+// instructionsFor is what a scope set reads about capsa: the agreement, each rule that names a
+// tool only where the set lists the tool — and after it, one blank line and the house's own
+// text. The file stands after the agreement, never in its place.
+func (s *Server) instructionsFor(set scopes, eff groups) string {
+	// memory_store is a core tool of the write scope; the task tools need the scope and the group.
+	writing := set&scWrite != 0
+	text := agreement(writing && eff.has(GroupTasks), writing)
+	if s.opts.Instructions != "" {
+		text += "\n\n" + s.opts.Instructions
+	}
+	return text
+}
+
 // catalogKey is what decides a token's catalog: its scopes and the tool groups they are met with.
 type catalogKey struct {
 	scopes
@@ -145,7 +145,7 @@ type catalogKey struct {
 }
 
 // New creates the server over the service.
-func New(svc *service.Service, opts Options) *Server {
+func New(svc *service.Service, opts *Options) *Server {
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
@@ -157,7 +157,7 @@ func New(svc *service.Service, opts Options) *Server {
 		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	srv := &Server{
-		svc: svc, opts: opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{},
+		svc: svc, opts: *opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{},
 		heartbeat: heartbeatInterval, frameDeadline: defaultFrameDeadline, reader: feedReader{open: map[*stream]struct{}{}},
 	}
 	srv.reader.s = srv
@@ -589,7 +589,7 @@ func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolR
 			continue
 		}
 		if n := utf8.RuneCountInString(value); n > props[name] {
-			return fail(tool, overBoundError(tool, name, n, props[name]))
+			return fail(tool, overBoundError(name, n, props[name]))
 		}
 	}
 	// The values of an object of strings (where), each by its own length: the answer names the argument
@@ -618,7 +618,7 @@ func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolR
 
 // overBoundError words a refusal of an argument over its schema's maxLength,
 // as the schema counts it: in characters.
-func overBoundError(tool, name string, n, bound int) error {
+func overBoundError(name string, n, bound int) error {
 	return fmt.Errorf("%s: %d characters, at most %d", name, n, bound)
 }
 

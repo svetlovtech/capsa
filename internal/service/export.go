@@ -131,17 +131,12 @@ type ExportHead struct {
 // ExportBundleTo walks the bundle as an export does and hands every file to sink as it is walked — the
 // whole bundle and index.md, or with since what ExportBundleSince would write — under its name and with the
 // bytes the export writes it with. Nothing is written to disk: each concept is read once and handed on,
-// as an export into a directory reads them one at a time. With since, a base that moved after the cursor is refused
-// with ErrExportSinceMoved before the sink is begun, by the line the directory's export answers.
+// as an export into a directory reads them one at a time. With since, the feed is read in the base's own log, wherever
+// the base lives: what changed before a move is in it under the number it had.
 func (s *Service) ExportBundleTo(ctx context.Context, slug string, since *int64, sink ExportSink) error {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return err
-	}
-	if since != nil {
-		if err := s.belowMove(ctx, b, *since); err != nil {
-			return err
-		}
 	}
 	// The base's store, held while the files stream: a slow reader is no reason for the idle pass to close it.
 	repo, done, err := s.holdStore(ctx, b)
@@ -174,10 +169,10 @@ func (s *Service) ExportBundleTo(ctx context.Context, slug string, since *int64,
 }
 
 // exportWholeTo streams the whole bundle: the cursor is read before the files, so a change committed while
-// they are walked is in the next window, where it is written again with the same bytes.
+// they are walked is in the next window, where it is written again with the same bytes. It is the head of the
+// base's own log — the one the next export by --since walks.
 func (s *Service) exportWholeTo(ctx context.Context, repo store.Store, b *store.Bundle, sink ExportSink) error {
-	// The cursor is the home's feed's — a read that spans the installation.
-	cursor, err := s.FeedHead(ctx)
+	cursor, err := repo.AuditHead(ctx)
 	if err != nil {
 		return fmt.Errorf("export bundle: %w", err)
 	}
@@ -355,57 +350,20 @@ type ExportDelta struct {
 	Whole   bool  `json:"whole_bundle"`
 }
 
-// FeedHead is the head of the change feed — the cursor a whole export prints, so that the next export
-// with --since starts there. The command reads it before the files are written: a change committed while
-// they are is in them and in the next window, where it is written again with the same bytes and left alone.
-func (s *Service) FeedHead(ctx context.Context) (int64, error) {
-	head, err := s.repo.AuditHead(ctx)
+// FeedHead is the head of the log an export of the base named walks — the cursor a whole export prints, so that the
+// next export with --since, which reads that log, starts there: the home's for a base of the home, and the database
+// of its own for a base in one. The command reads it before the files are written: a change committed while they
+// are is in them and in the next window, where it is written again with the same bytes and left alone.
+func (s *Service) FeedHead(ctx context.Context, slug string) (int64, error) {
+	st, err := s.storeOfSlug(ctx, slug)
+	if err != nil {
+		return 0, err
+	}
+	head, err := st.AuditHead(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("changes: %w", err)
 	}
 	return head, nil
-}
-
-// ErrExportSinceMoved refuses an export by --since whose cursor stands below the number of the base's move out of
-// the home: what changed before the move left the feed the export reads.
-var ErrExportSinceMoved = errors.New("capsa: the base moved into a database of its own after the cursor")
-
-// moveNumber is the number of the base's move out of the home in the feed an export by --since reads, and whether
-// the base was moved. The home keeps of a moved base's log the move's row alone below what was written after it,
-// so the move's row is the oldest row of the base in that feed. A base made in a database of its own was never
-// moved: no row of a move is there.
-func (s *Service) moveNumber(ctx context.Context, b *store.Bundle) (move int64, moved bool, err error) {
-	zero := int64(0)
-	page, err := s.Changes(ctx, systemToken("cli:export"), &zero, b.Slug, DefaultChangesLimit)
-	if err != nil {
-		return 0, false, fmt.Errorf("export bundle: %w", err)
-	}
-	for i := range page.Changes {
-		if page.Changes[i].Kind == baseMigrateAction {
-			return page.Changes[i].Cursor, true, nil
-		}
-	}
-	return 0, false, nil
-}
-
-// belowMove refuses an export by a cursor that stands below the number of the base's move out of the home, on every
-// path an export takes — the directory's and the archive the HTTP API streams. What changed before the move is not in
-// the feed the export reads, and an export that went on would pass it without writing the file. The remedy is a whole
-// export of the base, once, into an empty directory: written over the earlier one — which needs overwrite — it takes
-// nothing away, and the file of a concept deleted since the cursor would stay.
-func (s *Service) belowMove(ctx context.Context, b *store.Bundle, since int64) error {
-	if b.Database == "" {
-		return nil
-	}
-	move, moved, err := s.moveNumber(ctx, b)
-	if err != nil {
-		return err
-	}
-	if moved && since < move {
-		return fmt.Errorf("%w: the base %s moved at %d and the cursor is %d — what changed before the move is not in this feed; export the whole base once, without --since, into an empty directory, and export by --since from there",
-			ErrExportSinceMoved, b.Slug, move, since)
-	}
-	return nil
 }
 
 // ExportBundleSince brings dir — an earlier export of the bundle — in step with the change feed since the
@@ -415,9 +373,8 @@ func (s *Service) belowMove(ctx context.Context, b *store.Bundle, since int64) e
 // The feed naming a change of the whole bundle (an import: its row names no concept) means every concept is
 // compared, and only a differing file is written.
 //
-// A base that moved into a database of its own after the cursor is refused with ErrExportSinceMoved: what
-// changed before the move is not in the feed, and an export that went on would pass it without writing the
-// file. The remedy is a whole export of the base, once, into an empty directory (belowMove).
+// The feed is read in the base's own log, wherever the base lives: what changed before a move is in it under
+// the number it had, and a cursor held before the move resumes over those rows.
 //
 // The folder ends as a whole export into an empty one would write it, for what the feed shows: a path the
 // feed does not name is not looked at. The directory rule is the export's (ExportBundle): not empty needs
@@ -425,9 +382,6 @@ func (s *Service) belowMove(ctx context.Context, b *store.Bundle, since int64) e
 func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since int64, overwrite bool) (*ExportDelta, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.belowMove(ctx, b, since); err != nil {
 		return nil, err
 	}
 	if err := exportDirState(dir, overwrite); err != nil {
@@ -628,7 +582,7 @@ func (s *Service) goneConcepts(ctx context.Context, repo store.Store, b *store.B
 
 // changedSince walks the change feed of the bundle from the cursor to its head, a page at a time: the
 // concepts the feed named — each with whether a delete of it is among the rows —, whether the feed
-// showed a change of the whole bundle, and the head, where the next export starts.
+// showed a change of the whole bundle, and the head of the base's log, where the next export starts.
 func (s *Service) changedSince(ctx context.Context, b *store.Bundle, since int64) (paths map[string]bool, whole bool, head int64, err error) {
 	f := feedChanges{paths: map[string]bool{}}
 	tok := systemToken("cli:export")
