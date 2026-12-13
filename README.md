@@ -34,9 +34,9 @@ An agent's first steps are in the skills under [`skills/`](skills/). `capsa-setu
 
 To have an agent install capsa, give it [llms-install.md](llms-install.md): one page, from the install to the first search. A web chat that fetches the repository starts at [llms.txt](llms.txt): what capsa is, and what it is not.
 
-capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text by choice: Markdown goes in. A PDF, an image or a binary is read by the agent with its own tools, and the agent stores what it learned. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
+capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is the author's to write) and keeps no user profile. It takes text by choice: Markdown goes in. A file sent to the HTTP API goes in as written — its text is read by a reader of its format, never by a model, and becomes a concept `type: Document`; a scan or a picture is stored and not read, and the operator's OCR writes its text. What is measured is retrieval ([the benchmark](docs/benchmark.md)), not how well a conversation is answered.
 
-A PDF, a scan or an image is not an exception to wait for. Text extraction differs too much from one production to the next — a scanned invoice, a slide deck and a photographed whiteboard are each their own problem, and a team picks the engine that solves its own — for one built into capsa to serve many: it would make capsa heavier and retrieval no better. So the reading stays outside, and the doors are open. A tool of yours — an OCR engine, a PDF-to-Markdown converter, a pipeline of both — writes Markdown, and capsa takes it as it takes any concept. A file with OKF frontmatter goes in as it is; a plain one gets its frontmatter from an import with `--wrap` (the route's `wrap`). A directory goes in at once with `capsa import --dir` or `POST /api/v1/bundles/{slug}/import`; one file with `memory_store` over MCP or `PUT /api/v1/bundles/{slug}/concepts/{path}`. The file itself is not stored: keep it where it is and name its place in the concept.
+A PDF, a scan or an image is not an exception to wait for. Text extraction differs too much from one production to the next — a scanned invoice, a slide deck and a photographed whiteboard are each their own problem, and a team picks the engine that solves its own — for one built into capsa to serve many: it would make capsa heavier and retrieval no better. So the reading is a reader's, never a model's. The door of a file takes the source itself: `PUT /api/v1/bundles/{slug}/files/{path}` stores it as written, under `CAPSA_FILE_MAX_MB`; reads its text — HTML, TXT, DOCX and XLSX by capsa's own readers, a PDF by the program `CAPSA_TEXT_PDF_COMMAND` names and none when it names none — and makes the text a concept `type: Document` whose frontmatter keeps the source's SHA-256 and its reader; `GET /api/v1/bundles/{slug}/files/{sha256}` answers the source back. No OCR is capsa's: a scan or a picture is stored with no text read, and the answer says so — a tool of yours, an OCR engine or a PDF-to-Markdown converter, writes what it read through the doors every writer uses. A file with OKF frontmatter goes in as it is; a plain one gets its frontmatter from an import with `--wrap` (the route's `wrap`). A directory goes in at once with `capsa import --dir` or `POST /api/v1/bundles/{slug}/import`; one file with `memory_store` over MCP or `PUT /api/v1/bundles/{slug}/concepts/{path}`.
 
 capsa beside mem0, Zep and Basic Memory — each as its own documents state it, every fact with its link and the day it was read — is in [docs/compare.md](docs/compare.md).
 
@@ -485,6 +485,8 @@ The admin API is under `/api/admin`. A route of the whole installation — the s
 
 `GET /api/admin/update` says whether a newer release is out: the running version, the latest release GitHub names and whether it is a greater one — a `dev` build is never told it is behind. `POST /api/admin/update/check` asks again, at most once a minute: inside the minute it is 429 with `Retry-After`. `capsa serve` asks on its own, once a day, unless `CAPSA_UPDATE_CHECK` is `off`.
 
+The door of a file is on both APIs: `PUT /api/admin/bundles/{slug}/files/{path}` and `GET /api/admin/bundles/{slug}/files/{sha256}` answer as their lines under `/api/v1` do, to a bearer with `write` and to the session of a member whose level on the bundle is `write` or `owner` ([below](#an-http-api-for-automations)).
+
 Errors are JSON `{"detail": "…"}`. 401 is no credentials, 403 a missing scope, 404 an unknown bundle or concept — or one outside a restricted token's bundles, 400 an invalid input, 409 a version or a name taken.
 
 ### The console behind a login
@@ -504,6 +506,8 @@ A token may be made for an account, and **it is never above the account's rights
 A script, a CI job or a cron calls `/api/v1` with a `read,write` token: the admin API's routes behind the least scope that fits each. `GET /api/v1` answers every route the token may call. [docs/api.md](docs/api.md) has every route, its parameters and an example of each answer. `GET /api/v1/queries/misses` is what the agents asked and did not find: the searches whose newest ask in the window found nothing or weakly, the empty first, with the counts of the window — of searches: `empty` and `weak` are the searches behind the list's lines and `words` its lines — over the bases the token is given, by `days` (1 to 31), `limit`, `cursor` and `bundle`; the window is `from` to `until`, and a cursor lives a day.
 
 The server answers the API's own OpenAPI document: `GET /api/openapi.yaml` and `GET /api/openapi.json` answer it to any active token and to a signed-in session of the console. The console's page **API** (`/admin/api`) renders that document as the server serves it — a block a group of routes, its parameters and the schema of its body and its answers — and sends a call with the session; a write or a delete asks first.
+
+A file goes in by its own door: `PUT /api/v1/bundles/{slug}/files/{path}` takes one file as the raw body — no multipart — under the `write` scope, stores it as written under `CAPSA_FILE_MAX_MB` (a larger one is 413 with the size and the limit, never cut), reads its text without a model and answers 201 with the concept it made — `type: Document`, at the file's path without its extension — with the source's `sha256` and `bytes`, the text's `characters`, its `reader` and the milliseconds of the read, and the count of `chunks`. `GET /api/v1/bundles/{slug}/files/{sha256}` answers the source back under its `Content-Type`. [docs/api.md](docs/api.md) has the refusals and the readers.
 
 ## Development
 
@@ -530,7 +534,7 @@ The fourth kind runs over private material and skips without it, on purpose. The
 
 None of it dated:
 
-1. Files and assets — not planned, by choice: capsa takes Markdown, and the agent reads a PDF, an image or a binary with its own tools and stores what it learned. An OCR or a PDF tool of the operator's does the same through the doors every writer uses ([Why capsa](#why-capsa)).
+1. Files and assets — done: a file goes in through the HTTP API as written (`PUT …/files/{path}`), its text — read by a reader of its format, never a model — becomes a concept `type: Document` that keeps its source's hash, and `GET …/files/{sha256}` answers the source; no OCR is capsa's — the operator's writes the text of a scan ([Why capsa](#why-capsa)).
 2. Restoring an old version — not planned, by choice: `memory_get` reads a version (`version`), and a write stores what was read.
 3. Skills as the standard MCP extension (`io.modelcontextprotocol/skills`), if anyone asks for them.
 
