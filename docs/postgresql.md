@@ -255,7 +255,11 @@ and stopped by `testdb.Main`, so a package keeps one `TestMain`. Never
 The variables are read in that order: the first that is set decides. A server
 the package starts asks no password, listens on loopback and carries the three libraries and the guard on its
 command line, as the compose file does, so a test creates both extensions in its
-database. `PG.ServerLog` gives a test the server's log — a container's through `docker logs`, a child's from a file
+database. It is started with `fsync=off` and `max_wal_size=32MB`: nothing of it has to outlive the test binary, and
+its log is bounded: 32 MB of it stand after a suite where the server's default leaves 80 MB in the cluster of the
+root package's tests, which stood at 103 MB and stands at 55 MB (2026-12-13).
+A server adopted by `DATABASE_URL` is asked for none of it and keeps its own settings.
+`PG.ServerLog` gives a test the server's log — a container's through `docker logs`, a child's from a file
 beside its cluster; an adopted server's is not read. Without one of the three the test is skipped, and a skip is not
 a pass: the `test` job of CI builds the image from the tree and names it in
 `PG_IMAGE`.
