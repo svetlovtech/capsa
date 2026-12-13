@@ -8,6 +8,7 @@ package fetch
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -161,7 +162,7 @@ func Fetch(ctx context.Context, raw string, o Options) (*Result, error) {
 		return nil, fmt.Errorf("%w: %s", ErrNoName, place(final))
 	}
 	return &Result{
-		Body:        &boundedBody{rc: resp.Body, max: maxBytesOf(o.MaxBytes)},
+		Body:        &boundedBody{rc: resp.Body, max: maxBytesOf(o.MaxBytes), limit: c.Timeout},
 		URL:         final.String(),
 		Name:        name,
 		ContentType: resp.Header.Get("Content-Type"),
@@ -258,16 +259,17 @@ func maxBytesOf(bound int64) int64 {
 // flows and refused at the bound — the bytes over it are never given, so a file is never cut and taken for
 // whole, and one of the bound's size is read to its end.
 type boundedBody struct {
-	rc  io.ReadCloser
-	n   int64
-	max int64
+	rc    io.ReadCloser
+	n     int64
+	max   int64
+	limit time.Duration // the time the whole of the fetch takes
 }
 
 func (b *boundedBody) Read(p []byte) (int, error) {
 	if b.max <= 0 {
 		n, err := b.rc.Read(p)
 		b.n += int64(n)
-		return n, timed(err)
+		return n, b.timed(err)
 	}
 	if room := b.max - b.n; room > 0 {
 		if int64(len(p)) > room {
@@ -275,7 +277,7 @@ func (b *boundedBody) Read(p []byte) (int, error) {
 		}
 		n, err := b.rc.Read(p)
 		b.n += int64(n)
-		return n, timed(err)
+		return n, b.timed(err)
 	}
 	return b.over()
 }
@@ -289,7 +291,7 @@ func (b *boundedBody) over() (int, error) {
 	if n > 0 {
 		return 0, &store.BlobTooLargeError{Size: b.n, Max: b.max}
 	}
-	return 0, timed(err)
+	return 0, b.timed(err)
 }
 
 func (b *boundedBody) Close() error {
@@ -299,12 +301,13 @@ func (b *boundedBody) Close() error {
 	return nil
 }
 
-// timed keeps an end as an end and an error as it is, unless the time ran out: then it says so and what to do.
-func timed(err error) error {
+// timed keeps an end as an end and an error as it is, unless the time ran out: then it says so, naming the bound
+// the body ran out of, and what to do.
+func (b *boundedBody) timed(err error) error {
 	if err == nil || errors.Is(err, io.EOF) {
 		return err
 	}
-	return fetchError(err, Timeout)
+	return fetchError(err, b.limit)
 }
 
 // dialer connects a fetch to the address that was checked: a name is resolved once — by the system's resolver,
@@ -317,13 +320,15 @@ type dialer struct {
 }
 
 // transport is how a fetch connects: by the dialer alone, never through a proxy — the environment's is another
-// door —, and no connection kept for a next call: every fetch is checked from its first address.
+// door —, HTTP/1.1 alone, and no connection kept for a next call: every fetch is checked from its first address,
+// and its connection ends with its body. (HTTP/2 would keep one connection for many requests, and an idle one
+// outlives the fetch that opened it.)
 func (d *dialer) transport() *http.Transport {
 	return &http.Transport{
 		DialContext:            d.connect,
 		Proxy:                  nil,
 		DisableKeepAlives:      true,
-		ForceAttemptHTTP2:      true,
+		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		TLSHandshakeTimeout:    handshakeTimeout,
 		MaxResponseHeaderBytes: maxHeaderBytes,
 	}
