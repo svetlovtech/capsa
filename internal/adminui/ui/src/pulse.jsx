@@ -320,7 +320,10 @@ export function dayLabel(day, i, n) {
 // square-root scale of the page's other counts; the share is of the day's
 // searches alone. A day before the answer's `oldest` is out — the walk's bound
 // cut it — and is never a day without searches: a zero is a day the log holds
-// and no search fell on. Top is the latency's scale: the largest p95 counted.
+// and no search fell on. The day `oldest` names is counted in part: the walk
+// stopped inside it, and its figures are of the searches from the cut on —
+// the day's newest, never its whole. Top is the latency's scale: the largest
+// p95 counted.
 export function byDay(counts) {
   const days = counts?.days || []
   const oldest = counts?.cut && counts.oldest ? counts.oldest : null
@@ -334,13 +337,14 @@ export function byDay(counts) {
       p50_ms: d.p50_ms,
       p95_ms: d.p95_ms,
       out,
+      partial: !out && Boolean(oldest) && d.day === oldest,
       label: dayLabel(d.day, i, days.length),
       shade: out || !d.queries ? 0 : Number((Math.sqrt(d.queries / busiest) * 100).toFixed(1)),
       share: d.queries ? Number(((100 * d.empty) / d.queries).toFixed(1)) : 0,
     }
   })
   const top = Math.max(1, ...rows.filter((r) => !r.out).map((r) => r.p95_ms || 0))
-  return { rows, busiest, top, oldest, uncounted: rows.filter((r) => r.out).length }
+  return { rows, busiest, top, oldest, uncounted: rows.filter((r) => r.out).length, partial: rows.some((r) => r.partial) }
 }
 
 // A row of the two lists under the table: a bundle unnamed is every base, a
@@ -405,7 +409,7 @@ function DayLines({ rows, top }) {
         const at = x(i)
         return (
           <rect key={r.day} x={at - reach} y={Y0} width={2 * reach} height={Y1 - Y0} fill="transparent">
-            <title>{`${r.day} — ${r.queries} searches, ${r.empty} empty, p50 ${r.p50_ms} ms, p95 ${r.p95_ms} ms`}</title>
+            <title>{`${r.day} — ${r.queries} searches, ${r.empty} empty, p50 ${r.p50_ms} ms, p95 ${r.p95_ms} ms${r.partial ? ' — counted in part: the walk was cut inside this day' : ''}`}</title>
           </rect>
         )
       })}
@@ -490,7 +494,7 @@ export function QueriesByDay({ n, day, onDay, answer }) {
     }
   }, [n, answer])
   const counts = answer || asked
-  const { rows, busiest, top, oldest, uncounted } = byDay(counts)
+  const { rows, busiest, top, oldest, uncounted, partial } = byDay(counts)
   // A click on the cells is the day under the pointer, as the timeline's is.
   const pick = (event) => {
     const box = event.currentTarget.getBoundingClientRect()
@@ -499,12 +503,13 @@ export function QueriesByDay({ n, day, onDay, answer }) {
   }
   const cell = (r, kind) => {
     const zero = r.out || !r.queries ? 'pulse-cell-zero' : ''
-    const note = r.out ? 'outside the count' : r.queries ? `${r.queries} searches, ${r.empty} empty` : 'no search'
+    const part = r.partial ? ' — counted in part, the walk was cut inside this day' : ''
+    const note = r.out ? 'outside the count' : r.queries ? `${r.queries} searches, ${r.empty} empty${part}` : 'no search'
     return (
       <span
         key={r.day}
         tabIndex={-1}
-        className={`pulse-day-cell ${kind} ${zero} ${r.out ? 'pulse-day-out' : ''} ${day === r.day ? 'pulse-cell-on' : ''}`}
+        className={`pulse-day-cell ${kind} ${zero} ${r.out ? 'pulse-day-out' : ''} ${r.partial ? 'pulse-day-partial' : ''} ${day === r.day ? 'pulse-cell-on' : ''}`}
         style={kind === 'pulse-day-share' ? { '--share': `${r.share}%` } : { '--shade': `${r.shade}%` }}
         title={`${r.day}: ${note}`}
       />
@@ -532,7 +537,8 @@ export function QueriesByDay({ n, day, onDay, answer }) {
             {oldest && (
               <>
                 {' '}
-                The window holds more than capsa read: the newest are counted, from <span className="mono">{oldest}</span>; the{' '}
+                The window holds more than capsa read: the newest are counted, from <span className="mono">{oldest}</span>
+                {partial ? ' — that day in part: the walk was cut inside it' : ''}; the{' '}
                 <span className="num">{uncounted}</span> day{uncounted === 1 ? '' : 's'} before are outside the count.
               </>
             )}
@@ -582,12 +588,17 @@ export function QueriesByDay({ n, day, onDay, answer }) {
                 <span className="pulse-out-key" aria-hidden="true" /> a day outside the count: the walk was cut before it
               </li>
             )}
+            {partial && (
+              <li>
+                <span className="pulse-partial-key" aria-hidden="true" /> a day the walk was cut inside: counted in part, from the cut on
+              </li>
+            )}
           </ul>
           <details className="pulse-cells-table">
             <summary>The same numbers: a day, its searches, the empty ones and the latency — and the bundles and the tokens</summary>
             <div className="table-wrap">
               <table className="table">
-                <caption>The window’s days in UTC: a day outside the count says so, a day of zeros is one the log holds without a search</caption>
+                <caption>The window’s days in UTC: a day outside the count says so, a day the walk was cut inside is counted in part, a day of zeros is one the log holds without a search</caption>
                 <thead>
                   <tr>
                     <th scope="col">Day</th>
@@ -611,6 +622,7 @@ export function QueriesByDay({ n, day, onDay, answer }) {
                     <tr key={r.day} className={day === r.day ? 'pulse-row-on' : ''}>
                       <th scope="row">
                         <span className="mono">{r.day}</span>
+                        {r.partial && <span className="pulse-others"> — counted in part</span>}
                       </th>
                       <td className="num">{r.out ? 'uncounted' : r.queries}</td>
                       <td className="num">{r.out || !r.queries ? '' : `${r.empty} (${pct(r.empty, r.queries)})`}</td>

@@ -58,12 +58,26 @@ test('a day before the answer’s oldest is outside the count, and a day of zero
   assert.equal(cut.uncounted, 2)
   assert.equal(cut.oldest, days[2].day)
   assert.deepEqual(cut.rows[0], { ...counted.rows[0], out: true, shade: 0, share: 0 }, 'a day out is drawn as nothing counted, never as a zero of the count')
+  // The day the walk stopped inside is counted in part: what it holds is kept, and it says so.
+  assert.deepEqual(cut.rows.map((r) => r.partial), [false, false, true, false, false, false, false])
+  assert.equal(cut.partial, true)
+  assert.deepEqual(cut.rows[2], { ...counted.rows[2], partial: true }, 'counted in part: its shade, its share and its latencies are those of the searches it holds')
+  assert.equal(counted.partial, false, 'no cut, no day in part')
 
   const html = block({ days, rows: 19, cut: true, oldest: days[2].day, bundles: [], tokens: [] })
   const marked = (html.match(/pulse-day-out/g) || []).length
   assert.equal(marked, 4, 'the two days before the oldest are marked in both rows')
   assert.match(text(html), /the <span class="num">2<\/span> days before are outside the count/)
   assert.match(text(html), /a day outside the count: the walk was cut before it/)
+  assert.equal((html.match(/pulse-day-partial/g) || []).length, 2, 'the day the walk was cut inside is marked in both rows')
+  assert.match(text(html), /from <span class="mono">2026-03-11<\/span> — that day in part: the walk was cut inside it; the <span class="num">2/, 'the sentence says of the oldest day that it is in part')
+  assert.match(html, /title="2026-03-11: 2 searches, 1 empty — counted in part, the walk was cut inside this day"/, 'a cell’s number under the pointer says so')
+  assert.match(html, /2026-03-11 — 2 searches, 1 empty, p50 10 ms, p95 20 ms — counted in part: the walk was cut inside this day<\/title>/, 'and the line’s')
+  assert.match(text(html), /a day the walk was cut inside: counted in part, from the cut on/, 'the legend names the mark')
+  assert.match(text(html), /a day the walk was cut inside is counted in part, a day of zeros/, 'and the table’s caption')
+  assert.match(text(html), /<span class="mono">2026-03-11<\/span><span class="pulse-others"> — counted in part<\/span><\/th><td class="num">2<\/td>/, 'in the table the day says so beside its figure, which stands')
+  const whole = block({ days, rows: 21, bundles: [], tokens: [] })
+  assert.doesNotMatch(whole, /pulse-day-partial|counted in part, from the cut on|<span class="pulse-others"> — counted in part/, 'no cut: no day is marked or said in part — the caption alone names the case')
   // In the table the same day says so in one word, and a zero is a zero.
   const rows = text(html).match(/<tr(?: class="[^"]*")?><th scope="row"><span class="mono">[^<]+<\/span><\/th><td class="num">[^<]*<\/td>/g)
   assert.ok(rows)

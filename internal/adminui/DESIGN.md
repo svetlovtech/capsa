@@ -774,8 +774,11 @@ their rows — the block asks `GET /api/admin/pulse?days=` once, when the sectio
 mounts; a cut listing or a user's session already has it. Until the answer comes
 the block says it is counting; a refusal is one line and the rest of the page
 stands. A day before the answer's `oldest` — the walk's bound cut it — is hatched
-and says «uncounted» in the table: it is never drawn as a day without searches, and
-a zero is a day the log holds that no search fell on. A click on a day filters the
+and says «uncounted» in the table: it is never drawn as a day without searches,
+and a zero is a day the log holds that no search fell on. The day `oldest` names
+is the one the walk stopped inside: its shade and its fill stand under a hatch and
+it says «counted in part» — its figures are of the searches from the cut on, never
+of the day's whole. A click on a day filters the
 listings through `?day=`: the URL is the filter, and the changes' timeline does
 the same. Six tables carry the same numbers — the days, the bundles searched and
 the tokens that asked under the block, «every base» the name of a search of them

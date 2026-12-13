@@ -396,6 +396,17 @@ circle.pulse-dot {
   background: repeating-linear-gradient(135deg, transparent 0 3px, var(--color-border) 3px 4px);
 }
 
+/* The day the walk was cut inside keeps its shade and its fill, under a hatch:
+   counted in part, from the cut on. The hatch stands above the share’s fill
+   and inside the chosen day’s ring. */
+.pulse-day-cell.pulse-day-partial::before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  z-index: 1;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--color-bg) 3px 4px);
+}
+
 .pulse-day .pulse-lines {
   min-width: 0;
   max-width: none;
@@ -411,7 +422,8 @@ circle.pulse-dot {
 
 .pulse-shade-key,
 .pulse-share-key,
-.pulse-out-key {
+.pulse-out-key,
+.pulse-partial-key {
   display: inline-block;
   width: 12px;
   height: 10px;
@@ -431,6 +443,12 @@ circle.pulse-dot {
 
 .pulse-out-key {
   background: repeating-linear-gradient(135deg, transparent 0 3px, var(--color-border) 3px 4px);
+}
+
+.pulse-partial-key {
+  background:
+    repeating-linear-gradient(135deg, transparent 0 3px, var(--color-bg) 3px 4px),
+    color-mix(in oklch, var(--color-accent) 50%, var(--color-bg));
 }
 
 .pulse-others {
