@@ -45,7 +45,7 @@ func (p *ChangePage) CursorAfter(n int) (string, error) {
 		return "", nil
 	}
 	pos := FeedPosition{places: slices.Clone(p.from.places)}
-	advanceFeed(&pos, p.logs, p.shown[:min(max(n, 0), len(p.shown))])
+	feedChange.advance(&pos, p.logs, p.shown[:min(max(n, 0), len(p.shown))])
 	return pos.encode()
 }
 
