@@ -10,7 +10,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -34,19 +33,6 @@ const setRank = `UPDATE concepts SET rank = $5 WHERE concepts.id = $1 AND concep
 // renumberOne gives a task the rank it takes while the rank is the one that was read, or while it has none. A move
 // that read no rank takes the rank it sends as nothing: a task whose rank is 0 keeps it.
 const renumberOne = `UPDATE concepts SET rank = $1 WHERE id = $2 AND type = 'Task' AND ((rank IS NULL AND $3) OR (NOT $3 AND rank = $4))`
-
-// taskBundle answers the id of the bundle stored under the slug; one nobody stored is ErrNotFound.
-func (s *Store) taskBundle(ctx context.Context, slug string) (string, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM bundles WHERE slug = $1`, slug).Scan(&id)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return "", store.ErrNotFound
-	case err != nil:
-		return "", mapErr(err)
-	}
-	return id, nil
-}
 
 // laneRefused names what refused the lane: ErrNotFound when no Task of that bundle stands at that path, or its
 // lease is the caller's own; another token's lease as *store.LeaseHeldError, naming the holder and the end.
@@ -90,7 +76,7 @@ func (s *Store) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID 
 	if b == nil || path == "" {
 		return fmt.Errorf("set task rank: %w: the audit row names the bundle and the task's path", store.ErrInvalidTaskNote)
 	}
-	bundleID, err := s.taskBundle(ctx, b.Slug)
+	bundleID, err := s.bundleIDBySlug(ctx, b.Slug)
 	if err != nil {
 		return fmt.Errorf("set task rank: %w", err)
 	}
@@ -109,10 +95,8 @@ func (s *Store) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID 
 		} else if n == 0 {
 			return fmt.Errorf("set task rank: %w", laneRefused(ctx, tx, conceptID, bundleID, path, tokenID))
 		}
-		audit.Action = store.ActionTaskReorder
-		detail := map[string]any{"task": conceptID, "rank": rank, detailChanged: true}
-		maps.Copy(detail, audit.Extra)
-		return auditRow(ctx, tx, audit, &store.Bundle{ID: bundleID, Slug: b.Slug}, path, detail)
+		return taskAuditRow(ctx, tx, conceptID, store.ActionTaskReorder, audit, &store.Bundle{ID: bundleID, Slug: b.Slug}, path,
+			map[string]any{"rank": rank})
 	})
 	if err == nil {
 		s.wakeFeed()
