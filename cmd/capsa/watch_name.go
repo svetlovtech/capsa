@@ -32,25 +32,19 @@ const sourceHead = 512
 // write that finds it leaves nothing.
 var errWrongSource = errors.New("the bytes are not the ones its name says")
 
-// documentSource is the hash a concept's file names for its source: a Document's whose frontmatter carries
-// a well-formed x-capsa-source-sha256 — 64 lower-case hex characters. Any other file names none.
+// documentSource is the hash a concept's file names for its source: a Document's by the service's one rule
+// (service.DocumentSource). Any other file, and one that does not parse, names none.
 func documentSource(name string, data []byte) (string, bool) {
 	p, ok := strings.CutSuffix(name, ".md")
 	if !ok {
 		return "", false
 	}
 	c, err := okf.ParseConcept(p, path.Dir(p), data)
-	if err != nil || c.Type != okf.DocumentType {
+	if err != nil {
 		return "", false
 	}
-	sum, _ := c.Frontmatter[okf.SourceSHAKey].(string)
-	if len(sum) != sha256.Size*2 || sum != strings.ToLower(sum) {
-		return "", false
-	}
-	if _, err := hex.DecodeString(sum); err != nil {
-		return "", false
-	}
-	return sum, true
+	src, ok := service.DocumentSource(c)
+	return src.SHA256, ok
 }
 
 // naming is what one archive's walk keeps of the Documents' sources: the files that wait for a hash's
