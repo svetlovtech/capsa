@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -36,7 +36,7 @@ func TestHitKeysKeepAConceptOnceInTheAnswersOrder(t *testing.T) {
 // hits in the answer's order and no more than eight; a limited answer keeps the limited hits alone; an
 // empty answer makes no hits at all. The row names who asked, and the bundle when one was searched.
 func TestALoggedSearchKeepsTheConceptsItFound(t *testing.T) {
-	svc := quietService(t, embed.NewFake(store.VectorDim), Config{})
+	svc := quietService(t, embedtest.NewFake(store.VectorDim), Config{})
 	seedMany(t, svc, 12)
 	reader := token(t, svc, store.ScopeRead)
 	ctx := t.Context()

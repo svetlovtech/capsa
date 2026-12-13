@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
@@ -90,7 +90,7 @@ func TestWithTheSettingOnTheStartBringsEveryDatabaseToTheHead(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	t.Logf("the home's open, at the head: %s", time.Since(began))
 	began = time.Now()
-	srv := NewServer(on, embed.NewFake(store.VectorDim))
+	srv := NewServer(on, embedtest.NewFake(store.VectorDim))
 	require.NoError(t, srv.Start(ctx, st, logger), "a database dropped by hand does not end the start")
 	t.Logf("the start over two databases, one to bring to the head and one dropped: %s", time.Since(began))
 	assert.True(t, atWidth(kept), "the index is built again at the start")
@@ -112,7 +112,7 @@ func TestWithTheSettingOnTheStartBringsEveryDatabaseToTheHead(t *testing.T) {
 	// A database that refuses as the home would ends the start, naming it.
 	_, err = broken.ExecContext(ctx, `DROP EXTENSION vector CASCADE`)
 	require.NoError(t, err)
-	err = NewServer(on, embed.NewFake(store.VectorDim)).Start(ctx, st, logger)
+	err = NewServer(on, embedtest.NewFake(store.VectorDim)).Start(ctx, st, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), bs["own-broken"].Database)
 }
@@ -128,7 +128,7 @@ func TestWithTheSettingOffNoPassAsksASecondDatabase(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = home.Close() })
 	counted := &registryCounter{Store: home}
-	svc, err := off.NewService(counted, embed.NewFake(store.VectorDim), slog.Default())
+	svc, err := off.NewService(counted, embedtest.NewFake(store.VectorDim), slog.Default())
 	require.NoError(t, err)
 	ctx := t.Context()
 	_, err = svc.ImportBundleWith(ctx, "cli:import", "testdata/smoke", "kb", service.ImportOptions{})
@@ -199,7 +199,7 @@ func TestWithTheSettingOnThePassesReachEveryBase(t *testing.T) {
 	again, _, _, err := on.NewStore(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = again.Close() })
-	with, err := on.NewService(again, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(logs, nil)))
+	with, err := on.NewService(again, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(logs, nil)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = with.CloseBaseStores() })
 

@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -14,7 +14,7 @@ import (
 // changed write makes a concept wait again, a model switch makes every concept
 // wait, and a read answers a concept's edges or says they are not made yet.
 func TestNearPassMakesTheEdgesAfterTheVectors(t *testing.T) {
-	fake := embed.NewFake(1024)
+	fake := embedtest.NewFake(1024)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -16,7 +17,7 @@ import (
 // error — a pass cut short by the one that asked for it. refusals is how many calls more are
 // answered first, as a refusal of the Fake's class.
 type cutter struct {
-	*embed.Fake
+	*embedtest.Fake
 	cancel   context.CancelFunc
 	cut      bool
 	refusals int
@@ -41,7 +42,7 @@ func (c *cutter) Embed(ctx context.Context, texts []string, kind embed.Kind) ([]
 // clears it; and a pass the caller cut short says nothing — what was kept stays — unless it refused a
 // chunk before the cut: that refusal was the provider's, and its class is kept.
 func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
-	provider := &cutter{Fake: embed.NewFake(store.VectorDim)}
+	provider := &cutter{Fake: embedtest.NewFake(store.VectorDim)}
 	svc, _ := newService(t, provider)
 	root := writeFiles(t, map[string]string{
 		fileNameA: "---\ntype: Note\ntitle: A\n---\n" + strings.Repeat(paragraph(t, "")+"\n", 4),
@@ -108,7 +109,7 @@ func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 // A pass that stores what it takes and refuses one chunk did not fail — its error is nil — and
 // still names why: the class of the first chunk refused. The clean pass after it clears the class.
 func TestAPassThatRefusedOneChunkNamesTheClass(t *testing.T) {
-	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
+	picky := &picky{Fake: embedtest.NewFake(store.VectorDim)}
 	svc, _ := newService(t, picky)
 	poisonBundle(t, svc)
 

@@ -143,3 +143,12 @@ func TestFakeAnswersAClass(t *testing.T) {
 	_, err := f.Embed(t.Context(), []string{textOne}, Document)
 	require.ErrorIs(t, err, f.Err)
 }
+
+// ClassError is a class and nothing else: Classify reads the class back.
+func TestClassErrorIsAClassAndNothingElse(t *testing.T) {
+	for _, class := range Classes {
+		err := &ClassError{Class: class}
+		require.Error(t, err, class)
+		assert.Equal(t, class, Classify(err))
+	}
+}
