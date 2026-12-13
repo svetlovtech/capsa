@@ -74,6 +74,8 @@ var configSettings = []setting{
 	{name: "CAPSA_HTTP_ADDR", value: func(c *capsa.Config) string { return c.HTTPAddr }, scope: local},
 	{name: "CAPSA_LOG_LEVEL", value: func(c *capsa.Config) string { return c.LogLevel }, scope: local},
 	{name: "CAPSA_LOG_FORMAT", value: func(c *capsa.Config) string { return c.LogFormat }, scope: local},
+	{name: "CAPSA_TRUSTED_PROXIES", value: func(c *capsa.Config) string { return c.TrustedProxies.String() }, scope: shared,
+		note: "the proxies whose X-Forwarded-For names the browser to the login's throttle: the proxy's address alone"},
 	{name: "CAPSA_EMBEDDINGS_BASE_URL", value: func(c *capsa.Config) string { return c.EmbeddingsBaseURL }, scope: shared,
 		note: "embeddings: the model the stored vectors were made with — the same on every machine"},
 	{name: "CAPSA_EMBEDDINGS_API_KEY", value: func(c *capsa.Config) string { return c.EmbeddingsAPIKey }, secret: true, scope: shared},

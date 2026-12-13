@@ -282,7 +282,7 @@ func (s *Server) routes() {
 	// The page is open; the data behind it is not: every /api/admin call carries
 	// a session's cookie or the admin token. The root leads to it from loopback.
 	refusals := bearer.NewRefusalLog(s.logger)
-	handler := api.NewHandler(s.svc).ChecksFrom(s.checker).RefusalsTo(refusals.See).MeasureWith(measured)
+	handler := api.NewHandler(s.svc).ChecksFrom(s.checker).RefusalsTo(refusals.See).MeasureWith(measured).Trusting(s.cfg.TrustedProxies)
 	if s.database != nil {
 		handler.DatabaseFrom(*s.database, s.readLedger)
 	}
