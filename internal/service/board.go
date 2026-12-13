@@ -444,28 +444,28 @@ func moveColumns(c *store.Concept, to string) (from, target string, err error) {
 func (s *Service) moveTo(ctx context.Context, tok *store.Token, slug, path, from, to, reason string) (*ConceptView, error) {
 	switch to {
 	case okf.TaskCancelled:
-		return s.CancelTask(ctx, tok, slug, path, "")
+		return s.CancelTask(ctx, tok, slug, path)
 	case okf.TaskOpen:
 		if from == okf.TaskInProgress {
-			return s.ReleaseTask(ctx, tok, slug, path, "")
+			return s.ReleaseTask(ctx, tok, slug, path)
 		}
-		return s.ReopenTask(ctx, tok, slug, path, "")
+		return s.ReopenTask(ctx, tok, slug, path)
 	case okf.TaskInProgress:
 		if from == okf.TaskOpen {
 			return s.claimFor(ctx, tok, slug, path)
 		}
 		return s.reopenAndClaim(ctx, tok, slug, path)
 	case okf.TaskDone:
-		return s.CompleteTask(ctx, tok, slug, path, "")
+		return s.CompleteTask(ctx, tok, slug, path)
 	default: // failed
-		return s.FailTask(ctx, tok, slug, path, "", reason)
+		return s.FailTask(ctx, tok, slug, path, reason)
 	}
 }
 
 // reopenAndClaim is a move of a closed task to in progress: two transitions, each its own version and
 // audit row. A claim refused after the reopen leaves the task open.
 func (s *Service) reopenAndClaim(ctx context.Context, tok *store.Token, slug, path string) (*ConceptView, error) {
-	if _, err := s.ReopenTask(ctx, tok, slug, path, ""); err != nil {
+	if _, err := s.ReopenTask(ctx, tok, slug, path); err != nil {
 		return nil, err
 	}
 	return s.claimFor(ctx, tok, slug, path)

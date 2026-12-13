@@ -68,7 +68,7 @@ func doneTask(t *testing.T, f *fixture, writer *store.Token, path, title string)
 	require.NoError(t, err)
 	_, err = f.svc.ClaimTask(t.Context(), writer, claimContextSlug, path, "")
 	require.NoError(t, err)
-	_, err = f.svc.CompleteTask(t.Context(), writer, claimContextSlug, path, "")
+	_, err = f.svc.CompleteTask(t.Context(), writer, claimContextSlug, path)
 	require.NoError(t, err)
 }
 

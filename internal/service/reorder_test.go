@@ -86,7 +86,7 @@ func TestReorderTask(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, got, "a task is ready")
 		claimed := got.Path
-		_, err = f.svc.ReleaseTask(ctx, writer, f.slug, claimed, "")
+		_, err = f.svc.ReleaseTask(ctx, writer, f.slug, claimed)
 		require.NoError(t, err)
 		return claimed
 	}
