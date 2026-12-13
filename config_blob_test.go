@@ -43,3 +43,20 @@ func TestTheFileBoundIsTheStores(t *testing.T) {
 	assert.EqualValues(t, 1, n.Count, "nothing of the refused blob was written")
 	assert.EqualValues(t, 1<<20, n.Bytes)
 }
+
+// A Config built by hand names no bound: zero is the default, as a timeout's zero is, and Validate passes it — the
+// setting's own zero is refused at its read (TestFileMaxConfig). Out of the bounds, a hand's value is refused alike.
+func TestAConfigBuiltByHandNeedsNoFileBound(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+
+	cfg.FileMaxMB = 0
+	require.NoError(t, cfg.Validate())
+	assert.EqualValues(t, 0, cfg.FileMaxBytes(), "zero of the bytes: the store's own default stands for it")
+
+	for _, mb := range []int{-1, maxFileMaxMB + 1} {
+		cfg.FileMaxMB = mb
+		require.ErrorContains(t, cfg.Validate(), "CAPSA_FILE_MAX_MB must be from 1 to")
+	}
+}

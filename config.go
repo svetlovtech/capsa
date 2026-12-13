@@ -553,11 +553,16 @@ func (c *Config) readSearch() error {
 	return nil
 }
 
-// readFileMax reads the bound of a file's write, CAPSA_FILE_MAX_MB in megabytes: 50 until the setting names another.
+// readFileMax reads the bound of a file's write, CAPSA_FILE_MAX_MB in megabytes: 50 until the setting names another,
+// from 1 to 1024. A value out of the bounds is refused here — zero among them: unset is the default, set to zero is
+// a mistake — while a Config built by hand names no bound and needs none (Validate).
 func (c *Config) readFileMax() error {
 	mb, err := intEnv("CAPSA_FILE_MAX_MB", defaultFileMaxMB)
 	if err != nil {
 		return err
+	}
+	if mb < 1 || mb > maxFileMaxMB {
+		return fmt.Errorf("CAPSA_FILE_MAX_MB must be from 1 to %d, got %d", maxFileMaxMB, mb)
 	}
 	c.FileMaxMB = mb
 	return nil
@@ -831,7 +836,8 @@ func (c *Config) Validate() error {
 	if err := c.validateRetention(); err != nil {
 		return err
 	}
-	if c.FileMaxMB < 1 || c.FileMaxMB > maxFileMaxMB {
+	// Zero is the default: a Config built by hand names no bound. The setting's own zero is refused at its read.
+	if c.FileMaxMB < 0 || c.FileMaxMB > maxFileMaxMB {
 		return fmt.Errorf("CAPSA_FILE_MAX_MB must be from 1 to %d, got %d", maxFileMaxMB, c.FileMaxMB)
 	}
 	// Zero is the default: a Config built by hand needs no timeout.
