@@ -60,6 +60,7 @@
 - **service** — the fix of a bundle is one function over one list: `FixBundle` holds the run's body and `FixBundleAs` calls it, a concept's fixed content and its error are made once, and a planned fix carries what the run answers for it; nothing a client reads changes.
 - **serve** — `capsa serve` keeps its store where every other command keeps its own, and the root's close releases it at the command's end: the meter's last flush, then the connection. Before, the server closed the two by defers of its own beside that close. The order of a shutdown is the same, and a test holds it.
 - **store** — a page of a bundle's concepts with its chunks is one statement a mode: the page's part — by keys or by a range — and the chunks' — every chunk with the model that made its vector, or the identity's with their vectors — each answer their text and their arguments once in a helper of their own; a row is read by the model's scan or by the identity's, never through an `any`. What a page answers, its order, `last`, `more` and every error's word are as they were, and tests hold them: a page by keys with an identity, a page that reads nothing, a cancelled query, a vector the column cannot parse and a row the scan cannot take.
+- **config** — an address is masked by one function and a list of named databases is walked once; `config show`, `config check` and a redacted export answer the same bytes, and an address with no scheme no longer makes a redacted export fail.
 
 ### Fixed
 

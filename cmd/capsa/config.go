@@ -117,9 +117,9 @@ var configSettings = []setting{
 	{name: "CAPSA_RERANK_API_KEY", value: func(c *capsa.Config) string { return c.RerankAPIKey }, secret: true, scope: shared},
 	{name: "CAPSA_RERANK_MODEL", value: func(c *capsa.Config) string { return c.RerankModel }, scope: shared},
 	{name: "CAPSA_RERANK_API", value: func(c *capsa.Config) string { return c.RerankAPI }, scope: shared},
-	{name: "CAPSA_RERANK_WORDS", value: func(c *capsa.Config) string { return onOff(c.RerankWords) }, scope: shared,
+	{name: "CAPSA_RERANK_WORDS", value: func(c *capsa.Config) string { return onOrOff(c.RerankWords) }, scope: shared,
 		note: "reranking: whether a configured reranker orders the answer of the word search"},
-	{name: "CAPSA_RERANK_VECTOR", value: func(c *capsa.Config) string { return onOff(c.RerankVector) }, scope: shared,
+	{name: "CAPSA_RERANK_VECTOR", value: func(c *capsa.Config) string { return onOrOff(c.RerankVector) }, scope: shared,
 		note: "reranking: whether a configured reranker orders the answer of the vector search"},
 	{name: "CAPSA_RERANK_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.RerankTimeout) }, scope: shared},
 	{name: "CAPSA_RERANK_CANDIDATES", value: func(c *capsa.Config) string { return strconv.Itoa(c.RerankCandidates) }, scope: shared},
@@ -172,14 +172,6 @@ func leftOutKeys() []string {
 }
 
 func seconds(d time.Duration) string { return strconv.Itoa(int(d.Seconds())) }
-
-// onOff is a switch's value in the words the setting takes.
-func onOff(on bool) string {
-	if on {
-		return "on"
-	}
-	return "off"
-}
 
 // price is a price in USD per million tokens as `config show` writes it: "" when none is named.
 func price(p *float64) string {
@@ -247,29 +239,18 @@ func shownValue(k setting, c *capsa.Config) string {
 		}
 		return "set"
 	case k.dsn:
-		return maskDSN(v)
+		masked, _ := maskAddress(v, "***")
+		return masked
 	case k.dsnList:
-		return maskDSNList(v)
+		masked, _ := mapAddresses(v, masking("***"))
+		return masked
 	}
 	return v
 }
 
-// maskDSNList is a table of name=address entries with each password under ***; empty stays empty.
-func maskDSNList(list string) string {
-	if list == "" {
-		return ""
-	}
-	entries := strings.Split(list, ",")
-	for i, entry := range entries {
-		name, address, _ := strings.Cut(entry, "=")
-		entries[i] = name + "=" + maskDSN(address)
-	}
-	return strings.Join(entries, ",")
-}
-
-// redactDSNList is maskDSNList with a placeholder in each address that has a password; changed says whether
-// one did.
-func redactDSNList(list string) (string, bool) {
+// mapAddresses is a list of name=address entries apart by commas with mask over each address; changed says
+// whether one was. An empty list is nobody's, and an entry without = stays as it is.
+func mapAddresses(list string, mask func(address string) (string, bool)) (string, bool) {
 	if list == "" {
 		return "", false
 	}
@@ -277,61 +258,44 @@ func redactDSNList(list string) (string, bool) {
 	entries := strings.Split(list, ",")
 	for i, entry := range entries {
 		name, address, _ := strings.Cut(entry, "=")
-		out, c := redactDSN(address)
+		out, c := mask(address)
 		entries[i], changed = name+"="+out, changed || c
 	}
 	return strings.Join(entries, ","), changed
 }
 
-// isURL says whether an address is a URL with a host, the only form that is
-// ever echoed: anything else may hold a password nothing here parses.
-func isURL(dsn string) bool {
-	u, err := url.Parse(dsn)
-	return err == nil && u.Host != ""
-}
-
-// maskDSN is the server's address with its password under ***; empty stays empty.
-func maskDSN(dsn string) string {
-	if dsn == "" {
-		return ""
-	}
-	if !isURL(dsn) {
-		return "(not a URL)"
-	}
-	masked, _ := dsnWithPassword(dsn, "***")
-	return masked
-}
-
-// redactDSN is maskDSN with a placeholder; changed says whether there was one. An empty address is nobody's.
-func redactDSN(dsn string) (string, bool) {
-	if dsn == "" {
+// maskAddress is an address with its password under mark, as it is written; changed says whether there was one to
+// put under. An empty address is nobody's. A URL with a host is the only form that is ever echoed: anything else may
+// hold a password nothing here parses.
+func maskAddress(address, mark string) (out string, changed bool) {
+	if address == "" {
 		return "", false
 	}
-	if !isURL(dsn) {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" {
 		return "(not a URL)", true
 	}
-	return dsnWithPassword(dsn, placeholderPassword)
+	if _, set := u.User.Password(); !set {
+		return address, false
+	}
+	info := url.UserPassword(u.User.Username(), mark)
+	u.User = info
+	out = u.String()
+	// url.String escapes what it does not let through. It prints the userinfo after scheme://, after // alone
+	// when there is no scheme, and the password is the end of it: the mark goes in as it is written, nowhere else.
+	start := len(u.Scheme) + len("://")
+	if u.Scheme == "" {
+		start = len("//")
+	}
+	end := start + len(info.String())
+	asPrinted := strings.TrimPrefix(url.UserPassword("", mark).String(), ":")
+	out = out[:end-len(asPrinted)] + mark + out[end:]
+	return strings.ReplaceAll(out, "%2A%2A%2A", "***"), true // the doctor's form
 }
 
-// dsnWithPassword is an address with its password replaced by mark, as it is written.
-func dsnWithPassword(dsn, mark string) (out string, changed bool) {
-	u, err := url.Parse(dsn)
-	if err != nil || u.User == nil {
-		return dsn, false
-	}
-	if _, set := u.User.Password(); !set {
-		return dsn, false
-	}
-	u.User = url.UserPassword(u.User.Username(), "***")
-	// url.String escapes what it does not let through; the doctor's form.
-	out = strings.ReplaceAll(u.String(), "%2A%2A%2A", "***")
-	if mark != "***" {
-		// After the scheme, `:***@` can only end the userinfo: a username escapes those characters.
-		i := strings.Index(out, "://")
-		j := strings.Index(out[i:], ":***@")
-		out = out[:i+j] + ":" + mark + "@" + out[i+j+len(":***@"):]
-	}
-	return out, true
+// masking is maskAddress under mark: what a list of addresses takes.
+func masking(mark string) func(address string) (string, bool) {
+	return func(address string) (string, bool) { return maskAddress(address, mark) }
 }
 
 const (
@@ -495,10 +459,10 @@ func exportValue(k setting, c *capsa.Config, redact bool) (value string, placeho
 		}
 		return placeholderSet, true, true
 	case redact && k.dsn:
-		out, changed := redactDSN(v)
+		out, changed := maskAddress(v, placeholderPassword)
 		return out, changed, true
 	case redact && k.dsnList:
-		out, changed := redactDSNList(v)
+		out, changed := mapAddresses(v, masking(placeholderPassword))
 		return out, changed, true
 	}
 	return v, false, true
@@ -709,8 +673,9 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 		Short: "Check that this machine can use the configured database and every database of the table",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, _ := maskAddress(homeURL(&c.cfg), "***")
 			r := checkReport{Version: buildVersion(), Warnings: []string{}, IndexesBuilt: []string{},
-				Database: checkDatabase{URL: maskDSN(homeURL(&c.cfg))},
+				Database: checkDatabase{URL: home},
 				Embeddings: checkEmbeddings{BaseURL: c.cfg.EmbeddingsBaseURL, Model: c.cfg.EmbeddingsModel, Dim: c.cfg.EmbeddingsDim,
 					APIKey: "empty", VectorSearch: c.cfg.EmbeddingsBaseURL != ""},
 			}
@@ -757,7 +722,8 @@ func homeURL(c *capsa.Config) string {
 // the database's readiness. A migration this binary carries and the database does not hold yet is not ready:
 // `capsa doctor --fix` applies it.
 func (r *checkReport) askNamed(ctx context.Context, db capsa.Database) bool {
-	row := checkNamed{Name: db.Name, URL: maskDSN(db.URL)}
+	masked, _ := maskAddress(db.URL, "***")
+	row := checkNamed{Name: db.Name, URL: masked}
 	ready := func() bool {
 		facts, state, err := capsa.InspectDatabase(ctx, db.URL)
 		row.Reachable = facts.Version != ""
