@@ -4,9 +4,19 @@ package store
 // line break, the limit and where a page stopped. They need no server.
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
+
+// textsOf is the page's lines, in their order.
+func textsOf(out []LiteralMatch) []string {
+	texts := make([]string, len(out))
+	for i := range out {
+		texts[i] = out[i].Text
+	}
+	return texts
+}
 
 // The paths and the needle the cutting's cases repeat.
 const (
@@ -113,4 +123,97 @@ func TestUnderPrefixEndsABatchAtTheFirstConceptBeyondIt(t *testing.T) {
 	assert.Equal(t, concepts[:2], UnderPrefix(concepts, "facts/"))
 	assert.Equal(t, concepts[:3], UnderPrefix(concepts, "f"))
 	assert.Empty(t, UnderPrefix(concepts, "g/"))
+}
+
+// A page stopped at the limit answers the position behind the last line it
+// showed, whichever concept's line met the limit; a cursor's skipped lines are
+// counted with the shown ones.
+func TestCutLiteralTheCutIsBehindTheLastLineShown(t *testing.T) {
+	concepts := []LiteralConcept{
+		{Key: "k1", Path: "p1", Content: "n1\nn2\nn3\n"}, // three lines hold the needle
+		{Key: "k2", Path: "p2", Content: "still"},        // none does
+		{Key: "k3", Path: "p3", Content: "n4\nn5\n"},
+	}
+	cases := []struct {
+		name  string
+		skip  LiteralPos
+		limit int
+		want  []string
+		pos   LiteralPos
+		more  bool
+	}{
+		{"the limit is met in a concept after one without a line", LiteralPos{}, 3,
+			[]string{"n1", "n2", "n3"}, LiteralPos{Key: "k1", Lines: 3}, true},
+		{"a cursor inside a concept, the limit met in a later concept", LiteralPos{Key: "k1", Lines: 1}, 2,
+			[]string{"n2", "n3"}, LiteralPos{Key: "k1", Lines: 3}, true},
+		{"a cursor inside a concept, the limit met inside it too", LiteralPos{Key: "k1", Lines: 1}, 1,
+			[]string{"n2"}, LiteralPos{Key: "k1", Lines: 2}, true},
+		{"a cursor naming a later concept drops nothing before it", LiteralPos{Key: "k3", Lines: 1}, 1,
+			[]string{"n1"}, LiteralPos{Key: "k1", Lines: 1}, true},
+		{"a whole concept dropped, the limit met inside the next", LiteralPos{Key: "k1", Lines: 3}, 1,
+			[]string{"n4"}, LiteralPos{Key: "k3", Lines: 1}, true},
+		{"a cursor naming a later concept: its line is dropped, the page runs through", LiteralPos{Key: "k3", Lines: 1}, 9,
+			[]string{"n1", "n2", "n3", "n5"}, LiteralPos{Key: "k3", Lines: 2}, false},
+		{"a cursor counting more lines than its concept has", LiteralPos{Key: "k1", Lines: 9}, 9,
+			[]string{"n4", "n5"}, LiteralPos{Key: "k3", Lines: 2}, false},
+		{"a cursor naming no concept of the page", LiteralPos{Key: "k9", Lines: 1}, 9,
+			[]string{"n1", "n2", "n3", "n4", "n5"}, LiteralPos{Key: "k3", Lines: 2}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out, pos, more := CutLiteral(concepts, LiteralQuery{Needle: "n"}, c.skip, c.limit)
+			assert.Equal(t, c.want, textsOf(out))
+			assert.Equal(t, c.pos, pos)
+			if c.more {
+				assert.True(t, more, "a next page follows")
+			} else {
+				assert.False(t, more, "the page ran through")
+			}
+		})
+	}
+}
+
+// Each line carries the position behind it — a next page starts there — and
+// the cursor's skipped lines are counted before the shown ones.
+func TestCutLiteralALineCarriesThePositionBehindIt(t *testing.T) {
+	concepts := []LiteralConcept{
+		{Key: "k1", Path: "p1", Content: "x\nn1\nn2\ny\nn3\n"},
+		{Key: "k2", Path: "p2", Content: "n4\n"},
+	}
+	out, pos, more := CutLiteral(concepts, LiteralQuery{Needle: "n"}, LiteralPos{Key: "k1", Lines: 1}, 9)
+	if assert.Len(t, out, 3) {
+		assert.Equal(t, []string{"n2", "n3", "n4"}, textsOf(out))
+		assert.Equal(t, []LiteralPos{{Key: "k1", Lines: 2}, {Key: "k1", Lines: 3}, {Key: "k2", Lines: 1}}, []LiteralPos{out[0].Pos, out[1].Pos, out[2].Pos})
+	}
+	assert.False(t, more)
+	assert.Equal(t, LiteralPos{Key: "k2", Lines: 1}, pos, "a page that ran through ends behind its last concept")
+}
+
+// A line carries its own concept's staleness, whoever's line cut the page.
+func TestCutLiteralALineCarriesItsConceptsStaleness(t *testing.T) {
+	early, late := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	concepts := []LiteralConcept{
+		{Key: "k1", Path: "p1", Content: "n1\nn2\n", StaleAfter: &late},
+		{Key: "k2", Path: "p2", Content: "n3\n", StaleAfter: &early, StaleMalformed: true},
+	}
+	q := LiteralQuery{Needle: "n"}
+	out, pos, more := CutLiteral(concepts, q, LiteralPos{}, 2)
+	if assert.Len(t, out, 2) && assert.True(t, more) {
+		for _, m := range out {
+			assert.Equal(t, &late, m.StaleAfter)
+			assert.False(t, m.StaleMalformed)
+			assert.False(t, m.StaleAt(now), "stale from June: not yet")
+		}
+	}
+	assert.Equal(t, LiteralPos{Key: "k1", Lines: 2}, pos)
+
+	// The next page takes the stale concept's line with its staleness.
+	out, _, more = CutLiteral(concepts[1:], q, pos, 2)
+	if assert.Len(t, out, 1) {
+		assert.Equal(t, &early, out[0].StaleAfter)
+		assert.True(t, out[0].StaleMalformed)
+		assert.True(t, out[0].StaleAt(now))
+	}
+	assert.False(t, more)
 }
