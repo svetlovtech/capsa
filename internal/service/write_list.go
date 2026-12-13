@@ -62,7 +62,7 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 	}
 	// The policy stands before anything is prepared: the scope above, then the base — the token's restriction
 	// on it, and its own.
-	b, _, _, err := s.writeBundle(ctx, tok, slug, writeOptions{})
+	b, _, _, err := s.resolveWrite(ctx, tok, slug, writeOptions{})
 	if err != nil {
 		return nil, nil, err
 	}

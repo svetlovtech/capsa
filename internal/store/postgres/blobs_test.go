@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -229,77 +228,100 @@ func TestABlobStreamClosedEarlyTakesItsConnectionBack(t *testing.T) {
 	assert.Equal(t, 1, one)
 }
 
-// peakOf is the most the heap held above where it stood while run ran. The heap is sampled as run goes, with the
-// collector kept close so that garbage already made is not counted as held for long. It says whether something the
-// size of a blob was held whole: that would be the blob's size at the least.
-func peakOf(t *testing.T, run func()) uint64 {
+// heldStep is how much of a blob goes by between two checkpoints of heldLive.
+const heldStep = 1 << 20
+
+// heldLive is the most the heap held above where it stood before an operation began, read at checkpoints of that
+// operation: the operation is paused inside its own loop, the collector runs there, and what stands after it is
+// what that moment holds — the bytes that are reachable, and none of the garbage.
+//
+// No sampler can answer this question. A goroutine that reads HeapAlloc while the operation runs finds in it the
+// garbage of the moment as much as what is held, and what is garbage is the collector's to say, in its own time: a
+// sampler races the collector. On two loaded cores one read thirteen megabytes of garbage in a loop that holds a
+// fraction of one.
+type heldLive struct {
+	base uint64
+	most uint64
+	n    int64
+}
+
+// newHeldLive takes the baseline: the heap after a collection, before the operation begins.
+func newHeldLive(t *testing.T) *heldLive {
 	t.Helper()
 	runtime.GC()
-	var before runtime.MemStats
-	runtime.ReadMemStats(&before)
-	percent := debug.SetGCPercent(20)
-	defer debug.SetGCPercent(percent)
-	stop := make(chan struct{})
-	peak := make(chan uint64, 1)
-	go func() {
-		var m runtime.MemStats
-		var most uint64
-		for {
-			select {
-			case <-stop:
-				peak <- most
-				return
-			default:
-			}
-			runtime.ReadMemStats(&m)
-			most = max(most, m.HeapAlloc-min(m.HeapAlloc, before.HeapAlloc))
-		}
-	}()
-	run()
-	close(stop)
-	return <-peak
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return &heldLive{base: m.HeapAlloc}
+}
+
+// at is a checkpoint: the operation is paused. The heap is read after a collection, so that nothing that is no
+// longer held is counted.
+func (h *heldLive) at() {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	h.most = max(h.most, m.HeapAlloc-min(m.HeapAlloc, h.base))
+}
+
+// reader wraps r with the seam of the measure: every heldStep bytes asked through it, the operation that asks is
+// paused at its own loop and a checkpoint is taken before the bytes move. The seam is the test's alone.
+func (h *heldLive) reader(r io.Reader) io.Reader {
+	return &pausedReader{r: r, h: h}
+}
+
+type pausedReader struct {
+	r io.Reader
+	h *heldLive
+}
+
+func (p *pausedReader) Read(b []byte) (int, error) {
+	if p.h.n >= heldStep {
+		p.h.at()
+		p.h.n = 0
+	}
+	n, err := p.r.Read(b)
+	p.h.n += int64(n)
+	return n, err
 }
 
 // A blob of the default bound's size is carried both ways a chunk at a time: neither the write nor the read holds
-// a fraction of the blob. The peak of the heap is in the log of the test, and the bound it is held to is a
-// quarter of the blob. The read is compared as it comes and held by nothing: the test holds no copy of it.
+// a fraction of the blob. The most the heap held above its baseline at the checkpoints is in the log of the test,
+// and the bound it is held to is a quarter of the blob. The read is compared as it comes and held by nothing: the
+// test holds no copy of it.
 func TestABlobIsNeverHeldWhole(t *testing.T) {
 	s, _ := opened(t)
 	b := baseOf(t, s, "files")
 	content := blobBytes(50 << 20)
 	sum, media := sumOf(content), "application/octet-stream"
 
-	var m *store.BlobMeta
-	writing := peakOf(t, func() {
-		var err error
-		m, err = s.PutBlob(t.Context(), b, sum, int64(len(content)), media, bytes.NewReader(content), nil)
-		require.NoError(t, err)
-	})
-	t.Logf("a write of %d bytes: the heap at its most held %d more", len(content), writing)
-	assert.Less(t, writing, uint64(len(content))/4, "a write holds a fraction of the blob")
+	writing := newHeldLive(t)
+	m, err := s.PutBlob(t.Context(), b, sum, int64(len(content)), media, writing.reader(bytes.NewReader(content)), nil)
+	require.NoError(t, err)
+	t.Logf("a write of %d bytes: the heap held at its most %d more, read at every %d bytes", len(content), writing.most, heldStep)
+	assert.Less(t, writing.most, uint64(len(content))/4, "a write holds a fraction of the blob")
 	assert.EqualValues(t, len(content), m.Size)
 
+	reading := newHeldLive(t)
+	_, rc, err := s.GetBlob(t.Context(), b, sum)
+	require.NoError(t, err)
+	defer func() { _ = rc.Close() }()
+	stream := reading.reader(rc)
+	buf := make([]byte, 64<<10)
 	var at int64
-	reading := peakOf(t, func() {
-		_, rc, err := s.GetBlob(t.Context(), b, sum)
+	for {
+		n, err := stream.Read(buf)
 		require.NoError(t, err)
-		defer func() { _ = rc.Close() }()
-		buf := make([]byte, 64<<10)
-		for {
-			n, err := rc.Read(buf)
-			require.NoError(t, err)
-			require.LessOrEqual(t, at+int64(n), int64(len(content)))
-			require.True(t, bytes.Equal(content[at:at+int64(n)], buf[:n]), "the bytes as they were written, in their order")
-			at += int64(n)
-			if at == int64(len(content)) {
-				break
-			}
+		require.LessOrEqual(t, at+int64(n), int64(len(content)))
+		require.True(t, bytes.Equal(content[at:at+int64(n)], buf[:n]), "the bytes as they were written, in their order")
+		at += int64(n)
+		if at == int64(len(content)) {
+			break
 		}
-		_, err = rc.Read(buf)
-		require.ErrorIs(t, err, io.EOF, "at the end, and nothing after it")
-	})
-	t.Logf("a read of %d bytes: the heap at its most held %d more", len(content), reading)
-	assert.Less(t, reading, uint64(len(content))/4, "a read holds a fraction of the blob")
+	}
+	_, err = stream.Read(buf)
+	require.ErrorIs(t, err, io.EOF, "at the end, and nothing after it")
+	t.Logf("a read of %d bytes: the heap held at its most %d more, read at every %d bytes", len(content), reading.most, heldStep)
+	assert.Less(t, reading.most, uint64(len(content))/4, "a read holds a fraction of the blob")
 }
 
 // A blob survives a backup and a restore into an empty database byte for byte, and the archive's manifest
