@@ -37,12 +37,12 @@ type fileFix struct {
 
 // newFileFix mounts the doors over a store of the test server, the service under cfg (the bound: fileBound
 // when none is named) and two tokens — the installation's and one of the write and read scopes — on the bundle ops.
-func newFileFix(t *testing.T, cfg service.Config) fileFix {
+func newFileFix(t *testing.T, cfg *service.Config) fileFix {
 	t.Helper()
 	if cfg.FileMaxBytes == 0 {
 		cfg.FileMaxBytes = fileBound
 	}
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), *cfg)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
@@ -82,7 +82,7 @@ func fileRequest(method, path, jwt string, body io.Reader, declared int64, conte
 }
 
 // serve answers a request's status, headers and body.
-func serve(h http.Handler, r *http.Request) (int, http.Header, string) {
+func serve(h http.Handler, r *http.Request) (status int, head http.Header, body string) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
 	return rec.Code, rec.Header(), rec.Body.String()
@@ -91,7 +91,7 @@ func serve(h http.Handler, r *http.Request) (int, http.Header, string) {
 // TestPutFileRefusedBeforeAByte: the rights and the shape are asked before a byte is read, and a refusal of
 // the bytes stores nothing — the concept's path stays free.
 func TestPutFileRefusedBeforeAByte(t *testing.T) {
-	f := newFileFix(t, service.Config{})
+	f := newFileFix(t, &service.Config{})
 	require.Equal(t, http.StatusCreated, call(t, f.h, http.MethodPost, "/api/admin/bundles", f.admin, `{"slug":"beta","title":"beta"}`).status)
 	restricted, _, err := f.svc.CreateToken(t.Context(), nameTest, "files-beta", []string{store.ScopeWrite}, []string{"beta"})
 	require.NoError(t, err)
@@ -167,7 +167,7 @@ func TestPutFileRefusedWhole(t *testing.T) {
 			detail: "the PDF reader ran past its time bound", cfg: service.Config{TextPDFCommand: []string{"sleep", "10"}, PDFTimeout: 200 * time.Millisecond}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFileFix(t, tc.cfg)
+			f := newFileFix(t, &tc.cfg)
 			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/spec.pdf", f.write, strings.NewReader(tc.body), tc.declared, tc.contentType))
 			assert.Equal(t, tc.want, status, raw)
 			assert.Contains(t, detailOf(raw), tc.detail)
@@ -194,7 +194,7 @@ func TestPutFileStores(t *testing.T) {
 			cfg: service.Config{TextPDFCommand: []string{"cat"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFileFix(t, tc.cfg)
+			f := newFileFix(t, &tc.cfg)
 			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/"+tc.path, f.write, strings.NewReader(string(pdfBytes)), int64(len(pdfBytes)), tc.contentType))
 			require.Equal(t, http.StatusCreated, status, raw)
 			answer := objOf(t, raw)

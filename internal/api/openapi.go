@@ -155,9 +155,9 @@ func operation(rt route) (*yaml.Node, error) {
 
 // pathDoc is what the document says of a path parameter: a file's line says of its name and of its hash
 // what they are there, the rest is the common text.
-func pathDoc(rt route, name string) string {
+func pathDoc(doc *opDoc, name string) string {
 	switch {
-	case rt.doc.bytesDoc == "":
+	case doc.bytesDoc == "":
 	case name == "path":
 		return "the file's name under the bundle; the Document's path is it with its extension taken off"
 	case name == "sha256":
@@ -171,7 +171,7 @@ func pathDoc(rt route, name string) string {
 func operationParameters(rt route) *yaml.Node {
 	params := yseq()
 	for _, name := range pathParams(rt.pattern) {
-		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), pathDoc(rt, name)))
+		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), pathDoc(rt.doc, name)))
 	}
 	for _, q := range rt.doc.query {
 		params.Content = append(params.Content, parameter(q.name, paramInQuery, q.typ, q.description))
@@ -223,10 +223,10 @@ func operationBody(rt route) (*yaml.Node, error) {
 // default — the body of every error. An export alone answers the archive.
 func operationResponses(rt route) (*yaml.Node, error) {
 	if rt.doc.archive && rt.method == http.MethodGet {
-		return binaryAnswer(rt, mimeGzip, exportBodyDoc), nil
+		return binaryAnswer(rt), nil
 	}
 	if rt.doc.bytesDoc != "" && rt.method == http.MethodGet {
-		return binaryAnswer(rt, mimeOctetStream, rt.doc.bytesDoc), nil
+		return bytesAnswer(rt.doc.summary, mimeOctetStream, fileAnswerDoc, errorDescription(rt.doc)), nil
 	}
 	if rt.doc.answer == nil {
 		return nil, errors.New("the document needs the answer's type")
@@ -259,15 +259,21 @@ func requiredBinary(media, doc string) *yaml.Node {
 
 // binaryAnswer is the answer of an export: the archive under application/gzip, and the default — the body
 // of every error.
-func binaryAnswer(rt route, media, doc string) *yaml.Node {
+func binaryAnswer(rt route) *yaml.Node {
+	return bytesAnswer(rt.doc.summary, mimeGzip, exportBodyDoc, errorDescription(rt.doc))
+}
+
+// bytesAnswer is an answer of bytes under a media type, with what the operation says of them, and the default
+// — an export's archive, a stored file's bytes.
+func bytesAnswer(summary, media, doc, errors string) *yaml.Node {
 	schema := ymap(nodePair{keySchema, binarySchema(doc)})
-	gzipContent := ymap(nodePair{media, schema})
+	content := ymap(nodePair{media, schema})
 	responses := ymap(nodePair{"200", ymap(
-		nodePair{keyDescription, ystr(rt.doc.summary)},
-		nodePair{keyContent, gzipContent},
+		nodePair{keyDescription, ystr(summary)},
+		nodePair{keyContent, content},
 	)})
 	put(responses, "default", ymap(
-		nodePair{keyDescription, ystr(errorDescription(rt.doc))},
+		nodePair{keyDescription, ystr(errors)},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses
