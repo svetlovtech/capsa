@@ -1,0 +1,57 @@
+# Files: a Document and its source
+
+A file goes in by its own door and becomes a concept `type: Document`: its
+text — read by a reader of its format, never by a model — is the concept's
+body, and the file itself is the source, kept in the store under its SHA-256.
+The frontmatter names the hash in `x-capsa-source-sha256` and the reader in
+`x-capsa-source-reader`. The door is in [docs/api.md](api.md); this page is
+about the source: where it travels, and how a person opens it.
+
+## The source of a Document
+
+**In an export.** An export of a bundle carries the source of every Document
+under `files/<sha256>` — once a hash, however many concepts name it — beside
+the concept's own file. A directory's export, the archive of the HTTP API and
+a delta's (`--since`) alike; a delta carries the source of every Document
+whose row is in the window. A Document whose source the store does not hold
+exports as its text alone, and nothing is written under `files/` for it.
+
+**On an import.** The import takes a source back by the hash: a blob the store
+holds is not written again, and one the directory holds is stored. The store
+refuses bytes that are not what their hash names, whole. The type a source
+came with at its door is not in the archive: the import names it from the
+bytes' first 512 bytes. A Document whose source is in neither the archive nor
+the store is stored as its text, and the import's document counts it under
+`sources_missing`, beside `sources_stored`; a line on stderr names at most
+twenty of the paths. `--dry-run` counts both and writes nothing, and a source
+it would store is a change: exit 1.
+
+**A bundle without a Document** exports and imports as it always did. Nothing
+is written under `files/`, and the files are byte for byte what they were.
+
+**The price.** An archive is as large as its files: an export of a bundle with
+many Documents carries every source. Over the HTTP API the import keeps the
+route's bound — 256 MiB as it came and 256 MiB unpacked — so a bundle whose
+sources are larger goes in by a directory. In an archive a client reads, one
+source is at most 1 GiB.
+
+**In the console.** The reader of a Document opens with «Open the original»:
+the source by its hash at the door of files — in a new tab where a browser
+shows the type (a PDF, a picture, a text), saved where it does not. HTML and
+SVG are always saved: opened, they would run under the console's origin. Beside
+it stand the facts the door answers: the name, the bytes, the type, the hash
+and the reader. The original's name is kept nowhere — a saved source is called
+by the concept's path and the type's extension. A picture, or a scan no reader
+took text from, says that no text was read and names the operator's OCR. A
+Document whose source the store does not hold says so in one sentence, and a
+concept that is not a Document reads as before.
+
+**In a watch.** `capsa watch` writes what an export carries into the folder,
+and a source comes back under `files/<sha256>`: written when the folder does
+not hold it, left alone when it does. It goes back to the server with the
+folder's next archive by itself, and the door does not write it again. A
+source stays in the folder after its Document is deleted: it is named by its
+bytes, not by a concept.
+
+The source is the database's data, with the concept's text: its protection is
+the host's ([docs/hardening.md](hardening.md)).
