@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/joho/godotenv"
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -77,7 +78,7 @@ const (
 
 // settings are every variable LoadConfig reads.
 var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envServerURL, envAdminLogin, envAdminPassword,
-	"CAPSA_HTTP_ADDR", envLogLevel, envLogFormat,
+	"CAPSA_HTTP_ADDR", envLogLevel, envLogFormat, bearer.EnvTrustedProxies,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
@@ -104,6 +105,36 @@ func TestUpdateCheckConfig(t *testing.T) {
 	assert.True(t, cfg.UpdateCheck)
 
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_UPDATE_CHECK": "false"}), `CAPSA_UPDATE_CHECK must be on or off, got "false"`)
+}
+
+// The trusted proxies are off until named: unset or empty trusts nobody, a list of addresses and ranges is read
+// in the order named, and an entry that is neither — a hostname alone, which would be resolved at every request —
+// refuses the configuration by name.
+func TestTrustedProxiesConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.TrustedProxies.String(), "unset: nobody is trusted")
+	assert.False(t, cfg.TrustedProxies.Trusted("127.0.0.1"))
+
+	t.Setenv(bearer.EnvTrustedProxies, " , ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.TrustedProxies.String(), "empty: nobody is trusted")
+
+	t.Setenv(bearer.EnvTrustedProxies, " 127.0.0.1 , 10.0.0.0/8, 2001:db8::1 ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1,10.0.0.0/8,2001:db8::1", cfg.TrustedProxies.String())
+	assert.True(t, cfg.TrustedProxies.Trusted("10.1.2.3"))
+
+	for entry, want := range map[string]string{
+		"localhost":                   `CAPSA_TRUSTED_PROXIES: "localhost" is neither an IP address nor a CIDR range`,
+		"proxy.example.test, 1.2.3.4": `CAPSA_TRUSTED_PROXIES: "proxy.example.test" is neither an IP address nor a CIDR range`,
+		"10.0.0.0/33":                 `CAPSA_TRUSTED_PROXIES: "10.0.0.0/33" is neither an IP address nor a CIDR range`,
+	} {
+		assert.Contains(t, refusal(t, map[string]string{bearer.EnvTrustedProxies: entry}), want, entry)
+	}
 }
 
 // A base lives in a database of its own only while CAPSA_DATABASE_PER_BASE says on: unset is off, and nothing on

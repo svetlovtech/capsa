@@ -73,10 +73,45 @@ and a public address without one is a `warn` — a warning leaves a healthy serv
 
 The console, its files and the login answer a loopback peer under a loopback name in `Host`.
 An operator's proxy on the loopback is such a peer: it is trusted with the console and the
-login and with `/metrics`, and every browser behind it is one peer to capsa — one peer to the login's throttle,
-one client of the console. That is the owner's decision, kept as it is. A proxy that is not
+login and with `/metrics`, and every browser behind it is one peer to capsa — one client of the console, and
+one caller to the login's throttle unless `CAPSA_TRUSTED_PROXIES` names the proxy
+([below](#the-throttle-behind-a-proxy)). That is the owner's decision, kept as it is. A proxy that is not
 to carry the console forwards `/mcp` alone and answers 404 on the rest, as the Caddyfile
 [below](#a-tls-proxy-in-front-of-capsas-port) keeps it.
+
+### The throttle behind a proxy
+
+Unset, `CAPSA_TRUSTED_PROXIES` leaves every browser behind a proxy one caller to the login's throttle: after
+four failed logins of any of them inside a minute, every attempt of any of them is 429 for the rest of the
+minute. Set, it is a comma-separated list of
+IP addresses and CIDR ranges — the peers whose `X-Forwarded-For` names the browser:
+
+~~~env
+CAPSA_TRUSTED_PROXIES=127.0.0.1
+~~~
+
+The header is read for a peer in the list alone, from the right, past every address that is itself trusted: the
+first outside the list is the browser, and nothing to the left of it is read. A header that is absent, malformed
+or names trusted addresses alone leaves the proxy as the key, as with no list. A hostname is refused at the
+start: it would be resolved at every request.
+
+**Name the proxy's address alone, never a network a browser can reach capsa from.** A request from an address
+in the list chooses the key it is counted by. The proxy must send the address it saw itself: one that passes a
+browser's own header on unchanged lets the browser choose the key too.
+
+The setting moves the throttle's key alone. The console, its files, the login and `/metrics` still answer the
+TCP peer under the loopback rule, `/mcp` reads no header of the kind, and the bearer changes nothing.
+
+What the three send by default, read in their documents on 2026-12-12:
+
+- **nginx** sets no `X-Forwarded-For` of its own and passes the request's other headers on: add
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, which sends the request's header with the
+  address nginx saw appended ([the module's document](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)).
+- **Caddy** sets `X-Forwarded-For` by default and ignores what the browser sent, unless `trusted_proxies` names
+  the peer the request came from ([its document](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)).
+- **Traefik** appends the client's address to `X-Forwarded-For` by default and takes the header's earlier
+  value from a peer in an entry point's `forwardedHeaders.trustedIPs` alone
+  ([its document](https://docs.traefik.io/reference/install-configuration/entrypoints/)).
 
 ### Scraping
 
