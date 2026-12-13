@@ -521,7 +521,12 @@ func (s *entrypointStand) waitLine(t *testing.T, line string) {
 	}
 }
 
-// wait answers the code the entrypoint ended with.
+// wait answers the code the entrypoint ended with, and answers only once its
+// pipes are at their EOF: cmd.Wait returns after the copies from the two
+// pipes are over, and a pipe is at EOF only when every process that holds it
+// is gone — the stand-ins and the sleepers with the entrypoint. So done
+// closed means the events file and stderr hold all that was written: a line a
+// stand-in prints late, after the entrypoint's last one, is waited for.
 func (s *entrypointStand) wait(t *testing.T) int {
 	t.Helper()
 	select {
