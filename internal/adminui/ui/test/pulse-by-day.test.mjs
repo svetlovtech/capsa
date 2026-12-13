@@ -103,7 +103,7 @@ test('a window of 7 days and one of 90 are laid out: a cell a day in both rows, 
   assert.equal(ticks(seven), 7)
   assert.deepEqual(labels(seven), week.map((d) => d.day.slice(5)))
   assert.match(seven, /0–3<\/span>/, 'the scale of the shade is the busiest day’s count')
-  assert.match(seven, /0–100 %<\/span>/, 'and the share’s')
+  assert.match(seven, /0–100%<\/span>/, 'and the share’s')
   assert.match(seven, /text-anchor="end">20 ms<\/text>/, 'and the latency’s: the largest p95 counted, in milliseconds')
 
   const long = windowOf(90, (i) => i)

@@ -353,12 +353,14 @@ export const tokenName = (t) => (t.token ? t.token : t.others ? 'others' : 'no t
 // counted that has a search, and again after every day without one: a d that
 // opens with L is refused by the browser.
 function DayLines({ rows, top }) {
-  const W = 720
+  // The box is drawn 702 wide — its greatest width without the border and the
+  // padding — and the plot sits between the label column of the cells and
+  // their scale, both shares of the width as the plot is: a tick stands under
+  // its day at every width.
+  const W = 702
   const H = 132
-  // The plot sits between the label column of the cells and their scale, so
-  // a tick stands under its day.
-  const X0 = 68
-  const X1 = 660
+  const X0 = 84
+  const X1 = 642
   const Y0 = 10
   const Y1 = H - 22
   const x = (i) => X0 + ((X1 - X0) * (i + 0.5)) / rows.length
@@ -556,11 +558,11 @@ export function QueriesByDay({ n, day, onDay, answer }) {
                   {rows.map((r) => cell(r, 'pulse-day-share'))}
                 </div>
                 <span className="pulse-day-scale" aria-hidden="true">
-                  0–100 %
+                  0–100%
                 </span>
               </div>
+              <DayLines rows={rows} top={top} />
             </div>
-            <DayLines rows={rows} top={top} />
           </div>
           <ul className="pulse-legend">
             <li>

@@ -327,12 +327,13 @@ circle.pulse-dot {
   padding: var(--space-2);
 }
 
-/* A label column and a scale column stand beside the cells; the lines’ plot
-   is drawn between the two, so a tick stands under its day. */
+/* A label column and a scale column stand beside the cells. They are shares
+   of the width — 76px for a label, 52px for a scale, a gap of 8px beside
+   each, in the 702 the lines are drawn at — as the lines’ plot is, so a tick
+   stands under its day at every width. */
 .pulse-day-row {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) 48px;
-  column-gap: var(--space-2);
+  grid-template-columns: 11.966% minmax(0, 1fr) 8.547%;
   align-items: center;
   margin-bottom: 2px;
 }
@@ -349,7 +350,12 @@ circle.pulse-dot {
   white-space: nowrap;
 }
 
+.pulse-day-label {
+  padding-right: var(--space-2);
+}
+
 .pulse-day-scale {
+  padding-left: var(--space-2);
   justify-self: end;
 }
 
@@ -390,7 +396,10 @@ circle.pulse-dot {
   background: repeating-linear-gradient(135deg, transparent 0 3px, var(--color-border) 3px 4px);
 }
 
-.pulse-by-day .pulse-lines {
+.pulse-day .pulse-lines {
+  min-width: 0;
+  max-width: none;
+  border: 0;
   margin-top: var(--space-2);
 }
 
