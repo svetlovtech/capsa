@@ -49,8 +49,11 @@
 .online { color: var(--positive); font-weight: 580 }
 .today { display: grid; grid-template-columns: minmax(0,1.13fr) minmax(0,1fr); gap: 20px; align-items: start; margin-top: 20px }
 .today-wide { grid-template-columns: minmax(0,1fr) }
+.today-trio { grid-template-columns: minmax(0,1fr) minmax(0,1.13fr) minmax(0,1fr) }
 .today .panel-body { padding: 0 }
 .today .panel-body > :not(ol, .show-all) { margin: 16px 22px }
+/* The card of what was not found pads its rows nowhere: inside Today its list takes the margin every other child of a panel's body is given. */
+.today .panel-body > .misses { margin: 16px 22px }
 .today-rows, .today-work { list-style: none; padding: 0; margin: 0 }
 .today-rows li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 14px 20px; position: relative }
 .today-rows li + li { border-top: 1px solid var(--color-border) }
@@ -74,7 +77,7 @@
 .workspace-guide .contents { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)) }
 @media (max-width: 1120px) {
   .overview dl { column-gap: 4vw }
-  .today { grid-template-columns: minmax(0, 1fr) }
+  .today, .today-trio { grid-template-columns: minmax(0, 1fr) }
 }
 @media (max-width: 940px) {
   .overview .weave { opacity: .38; right: -21% }

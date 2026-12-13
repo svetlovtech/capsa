@@ -4,12 +4,15 @@ import { isAdmin, memberStatus } from './access.js'
 import { Weave } from './weave.jsx'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
+import Misses from './misses.jsx'
 import { targetOf } from './logs.jsx'
 import { PAGE, countsLine, leftOut, rowsOf, totalsOf, workOf } from './open-work.js'
 import { Failure, View, When } from './ui.jsx'
 import './home.css'
 
 // All reads happen on mount or manual refresh. The board reads can fail independently.
+// Beside the changes stands what the agents asked and did not find: the memory's
+// gaps, each a way to read the answer.
 const CHANGES = 8
 
 const enc = encodeURIComponent
@@ -367,9 +370,20 @@ function Snapshot({ sections, me }) {
   return (
     <>
       <Overview status={status} live={live} rows={rows} />
-      <div className="today">
+      <div className="today today-trio">
         {status.data ? <Bundles rows={rows} admin={admin} /> : <p className="muted" role="status">{status.error ? 'Bundle totals unavailable' : 'Loading bundles…'}</p>}
         <Changes />
+        <Misses
+          heading="What the agents asked and did not find"
+          id="today-misses"
+          limit={5}
+          paged={false}
+          foot={
+            <Link to="/search" className="text-action">
+              Every one{icon('arrow')}
+            </Link>
+          }
+        />
       </div>
       <div className="today today-wide">
         <OpenWork admin={admin} />
