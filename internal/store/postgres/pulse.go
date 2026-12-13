@@ -21,10 +21,10 @@ const (
 	pulseChangesOfBundles = ` AND bundle_id = ANY($%d)`
 	pulseChangesOrder     = ` ORDER BY seq DESC LIMIT $%d`
 
-	// pulseQueriesSQL walks the query log. Of a row it reads the time, the latency, the count of the results
-	// and the bundle: the query's text is never named.
+	// pulseQueriesSQL walks the query log. Of a row it reads the time, the latency, the count of the results,
+	// the bundle and the token that searched: the query's text is never named.
 	pulseQueriesSQL = `SELECT at, COALESCE((data->>'latency_ms')::bigint, 0), COALESCE((data->>'results')::bigint, 0),
-	COALESCE(data->>'bundle', '') FROM query_log WHERE at >= $1`
+	COALESCE(data->>'bundle', ''), COALESCE(data->>'token_id', '') FROM query_log WHERE at >= $1`
 	pulseQueriesOfBundles = ` AND data->>'bundle' = ANY($%d)`
 	pulseQueriesOrder     = ` ORDER BY id DESC LIMIT $%d`
 )
@@ -86,8 +86,9 @@ func pulseQueriesStatement(since time.Time, bundleIDs []string, atRows int) (sta
 
 // QueryTicks walks the query log back from its newest row to since, of the given bundles only: none given,
 // every row; given, a row that searched one of them and never a row that searched every bundle. Newest first.
-// The walk answers at most atRows rows, the newest — the restriction is a filter of the statement, so the bound
-// is met by the rows answered — and then cut is true.
+// A tick carries the row's bundle, the token that searched ("" when the row has none), the latency and the
+// count of the results. The walk answers at most atRows rows, the newest — the restriction is a filter of the
+// statement, so the bound is met by the rows answered — and then cut is true.
 func (s *Store) QueryTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) ([]store.QueryTick, bool, error) {
 	out := []store.QueryTick{}
 	statement, args := pulseQueriesStatement(since, bundleIDs, atRows)
@@ -98,7 +99,7 @@ func (s *Store) QueryTicks(ctx context.Context, since time.Time, bundleIDs []str
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var t store.QueryTick
-		if err := rows.Scan(&t.At, &t.LatencyMs, &t.Results, &t.BundleID); err != nil {
+		if err := rows.Scan(&t.At, &t.LatencyMs, &t.Results, &t.BundleID, &t.TokenID); err != nil {
 			return nil, false, fmt.Errorf("the pulse's queries: %w", mapErr(err))
 		}
 		t.At = utc(t.At)

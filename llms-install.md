@@ -14,13 +14,13 @@ capsa example --dir ~/kb
 capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one. At a terminal, `capsa init` alone asks the way first, on stderr.
+`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one.
 
 All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary and no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; this page's commands run in it through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
 
 The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
 
-An existing database takes `--database URL`.
+An existing database takes `--database URL`; `capsa serve start` runs its server, `capsa serve stop` ends it.
 
 Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. `--local-embeddings` starts a local model, with `--docker` alone. Without an endpoint the word search answers.
 
