@@ -418,7 +418,7 @@ func taskHolder(holder, tokenName string) (string, error) {
 	if holder == "" {
 		return tokenName, nil
 	}
-	if len(holder) > maxHolder {
+	if utf8.RuneCountInString(holder) > maxHolder {
 		return "", fmt.Errorf("%w: holder is at most %d characters", ErrInvalidTask, maxHolder)
 	}
 	return holder, nil
