@@ -82,7 +82,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_INDEX_BUILD_MEM",
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
@@ -224,6 +224,46 @@ func TestTextPDFCommandConfig(t *testing.T) {
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"pdftotext", "-layout", "-", "-"}, cfg.TextPDFCommand)
+}
+
+// CAPSA_FETCH_ALLOW lifts the refusal of the private addresses for the list it names; unset or empty every one is
+// refused, and an entry that is neither an address nor a range is refused by name at the load.
+func TestFetchAllowConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.FetchAllow.String(), "unset: every private address is refused")
+	assert.False(t, cfg.FetchAllow.Trusted("10.0.0.1"))
+
+	t.Setenv("CAPSA_FETCH_ALLOW", " , ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.FetchAllow.String(), "empty: every private address is refused")
+
+	t.Setenv("CAPSA_FETCH_ALLOW", " 10.0.0.0/8, 2001:db8::1 ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "10.0.0.0/8,2001:db8::1", cfg.FetchAllow.String())
+	assert.True(t, cfg.FetchAllow.Trusted("10.1.2.3"))
+
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FETCH_ALLOW": "proxy.example.test"}), `CAPSA_FETCH_ALLOW: "proxy.example.test" is neither an IP address nor a CIDR range`)
+}
+
+// CAPSA_FILE_ROOTS names the absolute paths memory_attach may read a file from: unset or empty a file goes in by
+// its URL alone, and a path that is not absolute is refused by name at the load.
+func TestFileRootsConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.FileRoots, "unset: by URL alone")
+
+	t.Setenv("CAPSA_FILE_ROOTS", "/srv/docs/, //data/notes")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/srv/docs", "/data/notes"}, cfg.FileRoots)
+
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FILE_ROOTS": "docs"}), `CAPSA_FILE_ROOTS: "docs" is not an absolute path`)
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FILE_ROOTS": "/srv/docs, ./notes"}), `CAPSA_FILE_ROOTS: "./notes" is not an absolute path`)
 }
 
 // The memory of the vector index's build is empty — the server's own value stands — or a number and its unit, read
