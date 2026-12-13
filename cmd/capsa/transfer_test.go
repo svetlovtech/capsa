@@ -699,3 +699,46 @@ func TestTransferExportRefusesTheEntry(t *testing.T) {
 	assert.Contains(t, out.stderr, "names a path that is not a concept's")
 	assert.Empty(t, out.stdout)
 }
+
+// trCloser is the directory of an export's files as the tests of its close need it: answering what the test gives.
+type trCloser struct{ err error }
+
+func (c trCloser) Close() error { return c.err }
+
+// errTRArchive stands for an export's own error and errTRRoot for a directory's that does not close.
+var (
+	errTRArchive = errors.New("the archive is not an export's")
+	errTRRoot    = errors.New("the directory did not close")
+)
+
+// The close of the directory ends an export over HTTP: a root that closes leaves what the export answered, and a
+// root that does not close fails it — `export:` before the close's error, alone after a good export and beside
+// the export's own after one that failed already, both found in the answer.
+func TestTransferExportFailsWhenTheDirectoryDoesNotClose(t *testing.T) {
+	for _, row := range []struct {
+		name  string
+		own   error  // what the export answered before the close
+		root  error  // what the root's close answers
+		want  string // the export's answer; empty is success
+		holds []error
+	}{
+		{"a root that closes, a good export", nil, nil, "", nil},
+		{"a root that closes, an export that failed", errTRArchive, nil, errTRArchive.Error(), []error{errTRArchive}},
+		{"a root that does not close, a good export", nil, errTRRoot, "export: " + errTRRoot.Error(), []error{errTRRoot}},
+		{"a root that does not close, an export that failed", errTRArchive, errTRRoot,
+			errTRArchive.Error() + "\nexport: " + errTRRoot.Error(), []error{errTRArchive, errTRRoot}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got := closeExport(row.own, trCloser{err: row.root})
+			if row.want == "" {
+				assert.NoError(t, got)
+				return
+			}
+			require.Error(t, got)
+			assert.Equal(t, row.want, got.Error())
+			for _, want := range row.holds {
+				assert.ErrorIs(t, got, want)
+			}
+		})
+	}
+}
