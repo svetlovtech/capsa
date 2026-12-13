@@ -96,6 +96,27 @@ func TestWriteSourceKeepsWhatHolds(t *testing.T) {
 	}
 }
 
+// A concept under files/<sha256>/ and a Document's source cannot share one path. A directory where the
+// source goes is named, in a whole export as in a delta — nothing of it is removed, and the bundle's export
+// ends there: neither the concept nor the source is omitted silently.
+func TestWriteSourceNamesADirectoryWhereTheSourceGoes(t *testing.T) {
+	content := []byte("a file as it was written\n")
+	sum := sumOf(content)
+	note := SourceName(sum) + "/note.md"
+	for name, changedOnly := range map[string]bool{"a whole export": false, "a delta": true} {
+		t.Run(name, func(t *testing.T) {
+			root := openRoot(t, writeFiles(t, map[string]string{note: "a concept under the path\n"}))
+			wrote, err := writeSource(root, sum, int64(len(content)), bytes.NewReader(content), changedOnly)
+			require.Error(t, err)
+			assert.False(t, wrote)
+			assert.ErrorContains(t, err, SourceName(sum)+": a directory stands where a Document's source goes")
+			raw, err := root.ReadFile(note)
+			require.NoError(t, err, "the concept's directory is as it was")
+			assert.Equal(t, "a concept under the path\n", string(raw))
+		})
+	}
+}
+
 // failingReader fails on the first read: a source that holds is not read.
 type failingReader struct{}
 

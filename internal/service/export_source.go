@@ -93,6 +93,11 @@ func writeSource(root *os.Root, sum string, size int64, r io.Reader, changedOnly
 			return false, err
 		}
 	}
+	// A concept under files/<sha256>/ and a Document's source cannot share one path: the export of the
+	// bundle ends here, by name — nothing of it is omitted silently.
+	if info, err := root.Lstat(rel); err == nil && info.IsDir() {
+		return false, fmt.Errorf("write %s: a directory stands where a Document's source goes; a concept under it and the source cannot share one path", rel)
+	}
 	if err := root.MkdirAll(SourceDir, 0o750); err != nil {
 		return false, fmt.Errorf("create the files directory: %w", err)
 	}
