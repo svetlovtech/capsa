@@ -86,6 +86,8 @@ func ValidRole(role string) bool { return role == RoleAdmin || role == RoleUser 
 
 // LevelRead, LevelWrite and LevelOwner name the three levels of a member's grant on a base: at read the base
 // is read; at write it is stored in too; at owner it is written and managed.
+// LevelRead and LevelWrite are a test's seam: no file of the product reads them — the package names `store`'s —
+// and the tests of other packages do, so they stay exported.
 const (
 	LevelRead  = store.LevelRead
 	LevelWrite = store.LevelWrite
@@ -94,7 +96,7 @@ const (
 
 // ValidLevel tells whether level is one of the three a grant has.
 func ValidLevel(level string) bool {
-	return level == LevelRead || level == LevelWrite || level == LevelOwner
+	return level == store.LevelRead || level == store.LevelWrite || level == store.LevelOwner
 }
 
 // Grant is a member's grant on a base as a command gives it: the base by its slug, the level on it and the tool
@@ -128,7 +130,7 @@ func parseGrants(list []string) ([]Grant, error) {
 		}
 		level, groups, named := strings.Cut(rest, ":")
 		if level == "" {
-			level = LevelWrite
+			level = store.LevelWrite
 		}
 		if !ValidLevel(level) {
 			return nil, fmt.Errorf("%w, not %q", ErrBadLevel, level)
@@ -444,6 +446,8 @@ func newSessionToken() (string, error) {
 // SessionToken resolves what a cookie carries into the token the admin API admits: ONE read, on the
 // server's clock. The token is named by the session's user as the session carries it — the login. A route
 // naming no base, it is the union of the member's grants; SessionOn is the read a route's own base narrows.
+// A test's seam: no route reads it — the product's read is SessionOn — and a test of another package does, so
+// it stays exported.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
 	tok, _, err := s.SessionOn(ctx, token, "")
 	return tok, err
