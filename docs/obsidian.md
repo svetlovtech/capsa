@@ -34,7 +34,7 @@ follows them. An export refuses a directory that is not empty, until `--yes`: th
 are never overwritten by a command, and that `--yes` is a person's decision. With
 `--since CURSOR` — the `cursor` an earlier export printed — only what changed since is written.
 
-## After edits: the folder goes to the store, and the store does not come back
+## After edits: `capsa watch` is the sync, both ways
 
 Import again after edits, or let `capsa watch --dir ~/notes/vault --slug notes` do it: a client where the
 folder is, over `CAPSA_SERVER_URL` as `capsa import` is. At the start, and after each quiet spell of the
@@ -46,6 +46,15 @@ hold is refused until it is made — the line says how. The watch takes a vault 
 `--from obsidian` a wikilink becomes a
 link and a tag of the body goes into the frontmatter — converted where the folder is, as the import converts
 it where the database is — and without it a note with a `type` is a concept and a wikilink stays as written.
+The store comes back in the same pass: the change feed is read first, since the cursor the state keeps, and
+when it names the bundle one export since the cursor is unpacked a file at a time. A concept the vault
+lacks — stored by an agent — is written; a file the watch itself wrote is written over when the store
+changes it. **A note that stands is never written over**, because no note comes back from the store as it
+was written: the adapter gives a plain one its frontmatter and rewrites its links. A note the store changed
+is left and counted; one changed on both sides is a conflict — the store's version in `name.conflict.md`
+beside, and the folder's version to the store converted. A concept deleted in the store keeps its note,
+and with `--prune` takes it to `.trash/`. The state and the cursor stand in capsa's home, never in the
+vault.
 
 **The store → the folder is not built yet.** An edit made by an agent is seen in Obsidian at the next
 export — never, when the folder is not exported again ([docs/design.md](design.md#7-decisions)).

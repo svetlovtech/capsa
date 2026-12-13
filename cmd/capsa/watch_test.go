@@ -3,24 +3,32 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // watchDoor is a server's import door as a test stands it: it reads every archive whole, keeps what each
@@ -35,10 +43,244 @@ type watchDoor struct {
 	archives [][]string
 	held     []map[string]string
 	queries  []string
+	// The store's side: what the base holds (a concept's file under its name), the change feed's rows
+	// and its head, the queries the feed and the export were asked with, and a status they answer
+	// when one is set — 0 is 200.
+	store   map[string]string
+	rows    []change
+	head    int64
+	feeds   []string
+	exports []string
+	own     int
+	// vers is the version each file stands at in the store, as a feed's row names it; puts is what the
+	// concept's door was asked — a file's content and the version it expected — and putRefuse, when
+	// set, is the status it answers.
+	vers      map[string]int
+	puts      []doorPut
+	putRefuse int
+	// moved, when set, is the number of the base's move into a database of its own: the export's door
+	// refuses a cursor below it, as the route does.
+	moved int64
+}
+
+// move stands for the base's move into a database of its own, at the head of the feed.
+func (d *watchDoor) move() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.head++
+	d.moved = d.head
+	d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "bundle.migrate", Actor: "cli:migrate-bases", Bundle: "kb"})
+}
+
+// doorPut is one request of the concept's door as the stand read it.
+type doorPut struct {
+	name, content string
+	version       *int
+}
+
+// concept is the concept's door: a file is stored as the body has it when the version it expects is the
+// store's; another version is 409, and the concept is left alone.
+func (d *watchDoor) concept(w http.ResponseWriter, r *http.Request) {
+	var body conceptPut
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/bundles/kb/concepts/"), "/")
+	for i, part := range parts {
+		parts[i], _ = url.PathUnescape(part)
+	}
+	name := strings.Join(parts, "/") + ".md"
+	d.mu.Lock()
+	d.puts = append(d.puts, doorPut{name: name, content: body.Content, version: body.ExpectedVersion})
+	status, current := http.StatusCreated, d.vers[name]
+	if current > 0 {
+		status = http.StatusOK
+	}
+	if body.ExpectedVersion != nil && *body.ExpectedVersion != current {
+		status = http.StatusConflict
+	}
+	if d.putRefuse != 0 {
+		status = d.putRefuse
+	}
+	if status == http.StatusOK || status == http.StatusCreated {
+		if d.store == nil {
+			d.store = map[string]string{}
+		}
+		d.store[name] = body.Content
+		if d.vers == nil {
+			d.vers = map[string]int{}
+		}
+		d.vers[name]++
+		d.head++
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "api:watch", Bundle: "kb", Path: strings.TrimSuffix(name, ".md"), Version: d.vers[name]})
+	}
+	d.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if status == http.StatusConflict {
+		_, _ = fmt.Fprintf(w, `{"detail":"concept %s is at another version; the editor opened version %d"}`, name, deref(body.ExpectedVersion))
+	}
+}
+
+// deref is a pointer's number, or -1.
+func deref(v *int) int {
+	if v == nil {
+		return -1
+	}
+	return *v
+}
+
+// putsOf is what the concept's door was asked.
+func (d *watchDoor) putsOf() []doorPut {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.puts)
+}
+
+// hold is the store changing between two passes: each file is stored as an agent or a person would write
+// it, each path removed is deleted, and the feed has a row for each.
+func (d *watchDoor) hold(t *testing.T, files map[string]string, removed []string) {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.store == nil {
+		d.store = map[string]string{}
+	}
+	for _, p := range removed {
+		delete(d.store, p+".md")
+		d.head++
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.delete", Actor: "agent", Bundle: "kb", Path: p})
+	}
+	if d.vers == nil {
+		d.vers = map[string]int{}
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		d.store[name] = files[name]
+		d.vers[name]++
+		d.head++
+		d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "agent", Bundle: "kb", Path: strings.TrimSuffix(name, ".md"), Version: d.vers[name]})
+	}
+}
+
+// storeSide answers the feed and the export as a server does from what the stand's store holds: the rows
+// after the cursor of the bundle named, and an archive of the base since the cursor. own, when set, is
+// the status both answer.
+func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
+	if name, ok := strings.CutPrefix(r.URL.Path, "/api/v1/bundles/kb/concepts/"); ok {
+		d.mu.Lock()
+		data, version, there := "", 0, false
+		if d.store != nil {
+			data, there = d.store[name+".md"]
+			version = d.vers[name+".md"]
+		}
+		d.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if !there {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"detail":"concept %s not found"}`, name)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"path": name, "version": version, "content": data})
+		return
+	}
+	d.mu.Lock()
+	if strings.HasSuffix(r.URL.Path, "/export") {
+		d.exports = append(d.exports, r.URL.Query().Get("since"))
+	} else {
+		d.feeds = append(d.feeds, r.URL.Query().Encode())
+	}
+	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	feed := since
+	if feed < d.moved {
+		feed = d.moved - 1 // a moved base's feed: the move's row and what came after it
+	}
+	var rows []change
+	for _, c := range d.rows {
+		if c.Cursor > feed {
+			rows = append(rows, c)
+		}
+	}
+	// A delta since the cursor, as the route answers it: a concept is in it when a row after the cursor
+	// names it and no delete of it does, and a delete names what it removed.
+	store, removed := map[string]string{}, []string{}
+	for _, c := range rows {
+		name := c.Path + ".md"
+		if c.Kind == "concept.delete" {
+			removed = append(removed, c.Path)
+			delete(store, name)
+			continue
+		}
+		if data, ok := d.store[name]; ok {
+			store[name] = data
+		}
+	}
+	if since == 0 {
+		store = d.store // a whole export
+	}
+	head, own, moved := d.head, d.own, d.moved
+	d.mu.Unlock()
+	if own != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(own)
+		_, _ = fmt.Fprintf(w, `{"detail":%q}`, "the store's side is not answered")
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/export") && r.URL.Query().Has("since") && since < moved {
+		// The route's refusal of a cursor below the base's move.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = fmt.Fprintf(w, `{"detail":"capsa: the base moved into a database of its own after the cursor: the base kb moved at %d and the cursor is %d"}`, moved, since)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/changes") {
+		w.Header().Set("Content-Type", "application/json")
+		page, _ := json.Marshal(rows)
+		_, _ = fmt.Fprintf(w, `{"changes":%s,"next":%d,"has_more":false}`, page, head)
+		return
+	}
+	w.Header().Set("Content-Type", apiMIME)
+	_ = writeExport(w, store, service.ExportHead{Since: since, Cursor: head, Whole: since == 0, Removed: removed})
+}
+
+// writeExport is an export's archive as the route answers it: its entry first, then index.md and each
+// concept's file in path order.
+func writeExport(w io.Writer, store map[string]string, head service.ExportHead) error {
+	zw := gzip.NewWriter(w)
+	tw := tar.NewWriter(zw)
+	meta, _ := json.Marshal(head)
+	put := func(name string, data []byte) error {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: archiveMode, Size: int64(len(data))}); err != nil {
+			return err
+		}
+		_, err := tw.Write(data)
+		return err
+	}
+	err := put(apiExportMeta, meta)
+	if err == nil {
+		err = put(apiIndex, []byte("# kb\n"))
+	}
+	for _, name := range slices.Sorted(maps.Keys(store)) {
+		if err == nil {
+			err = put(name, []byte(store[name]))
+		}
+	}
+	if err == nil {
+		err = tw.Close()
+	}
+	if err == nil {
+		err = zw.Close()
+	}
+	return err
 }
 
 // serve is the door.
 func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		d.storeSide(w, r)
+		return
+	}
+	if r.Method == http.MethodPut {
+		d.concept(w, r)
+		return
+	}
 	names, files, err := archiveFiles(r.Body)
 	d.mu.Lock()
 	d.hits++
@@ -46,6 +288,25 @@ func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
 	d.held = append(d.held, files)
 	d.queries = append(d.queries, r.URL.Query().Encode())
 	status, detail, answer := d.status, d.detail, d.answer
+	// An import the door takes is stored as it stores it: the base holds what the archive carried, one
+	// row a file.
+	if err == nil && d.status == 0 && answer == nil {
+		if d.store == nil {
+			d.store = map[string]string{}
+		}
+		if d.vers == nil {
+			d.vers = map[string]int{}
+		}
+		for _, name := range names {
+			if d.store[name] == files[name] {
+				continue // unchanged: the door writes a row for what it stores alone
+			}
+			d.store[name] = files[name]
+			d.vers[name]++
+			d.head++
+			d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "concept.put", Actor: "api:watch", Bundle: "kb", Path: strings.TrimSuffix(name, ".md"), Version: d.vers[name]})
+		}
+	}
 	d.mu.Unlock()
 	if err != nil {
 		http.Error(w, "the archive was not read", http.StatusBadRequest)
@@ -405,17 +666,75 @@ func TestWatchRefusals(t *testing.T) {
 }
 
 // What the door did not store as the folder has them is said by the door's own counts — a change made in
-// capsa stands. The route's document carries counts and never a path, and neither does the line.
+// capsa stands. The route's document carries counts and never a path, and neither does the line. A file
+// the door kept is never taken from an archive again — the concept changed in capsa since the last import
+// wrote it, as one does after a conflict's send through the concept's door —, so the file the pass carried
+// goes through that door, and the pass does not stand still.
 func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
-	st := watchSetup(t)
-	st.door.document(func(int) string { return `{"concepts":2,"created":1,"kept":1,"complete":true}` })
+	second := "---\ntype: Document\n---\n# A\n\nChanged in the folder a second time.\n"
+	st := syncSetup(t)
+	st.door.hold(t, map[string]string{"a.md": byAgent}, nil)
+	st.put(t, map[string]string{"a.md": byPerson})
 	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 1 failed, ")
+	require.Len(t, st.door.putsOf(), 1, "the first edit is a conflict, sent through the concept's door")
+
+	// The second edit: the import's door keeps it — the concept changed in capsa since the last import.
+	st.door.document(func(int) string { return `{"concepts":2,"created":0,"kept":1,"complete":true}` })
+	st.put(t, map[string]string{"a.md": second})
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stderr, "watch kb: the store did not take them as the folder has them: 1 kept (changed in capsa "+
-		"since the last import), 0 in conflict, 0 held by a live lease")
-	assert.NotContains(t, out.stderr, "The first note.", "no content reaches a line")
+		"since the last import), 0 in conflict, 0 held by a live lease; 1 changed in the folder went through the concept's door")
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 2 unchanged, 0 failed, ")
+	puts := st.door.putsOf()
+	require.Len(t, puts, 2, "the second edit goes through the concept's door, not the archive")
+	assert.Equal(t, second, puts[1].content)
+	assert.Equal(t, 3, deref(puts[1].version), "with the version the store stands at")
+	beside, _ := st.textOf(t, "a.conflict.md")
+	assert.True(t, strings.HasSuffix(beside, "-->\n"+byAgent), "the store changed nothing since: no conflict is written")
+	state, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+	assert.Equal(t, st.sumOf(t, "a.md"), state.Files["a.md"], "the state holds the second edit as known to the store")
+
+	// The pass after sends nothing: the store's own copy of what went through the door is nobody's change.
+	st.door.document(nil)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 2 unchanged, 0 failed, ")
+	st.close()
+	hits, _, _ := st.door.kept()
+	assert.Equal(t, 1, hits, "one archive: the pass that the door kept")
+	assert.Len(t, st.door.putsOf(), 2, "and nothing more through the concept's door")
+	assert.NotContains(t, out.stderr, "Changed in the folder", "no content reaches a line")
+
+	// The store changed the file too, after the feed was read: the store's version is written beside, and
+	// the file goes through the concept's door the same way.
+	st = syncSetup(t)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	st.door.document(func(int) string { return `{"concepts":2,"created":0,"kept":1,"complete":true}` })
+	st.put(t, map[string]string{"a.md": second})
+	st.door.mu.Lock()
+	st.door.store["a.md"] = byAgent // after the feed was read: the feed has no row of it yet
+	st.door.mu.Unlock()
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "from the store 0 written, 1 conflicts, 0 left")
+	beside, there := st.textOf(t, "a.conflict.md")
+	require.True(t, there)
+	assert.Contains(t, beside, "a.md, as the store changed it before this pass.")
+	assert.True(t, strings.HasSuffix(beside, "-->\n"+byAgent))
+	puts = st.door.putsOf()
+	require.Len(t, puts, 1)
+	assert.Equal(t, second, puts[0].content)
+	got, _ := st.textOf(t, "a.md")
+	assert.Equal(t, second, got, "the person sees their file as they left it")
+
 	// A prune the door refused above its tenth is no failed pass: the files are stored, and the refusal is said.
+	st = watchSetup(t)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
 	st.door.document(func(int) string {
 		return `{"concepts":1,"created":1,"complete":true,"prune":{"of":20,"deleted":0,"would_delete":15,"needs_yes":true}}`
 	})
@@ -423,7 +742,110 @@ func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
 	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once", "--prune")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stderr, "the prune took nothing: 15 would go, more than a tenth of what an import gave")
-	state, ok := stateOf(t, st.statePath())
+	state, ok = stateOf(t, st.statePath())
 	require.True(t, ok)
 	assert.Equal(t, []string{"a.md"}, watchKeys(state.Files))
+}
+
+// watchOf is a watch of the stand's folder against its door, run by a test a pass at a time.
+func (st *watchStand) watchOf(t *testing.T, prune bool, from string) *watch {
+	t.Helper()
+	w, err := newWatch(st.dir, "kb", &remote{base: st.srv.URL, token: watchToken}, prune, watchInterval, from)
+	require.NoError(t, err)
+	return w
+}
+
+// The archive of a pass is the bytes the walk hashed. A file gone or changed between the walk and the pack
+// ends the pack: the archive reaches the door cut, and nothing is stored of it — so under --prune the store
+// keeps a concept the walk saw, and nothing is pruned for an absence the walk did not see. The state stands
+// and the pass is taken again. A file new since the walk is left to the next pass.
+func TestWatchPacksTheBytesTheWalkHashed(t *testing.T) {
+	saved := "---\ntype: Document\n---\n# A\n\nThe first note, saved again.\n"
+	cases := []struct {
+		name string
+		from string
+		// under is what the folder does between the walk and the pack.
+		under func(t *testing.T, st *watchStand)
+		// moved is the path the pass names, and then what the next pass sends once the walk itself saw
+		// it; "" when the pass sends.
+		moved string
+		then  []string
+		// after is what the pass and the next one send, in the plain way; afterVault in the Obsidian way,
+		// where the vault is scanned again at the pack and a file new since the walk goes in with them, and
+		// the next pass finds it in the store and sends nothing.
+		after, afterVault [][]string
+	}{
+		{name: "a file gone", under: func(t *testing.T, st *watchStand) {
+			t.Helper()
+			st.put(t, map[string]string{"notes/b.md": ""})
+		}, moved: "notes/b.md", then: []string{"a.md"}},
+		{name: "a file changed", under: func(t *testing.T, st *watchStand) {
+			t.Helper()
+			st.put(t, map[string]string{"notes/b.md": "---\ntype: Document\n---\n# B\n\nOther bytes.\n"})
+		}, moved: "notes/b.md", then: []string{"a.md", "notes/b.md"}},
+		{name: "a file new", under: func(t *testing.T, st *watchStand) {
+			t.Helper()
+			st.put(t, map[string]string{"new.md": "# New\n"})
+		}, after: [][]string{{"a.md", "notes/b.md"}, {"a.md", "new.md", "notes/b.md"}},
+			afterVault: [][]string{{"a.md", "new.md", "notes/b.md"}}},
+		{name: "a file new in a subdirectory", under: func(t *testing.T, st *watchStand) {
+			t.Helper()
+			st.put(t, map[string]string{"notes/new.md": "# New\n"})
+		}, after: [][]string{{"a.md", "notes/b.md"}, {"a.md", "notes/b.md", "notes/new.md"}},
+			afterVault: [][]string{{"a.md", "notes/b.md", "notes/new.md"}}},
+	}
+	for _, from := range []string{"", service.FromObsidian} {
+		for _, c := range cases {
+			t.Run(c.name+" from "+map[bool]string{true: "obsidian", false: "markdown"}[from != ""], func(t *testing.T) {
+				st := watchSetup(t)
+				args := []string{"watch", "--dir", st.dir, "--slug", "kb", "--once", "--prune"}
+				if from != "" {
+					args = append(args, "--from", from)
+				}
+				code, out := runArgs(t, args...)
+				require.Equal(t, exitOK, code, out.stderr)
+				before, _ := stateOf(t, st.statePath())
+				st.put(t, map[string]string{"a.md": saved}) // a save: the pass has something to send
+				w := st.watchOf(t, true, from)
+				w.afterWalk = func() { c.under(t, st) }
+				_, err := w.pass(context.Background(), false)
+				if c.moved == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, errFolderMoved)
+					assert.Contains(t, err.Error(), c.moved)
+					after, ok := stateOf(t, st.statePath())
+					require.True(t, ok)
+					assert.Equal(t, before, after, "the state stands: the pass is taken again")
+				}
+				w.afterWalk = nil
+				_, err = w.pass(context.Background(), false)
+				require.NoError(t, err)
+				st.close()
+				_, archives, queries := st.door.kept()
+				asked := 3
+				if from != "" {
+					asked = 2 // the store is read first, and its reading of the vault finds the move before the pack
+				}
+				assert.Len(t, queries, asked)
+				for _, q := range queries {
+					assert.Equal(t, "prune=true", q)
+				}
+				if from != "" && c.moved != "" {
+					assert.Equal(t, [][]string{c.then}, archives[1:], "nothing was posted under the move; the next pass sends what its own walk saw")
+					return
+				}
+				if c.moved != "" {
+					assert.Equal(t, [][]string{{"a.md", "notes/b.md"}, nil, c.then}, archives,
+						"the cut archive was read whole by nobody; the next pass sends what its own walk saw")
+					return
+				}
+				want := c.after
+				if from != "" {
+					want = c.afterVault
+				}
+				assert.Equal(t, want, archives[1:], "in the plain way a file the walk did not see waits for the next pass")
+			})
+		}
+	}
 }
