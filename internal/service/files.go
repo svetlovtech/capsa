@@ -36,6 +36,10 @@ const (
 // the format.
 var ErrUnsupportedFile = errors.New("capsa: no reader takes the file's format")
 
+// ErrFileReader marks a file refused whole — nothing stored — because its reader failed or answered past its
+// bound: the error names the reader and the bound.
+var ErrFileReader = errors.New("capsa: the file's reader failed")
+
 // FileText is what was read of a stored file's text: how many characters, by which reader, in how long. With no
 // text read the characters are 0 and the reader says why.
 type FileText struct {
@@ -117,7 +121,9 @@ func (s *Service) storedAt(ctx context.Context, b *store.Bundle, p string) *stor
 // stamp of its own, is now.
 func sameSourceAt(stored *store.Concept, sum string, now time.Time) time.Time {
 	c, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content))
-	if err != nil || !c.Generated.HasAt || c.Frontmatter[okf.SourceSHAKey] != sum {
+	// A concept that is no Document of a file has no stamp of a source: whatever stands under the path, the
+	// write is a change and its stamp is now.
+	if err != nil || c.Generated == nil || !c.Generated.HasAt || c.Frontmatter[okf.SourceSHAKey] != sum {
 		return now
 	}
 	return c.Generated.At
@@ -211,7 +217,7 @@ func (s *Service) readText(ctx context.Context, name string, src *spooled) (text
 	case errors.Is(rerr, filetext.ErrUnsupported):
 		return text, "", fmt.Errorf("%w: %w", ErrUnsupportedFile, rerr)
 	default:
-		return text, "", fmt.Errorf("put file: the reader of %q failed or answered past its bound: %w", path.Ext(name), rerr)
+		return text, "", fmt.Errorf("%w: the reader of %q failed or answered past its bound: %w", ErrFileReader, path.Ext(name), rerr)
 	}
 }
 
@@ -221,7 +227,7 @@ func (s *Service) fileReader() *filetext.Reader {
 	if s.files != nil {
 		return s.files
 	}
-	return filetext.New(filetext.Options{PDFCommand: s.cfg.TextPDFCommand, NoPDFReader: len(s.cfg.TextPDFCommand) == 0})
+	return filetext.New(filetext.Options{PDFCommand: s.cfg.TextPDFCommand, NoPDFReader: len(s.cfg.TextPDFCommand) == 0, PDFTimeout: s.cfg.PDFTimeout})
 }
 
 // writeFile is the one request of a file: the blob and the Document, together or not at all. What the write
@@ -292,6 +298,20 @@ func (s *Service) sendFile(ctx context.Context, repo store.Store, tok *store.Tok
 		return nil, err
 	}
 	return &File{Path: row.Path, Version: res.Version, SHA256: m.SHA256, Bytes: m.Size, Text: text, Chunks: len(so.Chunks)}, nil
+}
+
+// DefaultFileMaxBytes is the bound of a file's write when the configuration names none: CAPSA_FILE_MAX_MB's
+// default, 50 MB.
+const DefaultFileMaxBytes = 50 << 20
+
+// FileMaxBytes is the bound of a file's write in bytes, CAPSA_FILE_MAX_MB as the configuration read it: the
+// door refuses a longer one by its declared length before a byte is read, and counts a stream that declared
+// none. Zero in the configuration is the default.
+func (s *Service) FileMaxBytes() int64 {
+	if s.cfg.FileMaxBytes > 0 {
+		return s.cfg.FileMaxBytes
+	}
+	return DefaultFileMaxBytes
 }
 
 // GetFile answers a stored file of a bundle by its hash — 64 lower-case hex characters: its row and a stream of

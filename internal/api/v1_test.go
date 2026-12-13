@@ -97,6 +97,8 @@ func TestV1Routes(t *testing.T) {
 		"POST /bundles/{slug}/tasks/reopen": http.StatusOK,
 		// the seeded concept exists: the put stores over it
 		"PUT /bundles/{slug}/concepts/{path...}": http.StatusOK,
+		// the walk's path is no hash: a stored file is asked for by 64 hex characters
+		"GET /bundles/{slug}/files/{sha256}": http.StatusBadRequest,
 		// a task that is done is neither open nor in progress: an invalid request
 		"POST /bundles/{slug}/tasks/cancel": http.StatusBadRequest,
 	}
@@ -111,7 +113,11 @@ func TestV1Routes(t *testing.T) {
 		if w, ok := want[rt.method+" "+rt.pattern]; ok {
 			status = w
 		}
+		// A file is stored under its own name: howto/x would be the seeded concept, and the put below stores over it.
 		path := f.path(rt.pattern, "ops")
+		if rt.doc.bytesDoc != "" && rt.method == http.MethodPut {
+			path = strings.ReplaceAll(path, "howto/x", "spec.txt")
+		}
 		if rt.method == http.MethodGet {
 			path += v1Query(rt.pattern)
 		}
@@ -124,6 +130,9 @@ func TestV1Routes(t *testing.T) {
 			// An export's archive was read as one; it has no schema to check against.
 			assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, f.writer, "").status, "GET %s without the scope", rt.pattern)
 			continue
+		}
+		if rt.doc.answer == nil {
+			continue // a file by its hash answers bytes; there is no schema to check against
 		}
 		derived, err := schemaType(rt.doc.answer)
 		require.NoError(t, err)
@@ -221,6 +230,7 @@ func TestV1BundleRestriction(t *testing.T) {
 		"PATCH /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}/concepts/{path...}",
 		"GET /bundles/{slug}/versions/{path...}", "GET /bundles/{slug}/version/{n}/{path...}", "GET /bundles/{slug}/chunks/{path...}",
 		"GET /bundles/{slug}/export", "POST /bundles/{slug}/import",
+		"PUT /bundles/{slug}/files/{path...}", "GET /bundles/{slug}/files/{sha256}",
 		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene", "GET /bundles/{slug}/review",
 		"GET /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim",
 		"POST /bundles/{slug}/tasks/claim-next", "POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete",
@@ -229,7 +239,7 @@ func TestV1BundleRestriction(t *testing.T) {
 	} {
 		assert.True(t, walked[name], "%s was walked", name)
 	}
-	assert.Len(t, walked, 26, "every route of /api/v1 that takes a slug is in the list above")
+	assert.Len(t, walked, 28, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
@@ -259,7 +269,7 @@ func TestV1Index(t *testing.T) {
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 15, 15}, {"reader", f.reader, 15, 0}, {"writer", f.writer, 0, 15}, {"other", f.other, 15, 15}} {
+	}{{"full", f.full, 16, 16}, {"reader", f.reader, 16, 0}, {"writer", f.writer, 0, 16}, {"other", f.other, 16, 16}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)

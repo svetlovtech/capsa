@@ -208,6 +208,12 @@ func (h *Handler) routes() []route {
 				{paramLimit, typeInteger, "0: the default, on a listing by reads"},
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another listing is refused"}}}),
 		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, &opDoc{summary: "One concept's current file", kind: kindConcepts, answer: reflect.TypeFor[*service.ConceptView]()}),
+		// A file goes in by its name and comes back by its hash: the source as written, its text a Document (files.go).
+		both("PUT", "/bundles/{slug}/files/{path...}", store.ScopeWrite, h.putFile, &opDoc{summary: "A file stored as written under the bundle, its text read without a model and stored as a Document", kind: "bundles",
+			status: http.StatusCreated, answer: reflect.TypeFor[*service.File](), bytesDoc: fileBodyDoc,
+			refuses: "a stream that ends before the length it declared; 413 a file over CAPSA_FILE_MAX_MB, nothing stored; 415 multipart or a format no reader takes, named"}),
+		both("GET", "/bundles/{slug}/files/{sha256}", store.ScopeRead, h.getFile, &opDoc{summary: "A stored file's bytes as written, by its SHA-256", kind: "bundles", bytesDoc: fileAnswerDoc,
+			refuses: "a hash that is not 64 lower-case hex characters"}),
 		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, &opDoc{summary: "A concept's whole file, stored", kind: kindConcepts, status: http.StatusCreated,
 			body: reflect.TypeFor[conceptPutBody](), answer: reflect.TypeFor[conceptPutView]()}),
 		// A concept's versions and chunks are named by the path after the kind:

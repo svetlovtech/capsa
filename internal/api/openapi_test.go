@@ -151,8 +151,9 @@ func TestRouteTable(t *testing.T) {
 		}
 		require.Equal(t, want, rt.scope, "%s %s: the least scope that fits it", rt.method, rt.pattern)
 		require.NotNil(t, rt.doc, "%s %s: the document of the line", rt.method, rt.pattern)
-		// An export answers an archive: the document names its media type, and no Go type stands behind it.
-		if !rt.doc.archive || rt.method != http.MethodGet {
+		// An export answers an archive and a file by its hash answers bytes: the document names the media type,
+		// and no Go type stands behind it.
+		if !(rt.doc.archive || rt.doc.bytesDoc != "") || rt.method != http.MethodGet {
 			require.NotNil(t, rt.doc.answer, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
 		}
 		require.NotEmpty(t, rt.doc.summary, "%s %s", rt.method, rt.pattern)
@@ -160,8 +161,8 @@ func TestRouteTable(t *testing.T) {
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	require.Equal(t, 30, v1, "the lines of /api/v1")
-	require.Len(t, ids, 30, "an operation id a line")
+	require.Equal(t, 32, v1, "the lines of /api/v1")
+	require.Len(t, ids, 32, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.
