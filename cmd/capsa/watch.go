@@ -827,6 +827,16 @@ archive as the export carries it and is counted as no file: the door stores it b
 removed from the folder deprecates nothing by itself: it is counted (gone) and
 taken from the store only with --prune, as the import's own flag is opt-in.
 
+A file of a format a reader takes — a PDF, a picture, a DOCX, an XLSX, a text, an
+HTML page — is a Document's source: it goes to the store by the file's door, one
+request a file, the bytes as they stand, and its text comes back beside it as
+X.md. A Document is two files in the folder, X.md and X.<ext>, under one name.
+A source is hashed again only when its size or its time of modification moved.
+The door's refusal by name — over the server's bound (413), a format no reader
+takes (415), a reader that failed (422), a name it refuses (400) — is said once
+with the path and the status, and the file is sent again when its bytes change; a
+send that fails is taken again by the next pass.
+
 The state — the hash of what was sent for a path — stands in capsa's home, in watch/<slug>.json, never
 in the folder. A lost state file is a first pass again.
 
@@ -842,9 +852,14 @@ sends nothing, and the folder is walked again.
 The other direction, the store → the folder, is the feed first: at each pass the change feed is read
 since the cursor the state keeps, and when it names the watched base one export since the cursor is
 unpacked a file at a time — a file whose bytes differ is written as an editor saves, atomically; the
-same bytes are nothing. A concept deleted in the store keeps its file, and with --prune takes it to
-.trash/ — made when absent, never erased. With no state file the first pass is a whole export,
-compared file by file — and so is a pass after the base moved into a database of its own: the export's
+same bytes are nothing. A Document comes as its text and, under the Document's own name, its source:
+X.<ext>, the extension by the bytes. A file of yours under that name is never written over — it is
+left, counted, and goes to the store by the file's door — and a source you let go is not brought back. A
+files/<sha256> the folder holds, as an export writes one, is the source itself: nothing is written beside
+it. A concept deleted in the store keeps its file, and with --prune takes it to
+.trash/ — made when absent, never erased; its source stays, it is your file. With no state file the first
+pass is a whole export, compared file by file, and brings every Document as its text beside its source —
+and so is a pass after the base moved into a database of its own: the export's
 door refuses every cursor below the move, and the watch asks the export whole.
 
 A conflict is a file changed on both sides — in the folder since the last pass, and in the store since

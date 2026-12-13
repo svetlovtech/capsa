@@ -52,7 +52,10 @@ lacks — stored by an agent — is written; a file the watch itself wrote is wr
 changes it. **A note that stands is never written over**, because no note comes back from the store as it
 was written: the adapter gives a plain one its frontmatter and rewrites its links. A note the store changed
 is left and counted; one changed on both sides is a conflict — the store's version in `name.conflict.md`
-beside, and the folder's version to the store converted. A concept deleted in the store keeps its note,
+beside, and the folder's version to the store converted. A PDF or a picture dropped in the vault is a
+Document's source: it goes to the store by the file's door, and an OCR's text under that path becomes the
+concept's. A Document the store holds comes to the vault as its text beside its source under the same
+name, `X.md` and `X.<ext>` — a file of yours is never written over ([docs/files.md](files.md)). A concept deleted in the store keeps its note,
 and with `--prune` takes it to `.trash/`. The state and the cursor stand in capsa's home, never in the
 vault.
 
