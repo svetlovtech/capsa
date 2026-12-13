@@ -42,6 +42,21 @@ const pgPreload = "shared_preload_libraries=pg_textsearch,pg_stat_statements,aut
 // values of a custom plan all the same.
 var pgGuard = []string{"-c", "pg_stat_statements.track_utility=off", "-c", "auto_explain.log_parameter_max_length=0", "-c", "auto_explain.log_min_duration=-1"}
 
+// pgEphemeral closes the command line of a server the package starts, with what a server whose cluster goes with
+// the test binary gives up: fsync=off, as nothing of it has to outlive the binary, and a bound on the room its
+// log takes. On the server's own default (max_wal_size = 1 GB) the log grows to that size between two automatic
+// checkpoints, and no checkpoint comes by time under a suite: in 215 s the root package's tests made 646 MB of
+// log and had 125 checkpoints, none timed. The cluster of the root package's tests stood at 103 MB after the
+// suite, the log 99 % of its growth, and the store's at 72 MB; with the bound they stand at 55 MB, the log
+// 32 MB of it (2026-12-13, six runs on each side). Under a suite the cluster passes more than what stands after
+// it: the root's 127–276 MB on the defaults and 90–203 MB with the bound, where 67–88 % of the peak is the
+// databases the suite makes, and no line of the server bounds them. Each suite's best run with the bound stands
+// within the spread of its runs on the defaults or under it. Against the defaults' one best run the cli is
+// 7.8 % slower and the service 8.7 %; run back to back, twice each, the cli ran faster with the bound and the
+// service ran 5.6 % slower once and even once. The bound is soft: PostgreSQL passes it under a heavy load.
+// A server given (DATABASE_URL) keeps its own.
+var pgEphemeral = []string{"-c", "fsync=off", "-c", "max_wal_size=32MB"}
+
 // serverLogName is the file, beside a child's cluster, that its whole output goes to.
 const serverLogName = "server.log"
 
@@ -523,8 +538,9 @@ func startPGChild(ctx context.Context, bin string, args []string, dir string) (*
 	return ch, nil
 }
 
-// pgServerArgs is the command line of a server of one's own after its binary: loopback alone, nothing synced to disk,
-// the socket inside the cluster's working directory, and the three libraries with their guard when preload says so.
+// pgServerArgs is the command line of a server of one's own after its binary: loopback alone, the socket inside
+// the cluster's working directory, the three libraries with their guard when preload says so, and last what a
+// server whose cluster goes with the test binary gives up (pgEphemeral).
 // A distribution's server keeps its lock file beside its socket, in a directory only root may write
 // (/var/run/postgresql on Debian and Ubuntu), and ends there before the first connection when the directory is its
 // own default.
@@ -532,7 +548,7 @@ func pgServerArgs(data string, port int, dir string, preload bool) []string {
 	args := []string{"-D", data, "-p", strconv.Itoa(port),
 		"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=" + dir}
 	args = append(args, preloadArgs(preload)...)
-	return append(args, "-c", "fsync=off")
+	return append(args, pgEphemeral...)
 }
 
 // preloadArgs is what a server of the package's is started with when it loads the libraries: the line and the guard
@@ -603,7 +619,8 @@ func runPGContainer(ctx context.Context, volume string, preload bool) (*pgServer
 }
 
 // containerArgs is the command line of a container of the image, after docker: the server's when preload says so,
-// with the three libraries and their guard; a volume's cluster where one is named.
+// with the three libraries and their guard; a volume's cluster where one is named; and last what a server whose
+// cluster goes with the test binary gives up (pgEphemeral), the plain server's second life too.
 func containerArgs(name, volume string, preload bool) []string {
 	args := []string{"run", "-d", "--rm", "--name", name,
 		"-p", "127.0.0.1::5432",
@@ -613,7 +630,7 @@ func containerArgs(name, volume string, preload bool) []string {
 	}
 	args = append(args, pgImage(), "postgres")
 	args = append(args, preloadArgs(preload)...)
-	return append(args, "-c", "fsync=off")
+	return append(args, pgEphemeral...)
 }
 
 // plainPGContainer starts the image twice on one volume: with pg_textsearch's line, to make the template, and
