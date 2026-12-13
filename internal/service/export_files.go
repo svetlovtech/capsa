@@ -97,5 +97,5 @@ func (f *Files) Remove(conceptPath string) (bool, error) {
 
 // Close releases the root and answers its error alone: nil when the root closed.
 func (f *Files) Close() error {
-	return f.root.Close()
+	return f.root.Close() //nolint:wrapcheck // the root's own error, alone: a word around it made every good close an error
 }
