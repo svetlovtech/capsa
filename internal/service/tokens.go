@@ -99,23 +99,13 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 // refused from then on as a revoked one is. Nil is no expiry. A moment that has passed is ErrInvalidExpiry, and
 // nothing is minted. An expiry is never edited: revoke the token and mint another.
 func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string, scopes, bundles, tools []string, expiresAt *time.Time) (string, *store.Token, error) {
-	name, err := validTokenName(name)
-	if err != nil {
-		return "", nil, err
-	}
-	scopes, err = tokenScopes(scopes)
-	if err != nil {
-		return "", nil, err
-	}
-	tools, err = normalizeToolGroups(tools)
-	if err != nil {
-		return "", nil, err
-	}
-	expiresAt, err = s.tokenExpiry(expiresAt)
-	if err != nil {
-		return "", nil, err
-	}
-	ids, err := s.tokenBundles(ctx, bundles)
+	return s.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools, ExpiresAt: expiresAt})
+}
+
+// mintInstalled reads a token as asked for and makes the installation's token. The row is written in the token's
+// request: the value exists once, so a token that could not be recorded is not minted at all.
+func (s *Service) mintInstalled(ctx context.Context, actor string, asked *MintRequest) (string, *store.Token, error) {
+	req, err := s.readTokenRequest(ctx, asked)
 	if err != nil {
 		return "", nil, err
 	}
@@ -123,21 +113,61 @@ func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string,
 	if err != nil {
 		return "", nil, err
 	}
-	// The row is written in the token's request; the value exists once, so a token that could not be
-	// recorded is not minted at all. The audit detail carries the prefix — an identifier, like the
-	// scopes — and never the value.
-	extra := map[string]any{"scopes": scopes, auditKeyBundles: ids, "prefix": plaintext[:mintPrefixLen]}
-	if len(tools) > 0 {
-		extra["tools"] = tools // the audit detail carries identifiers, never a secret
-	}
-	if expiresAt != nil {
-		extra["expires_at"] = expiresAt.Format(time.RFC3339) // a moment, never a value of the token
-	}
-	tok, err := s.storeMint(ctx, actor, name, hashToken(plaintext), plaintext[:mintPrefixLen], scopes, ids, tools, expiresAt, extra)
+	prefix := plaintext[:mintPrefixLen]
+	tok, err := s.storeMint(ctx, actor, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt, req.auditDetail(prefix))
 	if err != nil {
-		return "", nil, mintRefused(name, err)
+		return "", nil, mintRefused(req.name, err)
 	}
 	return plaintext, tok, nil
+}
+
+// tokenRequest is a token as asked for, read as it is stored: the name trimmed, the scopes sorted and without a
+// repeat, the tool groups normalized, the moment in UTC and the bases by their ids.
+type tokenRequest struct {
+	name      string
+	scopes    []string
+	tools     []string
+	expiresAt *time.Time
+	bundles   []string
+}
+
+// readTokenRequest reads a token as asked for, in the order a client reads the first refusal: the name, the
+// scopes, the tool groups, the moment, the bases.
+func (s *Service) readTokenRequest(ctx context.Context, asked *MintRequest) (*tokenRequest, error) {
+	name, err := validTokenName(asked.Name)
+	if err != nil {
+		return nil, err
+	}
+	scopes, err := tokenScopes(asked.Scopes)
+	if err != nil {
+		return nil, err
+	}
+	tools, err := normalizeToolGroups(asked.Tools)
+	if err != nil {
+		return nil, err
+	}
+	expiresAt, err := s.tokenExpiry(asked.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := s.tokenBundles(ctx, asked.Bundles)
+	if err != nil {
+		return nil, err
+	}
+	return &tokenRequest{name: name, scopes: scopes, tools: tools, expiresAt: expiresAt, bundles: ids}, nil
+}
+
+// auditDetail is the row's detail of a mint: identifiers and a moment, never the value — the prefix alone,
+// like the scopes.
+func (r *tokenRequest) auditDetail(prefix string) map[string]any {
+	extra := map[string]any{"scopes": r.scopes, auditKeyBundles: r.bundles, "prefix": prefix}
+	if len(r.tools) > 0 {
+		extra["tools"] = r.tools // the audit detail carries identifiers, never a secret
+	}
+	if r.expiresAt != nil {
+		extra["expires_at"] = r.expiresAt.Format(time.RFC3339) // a moment, never a value of the token
+	}
+	return extra
 }
 
 // tokenExpiry reads a token's life: nil is none; a moment that has passed is ErrInvalidTime.

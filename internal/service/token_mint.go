@@ -38,92 +38,103 @@ type MintRequest struct {
 // ErrNoBundle, and to an owner one they are not given is the same. The value is returned once. The audit
 // row carries the account's id and, for a token made for another, who made it — never a value.
 func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor string, asked *MintRequest) (string, *store.Token, error) {
-	req := *asked
-	if req.For == "" {
-		if minter == nil || minter.Role == store.RoleAdmin {
-			return s.CreateTokenWithExpiry(ctx, actor, req.Name, req.Scopes, req.Bundles, req.Tools, req.ExpiresAt)
-		}
-		req.For = minter.UserLogin
+	if asked.For == "" && (minter == nil || minter.Role == store.RoleAdmin) {
+		return s.mintInstalled(ctx, actor, asked)
 	}
-	acc, err := s.userByLogin(ctx, req.For)
-	if err != nil {
-		return "", nil, wrap("mint token", err)
-	}
-	name, err := validTokenName(req.Name)
+	m, err := s.readMint(ctx, minter, asked)
 	if err != nil {
 		return "", nil, err
 	}
-	scopes, err := tokenScopes(req.Scopes)
-	if err != nil {
+	if err := m.withinRights(minter); err != nil {
 		return "", nil, err
 	}
-	tools, err := normalizeToolGroups(req.Tools)
-	if err != nil {
-		return "", nil, err
+	return s.mintForAccount(ctx, minter, actor, m)
+}
+
+// mint is a token made for an account: the account, the request read as stored, whether the account is the
+// minter's own, and the tool groups the token carries once who may make it is asked.
+type mint struct {
+	acc   *store.User
+	req   *tokenRequest
+	self  bool
+	tools []string
+}
+
+// readMint reads a mint as asked for: the account it is made for — oneself, for a session that names none —
+// before the request, as an unknown account is answered before a request at fault.
+func (s *Service) readMint(ctx context.Context, minter *store.Session, asked *MintRequest) (*mint, error) {
+	login := asked.For
+	if login == "" {
+		login = minter.UserLogin
 	}
-	expiresAt, err := s.tokenExpiry(req.ExpiresAt)
+	acc, err := s.userByLogin(ctx, login)
 	if err != nil {
-		return "", nil, err
+		return nil, wrap("mint token", err)
 	}
-	ids, err := s.tokenBundles(ctx, req.Bundles)
+	req, err := s.readTokenRequest(ctx, asked)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	self := minter != nil && acc.ID == minter.UserID
+	return &mint{acc: acc, req: req, self: minter != nil && acc.ID == minter.UserID}, nil
+}
+
+// withinRights asks who may make the token and settles the tool groups it carries.
+func (m *mint) withinRights(minter *store.Session) error {
+	m.tools = m.req.tools
 	resolved := false
-	if !self {
+	if !m.self {
 		// For another, the token's tool groups are settled by who makes it: an owner gives none they lack.
-		limit, settled, err := mintForAnother(minter, acc, ids, tools)
+		limit, settled, err := mintForAnother(minter, m.acc, m.req.bundles, m.tools)
 		if err != nil {
-			return "", nil, err
+			return err
 		}
-		tools, resolved = limit, settled
+		m.tools, resolved = limit, settled
 	}
 	// An administrator's account gives all, as the installation's token does. Any other is asked to hold
 	// each base, scope and tool group the token names — over the bases named, or all its own when none is.
-	if acc.Role != store.RoleAdmin {
-		view := slices.Clone(acc.Bundles)
-		if len(ids) > 0 {
-			view = slices.DeleteFunc(view, func(g store.Grant) bool { return !slices.Contains(ids, g.ID) })
-		}
-		if len(view) < len(ids) {
-			return "", nil, fmt.Errorf("%w: the account %s holds no grant on a base the token names", ErrForbidden, acc.Login)
-		}
-		if len(view) == 0 {
-			// No base in view: the cut of a request would refuse the token at every door, so none is made.
-			return "", nil, fmt.Errorf("%w: the account %s holds no base", ErrForbidden, acc.Login)
-		}
-		if resolved && tools != nil {
-			// An owner's token for a member that names no group of its own: its list is what the owner holds
-			// on the bases named, met with what the member holds there — never above either.
-			tools = groupsMet(tools, groupsShared(view))
-		}
-		if err := rightsHeld(acc.Login, view, scopes, tools); err != nil {
-			return "", nil, err
-		}
+	if m.acc.Role == store.RoleAdmin {
+		return nil
 	}
+	view := slices.Clone(m.acc.Bundles)
+	if len(m.req.bundles) > 0 {
+		view = slices.DeleteFunc(view, func(g store.Grant) bool { return !slices.Contains(m.req.bundles, g.ID) })
+	}
+	if len(view) < len(m.req.bundles) {
+		return fmt.Errorf("%w: the account %s holds no grant on a base the token names", ErrForbidden, m.acc.Login)
+	}
+	if len(view) == 0 {
+		// No base in view: the cut of a request would refuse the token at every door, so none is made.
+		return fmt.Errorf("%w: the account %s holds no base", ErrForbidden, m.acc.Login)
+	}
+	if resolved && m.tools != nil {
+		// An owner's token for a member that names no group of its own: its list is what the owner holds
+		// on the bases named, met with what the member holds there — never above either.
+		m.tools = groupsMet(m.tools, groupsShared(view))
+	}
+	return rightsHeld(m.acc.Login, view, m.req.scopes, m.tools)
+}
+
+// mintForAccount makes the token under the account and the row in the same request. The row's detail carries
+// the account's id and, for a token made for another, who made it — never a value.
+func (s *Service) mintForAccount(ctx context.Context, minter *store.Session, actor string, m *mint) (string, *store.Token, error) {
 	plaintext, err := mintToken()
 	if err != nil {
 		return "", nil, err
 	}
-	extra := map[string]any{"scopes": scopes, auditKeyBundles: ids, "prefix": plaintext[:mintPrefixLen], "user_id": acc.ID}
-	if minter != nil && !self {
+	prefix := plaintext[:mintPrefixLen]
+	extra := m.req.auditDetail(prefix)
+	extra["user_id"] = m.acc.ID
+	if minter != nil && !m.self {
 		extra["by"] = minter.UserID // who made it: an identifier, as the account's; the actor names the command line's
 	}
-	if len(tools) > 0 {
-		extra["tools"] = tools
-	}
-	if expiresAt != nil {
-		extra["expires_at"] = expiresAt.Format(time.RFC3339)
-	}
-	tok, err := s.mintUnderName(ctx, name, func() (*store.Token, error) {
-		return s.repo.CreateTokenFor(ctx, acc.ID, name, hashToken(plaintext), plaintext[:mintPrefixLen], scopes, ids, tools, expiresAt,
+	tok, err := s.mintUnderName(ctx, m.req.name, func() (*store.Token, error) {
+		return s.repo.CreateTokenFor(ctx, m.acc.ID, m.req.name, hashToken(plaintext), prefix, m.req.scopes, m.req.bundles, m.tools, m.req.expiresAt,
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
 	})
 	if err != nil {
-		return "", nil, mintRefused(name, err)
+		return "", nil, mintRefused(m.req.name, err)
 	}
-	tok.UserLogin = acc.Login
+	tok.UserLogin = m.acc.Login
 	return plaintext, tok, nil
 }
 
