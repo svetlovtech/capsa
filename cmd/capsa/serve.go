@@ -63,17 +63,11 @@ func serve(parent context.Context, c *cli) error {
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	// Deferred before the meter's close below, so the meter's runs first: the server's shutdown sends
-	// what the meter holds. The context is cancelled by the very signal that ends the server, so the
-	// last flush does not follow it.
-	defer func() { _ = st.Close() }()
+	c.st = st
 	srv.DatabaseFrom(facts, readLedger)
 	if err := srv.Start(ctx, st, c.logger); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	// Deferred after the store's close, so it runs first: the server's shutdown sends what the meter holds. The
-	// context is cancelled by the very signal that ends the server, so the last flush does not follow it.
-	defer func() { _ = c.cfg.Meter.Close(context.WithoutCancel(ctx)) }()
 
 	// The worker owns its exit (ctx); the server is shut down from outside.
 	workerDone := make(chan struct{})
