@@ -59,12 +59,14 @@ type VectorHeader struct {
 }
 
 // VectorRecord is one chunk of a concept's line: its ordinal, the hash of
-// the text the chunk was embedded as (Service.chunkInput) and the vector —
+// the text the chunk was embedded as (Service.inputHash) and the vector —
 // base64 of the float32 values, little-endian.
 type VectorRecord struct {
 	Ord   int    `json:"ord"`
 	Input string `json:"input"`
 	V     string `json:"v"`
+	// vec is V decoded, set by the reader: a line carries its vectors.
+	vec []float32
 }
 
 // ConceptVectors is one line of the sidecar: a concept's path, the hash of
@@ -113,7 +115,7 @@ type vectorsWriter struct {
 }
 
 // add appends a concept's line, in the order the caller gives it.
-func (w *vectorsWriter) add(c ConceptVectors) error {
+func (w *vectorsWriter) add(c *ConceptVectors) error {
 	c.Chunks = slices.Clone(c.Chunks) // the caller's slice is not kept
 	b, err := json.Marshal(c)
 	if err != nil {
@@ -227,28 +229,28 @@ func (vr *VectorsReader) readLine() ([]byte, error) {
 	return b, nil
 }
 
-// Next is the next concept: its line and its vectors decoded, chunk for
-// chunk. io.EOF at the end. A line that does not parse, or a vector of
+// Next is the next line of the sidecar, its vectors decoded onto its
+// records. io.EOF at the end. A line that does not parse, or a vector of
 // another width than the header's or one that cannot be stored (NaN, Inf,
-// all zero), ends the reading at that concept and is never an error: the
-// concept's chunks before the bad one are answered (a line that does not
-// parse answers no concept: nil), Refused counts the ones not taken (a line
-// as one), Note says why, and every later call is io.EOF — as after a
-// file that cannot be read to its end.
-func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error) {
+// all zero), ends the reading at that line and is never an error: the
+// line's records before the bad one are answered (a line that does not
+// parse answers none: nil), Refused counts the ones not taken (a line as
+// one), Note says why, and every later call is io.EOF — as after a file
+// that cannot be read to its end.
+func (vr *VectorsReader) Next() (c *ConceptVectors, err error) {
 	if vr.done {
-		return nil, nil, io.EOF
+		return nil, io.EOF
 	}
 	b, err := vr.readLine()
 	if err != nil {
 		vr.done = true
 		if errors.Is(err, io.EOF) {
-			return nil, nil, err
+			return nil, err
 		}
 		// A file that cannot be read to its end: the reading stops there,
 		// and what came before is the caller's — never an error.
 		vr.end("the reading failed: %v", err)
-		return nil, nil, io.EOF
+		return nil, io.EOF
 	}
 	// A record is one only with a chunk: a page is bounded by its vectors,
 	// and records without chunks would pass through that bound uncounted.
@@ -256,7 +258,7 @@ func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error)
 	if !ok || len(c.Chunks) == 0 {
 		vr.Refused++
 		vr.end("line %d does not parse", vr.line)
-		return nil, nil, nil // nothing of the line is answered
+		return nil, nil // nothing of the line is answered
 	}
 	for i := range c.Chunks {
 		v, err := decodeVector(c.Chunks[i].V, vr.Header.Dim)
@@ -269,9 +271,9 @@ func (vr *VectorsReader) Next() (c *ConceptVectors, vecs [][]float32, err error)
 			c.Chunks = c.Chunks[:i]
 			break
 		}
-		vecs = append(vecs, v)
+		c.Chunks[i].vec = v
 	}
-	return c, vecs, nil
+	return c, nil
 }
 
 // parseVectorsLine reads a line as a concept's: false when it does not

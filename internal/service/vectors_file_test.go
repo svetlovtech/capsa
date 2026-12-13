@@ -49,10 +49,10 @@ func TestVectorsFileRoundTrip(t *testing.T) {
 	v2 := []float32{0.5, -0.25, 1e-8, 3}
 	v3 := []float32{0, 0, 0, 1}
 	w := &vectorsWriter{}
-	require.NoError(t, w.add(ConceptVectors{Path: "guide/print-run.md", Hash: "h1", Chunks: []VectorRecord{
+	require.NoError(t, w.add(&ConceptVectors{Path: "guide/print-run.md", Hash: "h1", Chunks: []VectorRecord{
 		{Ord: 0, Input: "a", V: encodeVector(v1)}, {Ord: 1, Input: "b", V: encodeVector(v2)}, {Ord: 2, Input: "c", V: encodeVector(v3)},
 	}}))
-	require.NoError(t, w.add(ConceptVectors{Path: "guide/z.md", Hash: "h2", Chunks: []VectorRecord{{Ord: 0, Input: "d", V: encodeVector(v3)}}}))
+	require.NoError(t, w.add(&ConceptVectors{Path: "guide/z.md", Hash: "h2", Chunks: []VectorRecord{{Ord: 0, Input: "d", V: encodeVector(v3)}}}))
 	n, err := w.write(root, "fake@v2", 4)
 	require.NoError(t, err)
 	require.Equal(t, 4, n)
@@ -65,18 +65,18 @@ func TestVectorsFileRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = vr.Close() }()
 	require.Equal(t, VectorHeader{Format: "capsa-vectors", Version: 1, Identity: "fake@v2", Dim: 4, Concepts: 2, Chunks: 4}, vr.Header)
-	c, vecs, err := vr.Next()
+	c, err := vr.Next()
 	require.NoError(t, err)
 	require.Equal(t, "guide/print-run.md", c.Path)
 	require.Equal(t, "h1", c.Hash)
 	require.Equal(t, []int{0, 1, 2}, []int{c.Chunks[0].Ord, c.Chunks[1].Ord, c.Chunks[2].Ord})
 	require.Equal(t, []string{"a", "b", "c"}, []string{c.Chunks[0].Input, c.Chunks[1].Input, c.Chunks[2].Input})
-	require.Equal(t, [][]float32{v1, v2, v3}, vecs)
-	c, vecs, err = vr.Next()
+	require.Equal(t, [][]float32{v1, v2, v3}, [][]float32{c.Chunks[0].vec, c.Chunks[1].vec, c.Chunks[2].vec}, "a line carries its vectors")
+	c, err = vr.Next()
 	require.NoError(t, err)
 	require.Equal(t, "guide/z.md", c.Path)
-	require.Equal(t, [][]float32{v3}, vecs)
-	_, _, err = vr.Next()
+	require.Equal(t, [][]float32{v3}, [][]float32{c.Chunks[0].vec})
+	_, err = vr.Next()
 	require.ErrorIs(t, err, io.EOF)
 	require.Equal(t, 0, vr.Refused)
 }
@@ -128,7 +128,7 @@ func TestVectorsFileRefused(t *testing.T) {
 			defer func() { _ = vr.Close() }()
 			n := 0
 			for {
-				c, vecs, err := vr.Next()
+				c, err := vr.Next()
 				if err != nil {
 					break
 				}
@@ -136,10 +136,12 @@ func TestVectorsFileRefused(t *testing.T) {
 					continue // a line that does not parse
 				}
 				n++
-				// The chunks before the bad one stand with their vectors.
-				require.Len(t, vecs, len(c.Chunks))
+				// The records before the bad one stand with their vectors.
+				for _, r := range c.Chunks {
+					require.Len(t, r.vec, 4)
+				}
 				if tc.name == "a vector of another width" {
-					require.Len(t, vecs, 1)
+					require.Len(t, c.Chunks, 1)
 				}
 			}
 			require.Equal(t, tc.concepts, n)
@@ -182,19 +184,19 @@ func TestVectorsFileTruncated(t *testing.T) {
 	defer func() { _ = vr.Close() }()
 	n := 0
 	for {
-		c, vecs, err := vr.Next()
+		c, err := vr.Next()
 		if err != nil {
 			require.ErrorIs(t, err, io.EOF, "the end, not the damage: %v", err)
 			break
 		}
 		require.NotNil(t, c)
-		require.Len(t, vecs, 1)
+		require.Len(t, c.Chunks[0].vec, 4)
 		n++
 	}
 	require.Equal(t, 2, n, "the lines that were read whole are answered")
 	require.Equal(t, 0, vr.Refused, "nothing was known to be left out")
 	require.Contains(t, vr.Note, "the reading failed")
-	_, _, err = vr.Next()
+	_, err = vr.Next()
 	require.ErrorIs(t, err, io.EOF)
 }
 
