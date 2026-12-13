@@ -128,8 +128,8 @@ func planFixes(scan *okf.Bundle) (fixed []FixedConcept, planned []plannedFix, er
 
 // fixedContent is okf.FixContent on one concept's file as it stands: the content after the
 // linter's fixes and their ids. An error names the concept.
-func fixedContent(p, dir string, content []byte) ([]byte, []string, error) {
-	fixed, applied, err := okf.FixContent(p, dir, content, okf.LintOptions{})
+func fixedContent(p, dir string, content []byte) (fixed []byte, applied []string, err error) {
+	fixed, applied, err = okf.FixContent(p, dir, content, okf.LintOptions{})
 	if err != nil {
 		return nil, nil, fixErr(p, err)
 	}
