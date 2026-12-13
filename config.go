@@ -1397,6 +1397,8 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 
 // openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with
 // the database's name in the path, and the sequence of every open. Its error names the database, never the address.
+// It answers the store on PostgreSQL, with no wrapper over it: a wrapper put over a base's store implements
+// store.Unwrapper, which the store follows where a statement needs its own type.
 func (c *Config) openBaseDatabase(ctx context.Context, database string) (store.Store, error) {
 	dsn, err := postgres.InDatabase(c.DatabaseURL, database)
 	if err != nil {

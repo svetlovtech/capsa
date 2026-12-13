@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -20,11 +19,12 @@ var ErrNoCreatedB = errors.New("capsa: the role may not make a database")
 var ErrNoTemplate = errors.New("capsa: the template database is missing")
 
 // makeOwnBase makes a base in a database of its own from the draft a caller prepared — its id, slug and data: the
-// registry's row in the home, naming the database → the database, a copy of the template → the base's row in it, the
-// same id, slug and data, naming no database → the audit row bundle.create in the home, the awaited write that ends
-// the sequence. A failure after the row was written takes the base back — the database when it was made, then the
-// row — and names beside its cause what it could not take back. The answer is the registry's row: a stored one, never
-// a draft.
+// registry's row in the home, naming the database → the database, a copy of the template → in that database, from
+// one commit, the base's own row — the same id, slug and data, naming no database — and the audit row
+// bundle.create; the same row in the home, under one number, the home's next: the awaited write that ends the
+// sequence. The base's log starts above the home's head. A failure after the row was written takes the base back —
+// the database when it was made, then the row — and names beside its cause what it could not take back. The answer
+// is the registry's row: a stored one, never a draft.
 func (s *Service) makeOwnBase(ctx context.Context, actor string, draft *store.Bundle) (*store.Bundle, error) {
 	if err := s.mayMakeBase(ctx); err != nil {
 		return nil, err
@@ -47,23 +47,18 @@ func (s *Service) makeOwnBase(ctx context.Context, actor string, draft *store.Bu
 		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
 	made = true
-	if err := s.rowInOwnDatabase(ctx, row); err != nil {
-		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
-	}
-	detail, err := json.Marshal(baseDetail{Slug: b.Slug, Database: b.Database})
+	// The store of the base's database, the one its requests run on — opened here for the first time: a store is one
+	// database's and never routes.
+	st, err := s.storeOf(ctx, row)
 	if err != nil {
 		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
-	if err := s.repo.Audit(ctx, "", actor, "bundle.create", row.ID, b.Slug, detail); err != nil {
+	// The base's log starts above the home's head: its first row is the making's, in both logs under one number.
+	if err := s.repo.StartOwnBase(ctx, st, row, store.AuditRow{Actor: actor, Action: "bundle.create"},
+		map[string]any{"slug": b.Slug, "database": b.Database}); err != nil {
 		return nil, unmade(fmt.Errorf("create bundle %s: %w", b.Slug, err))
 	}
 	return row, nil
-}
-
-// baseDetail is what the audit rows of a base in a database of its own carry: its slug and the database's name.
-type baseDetail struct {
-	Slug     string `json:"slug"`
-	Database string `json:"database"`
 }
 
 // mayMakeBase asks, before anything is written, what the making of a base in a database of its own needs: the role's
@@ -82,22 +77,6 @@ func (s *Service) mayMakeBase(ctx context.Context) error {
 	}
 	if !stands {
 		return fmt.Errorf("%w: capsa serve makes it at its start; an administrator runs %s — %s", ErrNoTemplate, store.TemplateStatements, store.TemplateOwnership)
-	}
-	return nil
-}
-
-// rowInOwnDatabase stores the base's row in the database of its own — the registry's row as the home answered it,
-// naming no database: a store is one database's and never routes. The store is the one the base's requests run on,
-// opened here for the first time.
-func (s *Service) rowInOwnDatabase(ctx context.Context, row *store.Bundle) error {
-	own := *row
-	own.Database = ""
-	st, err := s.storeOf(ctx, row)
-	if err != nil {
-		return err
-	}
-	if _, err := st.StoreBundle(ctx, &own, nil); err != nil {
-		return fmt.Errorf("the base's row in its own database: %w", err)
 	}
 	return nil
 }

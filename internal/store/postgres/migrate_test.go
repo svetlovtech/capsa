@@ -854,19 +854,41 @@ func (h *heldWrite) CloseWithError(err error) error {
 // audit's number: what a move holds from its first statement to its end.
 func homeLocks(t *testing.T, db *sql.DB) int {
 	t.Helper()
+	held, err := countHomeLocks(context.Background(), db)
+	require.NoError(t, err)
+	return held
+}
+
+// homeLocksGone waits for the home to hold no lock of a move. A session of a move that its client gave up — a copy
+// cut, a cleanup whose bound ran out while its statement waited — lets its locks go on the server after the move
+// answered. It is a poll, not a signal: the store answers nothing when such a session has ended, and the move's
+// answer comes first. The bound is wide, whatever a slow machine makes of a session's end; the step is short.
+func homeLocksGone(t *testing.T, db *sql.DB) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		held, err := countHomeLocks(context.Background(), db)
+		assert.NoError(c, err)
+		assert.Zero(c, held)
+	}, 10*time.Second, 10*time.Millisecond, "the home holds no lock of the move")
+}
+
+// countHomeLocks is the read under homeLocks and homeLocksGone: a read that fails is answered, never asserted, so
+// a wait over it reports the cause.
+func countHomeLocks(ctx context.Context, db *sql.DB) (int, error) {
 	var held int
-	require.NoError(t, db.QueryRowContext(context.Background(), `SELECT count(*) FROM pg_locks WHERE granted AND
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE granted AND
 		(relation IN (SELECT to_regclass(n) FROM unnest($1::text[]) n) OR
 		 (locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())))`,
-		baseTableNames()).Scan(&held))
-	return held
+		baseTableNames()).Scan(&held)
+	return held, err
 }
 
 // A failure of the destination's copy inside a table ends the home's copy: the base's database refuses the base's
 // first row, and the home's side — which stands as a home that stalls before its next bytes does — is let go. The
 // move answers the destination's error inside the context's bound, the home holds no lock of the move, the home is as
 // it was and the database that was made is taken back. Before the fix the destination's copy waited for its reader
-// for as long as the home stood: the move ended at the bound, with the context's error.
+// for as long as the home stood: the move ended at the bound, with the context's error. The home's copy is cut with
+// its client gone, so its session lets its locks go after the move answered: the count is waited for.
 func TestAFailureOfTheDestinationsCopyEndsTheHomesCopyAndFreesTheHome(t *testing.T) {
 	s, db, dsn, name, open := migrateFixture(t)
 	before, err := baseRowCounts(context.Background(), db, "b1")
@@ -885,17 +907,32 @@ func TestAFailureOfTheDestinationsCopyEndsTheHomesCopyAndFreesTheHome(t *testing
 		pr, pw := io.Pipe()
 		return pr, &heldWrite{pw: pw, let: let, ended: src.Done(), cut: src.Err, held: held}
 	}
-	// The destination refuses the base's own row inside the copy: bundles is the first table a copy writes.
+	// The destination refuses the base's own row inside the copy: bundles is the first table a copy writes. The
+	// refusal waits for a row of the test's own, so the home stands in its copy — with its locks — until they are
+	// read: a refusal that lands at once lets the move cut the home one copy-look later, and a read that comes
+	// after that second sees none.
+	var letRefuse func() error
 	refusing := func(ctx context.Context, database string) (store.Store, error) {
 		ddb, err := Open(mustInDatabase(t, dsn, database))
 		if err != nil {
 			return nil, err
 		}
 		t.Cleanup(func() { _ = ddb.Close() })
-		_, err = ddb.ExecContext(ctx, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN RAISE EXCEPTION 'the destination refuses the row' USING ERRCODE = 'check_violation'; END $$;
+		_, err = ddb.ExecContext(ctx, `CREATE TABLE gate (id int PRIMARY KEY);
+			INSERT INTO gate VALUES (1);
+			CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				PERFORM id FROM gate FOR UPDATE;
+				RAISE EXCEPTION 'the destination refuses the row' USING ERRCODE = 'check_violation';
+			END $$;
 			CREATE TRIGGER refuse BEFORE INSERT ON bundles FOR EACH ROW EXECUTE FUNCTION refuse()`)
 		require.NoError(t, err)
+		gate, err := ddb.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = gate.Rollback() })
+		_, err = gate.ExecContext(ctx, `SELECT id FROM gate FOR UPDATE`)
+		require.NoError(t, err)
+		letRefuse = gate.Rollback
 		return open(ctx, database)
 	}
 	ended := make(chan error, 1)
@@ -912,12 +949,13 @@ func TestAFailureOfTheDestinationsCopyEndsTheHomesCopyAndFreesTheHome(t *testing
 		t.Fatal("the home's side never stood inside its copy")
 	}
 	assert.Positive(t, homeLocks(t, db), "the move holds the home while its copy stands")
+	require.NoError(t, letRefuse())
 	err = <-ended
 	require.Error(t, err)
 	require.NoError(t, ctx.Err(), "the move ended at the context's bound, not at the destination's failure")
 	assert.ErrorContains(t, err, "copy bundles into the base's database: postgres: the server answered SQLSTATE 23514",
 		"the error names the destination and its refusal")
-	assert.Zero(t, homeLocks(t, db), "the home holds no lock of the move")
+	homeLocksGone(t, db)
 	after, err := baseRowCounts(context.Background(), db, "b1")
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "the home is as it was")
@@ -952,7 +990,9 @@ func holdRegistry(ctx context.Context, db *sql.DB) (release func(), err error) {
 // does not reach the cleanup — a live server completes it — and the cleanup is bounded. Another session holds the
 // registry when the move's context ends, so the cleanup's first statement is not answered: the move answers its own
 // error and the database that stands inside its bound, and the home is as it was. Before the fix the cleanup had no
-// bound: the move stood for as long as the registry was held.
+// bound: the move stood for as long as the registry was held. The cleanup's session still waits at the registry
+// when the move answered; it takes its lock when the registry is let go and drops it a moment later, so the count is
+// waited for, never read at once.
 func TestACleanupAfterTheMovesContextEndedIsBounded(t *testing.T) {
 	s, db, dsn, name, open := migrateFixture(t)
 	plain := unmakeBound
@@ -998,7 +1038,7 @@ func TestACleanupAfterTheMovesContextEndedIsBounded(t *testing.T) {
 	stands, err := s.HasDatabase(context.Background(), name)
 	require.NoError(t, err)
 	assert.True(t, stands, "the database stands: the cleanup could not reach the registry")
-	assert.Zero(t, homeLocks(t, db), "the home holds no lock of the move")
+	homeLocksGone(t, db)
 	after, err := baseRowCounts(context.Background(), db, "b1")
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "the home is as it was")

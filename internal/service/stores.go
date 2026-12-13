@@ -17,7 +17,8 @@ var ErrBaseDatabase = errors.New("capsa: the database of the base cannot be open
 
 // OpenDatabase opens a database of the installation as a store — the sequence every database runs at its open: reach,
 // the ledger, the index. It never answers the home: the service holds that one. The configuration wires it; nil, no
-// database is opened and every base is the home's.
+// database is opened and every base is the home's. A wrapper put over the store implements store.Unwrapper: the store
+// on PostgreSQL follows it where a statement needs its own type.
 type OpenDatabase func(ctx context.Context, database string) (store.Store, error)
 
 const (

@@ -401,9 +401,13 @@ none.
   that refreshes it tells the base's own row in its database, so the two never
   disagree. A plan of its import (`capsa import --dry-run`) reads the same
   store, writes nothing and makes no base.
-- **The audit.** `bundle.create` and `bundle.delete` stand in the home, their
-  detail naming the database. The other rows of a base — its concepts', its
-  import's, its lint's — stand in its own database.
+- **The audit.** The making's row, `bundle.create`, stands in both
+  logs under one number — the home's next at the making —, its detail
+  naming the database. It is a move's way (below): so the base's log
+  starts above the home's head, and the base's next number is one past
+  that row. `bundle.delete` stands in the home alone, its detail naming
+  the database. The other rows of a base — its concepts', its import's,
+  its lint's — stand in its own database.
 - **Deleting.** The base's store is closed, the home's row and the grants go,
   then `DROP DATABASE … WITH (FORCE)`. The row goes first, so a row never names
   a database that is gone. A database the server refused to drop stands without
@@ -1212,7 +1216,7 @@ The bundle restriction is a filter of each statement. On the query log the
 bound is met by the rows answered: a row of another bundle is not read, and
 `cut` is true only when the rows kept reached the number asked for.
 `QueryTicks` never names the query's text: of a row's `data` it reads the
-latency, the count of the results and the bundle.
+latency, the count of the results, the bundle and the token.
 
 #### The usage
 

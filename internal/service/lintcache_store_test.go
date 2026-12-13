@@ -36,6 +36,9 @@ func (c *countingStore) BundleAuditHead(ctx context.Context, bundleID string) (i
 	return c.Store.BundleAuditHead(ctx, bundleID)
 }
 
+// Unwrap answers the store counted: the store on PostgreSQL follows a wrapper where a statement needs its own type.
+func (c *countingStore) Unwrap() store.Store { return c.Store }
+
 // storeLintAnswers is what a reader asks of a stored bundle — the hygiene, three reviews and a lint — as the
 // tools marshal it: JSON, compared as bytes.
 func storeLintAnswers(t *testing.T, svc *Service, reader *store.Token, before func()) map[string][]byte {
