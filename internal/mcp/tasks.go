@@ -329,7 +329,7 @@ func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in t
 			// A live lease stands on the task. This token's own is renewed
 			// (no version is written); another token's leaves the claim's
 			// error standing, which names the holder and when the lease ends.
-			if again, rerr := s.svc.RenewTask(ctx, tok, in.Bundle, in.Path, ""); rerr == nil {
+			if again, rerr := s.svc.RenewTask(ctx, tok, in.Bundle, in.Path); rerr == nil {
 				task, err, renewed = again, nil, true
 			}
 		}
@@ -426,15 +426,15 @@ func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in *taskU
 	)
 	switch in.Action {
 	case "complete":
-		v, err = s.svc.CompleteTask(ctx, tok, in.Bundle, in.Path, "")
+		v, err = s.svc.CompleteTask(ctx, tok, in.Bundle, in.Path)
 	case "fail":
-		v, err = s.svc.FailTask(ctx, tok, in.Bundle, in.Path, "", in.Reason)
+		v, err = s.svc.FailTask(ctx, tok, in.Bundle, in.Path, in.Reason)
 	case "cancel":
-		v, err = s.svc.CancelTask(ctx, tok, in.Bundle, in.Path, "")
+		v, err = s.svc.CancelTask(ctx, tok, in.Bundle, in.Path)
 	case "release":
 		return s.released(ctx, tok, in)
 	case "reopen":
-		v, err = s.svc.ReopenTask(ctx, tok, in.Bundle, in.Path, "")
+		v, err = s.svc.ReopenTask(ctx, tok, in.Bundle, in.Path)
 	default:
 		return nil, nil, invalid("task_update", "unknown action %q", in.Action)
 	}
@@ -448,7 +448,7 @@ func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in *taskU
 // and the note for the answer; without one, the plain release. A refusal or a failure is the answer.
 func (s *Server) released(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
 	if in.Handoff == "" {
-		v, err := s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")
+		v, err := s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path)
 		if err != nil {
 			return nil, nil, s.taskUpdateFailure(ctx, in, err)
 		}

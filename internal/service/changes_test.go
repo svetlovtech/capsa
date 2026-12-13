@@ -140,7 +140,7 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), writer, "kb", task.Path, "")
 	require.NoError(t, err)
-	_, err = svc.CompleteTask(t.Context(), writer, "kb", task.Path, "")
+	_, err = svc.CompleteTask(t.Context(), writer, "kb", task.Path)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "notes/bare", "---\ntype: Note\n---\n# Bare\n\ntext\n")
 	require.NoError(t, err)

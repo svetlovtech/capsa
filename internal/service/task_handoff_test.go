@@ -148,7 +148,7 @@ func TestReleaseCarriesAHandoffAndTheNextClaimReadsIt(t *testing.T) {
 	assert.Empty(t, mustNotes(t, svc, b, taskPathB), "no note in the journal")
 
 	// A release without a handoff: the view, the version, no note.
-	_, err = svc.ReleaseTask(t.Context(), b, f.slug, taskPathB, "")
+	_, err = svc.ReleaseTask(t.Context(), b, f.slug, taskPathB)
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskOpen, f.get(t, taskPathB).Status)
 	assert.Empty(t, mustNotes(t, svc, b, taskPathB))
