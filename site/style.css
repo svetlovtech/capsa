@@ -127,6 +127,23 @@ dt, summary { font-weight: 560; font-size: 1.45rem; line-height: 1.3; letter-spa
 dd { margin-top: 9px }
 dd + dt { border-top: 1px solid var(--line); padding-top: 26px; margin-top: 26px }
 .tour { border-top: 1px solid var(--line) }
+.how { display: block; width: 100%; max-width: 840px; height: auto; margin-top: 44px }
+.how text { font-family: var(--sans); fill: var(--ink); text-anchor: middle }
+.how .box { fill: var(--panel); stroke: var(--line) }
+.how .hub { stroke: var(--orange) }
+.how .name { font-size: 28px }
+.how .hub-name { font-size: 34px; font-weight: 600; letter-spacing: -.02em }
+.how .small-name { font-size: 24px }
+.how .line { fill: var(--soft) }
+.how .label { fill: var(--sand); font-size: 22px; font-weight: 560 }
+.how .way { font-size: 20px }
+.how .note { fill: var(--sand); font-size: 21px }
+.how .code { font-family: var(--mono); font-size: 20px }
+.how .flow { fill: none; stroke: var(--soft); stroke-width: 1.25; marker-end: url(#how-arrow) }
+.how .link { fill: none; stroke: var(--soft); stroke-width: 1.25 }
+.how .head { fill: var(--soft) }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5%; margin-top: 56px }
+.three dt { font-size: 1.3rem }
 .tour-switch { display: flex; justify-content: center; gap: 4px; margin: 38px auto 22px }
 .tour-switch label { border: 0; cursor: pointer; padding: 11px clamp(12px,2vw,28px); font-weight: 560; border-radius: 9px; color: var(--soft) }
 .tour-switch label:hover { background: var(--panel); color: var(--ink) }
@@ -184,6 +201,7 @@ footer .brand { margin-right: auto; color: var(--ink) }
   .compatible p { flex-basis: 100%; text-align: center }
   .split, .features, .install, .faq { grid-template-columns: 100%; gap: 30px }
   .split { margin-bottom: 25px; gap: 16px }
+  .three { grid-template-columns: 100%; gap: 26px }
   .story { grid-template-columns: 100%; grid-template-rows: auto 74px auto; padding-top: 20px }
   .transfer { background-size: 1px 100% }
   .transfer::before { display: none }
