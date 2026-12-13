@@ -455,3 +455,40 @@ func TestABareNumberIsRefusedAcrossLogsAsNotIssued(t *testing.T) {
 	assert.Equal(t, status, streamStatus, "and the same HTTP status")
 	assert.Zero(t, f.srv.reader.count(), "no stream opened")
 }
+
+// A stream opened from 0 — the beginning of every log — with no bundle named opens over two logs: the first
+// page's position is read as a position, never as a number, its rows come in the page's order, none missed and
+// none repeated, each frame carries the position after its row — which opens the rest of the page — and what is
+// written from now on reaches it.
+func TestAStreamOpensFromZeroAcrossTwoLogs(t *testing.T) {
+	f := newFixtureOn(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, homeBundle, "notes/one", note)
+	f.put(t, ownBundle, "notes/four", note)
+	_, _, whole := pollCall(t, e, `{"name":"memory.changed","cursor":"0"}`)
+	require.Nil(t, whole.Error)
+	assert.NotRegexp(t, `^[0-9]+$`, whole.Result.Cursor, "over several logs the page from 0 ends at a position")
+
+	s := openStream(t, e, `{"name":"memory.changed","cursor":"0"}`)
+	active := s.next(t)
+	require.Equal(t, notifyActive, active.Method)
+	assert.False(t, active.Params.Truncated)
+	assert.Equal(t, "0", active.Params.Cursor, "the confirmation carries the cursor the client sent")
+	frames := make([]streamFrame, 0, len(whole.Result.Events))
+	for range whole.Result.Events {
+		frames = append(frames, s.until(t, notifyEvent))
+	}
+	got := make([]string, 0, len(frames))
+	for i := range frames {
+		assert.NotRegexp(t, `^[0-9]+$`, frames[i].Params.Cursor, "each frame carries the position after its row, never a number of one log")
+		got = append(got, frameKey(&frames[i]))
+		// A row the pass of the near edges writes later stands in that page too: the page's remaining rows are
+		// there, in their order.
+		_, _, rest := pollCall(t, e, `{"name":"memory.changed","cursor":"`+frames[i].Params.Cursor+`"}`)
+		require.Nil(t, rest.Error, "the frame's cursor is one the poll takes")
+		assert.True(t, keysInOrder(pageKeys(&whole)[i+1:], pageKeys(&rest)), "the position after a row opens the rest of the page")
+	}
+	assert.Equal(t, pageKeys(&whole), got, "every row of both logs from the beginning, in the page's order")
+	f.put(t, ownBundle, "notes/after", note)
+	assert.Equal(t, "notes/after", s.untilPath(t, "notes/after").Params.Data["path"])
+}

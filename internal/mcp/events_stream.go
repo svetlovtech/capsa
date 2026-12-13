@@ -279,10 +279,18 @@ func (s *Server) opening(ctx context.Context, tok *store.Token, bundle string, s
 	if start, err = positionAt(page.Cursor); err != nil {
 		return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
 	}
-	// Each replayed row is followed by the position after it: from where the page opened, moved by every row.
+	// Each replayed row is followed by the position after it: from where the page opened, moved by every row. A
+	// page over several logs answers a position — from 0 as from any cursor, at no entry: the beginning of every
+	// log — and its frames carry positions; over one log they carry the log's numbers.
 	opened := cursor
 	if since != nil {
 		opened = feedCursorText(*since)
+		if !start.byNumber {
+			var none service.FeedPosition
+			if opened, err = none.Cursor(); err != nil {
+				return feedPos{}, false, nil, fmt.Errorf("events/stream: %w", err)
+			}
+		}
 	}
 	at, err := positionAt(opened)
 	if err != nil {
