@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -135,6 +136,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_USD_PER_MTOK\s+0\.02$`, out.stdout, "a price is shown as it was named")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_USD_PER_MTOK\s+0$`, out.stdout, "zero is a price")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_BASE_URL\s+https://api\.voyageai\.com/v1$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_BASE_URL\s+http://127\.0\.0\.1:11434/v1$`, out.stdout, "an address without a password is shown as written")
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_QUERY_INSTRUCTION\s+Instruct: "find" \\ \$HOME # à\\nQuery: $`, out.stdout,
 		"a line break inside a value is written, so the row stays a row; the trailing space is part of the value and is written")
 	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+1, "one line per setting, and the env file that was read")
@@ -207,6 +209,9 @@ func TestSettingsTableMatchesEnvExample(t *testing.T) {
 		assert.NotEqual(t, readinessAddrEnvName, k.name, "READINESS_ADDR is not a server setting")
 		if strings.HasSuffix(k.name, "_API_KEY") {
 			assert.True(t, k.secret, "%s is a secret", k.name)
+		}
+		if strings.HasSuffix(k.name, "_URL") {
+			assert.True(t, k.address, "%s is an address: its password is masked as the database's is", k.name)
 		}
 	}
 	for key := range listed {
@@ -622,6 +627,223 @@ func TestConfigCheck(t *testing.T) {
 // dsnPassword is the password of an address a test builds at run: never a literal in one, which reads as a
 // credential to the gate of the secrets.
 const dsnPassword = "MARKER-" + "notes-password"
+
+// addressPassword is the password the addresses of a setting carry in a test: built as dsnPassword is.
+const addressPassword = "MARKER-" + "address-password"
+
+// addressConfig is a configuration whose every address is written with secret in its userinfo — a password, or
+// the placeholder of a redacted export — and with the user alone when none is given.
+func addressConfig(secret string) capsa.Config {
+	userinfo := "u@"
+	if secret != "" {
+		userinfo = "u:" + secret + "@"
+	}
+	return capsa.Config{
+		DatabaseURL:           "postgres://" + userinfo + "db.internal:5432/capsa",
+		ServerURL:             "https://" + userinfo + "capsa.internal",
+		EmbeddingsBaseURL:     "https://" + userinfo + "embed.internal/v1",
+		EmbeddingsFallbackURL: "http://" + userinfo + "mirror.internal:8443/v1",
+		RerankBaseURL:         "https://" + userinfo + "rerank.internal/v1",
+	}
+}
+
+// rowOf is the row of the settings table that carries the name.
+func rowOf(t *testing.T, name string) setting {
+	t.Helper()
+	for _, k := range configSettings {
+		if k.name == name {
+			return k
+		}
+	}
+	require.FailNow(t, "no setting of that name in the table", name)
+	return setting{}
+}
+
+// Every setting whose value is an address is treated as the database's: shown with its password under ***, and
+// written under the placeholder by a redacted export, which names it as one to put back. Without a password it is
+// shown and written as it stands. The server's address is among them on a configuration built by hand: the
+// loader refuses a userinfo in it.
+func TestEveryAddressOfASettingIsMasked(t *testing.T) {
+	with, plain, held := addressConfig(addressPassword), addressConfig(""), addressConfig(placeholderPassword)
+	names := make([]string, 0, 5)
+	for _, tt := range []struct{ name, plain, masked, redacted string }{
+		{envDatabaseURL, "postgres://u@db.internal:5432/capsa", "postgres://u:***@db.internal:5432/capsa", "postgres://u:<password>@db.internal:5432/capsa"},
+		{"CAPSA_SERVER_URL", "https://u@capsa.internal", "https://u:***@capsa.internal", "https://u:<password>@capsa.internal"},
+		{"CAPSA_EMBEDDINGS_BASE_URL", "https://u@embed.internal/v1", "https://u:***@embed.internal/v1", "https://u:<password>@embed.internal/v1"},
+		{"CAPSA_EMBEDDINGS_FALLBACK_URL", "http://u@mirror.internal:8443/v1", "http://u:***@mirror.internal:8443/v1", "http://u:<password>@mirror.internal:8443/v1"},
+		{"CAPSA_RERANK_BASE_URL", "https://u@rerank.internal/v1", "https://u:***@rerank.internal/v1", "https://u:<password>@rerank.internal/v1"},
+	} {
+		names = append(names, tt.name)
+		t.Run(tt.name, func(t *testing.T) {
+			k := rowOf(t, tt.name)
+			assert.Equal(t, tt.masked, shownValue(k, &with), "a password is not shown")
+			v, placeholder, written := exportValue(k, &with, true)
+			require.True(t, written)
+			assert.True(t, placeholder, "a redacted export names the setting as one to put back")
+			assert.Equal(t, tt.redacted, v)
+			v, placeholder, written = exportValue(k, &with, false)
+			require.True(t, written)
+			assert.False(t, placeholder)
+			assert.Equal(t, k.value(&with), v, "an export that is not redacted carries the address as configured")
+
+			assert.Equal(t, tt.plain, shownValue(k, &plain), "no password: shown as written")
+			v, placeholder, written = exportValue(k, &plain, true)
+			require.True(t, written)
+			assert.False(t, placeholder, "nothing to put back")
+			assert.Equal(t, tt.plain, v, "no password: written as written")
+		})
+	}
+	assert.ElementsMatch(t, names, placeholders(&held), "the check names each address that holds a placeholder")
+	assert.Empty(t, placeholders(&with))
+	assert.Empty(t, placeholders(&plain))
+}
+
+// addressed is `configured` with a userinfo in the three addresses the loader takes with one and no other secret:
+// the database's address has no password, and a redacted export names the three alone. It names the password.
+func addressed(t *testing.T) markers {
+	t.Helper()
+	m := configured(t)
+	for k, v := range map[string]string{
+		envDatabaseURL:                  "postgres://u@127.0.0.1:1/capsa",
+		envAdminPassword:                "",
+		envEmbeddingsAPIKey:             "",
+		envRerankAPIKey:                 "",
+		"CAPSA_EMBEDDINGS_BASE_URL":     "https://u:" + addressPassword + "@embed.internal/v1",
+		"CAPSA_EMBEDDINGS_FALLBACK_URL": "http://u:" + addressPassword + "@mirror.internal:8443/v1",
+		"CAPSA_RERANK_BASE_URL":         "https://u:" + addressPassword + "@rerank.internal/v1",
+	} {
+		t.Setenv(k, v)
+	}
+	m.urlPassword = addressPassword
+	return m
+}
+
+// The commands on a configuration whose addresses carry a password: `config show` prints the userinfo under
+// ***, `config check` names the embeddings' address masked, and a redacted export writes the placeholder and names
+// each setting as one to put back — the password put back where it stands, the file loads to the same
+// configuration.
+func TestConfigMasksAnAddressOfASetting(t *testing.T) {
+	clearSettings(t)
+	m := addressed(t)
+	const (
+		maskedEmbeddings   = "https://u:***@embed.internal/v1"
+		maskedMirror       = "http://u:***@mirror.internal:8443/v1"
+		maskedRerank       = "https://u:***@rerank.internal/v1"
+		redactedEmbeddings = `CAPSA_EMBEDDINGS_BASE_URL="https://u:<password>@embed.internal/v1"` + "\n"
+		redactedMirror     = `CAPSA_EMBEDDINGS_FALLBACK_URL="http://u:<password>@mirror.internal:8443/v1"` + "\n"
+		redactedRerank     = `CAPSA_RERANK_BASE_URL="https://u:<password>@rerank.internal/v1"` + "\n"
+	)
+	redacted := []string{"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_RERANK_BASE_URL"}
+	code, out := runArgs(t, cmdConfig, "show")
+	require.Equal(t, exitOK, code, out.stderr)
+	for name, want := range map[string]string{
+		"CAPSA_EMBEDDINGS_BASE_URL":     regexp.QuoteMeta(maskedEmbeddings),
+		"CAPSA_EMBEDDINGS_FALLBACK_URL": regexp.QuoteMeta(maskedMirror),
+		"CAPSA_RERANK_BASE_URL":         regexp.QuoteMeta(maskedRerank),
+	} {
+		assert.Regexp(t, `(?m)^`+name+`\s+`+want+`$`, out.stdout)
+	}
+	assert.Regexp(t, `(?m)^CAPSA_DATABASE_URL\s+postgres://u@127\.0\.0\.1:1/capsa$`, out.stdout, "no password: as written")
+	assertAbsent(t, m, out.stdout, out.stderr)
+
+	code, out = runArgs(t, cmdConfig, "show", "--json")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	assert.Equal(t, maskedEmbeddings, got["CAPSA_EMBEDDINGS_BASE_URL"])
+	assert.Equal(t, maskedMirror, got["CAPSA_EMBEDDINGS_FALLBACK_URL"])
+	assert.Equal(t, maskedRerank, got["CAPSA_RERANK_BASE_URL"])
+	assertAbsent(t, m, out.stdout, out.stderr)
+
+	// A redacted export: the placeholder in each, and each named as one to put back.
+	path := filepath.Join(t.TempDir(), "shared.env")
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path)
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.Equal(t, redacted, namesOf(t, got["redacted_keys"]))
+	written := len(namesOf(t, got["written"]))
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	for _, line := range []string{redactedEmbeddings, redactedMirror, redactedRerank} {
+		assert.Contains(t, string(raw), line)
+	}
+	assertAbsent(t, m, string(raw), out.stdout, out.stderr)
+	asJSON := filepath.Join(t.TempDir(), "redacted.json")
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", flagFormat, "json", "--out", asJSON)
+	require.Equal(t, exitOK, code, out.stderr)
+	raw, err = os.ReadFile(asJSON)
+	require.NoError(t, err)
+	var doc struct {
+		Settings map[string]string `json:"settings"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	assert.Equal(t, "https://u:<password>@embed.internal/v1", doc.Settings["CAPSA_EMBEDDINGS_BASE_URL"])
+	assert.Equal(t, "http://u:<password>@mirror.internal:8443/v1", doc.Settings["CAPSA_EMBEDDINGS_FALLBACK_URL"])
+	assert.Equal(t, "https://u:<password>@rerank.internal/v1", doc.Settings["CAPSA_RERANK_BASE_URL"])
+	assertAbsent(t, m, string(raw), out.stdout, out.stderr)
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stdout, redactedEmbeddings)
+	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", written, len(redacted)))
+	assertAbsent(t, m, out.stdout, out.stderr)
+
+	// An export that is not redacted carries the addresses as configured, into its private file.
+	asConfigured := filepath.Join(t.TempDir(), "clear.env")
+	code, out = runArgs(t, cmdConfig, cmdExport, "--out", asConfigured)
+	require.Equal(t, exitOK, code, out.stderr)
+	raw, err = os.ReadFile(asConfigured)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `CAPSA_EMBEDDINGS_BASE_URL="https://u:`+addressPassword+`@embed.internal/v1"`+"\n")
+	assert.Empty(t, namesOf(t, mustJSON(t, out)["redacted_keys"]))
+
+	// The check's document names the embeddings' address masked, and asks the database as configured.
+	code, out = runArgs(t, cmdConfig, "check")
+	assert.Equal(t, exitFail, code, "nothing answers at the database's address")
+	assert.Contains(t, out.stderr, "config check failed:")
+	emb, ok := mustJSON(t, out)["embeddings"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, maskedEmbeddings, emb["base_url"])
+	assert.Equal(t, true, emb["vector_search"], "the address is set: the search it would serve is named")
+	assertAbsent(t, m, out.stdout, out.stderr)
+
+	// A file with the placeholder in an address is refused at load, the setting named — as the database's is: the
+	// password goes back before anything is asked.
+	t.Setenv("ENV_FILE", path)
+	code, out = runArgs(t, cmdConfig, "check")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL")
+	assert.Empty(t, out.stdout)
+	assertAbsent(t, m, out.stdout, out.stderr)
+
+	// The password put back where the placeholder stands: the file loads to the same configuration.
+	clearSettings(t)
+	addressed(t)
+	before, err := capsa.LoadConfig("")
+	require.NoError(t, err)
+	raw, err = os.ReadFile(path)
+	require.NoError(t, err)
+	filled := filepath.Join(t.TempDir(), "filled.env")
+	require.NoError(t, os.WriteFile(filled, []byte(strings.ReplaceAll(string(raw), ":"+placeholderPassword+"@", ":"+addressPassword+"@")), 0o600))
+	assertSameShared(t, &before, filled)
+
+	// The server's address as the loader takes it: no user information, shown and exported as written.
+	clearSettings(t)
+	t.Setenv("CAPSA_SERVER_URL", "https://capsa.example.com")
+	code, out = runArgs(t, cmdConfig, "show", "--json")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, "https://capsa.example.com", mustJSON(t, out)["CAPSA_SERVER_URL"])
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stdout, `CAPSA_SERVER_URL="https://capsa.example.com"`+"\n")
+	assert.Contains(t, out.stderr, "0 redacted,")
+	// A user information in it is refused before anything is shown: its row is masked on the configuration built
+	// by hand above.
+	t.Setenv("CAPSA_SERVER_URL", "https://u:"+addressPassword+"@capsa.example.com")
+	code, out = runArgs(t, cmdConfig, "show")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "CAPSA_SERVER_URL must not carry user information")
+	assert.Empty(t, out.stdout)
+	assert.NotContains(t, out.stderr, addressPassword)
+}
 
 // extendedDatabase is a PostgreSQL database of the tests' own with the two extensions the schema needs, as an
 // administrator made them. Its ledger is what the test leaves.

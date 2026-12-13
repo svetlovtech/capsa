@@ -67,6 +67,8 @@ type File struct {
 // declared, −1 when none was: the stream's is counted then. The rights are asked before a byte is read: the
 // write scope, the token's bundles and the bundle's policy. The bytes are read once into a private file, under
 // their hash on the way — never held whole by the door —; the text is read from it and the store sends it.
+// The same file over the Document it made is no change while the store holds the source, and a change the
+// feed names when it does not (writtenAgainAt).
 func (s *Service) PutFile(ctx context.Context, tok *store.Token, slug, name, title, mediaType string, size int64, r io.Reader) (*File, error) {
 	if err := mayWrite(tok); err != nil {
 		return nil, err
@@ -98,7 +100,10 @@ func (s *Service) PutFile(ctx context.Context, tok *store.Token, slug, name, tit
 	}
 	at := s.now()
 	if stored := s.storedAt(ctx, b, p); stored != nil {
-		at = sameSourceAt(stored, src.sum, at)
+		var err error
+		if at, err = s.writtenAgainAt(ctx, b, stored, src.sum, at); err != nil {
+			return nil, err
+		}
 	}
 	c := okf.WrapSource(p, path.Dir(p), title, body, src.sum, by, at)
 	return s.writeFile(ctx, tok, b, p, c, src, text)
@@ -133,6 +138,41 @@ func sameSourceAt(stored *store.Concept, sum string, now time.Time) time.Time {
 		return now
 	}
 	return c.Generated.At
+}
+
+// writtenAgainAt is the stamp of a Document the door writes again over a concept that stands under its path.
+// The same source that the store holds keeps the stamp it has: the file written is the stored one, and the
+// write is no change, never a version. Another source, and a concept that is no Document of the file, take
+// now. So does the same source that the store does not hold: the Document stands without its original, the
+// write gives it the original, and it is a change — the concept takes a version, the feed names its write and
+// an export since the cursor carries the file and the source to a mirror. The store is asked by the hash,
+// once. A clock that has not moved past the stored stamp gives the write the second after it: the file
+// written is never the stored one.
+func (s *Service) writtenAgainAt(ctx context.Context, b *store.Bundle, stored *store.Concept, sum string, now time.Time) (time.Time, error) {
+	// sameSourceAt asked with the zero time for now answers the zero time for every source but the stored
+	// Document's own.
+	stamp := sameSourceAt(stored, sum, time.Time{})
+	if stamp.IsZero() {
+		return now, nil
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return time.Time{}, err
+	}
+	_, err = repo.BlobMeta(ctx, b, sum)
+	switch {
+	case err == nil:
+		return stamp, nil
+	case errors.Is(err, store.ErrNotFound):
+		// The stamp is written to the second: the clock has moved past the stored one when its whole
+		// second has.
+		if now.Truncate(time.Second).After(stamp) {
+			return now, nil
+		}
+		return stamp.Add(time.Second), nil
+	default:
+		return time.Time{}, fmt.Errorf("put file: the source %s: %w", sum, err)
+	}
 }
 
 // fileConceptPath is the concept's path of a file's name under the bundle — a concept's path is its file's

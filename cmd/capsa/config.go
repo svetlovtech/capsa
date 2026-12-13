@@ -48,11 +48,11 @@ type setting struct {
 	name string
 	// value is the effective value, the default included; "" when there is none.
 	value func(c *capsa.Config) string
-	// secret is never shown as its value (set or empty). dsn is an address whose
-	// password is treated like one; dsnList is name=address entries apart by
-	// commas, each address treated as dsn is.
+	// secret is never shown as its value (set or empty). address is an address — the database's, a
+	// server's, a provider's — whose password is treated like one; dsnList is the table of named
+	// databases, name=address entries apart by commas, each address treated as address is.
 	secret  bool
-	dsn     bool
+	address bool
 	dsnList bool
 	scope   scope
 	// note is the comment line before the key in an export.
@@ -60,13 +60,13 @@ type setting struct {
 }
 
 var configSettings = []setting{
-	{name: "CAPSA_DATABASE_URL", value: func(c *capsa.Config) string { return c.DatabaseURL }, dsn: true, scope: shared,
+	{name: "CAPSA_DATABASE_URL", value: func(c *capsa.Config) string { return c.DatabaseURL }, address: true, scope: shared,
 		note: "the PostgreSQL database capsa opens: a connection string in the URL form"},
 	{name: "CAPSA_DATABASES", value: databasesOf, dsnList: true, scope: shared,
 		note: "the other databases of the installation, name=address apart by commas, each address a PostgreSQL connection string in the URL form; the database CAPSA_DATABASE_URL names is the home"},
 	{name: "CAPSA_DATABASE_PER_BASE", value: func(c *capsa.Config) string { return onOrOff(c.DatabasePerBase) }, scope: shared,
 		note: "whether a base made from now on lives in a database of its own in the instance; off by default"},
-	{name: "CAPSA_SERVER_URL", value: func(c *capsa.Config) string { return c.ServerURL }, scope: shared,
+	{name: "CAPSA_SERVER_URL", value: func(c *capsa.Config) string { return c.ServerURL }, address: true, scope: shared,
 		note: "the capsa server this binary is the client of: set alone, `capsa mcp` carries stdio to its /mcp and no database is opened"},
 	{name: "CAPSA_ADMIN_LOGIN", value: func(c *capsa.Config) string { return c.AdminLogin }, scope: shared,
 		note: "the login of the first administrator: with CAPSA_ADMIN_PASSWORD set, the start asserts the account and no hand may change it"},
@@ -76,7 +76,7 @@ var configSettings = []setting{
 	{name: "CAPSA_LOG_FORMAT", value: func(c *capsa.Config) string { return c.LogFormat }, scope: local},
 	{name: "CAPSA_TRUSTED_PROXIES", value: func(c *capsa.Config) string { return c.TrustedProxies.String() }, scope: shared,
 		note: "the proxies whose X-Forwarded-For names the browser to the login's throttle: the proxy's address alone"},
-	{name: "CAPSA_EMBEDDINGS_BASE_URL", value: func(c *capsa.Config) string { return c.EmbeddingsBaseURL }, scope: shared,
+	{name: "CAPSA_EMBEDDINGS_BASE_URL", value: func(c *capsa.Config) string { return c.EmbeddingsBaseURL }, address: true, scope: shared,
 		note: "embeddings: the model the stored vectors were made with — the same on every machine"},
 	{name: "CAPSA_EMBEDDINGS_API_KEY", value: func(c *capsa.Config) string { return c.EmbeddingsAPIKey }, secret: true, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_MODEL", value: func(c *capsa.Config) string { return c.EmbeddingsModel }, scope: shared},
@@ -85,7 +85,7 @@ var configSettings = []setting{
 	{name: "CAPSA_EMBEDDINGS_DOC_PREFIX", value: func(c *capsa.Config) string { return c.EmbeddingsDocPrefix }, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_INPUT_TYPE", value: func(c *capsa.Config) string { return strconv.FormatBool(c.EmbeddingsInputType) }, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_DATA_COLLECTION", value: func(c *capsa.Config) string { return c.EmbeddingsDataCollection }, scope: shared},
-	{name: "CAPSA_EMBEDDINGS_FALLBACK_URL", value: func(c *capsa.Config) string { return c.EmbeddingsFallbackURL }, scope: shared,
+	{name: "CAPSA_EMBEDDINGS_FALLBACK_URL", value: func(c *capsa.Config) string { return c.EmbeddingsFallbackURL }, address: true, scope: shared,
 		note: "the second embeddings endpoint: the same model, asked once when the first fails"},
 	{name: "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", value: func(c *capsa.Config) string { return c.EmbeddingsFallbackAPIKey }, secret: true, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.EmbeddingsTimeout) }, scope: shared},
@@ -112,7 +112,7 @@ var configSettings = []setting{
 		note: "how many days the query log keeps a logged search; 0 keeps every row"},
 	{name: "CAPSA_JOURNAL_RETENTION_DAYS", value: func(c *capsa.Config) string { return strconv.Itoa(c.JournalRetentionDays) }, scope: shared,
 		note: "how many days the journal keeps a call of a tool or of the API; 0 keeps every row"},
-	{name: "CAPSA_RERANK_BASE_URL", value: func(c *capsa.Config) string { return c.RerankBaseURL }, scope: shared,
+	{name: "CAPSA_RERANK_BASE_URL", value: func(c *capsa.Config) string { return c.RerankBaseURL }, address: true, scope: shared,
 		note: "reranking: the order a search answers in"},
 	{name: "CAPSA_RERANK_API_KEY", value: func(c *capsa.Config) string { return c.RerankAPIKey }, secret: true, scope: shared},
 	{name: "CAPSA_RERANK_MODEL", value: func(c *capsa.Config) string { return c.RerankModel }, scope: shared},
@@ -238,7 +238,7 @@ func shownValue(k setting, c *capsa.Config) string {
 			return "empty"
 		}
 		return "set"
-	case k.dsn:
+	case k.address:
 		masked, _ := maskAddress(v, "***")
 		return masked
 	case k.dsnList:
@@ -320,7 +320,7 @@ func placeholders(c *capsa.Config) []string {
 	var names []string
 	for _, k := range configSettings {
 		v := k.value(c)
-		if (k.secret && v == placeholderSet) || ((k.dsn || k.dsnList) && strings.Contains(v, ":"+placeholderPassword+"@")) {
+		if (k.secret && v == placeholderSet) || ((k.address || k.dsnList) && strings.Contains(v, ":"+placeholderPassword+"@")) {
 			names = append(names, k.name)
 		}
 	}
@@ -458,7 +458,7 @@ func exportValue(k setting, c *capsa.Config, redact bool) (value string, placeho
 			return "", false, false
 		}
 		return placeholderSet, true, true
-	case redact && k.dsn:
+	case redact && k.address:
 		out, changed := maskAddress(v, placeholderPassword)
 		return out, changed, true
 	case redact && k.dsnList:
@@ -649,7 +649,7 @@ type checkNamed struct {
 	Error     string `json:"error,omitempty"`
 }
 
-// checkEmbeddings is what this machine would embed with.
+// checkEmbeddings is what this machine would embed with: the address with its password masked.
 type checkEmbeddings struct {
 	BaseURL      string `json:"base_url"`
 	Model        string `json:"model"`
@@ -674,9 +674,11 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home, _ := maskAddress(homeURL(&c.cfg), "***")
+			embeddings, _ := maskAddress(c.cfg.EmbeddingsBaseURL, "***")
 			r := checkReport{Version: buildVersion(), Warnings: []string{}, IndexesBuilt: []string{},
 				Database: checkDatabase{URL: home},
-				Embeddings: checkEmbeddings{BaseURL: c.cfg.EmbeddingsBaseURL, Model: c.cfg.EmbeddingsModel, Dim: c.cfg.EmbeddingsDim,
+				// The address as configured is what this machine embeds with; the document names it masked.
+				Embeddings: checkEmbeddings{BaseURL: embeddings, Model: c.cfg.EmbeddingsModel, Dim: c.cfg.EmbeddingsDim,
 					APIKey: "empty", VectorSearch: c.cfg.EmbeddingsBaseURL != ""},
 			}
 			// Each placeholder is named as the one to fill, whatever the server answers.
