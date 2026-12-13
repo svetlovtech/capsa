@@ -161,5 +161,4 @@ func TestWriteAnswerCarriesLintCounts(t *testing.T) {
 	drifted := e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/drifted","content":`+
 		js("---\ntype: Note\ntitle: A drifted note\nkind: fact\nowner: team\n---\n# A drifted note\n")+`}`)
 	assert.Equal(t, map[string]any{"errors": float64(0), "warnings": float64(2)}, drifted["lint"], "one warning a key, counted on the file")
-
 }

@@ -879,7 +879,6 @@ func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
 		}
 		assert.Equal(t, tc.paths, got, name)
 	}
-
 }
 
 // setStatusNative puts a task in a status with nothing else around it — as a

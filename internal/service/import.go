@@ -150,8 +150,6 @@ type ImportOptions struct {
 	// From names what the directory is, when it is not an OKF bundle: FromObsidian converts an
 	// Obsidian vault once (importVault); "" is the plain import, which stores nothing converted.
 	From string
-	// notice is the line the document carries (ImportStats.Notice); set by the plain import alone.
-	notice string
 }
 
 // rowDir is what the import's audit rows name: the directory, or nothing when HideDir keeps it out.
@@ -202,16 +200,7 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	if err != nil {
 		return nil, err
 	}
-	opts.notice = src.notice
-	return s.runImport(ctx, actor, src.bundle, slug, importTitle(src.bundle, slug), src.manifest, opts, src.lint, src.secrets, src.wrapped)
-}
-
-// importTitle is what a bundle is called: what its index.md says, else the slug.
-func importTitle(b *okf.Bundle, slug string) string {
-	if b.Title != "" {
-		return b.Title
-	}
-	return slug
+	return s.runImport(ctx, actor, src, slug, opts)
 }
 
 // importSource is what an import reads of its directory before anything else, a write or a plan.
@@ -292,10 +281,11 @@ func indexManifest(b *okf.Bundle) *okf.Manifest {
 	return &m
 }
 
-// runImport is the body of an import: the sequence of its requests. Nothing is
-// read from the directory inside it: the first write stands after every read.
-func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, slug, title string, manifest *okf.Manifest, opts ImportOptions, lint ImportLint, secrets int, wrapped map[string][]byte) (*ImportStats, error) {
-	bundle, written, err := s.importTarget(ctx, actor, slug, title, b.Description, b.Version, manifest)
+// runImport is the body of an import: the sequence of its requests over what was read of the directory.
+// Nothing is read from the directory inside it: the first write stands after every read.
+func (s *Service) runImport(ctx context.Context, actor string, src *importSource, slug string, opts ImportOptions) (*ImportStats, error) {
+	b := src.bundle
+	bundle, written, err := s.importTarget(ctx, actor, slug, cmp.Or(b.Title, slug), b.Description, b.Version, src.manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -305,10 +295,10 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 		return nil, err
 	}
 	defer done()
-	concepts, sourceHashes := importConcepts(b, wrapped)
+	concepts, sourceHashes := importConcepts(b, src.wrapped)
 	r := &importRun{
-		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(manifest, bundle),
-		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: lint, SecretsAllowed: secrets, Notice: opts.notice},
+		s: s, actor: actor, slug: slug, root: opts.rowDir(b.Root), bundle: bundle, manifest: importManifest(src.manifest, bundle),
+		st:     &ImportStats{Concepts: len(concepts), Excluded: b.Excluded, Complete: true, Lint: src.lint, SecretsAllowed: src.secrets, Notice: src.notice},
 		record: written, repo: repo,
 	}
 	if opts.Prune {
@@ -318,18 +308,19 @@ func (s *Service) runImport(ctx context.Context, actor string, b *okf.Bundle, sl
 	}
 	paths, left, err := r.storeConcepts(ctx, concepts, sourceHashes, opts.Yes)
 	if err != nil {
-		return r.fail(ctx, err)
+		return r.recordFailure(ctx, err)
 	}
 	if fresh(bundle) {
 		// A bundle is created by the run's first stored concept; an import that
 		// stores nothing creates nothing and writes no row.
 		if r.bundle, err = s.storedDraft(ctx, slug, bundle); errors.Is(err, ErrNoBundle) {
 			return r.st, nil
-		} else if err != nil {
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
-	return r.end(ctx, paths, left, opts)
+	return r.finish(ctx, paths, left, opts)
 }
 
 // importConcepts is what the import stores: the bundle's concepts and the wrapped plain files, each with
@@ -487,18 +478,6 @@ func (r *importRun) planPrune(ctx context.Context, concepts []*okf.Concept) erro
 	return nil
 }
 
-// named is the first paths a refusal names: identifiers, at most pruneNamed.
-func (p *prunePlan) named() []string { return p.missing[:min(pruneNamed, len(p.missing))] }
-
-// namedNative is the first native paths a warning names: identifiers, at most pruneNamed.
-func (p *prunePlan) namedNative() []string { return p.native[:min(pruneNamed, len(p.native))] }
-
-// fail ends a run that failed after it changed something: what it wrote stands, and its row says so.
-// A change is what isChange names: a link the run made an edge before the failure counts.
-func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
-	return importFailed(ctx, r.repo, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, r.isChange(), err)
-}
-
 // importWay is what the import does with one file.
 type importWay uint8
 
@@ -539,10 +518,10 @@ type changedFile struct {
 	storedHash string
 }
 
-// ways is, for each concept of the directory, what the import does with its file. Two reads answer it:
+// decideWays is, for each concept of the directory, what the import does with its file. Two reads answer it:
 // the bundle's stored concepts, and the base of each whose content differs. A concept that is not stored,
 // or whose file says what it stores, is taken as it always was.
-func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWay, error) {
+func (r *importRun) decideWays(ctx context.Context, rows []*store.Concept) ([]importWay, error) {
 	stored, err := r.repo.StoredHashes(ctx, r.bundle.ID)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
@@ -550,16 +529,16 @@ func (r *importRun) ways(ctx context.Context, rows []*store.Concept) ([]importWa
 	return waysUnder(ctx, r.repo, stored, rows)
 }
 
-// differs says whether a file says something else than its concept stores: what wayOf is asked of, and what
+// fileDiffers says whether a file says something else than its concept stores: what wayOf is asked of, and what
 // the import's write would change.
-func differs(s store.StoredConcept, row *store.Concept) bool { return s.Hash != row.ContentHash }
+func fileDiffers(s store.StoredConcept, row *store.Concept) bool { return s.Hash != row.ContentHash }
 
 // waysUnder is ways over the bundle's stored concepts as StoredHashes answers them.
 func waysUnder(ctx context.Context, repo store.Store, stored map[string]store.StoredConcept, rows []*store.Concept) ([]importWay, error) {
 	ways := make([]importWay, len(rows))
 	changed := make([]changedFile, 0, len(rows))
 	for i, row := range rows {
-		if s, ok := stored[row.Path]; ok && differs(s, row) {
+		if s, ok := stored[row.Path]; ok && fileDiffers(s, row) {
 			changed = append(changed, changedFile{row: i, id: s.ID, fileHash: row.ContentHash, storedHash: s.Hash})
 		}
 	}
@@ -588,7 +567,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 	for _, c := range concepts {
 		paths = append(paths, c.ID)
 	}
-	ways, err := r.ways(ctx, rows)
+	ways, err := r.decideWays(ctx, rows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -656,27 +635,27 @@ func (s *Service) importRows(bundleID string, concepts []*okf.Concept, sourceHas
 	return rows
 }
 
-// end is the run after its writes: the prune when it was asked for, what follows the stored files, the row
+// finish is the run after its writes: the prune when it was asked for, what follows the stored files, the row
 // of the import and its log line. A prune above the line without Yes deletes nothing and is the run's
 // error; the files are stored and what changed is written all the same.
-func (r *importRun) end(ctx context.Context, paths, left []string, opts ImportOptions) (*ImportStats, error) {
+func (r *importRun) finish(ctx context.Context, paths, left []string, opts ImportOptions) (*ImportStats, error) {
 	r.st.ClaimedLeft = len(left)
 	refused := r.decidePrune(opts)
 	if opts.Prune && refused == nil {
 		if err := r.prune(ctx, paths, left); err != nil {
-			return r.fail(ctx, err)
+			return r.recordFailure(ctx, err)
 		}
 	}
-	if err := r.follow(ctx); err != nil {
-		return r.fail(ctx, err)
+	if err := r.relink(ctx); err != nil {
+		return r.recordFailure(ctx, err)
 	}
-	if st, err := r.row(ctx); err != nil {
+	if st, err := r.writeRow(ctx); err != nil {
 		return st, err
 	}
 	r.s.importLeftAlone(r.slug, r.st, left)
 	r.s.importNotTaken(r.slug, r.st, r.conflicts, r.noBase, r.over)
 	if r.plan != nil {
-		r.s.importKeptNative(r.slug, r.st.Prune.KeptNative, r.plan.namedNative())
+		r.s.importKeptNative(r.slug, r.st.Prune.KeptNative, namedPaths(r.plan.native))
 	}
 	return r.st, refused
 }
@@ -688,7 +667,7 @@ func (r *importRun) decidePrune(opts ImportOptions) error {
 		return nil
 	}
 	r.st.Prune.WouldDelete, r.st.Prune.NeedsYes = len(r.plan.missing), true
-	return &PruneNeedsYesError{WouldDelete: len(r.plan.missing), Of: r.plan.total, Paths: r.plan.named()}
+	return &PruneNeedsYesError{WouldDelete: len(r.plan.missing), Of: r.plan.total, Paths: namedPaths(r.plan.missing)}
 }
 
 // prune removes what the directory no longer holds and an import gave, only after every write succeeded.
@@ -702,14 +681,14 @@ func (r *importRun) prune(ctx context.Context, paths, left []string) error {
 	return nil
 }
 
-// follow is what follows the stored files: their links, made again from what each stores, and the chunks
+// relink makes the links of the stored files again, from what each stores, and counts the chunks
 // still without a vector.
 //
 // The pass answers how many links are edges now, not how many it made. A run that changed nothing so far
 // asks that: the bundle's edges are counted before the pass, and a link that became an edge is a change,
 // whose row follows. No row is certain then, so the pass ends with its own awaited request: nothing of
 // the run is left to the next awaited write of another.
-func (r *importRun) follow(ctx context.Context) error {
+func (r *importRun) relink(ctx context.Context) error {
 	mode := []store.SendOption{store.Unawaited()}
 	var before int
 	if !r.isChange() {
@@ -733,10 +712,10 @@ func (r *importRun) follow(ctx context.Context) error {
 	return nil
 }
 
-// row is the import's row, the sequence's one awaited write: what the run wrote unawaited is durable
+// writeRow is the import's row, the sequence's one awaited write: what the run wrote unawaited is durable
 // with it. It is written when the run changed something, and then only: the change feed is a log of
 // changes. A row the store refuses answers the stats with the error.
-func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
+func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 	if r.isChange() {
 		detail, err := r.st.row(true)
 		if err != nil {
@@ -776,49 +755,41 @@ func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
 // storedDraft answers the bundle a draft stood for once a write of this run created it; ErrNoBundle when nobody did.
 func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bundle) (*store.Bundle, error) {
 	stored, err := s.bundle(ctx, slug)
-	if errors.Is(err, ErrNoBundle) {
-		return draft, fmt.Errorf("%w: nothing was stored into %s", ErrNoBundle, slug)
-	}
 	if err != nil {
 		return draft, err
 	}
 	return stored, nil
 }
 
-// importProgress is what a failed import says of itself: how many concepts it changed, and its row's document.
-type importProgress interface {
-	changed() int
-	row(complete bool) (json.RawMessage, error)
-}
-
-// importFailed ends an import that failed after it began to write; changed is isChange's answer, read
-// after the failure. The row goes to the store given — the one the run wrote on, where its unawaited
-// requests are made durable by it. A run that changed something writes its row with complete:false, the awaited write
-// that makes the rest durable; a run that changed nothing writes none.
-func importFailed[P importProgress](ctx context.Context, repo store.Store, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, changed bool, err error) (P, error) {
+// recordFailure ends a run that failed after it began to write: what it wrote stands, and its row says so.
+// A change is what isChange names, read after the failure: a link the run made an edge before it counts.
+// A run that changed something writes its row with complete:false, the awaited write that makes the rest
+// durable, on the store the run wrote on; a run that changed nothing writes none.
+func (r *importRun) recordFailure(ctx context.Context, err error) (*ImportStats, error) {
+	bundle := r.bundle
 	if fresh(bundle) {
-		stored, derr := s.storedDraft(ctx, slug, bundle)
+		stored, derr := r.s.storedDraft(ctx, r.slug, bundle)
 		if errors.Is(derr, ErrNoBundle) {
-			return st, err // nothing was stored, and nothing is to record
+			return r.st, err // nothing was stored, and nothing is to record
 		}
 		if derr != nil {
-			return st, errors.Join(err, derr)
+			return r.st, errors.Join(err, derr)
 		}
 		bundle = stored
 	}
-	if !changed {
-		return st, err
+	if !r.isChange() {
+		return r.st, err
 	}
-	detail, derr := st.row(false)
+	detail, derr := r.st.row(false)
 	if derr != nil {
-		return st, errors.Join(err, fmt.Errorf("%s: %w", action, derr))
+		return r.st, errors.Join(err, fmt.Errorf("bundle.import: %w", derr))
 	}
-	if aerr := repo.Audit(ctx, "", actor, action, bundle.ID, root, detail); aerr != nil {
-		return st, errors.Join(err, fmt.Errorf("%s: the row of the failed run was not written: %w", action, aerr))
+	if aerr := r.repo.Audit(ctx, "", r.actor, "bundle.import", bundle.ID, r.root, detail); aerr != nil {
+		return r.st, errors.Join(err, fmt.Errorf("bundle.import: the row of the failed run was not written: %w", aerr))
 	}
-	s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", action, "bundle", slug,
-		"changed", st.changed(), "error", shortErr(err))
-	return st, err
+	r.s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", "bundle.import", "bundle", r.slug,
+		"changed", r.st.changed(), "error", shortErr(err))
+	return r.st, err
 }
 
 // importLeftAlone warns of the tasks the import did not touch, by path
@@ -828,7 +799,7 @@ func (s *Service) importLeftAlone(slug string, st *ImportStats, left []string) {
 		return
 	}
 	s.logger.Warn("capsa: import left claimed tasks alone; import again once they are free",
-		"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(slices.Clone(left))))
+		"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(left)))
 }
 
 // importKeptNative warns, by path alone, of the concepts the directory no longer holds and the prune left:

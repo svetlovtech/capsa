@@ -265,7 +265,7 @@ func TestExportBundleSince(t *testing.T) {
 
 	// A whole export prints a cursor: the head, read before the files.
 	mirror := t.TempDir()
-	cursor, err := svc.FeedHead(t.Context())
+	cursor, err := svc.FeedHead(t.Context(), "smoke")
 	require.NoError(t, err)
 	n, err := svc.ExportBundle(t.Context(), "smoke", mirror, false)
 	require.NoError(t, err)

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -62,7 +63,7 @@ func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportO
 		return nil, err
 	}
 	concepts, sourceHashes := importConcepts(src.bundle, src.wrapped)
-	bundle, _, record, err := s.importRecord(ctx, slug, importTitle(src.bundle, slug), src.bundle.Description, src.bundle.Version, src.manifest)
+	bundle, _, record, err := s.importRecord(ctx, slug, cmp.Or(src.bundle.Title, slug), src.bundle.Description, src.bundle.Version, src.manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 	var created, updated, unchanged, kept, conflicts, left []string
 	for i, row := range rows {
 		// A file that says what its concept stores is sent and changes nothing: no lease refuses it.
-		if s, ok := stored[row.Path]; ok && !differs(s, row) {
+		if s, ok := stored[row.Path]; ok && !fileDiffers(s, row) {
 			unchanged = append(unchanged, row.Path)
 			continue
 		}

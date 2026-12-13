@@ -156,7 +156,7 @@ func TestRouteTable(t *testing.T) {
 			require.NotNil(t, rt.doc.answer, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
 		}
 		require.NotEmpty(t, rt.doc.summary, "%s %s", rt.method, rt.pattern)
-		id := operationID(rt)
+		id := operationID(&rt)
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
