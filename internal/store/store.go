@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/feedsignal"
@@ -179,6 +180,26 @@ type Store interface {
 	// base's database.
 	RenewTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error)
 	ReleaseTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string) (bool, error)
+	// PutBlob stores a file of a base as it is given: the next size bytes of r, under their SHA-256 — 64
+	// lower-case hex characters — and the media type the client gives them with. One write, one transaction,
+	// with its audit row (nil: none). Nothing of the blob is held whole, whatever its size. The bound
+	// (SetFileMax) is asked of the size before a byte is written, and a blob over it is refused whole
+	// (ErrBlobTooLarge); bytes that are not what their hash names, or a stream that ends before its size,
+	// are refused whole too (ErrBlobHash). The same bytes of the same base again answer the row that stands and
+	// read nothing of r. A base whose row does not stand is ErrNotFound; one that moved is ErrMoved.
+	PutBlob(ctx context.Context, b *Bundle, sha256 string, size int64, mediaType string, r io.Reader, audit *AuditRow) (*BlobMeta, error)
+	// BlobMeta answers a blob's row without its bytes. An unknown blob of the base is ErrNotFound.
+	BlobMeta(ctx context.Context, b *Bundle, sha256 string) (*BlobMeta, error)
+	// GetBlob answers a blob's bytes as they were written — a stream over the driver's binary COPY of the row,
+	// never the bytes held whole — beside its row. The caller closes the stream, and the connection it reads on
+	// goes back then: a stream left open holds one. A blob cut short of its size, or a stream not of the row,
+	// ends in an error and never in a quiet end. An unknown blob of the base is ErrNotFound.
+	GetBlob(ctx context.Context, b *Bundle, sha256 string) (*BlobMeta, io.ReadCloser, error)
+	// CountBlobs answers how many blobs the database holds and their bytes: two counts, for the statistics.
+	CountBlobs(ctx context.Context) (BlobSizes, error)
+	// SetFileMax is the bound of a blob's write, in bytes: CAPSA_FILE_MAX_MB as the configuration reads it.
+	// Zero or below is the store's default (DefaultFileMax). Called before the first write.
+	SetFileMax(bytes int64)
 	CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error)
 	CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error)
 	// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt nil is no expiry.
