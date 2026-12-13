@@ -48,7 +48,7 @@ func putBlob(t *testing.T, s *Store, b *store.Bundle, content []byte, mediaType 
 }
 
 // getBlob reads a blob to its end through the store and answers its row and its bytes.
-func getBlob(t *testing.T, s *Store, b *store.Bundle, sum string) (*store.BlobMeta, []byte) {
+func getBlob(t *testing.T, s *Store, b *store.Bundle, sum string) (m *store.BlobMeta, content []byte) {
 	t.Helper()
 	m, rc, err := s.GetBlob(t.Context(), b, sum)
 	require.NoError(t, err)

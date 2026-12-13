@@ -78,7 +78,7 @@ func (s *Store) fileMaxOf() int64 {
 
 // blobLock is the key of the advisory lock two writes of one content take, in a transaction: the hash's first
 // sixteen hex characters as two words. The second write sees the row the first made.
-func blobLock(sum string) (int32, int32) {
+func blobLock(sum string) (high, low int32) {
 	var words [8]byte
 	_, _ = hex.Decode(words[:], []byte(sum[:16]))
 	return int32(binary.BigEndian.Uint32(words[:4])), int32(binary.BigEndian.Uint32(words[4:])) //nolint:gosec // G115: the eight bytes of a key as they stand
@@ -90,8 +90,8 @@ func (s *Store) PutBlob(ctx context.Context, b *store.Bundle, sum string, size i
 		return nil, store.ErrBlobInvalid
 	}
 	// The bound is asked of the size before anything is opened or read.
-	if max := s.fileMaxOf(); size > max {
-		return nil, &store.BlobTooLargeError{Size: size, Max: max}
+	if bound := s.fileMaxOf(); size > bound {
+		return nil, &store.BlobTooLargeError{Size: size, Max: bound}
 	}
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
@@ -268,14 +268,14 @@ func (s *Store) CountBlobs(ctx context.Context) (store.BlobSizes, error) {
 func sendBlob(pw *io.PipeWriter, bundleID, sum string, size int64, mediaType string, r io.Reader) (err error) {
 	defer func() { _ = pw.CloseWithError(err) }()
 	h := sha256.New()
-	if _, err = pw.Write(blobRowHead(bundleID, sum, size, mediaType)); err != nil {
+	if _, err := pw.Write(blobRowHead(bundleID, sum, size, mediaType)); err != nil {
+		return fmt.Errorf("the blob's copy: the row's head: %w", err)
+	}
+	if err := pipeBody(pw, r, size, h); err != nil {
 		return err
 	}
-	if err = pipeBody(pw, r, size, h); err != nil {
-		return err
-	}
-	if _, err = pw.Write(copyEnd); err != nil {
-		return err
+	if _, err := pw.Write(copyEnd); err != nil {
+		return fmt.Errorf("the blob's copy: the file's end: %w", err)
 	}
 	if hex.EncodeToString(h.Sum(nil)) != sum {
 		return store.ErrBlobHash
@@ -290,9 +290,9 @@ func pipeBody(pw *io.PipeWriter, r io.Reader, size int64, h hash.Hash) error {
 		want := min(int64(len(buf)), size)
 		n, err := r.Read(buf[:want])
 		if n > 0 {
-			h.Write(buf[:n]) //nolint:errcheck // sha256.Write never answers an error
+			_, _ = h.Write(buf[:n]) // sha256.Write never answers an error
 			if _, werr := pw.Write(buf[:n]); werr != nil {
-				return werr
+				return fmt.Errorf("the blob's copy: %w", werr)
 			}
 			size -= int64(n)
 		}
@@ -319,8 +319,8 @@ func blobRowHead(bundleID, sum string, size int64, mediaType string) []byte {
 		out = append(out, f...)
 	}
 	out = binary.BigEndian.AppendUint32(out, 8)
-	out = binary.BigEndian.AppendUint64(out, uint64(size)) //nolint:gosec // G115: a size checked to be nonegative and under the bound
-	out = binary.BigEndian.AppendUint32(out, uint32(len(mediaType)))
+	out = binary.BigEndian.AppendUint64(out, uint64(size))           //nolint:gosec // G115: a size checked to be nonegative and under the bound
+	out = binary.BigEndian.AppendUint32(out, uint32(len(mediaType))) //nolint:gosec // G115: the length of a media type, a few dozen bytes
 	out = append(out, mediaType...)
 	out = binary.BigEndian.AppendUint32(out, uint32(size)) //nolint:gosec // G115: a size checked to be nonegative and under the bound
 	return out
@@ -346,7 +346,7 @@ func (b *blobStream) Read(p []byte) (int, error) {
 	for {
 		switch b.stage {
 		case 0:
-			if _, err := b.fill(b.head[:]); err != nil {
+			if err := b.fill(b.head[:]); err != nil {
 				return 0, err
 			}
 			if !bytes.Equal(b.head[:len(copySignature)], copySignature) || binary.BigEndian.Uint32(b.head[11:15]) != 0 ||
@@ -356,11 +356,12 @@ func (b *blobStream) Read(p []byte) (int, error) {
 			b.stage = 1
 		case 1:
 			// A tuple begins with the count of its fields; the file ends with the count −1.
-			if _, err := b.fill(b.tuple[:2]); err != nil {
+			if err := b.fill(b.tuple[:2]); err != nil {
 				return 0, err
 			}
-			switch fields := int16(binary.BigEndian.Uint16(b.tuple[:2])); {
-			case fields == -1:
+			// The count stands as its sixteen bits: −1 is the file's end, written as every bit set.
+			switch fields := binary.BigEndian.Uint16(b.tuple[:2]); {
+			case fields == 0xffff:
 				// The file's end. A blob the row promised more of was cut short.
 				if b.left > 0 {
 					return 0, fmt.Errorf("%w: %d bytes of the content did not come", errBlobFrame, b.left)
@@ -370,7 +371,7 @@ func (b *blobStream) Read(p []byte) (int, error) {
 			case fields != 1:
 				return 0, fmt.Errorf("%w: a tuple of %d fields", errBlobFrame, fields)
 			}
-			if _, err := b.fill(b.tuple[2:]); err != nil {
+			if err := b.fill(b.tuple[2:]); err != nil {
 				return 0, err
 			}
 			b.piece = int64(binary.BigEndian.Uint32(b.tuple[2:]))
@@ -405,17 +406,20 @@ func (b *blobStream) Read(p []byte) (int, error) {
 }
 
 // fill reads buf from the pipe to its end.
-func (b *blobStream) fill(buf []byte) (int, error) {
-	n, err := io.ReadFull(b.pr, buf)
-	if err != nil {
-		return n, frameErr(err)
+func (b *blobStream) fill(buf []byte) error {
+	if _, err := io.ReadFull(b.pr, buf); err != nil {
+		return frameErr(err)
 	}
-	return n, nil
+	return nil
 }
 
-// Close ends the stream: the copy on the other side is cut and its connection goes back to the pool.
+// Close ends the stream: the copy on the other side is cut and its connection goes back to the pool. A second
+// Close answers nothing: the stream is closed.
 func (b *blobStream) Close() error {
-	return b.pr.CloseWithError(errBlobClosed)
+	if err := b.pr.CloseWithError(errBlobClosed); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+		return fmt.Errorf("close the blob's stream: %w", err)
+	}
+	return nil
 }
 
 // frameErr answers what the end of the pipe means: a stream cut before its frame is complete is not the file's
