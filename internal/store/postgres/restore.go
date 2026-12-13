@@ -25,9 +25,9 @@ var (
 	// ErrNoCreatedB: the role may not make a database (CREATEDB) that a restore has to make for a base of the archive,
 	// and the archive is refused with nothing written. The error names the grant an administrator runs.
 	ErrNoCreatedB = errors.New("the role may not make a database")
-	// ErrNoTemplate: the template a base's database is made from is missing and the role may not stand it — a start
-	// makes it from template0 and the two extensions, which are a superuser's —, and the archive is refused with
-	// nothing written. The error names the statements an administrator runs.
+	// ErrNoTemplate: the template a base's database is made from is missing and the role may not stand it — a start,
+	// the making of a base and a restore stand it from template0 and the two extensions —, and the archive is refused
+	// with nothing written. The error names the statements an administrator runs.
 	ErrNoTemplate = errors.New("the template database is missing")
 	// The audit row of a restore names the command and its own action.
 	restoreActor  = "cli:restore"
