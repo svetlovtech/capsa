@@ -52,7 +52,7 @@ const removeGrantSQL = `DELETE FROM user_bundles
 // oneGrant writes one grant of one user and, when audit is given, its row: one transaction whether audit is given or
 // not, because the guards read under the lock the write takes. A change that found nothing to write is no error and
 // writes no row; an unknown user gets no row.
-func (s *Store) oneGrant(ctx context.Context, op string, audit *store.AuditRow, id string, write func(userDB) (bool, error)) error {
+func (s *Store) oneGrant(ctx context.Context, op string, audit *store.AuditRow, id string, write func(querier) (bool, error)) error {
 	var changed bool
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -81,7 +81,7 @@ func (s *Store) oneGrant(ctx context.Context, op string, audit *store.AuditRow, 
 // group.
 func (s *Store) SetUserBundleGrant(ctx context.Context, id string, g store.Grant, hand store.Hand, audit *store.AuditRow) error {
 	const op = "set a user's grant"
-	return s.oneGrant(ctx, op, audit, id, func(q userDB) (bool, error) {
+	return s.oneGrant(ctx, op, audit, id, func(q querier) (bool, error) {
 		var locked string
 		err := q.QueryRowContext(ctx, lockedUserSQL, id).Scan(&locked)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -124,7 +124,7 @@ func (s *Store) SetUserBundleGrant(ctx context.Context, id string, g store.Grant
 // An unknown user is ErrNotFound. The audit row rides the transaction when something was taken off.
 func (s *Store) RemoveUserBundle(ctx context.Context, id, bundleID string, hand store.Hand, audit *store.AuditRow) error {
 	const op = "remove a user's bundle"
-	return s.oneGrant(ctx, op, audit, id, func(q userDB) (bool, error) {
+	return s.oneGrant(ctx, op, audit, id, func(q querier) (bool, error) {
 		var (
 			level sql.NullString
 			given int
