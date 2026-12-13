@@ -174,9 +174,13 @@ func (s *Server) poll(ctx context.Context, in *eventsPollParams) (*eventsPollRes
 		bundle = in.Arguments.Bundle
 	}
 	out, err := s.pollPage(ctx, tok, bundle, since, cursor, in.MaxEvents)
-	if errors.Is(err, service.ErrNoBundle) {
+	switch {
+	case errors.Is(err, service.ErrNoBundle):
 		// A bundle the token may not read answers as an unknown one, as on every read.
 		return nil, eventsError(codeForbidden, map[string]string{"reason": "bundle"})
+	case errors.Is(err, service.ErrFeedBareSince):
+		// Over several logs a number other than 0 names no log: a cursor this server did not issue, as one that does not decode.
+		return nil, eventsError(jsonrpc.CodeInvalidParams, nil)
 	}
 	return out, err
 }

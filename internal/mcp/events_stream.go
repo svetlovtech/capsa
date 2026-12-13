@@ -330,11 +330,15 @@ func (s *Server) bundleLog(ctx context.Context, tok *store.Token, bundle, text s
 }
 
 // openingError is a read that failed before the stream opened: a bundle the
-// token may not read is Forbidden, as on every read; anything else is an
-// internal error.
+// token may not read is Forbidden, as on every read; a number other than 0
+// over several logs is a cursor this server did not issue, InvalidParams — as
+// events/poll answers it; anything else is an internal error.
 func openingError(err error) error {
-	if errors.Is(err, service.ErrNoBundle) {
+	switch {
+	case errors.Is(err, service.ErrNoBundle):
 		return eventsError(codeForbidden, map[string]string{"reason": "bundle"})
+	case errors.Is(err, service.ErrFeedBareSince):
+		return eventsError(jsonrpc.CodeInvalidParams, nil)
 	}
 	return eventsError(codeInternal, nil)
 }

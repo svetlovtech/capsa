@@ -433,3 +433,25 @@ func TestEventsRefuseACursorThatDoesNotDecodeAcrossLogs(t *testing.T) {
 	assert.False(t, active.Params.Truncated)
 	assert.Equal(t, "notes/own", s.untilPath(t, "notes/own").Params.Data["path"])
 }
+
+// Over several logs a number other than 0 names no log: a cursor this server did not issue, and both doors answer
+// it as one that does not decode — InvalidParams, the same error and the same HTTP status — and no stream opens.
+func TestABareNumberIsRefusedAcrossLogsAsNotIssued(t *testing.T) {
+	f := newFixtureOn(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	type answer struct {
+		Error *errorDetail `json:"error"`
+	}
+	status, raw := e.request(methodPoll, `{"name":"memory.changed","cursor":"5"}`)
+	var poll answer
+	require.NoError(t, json.Unmarshal([]byte(raw), &poll))
+	require.NotNil(t, poll.Error, "refused: %s", raw)
+	assert.Equal(t, int64(jsonrpc.CodeInvalidParams), poll.Error.Code)
+	assert.Equal(t, http.StatusBadRequest, status, "the transport's status of InvalidParams")
+	streamStatus, streamRaw := e.post(methodStream, revisionBody(t, streamID, methodStream, `{"name":"memory.changed","cursor":"5"}`), nil)
+	var stream answer
+	require.NoError(t, json.Unmarshal([]byte(streamRaw), &stream))
+	assert.Equal(t, poll.Error, stream.Error, "the same error as events/poll")
+	assert.Equal(t, status, streamStatus, "and the same HTTP status")
+	assert.Zero(t, f.srv.reader.count(), "no stream opened")
+}
