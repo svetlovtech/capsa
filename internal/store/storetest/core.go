@@ -462,20 +462,6 @@ func Core(t *testing.T, newStore Factory) {
 		}
 	})
 
-	// putChunks stores a concept of three chunks, each headed by the concept's path, and gives the middle one a
-	// vector of the model m: the seed of the tests of the chunks.
-	putChunks := func(t *testing.T, r store.Store) (*store.Bundle, store.UpsertConceptResult) {
-		t.Helper()
-		b := seedBundle(t, r, "kb")
-		res, err := r.UpsertConceptIn(t.Context(), coreConcept(b.ID, "a", "three chunks"), b, actorEditor, store.WriteOptions{Chunks: []store.ChunkInput{
-			{Ord: 0, Heading: "a", Text: "first"}, {Ord: 1, Heading: "a", Text: "second"}, {Ord: 2, Heading: "a", Text: "third"}}})
-		require.NoError(t, err)
-		n, err := r.SetChunkEmbeddings(t.Context(), res.ID, 1, "m", []int{1}, [][]float32{unitVector(1)})
-		require.NoError(t, err)
-		require.Equal(t, 1, n)
-		return b, res
-	}
-
 	// The chunks of one concept: in ordinal order, after a bound, each with the size and the hash of its text and
 	// the state of its vector — pending by the exact rule — and never the text nor the vector.
 	t.Run("the chunks of one concept are listed with the state of their vectors", func(t *testing.T) {
@@ -936,6 +922,20 @@ func putChunked(t *testing.T, r store.Store, b *store.Bundle, path string, texts
 	res, err := r.UpsertConceptIn(t.Context(), coreConcept(b.ID, path, path), b, actorEditor, store.WriteOptions{Chunks: in})
 	require.NoError(t, err)
 	return res
+}
+
+// putChunks stores a concept of three chunks, each headed by the concept's path, and gives the middle one a
+// vector of the model m: the seed of the tests of the chunks.
+func putChunks(t *testing.T, r store.Store) (*store.Bundle, store.UpsertConceptResult) {
+	t.Helper()
+	b := seedBundle(t, r, "kb")
+	res, err := r.UpsertConceptIn(t.Context(), coreConcept(b.ID, "a", "three chunks"), b, actorEditor, store.WriteOptions{Chunks: []store.ChunkInput{
+		{Ord: 0, Heading: "a", Text: "first"}, {Ord: 1, Heading: "a", Text: "second"}, {Ord: 2, Heading: "a", Text: "third"}}})
+	require.NoError(t, err)
+	n, err := r.SetChunkEmbeddings(t.Context(), res.ID, 1, "m", []int{1}, [][]float32{unitVector(1)})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	return b, res
 }
 
 // bundleCounts is what pick reads of each row of a listing, and bundleSlugs their slugs, in the listing's order.
