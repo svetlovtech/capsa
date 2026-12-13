@@ -153,8 +153,8 @@ func TestRouteTable(t *testing.T) {
 		require.NotNil(t, rt.doc, "%s %s: the document of the line", rt.method, rt.pattern)
 		// An export answers an archive and a file by its hash answers bytes: the document names the media type,
 		// and no Go type stands behind it.
-		bytes := (rt.doc.archive || rt.doc.bytesDoc != "") && rt.method == http.MethodGet
-		if !bytes {
+		isBytes := (rt.doc.archive || rt.doc.bytesDoc != "") && rt.method == http.MethodGet
+		if !isBytes {
 			require.NotNil(t, rt.doc.answer, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
 		}
 		require.NotEmpty(t, rt.doc.summary, "%s %s", rt.method, rt.pattern)

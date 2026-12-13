@@ -265,7 +265,7 @@ func binaryAnswer(rt route) *yaml.Node {
 
 // bytesAnswer is an answer of bytes under a media type, with what the operation says of them, and the default
 // — an export's archive, a stored file's bytes.
-func bytesAnswer(summary, media, doc, errors string) *yaml.Node {
+func bytesAnswer(summary, media, doc, refused string) *yaml.Node {
 	schema := ymap(nodePair{keySchema, binarySchema(doc)})
 	content := ymap(nodePair{media, schema})
 	responses := ymap(nodePair{"200", ymap(
@@ -273,7 +273,7 @@ func bytesAnswer(summary, media, doc, errors string) *yaml.Node {
 		nodePair{keyContent, content},
 	)})
 	put(responses, "default", ymap(
-		nodePair{keyDescription, ystr(errors)},
+		nodePair{keyDescription, ystr(refused)},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses
