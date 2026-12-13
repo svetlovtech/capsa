@@ -41,9 +41,21 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
 import { MissList } from '../../src/misses.jsx'
+import { Reader, Source, sourceKeys, sourceName } from '../../src/reader.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
 }
+export function source(answer) {
+  return renderToString(createElement(Source, { source: answer })).replaceAll('<!-- -->', '')
+}
+export function reader(body) {
+  return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain' }))
+}
+export function readerTitled(body) {
+  return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain', title: 'Plain' }))
+}
+export const keys = sourceKeys
+export const nameOf = sourceName
 export function render(me, route) {
   window.location.pathname = '/admin' + route
   return renderToString(createElement(Shell, { me, onSignOut() {}, route })).length
@@ -116,4 +128,57 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(inline, /href="\/admin\/search"/)
   // One search on the list: the sentence is the same in the singular.
   assert.match(misses({ ...window, empty: 0, weak: 1, words: 1, rows: [{ query: 'roll back', bundle: 'guide', mode: 'fts', times: 1, results: 2, low_confidence: true, last_at: '2026-01-07T09:00:00Z' }] }), /<span class="num">1<\/span> with nothing or a weak answer/)
+
+  // A Document's original, as the reader draws it from an answer made up for
+  // the test: the way to the source, and the facts the door of files answers.
+  // The hash is made here, of a string of the test's own.
+  const { createHash: hashOf } = await import('node:crypto')
+  const doorSum = hashOf('sha256').update('a file of the test').digest('hex')
+  const drawSource = (answer) => bundle.source(answer)
+  const pdfSource = drawSource({ slug: 'notes', sha256: doorSum, reader: 'pdftotext', type: 'application/pdf', size: '526425', name: 'invoice.pdf', noText: false })
+  const doorHref = `/api/admin/bundles/notes/files/${doorSum}`
+  assert.match(pdfSource, /<section class="source" aria-labelledby="source-[A-Za-z0-9]+"><h3 id="source-[A-Za-z0-9]+" class="source-title">The original<\/h3>/)
+  // A type a browser shows opens in a new tab, and is never saved by the link.
+  assert.ok(pdfSource.includes(`<a class="link" href="${doorHref}" target="_blank" rel="noopener noreferrer">Open the original</a>`))
+  assert.doesNotMatch(pdfSource, /download=/)
+  assert.match(pdfSource, /opens in a new tab/)
+  // The facts: the name, the bytes with their thousands apart, the type, the hash, the reader.
+  for (const oneFact of ['<dt class="mono">name</dt><dd>invoice.pdf</dd>', '<dt class="mono">bytes</dt><dd class="fm-value">526,425</dd>', '<dt class="mono">type</dt><dd class="fm-value">application/pdf</dd>', `<dt class="mono">SHA-256</dt><dd class="fm-value">${doorSum}</dd>`, '<dt class="mono">read by</dt><dd>pdftotext</dd>']) {
+    assert.ok(pdfSource.includes(oneFact), oneFact)
+  }
+  // No figure the door does not answer is drawn: no count of characters, no time.
+  assert.doesNotMatch(pdfSource, /characters?|seconds?|\d+\.\d s/)
+  assert.doesNotMatch(pdfSource, /No text was read/)
+  // A type no browser shows in a tab — HTML, which would run under the console's
+  // origin — is saved under the name the path gives it, and never opened.
+  const htmlSource = drawSource({ slug: 'notes', sha256: doorSum, reader: 'process:html', type: 'text/html; charset=utf-8', size: '900', name: 'page.html', noText: false })
+  assert.ok(htmlSource.includes(`<a class="link" href="${doorHref}" download="page.html">Open the original</a>`))
+  assert.doesNotMatch(htmlSource, /target=|noopener/)
+  assert.ok(htmlSource.includes('<dt class="mono">type</dt><dd class="fm-value">text/html; charset=utf-8</dd>'))
+  // A picture: no text was read, and the line of the operator's OCR.
+  const scanSource = drawSource({ slug: 'notes', sha256: doorSum, reader: '', type: 'image/png', size: '2048', name: 'scan.png', noText: true })
+  assert.match(scanSource, /No text was read from this source/)
+  assert.match(scanSource, /An OCR of the operator.s makes a Markdown file/)
+  assert.ok(scanSource.includes(`<a class="link" href="${doorHref}" target="_blank" rel="noopener noreferrer">Open the original</a>`))
+  assert.doesNotMatch(scanSource, /read by/)
+  // A source the store does not hold: one sentence, and no way to it.
+  const absentSource = drawSource({ slug: 'notes', sha256: doorSum, reader: 'pdftotext', missing: true })
+  assert.match(absentSource, /^<section class="source" aria-labelledby="source-[A-Za-z0-9]+"><h3 id="source-[A-Za-z0-9]+" class="source-title">The original<\/h3><p class="help">The original is not stored here:[^<]*<\/p><\/section>$/)
+  assert.doesNotMatch(absentSource, /<a |download=|<dl/)
+  // The two keys of a frontmatter, and the name a saved original takes.
+  assert.deepEqual(bundle.keys(`type: Document\nstatus: stable\nx-capsa-source-sha256: ${doorSum}\nx-capsa-source-reader: pdftotext\n`), { sha256: doorSum, reader: 'pdftotext' })
+  assert.equal(bundle.keys(`type: Note\nx-capsa-source-sha256: ${doorSum}\n`), null)
+  assert.equal(bundle.keys(`type: Document\nx-capsa-source-sha256: ${doorSum.slice(1)}\n`), null)
+  assert.equal(bundle.keys(`type: Document\n  x-capsa-source-sha256: ${doorSum}\n`), null)
+  assert.equal(bundle.nameOf('docs/invoice', 'application/pdf'), 'invoice.pdf')
+  assert.equal(bundle.nameOf('docs/invoice.md', 'image/jpeg'), 'invoice.jpg')
+  assert.equal(bundle.nameOf('docs/invoice', 'application/vnd.unknown'), 'invoice')
+  // A concept that is not a Document is the reader as it was: the body alone,
+  // with its table of contents when two headings earn one, and nothing before.
+  assert.equal(bundle.reader('Hello.'), '<div class="reader"><p>Hello.</p></div>')
+  const twoHeadings = bundle.readerTitled('## One\n\ntext\n\n## Two\n\nmore\n')
+  assert.ok(twoHeadings.startsWith('<div class="reader-grid"><nav class="toc"'), twoHeadings)
+  assert.doesNotMatch(twoHeadings, /source|Open the original/)
+  // Nothing of it is an inline style: the policy has no unsafe-inline.
+  for (const html of [pdfSource, htmlSource, scanSource, absentSource, twoHeadings]) assert.doesNotMatch(html, /\sstyle=/)
 })
