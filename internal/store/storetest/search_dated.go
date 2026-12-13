@@ -82,13 +82,14 @@ func rangeOf(n, to int) (after, before time.Time) {
 	return datedBase.Add(datedShare(0, n)), datedBase.Add(datedShare(to, n) - time.Millisecond)
 }
 
-// keptBy reports whether the filter's created range keeps concept i of a litter of n.
-func keptBy(i, n int, f *store.Filter) bool {
+// keptBy reports whether the range on f keeps concept i of a litter of n.
+func (b rangeBounds) keptBy(i, n int, f *store.Filter) bool {
 	at := datedAt(i, n)
-	if !f.CreatedAfter.IsZero() && at.Before(f.CreatedAfter) {
+	after, before := b.get(f)
+	if !after.IsZero() && at.Before(after) {
 		return false
 	}
-	if !f.CreatedBefore.IsZero() && at.After(f.CreatedBefore) {
+	if !before.IsZero() && at.After(before) {
 		return false
 	}
 	return true
@@ -122,8 +123,8 @@ type rangeBounds struct {
 	sinceLabel string
 	// set writes the suite's two bounds on a filter.
 	set func(f *store.Filter, after, before time.Time)
-	// keeps reports whether the range keeps concept i of a litter of n.
-	keeps func(i, n int, f *store.Filter) bool
+	// get reads the suite's two bounds off a filter.
+	get func(f *store.Filter) (after, before time.Time)
 	// ordered pins, as the created suite does, that both modes rank the litter
 	// in the order of its paths, a path's two bundles the older concept first,
 	// and that a concept on a bound's own instant is kept.
@@ -204,7 +205,7 @@ func runRangeSuite(t *testing.T, open DatedStore, b rangeBounds) {
 				// path's two bundles by the older concept first.
 				var want []string
 				for i := range concepts {
-					if b.keeps(i, concepts, &rng.f) {
+					if b.keptBy(i, concepts, &rng.f) {
 						want = append(want, datedPath(i), datedPath(i))
 					}
 				}
@@ -268,7 +269,7 @@ func runRangeSuite(t *testing.T, open DatedStore, b rangeBounds) {
 				require.NotEmpty(t, hits, "%s: %s", m.name, n.name)
 				kept := 0
 				for i := range concepts {
-					if b.keeps(i, concepts, &in) {
+					if b.keptBy(i, concepts, &in) {
 						kept++
 					}
 				}

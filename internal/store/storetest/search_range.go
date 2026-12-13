@@ -21,7 +21,9 @@ func CreatedRange(t *testing.T, open DatedStore) {
 		set: func(f *store.Filter, after, before time.Time) {
 			f.CreatedAfter, f.CreatedBefore = after, before
 		},
-		keeps:   keptBy,
+		get: func(f *store.Filter) (time.Time, time.Time) {
+			return f.CreatedAfter, f.CreatedBefore
+		},
 		ordered: true,
 	})
 }
