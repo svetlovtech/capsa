@@ -111,7 +111,7 @@ func (s *Service) SetMemberGrant(ctx context.Context, actor, slug, login, level 
 	}
 	g := Grant{Slug: slug, Level: level, Groups: own}
 	err = s.repo.SetUserBundleGrant(ctx, u.ID, store.Grant{ID: b.ID, Level: level, Groups: own}, handOf(by),
-		&store.AuditRow{Actor: actor, Action: store.ActionMemberSet, Extra: map[string]any{"slug": slug, "login": u.Login, auditKeyBundles: []string{g.String()}}})
+		&store.AuditRow{Actor: actor, Action: store.ActionMemberSet, Extra: map[string]any{auditKeySlug: slug, auditKeyLogin: u.Login, auditKeyBundles: []string{g.String()}}})
 	if err != nil {
 		return nil, wrapGrant("set the grant of "+u.Login+" on "+slug, err)
 	}
@@ -139,7 +139,7 @@ func (s *Service) RemoveMember(ctx context.Context, actor, slug, login string, b
 		return fmt.Errorf("%w: %s", ErrMemberIsAdmin, u.Login)
 	}
 	err = s.repo.RemoveUserBundle(ctx, u.ID, b.ID, handOf(by),
-		&store.AuditRow{Actor: actor, Action: store.ActionMemberRemove, Extra: map[string]any{"slug": slug, "login": u.Login}})
+		&store.AuditRow{Actor: actor, Action: store.ActionMemberRemove, Extra: map[string]any{auditKeySlug: slug, auditKeyLogin: u.Login}})
 	if err != nil {
 		return wrapGrant("remove "+u.Login+" from "+slug, err)
 	}

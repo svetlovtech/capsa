@@ -158,7 +158,7 @@ func (s *Service) readTokenRequest(ctx context.Context, asked *MintRequest) (*to
 // auditDetail is the row's detail of a mint: identifiers and a moment, never the value — the prefix alone,
 // like the scopes.
 func (r *tokenRequest) auditDetail(prefix string) map[string]any {
-	extra := map[string]any{"scopes": r.scopes, auditKeyBundles: r.bundles, "prefix": prefix}
+	extra := map[string]any{auditKeyScopes: r.scopes, auditKeyBundles: r.bundles, auditKeyPrefix: prefix}
 	if len(r.tools) > 0 {
 		extra["tools"] = r.tools // the audit detail carries identifiers, never a secret
 	}
