@@ -68,6 +68,7 @@ func datedChunk(i int) string { return "строка номер " + datedPath(i)
 // "m", and writes when each was first written — the dater's write.
 func seedDated(t *testing.T, r store.Store, date Dater, b *store.Bundle, n int) {
 	t.Helper()
+	require.NotZero(t, n%7, "the fixture: 7 shares no factor with the litter's size")
 	for i := range n {
 		c := seedConcept(t, r, b, &concept{path: datedPath(i), typ: typeNote, chunks: []store.ChunkInput{{Text: datedChunk(i)}}})
 		seedVectors(t, r, c, "m", datedVec(i, n))
