@@ -335,6 +335,9 @@ func errorStatus(err error) int {
 		status = code // 413 for an oversized body, 422 for a malformed one, 415 for another content type
 	}
 	switch {
+	case errors.Is(err, store.ErrBlobTooLarge):
+		// A file over CAPSA_FILE_MAX_MB: refused whole, and the detail says the size and the bound.
+		status = http.StatusRequestEntityTooLarge
 	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEnvAdmin),

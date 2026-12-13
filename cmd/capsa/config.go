@@ -97,6 +97,8 @@ var configSettings = []setting{
 		note: "the word search's normalisation, on by default: a chunk's normalised words under an index of their own"},
 	{name: "CAPSA_FILE_MAX_MB", value: func(c *capsa.Config) string { return strconv.Itoa(c.FileMaxMB) }, scope: shared,
 		note: "the largest file the store takes, in megabytes: a blob over it is refused by its count before a byte is written, and never cut"},
+	{name: "CAPSA_TEXT_PDF_COMMAND", value: func(c *capsa.Config) string { return strings.Join(c.TextPDFCommand, " ") }, scope: shared,
+		note: "the program that reads a PDF's text when a file is stored, its words apart and never a shell; empty: a PDF is stored as written and its text is not read"},
 	{name: "CAPSA_INDEX_BUILD_MEM", value: func(c *capsa.Config) string { return c.IndexBuildMem }, scope: shared,
 		note: "the memory the build of the vector index takes for itself alone, a size with its unit; empty: the server's own value stands"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},

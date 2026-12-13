@@ -214,6 +214,11 @@ type Config struct {
 	// FileMaxMB is the bound of a file's write, in megabytes (CAPSA_FILE_MAX_MB; 50 by default, 1 to 1024): a blob
 	// over it is refused whole by its count, before a byte is written, and never cut.
 	FileMaxMB int
+
+	// TextPDFCommand is the program that reads a PDF's text when a file is stored (CAPSA_TEXT_PDF_COMMAND):
+	// its words apart, never a shell — pdftotext -layout is the advice. Unset, a PDF is stored as written and
+	// its text is not read.
+	TextPDFCommand []string
 	// IndexBuildMem is the memory the build of the vector index takes for itself alone
 	// (CAPSA_INDEX_BUILD_MEM): a size with its unit spelled — 64MB, 512mb, 1GB — read in
 	// any case and sent as the server spells it. Unset, the server's own value stands.
@@ -421,6 +426,7 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 		(*Config).readEmbeddings,
 		(*Config).readSearch,
 		(*Config).readFileMax,
+		(*Config).readTextPDF,
 		(*Config).readWorker,
 		(*Config).readRerank,
 		(*Config).readUpdateCheck,
@@ -565,6 +571,14 @@ func (c *Config) readFileMax() error {
 		return fmt.Errorf("CAPSA_FILE_MAX_MB must be from 1 to %d, got %d", maxFileMaxMB, mb)
 	}
 	c.FileMaxMB = mb
+	return nil
+}
+
+// readTextPDF reads CAPSA_TEXT_PDF_COMMAND: the words of the program that reads a PDF, apart — the blanks
+// between them are its separators and a shell is never between them. Unset, or blank, is no PDF reader: a PDF
+// is stored as written and its text is not read.
+func (c *Config) readTextPDF() error {
+	c.TextPDFCommand = strings.Fields(os.Getenv("CAPSA_TEXT_PDF_COMMAND"))
 	return nil
 }
 
@@ -1388,6 +1402,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
 		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase, HomeURL: c.DatabaseURL,
+		TextPDFCommand: c.TextPDFCommand,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()

@@ -815,6 +815,126 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/files/{path}:
+    put:
+      operationId: put-bundles-slug-files-path
+      summary: >-
+        A file stored as written under the bundle, its text read without a model and stored as a Document
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the file's name under the bundle; the Document's path is it with its extension taken off
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+              description: >-
+                The file's bytes as they are: one file, the whole body — never multipart, which is 415. The format is read from the bytes' first eight bytes before a reader is chosen; Content-Type and the name only choose between two readers the bytes leave open, and a PDF named .txt is read as a PDF. The size from Content-Length, and without it counted as the bytes stream. At most CAPSA_FILE_MAX_MB (50 MiB by default): over it by Content-Length is 413 before a byte is read, and a stream is cut at nothing — over it is refused whole. A stream that ends before the length it declared is 400, and nothing is stored.
+      responses:
+        "201":
+          description: >-
+            A file stored as written under the bundle, its text read without a model and stored as a Document
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  path:
+                    type: string
+                  version:
+                    type: integer
+                  sha256:
+                    type: string
+                  bytes:
+                    type: integer
+                  text:
+                    type: object
+                    properties:
+                      characters:
+                        type: integer
+                      reader:
+                        type: string
+                      ms:
+                        type: integer
+                  chunks:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, a stream that ends before the length it declared; 413 a file over CAPSA_FILE_MAX_MB, nothing stored; 415 multipart or a format no reader takes, named, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/files/{sha256}:
+    get:
+      operationId: get-bundles-slug-files-sha256
+      summary: >-
+        A stored file's bytes as written, by its SHA-256
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: sha256
+          in: path
+          required: true
+          description: >-
+            the stored file's SHA-256: 64 lower-case hex characters
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            A stored file's bytes as written, by its SHA-256
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                description: >-
+                  The stored file's bytes as they were written, under the type it came with; Content-Length is its size.
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, a hash that is not 64 lower-case hex characters, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/versions/{path}:
     get:
       operationId: get-bundles-slug-versions-path

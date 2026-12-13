@@ -54,6 +54,8 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | **bundles** | `GET /bundles` | `read` | the bundles the token may see, with `concepts`, `chunks`, `indexed`, `pending_chunks` |
 | | `POST /bundles/{slug}/import` — `application/gzip`: a tar archive of the bundle directory (`?prune=`, `?wrap=`, `?yes=`, `?allow-secrets=`, `?exclude=` — it repeats) | `write` | the import's counts, as `capsa import` prints them: `concepts`, `created`, `updated`, `removed`, `edges`, `complete`, `lint`, …; **200** also when a prune waits for `yes` (`prune.needs_yes`, `prune.would_delete`): the files are stored, nothing was deleted. `capsa import` with `CAPSA_SERVER_URL` set sends this, its flags in the query — [below](#a-bundle-in-and-out) |
 | | `GET /bundles/{slug}/export` (`?since=`) | `read` | `application/gzip`: the same bundle as a tar archive, streamed — `.capsa/export.json` first, then the files as `capsa export` writes them. `capsa export` with `CAPSA_SERVER_URL` set reads this — [below](#a-bundle-in-and-out); with `since` below a move of the base into a database of its own it is 409, the detail naming the remedy |
+| | `PUT /bundles/{slug}/files/{path}` — one file as the raw body, its type in `Content-Type`, its length in `Content-Length`, `X-Capsa-Title` optional | `write` | 201: the `Document` made of the file's text — `path`, `version`, the source's `sha256` and `bytes`, the text's `characters`, its `reader` and the milliseconds of the read, and `chunks` — [below](#a-file-in) |
+| | `GET /bundles/{slug}/files/{sha256}` | `read` | the source as it was stored, under its `Content-Type` — [below](#a-file-in) |
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`; asked by reads — `?sort=use|opened|shown|last_read|path`, `?order=`, `?unopened=true`, `?unshown=true`, `?limit=`, `?cursor=` — each row carries `reads` and a cut page `next_cursor`; a cursor of another listing is 400) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors`, `reads` — each GET is one opening |
 | | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
@@ -107,6 +109,9 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 | 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
 | 413 / 422 | a JSON body over 4 MiB / a malformed one; an import's archive over one of its bounds ([below](#a-bundle-in-and-out)) |
 | 415 | an import's body of another content type than `application/gzip` |
+| 400 | a file's stream that ends before the length its client declared; a `sha256` that is not 64 lower-case hex characters |
+| 413 | a file over `CAPSA_FILE_MAX_MB` — the size and the limit, and never a cut |
+| 422 | a file's reader that failed or ran past its bound, the reader named ([below](#a-file-in)) |
 | 503 | the token store or the database is not answering — the token is fine, try again |
 
 ## The document, and how it is kept true
@@ -158,6 +163,37 @@ committed file, so a route added without `-update-openapi` is caught twice.
 `/api/v1` reads a bearer alone, as above. The page writes the path of each route under the admin
 door, as the console's own screens do; a route of `/api/v1` alone — the edit and the deprecation of a
 concept — has no twin there, and the door answers 405 as it is.
+
+## A file in
+
+A directory is a bundle; a file is a source. `PUT /bundles/{slug}/files/{path}` takes one file as
+the raw body — no multipart, which is 415 — and stores it as written: a blob named by its SHA-256,
+bounded by `CAPSA_FILE_MAX_MB` (50 MB by default; over it the answer is 413 with the size and the
+limit, and nothing is stored — a file is never cut). The rights are asked before a byte is read:
+`write`, and the bundle within the token's restriction — one outside it answers 404, as an unknown
+one.
+
+The format is read from `Content-Type` and confirmed on the first eight bytes — a PDF named `.txt`
+is a PDF. The text is read by a reader of the format, never a model: HTML, TXT, DOCX and XLSX by
+the binary itself; a PDF by the program `CAPSA_TEXT_PDF_COMMAND` names, and when none is named a
+PDF is stored as written and no text is read — `text.reader` says so, and it is not an error. A
+picture or a scan is stored the same way: no OCR is capsa's. A type no reader takes is 415, its
+type named; a reader that fails or runs past its bound is 422, the reader named, and nothing is
+stored — the file, the concept and its audit row stand together or not at all.
+
+The text becomes a concept `type: Document` at the file's path without its extension, made as any
+concept is, whose frontmatter keeps the source's hash (`x-capsa-source-sha256`) and its reader
+(`x-capsa-source-reader`). The same source again is no change: the concept stands at its version.
+
+```bash
+curl -s -X PUT -H "Authorization: Bearer $CAPSA_TOKEN" -H 'Content-Type: text/plain' \
+  --data-binary @runbook.txt 'http://127.0.0.1:8116/api/v1/bundles/smoke/files/runbook.txt'
+curl -s -H "Authorization: Bearer $CAPSA_TOKEN" \
+  'http://127.0.0.1:8116/api/v1/bundles/smoke/files/<sha256>' -o runbook.txt
+```
+
+`GET /bundles/{slug}/files/{sha256}` answers the source back as it was stored, under the blob's
+`Content-Type`. The two routes stand under `/api/admin` too, behind the admin scope.
 
 ## Not in v1
 
