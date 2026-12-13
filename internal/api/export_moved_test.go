@@ -16,10 +16,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
-// An export over HTTP with since, from a cursor below the move of its base into a database of its own, is refused as
-// the directory's is: 409, one line naming the remedy, and no archive begun. Before, the route read on and passed what
-// changed before the move without writing the file. A cursor at the move's number goes on.
-func TestAnExportOverHTTPBelowABaseMoveIsRefused(t *testing.T) {
+// An export over HTTP with since, from a cursor below the move of its base into a database of its own, goes on: the
+// base's own log holds what changed before the move, so the archive carries the file the feed changed. Before, the
+// route was refused, and before that it passed what changed before the move without writing the file.
+func TestAnExportOverHTTPBelowABaseMoveWritesWhatChangedBeforeTheMove(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -35,7 +35,7 @@ func TestAnExportOverHTTPBelowABaseMoveIsRefused(t *testing.T) {
 	_, _, err = older.PutConcept(ctx, writer, "older", "notes/one", one)
 	require.NoError(t, err)
 	// The cursor of an earlier export, and a change after it — the file the next export was to write.
-	head, err := older.FeedHead(ctx)
+	head, err := older.FeedHead(ctx, "older")
 	require.NoError(t, err)
 	_, _, err = older.PutConcept(ctx, writer, "older", "notes/one", one+"\nChanged before the move.\n")
 	require.NoError(t, err)
@@ -49,15 +49,23 @@ func TestAnExportOverHTTPBelowABaseMoveIsRefused(t *testing.T) {
 	reader, _, err := svc.CreateToken(ctx, "agent", "export-reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 
-	out := callBytes(t, h, http.MethodGet, V1Prefix+"/bundles/older/export?since="+strconv.FormatInt(head, 10), reader, "", nil)
-	require.Equal(t, http.StatusConflict, out.status, "status %d, %s", out.status, out.contentType)
-	assert.Contains(t, string(out.body), "export the whole base once")
-	assert.Contains(t, string(out.body), "into an empty directory")
-	assert.NotEqual(t, mimeGzip, out.contentType, "no archive is begun")
-
-	after, err := svc.FeedHead(ctx)
+	after, err := svc.FeedHead(ctx, "older")
 	require.NoError(t, err)
+
+	out := callBytes(t, h, http.MethodGet, V1Prefix+"/bundles/older/export?since="+strconv.FormatInt(head, 10), reader, "", nil)
+	require.Equal(t, http.StatusOK, out.status, "status %d, %s", out.status, out.contentType)
+	require.Equal(t, mimeGzip, out.contentType, "the archive is begun")
+	exported, entries := exportHead(t, out.body)
+	assert.Equal(t, head, exported.Since)
+	assert.Equal(t, after, exported.Cursor, "the cursor is the head of the base's own log")
+	assert.False(t, exported.Whole)
+	assert.Equal(t, []string{"notes/one.md", "index.md"}, archiveNames(entries), "the changed file and index.md")
+	assert.Contains(t, entries[0].data, "Changed before the move.")
+
+	// A cursor at the head's number answers an archive with no file but index.md.
 	kept := callBytes(t, h, http.MethodGet, V1Prefix+"/bundles/older/export?since="+strconv.FormatInt(after, 10), reader, "", nil)
 	require.Equal(t, http.StatusOK, kept.status, string(kept.body))
-	assert.Equal(t, mimeGzip, kept.contentType, "a cursor at or above the move goes on")
+	assert.Equal(t, mimeGzip, kept.contentType)
+	_, entries = exportHead(t, kept.body)
+	assert.Equal(t, []string{"index.md"}, archiveNames(entries))
 }

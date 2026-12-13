@@ -80,34 +80,32 @@ func (s *Service) ChangesOf(ctx context.Context, tok *store.Token, since *int64,
 // feedFromCursor is the feed after a cursor for Changes and ChangesOf: a path named keeps one concept's rows.
 func (s *Service) feedFromCursor(ctx context.Context, tok *store.Token, since *int64, bundle, path string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
-	if since == nil {
-		// The baseline is taken at the head of the whole log: the cursor is the log's.
-		head, err := s.repo.AuditHead(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("changes: %w", err)
-		}
-		if _, err := s.feedBundle(ctx, tok, bundle); err != nil {
-			return nil, err
-		}
-		return &ChangePage{Changes: []Change{}, Next: head}, nil
-	}
-	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
+	st, bundleIDs, err := s.feedLog(ctx, tok, bundle)
 	if err != nil {
 		return nil, err
 	}
-	rows, head, err := s.feedRows(ctx, max(*since, 0), limit+1, bundleIDs, path)
+	if since == nil {
+		// The baseline is taken at the head of the log the feed reads: the cursor is the log's.
+		head, err := st.AuditHead(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("changes: %w", err)
+		}
+		return &ChangePage{Changes: []Change{}, Next: head}, nil
+	}
+	rows, head, err := feedRows(ctx, st, max(*since, 0), limit+1, bundleIDs, path)
 	if err != nil {
 		return nil, err
 	}
 	return feedPage(rows, head, limit), nil
 }
 
-// feedRows reads one page of the feed after the cursor: a path named is one concept's rows.
-func (s *Service) feedRows(ctx context.Context, since int64, limit int, bundleIDs []string, path string) (rows []Change, head int64, err error) {
+// feedRows reads one page of the feed after the cursor from the store that holds its log: a path named
+// is one concept's rows.
+func feedRows(ctx context.Context, st store.Store, since int64, limit int, bundleIDs []string, path string) (rows []Change, head int64, err error) {
 	if path == "" {
-		rows, head, err = s.repo.Changes(ctx, since, limit, bundleIDs)
+		rows, head, err = st.Changes(ctx, since, limit, bundleIDs)
 	} else {
-		rows, head, err = s.repo.ChangesOf(ctx, since, limit, bundleIDs, path)
+		rows, head, err = st.ChangesOf(ctx, since, limit, bundleIDs, path)
 	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("changes: %w", err)
@@ -136,22 +134,22 @@ func (s *Service) ChangesAtOf(ctx context.Context, tok *store.Token, at time.Tim
 // feedFromTime is the feed from a time for ChangesAt and ChangesAtOf: a path named keeps one concept's rows.
 func (s *Service) feedFromTime(ctx context.Context, tok *store.Token, at time.Time, bundle, path string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
-	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
+	st, bundleIDs, err := s.feedLog(ctx, tok, bundle)
 	if err != nil {
 		return nil, err
 	}
-	head, err := s.repo.AuditHead(ctx)
+	head, err := st.AuditHead(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
-	seq, ok, err := s.repo.FirstChangeSince(ctx, millisAfter(at))
+	seq, ok, err := st.FirstChangeSince(ctx, millisAfter(at))
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
 	if !ok {
 		return &ChangePage{Changes: []Change{}, Next: head}, nil
 	}
-	rows, head, err := s.feedRows(ctx, seq-1, limit+1, bundleIDs, path)
+	rows, head, err := feedRows(ctx, st, seq-1, limit+1, bundleIDs, path)
 	if err != nil {
 		return nil, err
 	}
@@ -169,14 +167,14 @@ func millisAfter(at time.Time) time.Time {
 
 // RecentChanges returns the newest changes, newest first — the console's first page. The window
 // is the bundles' own: the newest rows of the bundle named, or of the token's bundles when none is
-// (a bundle the token may not, or one that is not there, answers ErrNoBundle). Next is the head of the whole log.
+// (a bundle the token may not, or one that is not there, answers ErrNoBundle). Next is the head of the log read.
 func (s *Service) RecentChanges(ctx context.Context, tok *store.Token, bundle string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
-	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
+	st, bundleIDs, err := s.feedLog(ctx, tok, bundle)
 	if err != nil {
 		return nil, err
 	}
-	rows, head, err := s.repo.RecentChanges(ctx, limit+1, bundleIDs)
+	rows, head, err := st.RecentChanges(ctx, limit+1, bundleIDs)
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
@@ -222,6 +220,16 @@ func (s *Service) feedBundle(ctx context.Context, tok *store.Token, bundle strin
 	if bundle == "" {
 		return tok.BundleIDs, nil
 	}
+	b, err := s.readableBundle(ctx, tok, bundle)
+	if err != nil {
+		return nil, err
+	}
+	return []string{b.ID}, nil
+}
+
+// readableBundle is the bundle a name stands for, which the token must be allowed to read: another one
+// answers ErrNoBundle like an unknown one.
+func (s *Service) readableBundle(ctx context.Context, tok *store.Token, bundle string) (*store.Bundle, error) {
 	b, err := s.bundle(ctx, bundle)
 	if err != nil {
 		return nil, err
@@ -229,5 +237,24 @@ func (s *Service) feedBundle(ctx context.Context, tok *store.Token, bundle strin
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	return []string{b.ID}, nil
+	return b, nil
+}
+
+// feedLog is the log the feed reads and the feed's bundle filter. A bundle named is read in the store that
+// serves it — the home's, or the database of its own, where its changes are written: the page, the baseline,
+// the seek and the newest answer its rows from the first, and a database that cannot be opened answers
+// ErrBaseDatabase, never a page that lacks the base's rows. With none named the feed is the home's.
+func (s *Service) feedLog(ctx context.Context, tok *store.Token, bundle string) (st store.Store, bundleIDs []string, err error) {
+	if bundle == "" {
+		return s.repo, tok.BundleIDs, nil
+	}
+	b, err := s.readableBundle(ctx, tok, bundle)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err = s.storeOf(ctx, b)
+	if err != nil {
+		return nil, nil, err
+	}
+	return st, []string{b.ID}, nil
 }

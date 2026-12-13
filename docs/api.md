@@ -104,7 +104,7 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 | 401 | no `Authorization` header — a session cookie alone is 401 here: the door reads no cookie |
 | 403 | an inactive or unknown token; a token without the route's scope; a bundle made read-only by its manifest; a write to a task another token's lease holds |
 | 404 | a bundle or a concept not there — or a bundle outside the token's restriction, on a read and on a write: the same answer; a heading an edit names that the body has not |
-| 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses; an export with `since` from a cursor below the base's move into a database of its own — the detail names the remedy: a whole export of the base, once, into an empty directory |
+| 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
 | 413 / 422 | a JSON body over 4 MiB / a malformed one; an import's archive over one of its bounds ([below](#a-bundle-in-and-out)) |
 | 415 | an import's body of another content type than `application/gzip` |
 | 503 | the token store or the database is not answering — the token is fine, try again |
