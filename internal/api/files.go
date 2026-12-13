@@ -31,7 +31,13 @@ const fileBodyDoc = "The file's bytes as they are: one file, the whole body — 
 	"(50 MiB by default): over it by Content-Length is 413 before a byte is read, and a stream is cut at nothing — over it is refused whole. " +
 	"A stream that ends before the length it declared is 400, and nothing is stored."
 
-const fileAnswerDoc = "The stored file's bytes as they were written, under the type it came with; Content-Length is its size."
+const fileAnswerDoc = "The stored file's bytes as they were written, under the type it came with; Content-Length is its size. " +
+	"X-Content-Type-Options: nosniff stands on the answer, and Content-Disposition goes by the type: inline for " +
+	"application/pdf, image/png, image/jpeg, image/gif, image/webp and text/plain alone — a PDF, a PNG, a JPEG, a GIF, " +
+	"a WebP and a plain text, the console's own list of the types a browser may be handed to show; attachment, named by " +
+	"the sha256, for every other type — an HTML, an SVG, any type whose subtype ends in +xml, and a picture of a type " +
+	"the list does not name, a BMP, an AVIF or a TIFF — so a browser navigated to such a source saves it and runs none " +
+	"of it under capsa's origin. The body and the type are as they were."
 
 // putFile stores the file in the body as written and its text as a Document. The bundle is asked before a
 // byte is read — the token's restriction as on every write into a bundle —, then the shape: multipart is
@@ -62,7 +68,10 @@ func (h *Handler) putFile(w http.ResponseWriter, r *http.Request) {
 }
 
 // getFile streams a stored file's bytes as they were written, by its SHA-256: the same rights to read as
-// every read of the bundle. An error before the first byte is answered in its status; one after it ends the
+// every read of the bundle. The answer carries nosniff, and its Content-Disposition is inline by an
+// allow-list alone — the console's own: a PDF, a PNG, a JPEG, a GIF, a WebP, a plain text; every other type
+// is an attachment named by the hash, so a browser navigated to the source saves it and runs none of it
+// under capsa's origin. An error before the first byte is answered in its status; one after it ends the
 // answer — a file cut short must not read as a whole one.
 func (h *Handler) getFile(w http.ResponseWriter, r *http.Request) {
 	slug, sum := r.PathValue("slug"), r.PathValue("sha256")
@@ -78,9 +87,40 @@ func (h *Handler) getFile(w http.ResponseWriter, r *http.Request) {
 	defer rc.Close()
 	w.Header().Set("Content-Type", meta.MediaType)
 	w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", fileDisposition(meta.MediaType, sum))
 	if _, err := io.Copy(w, rc); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// fileDisposition is the Content-Disposition of a stored source's answer. Inline is an allow-list's alone:
+// a source is anybody's bytes, and a browser navigated to one it runs — HTML, XHTML, SVG — would run its
+// scripts on the origin whose session cookie the admin API reads. The attachment's name is the hash: a
+// name from the network is nobody's.
+func fileDisposition(mediaType, sum string) string {
+	if fileShown(mediaType) {
+		return "inline"
+	}
+	return `attachment; filename="` + sum + `"`
+}
+
+// fileShown says whether a source's type is one a browser may be handed to show — the console's own list,
+// SHOWN of its reader: a PDF, a PNG, a JPEG, a GIF, a WebP and a plain text, and no other. The parameter of
+// a type is parsed away before the list is asked. The list is closed because a type is the client's claim
+// and a browser believes it: an SVG and every type whose subtype ends in +xml are XML to a browser, which
+// runs an XHTML's scripts on this origin, and a picture of a type the list does not name — a BMP, an AVIF,
+// a TIFF — is nobody's to show. Every other type, and one that does not parse, is an attachment.
+func fileShown(mediaType string) bool {
+	mt, _, err := mime.ParseMediaType(mediaType)
+	if err != nil {
+		return false
+	}
+	switch mt {
+	case "application/pdf", "text/plain", "image/png", "image/jpeg", "image/gif", "image/webp":
+		return true
+	}
+	return false
 }
 
 // fileError is what the door answers of a file's refusal, in the status the contract names: over the bound

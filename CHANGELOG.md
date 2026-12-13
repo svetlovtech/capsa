@@ -107,6 +107,16 @@
 - **per-base databases** — with `CAPSA_DATABASE_PER_BASE` on, a command of the CLI that makes a base (`capsa import` under a new slug among them) stands the template database itself when none stands, as a start does, and is no longer refused until a server has started once on the home. The role's `CREATEDB` is asked first: a role without it reads the grant, and the template is not made. Two makings at once both go on. With the setting off nothing changes.
 - **config** — `capsa config show` printed the address of the embeddings endpoint, of its fallback and of the reranker as it was written: a key or a password in its user information was shown in clear, where the database's address alone was masked. Every setting whose value is an address is masked as the database's is — under `***` in `config show` and in the address `config check` names, and under the placeholder `<password>` in a redacted `config export`, whose summary names the setting as one to put back. An address without a password is shown and written as it was, and nothing else of the three commands changes.
 - **files** — a file stored again through the door over a Document that stands without its source — an import that met none under `files/<sha256>` — is a change the feed names. Before, the write kept the Document's stamp: the blob was stored alone, the change feed said nothing and an export by `--since` wrote nothing, so a mirror never received the source. Now the Document takes a version and its row names the path, and the window carries the file and the source. A Document that holds its source is as it was: the same file again is no change.
+- **api** — `GET /bundles/{slug}/files/{sha256}` answers a stored source as an attachment for every type
+  but the allow-list's — the console's own: `inline` for `application/pdf`, `image/png`, `image/jpeg`,
+  `image/gif`, `image/webp` and `text/plain`, a PDF, a PNG, a JPEG, a GIF, a WebP and a plain text;
+  `attachment`, named by the hash, for an HTML, an XHTML, an SVG, an XML, any type whose subtype ends in
+  `+xml` — a browser reads it as XML and would run an XHTML's scripts —, a picture of a type the list does
+  not name (a BMP, an AVIF, a TIFF), `application/octet-stream` and any other type, with
+  `X-Content-Type-Options: nosniff` on the answer. A source is anybody's bytes, and a
+  browser navigated to one it runs would run its scripts under the console's origin, where the session cookie
+  is read; the rule no longer relies on the console's own «Open the original». The body, the type and the
+  length are as they were ([SECURITY.md](SECURITY.md), [docs/files.md](docs/files.md)).
 
 ## [0.6.0] - 2026-12-12
 
