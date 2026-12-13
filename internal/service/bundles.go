@@ -161,18 +161,31 @@ func bundlePolicy(tok *store.Token, b *store.Bundle) error {
 // A stored one carries the instant the server made it.
 func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 
-// importTarget is the bundle an import writes into: a stored one — whose metadata the import
-// refreshes when the directory says something else, one request of its own — or a draft that the first
-// concept it stores creates — in a database of its own, made before the first request, when the setting is on. The
-// answer carries the stored id, and says whether a record was written: the bundle changed then. The refresh goes
-// Unawaited: the sequence's one awaited write is the audit row that ends it (store/doc.go). A record that already
-// says what the import would write is not sent — in the home, and in the database of a base of its own.
+// bundleRecord is what a bundle's row carries beside its slug: what an import, a creation or a refresh writes of it.
+type bundleRecord struct {
+	Title       string
+	Description string
+	Version     string
+	Settings    json.RawMessage
+}
+
+// recordOf is a stored bundle's record.
+func recordOf(b *store.Bundle) bundleRecord {
+	return bundleRecord{Title: b.Title, Description: b.Description, Version: b.OKFVersion, Settings: b.Settings}
+}
+
+// importTarget is the bundle an import writes into: a stored one, or a draft that its first stored concept creates
+// — in a database of its own when bases have one, made before the first request. A stored bundle's record is
+// refreshed when the directory says something else, by one request of its own, sent unawaited: the sequence's one
+// awaited write is the audit row that ends it (store/doc.go). The answer says whether a record was written, since
+// the bundle changed then. A record that already says what the import would write is not sent — not in the home,
+// and not in the database of a base of its own.
 //
-// manifest is what the imported index.md states; nil is a file that stated none readably (CAPSA-W008),
-// and a stored bundle then keeps the manifest it had. The defaults take the bundle's away: the store
-// says what the last import's file said.
-func (s *Service) importTarget(ctx context.Context, actor, slug, title, description, version string, manifest *okf.Manifest) (*store.Bundle, bool, error) {
-	b, settings, written, err := s.importRecord(ctx, slug, title, description, version, manifest)
+// manifest is what the imported index.md states. Nil is a file that stated none readably (CAPSA-W008): a stored
+// bundle then keeps the manifest it had. The defaults take the bundle's away — the store says what the last
+// import's file said.
+func (s *Service) importTarget(ctx context.Context, actor, slug string, want bundleRecord, manifest *okf.Manifest) (*store.Bundle, bool, error) {
+	b, rec, written, err := s.importRecord(ctx, slug, want, manifest)
 	if err != nil {
 		return nil, false, err
 	}
@@ -185,24 +198,25 @@ func (s *Service) importTarget(ctx context.Context, actor, slug, title, descript
 		return made, false, err
 	}
 	if written {
-		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, settings, store.Unawaited()); err != nil {
+		if _, err := s.repo.UpsertBundle(ctx, slug, rec.Title, rec.Description, rec.Version, rec.Settings, store.Unawaited()); err != nil {
 			return nil, false, fmt.Errorf("ensure bundle %s: %w", slug, err)
 		}
 	}
-	told, err := s.ownRecord(ctx, b, title, description, version, settings)
+	told, err := s.ownRecord(ctx, b, rec)
 	if err != nil {
 		return nil, false, err
 	}
 	return b, written || told, nil
 }
 
-// importRecord is importTarget's read: the bundle an import stores into — as stored, or a draft when none
-// is — with the settings it keeps there, and whether its own record would be written, which sameRecord
-// says of the title, the description, the version and the manifest. Nothing is written here, and no base
-// is made: a draft stands for a base the import would create, and a plan (import_dry.go) makes no database.
-func (s *Service) importRecord(ctx context.Context, slug, title, description, version string, manifest *okf.Manifest) (b *store.Bundle, settings json.RawMessage, written bool, err error) {
-	if version == "" {
-		version = "0.3"
+// importRecord is the read before an import writes: the bundle it stores into, as stored or as a draft, with the
+// record that would be written of it — its settings made under the manifest kept — and whether that record differs
+// from the stored one (sameRecord). Nothing is written and no base is made: a draft stands for the base an import
+// would create, and a plan (import_dry.go) makes no database.
+func (s *Service) importRecord(ctx context.Context, slug string, want bundleRecord, manifest *okf.Manifest) (b *store.Bundle, rec bundleRecord, written bool, err error) {
+	rec = want
+	if rec.Version == "" {
+		rec.Version = "0.3"
 	}
 	b, err = s.bundle(ctx, slug)
 	switch {
@@ -211,25 +225,25 @@ func (s *Service) importRecord(ctx context.Context, slug, title, description, ve
 		if manifest != nil {
 			kept = storedManifest(manifest)
 		}
-		if settings, err = withManifest(s.bundleSettings(), kept); err != nil {
-			return nil, nil, false, err
+		if rec.Settings, err = withManifest(s.bundleSettings(), kept); err != nil {
+			return nil, bundleRecord{}, false, err
 		}
-		return b, settings, !sameRecord(b, title, description, version, settings), nil
+		return b, rec, !sameRecord(b, rec), nil
 	case !errors.Is(err, ErrNoBundle):
-		return nil, nil, false, err
+		return nil, bundleRecord{}, false, err
 	}
-	if settings, err = withManifest(s.bundleSettings(), storedManifest(manifest)); err != nil {
-		return nil, nil, false, err
+	if rec.Settings, err = withManifest(s.bundleSettings(), storedManifest(manifest)); err != nil {
+		return nil, bundleRecord{}, false, err
 	}
-	return store.DraftBundle(slug, title, description, version, settings), settings, false, nil
+	return store.DraftBundle(slug, rec.Title, rec.Description, rec.Version, rec.Settings), rec, false, nil
 }
 
-// ownRecord tells the row of a base in its own database what an import says of the base, when that row says
-// something else. The service reads the home's row alone; the base's own is the database's record of itself, and
-// is kept in step so the two never disagree. The row is read first, so a record both rows already say is not
-// sent, and a refresh that stopped between the two writes is finished at the next import. It says whether
-// something was written. A base of the home has no row of its own: nothing is asked.
-func (s *Service) ownRecord(ctx context.Context, b *store.Bundle, title, description, version string, settings json.RawMessage) (bool, error) {
+// ownRecord writes a base's record into the row of its own database when that row says something else, and says
+// whether it wrote. The service reads the home's row alone; the base's own row is the database's record of itself,
+// kept in step so the two never disagree. The row is read first, so a record both rows already say is not sent, and
+// a refresh that stopped between the two writes is finished by the next import. A base of the home has no row of
+// its own: nothing is asked.
+func (s *Service) ownRecord(ctx context.Context, b *store.Bundle, rec bundleRecord) (bool, error) {
 	if s.baseStores == nil || b.Database == "" {
 		return false, nil
 	}
@@ -241,23 +255,23 @@ func (s *Service) ownRecord(ctx context.Context, b *store.Bundle, title, descrip
 	if err != nil {
 		return false, fmt.Errorf("read the record of %s in its database: %w", b.Slug, err)
 	}
-	if sameRecord(own, title, description, version, settings) {
+	if sameRecord(own, rec) {
 		return false, nil
 	}
-	if _, err := st.UpsertBundle(ctx, b.Slug, title, description, version, settings, store.Unawaited()); err != nil {
+	if _, err := st.UpsertBundle(ctx, b.Slug, rec.Title, rec.Description, rec.Version, rec.Settings, store.Unawaited()); err != nil {
 		return false, fmt.Errorf("refresh the record of %s in its database: %w", b.Slug, err)
 	}
 	return true, nil
 }
 
-// sameRecord says whether a stored bundle already says what an import would write of it. The settings
-// are read as JSON: another writer may have spaced them another way.
-func sameRecord(b *store.Bundle, title, description, version string, settings json.RawMessage) bool {
-	if b.Title != title || b.Description != description || b.OKFVersion != version {
+// sameRecord says whether a stored bundle already carries a record. The settings are compared as JSON: another
+// writer may have spaced them another way.
+func sameRecord(b *store.Bundle, rec bundleRecord) bool {
+	if b.Title != rec.Title || b.Description != rec.Description || b.OKFVersion != rec.Version {
 		return false
 	}
 	var have, want any
-	if json.Unmarshal(b.Settings, &have) != nil || json.Unmarshal(settings, &want) != nil {
+	if json.Unmarshal(b.Settings, &have) != nil || json.Unmarshal(rec.Settings, &want) != nil {
 		return false
 	}
 	return reflect.DeepEqual(have, want)
@@ -324,7 +338,7 @@ func (s *Service) UpdateBundle(ctx context.Context, actor, slug string, title, d
 		}
 		return nil, fmt.Errorf("update bundle %s: %w", slug, err)
 	}
-	if _, err := s.ownRecord(ctx, stored, stored.Title, stored.Description, stored.OKFVersion, stored.Settings); err != nil {
+	if _, err := s.ownRecord(ctx, stored, recordOf(stored)); err != nil {
 		return nil, fmt.Errorf("the record of %s is changed in the home, and the row of its own database stands as it was: %w", slug, err)
 	}
 	return stored, nil

@@ -254,7 +254,8 @@ func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSourc
 // Nothing is read from the directory inside it: the first write stands after every read.
 func (s *Service) runImport(ctx context.Context, actor string, src *importSource, slug string, opts ImportOptions) (*ImportStats, error) {
 	b := src.bundle
-	bundle, written, err := s.importTarget(ctx, actor, slug, cmp.Or(b.Title, slug), b.Description, b.Version, src.manifest)
+	want := bundleRecord{Title: cmp.Or(b.Title, slug), Description: b.Description, Version: b.Version}
+	bundle, written, err := s.importTarget(ctx, actor, slug, want, src.manifest)
 	if err != nil {
 		return nil, err
 	}

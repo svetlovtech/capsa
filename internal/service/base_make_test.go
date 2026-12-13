@@ -189,7 +189,7 @@ func TestABaseAFirstWriteMakesIsItsOwn(t *testing.T) {
 	audit := mustAudit(t, home, "bundle.create", "fresh-write")
 	assert.Equal(t, "agent", audit.Actor)
 
-	m, written, err := svc.importTarget(ctx, "cli:import", "fresh-import", "Fresh", "An import", "0.3", nil)
+	m, written, err := svc.importTarget(ctx, "cli:import", "fresh-import", bundleRecord{Title: "Fresh", Description: "An import", Version: "0.3"}, nil)
 	require.NoError(t, err)
 	assert.False(t, written, "the making has a row of its own: the import's says what the import changed")
 	assert.False(t, fresh(m))
@@ -206,7 +206,7 @@ func TestABaseAFirstWriteMakesIsItsOwn(t *testing.T) {
 	d, err := off.bundleForWrite(ctx, &store.Token{Name: "agent"}, "draft-off")
 	require.NoError(t, err)
 	assert.True(t, fresh(d), "with the setting off a first write still meets a draft")
-	d, _, err = off.importTarget(ctx, "cli:import", "draft-off", "Fresh", "", "0.3", nil)
+	d, _, err = off.importTarget(ctx, "cli:import", "draft-off", bundleRecord{Title: "Fresh", Version: "0.3"}, nil)
 	require.NoError(t, err)
 	assert.True(t, fresh(d))
 	_, err = home.GetBundle(ctx, "draft-off")
