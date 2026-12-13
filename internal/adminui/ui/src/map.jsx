@@ -277,6 +277,9 @@ export function StarReader({ slug, path, star, lines, nearest = null, onClose, o
     if (heading.current) heading.current.focus()
   }, [])
   const content = field(st.data, 'Content', 'content')
+  // The source is the view's: a Document's hash and reader as the server parsed them, absent for any
+  // other concept.
+  const source = field(st.data, 'Source', 'source')
   const file = splitFile(typeof content === 'string' ? content : '')
   // The time is the star's: the concept's view carries a version and no
   // updated_at. The version is the fetched file's — a writer may have saved a
@@ -355,7 +358,7 @@ export function StarReader({ slug, path, star, lines, nearest = null, onClose, o
       {st.data && (
         <>
           <Frontmatter raw={file.frontmatter} />
-          <Reader body={file.body} frontmatter={file.frontmatter} slug={slug} path={path} />
+          <Reader body={file.body} source={source} slug={slug} path={path} />
         </>
       )}
       <p onClick={onBrowse}>
