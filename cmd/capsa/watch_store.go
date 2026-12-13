@@ -121,7 +121,8 @@ func (c *storeCounts) line(slug string) string {
 // what was written (synced, and the snapshot the archive is packed from), so the folder → the store pass
 // does not send it back. A file the person changed since the last pass is left as it stands, and the
 // store's own copy of what the watch last sent is written nowhere. A failure leaves the cursor where it
-// was: the pass is taken again.
+// was: the pass is taken again. A base that moved into a database of its own after the cursor is refused
+// by the export's door at every cursor below the move: the store's side is then taken whole.
 func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]string) (storeCounts, error) {
 	var c storeCounts
 	since := w.state.Cursor
@@ -143,14 +144,20 @@ func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]strin
 	if c.remote = maps.Clone(w.state.Remote); c.remote == nil {
 		c.remote = map[string]string{}
 	}
-	q := url.Values{keySince: {strconv.FormatInt(since, 10)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.cl.bundleURL(w.slug, "export", q), http.NoBody)
-	if err != nil {
-		return c, fmt.Errorf("the request could not be made: %w", err)
-	}
-	res, err := w.cl.send(req)
+	res, err := w.export(ctx, &since)
 	if err != nil {
 		return c, answered(w.slug, err)
+	}
+	if res.StatusCode == http.StatusConflict {
+		// The base moved into a database of its own after the cursor: what changed before the move is
+		// not in the feed the export reads, and the door refuses every cursor below it — a first sync's
+		// 0 among them. The store's side is taken whole, as a lost state's is: the export with no
+		// cursor, compared file by file. The rows read since the cursor are all the feed has of the
+		// base — a change before the move has none, and a conflict of it is written without one.
+		_ = res.Body.Close()
+		if res, err = w.export(ctx, nil); err != nil {
+			return c, answered(w.slug, err)
+		}
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
@@ -178,6 +185,20 @@ func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]strin
 	c.cursor = h.Cursor
 	w.state.Cursor, w.state.Remote = h.Cursor, c.remote
 	return c, nil
+}
+
+// export asks the base's export: since a cursor, or whole when since is nil — the route's own whole
+// export, which no move of the base refuses.
+func (w *watch) export(ctx context.Context, since *int64) (*http.Response, error) {
+	q := url.Values{}
+	if since != nil {
+		q.Set(keySince, strconv.FormatInt(*since, 10))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.cl.bundleURL(w.slug, "export", q), http.NoBody)
+	if err != nil {
+		return nil, fmt.Errorf("the request could not be made: %w", err)
+	}
+	return w.cl.send(req)
 }
 
 // readFeed reads the change feed of the watched base since the cursor, a page at a time. It answers the
@@ -323,21 +344,23 @@ const watchConflictMark = "<!-- capsa: the store's version of "
 
 // writeConflict puts the store's version of a file beside the person's, as <name>.conflict.md — the first
 // free name when one stands that is not the watch's own. Its first line says whose change it was and
-// when: the feed's actor and time, a name and never a secret.
+// when: the feed's actor and time, a name and never a secret. A change no row names — one before a move
+// of the base, or one a row of the whole bundle carries — is said as made before this pass.
 func (w *watch) writeConflict(name string, row *change, data []byte) error {
-	who, when := "the store", "before the first sync"
+	who, when := "the store", ""
 	if row != nil {
 		if who = row.Actor; who == "" {
 			who = "the store"
 		}
 		if when = row.At.UTC().Format(time.RFC3339); row.At.IsZero() {
-			when = "before this pass"
+			when = ""
 		}
-	} else if !w.fresh {
-		when = "before this pass"
 	}
-	text := fmt.Sprintf("%s%s, as %s changed it at %s. The version that was in the folder went to the store; delete this file when it is read. -->\n%s",
-		watchConflictMark, name, who, when, data)
+	line := fmt.Sprintf("%s%s, as %s changed it before this pass.", watchConflictMark, name, who)
+	if when != "" {
+		line = fmt.Sprintf("%s%s, as %s changed it at %s.", watchConflictMark, name, who, when)
+	}
+	text := line + " The version that was in the folder went to the store; delete this file when it is read. -->\n" + string(data)
 	to := strings.TrimSuffix(name, ".md") + watchConflict
 	for i := 2; ; i++ {
 		ours, err := w.ownConflict(to)

@@ -742,7 +742,8 @@ since the cursor the state keeps, and when it names the watched base one export 
 unpacked a file at a time — a file whose bytes differ is written as an editor saves, atomically; the
 same bytes are nothing. A concept deleted in the store keeps its file, and with --prune takes it to
 .trash/ — made when absent, never erased. With no state file the first pass is a whole export,
-compared file by file.
+compared file by file — and so is a pass after the base moved into a database of its own: the export's
+door refuses every cursor below the move, and the watch asks the export whole.
 
 A conflict is a file changed on both sides — in the folder since the last pass, and in the store since
 the cursor. The store's version is written to name.conflict.md beside, its first line saying whose

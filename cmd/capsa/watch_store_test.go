@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -221,5 +222,80 @@ func TestWatchTakesFromTheStore(t *testing.T) {
 		after, ok := stateOf(t, st.statePath())
 		require.True(t, ok)
 		assert.Equal(t, before, after, "the state is kept: the pass is taken again")
+	})
+}
+
+// A base that moved into a database of its own: the export's door refuses every cursor below the move — a
+// state's and a first sync's 0 alike — since what changed before the move is not in the feed it reads. The
+// watch takes the store's side whole, as a lost state's: what changed before the move is written, a file
+// the person changed is a conflict as anywhere, and from there the cursor stands above the move.
+func TestWatchTakesTheStoreWholeAfterTheBaseMoved(t *testing.T) {
+	t.Run("a state's cursor below the move: what changed before it is written", func(t *testing.T) {
+		st := syncSetup(t)
+		st.door.hold(t, map[string]string{"c.md": newInStore}, nil)
+		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		require.Equal(t, exitOK, code, out.stderr)
+		before, _ := stateOf(t, st.statePath())
+		require.NotZero(t, before.Cursor, "the state's cursor stands at a head")
+		st.door.mu.Lock()
+		st.door.exports = nil
+		st.door.mu.Unlock()
+		st.door.hold(t, map[string]string{"a.md": byAgent}, nil)
+		st.door.move()
+		code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		require.Equal(t, exitOK, code, out.stderr)
+		assert.Contains(t, out.stderr, "from the store 1 written, 0 conflicts, 0 left, 0 taken to .trash/")
+		got, _ := st.textOf(t, "a.md")
+		assert.Equal(t, byAgent, got)
+		assert.Equal(t, []string{strconv.FormatInt(before.Cursor, 10), ""}, st.door.exports,
+			"the cursor is refused; the export is asked again whole, with no cursor")
+		after, ok := stateOf(t, st.statePath())
+		require.True(t, ok)
+		assert.Greater(t, after.Cursor, before.Cursor, "the cursor is the head of the whole export")
+		// The pass after asks no export: the cursor stands above the move and nothing changed.
+		st.door.mu.Lock()
+		st.door.exports = nil
+		st.door.mu.Unlock()
+		code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		require.Equal(t, exitOK, code, out.stderr)
+		assert.Empty(t, st.door.exports)
+		assert.NotContains(t, out.stderr, "from the store")
+		st.close()
+	})
+	t.Run("a file changed on both sides is a conflict, without a row to name the change", func(t *testing.T) {
+		st := syncSetup(t)
+		st.door.hold(t, map[string]string{"c.md": newInStore}, nil)
+		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		require.Equal(t, exitOK, code, out.stderr)
+		st.put(t, map[string]string{"a.md": byPerson})
+		st.door.hold(t, map[string]string{"a.md": byAgent}, nil)
+		st.door.move()
+		code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		require.Equal(t, exitOK, code, out.stderr)
+		assert.Contains(t, out.stderr, "from the store 0 written, 1 conflicts, 0 left")
+		got, _ := st.textOf(t, "a.md")
+		assert.Equal(t, byPerson, got, "the person sees their file as they left it")
+		beside, there := st.textOf(t, "a.conflict.md")
+		require.True(t, there)
+		assert.True(t, strings.HasPrefix(beside, watchConflictMark+"a.md, as the store changed it before this pass."), "the change is before the move: no row names it")
+		assert.True(t, strings.HasSuffix(beside, "-->\n"+byAgent))
+		puts := st.door.putsOf()
+		require.Len(t, puts, 1, "the folder's version goes through the concept's door alone")
+		assert.Equal(t, byPerson, puts[0].content)
+		assert.Nil(t, puts[0].version, "no row names the version the store stands at")
+		st.close()
+	})
+	t.Run("a first sync, with no state", func(t *testing.T) {
+		st := watchSetup(t)
+		st.door.hold(t, map[string]string{"c.md": newInStore}, nil)
+		st.door.move()
+		code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+		require.Equal(t, exitOK, code, out.stderr)
+		assert.Contains(t, out.stderr, "from the store 1 written, 0 conflicts, 0 left")
+		got, there := st.textOf(t, "c.md")
+		require.True(t, there)
+		assert.Equal(t, newInStore, got)
+		assert.Equal(t, []string{"0", ""}, st.door.exports, "the whole export's 0 is refused too; the export is asked with no cursor")
+		st.close()
 	})
 }

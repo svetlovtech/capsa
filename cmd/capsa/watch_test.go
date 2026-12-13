@@ -58,6 +58,18 @@ type watchDoor struct {
 	vers      map[string]int
 	puts      []doorPut
 	putRefuse int
+	// moved, when set, is the number of the base's move into a database of its own: the export's door
+	// refuses a cursor below it, as the route does.
+	moved int64
+}
+
+// move stands for the base's move into a database of its own, at the head of the feed.
+func (d *watchDoor) move() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.head++
+	d.moved = d.head
+	d.rows = append(d.rows, change{Cursor: d.head, At: time.Now(), Kind: "bundle.migrate", Actor: "cli:migrate-bases", Bundle: "kb"})
 }
 
 // doorPut is one request of the concept's door as the stand read it.
@@ -176,9 +188,13 @@ func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
 		d.feeds = append(d.feeds, r.URL.Query().Encode())
 	}
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	feed := since
+	if feed < d.moved {
+		feed = d.moved - 1 // a moved base's feed: the move's row and what came after it
+	}
 	var rows []change
 	for _, c := range d.rows {
-		if c.Cursor > since {
+		if c.Cursor > feed {
 			rows = append(rows, c)
 		}
 	}
@@ -199,12 +215,19 @@ func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
 	if since == 0 {
 		store = d.store // a whole export
 	}
-	head, own := d.head, d.own
+	head, own, moved := d.head, d.own, d.moved
 	d.mu.Unlock()
 	if own != 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(own)
 		_, _ = fmt.Fprintf(w, `{"detail":%q}`, "the store's side is not answered")
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/export") && r.URL.Query().Has("since") && since < moved {
+		// The route's refusal of a cursor below the base's move.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = fmt.Fprintf(w, `{"detail":"capsa: the base moved into a database of its own after the cursor: the base kb moved at %d and the cursor is %d"}`, moved, since)
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/changes") {
@@ -700,7 +723,7 @@ func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
 	assert.Contains(t, out.stderr, "from the store 0 written, 1 conflicts, 0 left")
 	beside, there := st.textOf(t, "a.conflict.md")
 	require.True(t, there)
-	assert.Contains(t, beside, "a.md, as the store changed it at before this pass.")
+	assert.Contains(t, beside, "a.md, as the store changed it before this pass.")
 	assert.True(t, strings.HasSuffix(beside, "-->\n"+byAgent))
 	puts = st.door.putsOf()
 	require.Len(t, puts, 1)

@@ -22,14 +22,14 @@ func TestWatchConflictFileIsNeverWrittenOverAPersons(t *testing.T) {
 
 	got, there = st.textOf(t, "notes/d.2.conflict.md")
 	require.True(t, there)
-	assert.Contains(t, got, "notes/d.md, as mcp:agent changed it at ")
+	assert.Contains(t, got, "notes/d.md, as mcp:agent changed it before this pass.") // the row names who, not when
 	assert.True(t, len(got) < 300)
 
 	// The watch's own is written over, with the later change.
 	row.Actor, row.Version = "admin:alice", 4
 	require.NoError(t, w.writeConflict("notes/d.md", row, []byte("later\n")))
 	got, _ = st.textOf(t, "notes/d.2.conflict.md")
-	assert.Contains(t, got, "as admin:alice changed it at")
+	assert.Contains(t, got, "as admin:alice changed it before this pass.")
 	assert.True(t, strings.HasSuffix(got, "-->\nlater\n"))
 	got, _ = st.textOf(t, "notes/d.conflict.md")
 	assert.Equal(t, "the store's version of a note\n", got)
@@ -37,7 +37,7 @@ func TestWatchConflictFileIsNeverWrittenOverAPersons(t *testing.T) {
 	// A row the feed does not name — a first sync — says so and names nobody.
 	require.NoError(t, w.writeConflict("a.md", nil, []byte("first\n")))
 	got, _ = st.textOf(t, "a.conflict.md")
-	assert.Contains(t, got, "a.md, as the store changed it at before the first sync.")
+	assert.Contains(t, got, "a.md, as the store changed it before this pass.")
 	// Nothing of it reaches a state: the state names a concept's files alone.
 	_, stood := stateOf(t, st.statePath())
 	assert.False(t, stood)
