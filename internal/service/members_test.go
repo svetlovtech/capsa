@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -207,4 +208,96 @@ func TestTheRecordAndTheDeletionOfABaseByAnOwner(t *testing.T) {
 	for _, actor := range append(updatedBy, deletedBy...) {
 		assert.Contains(t, []string{ownerActor, adminActor}, actor)
 	}
+}
+
+// What a client reads of a member's refusals, as the service answers them: a request at fault in every way is
+// answered by the first fault the door reads, and one fault mended at a time by the next — the texts stand
+// here whole. A grant is read in this order: the standing, the level, the tool groups, the login, the base, an
+// administrator's account, an owner's hand. A removal reads the standing, the login, the base, an
+// administrator's account, then the store's own refusals as they are.
+func TestTheMembersRefusalsReadAsTheyDo(t *testing.T) {
+	svc, _ := newService(t, nil)
+	ctx := t.Context()
+	const owner = "user:owner"
+	for _, slug := range []string{"docs", "ops"} {
+		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
+		require.NoError(t, err)
+	}
+	_, err := svc.AddUserAs(ctx, "cli:user", "owner", testPassword, RoleUser, []string{"ops:owner"})
+	require.NoError(t, err)
+	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"docs:read"})
+	require.NoError(t, err)
+	_, err = svc.AddUser(ctx, "cli:user", "ada", testPassword)
+	require.NoError(t, err)
+
+	_, err = svc.SetMemberGrant(ctx, "user:amy", "ghost", "bad login!", "boss", []string{"nope"}, BelowOwner)
+	require.EqualError(t, err, `capsa: the management of a base is an owner's and an administrator's`)
+	_, err = svc.SetMemberGrant(ctx, owner, "ghost", "bad login!", "boss", []string{"nope"}, Owner)
+	require.EqualError(t, err, `capsa: a level is read, write or owner, not "boss"`)
+	_, err = svc.SetMemberGrant(ctx, owner, "ghost", "bad login!", LevelWrite, []string{"nope"}, Owner)
+	require.EqualError(t, err, `capsa: a tool group is memory, tasks, lint, core or literal, not "nope"`)
+	_, err = svc.SetMemberGrant(ctx, owner, "ghost", "bad login!", LevelWrite, nil, Owner)
+	require.EqualError(t, err, `capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
+	_, err = svc.SetMemberGrant(ctx, owner, "ghost", "amy", LevelWrite, nil, Owner)
+	require.EqualError(t, err, `capsa: bundle not found: ghost`)
+	_, err = svc.SetMemberGrant(ctx, owner, "", "amy", LevelWrite, nil, Owner)
+	require.EqualError(t, err, `capsa: bundle not found`)
+	_, err = svc.SetMemberGrant(ctx, owner, "ops", "ada", LevelWrite, nil, Owner)
+	require.EqualError(t, err, `capsa: an administrator's account is not made a member: ada`)
+	_, err = svc.SetMemberGrant(ctx, owner, "ops", "amy", LevelOwner, nil, Owner)
+	require.EqualError(t, err, `capsa: an owner's hand does not reach this grant: the level owner is an administrator's to give`)
+	_, err = svc.SetMemberGrant(ctx, owner, "ops", "owner", LevelWrite, nil, Owner)
+	require.EqualError(t, err, `capsa: an owner's hand does not reach this grant: the grant of owner on ops stands at owner`)
+
+	require.EqualError(t, svc.RemoveMember(ctx, "user:amy", "ghost", "bad login!", BelowOwner),
+		`capsa: the management of a base is an owner's and an administrator's`)
+	require.EqualError(t, svc.RemoveMember(ctx, owner, "ghost", "bad login!", Owner),
+		`capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
+	require.EqualError(t, svc.RemoveMember(ctx, owner, "ghost", "amy", Owner), `capsa: bundle not found: ghost`)
+	require.EqualError(t, svc.RemoveMember(ctx, owner, "ops", "ada", Owner), `capsa: an administrator's account is not made a member: ada`)
+	require.EqualError(t, svc.RemoveMember(ctx, owner, "ops", "owner", Owner),
+		`capsa: an owner's hand does not reach this grant: the grant stands at owner`)
+	// A member's last base: the store's refusal stands as the store words it, unwrapped by the service.
+	err = svc.RemoveMember(ctx, owner, "docs", "amy", Owner)
+	require.ErrorIs(t, err, store.ErrUserNoBundle)
+
+	_, err = svc.BundleMembers(ctx, "ghost")
+	require.EqualError(t, err, `capsa: bundle not found: ghost`)
+	_, err = svc.BundleTokens(ctx, "ghost")
+	require.EqualError(t, err, `capsa: bundle not found: ghost`)
+}
+
+// The rows of a member, key by key: the base, the login as it is stored, and a grant as a command prints it.
+func TestTheMembersRowsCarryTheirDetailKeyByKey(t *testing.T) {
+	lastOf := func(repo store.Store, action string) map[string]any {
+		for _, row := range recentRows(t, repo, 50) {
+			if row.Action != action {
+				continue
+			}
+			var detail map[string]any
+			require.NoError(t, json.Unmarshal(row.Detail, &detail))
+			return detail
+		}
+		require.FailNow(t, "no row of "+action)
+		return nil
+	}
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	for _, slug := range []string{"docs", "ops"} {
+		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
+		require.NoError(t, err)
+	}
+	_, err := svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"docs"})
+	require.NoError(t, err)
+	_, err = svc.AddUser(ctx, "cli:user", "ada", testPassword)
+	require.NoError(t, err)
+
+	_, err = svc.SetMemberGrant(ctx, "user:ada", "ops", " Amy ", LevelRead, []string{"tasks"}, Administrator)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"slug": "ops", "login": "amy", "bundles": []any{"ops:read:tasks"}}, lastOf(repo, store.ActionMemberSet))
+	_, err = svc.SetMemberGrant(ctx, "user:ada", "ops", "amy", LevelOwner, nil, Administrator)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"slug": "ops", "login": "amy", "bundles": []any{"ops:owner"}}, lastOf(repo, store.ActionMemberSet))
+	require.NoError(t, svc.RemoveMember(ctx, "user:ada", "docs", "amy", Administrator))
+	assert.Equal(t, map[string]any{"slug": "docs", "login": "amy"}, lastOf(repo, store.ActionMemberRemove))
 }
