@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"time"
 	"unicode"
 
 	"github.com/pgvector/pgvector-go"
@@ -259,12 +258,7 @@ func (b *stmt) hits(ctx context.Context, q querier, op string) ([]store.Hit, err
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return nil, fmt.Errorf("%s: a concept's data: %w", op, err)
 		}
-		h.Title, h.Description, h.TrustTier = d.Title, d.Description, d.TrustTier
-		if d.StaleAfter != nil {
-			at := time.UnixMilli(*d.StaleAfter).UTC()
-			h.StaleAfter = &at
-		}
-		h.StaleMalformed = d.StaleMalformed
+		h.Title, h.Description, h.TrustTier, h.StaleAfter, h.StaleMalformed = d.head()
 		h.Score = float32(score)
 		hits = append(hits, h)
 	}

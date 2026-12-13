@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -144,8 +145,7 @@ var errRelinkStale = errors.New("the source was rewritten since its file was rea
 //
 // The send options are not read: every source is its own transaction, and a transaction is awaited or undone.
 func (s *Store) RelinkTo(ctx context.Context, src store.RelinkSource, links []store.LinkInput, _ ...store.SendOption) (edges int, relinked bool, err error) {
-	kinds, targets := linkRows(src.Key, links)
-	paths := linkPaths(links)
+	kinds, targets, paths := linkRows(src.Key, links)
 	if paths == nil {
 		paths = []string{}
 	}
@@ -188,10 +188,10 @@ func (s *Store) RelinkTo(ctx context.Context, src store.RelinkSource, links []st
 		}
 		made, err := tx.ExecContext(ctx, `INSERT INTO links (src_id, dst_id, kind)
 			SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target`, id, targets, kinds)
+		n, err := rowsMoved(made, err)
 		if err != nil {
-			return mapErr(err)
+			return err
 		}
-		n, _ := made.RowsAffected()
 		edges = int(n)
 		return nil
 	})
@@ -205,12 +205,14 @@ func (s *Store) RelinkTo(ctx context.Context, src store.RelinkSource, links []st
 	return edges, true, nil
 }
 
-// linkRows is the links as the statement inserts them: a link twice is one edge, and a target is named by its key —
-// the source's bundle and the path.
-func linkRows(sourceKey string, links []store.LinkInput) (kinds, targets []string) {
+// linkRows is one walk of a concept's links: the edges the relink's statement inserts — a link twice is one edge,
+// and a target is named by its key, the source's bundle and the path — in the order of the links, and the distinct
+// paths they name, sorted. A write stores the paths with the concept; the relink makes the edges.
+func linkRows(sourceKey string, links []store.LinkInput) (kinds, targets, paths []string) {
 	seen := make(map[string]bool, len(links))
 	slug, _, _ := strings.Cut(sourceKey, "/")
 	for _, l := range links {
+		paths = append(paths, l.Path)
 		k := l.Kind + "\x00" + l.Path
 		if seen[k] {
 			continue
@@ -218,7 +220,8 @@ func linkRows(sourceKey string, links []store.LinkInput) (kinds, targets []strin
 		seen[k] = true
 		kinds, targets = append(kinds, l.Kind), append(targets, slug+"/"+l.Path)
 	}
-	return kinds, targets
+	slices.Sort(paths)
+	return kinds, targets, slices.Compact(paths)
 }
 
 // RelinkBundle is the relink pass of a bundle: every source RelinkSources lists is linked again from the links that
