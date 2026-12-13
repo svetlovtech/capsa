@@ -3,7 +3,9 @@ package service
 import (
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -112,4 +114,90 @@ func TestANameHeldByAnOldRevokedTokenIsFreedByTheCreate(t *testing.T) {
 
 	_, _, err = svc.CreateToken(ctx, "admin", "agent", nil, nil)
 	require.ErrorIs(t, err, ErrExists, "the name is the new token's now")
+}
+
+// What a client reads of a refused token request, as each door answers it: the installation's create, the mint
+// for the installation and the mint for an account. A request at fault in every way is answered by the first
+// fault the door reads, and one fault mended at a time by the next — the texts stand here whole, and the
+// request is read in the order the create reads it: the name, the scopes, the tool groups, the moment, the base.
+// The mint for an account reads the account first.
+func TestATokenRequestsRefusalsReadAsTheyDo(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	ops, err := svc.CreateBundle(ctx, "admin", "ops", "", "")
+	require.NoError(t, err)
+	bob, err := repo.CreateUserAs(ctx, "bob", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelRead}}, nil)
+	require.NoError(t, err)
+	_, _, err = svc.CreateToken(ctx, "admin", "held", nil, nil)
+	require.NoError(t, err)
+	admin := &store.Session{UserID: "root", UserLogin: "root", Role: store.RoleAdmin}
+	doors := map[string]func(r *MintRequest) error{
+		"the installation's create": func(r *MintRequest) error {
+			_, _, err := svc.CreateTokenWithExpiry(ctx, "admin", r.Name, r.Scopes, r.Bundles, r.Tools, r.ExpiresAt)
+			return err
+		},
+		"the mint for the installation": func(r *MintRequest) error {
+			_, _, err := svc.MintToken(ctx, nil, "admin", r)
+			return err
+		},
+		"the mint for an account": func(r *MintRequest) error {
+			r.For = bob.Login
+			_, _, err := svc.MintToken(ctx, admin, "admin", r)
+			return err
+		},
+	}
+	past := time.Now().Add(-time.Hour)
+	every := MintRequest{Name: " ", Scopes: []string{"skills", "root"}, Tools: []string{"nope"}, Bundles: []string{"ghost"}, ExpiresAt: &past}
+	chain := []struct {
+		mended string
+		do     func(r *MintRequest)
+		want   string
+	}{
+		{"nothing", func(*MintRequest) {},
+			`invalid token name: token name must be 1..100 characters, got ""`},
+		{"the name", func(r *MintRequest) { r.Name = "x" },
+			`capsa: unknown scope: "root"`},
+		{"the scopes", func(r *MintRequest) { r.Scopes = nil },
+			`invalid tool group: "nope" (memory, tasks, lint, core, literal)`},
+		{"the tool groups", func(r *MintRequest) { r.Tools = nil },
+			`capsa: a time must be RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00, or a full date, as 2026-11-01: a token's expires_at must be a moment still to come`},
+		{"the moment", func(r *MintRequest) { r.ExpiresAt = nil },
+			`capsa: bundle not found: ghost`},
+	}
+	alike := []struct {
+		name string
+		req  MintRequest
+		want string
+	}{
+		{"a name in the form of a revoked token", MintRequest{Name: "x" + store.RevokedMark + "0123abcd"},
+			`invalid token name: "x` + store.RevokedMark + `0123abcd" ends in "#revoked-" and eight characters of an id, the form of a revoked token`},
+		{"a name past a hundred characters", MintRequest{Name: strings.Repeat("n", 101)},
+			`invalid token name: token name must be 1..100 characters, got "` + strings.Repeat("n", 101) + `"`},
+		{"the scope that left", MintRequest{Name: "x", Scopes: []string{"skills"}},
+			`capsa: unknown scope: "skills" (the skills scope was removed: Skills left capsa)`},
+		{"a name a live token has", MintRequest{Name: "held"},
+			`capsa: already exists: token name "held" is taken by a live token: revoke it or choose another name`},
+	}
+	for door, refuse := range doors {
+		t.Run(door, func(t *testing.T) {
+			for i, c := range chain {
+				req := every
+				for _, step := range chain[:i+1] {
+					step.do(&req)
+				}
+				require.EqualError(t, refuse(&req), c.want, "at fault in every way, %s mended", c.mended)
+			}
+			for _, c := range alike {
+				req := c.req
+				require.EqualError(t, refuse(&req), c.want, c.name)
+			}
+		})
+	}
+	_, _, err = svc.MintToken(ctx, admin, "admin", &MintRequest{For: "nobody", Name: " "})
+	require.EqualError(t, err, `mint token: get user by login: capsa: not found`, "the account is read before the request")
+	_, _, err = svc.MintToken(ctx, admin, "admin", &MintRequest{For: "no body", Name: " "})
+	require.EqualError(t, err, `mint token: capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 7 bytes`)
+	listed, err := svc.ListTokens(ctx)
+	require.NoError(t, err)
+	assert.Len(t, listed, 1, "a refused request writes no token")
 }

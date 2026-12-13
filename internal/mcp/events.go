@@ -165,7 +165,7 @@ func (s *Server) poll(ctx context.Context, in *eventsPollParams) (*eventsPollRes
 	if in.Name != EventMemoryChanged {
 		return nil, eventsError(codeNotFound, map[string]string{"kind": "event"})
 	}
-	since, err := feedCursor(in.Cursor)
+	since, cursor, err := pollCursor(in.Cursor)
 	if err != nil {
 		return nil, err
 	}
@@ -173,28 +173,63 @@ func (s *Server) poll(ctx context.Context, in *eventsPollParams) (*eventsPollRes
 	if in.Arguments != nil {
 		bundle = in.Arguments.Bundle
 	}
-	out, err := s.pollPage(ctx, tok, bundle, since, in.MaxEvents)
-	if errors.Is(err, service.ErrNoBundle) {
+	out, err := s.pollPage(ctx, tok, bundle, since, cursor, in.MaxEvents)
+	switch {
+	case errors.Is(err, service.ErrNoBundle):
 		// A bundle the token may not read answers as an unknown one, as on every read.
 		return nil, eventsError(codeForbidden, map[string]string{"reason": "bundle"})
+	case errors.Is(err, service.ErrFeedBareSince):
+		// Over several logs a number other than 0 names no log: a cursor this server did not issue, as one that does not decode.
+		return nil, eventsError(jsonrpc.CodeInvalidParams, nil)
 	}
 	return out, err
 }
 
+// pollCursor reads the cursor of events/poll as the feed's: null and absent
+// are no cursor — the baseline, at every head; digits are a number of one log,
+// the home's, or 0 — the beginning of every log; anything else is the text of
+// a position over several logs, as the page before answered it. A cursor that
+// is neither is refused as not issued: InvalidParams.
+func pollCursor(raw *string) (since *int64, cursor string, err error) {
+	if raw == nil {
+		return nil, "", nil
+	}
+	if seq, ok := feedNumber(*raw); ok {
+		return &seq, "", nil
+	}
+	if _, err := service.ReadFeedPosition(*raw); err != nil {
+		return nil, "", eventsError(jsonrpc.CodeInvalidParams, nil)
+	}
+	return nil, *raw, nil
+}
+
+// pageCursor is where a page of the feed stands: the position its next_cursor
+// names over several logs, a number of one log otherwise.
+func pageCursor(page *service.ChangePage) string {
+	if page.NextCursor != "" {
+		return page.NextCursor
+	}
+	return feedCursorText(page.Next)
+}
+
 // pollPage is one page of the feed as events/poll answers it: the changes after
-// since, oldest first, cut to the byte budget like any list. A page cut by the
-// budget ends after its last row kept, and more follows.
-func (s *Server) pollPage(ctx context.Context, tok *store.Token, bundle string, since *int64, limit int) (*eventsPollResult, error) {
-	page, err := s.svc.Changes(ctx, tok, since, bundle, limit)
+// the cursor, oldest first, cut to the byte budget like any list. A page cut
+// by the budget ends after its last row kept, and more follows. Over several
+// logs the page is the feed's own — every log the token may read — and its
+// cursor the position after the rows kept; over one log the page and its
+// cursor are as they always were.
+func (s *Server) pollPage(ctx context.Context, tok *store.Token, bundle string, since *int64, cursor string, limit int) (*eventsPollResult, error) {
+	page, err := s.svc.ChangesCursor(ctx, tok, since, cursor, bundle, "", limit)
 	if err != nil {
 		return nil, fmt.Errorf("events/poll: %w", err)
 	}
 	out := &eventsPollResult{
-		ResultType: resultComplete, Events: []eventOccurrence{}, Cursor: feedCursorText(page.Next),
+		ResultType: resultComplete, Events: []eventOccurrence{}, Cursor: pageCursor(page),
 		HasMore: page.HasMore, NextPollMs: int(heartbeatInterval / time.Millisecond),
 	}
+	overLogs := overSeveralLogs(bundle, page)
 	for i := range page.Changes {
-		out.Events = append(out.Events, occurrenceOf(&page.Changes[i]))
+		out.Events = append(out.Events, occurrenceOf(&page.Changes[i], overLogs))
 	}
 	whole := len(out.Events)
 	kept := fitRows(s, out.Events, func(kept []eventOccurrence) any {
@@ -208,42 +243,64 @@ func (s *Server) pollPage(ctx context.Context, tok *store.Token, bundle string, 
 		return nil, fmt.Errorf("events/poll: the byte budget (%d bytes) cannot hold one change's row; raise CAPSA_MCP_MAX_RESULT_BYTES", s.opts.MaxResultBytes)
 	default:
 		out.Cursor, out.HasMore = feedCursorText(kept[len(kept)-1].Data.Cursor), true
+		after, err := page.CursorAfter(len(kept))
+		if err != nil {
+			return nil, fmt.Errorf("events/poll: the page's continuation: %w", err)
+		}
+		if after != "" {
+			out.Cursor = after
+		}
 	}
 	return out, nil
 }
 
-// occurrenceOf is a row of the feed as one event: the row's seq is the event's
-// id, the upstream's own identifier.
-func occurrenceOf(c *service.Change) eventOccurrence {
+// occurrenceOf is a row of the feed as one event. Over one log the event's id
+// is the row's seq, the upstream's own identifier, as it always was. Over
+// several logs one number stands in several logs, and the id is the log's name,
+// eventLogSeparator and the row's number in it — ":13" for a row of the home's,
+// whose log has no name, as in log; "b_ops_9f1c2e3:8" for a base's —: two rows
+// under one number are two events with two ids, and a client that discards
+// duplicates keeps one of each id.
+func occurrenceOf(c *service.Change, overLogs bool) eventOccurrence {
+	id := feedCursorText(c.Cursor)
+	if overLogs {
+		id = c.Log + eventLogSeparator + id
+	}
 	return eventOccurrence{
-		EventID: feedCursorText(c.Cursor), Name: EventMemoryChanged,
+		EventID: id, Name: EventMemoryChanged,
 		Timestamp: c.At.UTC().Format(time.RFC3339Nano), Data: *c,
 	}
+}
+
+// eventLogSeparator stands between a log's name and a row's number in an
+// eventId over several logs. A database's name is of a-z, 0-9 and _ alone, so
+// the name ends at the first of it.
+const eventLogSeparator = ":"
+
+// overSeveralLogs says whether a page of the feed spans several logs: no base
+// named, and a position answered. A base named is one log's — in a database of
+// its own too, where its page answers a position as well — and there the id of
+// a row is its number.
+func overSeveralLogs(bundle string, page *service.ChangePage) bool {
+	return bundle == "" && page.NextCursor != ""
 }
 
 // feedCursorText is a position of the feed as the client carries it.
 func feedCursorText(seq int64) string { return strconv.FormatInt(seq, 10) }
 
-// feedCursor reads a cursor as the feed's: the audit row's seq as digits. Null
-// and absent are nil: the head, from now.
-func feedCursor(raw *string) (*int64, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	text := *raw
+// feedNumber reads a cursor that is a number of one log: digits alone, at most
+// eighteen. ok is false for any other text.
+func feedNumber(text string) (int64, bool) {
 	if text == "" || len(text) > 18 {
-		return nil, eventsError(jsonrpc.CodeInvalidParams, nil)
+		return 0, false
 	}
 	for _, c := range []byte(text) {
 		if c < '0' || c > '9' {
-			return nil, eventsError(jsonrpc.CodeInvalidParams, nil)
+			return 0, false
 		}
 	}
 	seq, err := strconv.ParseInt(text, 10, 64)
-	if err != nil {
-		return nil, eventsError(jsonrpc.CodeInvalidParams, nil)
-	}
-	return &seq, nil
+	return seq, err == nil
 }
 
 // eventsError is the JSON-RPC error an events/* request is refused with: the
