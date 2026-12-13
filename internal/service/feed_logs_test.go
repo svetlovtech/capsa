@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -122,7 +122,7 @@ func TestAPageOverSeveralLogsIsFollowedToItsEnd(t *testing.T) {
 	ctx := t.Context()
 	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
 	for _, limit := range []int{1, 2, 3, 5, 100} {
-		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			from, cursor, got, more := int64(0), "", []string{}, true
 			since := &from
 			for pages := 0; more; pages++ {
