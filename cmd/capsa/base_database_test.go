@@ -223,6 +223,22 @@ func TestWithTheSettingOnInitStandsTheTemplateByTheRightsOfItsRole(t *testing.T)
 	require.Equal(t, exitOK, code, stderr)
 	assert.Equal(t, initTemplateStood, doc.Database.Template)
 	assert.Equal(t, "capsa", templateOwner())
+
+	// The run leaves nothing the next test's cleanup stumbles on. A copy of the template keeps the owner of what it
+	// copies: this one is the superuser's, and still holds the role's tables — the server refuses DROP ROLE while
+	// one of them stands, wherever the copy was made. The fixture drops every database where the role owns
+	// something before the role.
+	const copyName = "capsa_template_copy_of_the_superuser"
+	t.Cleanup(func() { dropDatabases(t, admin, copyName) })
+	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE "`+copyName+`" TEMPLATE "`+store.TemplateDatabase+`"`)
+	require.NoError(t, err)
+	dropInitNames(t, admin)
+	stands, err = hasDatabase(t, admin, copyName)
+	require.NoError(t, err)
+	assert.False(t, stands, "the copy of the template is dropped before the role")
+	var roles int
+	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_roles WHERE rolname = 'capsa'`).Scan(&roles))
+	assert.Zero(t, roles, "the role is dropped once nothing of its stands")
 }
 
 // hasDatabase says whether a database of the name stands on the server the pool reaches.
@@ -233,10 +249,19 @@ func hasDatabase(t *testing.T, db *sql.DB, name string) (bool, error) {
 	return stands, err
 }
 
-// ownedDatabases names the databases a role owns on the server the pool reaches.
+// ownedDatabases names the databases where a role owns something on the server the pool reaches: the database
+// itself, or an object in it. A copy of a template keeps the owner of what it copies, so a base's database made
+// from a template the role stood holds the role's tables whoever made the copy — and the server refuses DROP ROLE
+// while one object of the role's stands in any database (PostgreSQL 17.12, the pinned image, 2026-12-13).
 func ownedDatabases(t *testing.T, db *sql.DB, role string) []string {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(), `SELECT datname FROM pg_database WHERE pg_get_userbyid(datdba) = $1`, role)
+	rows, err := db.QueryContext(context.Background(), `
+		SELECT d.datname
+		FROM (SELECT oid FROM pg_roles WHERE rolname = $1) AS r
+		JOIN pg_database AS d
+		  ON d.datdba = r.oid OR d.oid IN (SELECT s.dbid FROM pg_shdepend AS s
+		                                  WHERE s.refclassid = 'pg_authid'::regclass AND s.refobjid = r.oid AND s.deptype = 'o')
+		ORDER BY d.datname`, role)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
 	var owned []string
@@ -249,8 +274,9 @@ func ownedDatabases(t *testing.T, db *sql.DB, role string) []string {
 	return owned
 }
 
-// dropInitNames drops what capsa init leaves on a server as a superuser — every database the role it makes owns, the role,
-// and the template — so a run meets nothing of capsa's, and a later one drops a role nothing owns.
+// dropInitNames drops what capsa init leaves on a server as a superuser — the template, every database where the
+// role it makes owns something (its own, and a base's made from its template by anyone), and the role — so a run
+// meets nothing of capsa's, and a later one drops a role nothing of its stands.
 func dropInitNames(t *testing.T, db *sql.DB) {
 	t.Helper()
 	dropTemplate(t, db)
