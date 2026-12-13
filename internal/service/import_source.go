@@ -31,20 +31,6 @@ func heldSources(b *okf.Bundle) map[string]bool {
 	return held
 }
 
-// sourceSum is the hash of the source a concept names: a Document's whose frontmatter carries a well-formed
-// x-capsa-source-sha256 — 64 lower-case hex characters, as a source is named by it. Any other concept, and
-// a Document whose key is not a hash, names none.
-func sourceSum(c *okf.Concept) (string, bool) {
-	if c.Type != okf.DocumentType {
-		return "", false
-	}
-	sum, _ := c.Frontmatter[okf.SourceSHAKey].(string)
-	if !validSourceHash(sum) {
-		return "", false
-	}
-	return sum, true
-}
-
 // storeSources takes the sources of the directory's Documents back into the store, by the hash. A blob
 // that stands is not written again and is not counted; one the directory holds is written and counted —
 // once a hash, whatever many Documents name it; a Document whose source is in neither is counted missing,
@@ -61,10 +47,11 @@ func (r *importRun) storeSources(ctx context.Context, dir string, concepts []*ok
 	// Documents name it — as the import counts it when a blob stands.
 	stored := make(map[string]bool)
 	for _, c := range concepts {
-		sum, ok := sourceSum(c)
-		if !ok || stored[sum] {
+		src, ok := documentSource(c)
+		if !ok || stored[src.SHA256] {
 			continue
 		}
+		sum := src.SHA256
 		if !fresh(r.bundle) { // a bundle nothing stored yet holds no blob
 			_, err := r.repo.BlobMeta(ctx, r.bundle, sum)
 			switch {

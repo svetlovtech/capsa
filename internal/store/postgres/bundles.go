@@ -152,6 +152,32 @@ func (s *Store) GetBundle(ctx context.Context, slug string) (*store.Bundle, erro
 	return b, nil
 }
 
+// bundleIDBySlug answers the id of the bundle stored under the slug, and bundleSlugByID the slug of the one stored
+// under the id. One that is not there is ErrNotFound.
+func (s *Store) bundleIDBySlug(ctx context.Context, slug string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM bundles WHERE slug = $1`, slug).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", store.ErrNotFound
+	case err != nil:
+		return "", mapErr(err)
+	}
+	return id, nil
+}
+
+func (s *Store) bundleSlugByID(ctx context.Context, id string) (string, error) {
+	var slug string
+	err := s.db.QueryRowContext(ctx, `SELECT slug FROM bundles WHERE id = $1`, id).Scan(&slug)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", store.ErrNotFound
+	case err != nil:
+		return "", mapErr(err)
+	}
+	return slug, nil
+}
+
 // maxListing is how many bundles a listing answers; listingLimit is what it asks the database for, so a row past
 // the bound is seen and refused.
 const (

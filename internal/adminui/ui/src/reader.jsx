@@ -404,13 +404,11 @@ function Body({ body, slug, path, base }) {
   return <div className="reader">{nodes}</div>
 }
 
-// A Document keeps its source's hash and the reader that read it in two keys
-// of its frontmatter; the door of files answers the bytes by the hash, under
-// the type it came with. What a browser shows in a tab is opened; the rest —
-// HTML and SVG always, which would run under the console's origin — is saved.
-const SOURCE_SHA = 'x-capsa-source-sha256'
-const SOURCE_READER = 'x-capsa-source-reader'
-const SHA256 = /^[0-9a-f]{64}$/
+// A Document's source is named by the hash and the reader in the view of its
+// concept — the server parsed the frontmatter; the console reads no key of a
+// file. The door of files answers the bytes by the hash, under the type it
+// came with. What a browser shows in a tab is opened; the rest — HTML and SVG
+// always, which would run under the console's origin — is saved.
 const SHOWN = /^(application\/pdf|image\/(png|jpeg|gif|webp)|text\/plain)(\s*;|$)/
 const PICTURE = /^image\//
 const NO_TEXT = /^no text was read\b/
@@ -429,38 +427,6 @@ const EXTENSION = {
   'text/plain': 'txt',
 }
 
-// scalar is a top-level key, or the plain or quoted value after it, as YAML
-// reads it: a quoted one is what stands between its quotes, where a # is a
-// character; a plain one ends where a comment begins — a # after a space, or
-// at the start.
-function scalar(text) {
-  const s = String(text || '').trim()
-  const quote = s.charAt(0)
-  if (quote !== '"' && quote !== "'") return s.replace(/(^|\s)#.*$/s, '').trim()
-  const end = s.indexOf(quote, 1)
-  return end < 0 ? s.slice(1) : s.slice(1, end)
-}
-
-// sourceKeys reads a frontmatter as a Document's: its source's hash and the
-// reader, or null for a concept that is not a Document or keeps no hash. A
-// key is read as the server reads one — quoted, or followed by a comment —
-// so a Document it stores is a Document here.
-export function sourceKeys(frontmatter) {
-  let type = ''
-  let sha256 = ''
-  let reader = ''
-  for (const line of String(frontmatter).split('\n')) {
-    const top = /^([^\s:#][^:]*):(?:\s+(.*))?$/.exec(line)
-    if (!top) continue
-    const key = scalar(top[1])
-    const value = scalar(top[2])
-    if (key === 'type') type = value
-    else if (key === SOURCE_SHA) sha256 = value
-    else if (key === SOURCE_READER) reader = value
-  }
-  return type === 'Document' && SHA256.test(sha256) ? { sha256, reader } : null
-}
-
 // sourceName is what a saved original is called: the concept's path is the
 // source's name without its extension, which the store keeps nowhere else, and
 // the type's is put back — .bin for a type the table does not know.
@@ -475,35 +441,38 @@ function grouped(n) {
 }
 
 // useSource is a Document's source. The page read the concept with the body,
-// and hands its frontmatter: the two keys name the source, and the door of
-// files is the reader's one request — asked for the type and the size alone,
-// its bytes released unread. A hash the door does not know is said, not
-// hidden; a door that failed is said apart from the concept, which is the
-// page's own read, with the way to ask the door again. The first render draws
-// nothing of it: a concept that is not a Document never asks the door.
-function useSource(slug, path, frontmatter, body) {
-  const [source, setSource] = useState(null)
+// and hands the source of its view: the server parsed the frontmatter, and the
+// hash and the reader it answers name the source — a concept that is no
+// Document with one carries none. The door of files is the reader's one
+// request — asked for the type and the size alone, its bytes released unread.
+// A hash the door does not know is said, not hidden; a door that failed is
+// said apart from the concept, which is the page's own read, with the way to
+// ask the door again. The first render draws nothing of it: a view with no
+// source never asks the door.
+function useSource(slug, path, source, body) {
+  const [answer, setAnswer] = useState(null)
   const [attempt, again] = useState(0)
+  const sha256 = source && source.sha256
+  const reader = source && source.reader
   useEffect(() => {
-    setSource(null)
-    const keys = sourceKeys(frontmatter)
-    if (!slug || !path || !keys) return undefined
+    setAnswer(null)
+    if (!slug || !path || !sha256) return undefined
     let live = true
     const base = `/api/admin/bundles/${encodeURIComponent(slug)}`
-    probe(`${base}/files/${keys.sha256}`).then(
+    probe(`${base}/files/${sha256}`).then(
       (res) => {
-        if (live) setSource({ ...keys, ...sourceAnswer(res) })
+        if (live) setAnswer({ sha256, reader, ...sourceAnswer(res) })
       },
       (error) => {
         // The request did not reach the server, or its answer broke off.
-        if (live) setSource({ ...keys, failed: error })
+        if (live) setAnswer({ sha256, reader, failed: error })
       },
     )
     return () => {
       live = false
     }
-  }, [slug, path, frontmatter, attempt])
-  return sourceView(source, slug, path, body, () => again((n) => n + 1))
+  }, [slug, path, sha256, reader, attempt])
+  return sourceView(answer, slug, path, body, () => again((n) => n + 1))
 }
 
 // sourceAnswer is what the door's answer says of a source: the facts of one
@@ -603,16 +572,17 @@ export function Source({ source }) {
 // Reader is a concept's body: the text, with a table of contents beside it
 // when two headings or more earn one (sticky on wide screens, a row of chips
 // under 960px — styles.css). title is the concept's: a body that opens with
-// it as a heading does not say it twice. frontmatter is the concept's, as the
-// page read it with the body: a Document's original, when the store holds its
-// source, is opened from above the text — the concept is not read again.
-export function Reader({ body, frontmatter, slug, path, title }) {
+// it as a heading does not say it twice. source is the view's — a Document's
+// hash and reader as the server parsed them, absent for any other concept: a
+// Document's original, when the store holds its source, is opened from above
+// the text — the concept is not read again.
+export function Reader({ body, source, slug, path, title }) {
   const { nodes, headings } = useBody(body, slug, path, 3, title)
   const titleId = `toc-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
-  const source = useSource(slug, path, frontmatter, body)
+  const original = useSource(slug, path, source, body)
   return (
     <>
-      {source && <Source source={source} />}
+      {original && <Source source={original} />}
       {headings.length < 2 ? (
         <div className="reader">{nodes}</div>
       ) : (
