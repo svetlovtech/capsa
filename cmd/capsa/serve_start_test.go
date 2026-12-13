@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
@@ -67,5 +68,27 @@ func TestParseServeRecord(t *testing.T) {
 	} {
 		_, err := parseServeRecord([]byte(raw))
 		assert.Error(t, err, name)
+	}
+}
+
+// The kernel of a Mac answers a question about one process by a record whose first eight bytes are the
+// seconds of its start. An empty answer is a pid no process has: the kernel says no error for it.
+func TestKernProcStart(t *testing.T) {
+	var answer [24]byte
+	binary.LittleEndian.PutUint64(answer[:8], 1760000000)
+	start, err := kernProcStart(answer[:])
+	require.NoError(t, err)
+	assert.Equal(t, 1760000000, start)
+
+	for name, b := range map[string][]byte{
+		"empty":        {},
+		"cut":          {1, 2, 3},
+		"zero":         {0, 0, 0, 0, 0, 0, 0, 0},
+		"out of range": {0, 0, 0, 0, 1, 0, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := kernProcStart(b)
+			assert.Error(t, err)
+		})
 	}
 }

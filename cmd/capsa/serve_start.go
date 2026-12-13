@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -128,6 +130,20 @@ func serveStartedLine(what string, rec serveRecord, addr, log string) string {
 		line = fmt.Sprintf("server: %s — pid %d on %s", what, rec.pid, addr)
 	}
 	return line + " (log: " + log + ")"
+}
+
+// kernProcStart reads the start out of the kernel's answer to a question about one process: the first
+// eight bytes are the seconds of it, little-endian. An empty answer is a pid no process has — the kernel
+// says no error for it — and a moment out of range is none either.
+func kernProcStart(answer []byte) (int, error) {
+	if len(answer) < 8 {
+		return 0, errors.New("no process has it")
+	}
+	sec := binary.LittleEndian.Uint64(answer[:8])
+	if sec == 0 || sec > math.MaxInt32 {
+		return 0, errors.New("its start is out of range")
+	}
+	return int(sec), nil
 }
 
 // serveState is what became of a start: the server's record, whether it ran already, and its log.
