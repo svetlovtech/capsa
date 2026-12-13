@@ -188,6 +188,35 @@ func TestARegistryThatCannotBeReadEndsTheWalkBeforeTheHome(t *testing.T) {
 	assert.ErrorContains(t, err, "the registry by its databases")
 }
 
+// chunkCountStore stands for a database the indexing totals ask: it counts its chunks, and the pending ones
+// answer as walkStore's do.
+type chunkCountStore struct {
+	walkStore
+	chunks int64
+}
+
+func (c *chunkCountStore) CountChunks(context.Context) (int64, error) { return c.chunks, nil }
+
+// The totals of the indexing are summed over the walk, and a count that fails in a database ends the read
+// with the word of the totals before the statement's own.
+func TestTheIndexingTotalsAreSummedOverTheWalkAndNameAFailure(t *testing.T) {
+	home := &chunkCountStore{chunks: 10}
+	home.rows, home.pending = walkRows, 2
+	base := &chunkCountStore{chunks: 4}
+	base.pending = 1
+	made := map[string]store.Store{"b_a_da1b528": base}
+	svc, _ := walkOf(home, made, nil)
+	t.Cleanup(func() { require.NoError(t, svc.CloseBaseStores()) })
+	indexed, total, err := svc.IndexingTotals(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int64(14), total, "10 + 4")
+	assert.Equal(t, int64(11), indexed, "less the two pending in the home and the one in the base")
+
+	home.fail = errors.New("the statement failed")
+	_, _, err = svc.IndexingTotals(t.Context())
+	require.EqualError(t, err, "indexing totals: indexing totals: the statement failed")
+}
+
 // walkRefuser is a home whose registry cannot be read.
 type walkRefuser struct{ countedStore }
 
