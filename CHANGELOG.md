@@ -65,6 +65,7 @@
 - **config** — an address is masked by one function and a list of named databases is walked once; `config show`, `config check` and a redacted export answer the same bytes, and an address with no scheme no longer makes a redacted export fail.
 - **store** — the seven columns of a task's lease are scanned by one method, the audit row of a note's and of a reorder's write is written by one helper, and a bundle's row is looked up by one pair of lookups; the janitor's step is two functions of its own, and `ClaimTask`, which the product did not read, goes. No answer, no audit row and no error a test holds changes.
 - **store** — the rule that judges a chunk for a model is one function for every count, listing and write of vectors; the check of a page of vectors, the read of a concept's data and the walk of a concept's links are each written once; the pool and the transaction of a write are one interface. No statement, answer or error changes.
+- **files** — what says a concept is a Document with a source is the service's one rule, and `capsa watch` asks it instead of its own copy: the length, the lower case and the hex of the hash are tested once. A Document is named a source as before, and no other concept is.
 
 ### Fixed
 
