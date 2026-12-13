@@ -261,7 +261,7 @@ func (s *Server) opening(ctx context.Context, tok *store.Token, bundle string, s
 		}
 		return base.Next, false, nil, nil
 	}
-	page, err := s.pollPage(ctx, tok, bundle, since, 0)
+	page, err := s.pollPage(ctx, tok, bundle, since, "", 0)
 	if err != nil {
 		return 0, false, nil, fmt.Errorf("events/stream: %w", err)
 	}
