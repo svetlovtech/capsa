@@ -32,6 +32,7 @@
 
 - [docs/benchmark.md](docs/benchmark.md): the retrieval benchmark — the method, and every figure with its day.
 - [capsa eval](README.md#measure): `run`, `score`, `compare` — the benchmark in one command, with a gate written before the run.
+- [docs/compare.md](docs/compare.md): capsa beside three other memory products for AI agents — each as its own documents state it, every fact with its link and the day it was read; no retrieval figure of the four stands on one harness.
 
 ## For a contributor
 

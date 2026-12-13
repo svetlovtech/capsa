@@ -36,6 +36,8 @@ capsa decides nothing for an agent, forgets nothing by itself (`stale_after` is 
 
 A PDF, a scan or an image is not an exception to wait for. Text extraction differs too much from one production to the next — a scanned invoice, a slide deck and a photographed whiteboard are each their own problem, and a team picks the engine that solves its own — for one built into capsa to serve many: it would make capsa heavier and retrieval no better. So the reading stays outside, and the doors are open. A tool of yours — an OCR engine, a PDF-to-Markdown converter, a pipeline of both — writes Markdown, and capsa takes it as it takes any concept. A file with OKF frontmatter goes in as it is; a plain one gets its frontmatter from an import with `--wrap` (the route's `wrap`). A directory goes in at once with `capsa import --dir` or `POST /api/v1/bundles/{slug}/import`; one file with `memory_store` over MCP or `PUT /api/v1/bundles/{slug}/concepts/{path}`. The file itself is not stored: keep it where it is and name its place in the concept.
 
+capsa beside mem0, Zep and Basic Memory — each as its own documents state it, every fact with its link and the day it was read — is in [docs/compare.md](docs/compare.md).
+
 ## Get capsa
 
 You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistant that has terminal access to your computer. To set it up yourself, you need Docker Compose and a binary of a release ([Get it](#get-it)). These three commands install it, write a small example bundle — three fictional concepts — and start capsa and its database with that bundle imported:
