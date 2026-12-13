@@ -19,6 +19,39 @@ import (
 // reached it, so no search finds less than it did before the setting came on. Nothing here calls a model, and with
 // the setting off nothing of this is on any path.
 
+// fillBatch is how many chunks one statement of a fill sets.
+const fillBatch = 200
+
+// normWordsIndex is the index of the normalised word search: BM25 over text_norm, under the same configuration as
+// the word search's own. It is built when the setting is turned on and by nothing else: the ledger builds no index
+// an installation may never read.
+const normWordsIndex = "chunks_by_norm_words"
+
+// normRefreshEvery is how long a "no chunk waits" answer stands before a search asks again. A process that runs
+// no pass would keep the answer for good: a chunk written meanwhile by a process with the setting off would not be
+// found until a restart. Under it, such a chunk is not seen for as long as this and one statement.
+const normRefreshEvery = 30 * time.Second
+
+// aChunkWaits is the one statement the store knows a waiting chunk by — no normalised words, or words made by
+// another rule than the store's: it stops at the first.
+const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks WHERE text_norm IS NULL OR norm_rule <> $1)`
+
+// pageOfConcepts is the concepts of one page of a fill: their keys after the cursor, in key order.
+const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDER BY c.key LIMIT $2`
+
+// chunksWithoutNormSQL is the chunks of a page's concepts that wait for their normalised words under a rule — none, or
+// another rule's: their concept, ordinal, heading and text.
+const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'heading', ''), k.text
+	FROM chunks k JOIN concepts c ON c.id = k.concept_id
+	WHERE c.id = ANY($1::bigint[]) AND (k.text_norm IS NULL OR k.norm_rule <> $2)
+	ORDER BY c.key, k.ord`
+
+// setTextNormSQL is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
+// were made by, only while it has none or another rule's. The count is the chunks it set.
+const setTextNormSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $4
+	FROM unnest($1::bigint[], $2::int[], $3::text[]) AS v(concept_id, ord, norm)
+	WHERE k.concept_id = v.concept_id AND k.ord = v.ord AND (k.text_norm IS NULL OR k.norm_rule <> $4)`
+
 // normChunkText is the text_norm of a chunk: its heading and its text, normalised by a rule. The heading is in it, although
 // the index over text never held it: the index over text_norm is this column's own.
 func normChunkText(heading, text string, rule NormRule) string {
@@ -140,23 +173,6 @@ func normTerm(term string, rule NormRule) string {
 	return stemRU(strings.ReplaceAll(t, "ё", "е"))
 }
 
-// fillBatch is how many chunks one statement of a fill sets.
-const fillBatch = 200
-
-// normWordsIndex is the index of the normalised word search: BM25 over text_norm, under the same configuration as
-// the word search's own. It is built when the setting is turned on and by nothing else: the ledger builds no index
-// an installation may never read.
-const normWordsIndex = "chunks_by_norm_words"
-
-// normRefreshEvery is how long a "no chunk waits" answer stands before a search asks again. A process that runs
-// no pass would keep the answer for good: a chunk written meanwhile by a process with the setting off would not be
-// found until a restart. Under it, such a chunk is not seen for as long as this and one statement.
-const normRefreshEvery = 30 * time.Second
-
-// aChunkWaits is the one statement the store knows a waiting chunk by — no normalised words, or words made by
-// another rule than the store's: it stops at the first.
-const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks WHERE text_norm IS NULL OR norm_rule <> $1)`
-
 // SetNormalisedWords turns the word search's normalisation (CAPSA_FTS_NORM) on or off. On, a write carries each new
 // chunk's text_norm and the word search reads that column; off, the column is left alone and the search reads a
 // chunk's text. The index over the column is built here, at the door every process passes and before the first
@@ -243,22 +259,6 @@ func (s *Store) ensureNormIndex(ctx context.Context) error {
 	}
 	return nil
 }
-
-// pageOfConcepts is the concepts of one page of a fill: their keys after the cursor, in key order.
-const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDER BY c.key LIMIT $2`
-
-// chunksWithoutNormSQL is the chunks of a page's concepts that wait for their normalised words under a rule — none, or
-// another rule's: their concept, ordinal, heading and text.
-const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'heading', ''), k.text
-	FROM chunks k JOIN concepts c ON c.id = k.concept_id
-	WHERE c.id = ANY($1::bigint[]) AND (k.text_norm IS NULL OR k.norm_rule <> $2)
-	ORDER BY c.key, k.ord`
-
-// setTextNormSQL is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
-// were made by, only while it has none or another rule's. The count is the chunks it set.
-const setTextNormSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $4
-	FROM unnest($1::bigint[], $2::int[], $3::text[]) AS v(concept_id, ord, norm)
-	WHERE k.concept_id = v.concept_id AND k.ord = v.ord AND (k.text_norm IS NULL OR k.norm_rule <> $4)`
 
 // FillTextNorm makes the text_norm of the chunks that wait for it under the store's rule, concept by concept: the
 // concepts in key order after the key after, up to limit of them in a page, and the chunks under them that wait. No audit
