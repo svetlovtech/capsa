@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -173,8 +171,7 @@ func taskFile(title, description string, deps []string, body string) string {
 	}
 	b.WriteString("status: " + okf.TaskOpen + "\n")
 	if len(deps) > 0 {
-		raw, _ := yaml.Marshal(deps) //nolint:errchkjson // a list of strings
-		fmt.Fprintf(&b, "%s:\n%s", okf.DependsOnKey, raw)
+		b.WriteString(strings.Join(dependsOnBlock(deps, "\n"), ""))
 	}
 	writeBody(&b, "---\n", body)
 	return b.String()

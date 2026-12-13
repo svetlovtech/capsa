@@ -239,7 +239,7 @@ func editTaskBody(content, body string) (string, error) {
 	}
 	body = strings.TrimSpace(body)
 	if n := len(okf.SplitSections(body).FindAll(outcomeName)); n > 1 {
-		return "", fmt.Errorf("%w: the body has %d sections named %s", ErrInvalidTask, n, outcomeName)
+		return "", refuseTwoOutcomes(n)
 	}
 	if body == "" {
 		return front.String(), nil
@@ -252,6 +252,12 @@ const (
 	outcomeName    = "Outcome"
 	outcomeHeading = "## " + outcomeName
 )
+
+// refuseTwoOutcomes is the refusal of a body with more than one `## Outcome` section, by their
+// count: a reason written under the first would be a guess.
+func refuseTwoOutcomes(n int) error {
+	return fmt.Errorf("%w: the body has %d sections named %s", ErrInvalidTask, n, outcomeName)
+}
 
 // setOutcome returns the content with text under the `## Outcome` section of its body: the
 // section is replaced when the body has one, else appended at the end. A body with two Outcome
@@ -276,6 +282,6 @@ func setOutcome(content, text string) (string, error) {
 		out, err := appendSection(body, o, outcomeHeading, text, nl)
 		return front.String() + out, err
 	default:
-		return "", fmt.Errorf("%w: the body has %d sections named Outcome", ErrInvalidTask, len(matches))
+		return "", refuseTwoOutcomes(len(matches))
 	}
 }
