@@ -63,7 +63,8 @@ func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportO
 		return nil, err
 	}
 	concepts, sourceHashes := importConcepts(src.bundle, src.wrapped)
-	bundle, _, record, err := s.importRecord(ctx, slug, cmp.Or(src.bundle.Title, slug), src.bundle.Description, src.bundle.Version, src.manifest)
+	want := bundleRecord{Title: cmp.Or(src.bundle.Title, slug), Description: src.bundle.Description, Version: src.bundle.Version}
+	bundle, _, record, err := s.importRecord(ctx, slug, want, src.manifest)
 	if err != nil {
 		return nil, err
 	}
