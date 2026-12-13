@@ -293,9 +293,10 @@ func (vr *vectorsReader) end(format string, args ...any) {
 	vr.note = fmt.Sprintf("the vectors file: "+format+"; the rest of it is not taken", args...)
 }
 
-// validSidecarVector is the store's rule for a vector's values
-// (store.validVector): finite, not all zero. The width was checked by
-// decodeVector.
+// validSidecarVector is the store's rule for a vector's values, written
+// again here: the store's own (usableVector, in internal/store/postgres) is
+// a method of the PostgreSQL store, not of its contract. Finite, not all
+// zero; the width was checked by decodeVector.
 func validSidecarVector(v []float32) bool {
 	var norm float64
 	for _, x := range v {
