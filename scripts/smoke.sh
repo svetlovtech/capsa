@@ -322,9 +322,12 @@ rpc_result | jq -e '.result.resultType == "complete" and .result.ttlMs > 0 and .
 log "discover: $(rpc_result | jq -c '{versions: .result.supportedVersions, ttlMs: .result.ttlMs}')"
 status="$(mcp "$AGENT_TOKEN" tools/list '{}')" || die "the request to $BASE/mcp failed"
 [ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "tools/list answered HTTP $status, want 200"; }
+# Every tool answers an object and is of the closed world — but memory_attach, a call to the open world: the file
+# comes from outside.
 rpc_result | jq -e '(.result.tools | map(.name) | index("memory_search") != null)
   and (.result.tools | map(.name) | index("memory_store") != null)
-  and (.result.tools | all(.outputSchema.type == "object" and .annotations.openWorldHint == false))' >/dev/null \
+  and (.result.tools | all(.outputSchema.type == "object"))
+  and (.result.tools | map(select(.annotations.openWorldHint != false) | .name) == ["memory_attach"])' >/dev/null \
   || { cat "$SMOKE_TMP/mcp.body" >&2; die "tools/list did not list the agent's tools with output schemas"; }
 log "tools: $(rpc_result | jq -c '[.result.tools[].name]')"
 

@@ -92,7 +92,7 @@ func newMCPCmd(c *cli) *cobra.Command {
 		// at all and a database named alike — before stdin is read.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			var err error
-			plan, err = c.throughDoor(func() error { return c.load(cmd.Name()) })
+			plan, err = c.throughDoor(func() error { return c.load() })
 			if !plan.environment && c.cfg.ServerURL == "" {
 				return usagef("%s is required: capsa mcp is the bridge of a server — its stdio carried to that server's /mcp, as the token in %s; mint one with `capsa token create --name agent --scopes read,write` and set both where the bridge reads them: the process's environment, or an env file", serverEnv, tokenEnv)
 			}
