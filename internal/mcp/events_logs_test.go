@@ -583,3 +583,53 @@ func TestAStreamOpensFromZeroAcrossTwoLogs(t *testing.T) {
 	f.put(t, ownBundle, "notes/after", note)
 	assert.Equal(t, "notes/after", s.untilPath(t, "notes/after").Params.Data["path"])
 }
+
+// A page of a named bundle cut by the byte budget resumes after the rows it kept, from a position's cursor too: the
+// cursor a poll over several logs issued, sent with the bundle named, opens the base's own log, and the cut page's
+// cursor is that position with the base's entry moved to its last row kept — the others as they were — so the next
+// poll shows the rest once, and never the same prefix again.
+func TestANamedBundlePageCutByTheBudgetResumesAfterItsRows(t *testing.T) {
+	f := newFixtureOn(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	_, _, base := pollCall(t, e, `{"name":"memory.changed","cursor":null}`)
+	for i := range 6 {
+		f.put(t, ownBundle, "notes/own/"+strconv.Itoa(i), note)
+	}
+	pathsOf := func(page *eventsAnswer) []string {
+		paths := make([]string, 0, len(page.Result.Events))
+		for _, event := range page.Result.Events {
+			paths = append(paths, event.Data["path"].(string))
+		}
+		return paths
+	}
+	params := `{"name":"memory.changed","arguments":{"bundle":"` + ownBundle + `"},"cursor":"` + base.Result.Cursor + `"}`
+	_, _, whole := pollCall(t, e, params)
+	require.Nil(t, whole.Error)
+	every := pathsOf(&whole)
+	require.Len(t, every, 6)
+
+	// The same page under a budget that cannot hold it.
+	f.srv.opts.MaxResultBytes = jsonBytes(whole.Result.Events[0]) * 3
+	_, _, cut := pollCall(t, e, params)
+	require.Nil(t, cut.Error, "the page answers")
+	require.True(t, cut.Result.HasMore, "the page is cut by the budget")
+	kept := len(cut.Result.Events)
+	require.Positive(t, kept)
+	require.Less(t, kept, len(every), "the budget held a part of the page")
+	assert.Equal(t, every[:kept], pathsOf(&cut))
+	assert.NotRegexp(t, `^[0-9]+$`, cut.Result.Cursor, "a position: the base's entry moved, the others as they were")
+	opened, err := service.ReadFeedPosition(base.Result.Cursor)
+	require.NoError(t, err)
+	moved, err := service.ReadFeedPosition(cut.Result.Cursor)
+	require.NoError(t, err)
+	own, err := f.repo.GetBundle(t.Context(), ownBundle)
+	require.NoError(t, err)
+	assert.Equal(t, intOf(whole.Result.Events[kept-1].Data["cursor"]), int(moved.ReadAfter(own.Database)), "the base's entry: its last row kept")
+	assert.Equal(t, opened.ReadAfter(""), moved.ReadAfter(""), "the home's entry as the position had it")
+
+	f.srv.opts.MaxResultBytes = 1 << 20
+	_, _, rest := pollCall(t, e, `{"name":"memory.changed","arguments":{"bundle":"`+ownBundle+`"},"cursor":"`+cut.Result.Cursor+`"}`)
+	require.Nil(t, rest.Error)
+	assert.Equal(t, every[kept:], pathsOf(&rest), "the rest follows once")
+	assert.False(t, rest.Result.HasMore)
+}
