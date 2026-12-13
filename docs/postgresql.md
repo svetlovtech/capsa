@@ -375,6 +375,12 @@ read as before.
   it is missing, and so does whatever makes a base — a server's request, a
   command of the CLI such as `capsa import` under a new slug — before the
   registry's row is written: no server has to have started on the home first.
+  `capsa init --database` stands it too, at the end of a run with the setting
+  on: the database as the role the init made, which owns it and copies it when
+  a base is made, and the two extensions as the superuser whose address the
+  init was given — so a first deployment's import does not stop at the
+  template. A template that already stands is left alone, never re-owned and
+  never altered: the init's document says `template: made`, or `stood`.
   Each opens it only for as long as the ledger and the index take — the server
   refuses a copy from a template another session holds. A role without
   `CREATEDB` is refused at the making of a base before anything is written,
