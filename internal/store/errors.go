@@ -24,6 +24,24 @@ var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
 // and kept answering a transaction conflict. Nothing of it committed.
 var ErrConflict = errors.New("capsa: the write kept conflicting")
 
+// ErrExists marks a creation refused because another already holds what it would take: a bundle's slug
+// that stands. It is the tree's one sentinel of that refusal — the service's ErrExists is this value — so a
+// door answers the store's refusal as it answers the service's own.
+var ErrExists = errors.New("capsa: already exists")
+
+// TakenSlugError says a bundle's creation was refused because a bundle stands under the slug: nothing was
+// written. Slug is the one the caller gave: the text names it alone, and nothing of the bundle that holds
+// it. The text is kept as it is because a script may read it.
+type TakenSlugError struct {
+	Slug string
+}
+
+func (e *TakenSlugError) Error() string {
+	return fmt.Sprintf("create bundle: slug %s is taken", e.Slug)
+}
+
+func (e *TakenSlugError) Unwrap() error { return ErrExists }
+
 // UniqueViolationError: a unique index refused a value. Nothing committed,
 // and the same request fails again: an unguarded create, a bug in the
 // caller. Index is capsa's name of the index.

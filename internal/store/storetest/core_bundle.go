@@ -156,3 +156,39 @@ func aDeletedBundleIsGoneWithWhatHungUnderIt(t *testing.T, newStore Factory) {
 	assert.Empty(t, list)
 	require.ErrorIs(t, r.DeleteBundle(ctx, "kb", nil), store.ErrNotFound, "once")
 }
+
+// A slug that stands refuses a creation by the contract — ErrExists — and by a text that names the slug alone:
+// through the one write of a bundle as given, and through a creation that carries its row. Nothing is written
+// over the bundle that holds the slug.
+//
+//nolint:thelper // a case of the core, run as the body of its own subtest
+func aTakenSlugIsRefusedByTheContract(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	first, err := r.StoreBundle(ctx, store.DraftBundle("kb", "Knowledge", "", "0.3", nil), nil)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		write func() (*store.Bundle, error)
+	}{
+		{"a bundle as it is given", func() (*store.Bundle, error) {
+			return r.StoreBundle(ctx, store.DraftBundle("kb", "Again", "", "0.3", nil), nil)
+		}},
+		{"a creation that carries its row", func() (*store.Bundle, error) {
+			return r.CreateBundle(ctx, "kb", "Again", "", "0.3", nil,
+				&store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate})
+		}},
+	} {
+		t.Run("refused is "+tc.name, func(t *testing.T) {
+			_, err := tc.write()
+			require.ErrorIs(t, err, store.ErrExists)
+			assert.EqualError(t, err, "create bundle: slug kb is taken")
+		})
+	}
+
+	kept, err := r.GetBundle(ctx, "kb")
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, kept.ID, "nothing was written over it")
+	assert.Equal(t, "Knowledge", kept.Title)
+}

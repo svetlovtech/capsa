@@ -19,6 +19,7 @@ func Core(t *testing.T, newStore Factory) {
 
 	t.Run("a bundle is created, refreshed and read back", func(t *testing.T) { aBundleIsCreatedRefreshedAndReadBack(t, newStore) })
 	t.Run("several writers of one new bundle make one bundle", func(t *testing.T) { severalWritersOfOneNewBundleMakeOneBundle(t, newStore) })
+	t.Run("a taken slug is refused by the contract", func(t *testing.T) { aTakenSlugIsRefusedByTheContract(t, newStore) })
 	t.Run("a record is changed, and its row is written with it", func(t *testing.T) { aRecordIsChangedAndItsRowIsWrittenWithIt(t, newStore) })
 	t.Run("a bundle made names no database of its own", func(t *testing.T) { aBundleMadeNamesNoDatabaseOfItsOwn(t, newStore) })
 	t.Run("a concept is stored, read back and listed in path order", func(t *testing.T) { aConceptIsStoredReadBackAndListedInPathOrder(t, newStore) })
