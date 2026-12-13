@@ -239,6 +239,11 @@ func (l *serveLog) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// Close closes the file; a writer of a test's closes it before its directory goes.
+func (l *serveLog) Close() error {
+	return l.f.Close() //nolint:wrapcheck // the file's own error, under the path's name
+}
+
 // turn closes the file and makes it the one before, whatever stood there.
 func (l *serveLog) turn() error {
 	_ = l.f.Close()

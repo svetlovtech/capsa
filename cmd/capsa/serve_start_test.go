@@ -40,10 +40,12 @@ func TestServeLogIsBounded(t *testing.T) {
 	assert.Equal(t, int64(serveLogMax), info.Size(), "no file is longer than the bound")
 
 	// A full file from a server that ended: the next start makes it the one before, whatever stood there.
+	// The first writer is closed first: on Windows an open file is not renamed.
+	require.NoError(t, l.Close())
 	require.NoError(t, os.WriteFile(before, []byte("older"), 0o600))
 	l, err = openServeLog(path)
 	require.NoError(t, err)
-	_ = l
+	t.Cleanup(func() { _ = l.Close() })
 	assert.FileExists(t, before)
 	info, err = os.Stat(before)
 	require.NoError(t, err)
