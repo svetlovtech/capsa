@@ -65,3 +65,53 @@ func TestATestBinarySaysDev(t *testing.T) {
 	assert.Equal(t, "capsa version dev\n", out.stdout)
 	assert.Empty(t, out.stderr)
 }
+
+// The build answers of this binary: the version says `dev`; the commit is the revision the test build was
+// stamped with, or empty where stamping is off; the backup's build is the commit with `-dirty` when the tree
+// the binary was built from was not clean.
+func TestBuildAnswersOfThisBinary(t *testing.T) {
+	assert.Equal(t, versionDev, buildVersion())
+	assert.Regexp(t, `^([0-9a-f]{40})?$`, buildCommit())
+	b := build()
+	assert.Equal(t, versionDev, b.Version)
+	assert.Regexp(t, `^([0-9a-f]{40}(-dirty)?)?$`, b.Commit)
+}
+
+// The rule that turns a build info into the three answers: what a release build set wins for the version, else
+// the main module's version without its leading `v`; the commit is the `vcs.revision` setting and the tree was
+// not clean when `vcs.modified` says so — all empty and false without an info.
+func TestBuildInfoOf(t *testing.T) {
+	const revision = "0123456789abcdef0123456789abcdef01234567"
+	with := func(settings ...debug.BuildSetting) *debug.BuildInfo {
+		return &debug.BuildInfo{Settings: settings}
+	}
+	tests := []struct {
+		name        string
+		set         string // what -ldflags set
+		info        *debug.BuildInfo
+		wantVersion string
+		wantCommit  string
+		wantDirty   bool
+	}{
+		{"no build info", versionDev, nil, versionDev, "", false},
+		{"an info without vcs settings", versionDev, with(), versionDev, "", false},
+		{"a revision, a clean tree", versionDev, with(debug.BuildSetting{Key: "vcs.revision", Value: revision}), versionDev, revision, false},
+		{"a revision, a dirty tree", versionDev, with(
+			debug.BuildSetting{Key: "vcs.revision", Value: revision},
+			debug.BuildSetting{Key: "vcs.modified", Value: "true"}), versionDev, revision, true},
+		{"a modified flag that says false", versionDev, with(
+			debug.BuildSetting{Key: "vcs.revision", Value: revision},
+			debug.BuildSetting{Key: "vcs.modified", Value: "false"}), versionDev, revision, false},
+		{"a modified flag without a revision", versionDev, with(debug.BuildSetting{Key: "vcs.modified", Value: "true"}), versionDev, "", true},
+		{"a set version is itself", "1.2.3", with(debug.BuildSetting{Key: "vcs.revision", Value: revision}), "1.2.3", revision, false},
+		{"a main module version without its v", versionDev, &debug.BuildInfo{Main: debug.Module{Version: "v0.2.0"}}, versionTag, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildInfoOf(tt.set, tt.info)
+			assert.Equal(t, tt.wantVersion, got.version)
+			assert.Equal(t, tt.wantCommit, got.commit)
+			assert.Equal(t, tt.wantDirty, got.dirty)
+		})
+	}
+}
