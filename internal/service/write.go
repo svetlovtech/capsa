@@ -67,7 +67,7 @@ const writeAttempts = 4
 // own is written there, and the registry that names the database stays the home's.
 func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
 	var res store.UpsertConceptResult
-	b, known, knownNow, err := s.writeBundle(ctx, tok, slug, o)
+	b, known, knownNow, err := s.resolveWrite(ctx, tok, slug, o)
 	if err != nil {
 		return nil, nil, res, err
 	}
@@ -128,9 +128,9 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 	return s.storedBundleOf(ctx, slug, b), row, res, nil
 }
 
-// writeBundle is the bundle a write goes into, and what the caller read of the path: the bundle and
+// resolveWrite is the bundle a write goes into, and what the caller read of the path: the bundle and
 // the read it hands (o.resolved), else the bundle looked up for a write.
-func (s *Service) writeBundle(ctx context.Context, tok *store.Token, slug string, o writeOptions) (b *store.Bundle, known *store.Concept, knownNow bool, err error) {
+func (s *Service) resolveWrite(ctx context.Context, tok *store.Token, slug string, o writeOptions) (b *store.Bundle, known *store.Concept, knownNow bool, err error) {
 	if r := o.resolved; r != nil {
 		b, known, knownNow = r.bundle, r.stored, r.read
 	}

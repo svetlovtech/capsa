@@ -127,7 +127,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		th, clock := newTh()
 		spend(th, "login:alice")
 		require.True(t, th.refused("login:alice"))
-		clock.at = clock.at.Add(LoginWindow - time.Second)
+		clock.at = clock.at.Add(loginWindow - time.Second)
 		require.True(t, th.refused("login:alice"), "trying does not extend the minute: a refusal counts nothing")
 		clock.at = clock.at.Add(time.Second)
 		require.False(t, th.refused("login:alice"), "the window ended")
@@ -189,7 +189,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 			th.fail(in)
 		}
 		require.True(t, th.refused(in), "a key that is in still counts")
-		clock.at = clock.at.Add(LoginWindow)
+		clock.at = clock.at.Add(loginWindow)
 		th.fail("login:after")
 		require.Equal(t, 1, th.size(), "the windows that ended were swept, and the key went in")
 	})
@@ -1190,7 +1190,7 @@ func TestALevelIsGivenMovedAndAudited(t *testing.T) {
 	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:READ"}), ErrBadLevel, "a level is lowercase")
 	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:root"})
 	require.ErrorIs(t, err, ErrBadLevel)
-	_, err = ParseGrants([]string{"ops:root"})
+	_, err = parseGrants([]string{"ops:root"})
 	require.ErrorIs(t, err, ErrBadLevel)
 	before := rows()
 
@@ -1231,7 +1231,7 @@ func TestAGrantNamesItsToolGroups(t *testing.T) {
 
 	// As a command gives them: a bare slug and slug:level name every group — nil, printed without them;
 	// slug:level:groups names some, in the catalog's order whatever order the command gave them in.
-	grants, err := ParseGrants([]string{"ops", "docs:read:lint,tasks", "art:write:tasks,lint,lint"})
+	grants, err := parseGrants([]string{"ops", "docs:read:lint,tasks", "art:write:tasks,lint,lint"})
 	require.NoError(t, err)
 	assert.Equal(t, []Grant{
 		{Slug: "ops", Level: LevelWrite},
@@ -1240,7 +1240,7 @@ func TestAGrantNamesItsToolGroups(t *testing.T) {
 	}, grants)
 	assert.Equal(t, "ops:write", grants[0].String())
 	assert.Equal(t, "docs:read:tasks,lint", grants[1].String())
-	_, err = ParseGrants([]string{"ops:write:skills"})
+	_, err = parseGrants([]string{"ops:write:skills"})
 	require.ErrorIs(t, err, ErrBadToolGroup)
 
 	// Stored by a make, and by the list that replaces it; refused before anything is written.

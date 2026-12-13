@@ -27,14 +27,14 @@ import (
 // same error at the same cost; the audit log alone tells them apart.
 
 const (
-	// PasswordIterations is PBKDF2's count: 600,000 for PBKDF2-HMAC-SHA256 —
+	// passwordIterations is PBKDF2's count: 600,000 for PBKDF2-HMAC-SHA256 —
 	// what the OWASP Password Storage Cheat Sheet recommends (read 2026-12-05).
-	PasswordIterations = 600_000
+	passwordIterations = 600_000
 	// DefaultSessionTTL is a session's length: twelve hours, absolute — the cookie is not renewed by use.
 	DefaultSessionTTL = 12 * time.Hour
-	// LoginWindow and LoginFailures are the throttle: the fifth failed login of
+	// loginWindow and LoginFailures are the throttle: the fifth failed login of
 	// one login, or of one peer, inside the window is refused for the rest of it.
-	LoginWindow    = time.Minute
+	loginWindow    = time.Minute
 	LoginFailures  = 4
 	sessionJanitor = 256
 	// passwordScheme names the format in the stored string: the scheme's name, not a credential.
@@ -86,6 +86,8 @@ func ValidRole(role string) bool { return role == RoleAdmin || role == RoleUser 
 
 // LevelRead, LevelWrite and LevelOwner name the three levels of a member's grant on a base: at read the base
 // is read; at write it is stored in too; at owner it is written and managed.
+// LevelRead and LevelWrite are a test's seam: no file of the product reads them — the package names `store`'s —
+// and the tests of other packages do, so they stay exported.
 const (
 	LevelRead  = store.LevelRead
 	LevelWrite = store.LevelWrite
@@ -94,7 +96,7 @@ const (
 
 // ValidLevel tells whether level is one of the three a grant has.
 func ValidLevel(level string) bool {
-	return level == LevelRead || level == LevelWrite || level == LevelOwner
+	return level == store.LevelRead || level == store.LevelWrite || level == store.LevelOwner
 }
 
 // Grant is a member's grant on a base as a command gives it: the base by its slug, the level on it and the tool
@@ -115,11 +117,11 @@ func (g Grant) String() string {
 	return out
 }
 
-// ParseGrants reads the bases a user is given as a command gives them: each a slug, a bare one at write — the
+// parseGrants reads the bases a user is given as a command gives them: each a slug, a bare one at write — the
 // default —, `slug:level` or `slug:level:groups`, the groups apart by commas; trimmed, without a repeat and
 // without the empty ones, in their order. A grant's groups are in the order of the catalog. A level outside the
 // three is ErrBadLevel, and a tool group outside the five is ErrBadToolGroup.
-func ParseGrants(list []string) ([]Grant, error) {
+func parseGrants(list []string) ([]Grant, error) {
 	out := make([]Grant, 0, len(list))
 	for _, item := range list {
 		slug, rest, _ := strings.Cut(strings.TrimSpace(item), ":")
@@ -128,7 +130,7 @@ func ParseGrants(list []string) ([]Grant, error) {
 		}
 		level, groups, named := strings.Cut(rest, ":")
 		if level == "" {
-			level = LevelWrite
+			level = store.LevelWrite
 		}
 		if !ValidLevel(level) {
 			return nil, fmt.Errorf("%w, not %q", ErrBadLevel, level)
@@ -189,7 +191,7 @@ func hashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("password salt: %w", err)
 	}
-	return pbkdf2Encoded(password, salt, PasswordIterations)
+	return pbkdf2Encoded(password, salt, passwordIterations)
 }
 
 func pbkdf2Encoded(password string, salt []byte, iter int) (string, error) {
@@ -208,7 +210,7 @@ var dummyHash = sync.OnceValue(func() string {
 	if _, err := rand.Read(salt); err != nil {
 		return ""
 	}
-	h, _ := pbkdf2Encoded("", salt, PasswordIterations)
+	h, _ := pbkdf2Encoded("", salt, passwordIterations)
 	return h
 })
 
@@ -217,12 +219,12 @@ var dummyHash = sync.OnceValue(func() string {
 func verifyPassword(stored, password string) bool {
 	parts := strings.Split(stored, "$")
 	if len(parts) != 4 || parts[0] != passwordScheme {
-		_, _ = pbkdf2.Key(sha256.New, password, []byte("capsa: no such hash"), PasswordIterations, keyBytes)
+		_, _ = pbkdf2.Key(sha256.New, password, []byte("capsa: no such hash"), passwordIterations, keyBytes)
 		return false
 	}
 	iter, err := strconv.Atoi(parts[1])
 	if err != nil || iter < 1 || iter > 10_000_000 {
-		_, _ = pbkdf2.Key(sha256.New, password, []byte("capsa: no such hash"), PasswordIterations, keyBytes)
+		_, _ = pbkdf2.Key(sha256.New, password, []byte("capsa: no such hash"), passwordIterations, keyBytes)
 		return false
 	}
 	salt, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -260,7 +262,7 @@ func ValidPassword(password string) bool {
 }
 
 // loginThrottle counts failed logins per key — a login, a peer — in memory, on an injectable clock. The
-// LoginFailures-th failure inside LoginWindow refuses until the window ends, and a refusal writes nothing
+// LoginFailures-th failure inside loginWindow refuses until the window ends, and a refusal writes nothing
 // to the count. The state is one process's: replicas throttle apart.
 type loginThrottle struct {
 	mu    sync.Mutex
@@ -278,7 +280,7 @@ func newLoginThrottle() *loginThrottle {
 }
 
 func (t *loginThrottle) live(now time.Time, f loginFailure) bool {
-	return now.Sub(f.since) < LoginWindow
+	return now.Sub(f.since) < loginWindow
 }
 
 // refused tells whether any of the keys has spent its failures.
@@ -444,6 +446,8 @@ func newSessionToken() (string, error) {
 // SessionToken resolves what a cookie carries into the token the admin API admits: ONE read, on the
 // server's clock. The token is named by the session's user as the session carries it — the login. A route
 // naming no base, it is the union of the member's grants; SessionOn is the read a route's own base narrows.
+// A test's seam: no route reads it — the product's read is SessionOn — and a test of another package does, so
+// it stays exported.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
 	tok, _, err := s.SessionOn(ctx, token, "")
 	return tok, err
@@ -676,7 +680,7 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 	if !ValidRole(role) {
 		return nil, ErrBadRole
 	}
-	grants, err := ParseGrants(slugs)
+	grants, err := parseGrants(slugs)
 	if err != nil {
 		return nil, err
 	}
@@ -727,7 +731,7 @@ func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) er
 // one: an empty list is store.ErrUserNoBundle. An admin's list may be emptied. A grant is read at the next
 // request of a live session: nobody signs in again.
 func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs []string) error {
-	grants, err := ParseGrants(slugs)
+	grants, err := parseGrants(slugs)
 	if err != nil {
 		return err
 	}
