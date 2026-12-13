@@ -192,3 +192,63 @@ func WidthUnderTheBareName(t *testing.T, database ADatabase) {
 	require.NoError(t, err)
 	assert.Empty(t, hits, "no vector stands at the width the store left")
 }
+
+// WidthLeftAtTheOldWidth runs the suite of a store that kept the old width while another made every vector at the
+// new one — a server that was not restarted. A store judges by the width it opened at: its pass adopts the old width
+// again, lists every chunk and makes its vector at the old width, and no vector of the new one is left to rank. So
+// every running server is restarted at the new width before the pass.
+func WidthLeftAtTheOldWidth(t *testing.T, database ADatabase) {
+	t.Helper()
+	doors := database(t)
+	wide := doors(256, 128, 256)
+	first, then, left := wide[0], wide[1], wide[2]
+	ctx := t.Context()
+	const (
+		at256 = "m@256" // the identity of the model m at 256
+		at128 = "m@128" // the identity of the model m at 128
+	)
+	kb := seedBundle(t, first, "kb")
+	c := seedConcept(t, first, kb, &concept{path: "a", chunks: []store.ChunkInput{{Text: "near"}, {Ord: 1, Text: "far"}, {Ord: 2, Text: "beside"}}})
+	// made is the pass of one store at a width: every chunk takes a vector there, under the model's identity at it.
+	made := func(s store.Store, identity string, dim int) {
+		t.Helper()
+		vecs := [][]float32{unitAs(dim, 0), unitAs(dim, 1), beside(dim)}
+		n, err := s.SetChunkEmbeddings(ctx, c.ID, c.Version, identity, []int{0, 1, 2}, vecs)
+		require.NoError(t, err)
+		require.Equal(t, 3, n, "every chunk takes its vector at %d", dim)
+	}
+	made(first, at256, 256)
+
+	// At the new width the pass makes every vector again: nothing waits there.
+	page, err := then.ListPendingChunks(ctx, 0, at128)
+	require.NoError(t, err)
+	require.Len(t, page, 3)
+	made(then, at128, 128)
+	pending, err := then.CountPendingChunks(ctx, "", at128)
+	require.NoError(t, err)
+	require.Zero(t, pending, "at the new width nothing waits")
+
+	// The store at the old width lists the pending chunks for its own pass: it adopts the old width again — every
+	// chunk is pending there, each under a vector of the new width — and its pass makes them at the old width.
+	page, err = left.ListPendingChunks(ctx, 0, at256)
+	require.NoError(t, err)
+	require.Len(t, page, 3, "a store at the old width adopts it again: every chunk waits at it")
+	for _, p := range page {
+		assert.True(t, p.OtherWidth, "chunk %d: its vector stands at the new width", p.Ord)
+	}
+	stale, err := left.CountStaleEmbeddings(ctx, "", at256)
+	require.NoError(t, err)
+	assert.Equal(t, 3, stale, "every vector is stale for the model at the old width")
+	made(left, at256, 256)
+
+	// The change is undone while the old store runs: the old width is ranked again and the new one finds nothing.
+	hits, err := left.SearchVector(ctx, unitAs(256, 0), &store.Filter{EmbeddingModel: at256}, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"near", "beside", "far"}, texts(hits), "the vectors stand at the old width again")
+	hits, err = then.SearchVector(ctx, unitAs(128, 0), &store.Filter{EmbeddingModel: at128}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, hits, "no vector of the new width is left")
+	pending, err = then.CountPendingChunks(ctx, "", at128)
+	require.NoError(t, err)
+	assert.Equal(t, 3, pending, "at the new width every chunk waits again")
+}
