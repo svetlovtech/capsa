@@ -145,7 +145,7 @@ type catalogKey struct {
 }
 
 // New creates the server over the service.
-func New(svc *service.Service, opts Options) *Server {
+func New(svc *service.Service, opts *Options) *Server {
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
@@ -157,7 +157,7 @@ func New(svc *service.Service, opts Options) *Server {
 		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	srv := &Server{
-		svc: svc, opts: opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{},
+		svc: svc, opts: *opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{},
 		heartbeat: heartbeatInterval, frameDeadline: defaultFrameDeadline, reader: feedReader{open: map[*stream]struct{}{}},
 	}
 	srv.reader.s = srv

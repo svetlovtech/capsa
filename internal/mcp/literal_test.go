@@ -26,7 +26,7 @@ var grepGroups = []string{GroupMemory, GroupLiteral}
 // memory_grep is in a catalog.
 func (f *fixture) grepServer(t *testing.T, token string) *endpoint {
 	t.Helper()
-	return f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups}), token)
+	return f.served(t, New(f.svc, &Options{Version: testVersion, Groups: grepGroups}), token)
 }
 
 // grepLine is one match of an answer as a test reads it.
@@ -164,7 +164,7 @@ func TestGrepIsCutByTheByteBudget(t *testing.T) {
 
 	var out map[string]any
 	for budget := 300; budget < 2000; budget += 10 {
-		small := f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: budget}), f.plain[tokenReader])
+		small := f.served(t, New(f.svc, &Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: budget}), f.plain[tokenReader])
 		env, _ := small.call("memory_grep", `{"bundle":"ops","needle":"8115"}`)
 		if env.Result.IsError {
 			continue // too small for one line: refused
@@ -193,7 +193,7 @@ func TestGrepIsCutByTheByteBudget(t *testing.T) {
 
 	// A budget that cannot hold one line is refused, not answered with an
 	// empty page.
-	tiny := f.served(t, New(f.svc, Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: 64}), f.plain[tokenReader])
+	tiny := f.served(t, New(f.svc, &Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: 64}), f.plain[tokenReader])
 	assert.Contains(t, tiny.fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), "cannot hold one line")
 }
 
@@ -240,7 +240,7 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	assert.Contains(t, f.grepServer(t, f.plain["write-only"]).fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), `"read"`)
 
 	// Off by default: an unknown tool, and in no listing.
-	def := f.served(t, New(f.svc, Options{Version: testVersion}), f.plain[tokenReader])
+	def := f.served(t, New(f.svc, &Options{Version: testVersion}), f.plain[tokenReader])
 	_, env := def.rpc("tools/call", `{"name":"memory_grep","arguments":{"bundle":"ops","needle":"8115"}}`)
 	require.NotNil(t, env.Error)
 	assert.Equal(t, -32602, env.Error.Code, "off by default: an unknown tool")
@@ -393,7 +393,7 @@ func TestAGrepWithNoRangeDigestsAsBefore(t *testing.T) {
 // schema's required fields keep such a call from the handler over a transport,
 // so the handler is asked directly.
 func TestGrepWithNoInputReadsAsEmpty(t *testing.T) {
-	s := New(nil, Options{})
+	s := New(nil, &Options{})
 	s.fixed = &store.Token{Name: tokenReader}
 	none, _, err := s.grep(t.Context(), nil, nil)
 	require.NoError(t, err)

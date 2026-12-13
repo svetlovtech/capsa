@@ -15,7 +15,7 @@ import (
 // revoked. Never the value.
 func TestWhoamiTellsTheLife(t *testing.T) {
 	f := newFixture(t)
-	srv := New(f.svc, Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
+	srv := New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
 	assert.NotContains(t, f.served(t, srv, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`), "expires_at",
 		"no life: the property is absent")
 
