@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,10 @@ func TestAReadOnlyBundleIsWrittenByTheImportAlone(t *testing.T) {
 		"claim next": func() error { _, err := svc.ClaimNextTask(t.Context(), tok, "kb", "", ""); return err },
 		"task note":  func() error { _, err := svc.NoteTask(t.Context(), tok, "kb", "tasks/t", "a note"); return err },
 		"lint fix":   func() error { _, _, err := svc.FixBundle(t.Context(), tok, "kb", true); return err },
+		"file": func() error {
+			_, err := svc.PutFile(t.Context(), tok, "kb", "notes/new.txt", "", "text/plain", 6, strings.NewReader("a note"))
+			return err
+		},
 	}
 	for name, call := range calls {
 		err := call()

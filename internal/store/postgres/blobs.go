@@ -94,21 +94,51 @@ func lockBlob(ctx context.Context, tx *sql.Tx, key int64, sum string) error {
 
 // PutBlob is Store.PutBlob.
 func (s *Store) PutBlob(ctx context.Context, b *store.Bundle, sum string, size int64, mediaType string, r io.Reader, audit *store.AuditRow) (*store.BlobMeta, error) {
+	m, _, err := s.putBlobWith(ctx, b, sum, size, mediaType, r, audit, nil, "")
+	return m, err
+}
+
+// PutBlobConcept is Store.PutBlobConcept.
+//
+//nolint:gocritic // hugeParam: a ConceptWrite travels by value, as WriteOptions does
+func (s *Store) PutBlobConcept(ctx context.Context, b *store.Bundle, sum string, size int64, mediaType string, r io.Reader, audit *store.AuditRow, w store.ConceptWrite, actor string) (*store.BlobMeta, store.UpsertConceptResult, error) {
+	return s.putBlobWith(ctx, b, sum, size, mediaType, r, audit, &w, actor)
+}
+
+// putBlobWith is one blob's write, and — when w is set — one concept's write after it in the same transaction:
+// the file, the concept with what hangs under it and its own audit row land together, or nothing of them does.
+// The blob is stored first, so a concept its options refuse takes the file back with it; a blob whose bytes
+// stand already is not read again, and the concept is written all the same. The concept is one round: the
+// stream is read once and cannot be sent again here, so a concept that moved on under an unchecked write
+// answers the conflict a write answers when every round moved on, and the caller reads again and sends the
+// whole write again. Everything else is as alone: the blob as PutBlob stores it, the concept as
+// UpsertConceptIn writes it.
+func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, size int64, mediaType string, r io.Reader, audit *store.AuditRow, w *store.ConceptWrite, actor string) (*store.BlobMeta, store.UpsertConceptResult, error) {
+	var res store.UpsertConceptResult
 	if !blobHashForm.MatchString(sum) || !blobMediaForm.MatchString(mediaType) || size < 0 {
-		return nil, store.ErrBlobInvalid
+		return nil, res, store.ErrBlobInvalid
+	}
+	var handoff string
+	if w != nil {
+		// The write's own refusals are asked before anything is opened or read.
+		text, err := handoffOf(&w.Options, w.Concept, b)
+		if err != nil {
+			return nil, res, err
+		}
+		handoff = text
 	}
 	// The bound is asked of the size before anything is opened or read.
 	if bound := s.fileMaxOf(); size > bound {
-		return nil, &store.BlobTooLargeError{Size: size, Max: bound}
+		return nil, res, &store.BlobTooLargeError{Size: size, Max: bound}
 	}
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("put blob: %w", mapErr(err))
+		return nil, res, fmt.Errorf("put blob: %w", mapErr(err))
 	}
 	defer func() { _ = conn.Close() }()
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("put blob: %w", mapErr(err))
+		return nil, res, fmt.Errorf("put blob: %w", mapErr(err))
 	}
 	committed := false
 	defer func() {
@@ -119,60 +149,76 @@ func (s *Store) PutBlob(ctx context.Context, b *store.Bundle, sum string, size i
 	// The first statement holds the base's row, as every write of a base's rows does: a move waits for this
 	// write, and a write that comes after a move answers ErrMoved.
 	if err := holdBase(ctx, tx, b.ID); err != nil {
-		return nil, err
+		return nil, res, err
 	}
 	if err := lockBlob(ctx, tx, blobLock, sum); err != nil {
-		return nil, err
+		return nil, res, err
 	}
 	// The same bytes again: the row that stands answers, and nothing of the stream is read.
 	standing, err := blobMetaIn(ctx, tx, b.ID, sum)
 	if err != nil {
-		return nil, err
+		return nil, res, err
 	}
-	if standing != nil {
-		return standing, nil
-	}
-	pr, pw := io.Pipe()
-	sent := make(chan error, 1)
-	go func() { sent <- sendBlob(pw, b.ID, sum, size, mediaType, r) }()
-	copyErr := conn.Raw(func(dc any) error {
-		c, ok := dc.(*stdlib.Conn)
-		if !ok {
-			return errors.New("the driver's connection is not pgx's")
+	made, audited := standing, audit != nil
+	if standing == nil {
+		pr, pw := io.Pipe()
+		sent := make(chan error, 1)
+		go func() { sent <- sendBlob(pw, b.ID, sum, size, mediaType, r) }()
+		copyErr := conn.Raw(func(dc any) error {
+			c, ok := dc.(*stdlib.Conn)
+			if !ok {
+				return errors.New("the driver's connection is not pgx's")
+			}
+			if _, err := c.Conn().PgConn().CopyFrom(ctx, pr, putBlobSQL); err != nil {
+				return mapErr(err)
+			}
+			return nil
+		})
+		if copyErr != nil {
+			// The server's side failed: the pipe is closed to the sender, so it ends now and not at the stream's
+			// next bytes.
+			_ = pr.CloseWithError(copyErr)
 		}
-		if _, err := c.Conn().PgConn().CopyFrom(ctx, pr, putBlobSQL); err != nil {
-			return mapErr(err)
+		if err := <-sent; err != nil {
+			return nil, res, err
 		}
-		return nil
-	})
-	if copyErr != nil {
-		// The server's side failed: the pipe is closed to the sender, so it ends now and not at the stream's
-		// next bytes.
-		_ = pr.CloseWithError(copyErr)
-	}
-	if err := <-sent; err != nil {
-		return nil, err
-	}
-	if copyErr != nil {
-		return nil, fmt.Errorf("put blob: %w", copyErr)
-	}
-	made, err := blobMetaIn(ctx, tx, b.ID, sum)
-	if err != nil {
-		return nil, err
-	}
-	if audit != nil {
-		if err := auditRow(ctx, tx, *audit, b, sum, map[string]any{"size": made.Size, "media_type": made.MediaType}); err != nil {
-			return nil, err
+		if copyErr != nil {
+			return nil, res, fmt.Errorf("put blob: %w", copyErr)
 		}
+		made, err = blobMetaIn(ctx, tx, b.ID, sum)
+		if err != nil {
+			return nil, res, err
+		}
+		if audit != nil {
+			if err := auditRow(ctx, tx, *audit, b, sum, map[string]any{"size": made.Size, "media_type": made.MediaType}); err != nil {
+				return nil, res, err
+			}
+		}
+	} else if w == nil {
+		return made, res, nil
+	}
+	if w != nil {
+		// The bundle is the transaction's to make when it is a draft: a copy of the pointer keeps the caller's.
+		target := b
+		var read int
+		var werr error
+		res, read, werr = s.writeIn(ctx, tx, w.Concept, &target, b.CreatedAt.IsZero(), actor, w.Options, handoff)
+		if errors.Is(werr, errWriteAgain) {
+			werr = &store.VersionConflictError{Path: w.Concept.Path, Stored: read, Expected: w.Options.ExpectedVersion}
+		}
+		if werr != nil {
+			return nil, res, werr
+		}
+		audited = audited || w.Options.Audit != nil
 	}
 	committed = true
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("put blob: %w", mapErr(err))
+		return nil, res, fmt.Errorf("put blob: %w", mapErr(err))
 	}
-	if audit != nil {
+	if audited {
 		s.wakeFeed()
 	}
-	return made, nil
+	return made, res, nil
 }
 
 // BlobMeta is Store.BlobMeta.

@@ -395,3 +395,58 @@ func TestABlobsLockMeetsNoRowOfTheTable(t *testing.T) {
 		require.NoError(t, lockBlob(ctx, tx, blobLock, sum), "the lock of the hash %s… waited for a row's", sum[:8])
 	}
 }
+
+// A file and its concept land together or not at all: a concept its options refuse takes the file back with it —
+// no blob, no row of either — and bytes that stand already are not read again while the concept is written.
+func TestAFileAndItsConceptLandTogether(t *testing.T) {
+	s, db := opened(t)
+	b := baseOf(t, s, "documents")
+	content := blobBytes(1<<10 + 5)
+	sum := sumOf(content)
+	blobAudit := &store.AuditRow{Actor: "api:agent", Action: blobPut}
+	rows := auditRows(t, db)
+	stored := func(t *testing.T) (store.BlobSizes, int) {
+		t.Helper()
+		n, err := s.CountBlobs(t.Context())
+		require.NoError(t, err)
+		return n, auditRows(t, db)
+	}
+	doc := func(path string) *store.Concept {
+		return &store.Concept{BundleID: b.ID, Path: path, Type: "Note", Status: "stable", Content: "a document's text", ContentHash: sum + path}
+	}
+
+	// A concept refused by its options: the file goes back with it, and neither writes a row.
+	_, _, err := s.PutBlobConcept(t.Context(), b, sum, int64(len(content)), "text/plain", bytes.NewReader(content), blobAudit,
+		store.ConceptWrite{Concept: doc("spec.md"), Options: store.WriteOptions{ExpectedVersion: 3}}, "api:agent")
+	var conflict *store.VersionConflictError
+	require.ErrorAs(t, err, &conflict)
+	_, err = s.BlobMeta(t.Context(), b, sum)
+	assert.ErrorIs(t, err, store.ErrNotFound, "the file is not stored without its concept")
+	sizes, got := stored(t)
+	assert.Equal(t, store.BlobSizes{}, sizes)
+	assert.Equal(t, rows, got, "a refused write writes no row of either")
+
+	// The write that lands: the file, the concept and the two rows, in one request.
+	res, write, err := s.PutBlobConcept(t.Context(), b, sum, int64(len(content)), "text/plain", bytes.NewReader(content), blobAudit,
+		store.ConceptWrite{Concept: doc("spec.md"), Options: store.WriteOptions{Audit: &store.AuditRow{Actor: "api:agent", Action: "concept.put",
+			Extra: map[string]any{"sha256": sum}}}}, "api:agent")
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(content)), res.Size)
+	assert.Equal(t, 1, write.Version, "a new concept's first version")
+	assert.NotZero(t, write.ID)
+	c, err := s.GetConcept(t.Context(), b.ID, "spec.md")
+	require.NoError(t, err)
+	assert.Equal(t, 1, c.Version)
+	sizes, got = stored(t)
+	assert.Equal(t, store.BlobSizes{Count: 1, Bytes: int64(len(content))}, sizes)
+	assert.Equal(t, rows+2, got, "blob.put and concept.put")
+
+	// The same bytes again under another path: nothing of the stream is read, and the concept is written alone.
+	_, write, err = s.PutBlobConcept(t.Context(), b, sum, int64(len(content)), "text/plain", refusingReader{}, blobAudit,
+		store.ConceptWrite{Concept: doc("guide.md")}, "api:agent")
+	require.NoError(t, err)
+	assert.Equal(t, 1, write.Version)
+	sizes, got = stored(t)
+	assert.Equal(t, store.BlobSizes{Count: 1, Bytes: int64(len(content))}, sizes)
+	assert.Equal(t, rows+2, got, "a blob that stands writes no row again, and a write without an audit row writes none")
+}

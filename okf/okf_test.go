@@ -376,3 +376,33 @@ func TestLinksOf(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/a.md", "/b.md", "/c.md", "/d.md"}, c.Links, "the image is not a link: an embedded asset is no edge to a concept")
 }
+
+// A file's text becomes a Document with the source's hash and the reader's name in its frontmatter — two keys
+// the linter keeps without a finding — and the text is the body as it is.
+func TestWrapSource(t *testing.T) {
+	now := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+	sum := "0f5a1c4b9e7d2368a1b0c9d8e7f60514253a6b7c8d9e0f1a2b3c4d5e6f70819"
+	c := WrapSource("files/spec", "files", "A specification", "# Heading\r\n\r\nThe text as it was read.\r\n", sum, "txt", now)
+	assert.Equal(t, "files/spec", c.ID)
+	assert.Equal(t, DocumentType, c.Type)
+	assert.Equal(t, "A specification", c.Title)
+	assert.Equal(t, "The text as it was read.", c.Description)
+	assert.Equal(t, StatusStable, c.Status)
+	assert.Equal(t, "\n# Heading\n\nThe text as it was read.\n", c.Body, "the body as it is — after the frontmatter's blank line, as WrapDocument's — the line ends as one")
+	assert.Equal(t, sum, c.Frontmatter[SourceSHAKey])
+	assert.Equal(t, "txt", c.Frontmatter[SourceReaderKey])
+	gen, ok := c.Frontmatter["generated"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, FileReader, gen["by"])
+
+	// An empty title is the path's base.
+	assert.Equal(t, "spec", WrapSource("files/spec", "files", "", "Text.\n", sum, "txt", now).Title)
+
+	// The linter keeps the two keys: no finding on the file.
+	assert.Empty(t, LintContent(c.ID, c.Dir, []byte(c.Content), LintOptions{}), "the file of a source lints clean")
+
+	// The headings the chunker cuts by are the text's.
+	secs := SplitSections(strings.TrimPrefix(c.Body, "\n")).secs
+	require.Len(t, secs, 1)
+	assert.Equal(t, []string{"Heading"}, secs[0].breadcrumb)
+}

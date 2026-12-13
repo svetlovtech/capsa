@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -116,4 +117,25 @@ func pdfFixture(t *testing.T, name string) []byte {
 	data, err := os.ReadFile("testdata/" + name)
 	require.NoError(t, err)
 	return data
+}
+
+// A Reader told to read no PDF answers ErrNoPDFReader whatever stands on the path; one not so told reads by the
+// pdftotext it finds there. The stand-in is a script of the test's own under that name, in a directory of its
+// own on the path.
+func TestNoPDFReaderWinsOverThePath(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'from the path'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pdftotext"), []byte(script), 0o755))
+	t.Setenv("PATH", dir)
+
+	res, err := readPDFBytes(t, Options{}, aPDF)
+	require.NoError(t, err)
+	assert.Equal(t, "from the path", res.Text, "pdftotext on the path reads when no option forbids it")
+
+	_, err = readPDFBytes(t, Options{NoPDFReader: true}, aPDF)
+	assert.ErrorIs(t, err, ErrNoPDFReader)
+
+	res, err = readPDFBytes(t, Options{NoPDFReader: true, PDFCommand: standIn("upper")}, aPDF)
+	require.NoError(t, err)
+	assert.Equal(t, "%PDF-1.4\n1 0 OBJ\n", res.Text, "a command the options name wins over NoPDFReader")
 }
