@@ -58,3 +58,17 @@ func TestTaskUpdateReleaseCarriesAHandoff(t *testing.T) {
 	_, has := out["note"]
 	assert.False(t, has, "no handoff, no note: the answer of before")
 }
+
+// The handler takes its input by pointer, and the SDK gives a pointer input nil
+// when a call carries no arguments: no input reads as the zero value. The
+// schema's required fields keep such a call from the handler over a transport,
+// so the handler is asked directly.
+func TestTaskUpdateWithNoInputReadsAsEmpty(t *testing.T) {
+	f := newFixture(t)
+	f.srv.fixed = f.token(t, tokenWriter)
+	none, _, err := f.srv.taskUpdate(t.Context(), nil, nil)
+	require.NoError(t, err)
+	empty, _, err := f.srv.taskUpdate(t.Context(), nil, new(taskUpdateInput))
+	require.NoError(t, err)
+	assert.Equal(t, empty, none)
+}

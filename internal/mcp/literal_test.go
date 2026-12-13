@@ -387,3 +387,17 @@ func TestAGrepWithNoRangeDigestsAsBefore(t *testing.T) {
 	sum := sha256.Sum256([]byte("ops\x00реестр порта\x00true\x00facts/\x00any"))
 	assert.Equal(t, hex.EncodeToString(sum[:8]), grepOf(&grepInput{Bundle: "ops", Needle: "реестр порта", PathPrefix: "facts/", Stale: "any"}))
 }
+
+// The handler takes its input by pointer, and the SDK gives a pointer input nil
+// when a call carries no arguments: no input reads as the zero value. The
+// schema's required fields keep such a call from the handler over a transport,
+// so the handler is asked directly.
+func TestGrepWithNoInputReadsAsEmpty(t *testing.T) {
+	s := New(nil, Options{})
+	s.fixed = &store.Token{Name: tokenReader}
+	none, _, err := s.grep(t.Context(), nil, nil)
+	require.NoError(t, err)
+	empty, _, err := s.grep(t.Context(), nil, new(grepInput))
+	require.NoError(t, err)
+	assert.Equal(t, empty, none)
+}
