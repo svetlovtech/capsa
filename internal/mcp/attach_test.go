@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -38,8 +39,13 @@ var attachBytes = []byte("The harbour lights are on from the first of November.\
 // fileServer is a server of the test's own answering the file under its name.
 func fileServer(t *testing.T, name string, body []byte) *httptest.Server {
 	t.Helper()
+	// The type is the name's, as a static server's is: the bytes decide first, and a reader may consult it.
+	kind := mime.TypeByExtension(filepath.Ext(name))
+	if kind == "" {
+		kind = "application/octet-stream"
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Type", kind)
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		_, _ = w.Write(body)
 	}))
@@ -193,7 +199,7 @@ func TestAttachPathUnderARoot(t *testing.T) {
 		"a link out":  filepath.Join(root, "link.txt"),
 	} {
 		text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"`+p+`"}`)
-		assert.Contains(t, text, "Error: "+toolAttach+": capsa: the path is not a file under a root", name)
+		assert.Contains(t, text, "Error: "+toolAttach+": the file by its path: capsa: the path is not a file under a root", name)
 	}
 }
 
@@ -209,7 +215,7 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 		srv, _ := f.attachServer(t, "")
 		e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenWriter]}
 		text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","url":"`+url+`"}`)
-		assert.Contains(t, text, "Error: "+toolAttach+": "+hostOf(src)+" is 127.0.0.1, which is loopback and refused; "+fetch.EnvAllow)
+		assert.Contains(t, text, "Error: "+toolAttach+": the file by its URL: "+hostOf(src)+" is 127.0.0.1, which is loopback and refused; "+fetch.EnvAllow)
 	})
 	t.Run("no reader", func(t *testing.T) {
 		odd := fileServer(t, "odd.rar", []byte("Rar!\x1a\x07\x00 rest"))

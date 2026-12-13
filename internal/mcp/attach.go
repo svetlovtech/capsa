@@ -63,7 +63,7 @@ func (s *attachSource) close() { _ = s.body.Close() }
 // attach is memory_attach's handler: the write scope first, then one source of the two, then the one way a
 // Document is made — service.PutFile, the door's. The rights are asked before a path is resolved or an
 // address is connected to; a refusal carries what to do next.
-func (s *Server) attach(ctx context.Context, _ *gomcp.CallToolRequest, in attachInput) (*gomcp.CallToolResult, attachOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+func (s *Server) attach(ctx context.Context, _ *gomcp.CallToolRequest, in attachInput) (*gomcp.CallToolResult, attachOutput, error) {
 	var out attachOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
@@ -95,13 +95,13 @@ func (s *Server) source(ctx context.Context, in *attachInput) (*attachSource, er
 	if in.Url != "" {
 		res, err := fetch.Fetch(ctx, in.Url, fetch.Options{Allow: s.opts.FetchAllow, MaxBytes: s.svc.FileMaxBytes()})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("the file by its URL: %w", err)
 		}
 		return &attachSource{body: res.Body, name: res.Name, contentType: res.ContentType, size: res.Declared}, nil
 	}
 	f, name, err := s.openFile(in.Path, s.opts.FileRoots)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the file by its path: %w", err)
 	}
 	src := &attachSource{body: f, name: name, size: -1}
 	info, err := f.Stat()
@@ -109,9 +109,9 @@ func (s *Server) source(ctx context.Context, in *attachInput) (*attachSource, er
 		_ = f.Close()
 		return nil, fmt.Errorf("attach: ask the file of its size: %w", err)
 	}
-	if max := s.svc.FileMaxBytes(); info.Size() > max {
+	if bound := s.svc.FileMaxBytes(); info.Size() > bound {
 		_ = f.Close()
-		return nil, &store.BlobTooLargeError{Size: info.Size(), Max: max}
+		return nil, fmt.Errorf("the file by its path: %w", &store.BlobTooLargeError{Size: info.Size(), Max: bound})
 	}
 	return src, nil
 }
@@ -119,8 +119,7 @@ func (s *Server) source(ctx context.Context, in *attachInput) (*attachSource, er
 // attachError words a refusal with what to do next. A refused address and a missing root name their setting
 // already, and a format no reader takes names the readers; the bound is named here.
 func attachError(err error) error {
-	var over *store.BlobTooLargeError
-	if errors.As(err, &over) {
+	if _, over := errors.AsType[*store.BlobTooLargeError](err); over {
 		return fmt.Errorf("%w; CAPSA_FILE_MAX_MB is the bound — a smaller file, or the administrator raises it", err)
 	}
 	return err
