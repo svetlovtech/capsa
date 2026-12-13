@@ -199,6 +199,14 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(bundle.keys(`type: Note\nx-capsa-source-sha256: ${doorSum}\n`), null)
   assert.equal(bundle.keys(`type: Document\nx-capsa-source-sha256: ${doorSum.slice(1)}\n`), null)
   assert.equal(bundle.keys(`type: Document\n  x-capsa-source-sha256: ${doorSum}\n`), null)
+  // The keys are read as the server reads a frontmatter: a quoted key, a value
+  // with a comment after it and a quoted value find the same Document — the
+  // reader read them as text alone, and a Document the server takes drew no
+  // original. A # inside quotes is a character, and the hash is still checked.
+  assert.deepEqual(bundle.keys(`"type": Document\n"x-capsa-source-sha256": ${doorSum} # the sum\n'x-capsa-source-reader': "pdftotext #1" # who\n`), { sha256: doorSum, reader: 'pdftotext #1' })
+  assert.deepEqual(bundle.keys(`type: Document # a note\nx-capsa-source-sha256: '${doorSum}'\n`), { sha256: doorSum, reader: '' })
+  assert.equal(bundle.keys(`"type": Note # not one\nx-capsa-source-sha256: ${doorSum}\n`), null)
+  assert.equal(bundle.keys(`type: Document\nx-capsa-source-sha256: ${doorSum.slice(1)} # a short one\n`), null)
   // One table, a type a reader takes to an extension; a type of the door as it
   // comes — with its parameter, in any case — is the same type; and any other
   // is .bin: never the stem alone, which no program knows how to open.

@@ -429,8 +429,22 @@ const EXTENSION = {
   'text/plain': 'txt',
 }
 
+// scalar is a top-level key, or the plain or quoted value after it, as YAML
+// reads it: a quoted one is what stands between its quotes, where a # is a
+// character; a plain one ends where a comment begins — a # after a space, or
+// at the start.
+function scalar(text) {
+  const s = String(text || '').trim()
+  const quote = s.charAt(0)
+  if (quote !== '"' && quote !== "'") return s.replace(/(^|\s)#.*$/s, '').trim()
+  const end = s.indexOf(quote, 1)
+  return end < 0 ? s.slice(1) : s.slice(1, end)
+}
+
 // sourceKeys reads a frontmatter as a Document's: its source's hash and the
-// reader, or null for a concept that is not a Document or keeps no hash.
+// reader, or null for a concept that is not a Document or keeps no hash. A
+// key is read as the server reads one — quoted, or followed by a comment —
+// so a Document it stores is a Document here.
 export function sourceKeys(frontmatter) {
   let type = ''
   let sha256 = ''
@@ -438,10 +452,11 @@ export function sourceKeys(frontmatter) {
   for (const line of String(frontmatter).split('\n')) {
     const top = /^([^\s:#][^:]*):(?:\s+(.*))?$/.exec(line)
     if (!top) continue
-    const value = (top[2] || '').trim().replace(/^["']|["']$/g, '')
-    if (top[1] === 'type') type = value
-    else if (top[1] === SOURCE_SHA) sha256 = value
-    else if (top[1] === SOURCE_READER) reader = value
+    const key = scalar(top[1])
+    const value = scalar(top[2])
+    if (key === 'type') type = value
+    else if (key === SOURCE_SHA) sha256 = value
+    else if (key === SOURCE_READER) reader = value
   }
   return type === 'Document' && SHA256.test(sha256) ? { sha256, reader } : null
 }
