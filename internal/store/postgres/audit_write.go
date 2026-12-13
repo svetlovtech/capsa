@@ -12,10 +12,6 @@ import (
 // The audit row of a write. Every write that records itself calls auditRow last, inside its own transaction: a
 // refused write is rolled back with its row, and a row that cannot be written takes the write back with it.
 
-// auditLock is the advisory lock under which a row takes its number. It lives to the transaction's end, so two
-// writers take their numbers in the order they commit: a reader that passed a number has seen every row below it.
-const auditLock int64 = 5211037701
-
 // detailChanged is the key of the audit detail that says whether its write changed anything: the feed hides a row
 // that says false.
 const detailChanged = "changed"
@@ -30,7 +26,9 @@ type auditData struct {
 
 // auditRow writes one row of the change feed, in the caller's transaction. b names the bundle of the write (nil for
 // none: a token's), path the concept's path or a bundle's slug; detail is what the row carries beside — identifiers
-// only. A detail that does not marshal refuses the write before its row: nothing is written.
+// only. A detail that does not marshal refuses the write before its row: nothing is written. The row takes its
+// number under the audit's lock, which lives to the transaction's end: two writers take their numbers in the order
+// they commit, and a reader that passed a number has seen every row below it.
 func auditRow(ctx context.Context, tx *sql.Tx, a store.AuditRow, b *store.Bundle, path string, detail map[string]any) error {
 	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values
 	if err != nil {

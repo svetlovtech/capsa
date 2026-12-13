@@ -36,7 +36,7 @@ func claimCarriesTheHoldersIdentity(t *testing.T, r store.Store) {
 	assert.Equal(t, who.Holder, got.Holder)
 
 	// A renewal keeps who took the lease: only the end moves.
-	renewed, ok, err := r.RenewTaskLease(ctx, task, tokenID(1), testLease)
+	renewed, ok, err := r.RenewTaskLease(ctx, b.ID, task, tokenID(1), testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, want, identityOf(&renewed))
@@ -62,7 +62,7 @@ func claimCarriesTheHoldersIdentity(t *testing.T, r store.Store) {
 	assert.Equal(t, who.Holder, fromQueue.Holder)
 
 	// The release takes the lease; the next claim names the holder alone, and the three are empty.
-	ok, err = r.ReleaseTaskLease(ctx, task, tokenID(1))
+	ok, err = r.ReleaseTaskLease(ctx, b.ID, task, tokenID(1))
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.False(t, hasLease(t, r, task))
@@ -120,7 +120,7 @@ func claimRefusesAnIdentifierOutsideTheGrammar(t *testing.T, r store.Store) {
 	// and `@`, the transport's form of a harness.
 	has := false
 	for _, value := range []string{"a", "A0._@:-", "opencode", strings.Repeat("a", 100)} {
-		ok, err := r.ReleaseTaskLease(ctx, task, tokenID(1))
+		ok, err := r.ReleaseTaskLease(ctx, b.ID, task, tokenID(1))
 		require.NoError(t, err)
 		if has {
 			require.True(t, ok)

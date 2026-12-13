@@ -50,6 +50,14 @@ func (f serviceFixture) id(t *testing.T, conceptPath string) int64 {
 	return c.ID
 }
 
+// base is the fixture's bundle, as its registry row stands.
+func (f serviceFixture) base(t *testing.T) *store.Bundle {
+	t.Helper()
+	b, err := f.svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	return b
+}
+
 // get reads a concept of the bundle.
 func (f serviceFixture) get(t *testing.T, conceptPath string) *ConceptView {
 	t.Helper()
@@ -827,10 +835,10 @@ func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), writer, f.slug, plain.Path, "")
 	require.NoError(t, err)
-	svc.undoClaim(t.Context(), f.repo, f.id(t, plain.Path), plain.Path, &store.Token{ID: "not-a-uuid"})
+	svc.undoClaim(t.Context(), f.repo, f.base(t), f.id(t, plain.Path), plain.Path, &store.Token{ID: "not-a-uuid"})
 	_, has = f.lease(t, plain.Path)
 	assert.True(t, has, "the lease is still there")
-	svc.undoClaim(t.Context(), f.repo, f.id(t, plain.Path), plain.Path, writer)
+	svc.undoClaim(t.Context(), f.repo, f.base(t), f.id(t, plain.Path), plain.Path, writer)
 	_, has = f.lease(t, plain.Path)
 	assert.False(t, has, "released by the token that holds it")
 }
@@ -930,7 +938,7 @@ func TestTaskCancelAndReopen(t *testing.T) {
 				_, err = svc.ClaimTask(t.Context(), c.by, "kb", p, "")
 				require.NoError(t, err)
 				if c.noLease {
-					_, err = f.repo.ReleaseTaskLease(t.Context(), f.id(t, p), c.by.ID)
+					_, err = f.repo.ReleaseTaskLease(t.Context(), f.base(t).ID, f.id(t, p), c.by.ID)
 					require.NoError(t, err)
 				}
 				if c.expire {
