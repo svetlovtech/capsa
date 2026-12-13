@@ -18,17 +18,16 @@ type HygieneKey = okf.HygieneKey
 // Hygiene says where the mess of a stored bundle is: not a finding a line,
 // but the counts — of the whole bundle, then by folder, by type and by
 // writer. The counts and the rows are okf.HygieneSummary's, made by
-// okf.HygieneOf as a directory's are.
+// okf.HygieneOf over the concepts as one lint of the bundle read them: made
+// once between two of its writes.
 // Counts and identifiers only leave the service: no body, no title, no description.
 type Hygiene struct {
 	okf.HygieneSummary
 }
 
-// Hygiene summarizes the hygiene of a stored bundle: one lint of it, as
-// LintBundle makes it — made once between two of the bundle's writes, and
-// answered from the lint made after its last write until the next one — and
-// the frontmatter of its concepts. A bundle the token may not read answers
-// ErrNoBundle, like an unknown one.
+// Hygiene answers the bundle's Hygiene from the lint made after its last
+// write. A bundle the token may not read answers ErrNoBundle, like an
+// unknown one.
 func (s *Service) Hygiene(ctx context.Context, tok *store.Token, slug string) (*Hygiene, error) {
 	snap, err := s.lintSnapshotOf(ctx, tok, slug)
 	if err != nil {
@@ -41,7 +40,7 @@ func (s *Service) Hygiene(ctx context.Context, tok *store.Token, slug string) (*
 // of its concepts, on the CLI's behalf: no calling token, so every bundle is
 // visible.
 func (s *Service) LintHygieneAs(ctx context.Context, slug string) (*LintReport, *Hygiene, error) {
-	snap, err := s.lintSnapshotOf(ctx, &store.Token{Name: "cli"}, slug)
+	snap, err := s.lintSnapshotOf(ctx, systemToken("cli"), slug)
 	if err != nil {
 		return nil, nil, err
 	}

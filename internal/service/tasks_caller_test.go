@@ -45,7 +45,7 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 		ClaimedAt: claimed.ClaimedAt, ExpiresAt: claimed.LeaseExpiresAt}, *rows[0].Lease)
 
 	// A renewal keeps the three.
-	again, err := svc.RenewTask(WithCaller(t.Context(), who), worker, f.slug, taskPathA, "")
+	again, err := svc.RenewTask(WithCaller(t.Context(), who), worker, f.slug, taskPathA)
 	require.NoError(t, err)
 	assert.Equal(t, "ses_1", again.Session)
 	assert.Equal(t, "opencode@2.4.1", again.Harness)
@@ -79,7 +79,7 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 	assert.Equal(t, Unknown, bare.Machine)
 
 	// The release clears all seven: no lease is left on the task.
-	_, err = svc.ReleaseTask(t.Context(), worker, f.slug, taskPathA, "")
+	_, err = svc.ReleaseTask(t.Context(), worker, f.slug, taskPathA)
 	require.NoError(t, err)
 	_, ok, err = f.repo.GetTaskLease(t.Context(), f.id(t, taskPathA))
 	require.NoError(t, err)

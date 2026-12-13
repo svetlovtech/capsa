@@ -360,6 +360,59 @@ func TestAStepBackOfTheClockLosesNoRow(t *testing.T) {
 	assert.Equal(t, []string{"one/1", "home/1", "home/2", "two/1", "home/3", "home/4", "home/5"}, places(seen))
 }
 
+// A door that cuts a page by its byte budget asks where the feed stands after a longer prefix and then after a
+// shorter one: the search for the longest prefix that fits, and once more for the one kept. CursorAfter moves a
+// copy of the page's position. The entries move in place: over the page's own, a log whose rows all stand past
+// the shorter prefix would keep the longer's entry in the shorter's cursor, and the rows between would be skipped.
+func TestCursorAfterMovesACopyOfThePagesPosition(t *testing.T) {
+	// By the stamp: one/58, one/59, home/411, home/414, two/415, two/416 — the third log's rows are the last two.
+	logs := feedLogs{
+		"":      {feedRowOf("home", 411, 0), feedRowOf("home", 414, 0)},
+		"b_one": {feedRowOf("one", 58, 0), feedRowOf("one", 59, 0)},
+		"b_two": {feedRowOf("two", 415, 0), feedRowOf("two", 416, 0)},
+	}
+	from := FeedPosition{}
+	from.set("", 410)
+	from.set("b_one", 57)
+	from.set("b_two", 414)
+	opened := slices.Clone(from.places)
+	lists := make([]feedList, 0, len(logs))
+	for _, log := range slices.Sorted(maps.Keys(logs)) {
+		var rows []store.Change
+		for _, c := range logs[log] {
+			if c.Cursor > from.after(log) {
+				rows = append(rows, c)
+			}
+		}
+		lists = append(lists, feedList{log: log, rows: rows})
+	}
+	shown, hasMore := cutFeed(lists, 6)
+	require.False(t, hasMore)
+	page := &ChangePage{Changes: feedRowsOf(lists, shown), NextCursor: "a position", from: from, logs: lists, shown: shown}
+	// The entries after the first rows: a log's last row among them, or its opening entry when it has none there.
+	want := map[int][3]int64{
+		0: {410, 57, 414}, 1: {410, 58, 414}, 2: {410, 59, 414}, 3: {411, 59, 414},
+		4: {414, 59, 414}, 5: {414, 59, 415}, 6: {414, 59, 416},
+	}
+	for _, order := range [][]int{{6, 5, 4, 3, 2, 1, 0}, {0, 1, 2, 3, 4, 5, 6}, {6, 0, 5, 3}} {
+		for _, n := range order {
+			after, err := page.CursorAfter(n)
+			require.NoError(t, err)
+			p, err := decodeFeedPosition(after)
+			require.NoError(t, err)
+			assert.Equal(t, want[n], [3]int64{p.after(""), p.after("b_one"), p.after("b_two")}, "%d rows: the home, one, two", n)
+			rest, ended := feedEvery(logs, p, 6)
+			require.True(t, ended, "%d rows: the end is reached from the position", n)
+			if n == len(page.Changes) {
+				assert.Empty(t, rest, "%d rows: nothing follows", n)
+			} else {
+				assert.Equal(t, page.Changes[n:], rest, "%d rows: the rest follows once from the position", n)
+			}
+		}
+	}
+	assert.Equal(t, opened, page.from.places, "the page's own position stays where it opened")
+}
+
 func TestOneLogSinceReadsACursorAsTheLogsNumber(t *testing.T) {
 	five := int64(5)
 	pos := FeedPosition{}
