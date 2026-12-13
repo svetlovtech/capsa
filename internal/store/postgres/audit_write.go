@@ -81,8 +81,8 @@ func nextAuditNumber(ctx context.Context, tx *sql.Tx) (int64, error) {
 	return seq, nil
 }
 
-// maxUnwrap is how many wrappers unwrapStore follows: a chain that is longer, and a wrapper that answers itself,
-// ends as a store that is not the store on PostgreSQL.
+// maxUnwrap is how many wrappers unwrapStore follows: a chain longer than that, and a wrapper that answers itself,
+// end as a store that is not the store on PostgreSQL.
 const maxUnwrap = 8
 
 // unwrapStore answers the store on PostgreSQL under a store: itself, or the one its wrappers answer (store.Unwrapper),

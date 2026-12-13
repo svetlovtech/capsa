@@ -244,9 +244,9 @@ type Store interface {
 }
 
 // Unwrapper is a store that stands over another and answers the one it wraps. An opener may put a wrapper over the
-// store of a base's database — a test's, which counts a call or refuses one: the wrapper implements this, and the
-// store on PostgreSQL, where a statement needs its own type (StartOwnBase), follows the wrappers down to it. One
-// that does not answer it is refused as a store that is not the store on PostgreSQL.
+// store of a base's database — a test's, which counts a call. The wrapper implements Unwrapper, and the store on
+// PostgreSQL, where a statement needs its own type (StartOwnBase), follows the wrappers down to it. A wrapper
+// without Unwrap is refused as a store that is not the store on PostgreSQL.
 type Unwrapper interface {
 	Unwrap() Store
 }
