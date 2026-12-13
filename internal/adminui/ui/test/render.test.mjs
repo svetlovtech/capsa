@@ -170,9 +170,26 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(bundle.keys(`type: Note\nx-capsa-source-sha256: ${doorSum}\n`), null)
   assert.equal(bundle.keys(`type: Document\nx-capsa-source-sha256: ${doorSum.slice(1)}\n`), null)
   assert.equal(bundle.keys(`type: Document\n  x-capsa-source-sha256: ${doorSum}\n`), null)
-  assert.equal(bundle.nameOf('docs/invoice', 'application/pdf'), 'invoice.pdf')
-  assert.equal(bundle.nameOf('docs/invoice.md', 'image/jpeg'), 'invoice.jpg')
-  assert.equal(bundle.nameOf('docs/invoice', 'application/vnd.unknown'), 'invoice')
+  // One table, a type a reader takes to an extension; a type of the door as it
+  // comes — with its parameter, in any case — is the same type; and any other
+  // is .bin: never the stem alone, which no program knows how to open.
+  for (const [type, ext] of [
+    ['application/pdf', 'pdf'],
+    ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
+    ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
+    ['text/html', 'html'],
+    ['image/png', 'png'],
+    ['image/jpeg', 'jpg'],
+    ['image/gif', 'gif'],
+    ['image/webp', 'webp'],
+    ['text/plain', 'txt'],
+  ]) {
+    assert.equal(bundle.nameOf('docs/invoice.md', type), `invoice.${ext}`, type)
+    assert.equal(bundle.nameOf('docs/invoice.md', `${type.toUpperCase()}; charset=utf-8`), `invoice.${ext}`, type)
+  }
+  assert.equal(bundle.nameOf('docs/invoice', 'application/vnd.unknown'), 'invoice.bin')
+  assert.equal(bundle.nameOf('docs/invoice', ''), 'invoice.bin')
+  assert.equal(bundle.nameOf('', ''), 'source.bin')
   // A concept that is not a Document is the reader as it was: the body alone,
   // with its table of contents when two headings earn one, and nothing before.
   assert.equal(bundle.reader('Hello.'), '<div class="reader"><p>Hello.</p></div>')

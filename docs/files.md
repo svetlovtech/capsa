@@ -50,7 +50,8 @@ shows the type (a PDF, a picture, a text), saved where it does not. HTML and
 SVG are always saved: opened, they would run under the console's origin. Beside
 it stand the facts the door answers: the name, the bytes, the type, the hash
 and the reader. The original's name is kept nowhere — a saved source is called
-by the concept's path and the type's extension. A picture, or a scan no reader
+by the concept's path and the type's extension, and `.bin` where the console
+knows none for the type. A picture, or a scan no reader
 took text from, says that no text was read and names the operator's OCR. A
 Document whose source the store does not hold says so in one sentence, and a
 concept that is not a Document reads as before.

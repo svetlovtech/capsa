@@ -413,7 +413,20 @@ const SHA256 = /^[0-9a-f]{64}$/
 const SHOWN = /^(application\/pdf|image\/(png|jpeg|gif|webp)|text\/plain)(\s*;|$)/
 const PICTURE = /^image\//
 const NO_TEXT = /^no text was read\b/
-const EXTENSION = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'text/plain': 'txt' }
+// EXTENSION names a saved original under its type: one for every type a reader
+// takes a text from. Any other type is saved as .bin — never by the stem alone,
+// which no program knows how to open.
+const EXTENSION = {
+  'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'text/html': 'html',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'text/plain': 'txt',
+}
 
 // sourceKeys reads a frontmatter as a Document's: its source's hash and the
 // reader, or null for a concept that is not a Document or keeps no hash.
@@ -433,11 +446,11 @@ export function sourceKeys(frontmatter) {
 }
 
 // sourceName is what a saved original is called: the concept's path is the
-// source's name without its extension, which the store keeps nowhere else.
+// source's name without its extension, which the store keeps nowhere else, and
+// the type's is put back — .bin for a type the table does not know.
 export function sourceName(path, type) {
   const stem = String(path || '').replace(/\.md$/i, '').split('/').pop() || 'source'
-  const ext = EXTENSION[String(type || '').split(';')[0].trim().toLowerCase()]
-  return ext ? `${stem}.${ext}` : stem
+  return `${stem}.${EXTENSION[String(type || '').split(';')[0].trim().toLowerCase()] || 'bin'}`
 }
 
 // grouped is a count as a person reads it: the thousands apart.
