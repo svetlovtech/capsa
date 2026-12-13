@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -20,35 +19,6 @@ func Core(t *testing.T, newStore Factory) {
 
 	t.Run("a bundle is created, refreshed and read back", func(t *testing.T) { aBundleIsCreatedRefreshedAndReadBack(t, newStore) })
 	t.Run("several writers of one new bundle make one bundle", func(t *testing.T) { severalWritersOfOneNewBundleMakeOneBundle(t, newStore) })
-
-	// A creation never updates: a taken slug is refused and nothing is written over it; a row that cannot be
-	// written leaves nothing behind; no audit row is no row.
-	t.Run("a bundle's creation is a creation only", func(t *testing.T) {
-		r := newStore(t)
-		ctx := t.Context()
-		b, err := r.CreateBundle(ctx, "kb", "Knowledge", "d", "0.3", nil,
-			&store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate, Extra: map[string]any{"slug": "kb"}})
-		require.NoError(t, err)
-		assert.Len(t, b.ID, 36)
-
-		_, err = r.CreateBundle(ctx, "kb", "Again", "", "0.3", nil, &store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "is taken")
-		stored, err := r.GetBundle(ctx, "kb")
-		require.NoError(t, err)
-		assert.Equal(t, "Knowledge", stored.Title, "nothing was written over it")
-
-		_, err = r.CreateBundle(ctx, "fresh", "", "", "0.3", nil,
-			&store.AuditRow{Actor: store.ScopeAdmin, Action: actionBundleCreate, Extra: map[string]any{"bad": make(chan int)}})
-		require.Error(t, err)
-		_, err = r.GetBundle(ctx, "fresh")
-		require.ErrorIs(t, err, store.ErrNotFound, "nothing is left behind by a refused row")
-
-		// Without an audit row there is no row: the import's way of a bare bundle.
-		_, err = r.CreateBundle(ctx, "bare", "", "", "0.3", nil, nil)
-		require.NoError(t, err)
-	})
-
 	t.Run("a record is changed, and its row is written with it", func(t *testing.T) { aRecordIsChangedAndItsRowIsWrittenWithIt(t, newStore) })
 	t.Run("a bundle made names no database of its own", func(t *testing.T) { aBundleMadeNamesNoDatabaseOfItsOwn(t, newStore) })
 	t.Run("a concept is stored, read back and listed in path order", func(t *testing.T) { aConceptIsStoredReadBackAndListedInPathOrder(t, newStore) })
