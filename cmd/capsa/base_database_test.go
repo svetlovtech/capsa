@@ -93,14 +93,14 @@ func TestWithTheSettingOnTheCLIMakesABaseInItsOwnDatabase(t *testing.T) {
 	assert.Equal(t, treeFiles(t, inTheHome), treeFiles(t, own), "the export is the home's, file for file and byte for byte")
 }
 
-// With CAPSA_DATABASE_PER_BASE on, what `capsa init --database … --bundle` reads at its import depends on the rights of the
-// role the home's env file names, on a home no start has stood the template on — the role's attributes set one by one. Without
-// CREATEDB the import is refused naming the grant, and neither a template nor a base is made. With it and no superuser's right
-// the role makes the template's database and not its extensions — on an image whose extensions are not trusted — and is
-// refused: the three statements are named with what stood in the way, and nothing half-made stands. With the superuser's right
-// too the import stands the template through the door — a making's own work, as a start's — and the init runs to its end: the
-// bundle is a base in a database of its own. Each refusal leaves the rest of the home standing.
-func TestWithTheSettingOnInitReadsTheRolesRightsAtItsImport(t *testing.T) {
+// With CAPSA_DATABASE_PER_BASE on, what `capsa init --database … --bundle` reads depends on the rights of the role the
+// home's env file names — the role's attributes set one by one — on a home no template stood on. Without CREATEDB the
+// import is refused naming the grant, which the summary names with the three statements, and neither a template nor a base
+// is made. With CREATEDB and no superuser's right — the role capsa init makes — the init stands the template itself: its
+// database as the role, which owns it, and the two extensions as the superuser, for the role is refused them on an image
+// whose extensions are not trusted. The import runs to its end: the bundle is a base in a database of its own. A second run
+// finds the template standing and leaves it. Each refusal leaves the rest of the home standing.
+func TestWithTheSettingOnInitStandsTheTemplateByTheRightsOfItsRole(t *testing.T) {
 	clearSettings(t)
 	p := testdb.NewPG(t)
 	admin := p.DB(t)
@@ -126,18 +126,14 @@ func TestWithTheSettingOnInitReadsTheRolesRightsAtItsImport(t *testing.T) {
 	st, err := postgres.New(t.Context(), role)
 	require.NoError(t, err)
 
-	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
-	// rerun grants the role what the run gives it, then imports the bundle under a new slug: the init stops at its
-	// import, the rest of the home kept, and what it printed on stderr is the answer.
-	rerun := func(grant string) string {
+	// rerun grants the role what the run gives it, then imports the bundle under a new slug: the exit code, stderr and
+	// the document are the answer.
+	rerun := func(grant string) (int, string, *initDoc) {
 		t.Helper()
 		_, err := admin.ExecContext(t.Context(), grant)
 		require.NoError(t, err)
 		code, out, doc := initRun(t, "init", "--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke", "--yes")
-		require.Equal(t, exitFail, code, out.stderr)
-		assert.Equal(t, "import", doc.Stopped)
-		assert.Equal(t, initDatabaseKept, doc.Database.Status, "the role and the database stand: nothing is made again")
-		return out.stderr
+		return code, out.stderr, &doc
 	}
 	templateStands := func() bool {
 		t.Helper()
@@ -145,39 +141,41 @@ func TestWithTheSettingOnInitReadsTheRolesRightsAtItsImport(t *testing.T) {
 		require.NoError(t, err)
 		return stands
 	}
+	templateOwner := func() string {
+		t.Helper()
+		var owner string
+		require.NoError(t, admin.QueryRowContext(t.Context(),
+			`SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1`, store.TemplateDatabase).Scan(&owner))
+		return owner
+	}
 	noBase := func(message string) {
 		t.Helper()
 		_, err := st.GetBundle(t.Context(), "smoke")
 		assert.ErrorIs(t, err, store.ErrNotFound, message)
 	}
 
-	// Without CREATEDB: the grant is named, the template is not asked for.
-	stderr := rerun(`ALTER ROLE capsa NOCREATEDB`)
+	// Without CREATEDB: the grant is named with the three statements, and nothing is asked of the template.
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
+	code, stderr, doc := rerun(`ALTER ROLE capsa NOCREATEDB`)
+	require.Equal(t, exitFail, code, stderr)
+	assert.Equal(t, "import", doc.Stopped)
+	assert.Equal(t, initDatabaseKept, doc.Database.Status, "the role and the database stand: nothing is made again")
+	assert.Empty(t, doc.Database.Template)
 	assert.Contains(t, stderr, "ALTER ROLE capsa CREATEDB")
-	assert.NotContains(t, stderr, store.TemplateStatements, "the template is not asked for")
+	assert.Contains(t, stderr, store.TemplateStatements, "the grant is named with the three statements")
 	assert.False(t, templateStands(), "no template was made")
 	noBase("no base was made")
 
-	// With CREATEDB and no superuser's right: the template's database is made and its extensions are not. The refusal names
-	// the three statements and what stood in the way — the server's code, never its message — and takes the half-made
-	// template back.
-	stderr = rerun(`ALTER ROLE capsa CREATEDB`)
-	assert.Contains(t, stderr, store.TemplateStatements)
-	assert.Contains(t, stderr, store.TemplateOwnership)
-	assert.Contains(t, stderr, "make the extension vector: postgres: the server answered SQLSTATE 42501")
-	assert.False(t, templateStands(), "nothing half-made stands")
-	noBase("no base was made")
-
-	// With the superuser's right too: the import stands the template through the door and runs to its end.
-	_, err = admin.ExecContext(t.Context(), `ALTER ROLE capsa SUPERUSER`)
-	require.NoError(t, err)
-	code, out, doc := initRun(t, "init", "--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke", "--yes")
-	require.Equal(t, exitOK, code, out.stderr)
+	// With CREATEDB and no superuser's right: the init stands the template itself, and the import runs to its end.
+	code, stderr, doc = rerun(`ALTER ROLE capsa CREATEDB`)
+	require.Equal(t, exitOK, code, stderr)
 	assert.Equal(t, initDatabaseKept, doc.Database.Status)
+	assert.Equal(t, initTemplateMade, doc.Database.Template)
 	require.Len(t, doc.Imports, 1)
 	assert.True(t, doc.Imports[0].Complete)
 	assert.EqualValues(t, 3, doc.Imports[0].Stats.Created)
-	assert.True(t, templateStands(), "the import stood the template")
+	assert.True(t, templateStands(), "the init stood the template")
+	assert.Equal(t, "capsa", templateOwner(), "the role owns the template, and copies it when a base is made")
 
 	// The bundle is a base in a database of its own: the home holds none of it, and the base's database all of it.
 	b, err := st.GetBundle(t.Context(), "smoke")
@@ -199,6 +197,12 @@ func TestWithTheSettingOnInitReadsTheRolesRightsAtItsImport(t *testing.T) {
 	contents, err = base.ListConceptContents(t.Context(), "smoke")
 	require.NoError(t, err)
 	assert.Len(t, contents, 3)
+
+	// A second run finds the template standing and leaves it alone: the document says stood.
+	code, stderr, doc = rerun(`ALTER ROLE capsa CREATEDB`)
+	require.Equal(t, exitOK, code, stderr)
+	assert.Equal(t, initTemplateStood, doc.Database.Template)
+	assert.Equal(t, "capsa", templateOwner())
 }
 
 // hasDatabase says whether a database of the name stands on the server the pool reaches.

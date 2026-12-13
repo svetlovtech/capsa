@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -911,15 +912,23 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	require.NoError(t, err)
 	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
 	require.NoError(t, err)
+	dropTemplate(t, admin)
 	useSystemd(t, true)
 	home := filepath.Join(t.TempDir(), "home")
 	args := []string{"--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
 
+	// The environment names no setting: a base lives in a database of its own by default, and the init stands the
+	// template itself — the role it made may make the database and is refused the extensions — so the import runs.
 	code, out, doc := initRun(t, append([]string{"init"}, args...)...)
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, initModeDatabase, doc.Server.Mode)
 	require.NotNil(t, doc.Database)
 	assert.Equal(t, initDatabaseMade, doc.Database.Status)
+	assert.Equal(t, initTemplateMade, doc.Database.Template)
+	var owner string
+	require.NoError(t, admin.QueryRowContext(t.Context(),
+		`SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1`, store.TemplateDatabase).Scan(&owner))
+	assert.Equal(t, initDatabaseRole, owner, "the role owns the template, and copies it when a base is made")
 	assert.NotEmpty(t, doc.Database.Password, "the role's password, shown once")
 	assert.NotContains(t, out.stderr, doc.Database.Password, "a password is on stderr never")
 	assert.Equal(t, "http://127.0.0.1:8116/admin/", doc.Server.ConsoleURL)
@@ -976,6 +985,7 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	require.NotNil(t, doc.Database)
 	assert.Equal(t, initDatabaseKept, doc.Database.Status, "the installation stood: nothing was made again")
+	assert.Equal(t, initTemplateStood, doc.Database.Template, "the template stood: it is left alone")
 	assert.Empty(t, doc.Database.Password, "the password is kept: there is none to show")
 	assert.True(t, doc.LoginKept)
 	assert.Empty(t, doc.Password, "the login is kept: there is no password to show")

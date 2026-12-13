@@ -12,14 +12,20 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
+
+// envDatabasePerBase is the setting that says a base lives in a database of its own; capsa init reads it for the template alone.
+const envDatabasePerBase = "CAPSA_DATABASE_PER_BASE"
 
 // The role and the database capsa init makes on the server an administrator's address names.
 const (
@@ -90,6 +96,11 @@ type initDatabaseView struct {
 	// Grant is the one statement an administrator runs when a role capsa init made stands without the right to make
 	// a database — CAPSA_DATABASE_PER_BASE, on by default, needs it. capsa never alters a role that stands.
 	Grant string `json:"grant,omitempty"`
+	// Template says what the run did to the template database a base's own is made from, with CAPSA_DATABASE_PER_BASE on:
+	// made — stood by this run, its database as the role and the two extensions as the superuser; stood — it stood
+	// already and is left alone. Empty with the setting off, and for a role that may not make a database: Grant names
+	// what an administrator runs.
+	Template string `json:"template,omitempty"`
 }
 
 // The statuses of the view.
@@ -100,6 +111,9 @@ const (
 	initDatabaseRestart = "restart"
 	initDatabaseConsole = "console"
 	initDatabaseLine    = "line"
+	// What the run did to the template database: made it, or found it standing and left it alone.
+	initTemplateMade  = "made"
+	initTemplateStood = "stood"
 )
 
 // prepareExistingDatabase does, on the server a superuser's address names, what an administrator would do by hand
@@ -184,6 +198,9 @@ func prepareExistingDatabase(ctx context.Context, dsn, kept string, opt initData
 		return res, errInitRestart
 	}
 	if err := p.ledger(ctx, &res, keptPassword != ""); err != nil {
+		return res, err
+	}
+	if err := p.template(ctx, &res); err != nil {
 		return res, err
 	}
 	if facts.role && facts.database {
@@ -499,6 +516,40 @@ func (p *initPreparer) owners(ctx context.Context, target *sql.DB) error {
 	return nil
 }
 
+// template stands, with the setting on, the template database a base's own is made from — the fourth fact of the
+// document beside the database, the role and the extensions — as a start and the making of a base stand it: the one
+// standing, on the role's own store, with the superuser's address for the two extensions, which a role that may make a
+// database is refused where neither is trusted. The database is made as the role, which owns it then and copies it when
+// a base is made. A template that stands is left alone — never re-owned, never altered. A role that may not make a
+// database is named with the grant and the three statements, and nothing is asked of the template. The setting is read
+// as a process reads it, on by default: the env file is read by the commands after the init.
+func (p *initPreparer) template(ctx context.Context, res *initDatabase) error {
+	if strings.TrimSpace(os.Getenv(envDatabasePerBase)) == "off" || res.View.Grant != "" {
+		return nil
+	}
+	var stands bool
+	if err := p.admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, store.TemplateDatabase).Scan(&stands); err != nil {
+		return initRead("the template "+store.TemplateDatabase, err)
+	}
+	if stands {
+		p.say("the template " + store.TemplateDatabase + " stands")
+		res.View.Template = initTemplateStood
+		return nil
+	}
+	p.say("standing the template " + store.TemplateDatabase + ": its database as the role " + p.opt.Role + ", which owns it; the two extensions as the superuser")
+	cfg := &capsa.Config{DatabaseURL: res.URL, DatabasePerBase: true}
+	home, _, _, err := cfg.NewStore(ctx)
+	if err != nil {
+		return fmt.Errorf("the home, as the role, to stand the template: %w", err)
+	}
+	defer func() { _ = home.Close() }()
+	if err := cfg.StandTemplate(ctx, home, p.dsn); err != nil {
+		return fmt.Errorf("stand the template %s: %w", store.TemplateDatabase, err)
+	}
+	res.View.Template = initTemplateMade
+	return nil
+}
+
 // ledger opens the database as the role, asks of it what a start asks, and brings it to capsa's schema. A password
 // the env file holds that the server refuses is replaced: a new one is made and shown once.
 func (p *initPreparer) ledger(ctx context.Context, res *initDatabase, fromFile bool) error {
@@ -555,8 +606,8 @@ func (p *initPreparer) setPassword(ctx context.Context, password string) error {
 // base's database needs. The view's status and its grant say whether anything is.
 func (v *initDatabaseView) note(w io.Writer) {
 	if v.Grant != "" {
-		_, _ = fmt.Fprintf(w, "database: the role %s may not make a database, which a base of its own needs (CAPSA_DATABASE_PER_BASE, on by default); an administrator runs: %s\n",
-			v.Role, v.Grant)
+		_, _ = fmt.Fprintf(w, "database: the role %s may not make a database, which a base of its own needs (CAPSA_DATABASE_PER_BASE, on by default); an administrator runs: %s, then capsa init again with the same address — with the setting on it stands the template %s; by hand: %s (%s)\n",
+			v.Role, v.Grant, store.TemplateDatabase, store.TemplateStatements, store.TemplateOwnership)
 	}
 	switch v.Status {
 	case initDatabaseRestart:
