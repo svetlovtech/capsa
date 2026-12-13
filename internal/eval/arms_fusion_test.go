@@ -61,8 +61,11 @@ func TestRRFDocRanksEachFileOncePerLeg(t *testing.T) {
 	second.Ord++
 	other := first
 	other.Bundle = "other"
-	vector, word := []service.Hit{first}, []service.Hit{second}
-	for _, p := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+	shared := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	vector := make([]service.Hit, 1, len(shared)+3)
+	word := make([]service.Hit, 1, len(shared)+2)
+	vector[0], word[0] = first, second
+	for _, p := range shared {
 		vector = append(vector, legHit(p, .8))
 		word = append(word, legHit(p, 3))
 	}
