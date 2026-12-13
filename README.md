@@ -2,6 +2,8 @@
 
 Start a new chat and pick up where you left off. Ask your assistant to save a project decision in capsa. Tomorrow, even a different assistant connected to the project can find that decision and show you the note it came from.
 
+New here? [QUICKSTART.md](QUICKSTART.md): ten minutes from the install to the first answer.
+
 > **Which cover did we choose for the hiking guide?**
 >
 > The green cover with the mountain photograph. The title goes in white above the ridgeline. [Open the saved decision](site/example/guide-cover.md).
