@@ -24,6 +24,10 @@
 // bundle's answer is published as it comes — one that stalls hides no other — and only a
 // bundle's newest read is shown: a poll's read that ends after a write's reread is dropped.
 // Every string of the API is a text node.
+//
+// The Board has a second view, the table (board-table.jsx): the same cards as rows, sorted and
+// filtered among the rows the page holds, by the address's query (?view=table, with sort, order,
+// lane and find). It reads nothing of its own and is kept current by the same poll.
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, NO_BASE, mayUse, notGiven, refused } from './access.js'
@@ -40,6 +44,7 @@ import {
   actionsOf,
   ago,
   arrowOf,
+  count,
   countOf,
   cutMiddle,
   dropAction,
@@ -60,6 +65,7 @@ import {
   shownLane,
   stamp,
 } from './board-data.js'
+import BoardTable, { ViewControl, useQuery } from './board-table.jsx'
 import './board.css'
 
 const enc = (s) => encodeURIComponent(s)
@@ -72,8 +78,6 @@ const GROUP_PAGE = 10
 // missed, and the boards are read again.
 const POLL_MS = 5000
 const POLL_ROWS = 5
-
-const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
 
 // since is how long ago a moment was: the age of the board's last read.
 function since(ms) {
@@ -292,6 +296,14 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
   const [only, setOnly] = useState('') // the bundle the head filters by
   const [waitOpen, setWaitOpen] = useState(false) // the Waiting group, folded until opened
   const [railSpan, setRailSpan] = useState('all') // what the Closed rail lists
+  // query is the address after the route — the view, the sort and its order, the lane and the
+  // find — and the table is drawn when it names it. The kanban reads none of it.
+  const [query, onQuery] = useQuery()
+  const table = query.view === 'table'
+  const tableApi = useRef(null) // the table's focusRow: a write's way back to a card in it
+  const sortId = `${keysId}-sort`
+  // page is how many cards a lane shows: the page's own until the table's «Show more» grows it.
+  const page = useRef(limit)
   const list = slugs.join('\n')
   const names = list === '' ? [] : list.split('\n')
   const may = (slug) => mayUse(me, slug, 'write', 'tasks')
@@ -313,7 +325,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
   const readOne = useCallback(
     (slug) => {
       const page = epoch.current
-      return start.current(slug, api.get(`${apiBase(slug)}/tasks/board?limit=${limit}`)).then((read) => {
+      return start.current(slug, api.get(`${apiBase(slug)}/tasks/board?limit=${page.current}`)).then((read) => {
         if (read.shown && alive.current && page === epoch.current) publish(slug, read.value, read.error)
         return read
       })
@@ -361,6 +373,14 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
     readAll()
   }, [reloads, readAll])
 
+  // showMore is the table's «Show more»: the page of every lane grows by its own size and the
+  // boards are read again, each answer as it comes. The kanban's lanes grow with it, and no
+  // later read — the poll's or a write's — shrinks them back.
+  function showMore() {
+    page.current *= 2
+    readAll()
+  }
+
   // What is drawn: every bundle in the same lanes, and the bundle filtered for.
   const views = useMemo(() => {
     if (!boards) return null
@@ -375,12 +395,22 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
   // pending is the bundles whose read has not answered: said while the others stand.
   const pending = boards ? names.filter((slug) => !(slug in boards)) : []
   const shownName = board ? shownLane(board, shown) : 'ready'
+  // catalogue is the way to every task of the board: a bundle's own, filtered to the tasks.
+  const catalogue = names.length === 1 || only ? `${browseTo(only || names[0])}?type=Task` : '/browse'
 
   // A moved card is another node once the board is read again (it changed list): the focus
   // follows it after that render, not before. The narrow list follows it too, and the Waiting
   // group opens on it.
   useEffect(() => {
     if (!board || !pendingFocus.current || dialog) return
+    if (table) {
+      // In the table a card is a row where it is sorted: the focus goes to its menu, or stays
+      // on the table when the rows no longer hold it.
+      const { key } = pendingFocus.current
+      pendingFocus.current = null
+      tableApi.current?.focusRow(key)
+      return
+    }
     const { key } = pendingFocus.current
     const at = placeOf(board, key)
     if (!at) {
@@ -397,8 +427,9 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
     }
     pendingFocus.current = null
     focusCard(key, at.lane.lane)
+    // table is read, never written: the view is the address's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, shown, dialog, waitOpen])
+  }, [board, shown, dialog, waitOpen, table])
 
   function focusCard(key, lane) {
     const root = rootRef.current
@@ -667,6 +698,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
           ))}
         </ul>
         <div className="board-side">
+          <ViewControl view={query.view} onView={onQuery} />
           {names.length > 1 && (
             <label className="board-filter">
               Bundle{' '}
@@ -698,14 +730,21 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
       <p id={keysId} className="board-vh">
         {writers.length === 0
           ? 'The cards are read alone: a title opens the task. Nothing here is moved from this session.'
-          : 'Enter or the menu key opens the actions of a card. The arrow keys move the card: up and down reorder it in its lane, left and right make the transition that goes that way.'}
+          : table
+            ? 'Enter or a click on a row opens the task. The «⋯» opens the actions of its card; the arrow keys walk the rows and their menus.'
+            : 'Enter or the menu key opens the actions of a card. The arrow keys move the card: up and down reorder it in its lane, left and right make the transition that goes that way.'}
       </p>
+      {table && (
+        <p id={sortId} className="board-vh">
+          A click on a head sorts, least first; a second click reverses it; a third stands back in the board&apos;s order.
+        </p>
+      )}
       {readonly.map((line) => (
         <p className="state" key={line}>
           {line}
         </p>
       ))}
-      {notice && !placeOf(board, notice.key) && (
+      {notice && (table || !placeOf(board, notice.key)) && (
         <Alert tone="danger">
           <p>
             <strong>A card did not move:</strong> {notice.where}. <span className="mono">{notice.detail}</span>
@@ -747,6 +786,21 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
       )}
       {every && every.total === 0 && failed.length === 0 && pending.length === 0 ? (
         <p className="state">{emptyText}</p>
+      ) : table ? (
+        <BoardTable
+          board={board}
+          query={query}
+          onQuery={onQuery}
+          bundleChip={names.length > 1}
+          keysId={keysId}
+          sortId={sortId}
+          writable={may}
+          moving={isMoving}
+          onChoose={choose}
+          onMore={showMore}
+          catalogue={catalogue}
+          handle={tableApi}
+        />
       ) : (
         <>
           <div className="board-seg" role="group" aria-label="The lane shown">
@@ -837,7 +891,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
                   The newest {count(Math.min(listed.length, RAIL))} of {count(rail.count)}.
                 </p>
               )}
-              <Link className="rail-all" to={names.length === 1 || only ? `${browseTo(only || names[0])}?type=Task` : '/browse'}>
+              <Link className="rail-all" to={catalogue}>
                 Every task in the catalogue
               </Link>
             </section>

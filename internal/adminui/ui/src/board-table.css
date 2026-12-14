@@ -1,0 +1,385 @@
+/* The Board's table (board-table.jsx): the same cards as rows. From 760px a table that scrolls
+   inside its wrapper; from 1100px its five columns and the actions stand in the page's width,
+   and the wrapper clips nothing, so a row's menu floats over the rows under it. Under 760px a
+   stacked list: a row a block, each value under its label, and the heads a row of their own.
+   Nothing is animated. Tokens only (styles.css); a row's holder, roundel, chips and menu are
+   the card's own pieces (board.css). */
+
+/* The view in the Board's head: Board or Table, one of the two pressed — the manner of the
+   rail's spans. */
+.board-view {
+  display: inline-flex;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.board-view-item {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--type-control);
+  cursor: pointer;
+}
+
+.board-view-item + .board-view-item {
+  border-left: 1px solid var(--color-border);
+}
+
+.board-view-item:hover {
+  color: var(--color-fg);
+}
+
+.board-view-item[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-fg);
+  font-weight: 600;
+}
+
+/* The bar over the table: the lane chips, each with its count, and the find. */
+.board-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.board-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.board-lane {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: baseline;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--type-label);
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.board-lane .num {
+  color: var(--color-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.board-lane:hover {
+  border-color: var(--color-accent);
+  color: var(--color-fg);
+}
+
+.board-lane[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-fg);
+  font-weight: 600;
+}
+
+.board-find {
+  display: flex;
+  flex: 1 1 14rem;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+  font-size: var(--type-control);
+  color: var(--color-muted);
+}
+
+.board-find input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: var(--type-control) var(--font-body);
+}
+
+/* The heads are buttons: a head sorts, and its arrow says which way — ascending, descending,
+   or neither (a head never sorted). The sorted head is in the ink. */
+.board-table th {
+  padding: 0;
+  white-space: nowrap;
+}
+
+.board-sort {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-sort::after {
+  content: '↕';
+  font-size: var(--type-data);
+}
+
+.board-sort:hover {
+  color: var(--color-fg);
+  text-decoration: underline;
+}
+
+.board-table th[aria-sort] .board-sort {
+  color: var(--color-fg);
+  font-weight: 650;
+}
+
+.board-table th[aria-sort='ascending'] .board-sort::after {
+  content: '↑';
+}
+
+.board-table th[aria-sort='descending'] .board-sort::after {
+  content: '↓';
+}
+
+/* The row: a card. Its title is the way to the reader; the path on one line under it; the
+   lane with the reason of a card that needs a person; what it waits for as a figure; the lease
+   as the card says it; the card's own stamp. A row is focusable, and a click on it opens the
+   reader. */
+.board-table tbody tr {
+  cursor: pointer;
+}
+
+.board-table tbody tr:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.board-table tbody tr[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.board-row-task {
+  min-width: 12rem;
+}
+
+.board-row-title {
+  color: var(--color-fg);
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.board-row-title:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.board-row-path {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: var(--type-data);
+  color: var(--color-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.board-row-lane {
+  min-width: 6rem;
+}
+
+.board-row-reason {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--type-data);
+  color: var(--color-muted);
+}
+
+.board-row-waits {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-row-holder {
+  min-width: 9rem;
+  font-size: var(--type-data);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.board-row-holder .card-holder,
+.board-row-holder .card-time {
+  display: flex;
+}
+
+.board-row-holder .card-time {
+  margin-top: 2px;
+}
+
+.board-row-updated {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The actions: the card's menu in the row's last cell, in place, open under its «⋯» over the
+   rows below. */
+.board-row-menu {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.board-table td.board-row-menu .card-menu {
+  position: relative;
+  top: auto;
+  right: auto;
+  display: inline-block;
+  vertical-align: top;
+}
+
+/* The line under the table: the rows shown of what the lanes count, the ways to more. */
+.board-tally {
+  margin: var(--space-3) 0 0;
+  font-size: var(--type-data);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 760px) and (max-width: 1099.98px) {
+  /* The wrapper scrolls there, and would cut a menu opened on the last rows: they open up. */
+  .board-table tbody tr:nth-last-child(-n + 7) .card-menu-items {
+    top: auto;
+    bottom: calc(100% + 2px);
+  }
+}
+
+@media (min-width: 1100px) {
+  /* The five columns and the actions stand in the page's width: nothing scrolls, and a row's
+     menu floats free. */
+  .board-table-wrap {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 759.98px) {
+  .board-table,
+  .board-table tbody,
+  .board-table tbody tr,
+  .board-table td {
+    display: block;
+  }
+
+  /* The heads stay: a row of their own above the list, each still a sort. */
+  .board-table thead {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-1);
+    margin-bottom: var(--space-2);
+  }
+
+  .board-table thead tr {
+    display: contents;
+  }
+
+  .table.board-table th {
+    padding: 0;
+    background: none;
+  }
+
+  .table.board-table th:last-child {
+    display: none;
+  }
+
+  .board-sort {
+    min-height: 32px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-raised);
+    color: var(--color-muted);
+  }
+
+  .board-table th[aria-sort] .board-sort {
+    background: var(--color-accent-soft);
+    border-color: var(--color-accent);
+  }
+
+  /* A row is a block on a raised surface, as a card is; its menu at the top right. */
+  .board-table tbody tr {
+    position: relative;
+    margin-bottom: var(--space-2);
+    padding: var(--space-2) 2.25rem var(--space-2) var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-raised);
+  }
+
+  .board-table tbody tr:hover {
+    background: var(--color-raised);
+  }
+
+  .table.board-table td,
+  .table.board-table td:first-child {
+    position: static;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .board-table td + td::before {
+    content: attr(data-label);
+    display: block;
+    margin-top: var(--space-1);
+    font-size: var(--type-label);
+    color: var(--color-muted);
+  }
+
+  .board-row-path {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .board-row-title {
+    display: block;
+  }
+
+  .board-table td.board-row-menu {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  .board-table td.board-row-menu::before {
+    content: none;
+  }
+
+  .board-table td.board-row-menu .card-menu {
+    position: absolute;
+    top: auto;
+    right: auto;
+    display: block;
+  }
+}
