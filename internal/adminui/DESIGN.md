@@ -65,7 +65,7 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
 offers Find on every screen. A switcher below the introduction connects
-sibling routes and marks the route's own: **Catalogue · Galaxy · Hygiene · Bases · Review**,
+sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review**,
 **The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. A route change moves focus to the view heading. An unknown
 route offers a way home.
 
@@ -261,7 +261,7 @@ server parsed the frontmatter; the console reads no key of a file — so the
 door of files is the reader's one request: «Try again» asks it again, and its
 401 ends the session as on every route.
 
-**Memory — Galaxy** (`/map`, `/map/<slug>`): «The views». It is reached from the
+**Memory — Graph** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.
 
 **Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`). Where the mess of a bundle
@@ -724,22 +724,72 @@ mark whose meaning is not written here is not drawn.
   readable as text: a table or a list under the canvas, reachable by keyboard.
 - The data is the admin API's — the top of a ranking, with how many it left out —
   and a node carries identifiers and counters, never a text; no model is called.
-  No dependency without a reason; the app ships as one script under a hash.
+  No dependency without a reason; the app ships as an entry, a lazy chunk and a
+  worker, each under a hash.
 
-**Galaxy and Map** (`/map`). Galaxy reads the selected bundle's graph and
-walks linked notes from the busiest hub. The arms keep adjacent notes together
-where possible. The stable layout makes it possible to compare direct links
-with Near while keeping the same note selected. A label and its star open the
-same reader. Drag to rotate the camera, Shift-drag to pan and scroll to zoom.
-The arrow keys pan and Shift with an arrow rotates. Fit or Home restores the
-full view. Rotation stops on hover or selection. Motion can be paused and
-starts paused with reduced motion. Full screen keeps the reader beside the
-galaxy on wide displays. Use Map for the force-directed layout.
-The dust behind the graph marks no notes. All interactive stars correspond
-to concepts in the response. No demo records enter the application.
+**The graph in 3D** (`/map/<slug>`) is what the route opens. The bundle's
+concepts are stars in three dimensions: a force layout of the house's own lays
+them out in a module worker, and the scene is drawn on the GPU — the house's on
+`three`, and no other package. The view is a lazy chunk, loaded the first time
+it mounts; the entry does not grow by it. The layout is the flat Map's rules in
+three dimensions — a star pushed from the stars near it through a uniform grid,
+a line a spring to its length, weak in a hub's many lines, a mild pull to the
+centre — stepped by hand, with no random source at all: the same bundle draws
+the same graph on every load, to the bit. The graph is seen assembling itself —
+one post of the worker's is applied a frame — and under reduced motion the
+positions stand at rest at once.
+An island, a star with no link, takes a thin shell around the linked graph,
+never a clump at its centre. The near edges are lines over the links' graph, as
+on the flat Map, and choosing the kind of line lays nothing out again; a bundle
+read again is laid out again.
+**Two objects, and nothing made in a frame.** The stars are one instanced mesh
+of camera-facing quads under a shader of the house: a bright core in the type's
+hue and the status's lightness — the canvas's tokens, read once —, a halo by a
+falloff in the fragment and never a canvas gradient, a hollow core for a
+deprecated concept, the thin ring of a human-reviewed or verified one. The lines
+are one `LineSegments`: hairlines in the page's ink at a low alpha, the near
+edges in the ice colour, the neighbourhood of the hovered or the selected star
+in the accent. Bloom is soft — a strength under one, a threshold above the
+lines' — so the cores glow and the lines stay crisp. A star far from the camera
+is smaller and dimmer: the graph reads as a volume. The stage is dark in both
+themes, with the page's tokens around it.
+**The flat Map's rules, in 3D.** A hover lights a star and its neighbours — by
+the kind of line shown — and dims the rest to about a tenth; the selected star
+keeps its accent ring and a slow pulse only while motion is allowed; a search
+dims every non-match, and a dimmed star is not under the pointer. Picking is by
+the projected centres: the nearest star within its radius and a floor of twelve
+pixels, nine on a touch. A drag orbits, a right-drag or a Shift-drag pans, the
+wheel and a pinch zoom about the fitted distance; the arrows orbit, Shift with
+an arrow pans, + and − zoom, Home fits. At rest the camera frames the linked
+stars — the islands stand on a shell beyond — in three quarters of the canvas's
+smaller dimension, from a third of the way up from the plane: a view with
+depth, and Fit brings it back. Fit and Full screen stand, with the picker full
+screen opens. A star and its label open the same reader. The flat Map paints
+on a canvas of its own: the one the 3D view drew on gives it no context.
+**What is written over the canvas is text.** The hovered star's card — its
+title, its path in the mono face and its facts —, the selected star and its
+neighbours by title, and at rest the eight most linked, each only while its star
+is larger than six pixels on the canvas, no labelled star within a label's
+height of it, and never one label over another: a greedy placement, a hub's
+label dropped for a lit star's. The layer is `aria-hidden`
+and catches no pointer; the line under the canvas, a live region, says the
+hovered or the selected star. While the camera moves or the graph assembles the
+layer is hidden: nothing is placed until rest.
+**Frames on demand.** A frame is rendered when a control changes, on a hover,
+on a layout post and for the pulse of a selected star — and never at rest,
+never while the tab is hidden or the canvas is out of view. Everything is
+disposed on unmount: the worker, the geometries, the materials, the composer,
+the renderer, the controls and every listener. A browser without WebGL 2, a
+lost graphics context, a chunk or a worker that fails all send the page back to
+the flat Map, with one line saying why. No figure of speed is written for the
+scene that was not measured, and none was measured on a machine with a GPU.
+All interactive stars correspond to concepts in the response. No demo records
+enter the application.
 
-**The map** (`/map`, `/map/<slug>`). A bundle as a sky: what is in it, how it is
-connected, where the islands are. One read, `GET /api/admin/bundles/{slug}/graph`:
+**The flat Map** (`/map/<slug>`, the second view) is cheap and printable, and
+the Replay's field shares its code. A bundle as a field of stars: what is in
+it, how it is connected, where the islands are. One read,
+`GET /api/admin/bundles/{slug}/graph`:
 in path order while the bundle fits the view's limit, the most linked first when it
 does not; a task is not drawn and is counted. The layout is computed once, at
 rest, seeded on a spiral; nothing moves after it. The wheel zooms about the

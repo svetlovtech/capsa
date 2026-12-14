@@ -50,13 +50,33 @@ func assertSecure(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
-// assetName is the one file under static/assets/ with the extension.
+// assetName is the one file under static/assets/ with the extension. Of the
+// scripts it is the entry — the one index.html links — since the graph's
+// chunk and its worker's stand beside it under their own hashes.
 func assetName(t *testing.T, ext string) string {
 	t.Helper()
 	names, err := fs.Glob(assets, "assets/*"+ext)
 	require.NoError(t, err)
+	if ext == ".js" {
+		return entryScript(t, readAsset(t, "index.html"), names)
+	}
 	require.Len(t, names, 1, "one "+ext+" file: every style and the application are one file each")
 	return names[0]
+}
+
+// entryScript names the script the built page links, among the scripts built.
+func entryScript(t *testing.T, page string, names []string) string {
+	t.Helper()
+	const mark = `src="/admin/`
+	at := strings.Index(page, mark)
+	require.NotEqual(t, -1, at, "the page links its script")
+	rest := page[at+len(mark):]
+	end := strings.Index(rest, `"`)
+	require.NotEqual(t, -1, end, "the script's address ends with a quote")
+	name := rest[:end]
+	require.True(t, strings.HasPrefix(name, "assets/"), name)
+	require.Contains(t, names, name, "the page's script is built under assets/")
+	return name
 }
 
 func readAsset(t *testing.T, name string) string {
@@ -105,7 +125,7 @@ func TestHandlerServesConsole(t *testing.T) {
 		{http.MethodGet, "/nope.txt", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodGet, "/" + script, http.StatusOK, "application/javascript", immutable},
 		{http.MethodGet, "/" + style, http.StatusOK, "text/css", immutable},
-		{http.MethodGet, "/" + assetName(t, ".webp"), http.StatusOK, "image/webp", immutable},
+		{http.MethodGet, "/" + assetName(t, ".woff2"), http.StatusOK, "font/woff2", immutable},
 		{http.MethodGet, "/favicon.svg", http.StatusOK, "image/svg+xml", "max-age=3600"},
 		// An asset that is not there is 404: a missing hashed asset answered
 		// with HTML would be parsed as a script or a style.
@@ -709,14 +729,26 @@ func TestBundleMatchesItsSources(t *testing.T) {
 // TestBundleCarriesItsLicences: the minifier drops a package's @license
 // comment, so ui/scripts/finish.mjs writes the notice of every package in
 // the bundle at its top — the licence travels with the binary. The names are
-// RUNTIME's, there.
+// RUNTIME's, there; the entry, the graph's chunk and its worker's each begin
+// with the whole notice.
 func TestBundleCarriesItsLicences(t *testing.T) {
-	bundle := readAsset(t, assetName(t, ".js"))
-	require.Less(t, 4096, len(bundle))
-	for _, pkg := range []string{"react", "react-dom", "scheduler"} {
-		assert.Contains(t, bundle[:4096], "@license "+pkg+" ")
+	names, err := fs.Glob(assets, "assets/*.js")
+	require.NoError(t, err)
+	require.NotEmpty(t, names)
+	require.Contains(t, names, assetName(t, ".js"))
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			script := readAsset(t, name)
+			end := strings.Index(script, "*/")
+			require.Greater(t, end, 0, "the notice is a comment the script begins with")
+			notice := script[:end]
+			assert.True(t, strings.HasPrefix(script, "/*! @license "), "the notice stands at the top")
+			for _, pkg := range []string{"react", "react-dom", "scheduler", "three"} {
+				assert.Contains(t, notice, "@license "+pkg+" ")
+			}
+			assert.Contains(t, notice, "Permission is hereby granted, free of charge")
+		})
 	}
-	assert.Contains(t, bundle, "Permission is hereby granted, free of charge")
 }
 
 // sourcesHash is the hash of a directory's files, node_modules aside, sorted
