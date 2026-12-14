@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ASSEMBLY_MS, FRAMED, VIEW_ELEVATION, ballOf, ballOfStars, dueThrough, extent, fitDistance, framedDistance, limitsOf, moveOf, newCurtain, project, projectBall, scaleOf, starAt } from '../../src/graph3d/view.js'
+import { ASSEMBLY_MS, FRAMED, VIEW_ELEVATION, ballOf, ballOfStars, dueThrough, extent, fitDistance, framedDistance, limitsOf, moveOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt } from '../../src/graph3d/view.js'
 
 // A camera on the z axis looking at the centre: the matrix three would give
 // it — column-major, for the field of view.js and the canvas's aspect — with
@@ -293,4 +293,14 @@ test("a constellation's ball is the centre of its stars and the farthest of them
   // A centre behind the camera keeps a distance that is not positive.
   projectBall(new Float32Array([0, 0, 150, 5]), e, scaleOf(H), W, H, out)
   assert.ok(out[3] < 0)
+})
+
+test("a constellation's outermost star is the one farthest from the linked centre; a tie goes to the smaller index", () => {
+  const positions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 4, 0, -5, 0, 0, 5, 0, 0])
+  const centre = [0, 1, 0]
+  assert.equal(rimOf(positions, Int32Array.from([0, 1, 2]), centre), 2, 'the star at four from the centre, not at three')
+  assert.equal(rimOf(positions, Int32Array.from([3, 4]), centre), 3, 'two as far: the smaller index')
+  // The centre of the linked stars, not of the constellation, decides.
+  assert.equal(rimOf(positions, Int32Array.from([0, 2]), [-2, 0, 0]), 2)
+  assert.equal(rimOf(positions, Int32Array.from([0, 2]), [2, 4, 0]), 0)
 })

@@ -119,6 +119,23 @@ export function ballOfStars(positions, stars, out) {
   return out
 }
 
+// rimOf is the star of a group farthest from a centre (x, y and z): a
+// constellation's outermost star, beside which its name stands. A tie goes
+// to the smaller index.
+export function rimOf(positions, stars, centre) {
+  let far = -1
+  let rim = -1
+  for (let k = 0; k < stars.length; k++) {
+    const o = stars[k] * 3
+    const d = (positions[o] - centre[0]) ** 2 + (positions[o + 1] - centre[1]) ** 2 + (positions[o + 2] - centre[2]) ** 2
+    if (d > far) {
+      far = d
+      rim = stars[k]
+    }
+  }
+  return rim
+}
+
 // projectBall writes a ball's place on the canvas — x and y of its centre,
 // its radius there and the distance of its centre — from its centre and
 // radius (ballOfStars' four numbers), as project writes a star's. A centre

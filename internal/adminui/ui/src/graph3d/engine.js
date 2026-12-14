@@ -24,7 +24,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
-import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, limitsOf, newCurtain, project, projectBall, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
+import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, limitsOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
 
@@ -233,6 +233,8 @@ export function createGraph(canvas, layer, options) {
   let groups = [] // the constellations, as the page found them: the biggest first
   let names = null // their names by community, as the page read them from the hubs' titles
   let hazeGroups = [] // those of three stars and more, each with its ball and its place on the canvas
+  let linkedCentre = null // the linked stars' centre at rest: a constellation is named away from it
+  const centrePlace = new Float32Array(4) // its place on the canvas
   let worker = null
   let posts = []
   let head = 0
@@ -325,12 +327,16 @@ export function createGraph(canvas, layer, options) {
       const w = Math.min(width - 36, Math.max(CARD_MIN_WIDTH, Math.max(measure(title(hovered), body), measure(nodes[hovered].path, mono)) + 20))
       card = { w, h: CARD_HEIGHT }
     }
-    // A constellation is named from its place on the canvas, read by
-    // projectAll: the six biggest after the hubs, labels.js says which stand.
+    // A constellation is named beside its outermost star, as projectAll
+    // placed it on the canvas, away from the linked centre: the six biggest
+    // after the hubs, labels.js says which stand. The name's width is the
+    // width of the text the layer writes.
     const seen = []
     for (const h of hazeGroups) {
       if (!(h.place[3] > 0) || h.place[2] < CONSTELLATION_RADIUS) continue
-      seen.push({ hub: h.group.hub, id: h.group.id, size: h.group.size, x: h.place[0], y: h.place[1], r: h.place[2], d: h.place[3], w: measure(`${name(h.group)} · ${h.group.size}`, body) + 8 })
+      const o = h.rim * 4
+      if (!(screen[o + 3] > 0)) continue
+      seen.push({ hub: h.group.hub, id: h.group.id, size: h.group.size, x: screen[o], y: screen[o + 1], r: screen[o + 2], cx: centrePlace[0], cy: centrePlace[1], rad: h.place[2], d: screen[o + 3], w: measure(`${name(h.group)} · ${h.group.size}`, body) + 8 })
     }
     const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
     if (box) {
@@ -380,6 +386,7 @@ export function createGraph(canvas, layer, options) {
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     project(positions, radii, matrix, scaleOf(height), width, height, screen)
     for (const h of hazeGroups) projectBall(h.ball, matrix, scaleOf(height), width, height, h.place)
+    if (linkedCentre) projectBall(linkedCentre, matrix, scaleOf(height), width, height, centrePlace)
     const p = wires.attributes.position.array
     for (let e = 0; e + 1 < pairs.length; e++) {
       const [a, b] = pairs[e]
@@ -440,6 +447,7 @@ export function createGraph(canvas, layer, options) {
     if (haze) haze.dispose()
     haze = new THREE.InstancedBufferGeometry()
     const kept = groups.filter((g) => g.size >= HAZE_MIN)
+    linkedCentre = ballOf(positions, island) // a constellation's outermost star is the one farthest from the linked centre
     const pos = new Float32Array(kept.length * 3)
     const size = new Float32Array(kept.length)
     const colour = new Float32Array(kept.length * 3)
@@ -449,7 +457,7 @@ export function createGraph(canvas, layer, options) {
       pos.set(ball.subarray(0, 3), k * 3)
       size[k] = ball[3] * HAZE_SPAN
       colour.set(linear(HAZE_LIGHT, HAZE_CHROMA, (skyHue + k * HAZE_TURN) % 360), k * 3)
-      return { group: g, ball, place: new Float32Array(4) }
+      return { group: g, ball, place: new Float32Array(4), rim: rimOf(positions, g.stars, linkedCentre) }
     })
     haze.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
     haze.setIndex([0, 1, 2, 0, 2, 3])
@@ -599,6 +607,7 @@ export function createGraph(canvas, layer, options) {
     groups = []
     names = null
     hazeGroups = []
+    linkedCentre = null
     hazeMesh.visible = false
     island = new Uint8Array(n).fill(1)
     for (const [a, b] of ends) {
