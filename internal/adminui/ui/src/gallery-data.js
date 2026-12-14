@@ -170,6 +170,15 @@ export function lineOf(state) {
   return countsOf(state.data)
 }
 
+// whyOf is what a card says under «Not read»: what capsa answered — the
+// API's status and its detail, as a row that fails alone says it. A read that
+// did not fail says nothing; the layout's failure is not named here, for a
+// worker's message is not the API's.
+export function whyOf(read) {
+  if (read?.status !== 'failed' || !read.error) return ''
+  return `capsa answered ${read.error.status || 'nothing'} — ${read.error.detail}`
+}
+
 // cardsOf is the gallery's cards in the list's order: the base's title — its
 // slug when the title is empty — and whether the session is given the base:
 // one it is not given is not asked for.

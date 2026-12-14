@@ -2,7 +2,7 @@
 // layouts, what a card says and the order of the cards.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cardsOf, countsOf, endsOf, islandsOf, lineOf, newLine, newQueue } from '../src/gallery-data.js'
+import { cardsOf, countsOf, endsOf, islandsOf, lineOf, newLine, newQueue, whyOf } from '../src/gallery-data.js'
 
 const tick = () => new Promise((yes) => setImmediate(yes))
 
@@ -180,6 +180,15 @@ test('the caption of the counts: whole, cut, and a base with no star', () => {
   assert.equal(lineOf({ status: 'layout' }), 'Laying out the stars…')
   assert.equal(lineOf({ status: 'failed' }), 'Not read')
   assert.equal(lineOf({ status: 'ready', data: { nodes: nodes(2), links: [], islands: 2 } }), '2 stars · 0 lines · 2 islands')
+})
+
+test('a card whose read failed says what capsa answered; a read that stands says nothing', () => {
+  assert.equal(whyOf({ status: 'failed', error: { status: 404, detail: 'no bundle of this name' } }), 'capsa answered 404 — no bundle of this name')
+  assert.equal(whyOf({ status: 'failed', error: { status: 0, detail: 'The server may be down, or the tunnel closed.' } }), 'capsa answered nothing — The server may be down, or the tunnel closed.')
+  assert.equal(whyOf({ status: 'reading' }), '')
+  assert.equal(whyOf({ status: 'ready', data: { nodes: [] } }), '')
+  assert.equal(whyOf({ status: 'failed' }), '', 'a failure with no error names nothing')
+  assert.equal(whyOf(null), '')
 })
 
 test('the cards are the list’s, each named by its title or its slug, and a base not given is not asked for', () => {

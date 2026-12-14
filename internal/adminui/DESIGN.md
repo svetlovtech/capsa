@@ -822,9 +822,11 @@ the page stands and nothing polled. Under the pointer the still turns — the
 azimuth either way by its x, the elevation by its y, the centre of the card
 the rest view — at most one paint a frame and thirty a second, and it stays
 where it was when the pointer leaves; under reduced motion it does not turn.
-A read that fails leaves the card its name and says «Not read» with a retry,
-and the card is not a link until then: no button stands inside one. A base
-the session is not given is not asked for.
+A read that fails leaves the card its name, says «Not read» and under it what
+capsa answered — the API's status and its detail — with a retry, and the card
+is not a link until then: no button stands inside one. A layout that fails
+says «Not drawn» alone: a worker's message is not shown. A base the session
+is not given is not asked for.
 
 **The graph in 3D** (`/map/<slug>`) is what the route opens. The bundle's
 concepts are stars in three dimensions: a force layout of the house's own lays

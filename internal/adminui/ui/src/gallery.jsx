@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
-import { STILL_STARS, cardsOf, countsOf, endsOf, islandsOf, lineOf, newLine, newQueue } from './gallery-data.js'
+import { STILL_STARS, cardsOf, countsOf, endsOf, islandsOf, lineOf, newLine, newQueue, whyOf } from './gallery-data.js'
 import { REST, angleOf, frameOf, paintStill, sizesOf, stillOf } from './graph3d/still.js'
 
 const enc = encodeURIComponent
@@ -122,7 +122,7 @@ export function Gallery({ bundles, me }) {
 // Card is one base: the still, its name, its slug and its line. The whole
 // card is the way into the base — and a failed card is not a link, for a
 // button never stands inside one.
-function Card({ card, index, watch, onRetry, read, layout }) {
+export function Card({ card, index, watch, onRetry, read, layout }) {
   const canvas = useRef(null)
   const angle = useRef(REST)
   const raf = useRef(0)
@@ -243,6 +243,9 @@ function Card({ card, index, watch, onRetry, read, layout }) {
           ? 'Laying out the stars…'
           : lineOf(read)
   const busy = said === 'Reading the graph…' || said === 'Laying out the stars…'
+  // What capsa answered when the graph was not read — a layout that failed
+  // says «Not drawn» alone: a worker's message is not shown.
+  const why = whyOf(read)
   const body = (
     <>
       <span className="gallery-still">
@@ -253,6 +256,7 @@ function Card({ card, index, watch, onRetry, read, layout }) {
       <span className="gallery-line" role={busy ? 'status' : undefined}>
         {said}
       </span>
+      {why && <span className="gallery-why">{why}</span>}
       {failed && (
         <button type="button" className="btn btn-quiet gallery-retry" onClick={() => onRetry(card.slug, index)}>
           Retry

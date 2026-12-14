@@ -538,7 +538,8 @@ a.gallery-card:hover {
 
 .gallery-title,
 .gallery-slug,
-.gallery-line {
+.gallery-line,
+.gallery-why {
   margin: 0 var(--space-3);
   overflow-wrap: anywhere;
 }
@@ -547,6 +548,12 @@ a.gallery-card:hover {
   font-size: var(--type-card);
   font-weight: 640;
   line-height: 1.25;
+}
+
+/* What capsa answered when the graph was not read: the danger's ink. */
+.gallery-why {
+  color: var(--color-danger);
+  font-size: var(--type-label);
 }
 
 .gallery-slug {

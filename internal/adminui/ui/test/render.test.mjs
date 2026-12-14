@@ -48,11 +48,18 @@ import { Shell } from '../../src/shell.jsx'
 import BoardTable, { ViewControl } from '../../src/board-table.jsx'
 import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
+import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
+}
+// A card of the gallery with the read and the layout the test gives it; no effect runs.
+export function galleryCard(read, layout) {
+  return renderToString(
+    createElement(GalleryCard, { card: { slug: 'notes', title: 'The notes', given: true }, index: 0, watch: () => () => {}, onRetry() {}, read, layout }),
+  ).replaceAll('<!-- -->', '')
 }
 export function source(answer) {
   return renderToString(createElement(Source, { source: answer })).replaceAll('<!-- -->', '')
@@ -162,6 +169,18 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(bundle.fallback('lost'), /The graphics context was lost; the flat map is drawn instead\./)
   assert.match(bundle.fallback('chunk'), /The graph could not be loaded; the flat map is drawn instead\./)
   assert.equal(bundle.fallback(null), '')
+  // A card of the gallery whose read failed: what capsa answered — the status
+  // and the detail, as a text node — the retry, and no link around them. A
+  // layout that failed says «Not drawn» alone: a worker's message is not shown.
+  const notRead = bundle.galleryCard({ status: 'failed', error: { status: 404, detail: 'no bundle of this name' } })
+  assert.match(notRead, /^<div class="gallery-card is-failed">/)
+  assert.match(notRead, /<span class="gallery-line">Not read<\/span><span class="gallery-why">capsa answered 404 — no bundle of this name<\/span>/)
+  assert.match(notRead, /<button type="button" class="btn btn-quiet gallery-retry">Retry<\/button>/)
+  assert.doesNotMatch(notRead, /<a /)
+  const notDrawn = bundle.galleryCard({ status: 'ready', data: { nodes: [{ path: 'notes/a' }], links: [] } }, { status: 'failed', error: new Error('the worker said what it said') })
+  assert.match(notDrawn, /<span class="gallery-line">Not drawn<\/span>/)
+  assert.doesNotMatch(notDrawn, /gallery-why|the worker said/)
+  assert.doesNotMatch(bundle.galleryCard({ status: 'reading' }), /gallery-why/)
   // The canvas of the 3D view, after the switch: asked once, and never again.
   let asked = 0
   const spent = { width: 1200, height: 800, getContext: () => { asked++; return null } }
