@@ -743,9 +743,12 @@ three dimensions — a star pushed from the stars near it through a uniform grid
 at a tenth alone when the two are within two hops of each other, so a cluster
 holds together; a line a spring to its length, weak in a hub's many lines; a
 mild pull to the centre — stepped by hand, with no random source at all: the
-same bundle draws the same graph on every load, to the bit. The graph is seen assembling itself —
-one post of the worker's is applied a frame — and under reduced motion the
-positions stand at rest at once.
+same bundle draws the same graph on every load, to the bit. The graph is seen
+assembling itself for about a second and a half: the worker's posts are paced
+by the clock — one a frame where frames are quick, and every one that fell due
+in a frame that takes long — so the graph comes to rest in about the same time
+whatever draws it, and a slow renderer names its hubs too. Under reduced
+motion the positions stand at rest at once.
 **The layout is held to four figures of shape**, pure functions of its
 positions and its lines, read at rest on three graphs made under a fixed seed
 — communities, hubs and chains — and pinned by a test: the mean length of a
@@ -798,7 +801,8 @@ greedy placement, a hub's
 label dropped for a lit star's. The layer is `aria-hidden`
 and catches no pointer; the line under the canvas, a live region, says the
 hovered or the selected star. While the camera moves or the graph assembles the
-layer is hidden: nothing is placed until rest.
+layer is hidden: nothing is placed until rest, and a drag that begins before
+the rest keeps it hidden until it ends.
 **Frames on demand.** A frame is rendered when a control changes, on a hover,
 on a layout post and for the pulse of a selected star — and never at rest,
 never while the tab is hidden or the canvas is out of view. Everything is
