@@ -3,8 +3,10 @@
 // nothing here is React's. Two objects are drawn — the stars, one instanced
 // mesh of camera-facing quads under a shader of the house, and the lines, one
 // LineSegments — through bloom from three's own addons. The layout runs in a
-// module worker, stepped by hand there; its posts are applied one a frame, so
-// the graph is seen assembling itself. A frame is rendered when something
+// module worker, stepped by hand there; its posts are paced by the clock —
+// about one a frame at sixty a second, none before the clock says so — so the
+// graph is seen assembling itself and comes to rest in about the same time on
+// every renderer and at every frame rate. A frame is rendered when something
 // changed — a control, a hover, a post, the pulse of a selected star — and
 // never while nothing moves, while the tab is hidden or while the canvas is
 // out of view. Nothing is made in a frame's path: the positions, the lights
@@ -20,7 +22,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
-import { ballOf, extent, fitDistance, FOV, framedDistance, limitsOf, project, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
+import { ballOf, dueThrough, extent, fitDistance, FOV, framedDistance, limitsOf, newCurtain, project, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, placeLabels } from './labels.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
@@ -33,6 +35,18 @@ const STAR = 1.2 // a star's radius on the canvas, as a multiple of the flat Map
 const INK_ALPHA = 0.28 // a link, in the page's ink
 const NEAR_ALPHA = 0.5 // a near edge, in the ice colour
 const LIT_ALPHA = 0.9 // a line of the neighbourhood lit
+export const LINE_FADE = { from: 0.1, to: 0.2 } // a line's alpha by its length against the graph's spread
+
+// lineFade is the share of its alpha a line keeps by its length against the
+// graph's spread: whole up to a tenth of it, falling to a fifth at the spread
+// and no lower — a short line is a cluster's, a long one a crossing, and a
+// crossing must stay legible. The lit neighbourhood is not faded.
+export function lineFade(len, spread) {
+  if (!(spread > 0)) return 1
+  const at = len / spread
+  if (at <= LINE_FADE.from) return 1
+  return Math.max(LINE_FADE.to, 1 - ((at - LINE_FADE.from) * (1 - LINE_FADE.to)) / (1 - LINE_FADE.from))
+}
 
 const VERTEX = /* glsl */ `
 attribute vec3 iPos;
@@ -177,6 +191,7 @@ export function createGraph(canvas, layer, options) {
   let worker = null
   let posts = []
   let head = 0
+  let clock = 0 // the frame that found the first post waiting: the posts are due by the clock from it
   let atRest = false
   let pulse = 0
   const tokens = paint(canvas)
@@ -232,6 +247,10 @@ export function createGraph(canvas, layer, options) {
     s.style.transform = `translate(${Math.round(box.x)}px, ${Math.round(box.y)}px)`
     if (box.w !== undefined) s.style.width = `${Math.round(box.w)}px`
   }
+  // The layer is hidden while the graph assembles and while the camera is
+  // moved by hand, and shown at rest: newCurtain says which stands.
+  const curtain = newCurtain()
+  const showLayer = () => layer.classList.toggle('is-moving', curtain.hidden)
   const ruler = document.createElement('canvas').getContext('2d')
   const measure = (text, font) => {
     ruler.font = font
@@ -286,6 +305,10 @@ export function createGraph(canvas, layer, options) {
     return out
   }
 
+  // focusOf is the star whose neighbourhood is lit: the hovered one, else the
+  // selected one.
+  const focusOf = () => (hovered >= 0 ? hovered : selected)
+
   // projectAll writes the screen's places and the lines' ends from where the
   // camera stands.
   const projectAll = () => {
@@ -307,11 +330,12 @@ export function createGraph(canvas, layer, options) {
   }
 
   // relight says at what each star and each line is drawn: the search's
-  // matches, the hover's neighbourhood, the selection's ring. Called on a
-  // change, never in a frame.
+  // matches, the hover's neighbourhood, the selection's ring, and a line's
+  // length against the graph's spread. Called on a change, never in a frame
+  // of its own.
   const relight = () => {
     if (!n) return
-    const focus = hovered >= 0 ? hovered : selected
+    const focus = focusOf()
     nbr.fill(0)
     if (focus >= 0) {
       nbr[focus] = 1
@@ -324,14 +348,29 @@ export function createGraph(canvas, layer, options) {
     }
     stars.attributes.iLit.needsUpdate = true
     stars.attributes.iFlag.needsUpdate = true
+    inkLines()
+  }
+  // inkLines says at what each line is drawn: the lines of the lit
+  // neighbourhood in the accent, the rest by the search, the hover and their
+  // length against the graph's spread. Nothing changes the search, the hover,
+  // the selection or the lines without a relight, so what this reads of them
+  // stands. A post of the layout moves the lines and nothing else, and each
+  // is followed by this alone — a line is dimmed as it is seen to lengthen,
+  // not when the graph comes to rest.
+  const inkLines = () => {
+    const focus = focusOf()
     const c = wires.attributes.color.array
     const base = near ? tokens.ice : tokens.ink
     const alpha = near ? NEAR_ALPHA : INK_ALPHA
+    const spread = extent(positions) // the graph's spread, a line's length read against it
     for (let e = 0; e + 1 < pairs.length; e++) {
       const [a, b] = pairs[e]
       const joined = (a === focus && nbr[b]) || (b === focus && nbr[a])
       const both = !match || (match[a] && match[b])
-      const k = joined ? LIT_ALPHA : alpha * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 ? 0.1 : 1)
+      const o = a * 3
+      const p = b * 3
+      const fade = joined ? 1 : lineFade(Math.hypot(positions[o] - positions[p], positions[o + 1] - positions[p + 1], positions[o + 2] - positions[p + 2]), spread)
+      const k = joined ? LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 ? 0.1 : 1)
       const col = joined ? tokens.accent : base
       c[e * 8] = c[e * 8 + 4] = col.r
       c[e * 8 + 1] = c[e * 8 + 5] = col.g
@@ -345,7 +384,9 @@ export function createGraph(canvas, layer, options) {
     raf = 0
     if (!live || !inView || document.hidden) return
     if (head < posts.length) {
-      apply(head++)
+      if (!clock) clock = t
+      const through = dueThrough(posts, head, t - clock)
+      while (head < posts.length && head <= through) apply(head++)
       pulse = 0
     } else if (selected >= 0 && motionOn) pulse = 0.5 - 0.5 * Math.cos((t * 2 * Math.PI) / PULSE_MS)
     uniform.uPulse.value = pulse
@@ -362,8 +403,12 @@ export function createGraph(canvas, layer, options) {
     for (let i = 0; i < n; i++) radii[i] = (radiusOf(nodes[i]) * STAR * shrink * fit) / scaleOf(height)
     stars.attributes.iSize.needsUpdate = true
   }
-  // apply takes a post of the worker's: the stars move to its positions, and
-  // at rest the graph is fitted, sized and named.
+  // apply takes a post of the worker's: the stars move to its positions and
+  // the lines' ink follows their lengths; at rest the graph is fitted, sized
+  // and named. The posts are paced by the clock (view.js' dueThrough): none
+  // before its tick is due — about one a frame at sixty a second — and every
+  // one due in a frame that takes long, so the graph comes to rest in about
+  // the same time on every renderer.
   const apply = (k) => {
     const post = posts[k]
     positions.set(post.positions)
@@ -372,14 +417,23 @@ export function createGraph(canvas, layer, options) {
       atRest = true
       posts = []
       head = 0
+      clock = 0
       if (moved) refit(true, ball())
       else out.fit()
       sizeStars()
       relight()
-      layer.classList.remove('is-moving')
+      // The labels and the card are placed from the screen's places: these are
+      // read again first — the rest positions, under the camera as it stands
+      // and at the rest sizes — for a drag that moved the camera keeps it, its
+      // fit alone read again above, and the screen held the last frame's
+      // projection, a post or a pause old.
+      projectAll()
+      curtain.rest()
+      showLayer()
       relabel()
       options.onPhase('rest')
     } else {
+      inkLines()
       options.progress(post.tick / post.ticks)
     }
   }
@@ -423,6 +477,7 @@ export function createGraph(canvas, layer, options) {
     if (worker) worker.terminate()
     posts = []
     head = 0
+    clock = 0
     if (!n) return
     const pairs32 = new Int32Array(ends.length * 2)
     ends.forEach(([a, b], i) => pairs32.set([a, b], i * 2))
@@ -464,7 +519,8 @@ export function createGraph(canvas, layer, options) {
     wires.dispose()
     wires.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pairs.length * 6), 3))
     wires.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pairs.length * 8), 4))
-    layer.classList.add('is-moving')
+    curtain.assemble()
+    showLayer()
     refit(false)
     relight()
     options.onPhase('running')
@@ -584,11 +640,15 @@ export function createGraph(canvas, layer, options) {
   }
   canvas.addEventListener('webglcontextlost', lost)
   controls.addEventListener('change', () => need())
-  controls.addEventListener('start', () => layer.classList.add('is-moving'))
+  controls.addEventListener('start', () => {
+    curtain.start()
+    showLayer()
+  })
   controls.addEventListener('end', () => {
     moved = true
     projectAll()
-    layer.classList.remove('is-moving')
+    curtain.end()
+    showLayer()
     relabel()
     need()
   })

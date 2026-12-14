@@ -6,7 +6,9 @@
 // are named before the hubs — the eight most linked, named at rest alone —
 // and a hub is named only while its star is larger than six pixels on the
 // canvas and no labelled star stands within a label's height of it: the core
-// is not crowded. A star a search dimmed is named by no label.
+// is not crowded. The most linked star is the one hub named whatever the
+// crowd around it: a graph at rest names its centre. A star a search dimmed is
+// named by no label.
 
 export const HUB_LABELS = 8
 export const LABEL_MIN = 6 // a star's radius on the canvas, in pixels
@@ -49,11 +51,12 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
   const labels = []
   const named = new Uint8Array(screen.length / 4)
   const placed = [] // the stars a label stands on
-  const claim = (i, kind) => {
+  // claim names a star: lead is the most linked, which no crowd keeps unnamed.
+  const claim = (i, kind, lead = false) => {
     if (i < 0 || named[i] || (match && !match[i])) return
     const o = i * 4
     if (!(screen[o + 3] > 0) || screen[o + 2] < LABEL_MIN) return
-    if (kind === 'hub' && placed.some((j) => Math.hypot(screen[j * 4] - screen[o], screen[j * 4 + 1] - screen[o + 1]) < LABEL_HEIGHT)) return
+    if (kind === 'hub' && !lead && placed.some((j) => Math.hypot(screen[j * 4] - screen[o], screen[j * 4 + 1] - screen[o + 1]) < LABEL_HEIGHT)) return
     const w = measure(i)
     const y = screen[o + 1] - LABEL_HEIGHT / 2
     for (const b of [
@@ -72,9 +75,10 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
     claim(selected, 'kin')
     for (const j of kin) claim(j, 'kin')
   }
-  if (hovered < 0 && selected < 0) for (const i of hubs) {
-    if (labels.length >= HUB_LABELS) break
-    claim(i, 'hub')
-  }
+  if (hovered < 0 && selected < 0)
+    for (const [rank, i] of hubs.entries()) {
+      if (labels.length >= HUB_LABELS) break
+      claim(i, 'hub', rank === 0)
+    }
   return { labels, card: box }
 }

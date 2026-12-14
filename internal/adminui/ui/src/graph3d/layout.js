@@ -5,9 +5,11 @@
 //
 // A star is pushed away from every star near it, as the flat Map pushes its
 // stars (stars.js' tick): the nearer, the harder, and nothing beyond the
-// cutoff. A line is a spring to a line's length: a short one pushes its ends
-// apart, a long one draws them together, and the more its stars are linked
-// the weaker it is — a hub's many lines must not crush the graph. A star with
+// cutoff — at a tenth alone when the two are within two hops of each other:
+// a line's ends, or two stars one star is linked to, sit together and a
+// cluster reads. A line is a spring to a line's length: a short one pushes its
+// ends apart, a long one draws them together, and the more its stars are
+// linked the weaker it is — a hub's many lines must not crush the graph. A star with
 // no line — an island — is held to the shell round the linked stars, where the
 // repulsion spreads them: a thin shell, never a clump at the centre. The near
 // edges are no second layout: they are lines over this one.
@@ -25,7 +27,8 @@ const REST = 0.4 // and at rest
 const SPRING = 6 // a spring's strength, before the share of its stars' links
 const PULL = 0.02 // the pull to the centre
 const SHELL = 0.6 // how firmly an island is held to the shell
-const CLEARED = 12 // how far the shell stands beyond the linked stars
+const KIN = 0.1 // the share of the repulsion between two stars within two hops
+const CLEARED = 12 // how far the shell stands beyond the farthest linked star
 const CELLS = 40 // the grid's cells on an axis, at most
 const GOLDEN = Math.PI * (3 - Math.sqrt(5))
 
@@ -64,6 +67,29 @@ export function newLayout(n, pairs) {
   for (let e = 0; e + 1 < lines.length; e += 2) {
     deg[lines[e]]++
     deg[lines[e + 1]]++
+  }
+  // Two stars are kin within two hops: a line between them, or a star both
+  // are linked to. The pairs are kept as a bit a pair — the star's row and
+  // the other's column — and asked of the repulsion alone.
+  const kin = new Uint32Array((n * n + 31) >>> 5)
+  const head = new Int32Array(n).fill(-1)
+  const next = new Int32Array(lines.length)
+  for (let e = 0; e + 1 < lines.length; e += 2) {
+    next[e] = head[lines[e]]
+    head[lines[e]] = e
+    next[e + 1] = head[lines[e + 1]]
+    head[lines[e + 1]] = e + 1
+  }
+  for (let i = 0; i < n; i++) {
+    const row = i * n
+    for (let a = head[i]; a >= 0; a = next[a]) {
+      const j = lines[a ^ 1]
+      kin[(row + j) >>> 5] |= 1 << ((row + j) & 31)
+      for (let b = head[j]; b >= 0; b = next[b]) {
+        const k = lines[b ^ 1]
+        kin[(row + k) >>> 5] |= 1 << ((row + k) & 31)
+      }
+    }
   }
   const linked = []
   const alone = []
@@ -159,7 +185,8 @@ export function newLayout(n, pairs) {
                 if (d2 >= CUT2) continue
                 if (d2 < 0.01) d2 = 0.01
                 const len = Math.sqrt(d2)
-                const f = K2 / len
+                const pair = i * n + j
+                const f = (K2 / len) * ((kin[pair >>> 5] >> (pair & 31)) & 1 ? KIN : 1)
                 const ux = (ex / len) * f
                 const uy = (ey / len) * f
                 const uz = (ez / len) * f
@@ -204,23 +231,17 @@ export function newLayout(n, pairs) {
         dz[i] -= z[i] * PULL
       }
 
-      // The islands are held to the shell: the linked stars' mean distance
-      // from the centre, two spreads beyond, and never inside a ball the
-      // islands fill at the seed's spacing. The radius is read from the linked
-      // stars as they stand, so the shell follows the graph as it assembles.
+      // The islands are held to the shell: clear of the farthest linked star,
+      // and never inside a ball the islands fill at the seed's spacing. The
+      // radius is read from the linked stars as they stand, so the shell
+      // follows the graph as it assembles.
       if (alone.length) {
-        let mean = 0
+        let far = 0
         for (let k = 0; k < linked.length; k++) {
           const i = linked[k]
-          mean += Math.sqrt(x[i] * x[i] + y[i] * y[i] + z[i] * z[i])
+          far = Math.max(far, Math.sqrt(x[i] * x[i] + y[i] * y[i] + z[i] * z[i]))
         }
-        mean /= linked.length || 1
-        let spread = 0
-        for (let k = 0; k < linked.length; k++) {
-          const i = linked[k]
-          spread += (Math.sqrt(x[i] * x[i] + y[i] * y[i] + z[i] * z[i]) - mean) ** 2
-        }
-        const radius = Math.max(3.2 * Math.sqrt(alone.length), mean + 2 * Math.sqrt(spread / (linked.length || 1)) + CLEARED)
+        const radius = Math.max(3.2 * Math.sqrt(alone.length), far + CLEARED)
         for (let k = 0; k < alone.length; k++) {
           const i = alone[k]
           const d = Math.sqrt(x[i] * x[i] + y[i] * y[i] + z[i] * z[i]) || 1e-6

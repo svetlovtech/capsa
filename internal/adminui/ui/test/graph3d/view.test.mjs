@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FRAMED, VIEW_ELEVATION, ballOf, extent, fitDistance, framedDistance, limitsOf, moveOf, project, scaleOf, starAt } from '../../src/graph3d/view.js'
+import { ASSEMBLY_MS, FRAMED, VIEW_ELEVATION, ballOf, dueThrough, extent, fitDistance, framedDistance, limitsOf, moveOf, newCurtain, project, scaleOf, starAt } from '../../src/graph3d/view.js'
 
 // A camera on the z axis looking at the centre: the matrix three would give
 // it — column-major, for the field of view.js and the canvas's aspect — with
@@ -121,4 +121,155 @@ test('an arrow is a drag in its way — a drag orbits, with Shift it pans — an
   assert.deepEqual(moveOf('_'), { zoom: 0.8 })
   assert.deepEqual(moveOf('Home'), { fit: true })
   for (const key of ['a', 'Enter', 'Escape', 'Tab', 'Shift']) assert.equal(moveOf(key), null)
+})
+
+// The worker's posts of a layout of four hundred ticks: one every four while
+// it steps, and the one at rest at the last — a hundred together.
+function postsOfLayout() {
+  const posts = []
+  for (let tick = 4; tick <= 400; tick += 4) posts.push({ tick, ticks: 400 })
+  posts[posts.length - 1].rest = true
+  return posts
+}
+
+// The frames of the posts, as the engine's loop applies them: a frame at each
+// `ms` of the clock, the posts dueThrough names applied one after another
+// until the one at rest. The answer is the frame of each post, in their order.
+function framesOf(posts, ms) {
+  let head = 0
+  const at = []
+  for (let f = 0; head < posts.length; f++) {
+    const through = dueThrough(posts, head, f * ms)
+    while (head <= through) {
+      at.push(f)
+      head++
+    }
+  }
+  return at
+}
+
+test('the graph is seen assembling itself about one post a frame at sixty a second, none before the clock says so', () => {
+  const at = framesOf(postsOfLayout(), 1000 / 60)
+  // The first frame finds the posts and starts the clock: none is due in it.
+  assert.deepEqual(at.slice(0, 3), [1, 2, 3])
+  assert.equal(new Set(at).size, 100, 'a frame shows one post, never two')
+  // The hundred and third frame applies the one at rest, the clock at the span.
+  assert.equal(at[99], 102)
+  assert.equal((at[99] * 1000) / 60, ASSEMBLY_MS)
+  // Before the clock reaches a post's tick the frame applies none: the sixth
+  // post, at the tick twenty-four, is due after ninety-eight milliseconds.
+  assert.equal(dueThrough(postsOfLayout(), 5, 97), 4)
+  assert.equal(dueThrough(postsOfLayout(), 5, 98), 5)
+})
+
+test('at a hundred and twenty a second, and at a hundred and forty-four, a post is shown at the first frame after its due time', () => {
+  // The clock paces the posts alike on a quick display: one every two frames
+  // at a hundred and twenty a second, and the graph at rest at the span —
+  // not at half of it, as one a frame whatever the clock would make it.
+  assert.deepEqual(framesOf(postsOfLayout(), 1000 / 120).slice(0, 5), [2, 4, 6, 8, 10])
+  assert.deepEqual(framesOf(postsOfLayout(), 1000 / 144).slice(0, 5), [2, 5, 7, 10, 12])
+  for (const [hz, rest] of [[60, 102], [120, 203], [144, 243]]) {
+    const posts = postsOfLayout()
+    const at = framesOf(posts, 1000 / hz)
+    assert.equal(at.length, 100, `${hz} a second: every post is shown`)
+    assert.equal(new Set(at).size, 100, `${hz} a second: a frame shows one post, never two`)
+    for (const j of [0, 48, 49, 98]) {
+      // A post of the tick T is due once the clock is past the tick before it,
+      // its share of the span: the frame before that applies none.
+      const due = ((posts[j].tick - 1) * ASSEMBLY_MS) / posts[j].ticks
+      assert.ok(at[j] * (1000 / hz) > due - 1e-9 && (at[j] - 1) * (1000 / hz) <= due + 1e-9, `${hz} a second: post ${j} at ${((at[j] * 1000) / hz).toFixed(1)} ms, due after ${due} ms`)
+    }
+    // The one at rest follows the last by a frame, and the clock is at the span.
+    assert.equal(at[99], rest, `${hz} a second: the frame of the rest`)
+    assert.ok(at[99] * (1000 / hz) > ASSEMBLY_MS - 17 && at[99] * (1000 / hz) <= ASSEMBLY_MS + 1e-9, `${hz} a second: at rest at the span`)
+  }
+})
+
+test('a frame that takes long applies every post that fell due in it, and the graph comes to rest in about the span', () => {
+  const posts = postsOfLayout()
+  const at = framesOf(posts, 450)
+  // A frame of 450 ms, as a browser drawing WebGL through software takes: the
+  // first starts the clock and applies none, then every post that fell due.
+  assert.deepEqual([...new Set(at)], [1, 2, 3, 4])
+  assert.deepEqual([1, 2, 3, 4].map((f) => at.filter((x) => x === f).length), [26, 27, 26, 21])
+  assert.ok(at[99] * 450 < 2 * ASSEMBLY_MS, `${at[99]} frames of 450 ms`)
+  // Two seconds away — the tab hidden — and every post standing is due at once.
+  assert.equal(dueThrough(postsOfLayout(), 0, 2000), 99)
+  // A post is due by the layout's last tick, never by the last that arrived:
+  // a layout still running posts a third of its posts and the clock is at 500 ms.
+  assert.equal(dueThrough(postsOfLayout().slice(0, 30), 0, 500), 28)
+  assert.equal(dueThrough(postsOfLayout().slice(0, 30), 0, 5000), 29)
+})
+
+test('under reduced motion the one post, at rest, is due at once', () => {
+  const once = [{ tick: 400, ticks: 400, rest: true }]
+  assert.equal(dueThrough(once, 0, 0), 0)
+  const none = []
+  assert.equal(dueThrough(none, 0, 0), -1)
+})
+
+test('a queue still filling waits for the clock: a post that is the last to have arrived is shown no earlier for standing alone', () => {
+  // The worker posts while it steps the layout, and a frame can find one post
+  // waiting whose next has not arrived. Shown at once for standing alone, the
+  // graph would assemble in the worker's time, not in the span — before the
+  // clock says so.
+  const dueAt = (tick, ticks) => ((tick - 1) * ASSEMBLY_MS) / ticks // a post of a tick is due once the clock is past the tick before it
+  const first = [{ tick: 4, ticks: 400, rest: false }]
+  assert.equal(dueThrough(first, 0, 0), -1)
+  assert.equal(dueThrough(first, 0, dueAt(4, 400) - 1), -1)
+  assert.equal(dueThrough(first, 0, dueAt(4, 400) + 1), 0)
+  // The first shown, the second alone: it waits for its own tick.
+  const second = [{ tick: 4, ticks: 400 }, { tick: 8, ticks: 400 }]
+  assert.equal(dueThrough(second, 1, dueAt(8, 400) - 1), 0)
+  assert.equal(dueThrough(second, 1, dueAt(8, 400) + 1), 1)
+  // Once the clock is past a post's tick it is due whenever it arrives; the
+  // one at rest, alone at the head, at once.
+  assert.equal(dueThrough(first.slice(0, 1), 0, 2000), 0)
+  assert.equal(dueThrough([{ tick: 400, ticks: 400, rest: true }], 0, 0), 0)
+  // Through the engine's loop: the posts one at a time, one a frame — the
+  // worker at about the clock's pace — each alone at its frame. None is shown
+  // at the frame it arrives before its due time: each at the first frame
+  // after it, the last at rest after the span.
+  const ms = 1000 / 60
+  let head = 0
+  const arrived = []
+  const shown = []
+  for (let f = 0; head < 100; f++) {
+    if (f < 100) arrived.push({ tick: (f + 1) * 4, ticks: 400, rest: f === 99 })
+    const through = dueThrough(arrived, head, f * ms)
+    while (head <= through) {
+      shown.push(f)
+      head++
+    }
+  }
+  assert.equal(shown.length, 100)
+  for (let j = 0; j < 99; j++) {
+    const due = dueAt((j + 1) * 4, 400)
+    assert.ok(shown[j] >= j, `post ${j} shown at frame ${shown[j]}, arrived at ${j}`)
+    assert.ok(shown[j] * ms > due, `post ${j} shown at ${(shown[j] * ms).toFixed(1)} ms, due after ${due} ms`)
+    assert.ok(shown[j] - 1 < j || (shown[j] - 1) * ms <= due, `post ${j} could have been shown a frame earlier`)
+  }
+  assert.ok(shown[99] * ms > ASSEMBLY_MS - ms, `at rest at frame ${shown[99]}`)
+})
+
+test('the written layer is hidden while the graph assembles and while the camera is moved, and shown at rest', () => {
+  const c = newCurtain()
+  assert.equal(c.hidden, true)
+  assert.equal(c.assemble(), true)
+  // A drag that ends before the graph is at rest: still assembling, still hidden.
+  assert.equal(c.start(), true)
+  assert.equal(c.end(), true)
+  assert.equal(c.rest(), false)
+  assert.equal(c.hidden, false)
+  // A move at rest hides the layer; its end shows it.
+  assert.equal(c.start(), true)
+  assert.equal(c.end(), false)
+  // A drag that begins before the rest keeps the layer hidden until it ends.
+  const d = newCurtain()
+  d.assemble()
+  assert.equal(d.start(), true)
+  assert.equal(d.rest(), true)
+  assert.equal(d.end(), false)
+  // A graph laid out again hides the layer at once.
+  assert.equal(d.assemble(), true)
 })

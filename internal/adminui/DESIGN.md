@@ -805,11 +805,26 @@ them out in a module worker, and the scene is drawn on the GPU — the house's o
 `three`, and no other package. The view is a lazy chunk, loaded the first time
 it mounts; the entry does not grow by it. The layout is the flat Map's rules in
 three dimensions — a star pushed from the stars near it through a uniform grid,
-a line a spring to its length, weak in a hub's many lines, a mild pull to the
-centre — stepped by hand, with no random source at all: the same bundle draws
-the same graph on every load, to the bit. The graph is seen assembling itself —
-one post of the worker's is applied a frame — and under reduced motion the
-positions stand at rest at once.
+at a tenth alone when the two are within two hops of each other, so a cluster
+holds together; a line a spring to its length, weak in a hub's many lines; a
+mild pull to the centre — stepped by hand, with no random source at all: the
+same bundle draws the same graph on every load, to the bit. The graph is seen
+assembling itself for about a second and a half: the worker's posts are paced
+by the clock — a post is shown when its tick is due, about one a frame at sixty
+a second and none before the clock says so, and every one that fell due in a
+frame that takes long — so the graph comes to rest in about the same time
+whatever draws it and at every frame rate, and a slow renderer names its hubs
+too. Under reduced motion the positions stand at rest at once.
+**The layout is held to four figures of shape**, pure functions of its
+positions and its lines, read at rest on three graphs made under a fixed seed
+— communities, hubs and chains — and pinned by a test: the mean length of a
+line under 0.35 of the mean distance between two unlinked stars on the
+communities; purity — the share of a star's six nearest linked stars that
+stand within two hops of it — over a half there and over a third on the hubs;
+the islands over 1.2 times as far from the centre as the linked stars; and the
+three spreads, along x, y and z, within one to two of one another. A force is
+set by these figures and by nothing else, and a threshold is never moved to
+meet a layout.
 An island, a star with no link, takes a thin shell around the linked graph,
 never a clump at its centre. The near edges are lines over the links' graph, as
 on the flat Map, and choosing the kind of line lays nothing out again; a bundle
@@ -821,7 +836,11 @@ falloff in the fragment and never a canvas gradient, a hollow core for a
 deprecated concept, the thin ring of a human-reviewed or verified one. The lines
 are one `LineSegments`: hairlines in the page's ink at a low alpha, the near
 edges in the ice colour, the neighbourhood of the hovered or the selected star
-in the accent. Bloom is soft — a strength under one, a threshold above the
+in the accent. A long line is dimmer than a short one — its alpha falls with
+its length against the graph's spread: whole up to a tenth of it, a fifth from
+the spread on — so a cluster's lines read and the crossings recede, and the
+lit neighbourhood is not faded. Bloom is soft — a strength under one, a
+threshold above the
 lines' — so the cores glow and the lines stay crisp. A star far from the camera
 is smaller and dimmer: the graph reads as a volume. The stage is dark in both
 themes, with the page's tokens around it.
@@ -840,13 +859,16 @@ screen opens. A star and its label open the same reader. The flat Map paints
 on a canvas of its own: the one the 3D view drew on gives it no context.
 **What is written over the canvas is text.** The hovered star's card — its
 title, its path in the mono face and its facts —, the selected star and its
-neighbours by title, and at rest the eight most linked, each only while its star
-is larger than six pixels on the canvas, no labelled star within a label's
-height of it, and never one label over another: a greedy placement, a hub's
+neighbours by title, and at rest the eight most linked: the most linked star
+whatever the crowd around it, each other only while no labelled star stands
+within a label's height of it, each only while its star is
+larger than six pixels on the canvas, and never one label over another: a
+greedy placement, a hub's
 label dropped for a lit star's. The layer is `aria-hidden`
 and catches no pointer; the line under the canvas, a live region, says the
 hovered or the selected star. While the camera moves or the graph assembles the
-layer is hidden: nothing is placed until rest.
+layer is hidden: nothing is placed until rest, and a drag that begins before
+the rest keeps it hidden until it ends.
 **Frames on demand.** A frame is rendered when a control changes, on a hover,
 on a layout post and for the pulse of a selected star — and never at rest,
 never while the tab is hidden or the canvas is out of view. Everything is

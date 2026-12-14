@@ -51,10 +51,23 @@ test('no label is over another, none leaves the canvas, and a small star is not 
 })
 
 test('a hub is not named within a label\'s height of a labelled star: the core is not crowded', () => {
-  // Two hubs a dozen pixels apart: the first is named, the second gives way.
+  // Two hubs a dozen pixels apart: the most linked is named whatever the crowd,
+  // the second gives way — and in the other order it is the other that stands.
   const close = new Float32Array([100, 200, 10, 50, 112, 200, 10, 50])
   assert.deepEqual(placeLabels({ screen: close, width: 1000, height: 400, measure: () => 40, hubs: [0, 1] }).labels.map((l) => l.i), [0])
   assert.deepEqual(placeLabels({ screen: close, width: 1000, height: 400, measure: () => 40, hubs: [1, 0] }).labels.map((l) => l.i), [1], 'the most linked is named first')
+  // A core where every hub crowds the most linked: it is named, the rest are not.
+  const core = new Float32Array([500, 200, 12, 50, 504, 203, 10, 50, 497, 197, 10, 50, 506, 199, 9, 50, 494, 204, 10, 50])
+  const crowded = placeLabels({ screen: core, width: 1000, height: 400, measure: () => 40, hubs: [3, 0, 1, 2, 4] })
+  assert.deepEqual(crowded.labels.map((l) => l.i), [3], 'the most linked is named whatever the crowd')
+  assert.equal(crowded.labels[0].kind, 'hub')
+  // A star under six pixels is still not named, the most linked too; and a
+  // star the search dimmed, never.
+  const tiny = Float32Array.from(core)
+  tiny[14] = LABEL_MIN - 0.01
+  assert.deepEqual(placeLabels({ screen: tiny, width: 1000, height: 400, measure: () => 40, hubs: [3, 0] }).labels.map((l) => l.i), [0])
+  const dimmed = [true, true, true, false, true]
+  assert.deepEqual(placeLabels({ screen: core, width: 1000, height: 400, measure: () => 40, hubs: [3, 0], match: dimmed }).labels.map((l) => l.i), [0])
   // Eighteen pixels apart, past a label's height: both are named, on either side.
   const apart = new Float32Array([100, 200, 10, 50, 100 + LABEL_HEIGHT + 2, 200, 10, 50])
   assert.deepEqual(placeLabels({ screen: apart, width: 1000, height: 400, measure: () => 40, hubs: [0, 1] }).labels.map((l) => l.i), [0, 1])
