@@ -29,13 +29,17 @@ func (s *Service) PendingChunks(ctx context.Context) (int, error) {
 }
 
 // IndexingRow is one bundle's row of the indexing: its concepts, its chunks, and among them the ones
-// with a vector of the configured identity and the ones pending for it.
+// with a vector of the configured identity and the ones pending for it; and its edges, the links
+// that leave its concepts — a row's figure, which the totals do not add up.
 type IndexingRow struct {
 	Slug     string `json:"slug"`
 	Concepts int64  `json:"concepts"`
 	Chunks   int64  `json:"chunks"`
 	Indexed  int64  `json:"indexed"`
 	Pending  int64  `json:"pending"`
+	// Links is the bundle's edges, as the listing counts them: a link that leaves one of its concepts,
+	// whoever made it. A near edge of meaning is not a link and is not counted.
+	Links int64 `json:"links"`
 }
 
 // IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request. Its groupCounts
@@ -48,7 +52,7 @@ func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	rows := make([]IndexingRow, 0, len(bundles))
 	for i := range bundles {
 		b := &bundles[i]
-		rows = append(rows, IndexingRow{Slug: b.Slug, Concepts: b.Concepts, Chunks: b.Chunks, Indexed: b.Indexed, Pending: int64(b.Pending)})
+		rows = append(rows, IndexingRow{Slug: b.Slug, Concepts: b.Concepts, Chunks: b.Chunks, Indexed: b.Indexed, Pending: int64(b.Pending), Links: b.Links})
 	}
 	return rows, nil
 }
