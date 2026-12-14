@@ -760,13 +760,18 @@ dims every non-match, and a dimmed star is not under the pointer. Picking is by
 the projected centres: the nearest star within its radius and a floor of twelve
 pixels, nine on a touch. A drag orbits, a right-drag or a Shift-drag pans, the
 wheel and a pinch zoom about the fitted distance; the arrows orbit, Shift with
-an arrow pans, + and − zoom, Home fits. Fit and Full screen stand, with the
-picker full screen opens. A star and its label open the same reader.
+an arrow pans, + and − zoom, Home fits. At rest the camera frames the linked
+stars — the islands stand on a shell beyond — in three quarters of the canvas's
+smaller dimension, from a third of the way up from the plane: a view with
+depth, and Fit brings it back. Fit and Full screen stand, with the picker full
+screen opens. A star and its label open the same reader. The flat Map paints
+on a canvas of its own: the one the 3D view drew on gives it no context.
 **What is written over the canvas is text.** The hovered star's card — its
 title, its path in the mono face and its facts —, the selected star and its
 neighbours by title, and at rest the eight most linked, each only while its star
-is larger than six pixels on the canvas and never one over another: a greedy
-placement, a hub's label dropped for a lit star's. The layer is `aria-hidden`
+is larger than six pixels on the canvas, no labelled star within a label's
+height of it, and never one label over another: a greedy placement, a hub's
+label dropped for a lit star's. The layer is `aria-hidden`
 and catches no pointer; the line under the canvas, a live region, says the
 hovered or the selected star. While the camera moves or the graph assembles the
 layer is hidden: nothing is placed until rest.

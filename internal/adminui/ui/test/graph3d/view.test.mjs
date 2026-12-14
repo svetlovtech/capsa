@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { extent, fitDistance, limitsOf, moveOf, project, scaleOf, starAt } from '../../src/graph3d/view.js'
+import { FRAMED, VIEW_ELEVATION, ballOf, extent, fitDistance, framedDistance, limitsOf, moveOf, project, scaleOf, starAt } from '../../src/graph3d/view.js'
 
 // A camera on the z axis looking at the centre: the matrix three would give
 // it — column-major, for the field of view.js and the canvas's aspect — with
@@ -81,6 +81,31 @@ test('the fitted distance keeps the whole graph in view, on every shape of canva
   }
   assert.ok(tall > fitDistance(radius, 2), 'a tall canvas needs more distance than a wide one')
   assert.ok(fitDistance(radius, 2) > fitDistance(50, 2), 'a larger graph needs more distance')
+})
+
+test('at rest the linked stars fill three quarters of the smaller dimension, the islands apart, from a third of the way up', () => {
+  // Three linked stars and an island far out on its shell: the ball is the
+  // linked stars' — their centre, and the farthest of them from it.
+  const positions = new Float32Array([-100, 0, 0, 100, 0, 0, 0, 0, 50, 900, 0, 0])
+  const ball = ballOf(positions, new Uint8Array([0, 0, 0, 1]))
+  near(ball.centre[0], 0)
+  near(ball.centre[2], 50 / 3)
+  near(ball.radius, Math.hypot(100, 50 / 3))
+  // With no linked star, every star counts.
+  assert.deepEqual(ballOf(new Float32Array([3, 4, 0]), new Uint8Array([1])).centre, [3, 4, 0])
+  for (const [width, height] of [[1600, 900], [900, 1600]]) {
+    const fit = framedDistance(ball.radius, width, height)
+    const screen = project(positions, new Float32Array(4), camera(fit, width / height), scaleOf(height), width, height, new Float32Array(16))
+    const smaller = Math.min(width, height)
+    for (let i = 0; i < 3; i++) {
+      assert.ok(Math.abs(screen[i * 4] - width / 2) <= (FRAMED * smaller) / 2, `${width}x${height}: star ${i} stands ${screen[i * 4]} from the left`)
+    }
+    assert.ok(screen[12] > width, `${width}x${height}: the island is outside the view, on its shell`)
+    const limits = limitsOf(fit)
+    assert.ok(limits.min < fit && fit < limits.max)
+  }
+  assert.ok(framedDistance(100, 900, 1600) > framedDistance(100, 1600, 900), 'a tall canvas is asked by its taller side')
+  near(Math.sin(VIEW_ELEVATION), 0.5)
 })
 
 test('an arrow is a drag in its way — a drag orbits, with Shift it pans — and the rest are the Galaxy’s', () => {

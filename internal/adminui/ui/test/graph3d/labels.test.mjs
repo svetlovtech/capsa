@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CARD_HEIGHT, CARD_MIN_WIDTH, HUB_LABELS, LABEL_MIN, cardAt, placeLabels } from '../../src/graph3d/labels.js'
+import { CARD_HEIGHT, CARD_MIN_WIDTH, HUB_LABELS, LABEL_HEIGHT, LABEL_MIN, cardAt, placeLabels } from '../../src/graph3d/labels.js'
 
 // Twelve stars in a row, ten pixels wide on the canvas, a hundred apart.
 const N = 12
@@ -26,10 +26,11 @@ test('a selected star and its neighbours are named before the hubs, which are na
 })
 
 test('no label is over another, none leaves the canvas, and a small star is not named', () => {
-  // Two stars on one spot and a third close by: the first claims the place.
-  const twin = new Float32Array([100, 200, 10, 50, 100, 200, 10, 50, 130, 200, 10, 50])
-  const out = placeLabels({ screen: twin, width: 1000, height: 400, measure: () => 40, hubs: [0, 1, 2] })
-  assert.deepEqual(out.labels.map((l) => l.i), [0, 1], 'the star at the same spot takes the left; the third one, with no room left, is dropped')
+  // Two stars close by: the first claims the right, the second takes the left.
+  const twin = new Float32Array([100, 200, 10, 50, 130, 200, 10, 50])
+  const out = placeLabels({ screen: twin, width: 1000, height: 400, measure: () => 40, hubs: [0, 1] })
+  assert.deepEqual(out.labels.map((l) => l.i), [0, 1])
+  assert.equal(of(out, 1).x, 130 - 10 - 6 - 40, 'the second star takes the left')
   for (const [a, b] of [[0, 1]]) {
     const p = out.labels[a]
     const q = out.labels[b]
@@ -47,6 +48,19 @@ test('no label is over another, none leaves the canvas, and a small star is not 
   const edge = new Float32Array([50, 200, 10, 50])
   assert.equal(placeLabels({ screen: edge, width: 100, height: 400, measure: () => 60, hubs: [0] }).labels.length, 0)
   assert.deepEqual(placeLabels({ screen: edge, width: 100, height: 400, measure: () => 20, hubs: [0] }).labels.map((l) => l.i), [0])
+})
+
+test('a hub is not named within a label\'s height of a labelled star: the core is not crowded', () => {
+  // Two hubs a dozen pixels apart: the first is named, the second gives way.
+  const close = new Float32Array([100, 200, 10, 50, 112, 200, 10, 50])
+  assert.deepEqual(placeLabels({ screen: close, width: 1000, height: 400, measure: () => 40, hubs: [0, 1] }).labels.map((l) => l.i), [0])
+  assert.deepEqual(placeLabels({ screen: close, width: 1000, height: 400, measure: () => 40, hubs: [1, 0] }).labels.map((l) => l.i), [1], 'the most linked is named first')
+  // Eighteen pixels apart, past a label's height: both are named, on either side.
+  const apart = new Float32Array([100, 200, 10, 50, 100 + LABEL_HEIGHT + 2, 200, 10, 50])
+  assert.deepEqual(placeLabels({ screen: apart, width: 1000, height: 400, measure: () => 40, hubs: [0, 1] }).labels.map((l) => l.i), [0, 1])
+  // A star named as the selected one's neighbour counts the same.
+  const kin = new Float32Array([100, 200, 10, 50, 108, 200, 10, 50, 300, 200, 10, 50])
+  assert.deepEqual(placeLabels({ screen: kin, width: 1000, height: 400, measure: () => 40, hubs: [1, 2], selected: 0, kin: [] }).labels.map((l) => l.i), [0], 'a hub beside the selected star gives way')
 })
 
 test('the hovered star\'s card stands beside it, inside the canvas, on the left when the right has no room', () => {

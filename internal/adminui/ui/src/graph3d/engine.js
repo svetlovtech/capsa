@@ -20,7 +20,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
-import { extent, fitDistance, FOV, limitsOf, project, scaleOf, starAt } from './view.js'
+import { ballOf, extent, fitDistance, FOV, framedDistance, limitsOf, project, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, placeLabels } from './labels.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
@@ -163,6 +163,7 @@ export function createGraph(canvas, layer, options) {
   let n = 0
   let nodes = []
   let radii = null
+  let island = null // a star with no line: framed apart at rest
   let positions = null // the instance attribute: x, y, z a star
   let screen = null // x, y, the radius on the canvas and the distance, a star
   let lit = null // what each instance is drawn at
@@ -371,7 +372,7 @@ export function createGraph(canvas, layer, options) {
       atRest = true
       posts = []
       head = 0
-      if (moved) refit(true)
+      if (moved) refit(true, ball())
       else out.fit()
       sizeStars()
       relight()
@@ -385,8 +386,13 @@ export function createGraph(canvas, layer, options) {
   const need = () => {
     if (live && inView && !document.hidden && !raf) raf = requestAnimationFrame(frame)
   }
-  const refit = (keep) => {
-    fit = fitDistance(extent(positions), width / height)
+  // At rest the camera frames the linked stars — the islands stand on a shell
+  // beyond — in three quarters of the canvas's smaller dimension, from a
+  // third of the way up from the plane: a view with depth. While the graph
+  // assembles, the whole ball is kept in view from wherever the camera is.
+  const ball = () => (atRest ? ballOf(positions, island) : null)
+  const refit = (keep, frame = null) => {
+    fit = frame ? framedDistance(frame.radius, width, height) : fitDistance(extent(positions), width / height)
     uniform.uFit.value = fit
     const { near: lo, far: hi, min, max } = limitsOf(fit)
     camera.near = lo
@@ -395,7 +401,13 @@ export function createGraph(canvas, layer, options) {
     controls.minDistance = min
     controls.maxDistance = max
     if (!keep) {
-      offset.copy(camera.position).sub(controls.target).setLength(fit)
+      if (frame) {
+        controls.target.set(frame.centre[0], frame.centre[1], frame.centre[2])
+        offset.set(0, Math.sin(VIEW_ELEVATION), Math.cos(VIEW_ELEVATION))
+      } else {
+        offset.copy(camera.position).sub(controls.target)
+      }
+      offset.setLength(fit)
       camera.position.copy(controls.target).add(offset)
       controls.update()
     }
@@ -415,6 +427,11 @@ export function createGraph(canvas, layer, options) {
     const pairs32 = new Int32Array(ends.length * 2)
     ends.forEach(([a, b], i) => pairs32.set([a, b], i * 2))
     pairs = ends
+    island = new Uint8Array(n).fill(1)
+    for (const [a, b] of ends) {
+      island[a] = 0
+      island[b] = 0
+    }
     fit = fitDistance(6 * Math.sqrt(n), width / height)
     const shrink = Math.min(1, (300 / n) ** 0.25)
     radii = new Float32Array(n)
@@ -495,8 +512,8 @@ export function createGraph(canvas, layer, options) {
   out.fit = () => {
     if (!n) return
     moved = false
-    controls.target.set(0, 0, 0)
-    refit(false)
+    if (!atRest) controls.target.set(0, 0, 0)
+    refit(false, ball())
     projectAll()
     relabel()
     need()
@@ -549,7 +566,7 @@ export function createGraph(canvas, layer, options) {
     renderer.setSize(width, height, false)
     composer.setSize(width, height)
     camera.aspect = width / height
-    if (n) refit(moved)
+    if (n) refit(moved, ball())
     need()
   }
   const ro = new ResizeObserver(resize)

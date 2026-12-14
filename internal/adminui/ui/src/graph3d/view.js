@@ -10,6 +10,8 @@ export const NEAR_FIT = 0.01 // the near plane, as a part of the fitted distance
 export const FAR_FIT = 30 // the far plane, as a multiple of it
 export const CLOSEST_FIT = 0.08 // the nearest the wheel brings the camera
 export const FARTHEST_FIT = 3 // and the farthest it takes it
+export const FRAMED = 0.75 // the part of the canvas's smaller dimension the linked stars fill at rest
+export const VIEW_ELEVATION = Math.PI / 6 // at rest the camera stands a third of the way up from the plane
 const FLOOR = 12 // a star's reach on the canvas, in pixels, when it is smaller
 const FLOOR_TOUCH = 9 // the same under a finger
 
@@ -58,6 +60,42 @@ export function fitDistance(radius, aspect, fov = FOV, margin = FIT_MARGIN) {
   const half = ((fov / 2) * Math.PI) / 180
   const narrower = Math.min(half, Math.atan(Math.tan(half) * Math.max(aspect, 1e-6)))
   return (Math.max(radius, 1) * margin) / Math.sin(narrower)
+}
+
+// ballOf is the ball of the linked stars — their centre and the farthest of
+// them from it. The islands are left out: they stand on a shell beyond, and
+// the graph is framed without them. With no linked star, every star counts.
+export function ballOf(positions, islands = null) {
+  let count = 0
+  let cx = 0
+  let cy = 0
+  let cz = 0
+  for (let i = 0; i < positions.length / 3; i++) {
+    if (islands && islands[i]) continue
+    count++
+    cx += positions[i * 3]
+    cy += positions[i * 3 + 1]
+    cz += positions[i * 3 + 2]
+  }
+  if (!count) return ballOf(positions, null)
+  cx /= count
+  cy /= count
+  cz /= count
+  let far = 0
+  for (let i = 0; i < positions.length / 3; i++) {
+    if (islands && islands[i]) continue
+    const d = (positions[i * 3] - cx) ** 2 + (positions[i * 3 + 1] - cy) ** 2 + (positions[i * 3 + 2] - cz) ** 2
+    if (d > far) far = d
+  }
+  return { centre: [cx, cy, cz], radius: Math.sqrt(far) }
+}
+
+// framedDistance is how far the camera stands at rest for a ball of `radius`
+// to fill FRAMED of the canvas's smaller dimension. A pixel is the same angle
+// on both axes, so a tall canvas is asked by the taller side.
+export function framedDistance(radius, width, height, fov = FOV, framed = FRAMED) {
+  const half = Math.tan(((fov / 2) * Math.PI) / 180)
+  return (Math.max(radius, 1) * (height / Math.max(1, Math.min(width, height)))) / (half * framed)
 }
 
 // limitsOf are the camera's near and far planes, and the nearest and the
