@@ -39,6 +39,7 @@ const KINDS = [
   { group: 'Concepts', prefix: 'concept.', kinds: ['concept.put', 'concept.edit', 'concept.deprecate', 'concept.delete'] },
   { group: 'Tasks', prefix: 'task.', kinds: ['task.create', 'task.claim', 'task.complete', 'task.fail', 'task.release'] },
   { group: 'Bundles', prefix: 'bundle.', kinds: ['bundle.import', 'bundle.delete'] },
+  { group: 'Plugins', prefix: 'plugin.', kinds: ['plugin.enable', 'plugin.disable'] },
 ]
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')

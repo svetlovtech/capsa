@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **plugins** — a plugin is a feature the process runs without, and Tasks is the first. `CAPSA_PLUGINS` names the plugins on (`tasks`; `none` for none; unset: the console decides, and a plugin never set is on); an administrator reads and turns one at `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}`. A plugin that is off takes its tools, its routes, its screen and its passes with it, and its data stays.
+
 ### Changed
 
 - **adminui** — the knowledge graph is drawn in 3D: `/map` opens on a force layout that runs in a worker and is drawn on the GPU — the stars and the lines, two objects, a soft bloom — loaded as a lazy chunk, the same bundle drawing the same graph on every load. The flat Map stays as the second view and is where a browser without WebGL 2 goes; the switcher names the screen Graph. `three` 0.187.0 (MIT) is the console's dependency now; the layout is the house's own.

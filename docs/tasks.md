@@ -93,7 +93,7 @@ each path: a foreign bundle answers `ErrNoBundle`, a read and a write alike.
 | A read-only bundle | `x-capsa-write: read_only` in the bundle's manifest refuses every transition and a note with `ErrReadOnly` before the lease is asked. No row is written and no lease is taken; only `capsa import` writes the bundle. |
 | Errors | `ErrNoBundle`, `store.ErrNotFound` → 404; `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`, `ErrInvalidPath` → 400; `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired`, `ErrVersionConflict`, `ErrExists` → 409. Over MCP each is `Error: …` text. |
 | Views | `TaskView` is `{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}`. `ClaimedTask` is the `ConceptView` plus `holder` and `lease_expires_at`. |
-| Audit | One row per transition, written in the same request as its last entry: `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.cancel`, `task.release`, `task.reopen` (detail `from`). A renewal and a handoff write no row of their own. The detail holds identifiers and versions. |
+| Audit | One row per transition, written in the same request as its last entry: `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.cancel`, `task.release`, `task.reopen` (detail `from`). A renewal and a handoff write no row of their own. The detail holds identifiers and versions. A plugin turned by a hand writes `plugin.enable` or `plugin.disable` in its own right ([plugins](plugins.md)): the path is the plugin's id. |
 
 ## 4. The MCP tools
 

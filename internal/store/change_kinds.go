@@ -31,6 +31,9 @@ const (
 	ActionBundleUpdate       = "bundle.update"
 	ActionBundleLintFix      = "bundle.lint_fix"
 
+	ActionPluginEnable  = "plugin.enable"
+	ActionPluginDisable = "plugin.disable"
+
 	ActionTokenCreate = "token.create"
 	ActionTokenRevoke = "token.revoke"
 
@@ -56,6 +59,10 @@ const (
 // concept is the change), not a lint run's summary (each fixed concept is a
 // concept.put).
 //
+// `plugin.enable` and `plugin.disable` are a plugin turned by a hand: the
+// feature is gone or back for every agent of the installation, and its data
+// stays — a change an agent reading the feed is told of.
+//
 // `bundle.migrate` is a base's move out of the home into a database of its
 // own. Its row stands in both logs under one number — the home's next — and
 // carries identifiers and counts alone.
@@ -74,6 +81,7 @@ var changeActions = []string{
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder,
 	ActionSkillPut, ActionSkillReplaceFiles,
 	ActionBundleImport, ActionBundleImportSkills, ActionBundleDelete, ActionBundleMigrate,
+	ActionPluginEnable, ActionPluginDisable,
 }
 
 // ChangeKinds is the feed's kinds, in the feed's own order: the order the

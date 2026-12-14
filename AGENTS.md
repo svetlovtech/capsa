@@ -110,6 +110,15 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      — counts and stamps, no text, no audit row — answered on `memory_get` and
      on a row of `memory_list`, which sorts and filters by them; no statement of
      a search names the table.
+  8. **A plugin off is a feature gone, and its data stays.** A plugin
+     (`internal/plugin`, a leaf: the registry) is keyed by its tool group: off,
+     the group's tools are unknown (-32602), its routes (`.of(group)`) answer
+     404 naming the plugin, its section leaves the rail and the worker's passes
+     of it stand. Two sources say what is on — `CAPSA_PLUGINS` (set: the whole
+     truth, 409 to the console) and the table of the console's rows — under the
+     one rule, `plugin.Resolve`; a process holds the answer in memory, reads the
+     table at the first ask and once a tick, never on a request. A task stays a
+     concept ([docs/plugins.md](docs/plugins.md)).
 
 ## 1. What capsa is
 
@@ -186,6 +195,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)` and `WrapAdmin` (`gate.go`); `LoopbackOnly`, `MountLoopbackOnly`, `LoopbackRoutes` (the seven loopback-only routes, each with a method-less twin of its pattern), `RefusalLog` (`loopback.go`), `SetSessionCookie`, `Peer`, `LoopbackHost`, `LoopbackName` (`gate.go`); `ClientAddr` (`trusted.go`), the client's address behind a proxy named in `CAPSA_TRUSTED_PROXIES`, for the key of the login's throttle alone. | MCP and admin API both go through it; never authenticate elsewhere. `/mcp` keeps `Wrap` and reads no cookie (`internal/mcp/cookie_test.go`). A session's cookie is admitted on the admin API alone, from the console's own origin and from loopback (the TCP peer — never a header). A bearer is exempt from the origin check; a session carries the `admin` scope alone and no bundle restriction. A refusal is one line a minute for each kind, by the peer and by the name, at `warn`: the peer's address and the route's name. The loopback-only routes answer a loopback peer under a loopback name in `Host` alone (`LoopbackHost`): another name gets the mux's own 404. |
 | `internal/embed/` | `Provider` (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, three attempts on what can change), `cache.go` (`NewCached`: the query vectors, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror), `internal/embed/embedtest` (`embedtest.NewFake(dim)`: the test double, of which the package's own tests keep a copy, since a test of the package cannot import it); every HTTP exchange is reported to the meter once it has returned (`OpenAIConfig.Report`). | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses. |
 | `internal/feedsignal/` | The change feed's wake: `New()`, `(*Signal).Ping()`, `(*Signal).Wake()`. | A leaf: the repository pings it after a write (`repo.SetWake`) and the event streams' reader waits on it. A wake says that something changed and never what — the rows are read from the feed. A nil `Signal` is nobody's: `Ping` does nothing, `Wake` never yields. |
+| `internal/plugin/` | The registry of the plugins — features the process can run without: `Info` (`ID`, `Title`, `Summary`, `Default`, `Group`, `Section`), `All`, `Tasks`, `Lookup`, `OfGroup`, `Parse` (`CAPSA_PLUGINS`) and `Resolve`, the rule of a plugin's state, pure. | A leaf: it imports nothing of capsa's, so the configuration, the service and the transports read one registry. An id is stable and lower case. |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
 | `internal/mcp/` | The MCP server: `schemas.go` (every input schema: `additionalProperties: false`, every property described), one file per tool family — `tools.go`, `tasks.go`, `lint.go`, `health.go`, `literal.go` (`memory_grep`, off by default) — beside `errors.go` (`require`, `fail`), `budget.go`, `cursor.go`, `server.go`, and the Events extension over the change feed — `events.go` (`events/list`, `events/poll`), `events_reader.go` (the one reader of the feed), `events_stream.go` (`events/stream`, on `/mcp` alone). | An output struct is the tool's output schema — the SDK derives it. The instructions are the agreement (`server.go`): five rules, a rule that names a tool only to a scope set whose catalog has it (the task's needs `task_create`, the store's `memory_store`), and the file of `CAPSA_INSTRUCTIONS_FILE` stands after it, never in its place. [docs/mcp.md](docs/mcp.md) is the contract; §4 is the recipe. A frame carries identifiers only, and a stream's token is looked up again before every delivery (§6a). |
 | `internal/updatecheck/` | The release check: `New(current, on, …)`, `(*Checker).Check`, `.Latest`, `.State`, `.Run`, `Newer`, `RetryAfter`. | The one call capsa makes on its own to a third party: one GET of GitHub's latest release, no token, no body, the running version in the `User-Agent`. `capsa serve` alone runs its schedule (a minute after the start, then once a day); never `capsa mcp`, never a test — a Config built by hand is off, and a test sets the clock, the client and the address. A failure is a class (`timeout`, `unreachable`, `status`, `shape`), never an error to a user and never a line above `debug`. |
@@ -358,6 +368,8 @@ is the container's line (17): when it moves, the engine's version in the
 person-facing texts (the
 README, CONTRIBUTING, the env template, the Dockerfile's comment, `server.json`,
 the setup skill, the landing) moves in the same pull request.
+
+**Add a plugin.** 1) `internal/plugin`: one `Info` in `All` — an id, stable and lower case; the tool group it owns; the console section it gives; its default — and its line in the catalogue of [docs/plugins.md](docs/plugins.md). 2) Its tools stand under its group in `registerTools`, its routes are `.of(group)`, its passes and the hook's brief ask `PluginOn`, and the console's section carries `plugin: '<id>'`: nothing is written for the plugin alone — every door reads the registry. 3) The kinds it adds are enumerated wherever `git grep -n 'task\.claim'` names them. 4) The tests of «off»: `tools/list` without its tools, a call to one -32602, its routes 404 on both doors, the index of `/api/v1` without their lines, the rail without the section, the pass that does not run — and on again in the same process. 5) The README's «Plugins», `docs/glossary.md`, the CHANGELOG.
 
 **Run parallel agents.** One worktree and one branch per agent, cut from the
 same commit of `main`. Each brief names the files it owns and the files it must
@@ -558,6 +570,12 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   group is refused as removed — its name in the message — never silently.
   A tool of a disabled group is unknown (-32602); a tool the scopes leave out is
   refused with the scope it needs; `write` does not imply `read`.
+- `CAPSA_PLUGINS`: unset, the console's rows decide and a plugin never set is in
+  its default; `none`, no plugin; a list, the whole truth — and
+  `PUT /api/admin/plugins/{id}` answers 409. An unknown name is refused at
+  load. A plugin that is off is gone — its tools unknown, its routes 404, the
+  hook's brief saying so — and its data stays; `CAPSA_TOOLS` naming its group
+  changes nothing.
 - `memory_changes` with no `since` is a baseline at the head; a test that wants
   the history asks `since: 0`.
 - A page is one indexed query with a keyset cursor; the cursor stays opaque

@@ -114,6 +114,16 @@ func TestHookSessionStartPrintsTheBrief(t *testing.T) {
 	assert.NotEmpty(t, doc["changes"])
 	assert.NotContains(t, out.stdout, plain)
 	assert.NotContains(t, doc, "unanswered", "nothing and no error when the count is zero")
+
+	// The tasks are listed only while the tasks plugin is on: off, one line says so where the list stands.
+	t.Setenv("CAPSA_PLUGINS", "none")
+	code, out = runArgs(t, cmdHook, cmdHookSession, flagBundle, slugSmoke)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, lines(out), "tasks: "+hookTasksOff)
+	assert.Contains(t, out.stdout, "changes, newest first:", "the rest of the brief stands")
+	code, out = runArgs(t, cmdHook, cmdHookSession, flagBundle, slugSmoke, flagFormat, "json")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Nil(t, mustJSON(t, out)["tasks"])
 }
 
 // TestUnansweredTextIsOneLine: the counts of the window and the first words of the list, each cut where it is
@@ -158,7 +168,7 @@ func TestResumeTextWithTheUnansweredFitsItsLines(t *testing.T) {
 		b.Changes = append(b.Changes, store.Change{At: at, Kind: "concept.put", Bundle: "kb", Path: fmt.Sprintf("concepts/%02d", i)})
 	}
 
-	got := strings.Split(strings.TrimSuffix(resumeText(b, service.MaxResumeLimit, now), "\n"), "\n")
+	got := strings.Split(strings.TrimSuffix(resumeText(b, service.MaxResumeLimit, now, false), "\n"), "\n")
 	assert.LessOrEqual(t, len(got), hookLines)
 	assert.Equal(t, "unanswered, last 7 days: 5 of 12 searches (4 found nothing, 1 weakly); deploys ×4", got[len(got)-3])
 	assert.Equal(t, "not read: tasks: no bundle named", got[len(got)-2])
@@ -177,7 +187,7 @@ func TestResumeTextFitsItsLines(t *testing.T) {
 	}
 	b.Unread = []string{"changes: failed"}
 
-	got := strings.Split(strings.TrimSuffix(resumeText(b, service.MaxResumeLimit, now), "\n"), "\n")
+	got := strings.Split(strings.TrimSuffix(resumeText(b, service.MaxResumeLimit, now, false), "\n"), "\n")
 	require.Len(t, got, hookLines-1)
 	assert.Equal(t, hookResumeLine, got[len(got)-1])
 	assert.Contains(t, got[1], "tasks: 40, showing 17")
@@ -186,7 +196,7 @@ func TestResumeTextFitsItsLines(t *testing.T) {
 	assert.Equal(t, "2026-12-09T03:00Z, 3h ago  concept.put  kb/concepts/00", strings.TrimSpace(got[20]))
 	assert.Equal(t, "not read: changes: failed", got[len(got)-2])
 
-	got = strings.Split(strings.TrimSuffix(resumeText(b, 0, now), "\n"), "\n")
+	got = strings.Split(strings.TrimSuffix(resumeText(b, 0, now, false), "\n"), "\n")
 	assert.Len(t, got, 25, "the default limit: ten of each list")
 }
 
