@@ -359,6 +359,24 @@ Draft the index             Fold the wrappers                   Set the type
 ▸ Waiting · 2
 ```
 
+**The Board's table** (`/board?view=table`, `/board/<slug>?view=table`). A list to scan and to
+sort when the lanes are long: the same cards as rows, drawn from the Board's one read and kept
+current by its one poll — a second view, never a second read. A segmented control in the head,
+«Board · Table», chooses it, and the choice stands in the address as the screen's query with the
+sort and its order (`&sort=updated&order=desc`), the lane (`&lane=ready`) and the find. A row is
+a card: the title into the reader — by the title, by Enter or by a click on the row —, the lane
+with the reason of a card that needs a person, how many dependencies it waits for (their names in
+the row's description), the lease in the card's own words and the card's own stamp, the newest
+moment the answer carries; on `/board` the bundle as its chip. Its last cell is the card's «⋯»:
+the same menu of the same actions and the same dialogs, so a transition is made through the
+actions — a drag and a rank are the kanban's. Every head sorts, least first, reversed by a second
+click, the board's own order back by a third; the lane chips filter with their counts; the find
+matches a title or a path, as the Map's does; a line under the table says how many rows are shown
+of how many the lanes count. Waiting is unfolded and Closed is the newest the rail holds, with
+the rail's way to the catalogue; where a lane says more, «Show more» reads the boards again with
+the page grown. From 1100px five columns and the actions; under 760px a stacked list — a row a
+block, each value under its label, the heads a row of their own — and nothing scrolls sideways.
+
 **Activity — the feed** (`/logs`). A head of figures over the last 30 days — the
 writes, the share of the searches that came back empty, the latency's p50 and
 p95 — and one timeline (a lane a kind, a column a day; a day opens Pulse on it).
@@ -566,7 +584,7 @@ Every screen has each of the five.
 | Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one» |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
 | Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
-| Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
+| Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first»; the table, a lane chip or a find without a match: «No row matches», with «Clear» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
 | System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them |
 
@@ -591,7 +609,8 @@ bundle by title, slug or description and clears without a request.
 Under 760px: the rail is the one control of «The navigation»; the Board shows one
 lane at a time behind a segmented control that carries the counts, Waiting folded
 under Ready; a card is the row's full width and its line of state wraps, never
-clipped. A table's first column stays while the rest scrolls
+clipped. The Board's table is a stacked list there: a row a block, each value under
+its label, and its heads a row of their own above the list. A table's first column stays while the rest scrolls
 inside the wrapper (`position: sticky`); the wrapper's cut edge is a rule of the
 strong border; a cell's side padding is the small one, so the hours of the latency
 are whole on a 360 phone. The catalogue's list comes first and the document
@@ -671,7 +690,9 @@ editor) and `diff.js` (the line diff of two texts, drawn by the compare of the
 versions), `map.jsx`, `hygiene.jsx`, `review.jsx`, `board.jsx`, `logs.jsx`, `misses.jsx` (what the agents
 asked and did not find: a card on Today, the whole list on Search) with
 `misses-data.js` (its pages joined in one list, and a row's ask),
-`pulse.jsx`, `state.jsx`, `tokens.jsx`. The tokens are the `:root` of
+`pulse.jsx`, `state.jsx`, `tokens.jsx`; the Board's table is `board-table.jsx`, its rules —
+the rows, the sorts, the address's query — in `board-table.js`, pure, as `board-data.js` is the
+Board's. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces; a screen whose own pieces outgrow
 it has a stylesheet beside it.
 
