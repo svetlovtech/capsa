@@ -861,6 +861,46 @@ own — «… and N more» for the rest — so it keeps its height. The figures 
 graphs: purity over 0.9 on the communities, with twenty to twenty-eight
 communities of twenty stars and more, and over 0.95 on the chains, with one
 community to a chain.
+**A galaxy is explored, not only seen.** A star opened is flown to: the
+camera glides from where it stands to the ball of the star and its one-hop
+neighbours — their centre, the farthest of them — framed as the rest fit
+frames the linked stars, in three quarters of the canvas's smaller dimension;
+the direction it looks from is kept, the target and the distance are eased in
+and out over 700 ms, the distance on its own scale as a zoom is, and the
+written layer is hidden while it moves, as after a drag. A star with no line
+is framed alone, as a ball of a tenth of the graph's spread. Under reduced
+motion the camera jumps; a drag or a control ends a glide where it stands. The
+one way that does not move the camera is a click on a star: the reader opens
+where the person stands. Every other way flies — a match of the finder, a row
+of the list, the picker in full screen, an end in the reader («Links to»,
+«Linked from», «Nearest by meaning»), a place read from the address, Back and
+Forward. Nothing is made in a glide's frame.
+**An opened star lights its neighbourhood.** At one hop the star and its
+neighbours over the lines on the canvas are lit and the rest is dimmed to a
+tenth, as a hover dims them, with every line among them in the accent; at two
+the neighbours' neighbours are lit too, at a half, with the lines out to them.
+A hover keeps its own rule over the hops, and `All` in the bar returns to none
+and changes nothing else. A star drawn dim is named by no label. The flat Map
+takes the same masks — the search, the hops, a constellation — and its view
+does not move: the flight is the 3D view's.
+**The finder lists, the trail walks, the address remembers.** `Find` keeps
+dimming the stars that do not match and lists up to eight under the box, the
+title and the path, the most linked first, ties in path order: ↑ and ↓ move
+the choice, Enter opens it, Esc closes the list and clears the query; the box
+keeps the focus, and a line says «No star matches» when nothing does. Typing
+alone moves nothing. `Back` and `Forward` walk the stars opened in turn as a
+browser's history does: a cursor, an opening forward of it drops what stood
+after it, the same star twice in a row is one entry, and a button is disabled
+when there is nowhere to go. The place is in the address —
+`/map/<slug>?star=<path>&near=1&hop=1` — written in place as the Board's table
+writes its queries, read on load and on popstate: on load the reader opens at
+once and the flight waits for the graph's rest, and a star the base no longer
+draws is dropped. A constellation in the legend is a button — the three the
+legend names: it frames the constellation and lights its stars, the rest
+dimmed, its own name left to the legend alone, until `All` or Esc. `/` focuses
+the finder when no field has the focus; Esc clears a constellation, then the
+hops, then the query. No request is made by any of it: the finder, the trail
+and the constellations read what the page holds.
 **Three objects, and nothing made in a frame.** The stars are one instanced mesh
 of camera-facing quads under a shader of the house: a bright core in the type's
 hue and the status's lightness — the canvas's tokens, read once —, a halo by a
