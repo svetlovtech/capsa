@@ -32,7 +32,7 @@ var settings = []string{
 	"CAPSA_RERANK_BASE_URL", envRerankAPIKey, "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_RERANK_USD_PER_MTOK",
 	"CAPSA_RERANK_WORDS", "CAPSA_RERANK_VECTOR", "CAPSA_RERANK_TIMEOUT_SECONDS", "CAPSA_UPDATE_CHECK",
-	envInstructionsFile, "CAPSA_MCP_MAX_RESULT_BYTES", envTools, tokenEnv, serverEnv,
+	envInstructionsFile, "CAPSA_MCP_MAX_RESULT_BYTES", envTools, envPlugins, tokenEnv, serverEnv,
 }
 
 // clearSettings unsets every setting for the test and restores the environment afterwards.

@@ -132,8 +132,21 @@ var configSettings = []setting{
 	{name: "CAPSA_MCP_MAX_RESULT_BYTES", value: func(c *capsa.Config) string { return strconv.Itoa(c.MaxResultBytes) }, scope: shared,
 		note: "the MCP server's own settings"},
 	{name: "CAPSA_TOOLS", value: func(c *capsa.Config) string { return strings.Join(c.Tools, ",") }, scope: shared},
+	{name: "CAPSA_PLUGINS", value: pluginsOf, scope: shared, note: "the plugins on: a comma list, none for no plugin, empty for the console's word"},
 	{name: "CAPSA_UPDATE_CHECK", value: func(c *capsa.Config) string { return onOrOff(c.UpdateCheck) }, scope: shared,
 		note: "whether the server asks GitHub whether a newer release is out: off turns it off"},
+}
+
+// pluginsOf writes CAPSA_PLUGINS as the template reads it: nothing for a variable that is unset, and
+// `none` for a list that is set and empty — the two mean different things to a server.
+func pluginsOf(c *capsa.Config) string {
+	if c.Plugins == nil {
+		return ""
+	}
+	if len(c.Plugins) == 0 {
+		return "none"
+	}
+	return strings.Join(c.Plugins, ",")
 }
 
 // onOrOff is a setting that takes the two words, as the template writes them.

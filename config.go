@@ -24,6 +24,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -279,6 +280,9 @@ type Config struct {
 	MaxResultBytes int
 	// Tools is the MCP tool groups the server exposes (CAPSA_TOOLS); empty: all of them, and memory is always on.
 	Tools []string
+	// Plugins is the list CAPSA_PLUGINS names; nil — the variable is unset — and the console's stored word
+	// decides a plugin's state, a set list — even empty — the whole truth (docs/plugins.md).
+	Plugins []string
 	// Meter counts the calls the provider clients make: made once per process, bound to the repository once it
 	// stands, and flushed at the process's end. A Config without one counts nothing.
 	Meter *usage.Meter
@@ -490,7 +494,7 @@ func defaultConfig() Config {
 	}
 }
 
-// readMCP reads the MCP answers' settings: the byte budget and the tool groups.
+// readMCP reads the MCP answers' settings — the byte budget and the tool groups — and the plugins' list.
 func (c *Config) readMCP() error {
 	var err error
 	if c.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
@@ -498,6 +502,9 @@ func (c *Config) readMCP() error {
 	}
 	if c.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
 		return fmt.Errorf("CAPSA_TOOLS: %w", err)
+	}
+	if c.Plugins, err = plugin.Parse(os.Getenv("CAPSA_PLUGINS")); err != nil {
+		return fmt.Errorf("CAPSA_PLUGINS: %w", err)
 	}
 	return nil
 }
@@ -1120,6 +1127,9 @@ func (c *Config) validateMCP() error {
 	}
 	if _, err := mcp.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
 		return fmt.Errorf("CAPSA_TOOLS: %w", err)
+	}
+	if _, err := plugin.Parse(strings.Join(c.Plugins, ",")); err != nil {
+		return fmt.Errorf("CAPSA_PLUGINS: %w", err)
 	}
 	return nil
 }

@@ -139,7 +139,7 @@ Each in one line; the cause and the rest of the fix are in [docs/troubleshooting
 | `capsa ready` is not `ok`, doctor's database check says `failed` | The database is down, still starting, or the address is wrong: read the reason after the colon, then `capsa doctor` again. |
 | A stdio client ends at once with `CAPSA_DATABASE_URL and CAPSA_SERVER_URL are both set` | The bridge walks one door, and the client's environment names a database as well as the server — a shell's export the client inherited; an env file's database is no second door. Take the database out of the client's environment: the entry `capsa init` and `capsa token create` write carries it empty. |
 | `429` from the login | Four failures inside a minute: wait a minute (`Retry-After: 60`) and sign in again. |
-| `unknown tool` from a client | The client's list of tools is out of date — the server was upgraded or `CAPSA_TOOLS` edited: `tools/list` again. |
+| `unknown tool` from a client, or `404 … the tasks plugin is off` from the API | The client's list is out of date — the server was upgraded, `CAPSA_TOOLS` or `CAPSA_PLUGINS` edited in the env file, or a plugin turned off at `PUT /api/admin/plugins/{id}`: `tools/list` again. `CAPSA_PLUGINS` names the plugins on (`tasks` today; `none`: none; empty: the console decides, and a plugin never set is on; a list is the whole truth); what turns off and what stays is in [docs/plugins.md](../../docs/plugins.md). |
 
 ## Rules for the agent
 
