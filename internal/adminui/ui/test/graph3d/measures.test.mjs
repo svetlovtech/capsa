@@ -96,6 +96,36 @@ test('the three graphs are the same on every run, in the shape they were given',
   assert.deepEqual(chains(), c)
 })
 
+// The figures at rest, pinned where a threshold was given: the line ratio
+// under 0.35 on the communities, purity over a half there and over a third on
+// the hubs, the islands over 1.2 times as far as the linked stars, and the
+// three spreads within one to two of one another. On the hubs the line ratio
+// is printed by the timed test alone: it stands over 0.35 under every force
+// tried, and the threshold is not the layout's to move.
+const HELD = {
+  communities: { lineRatio: 0.35, purity: 0.5 },
+  hubs: { purity: 0.35 },
+  chains: {},
+}
+
+test('the figures of the three graphs at rest stand at their thresholds, and two runs are alike to the bit', () => {
+  for (const [name, make] of Object.entries(GRAPHS)) {
+    const { n, pairs } = make()
+    const layout = newLayout(n, pairs)
+    while (!layout.step());
+    const q = layout.positions()
+    const f = figures(q, n, pairs)
+    const held = HELD[name]
+    if (held.lineRatio !== undefined) assert.ok(f.lineRatio < held.lineRatio, `${name}: the line ratio ${f.lineRatio}`)
+    if (held.purity !== undefined) assert.ok(f.purity > held.purity, `${name}: purity ${f.purity}`)
+    assert.ok(f.islandsApart > 1.2, `${name}: the islands ${f.islandsApart} times as far`)
+    assert.ok(f.volume >= 1 && f.volume <= 2, `${name}: the spreads ${f.volume}`)
+    const again = newLayout(n, pairs)
+    while (!again.step());
+    assert.deepEqual(again.positions(), q, `${name}: the same positions on two runs`)
+  }
+})
+
 // The figures of the three graphs at rest, and the time to rest, are printed
 // only when asked for — a slow machine must not fail a test, and a build's own
 // run does not wait a minute for a figure. CAPSA_LAYOUT_TIME=1 npm test.
