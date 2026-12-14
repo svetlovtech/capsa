@@ -186,7 +186,7 @@ const (
 )
 
 // ListBundles returns every bundle with its counts — the concepts under it, its chunks, among them the indexed and
-// the pending ones for the model — by slug, in one statement. model is the configured embedding identity, ""
+// the pending ones for the model, and its edges, the links that leave its concepts — by slug, in one statement. model is the configured embedding identity, ""
 // without a provider: with none named every vector is as good as any other's, and only a missing one is pending.
 // More than maxListing bundles is ErrListingBounded, never a cut listing.
 func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWithCount, error) {
@@ -205,7 +205,8 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.data, b.created_at, b.updated_at, b.database,
 		(SELECT count(*) FROM concepts c WHERE c.bundle_id = b.id),
-		`+chunksWhere("true")+`, `+chunksWhere(pending)+`, `+chunksWhere("NOT ("+pending+")")+`
+		`+chunksWhere("true")+`, `+chunksWhere(pending)+`, `+chunksWhere("NOT ("+pending+")")+`,
+		(SELECT count(*) FROM links l JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = b.id)
 		FROM bundles b ORDER BY b.slug LIMIT $1`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
@@ -213,15 +214,15 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 	defer func() { _ = rows.Close() }()
 	list := make([]store.BundleWithCount, 0, 8)
 	for rows.Next() {
-		var concepts, chunks, awaiting, indexed int64
+		var concepts, chunks, awaiting, indexed, links int64
 		// The bundle's columns, then its counts: one statement answered them in one row.
 		b, err := scanBundle(func(dest ...any) error {
-			return rows.Scan(append(dest, &concepts, &chunks, &awaiting, &indexed)...)
+			return rows.Scan(append(dest, &concepts, &chunks, &awaiting, &indexed, &links)...)
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
-		list = append(list, store.BundleWithCount{Bundle: *b, Concepts: concepts, Pending: awaiting, Chunks: chunks, Indexed: indexed})
+		list = append(list, store.BundleWithCount{Bundle: *b, Concepts: concepts, Pending: awaiting, Chunks: chunks, Indexed: indexed, Links: links})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", op, mapErr(err))

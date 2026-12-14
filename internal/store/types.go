@@ -55,8 +55,8 @@ type Bundle struct {
 	Database string `json:"-"`
 }
 
-// BundleWithCount is a bundle with its counts: the concepts under it and the
-// chunks of them pending for the configured model (ListBundles, one request).
+// BundleWithCount is a bundle with its counts: the concepts under it, the
+// chunks of them pending for the configured model, and its edges (ListBundles, one request).
 type BundleWithCount struct {
 	Bundle
 	Concepts int64 `json:"concepts"`
@@ -67,6 +67,9 @@ type BundleWithCount struct {
 	// what the console's strip shows as «chunks indexed of all».
 	Chunks  int64 `json:"chunks"`
 	Indexed int64 `json:"indexed"`
+	// Links is the bundle's edges: how many links leave its concepts, whoever made the link — what
+	// CountLinks counts, and the import reports as edges. A near edge is not a link and is not counted.
+	Links int64 `json:"links"`
 }
 
 // BundleDatabase is one row of the registry read by its databases (BundleDatabases): a database of the instance —
