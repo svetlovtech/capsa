@@ -90,6 +90,7 @@ export function table(route, board, props = {}) {
       onMore() {},
       catalogue: '/browse/notes?type=Task',
       handle: { current: null },
+      stuck: [],
       ...props,
     }),
   ).replaceAll('<!-- -->', '')
@@ -388,15 +389,38 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(shut, /11 rows shown: the lanes count 13\./)
   assert.equal([...shut.matchAll(/Show more of/g)].length, 1)
   assert.match(shut, /Closed: the newest 6 of 8\. <a href="\/admin\/browse\/notes\?type=Task"[^>]*>Every task in the catalogue<\/a>\./)
+  // A lane cut to the server's largest page — its answer shorter than the page of its read —
+  // is offered no «Show more»: the line says how many of how many, that it is the most one page
+  // holds, and the catalogue's way. Under a chip, that lane's line alone; a lane that says no
+  // more has none, cut or not.
+  const many = (n) => Array.from({ length: n }, (_, i) => card(`tasks/i${i}`, `Ink ${i}`, { status: 'in_progress', lane: 'in_progress' }))
+  const cut = merge([{ slug: 'notes', board: { ...three, total: 203, lanes: three.lanes.map((l) => (l.lane === 'in_progress' ? { ...l, count: 201, cards: many(200) } : l)) } }])
+  const capped = drawn('/board/notes?view=table', cut, { stuck: ['in_progress'] })
+  assert.equal([...capped.matchAll(/Show more of/g)].length, 0)
+  assert.match(capped, /<p class="board-tally">203 rows shown: the lanes count 204\.<span> In progress: the first 200 of 201 — the most one page holds on the server\. <a href="\/admin\/browse\/notes\?type=Task"[^>]*>Every task in the catalogue<\/a>\.<\/span><\/p>/)
+  const own = drawn('/board/notes?view=table&lane=in_progress', cut, { stuck: ['in_progress'] })
+  assert.match(own, /200 rows shown: In progress counts 201\.<span> In progress: the first 200 of 201 — the most one page holds on the server\. /)
+  const other = drawn('/board/notes?view=table&lane=attention', cut, { stuck: ['in_progress'] })
+  assert.match(other, /1 row shown: Needs a look counts 1\.<\/p>/)
+  const quiet = drawn('/board/notes?view=table', board, { stuck: ['in_progress', 'attention'] })
+  assert.equal([...quiet.matchAll(/Show more of/g)].length, 0)
+  assert.equal([...quiet.matchAll(/the most one page holds/g)].length, 1)
   // The head's control: one of the two views pressed.
   assert.equal(bundle.control('table').replaceAll('<!-- -->', ''), '<div class="board-view" role="group" aria-label="The view"><button type="button" class="board-view-item" aria-pressed="false">Board</button><button type="button" class="board-view-item" aria-pressed="true">Table</button></div>')
   // Nothing of it is an inline style: the policy has no unsafe-inline.
-  for (const html of [all, sorted, newest, look, found, empty, read, every, shut]) assert.doesNotMatch(html, /\sstyle=/)
+  for (const html of [all, sorted, newest, look, found, empty, read, every, shut, capped, own, other, quiet]) assert.doesNotMatch(html, /\sstyle=/)
   // What the Board asks of the server, read in its source: the Board's first render is its
   // loading, so no route reaches the request. A read asks for the page the Board holds — the
   // ref, never a snapshot of the epoch under the same name: limit=undefined was the server's
-  // default page, and «Show more» read the same cards again.
+  // default page, and «Show more» read the same cards again. The page is taken as the read
+  // starts and travels with its answer: the table tells a lane the server cut by an answer
+  // shorter than the page of its own read, never the page as it stands.
   const readOne = source('board.jsx')
-  assert.match(readOne.slice(readOne.indexOf('const readOne = useCallback('), readOne.indexOf('// publish puts one bundle')), /tasks\/board\?limit=\$\{page\.current\}`/)
-  assert.doesNotMatch(readOne.slice(readOne.indexOf('const readOne = useCallback('), readOne.indexOf('// publish puts one bundle')), /const page\b/)
+  const ask = readOne.slice(readOne.indexOf('const readOne = useCallback('), readOne.indexOf('// publish puts one bundle'))
+  assert.match(ask, /const asked = page\.current\n\s+return start\.current\(slug, api\.get\(`\$\{apiBase\(slug\)\}\/tasks\/board\?limit=\$\{asked\}`\)\)/)
+  assert.match(ask, /publish\(slug, read\.value, read\.error, asked\)/)
+  assert.doesNotMatch(ask, /const page\b/)
+  assert.match(readOne, /function publish\(slug, board, err, asked\) \{[\s\S]*?\[slug\]: asked \}[\s\S]*?setAsks\(nextAsks\)/)
+  assert.match(readOne, /stuckLanes\(answers\.map\(\(slug\) => \(\{ slug, board: boards\[slug\] \}\)\), \(slug\) => asks\[slug\]\)/)
+  assert.match(readOne, /handle=\{tableApi\}\s+stuck=\{stuck\}/)
 })

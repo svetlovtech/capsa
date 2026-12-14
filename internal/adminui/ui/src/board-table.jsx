@@ -50,16 +50,21 @@ export function ViewControl({ view, onView }) {
 // or the bundle filtered for —; query and onQuery are the address; writable says whether the
 // session stores in a card's bundle (no menu where it may not); moving says whether a write on
 // the card is in flight; onChoose is the Board's — the same dialogs and transitions; onMore
-// reads the lanes again past their page; catalogue is the rail's way to every task; handle
-// takes focusRow(key), the Board's way back to a card after a write.
-export default function BoardTable({ board, query, onQuery, bundleChip = false, keysId, sortId, writable, moving, onChoose, onMore, catalogue, handle }) {
+// reads the lanes again past their page; stuck is the lanes whose page is the server's largest
+// — read back shorter than its ask — which get no button but a line with the catalogue's way;
+// catalogue is the rail's way to every task; handle takes focusRow(key), the Board's way back
+// to a card after a write.
+export default function BoardTable({ board, query, onQuery, bundleChip = false, keysId, sortId, writable, moving, onChoose, onMore, catalogue, handle, stuck = [] }) {
   const root = useRef(null)
   const base = useId()
   const rows = useMemo(() => rowsOf(board, query), [board, query])
-  // moreLanes is the lanes on the page that say more: under a chip, that one alone. Closed is
-  // not among them — the table lists what its rail holds, and the catalogue is the way to the
-  // whole lane, as on the rail.
-  const moreLanes = FILTERS.filter((lane) => lane !== ALL && lane !== 'closed' && (query.lane === ALL || query.lane === lane) && laneOf(board, lane).more)
+  // moreLanes is the lanes on the page that say more and can still grow: under a chip, that one
+  // alone. Closed is not among them — the table lists what its rail holds, and the catalogue is
+  // the way to the whole lane, as on the rail. capped is the lanes here that say more and were
+  // cut by the server (stuck): their line stands where the button would.
+  const here = (lane) => lane !== ALL && lane !== 'closed' && (query.lane === ALL || query.lane === lane) && laneOf(board, lane).more
+  const moreLanes = FILTERS.filter((lane) => here(lane) && !stuck.includes(lane))
+  const capped = FILTERS.filter((lane) => here(lane) && stuck.includes(lane))
   const closedBeyond = counted(board, 'closed') > RAIL
 
   useEffect(() => {
@@ -280,6 +285,13 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
               Show more of {LANES[lane].label}: first {count(laneOf(board, lane).cards.length)} of {count(counted(board, lane))}
             </button>
             .
+          </span>
+        ))}
+        {capped.map((lane) => (
+          <span key={lane}>
+            {' '}
+            {LANES[lane].label}: the first {count(laneOf(board, lane).cards.length)} of {count(counted(board, lane))} — the most one page holds on the server.{' '}
+            <Link to={catalogue}>Every task in the catalogue</Link>.
           </span>
         ))}
         {closedBeyond && (

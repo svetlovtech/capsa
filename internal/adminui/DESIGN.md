@@ -374,8 +374,12 @@ click, the board's own order back by a third; the lane chips filter with their c
 matches a title or a path, as the Map's does; a line under the table says how many rows are shown
 of how many the lanes count. Waiting is unfolded and Closed is the newest the rail holds, with
 the rail's way to the catalogue; where a lane says more, «Show more» reads the boards again with
-the page grown. From 1100px five columns and the actions; under 760px a stacked list — a row a
-block, each value under its label, the heads a row of their own — and nothing scrolls sideways.
+the page grown — until a read comes back with fewer cards than it asked for while the lane still
+says more: that page is the largest the server gives, and a line stands in the button's place,
+the first n of m and the catalogue's way. Each answer is compared with the page of its own
+read, never with the page as it stands. From 1100px five columns and the actions; under 760px
+a stacked list — a row a block, each value under its label, the heads a row of their own — and
+nothing scrolls sideways.
 
 **Activity — the feed** (`/logs`). A head of figures over the last 30 days — the
 writes, the share of the searches that came back empty, the latency's p50 and

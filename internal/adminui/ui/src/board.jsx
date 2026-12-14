@@ -66,6 +66,7 @@ import {
   stamp,
 } from './board-data.js'
 import BoardTable, { ViewControl, useQuery } from './board-table.jsx'
+import { stuckLanes } from './board-table.js'
 import './board.css'
 
 const enc = (s) => encodeURIComponent(s)
@@ -272,6 +273,12 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
   // other, and it is said to be still read. boardsRef is the same map for a write's reread.
   const [boards, setBoards] = useState(null)
   const boardsRef = useRef(null)
+  // asks is a slug → the page its answer was read with, kept beside that answer: the table
+  // tells a lane cut to the server's largest page by an answer that says more with fewer cards
+  // than the page of its own read (board-table.js: stuckLanes) — never the page as it stands,
+  // which grows under a read in flight and would take a slower bundle for a ceiling.
+  const [asks, setAsks] = useState({})
+  const asksRef = useRef({})
   const epoch = useRef(0) // the list: a read of the list before is dropped
   const start = useRef(reads()) // the bundles' reads in their order: a bundle's newest is shown
   const alive = useRef(true)
@@ -321,27 +328,32 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
   // is published — to the page and to onRead — only while its read is the bundle's newest in
   // the page's list: a read started before a write and ended after the write's reread would
   // put its cards back, and its record would say the board fresh. A read that was superseded
-  // answers what the newest one did. It never rejects.
+  // answers what the newest one did. It never rejects. The page is a ref: a read takes its
+  // value as it starts, and the answer carries it to the page.
   const readOne = useCallback(
     (slug) => {
       const turn = epoch.current
-      return start.current(slug, api.get(`${apiBase(slug)}/tasks/board?limit=${page.current}`)).then((read) => {
-        if (read.shown && alive.current && turn === epoch.current) publish(slug, read.value, read.error)
+      const asked = page.current
+      return start.current(slug, api.get(`${apiBase(slug)}/tasks/board?limit=${asked}`)).then((read) => {
+        if (read.shown && alive.current && turn === epoch.current) publish(slug, read.value, read.error, asked)
         return read
       })
     },
-    // publish is of this render; it reads no state. The page is a ref: a read takes its value
-    // as it starts.
+    // publish is of this render; it reads no state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [onRead],
   )
 
   // publish puts one bundle's answer on the page — the board stays while the others are read —
-  // and answers the page: the moment of the read and the cards it shows, null when it failed.
-  function publish(slug, board, err) {
+  // with the page it was read with, and answers the page: the moment of the read and the cards
+  // it shows, null when it failed.
+  function publish(slug, board, err, asked) {
     const next = { ...(boardsRef.current ?? {}), [slug]: board ?? err }
     boardsRef.current = next
     setBoards(next)
+    const nextAsks = { ...asksRef.current, [slug]: asked }
+    asksRef.current = nextAsks
+    setAsks(nextAsks)
     onRead(slug, board ? answerOf(board) : null)
   }
 
@@ -351,6 +363,8 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
     epoch.current += 1
     boardsRef.current = null
     setBoards(null)
+    asksRef.current = {}
+    setAsks({})
     setNotice(null)
     setDialog(null)
     setOnly('')
@@ -376,7 +390,9 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
 
   // showMore is the table's «Show more»: the page of every lane grows by its own size and the
   // boards are read again, each answer as it comes. The kanban's lanes grow with it, and no
-  // later read — the poll's or a write's — shrinks them back.
+  // later read — the poll's or a write's — shrinks them back. A lane cut to the server's largest
+  // page is offered no button: the answer came back shorter than its read asked for, and a
+  // larger ask would read the same cards again.
   function showMore() {
     page.current *= 2
     readAll()
@@ -390,6 +406,16 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
     // names is derived from list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boards, list, only])
+  // stuck is the lanes of the table drawn that the server cut to its largest page
+  // (board-table.js: stuckLanes), over the bundles that table draws — the one filtered for, or
+  // every one — each answer with the page of its own read.
+  const stuck = useMemo(() => {
+    if (!boards) return []
+    const answers = (only && readOk(boards, only) ? [only] : names).filter((slug) => readOk(boards, slug))
+    return stuckLanes(answers.map((slug) => ({ slug, board: boards[slug] })), (slug) => asks[slug])
+    // names is derived from list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boards, asks, list, only])
   const every = views?.every ?? null
   const board = views?.board ?? null
   const failed = boards ? names.filter((slug) => boards[slug] instanceof Error) : []
@@ -801,6 +827,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
           onMore={showMore}
           catalogue={catalogue}
           handle={tableApi}
+          stuck={stuck}
         />
       ) : (
         <>

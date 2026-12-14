@@ -96,6 +96,24 @@ export function tally(board, rows, { lane = ALL, find = '' } = {}) {
   return `${n} row${n === 1 ? '' : 's'} shown: ${one ? `${LANES[lane].label} counts` : 'the lanes count'} ${of}${matching}.`
 }
 
+// stuckLanes is the lanes whose «Show more» the table withholds: the lane says more, and every
+// answer that says more of it came back with fewer cards than its read asked for — the server's
+// largest page, which an answer does not name. Below the ceiling the cards are as many as the
+// ask, and the button stands. An answer is compared with the page its own read asked for
+// (askedOf), never with the page as it stands: the page grows under a read in flight, and a
+// slower bundle would be taken for a ceiling. A page unknown, or no answer saying more, is
+// never stuck. Closed is not among them: the table lists what its rail holds, and the catalogue
+// is the way to the whole lane.
+export function stuckLanes(answers, askedOf) {
+  const out = []
+  for (const lane of ROW_LANES) {
+    if (lane === 'closed') continue
+    const saying = (answers ?? []).filter(({ board }) => laneOf(board, lane).more)
+    if (saying.length > 0 && saying.every(({ slug, board }) => laneOf(board, lane).cards.length < (askedOf?.(slug) ?? 0))) out.push(lane)
+  }
+  return out
+}
+
 // QUERY is what the address keeps after the route: the view, the sort and its order, the lane
 // and the find. A value the address does not know reads as the default.
 export const VIEWS = ['board', 'table']

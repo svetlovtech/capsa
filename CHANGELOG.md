@@ -2,7 +2,7 @@
 
 ### Added
 
-- **adminui** — the Board has a second view, a table of the same cards: a segmented control in its head chooses Board or Table, and the choice, the sort with its order, the lane and the find stand in the address (`/board/<slug>?view=table&sort=updated&order=desc&lane=ready`). The table reads nothing of its own — the Board's one read draws it and its one poll keeps it current —; a row is a card, with the same «⋯» of the same actions and the same dialogs, and Enter or a click on the row opens the task. Every head sorts, the lane chips filter with their counts, the find matches a title or a path, and where a lane says more «Show more» reads the boards again with the page grown.
+- **adminui** — the Board has a second view, a table of the same cards: a segmented control in its head chooses Board or Table, and the choice, the sort with its order, the lane and the find stand in the address (`/board/<slug>?view=table&sort=updated&order=desc&lane=ready`). The table reads nothing of its own — the Board's one read draws it and its one poll keeps it current —; a row is a card, with the same «⋯» of the same actions and the same dialogs, and Enter or a click on the row opens the task. Every head sorts, the lane chips filter with their counts, the find matches a title or a path, and where a lane says more «Show more» reads the boards again with the page grown — until a read comes back with fewer cards than it asked for while the lane still says more: the server gives no larger page, and a line with the catalogue's way stands in the button's place.
 
 ## [0.7.0] - 2026-12-14
 

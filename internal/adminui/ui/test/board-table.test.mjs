@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { merge } from '../src/board-data.js'
-import { ALL, DEFAULTS, ariaSort, counted, nextSort, opensMenu, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from '../src/board-table.js'
+import { ALL, DEFAULTS, ariaSort, counted, nextSort, opensMenu, queryOf, rowsOf, searchOf, stampOf, stuckLanes, tally, waitsOf } from '../src/board-table.js'
 
 // A bundle's answer as the API gives it: the titles out of alphabetical order, a card in every
 // lane, leases and notes with their moments, and a Closed lane past what the rail holds.
@@ -112,6 +112,51 @@ test('the «⋯» opens its menu by the menu key and by Enter on it alone; Enter
   assert.equal(opensMenu('Enter', false), false)
   assert.equal(opensMenu(' ', false), false)
   assert.equal(opensMenu('ArrowDown', true), false)
+})
+
+test('a lane whose answers all say more and came back shorter than the page of their own read is stuck; the page as it stands is never read', () => {
+  // A bundle's answer for one lane: `more` as the server says it against the page it cut the
+  // ask to, and as many cards as it gives.
+  const cut = (slug, lane, cards, asked, more = true) => ({ slug, asked, board: { lanes: [{ lane, count: 201, cards: Array.from({ length: cards }, (_, i) => card(`tasks/c${i}`)), more }] } })
+  const of = (answers) => (slug) => answers.find((a) => a.slug === slug)?.asked
+  // The server cut the ask of 400 to its largest page: a lane that says more with 200 cards.
+  assert.deepEqual(stuckLanes([cut('notes', 'ready', 200, 400)], of([cut('notes', 'ready', 200, 400)])), ['ready'])
+  // Asked 200 and given 200, the table cannot know the ceiling: the button stands, and the
+  // click past it — asked 400, given 200 — is the one that withholds it.
+  const full = [cut('notes', 'ready', 200, 200)]
+  assert.deepEqual(stuckLanes(full, of(full)), [])
+  // A lane that says no more is not offered more, and is not stuck.
+  const done = [cut('notes', 'ready', 7, 50, false)]
+  assert.deepEqual(stuckLanes(done, of(done)), [])
+  // The page of each answer's own read decides, never the page as it stands: the ask of 400
+  // grew under a slower bundle whose answer on the page is still the one read with 100 — it
+  // holds as many as it asked for and is not taken for a ceiling.
+  const slow = [cut('notes', 'ready', 200, 400), cut('guide', 'ready', 100, 100)]
+  assert.deepEqual(stuckLanes(slow, of(slow)), [])
+  assert.deepEqual(stuckLanes([cut('notes', 'ready', 200, 400), cut('guide', 'ready', 200, 400)], () => 400), ['ready'])
+  // A bundle that says no more of the lane leaves the cut one alone: every answer saying more
+  // is shorter than its ask.
+  assert.deepEqual(stuckLanes([cut('notes', 'ready', 200, 400), cut('guide', 'ready', 30, 400, false)], () => 400), ['ready'])
+  // A lane is asked alone. Waiting says more in the one bundle that was cut, and is stuck;
+  // Ready has a bundle whose answer is as long as its own read asked for, and stands.
+  const many = (n) => Array.from({ length: n }, (_, i) => card(`tasks/c${i}`))
+  const two = [
+    { slug: 'notes', asked: 400, board: { lanes: [
+      { lane: 'ready', count: 201, cards: many(200), more: true },
+      { lane: 'waiting', count: 300, cards: many(200), more: true },
+    ] } },
+    { slug: 'guide', asked: 200, board: { lanes: [
+      { lane: 'ready', count: 400, cards: many(200), more: true },
+      { lane: 'waiting', count: 80, cards: many(80), more: false },
+    ] } },
+  ]
+  assert.deepEqual(stuckLanes(two, of(two)), ['waiting'])
+  // A page unknown is never read as a cut; no answer is nothing; Closed is never among them.
+  assert.deepEqual(stuckLanes([cut('notes', 'ready', 200, 400)], () => undefined), [])
+  assert.deepEqual(stuckLanes([cut('notes', 'ready', 200, 400)]), [])
+  assert.deepEqual(stuckLanes([], () => 400), [])
+  assert.deepEqual(stuckLanes(null, () => 400), [])
+  assert.deepEqual(stuckLanes([{ slug: 'notes', board: { lanes: [{ lane: 'closed', count: 900, cards: [], more: true }] } }], () => 400), [])
 })
 
 test('the line under the table says how many rows are shown of how many the lanes count', () => {
