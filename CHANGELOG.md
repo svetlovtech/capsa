@@ -5,6 +5,10 @@
 - **api** — `GET /bundles`, on both doors, and the rows of `GET /api/admin/status?rows=1` carry `links`: a bundle's edges — the links that leave its concepts, whoever made them — counted in the listing's one request, and in the database of a base that has one of its own. The near edges are not counted, and no total of the status adds the edges up.
 - **adminui** — Today's summary shows a fourth figure, **Edges**: the links that leave the concepts of the bases the session is shown, summed from the listing's rows, and a link to the Galaxy as «Bundles» and «Concepts» are links to the Catalogue. A base's line under the summary says its own edges beside its concepts; the near edges of meaning are not counted, and a line under the figures says so.
 
+### Changed
+
+- **adminui** — the knowledge graph is drawn in 3D: `/map` opens on a force layout that runs in a worker and is drawn on the GPU — the stars and the lines, two objects, a soft bloom — loaded as a lazy chunk, the same bundle drawing the same graph on every load. The flat Map stays as the second view and is where a browser without WebGL 2 goes; the switcher names the screen Graph. `three` 0.187.0 (MIT) is the console's dependency now; the layout is the house's own.
+
 ## [0.7.0] - 2026-12-14
 
 A minor release on 0.6.0: a document and its source are stored as written and read without a model — by `memory_attach`, by the door of a file and by `capsa watch`, which keeps a folder or an Obsidian vault in step with a server both ways — a base made from now on lives in a database of its own, `CAPSA_DATABASE_PER_BASE` on by default (the step an older installation takes is the last line under `Changed`), the change feed and the Events span every log of an installation, the console compares a concept's versions by a line diff and shows a review and the searches by day, the queries that found nothing are answered on both doors, and `capsa serve start | stop` runs the server of a home.
