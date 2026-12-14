@@ -2,6 +2,7 @@
 
 ### Changed
 
+- **adminui** — the graph in 3D holds a cluster together: two stars within two hops of each other — a line's ends, or two that one star is linked to — repel at a tenth of the rest, so linked stars sit closer than unlinked ones where the lines ran across the whole canvas.
 - **adminui** — the knowledge graph is drawn in 3D: `/map` opens on a force layout that runs in a worker and is drawn on the GPU — the stars and the lines, two objects, a soft bloom — loaded as a lazy chunk, the same bundle drawing the same graph on every load. The flat Map stays as the second view and is where a browser without WebGL 2 goes; the switcher names the screen Graph. `three` 0.187.0 (MIT) is the console's dependency now; the layout is the house's own.
 
 ## [0.7.0] - 2026-12-14

@@ -733,9 +733,10 @@ them out in a module worker, and the scene is drawn on the GPU — the house's o
 `three`, and no other package. The view is a lazy chunk, loaded the first time
 it mounts; the entry does not grow by it. The layout is the flat Map's rules in
 three dimensions — a star pushed from the stars near it through a uniform grid,
-a line a spring to its length, weak in a hub's many lines, a mild pull to the
-centre — stepped by hand, with no random source at all: the same bundle draws
-the same graph on every load, to the bit. The graph is seen assembling itself —
+at a tenth alone when the two are within two hops of each other, so a cluster
+holds together; a line a spring to its length, weak in a hub's many lines; a
+mild pull to the centre — stepped by hand, with no random source at all: the
+same bundle draws the same graph on every load, to the bit. The graph is seen assembling itself —
 one post of the worker's is applied a frame — and under reduced motion the
 positions stand at rest at once.
 An island, a star with no link, takes a thin shell around the linked graph,
