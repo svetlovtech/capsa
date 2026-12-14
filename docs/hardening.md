@@ -55,9 +55,14 @@ no password — a line for a host whose local users are trusted already. The fil
 the server's start and at its reload (`pg_ctl reload` or `pg_reload_conf()`), and its first
 matching line is the one applied (PostgreSQL 17 docs, read on 2026-12-10).
 
-capsa's role is the one `capsa init` makes: `LOGIN` and nothing more
-(`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`), a generated
-password, the owner of its database and of what it created in its schema. `CREATE EXTENSION`
+capsa's role is the one `capsa init` makes: `LOGIN` and `CREATEDB` and nothing
+more (`NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION`), a generated
+password, the owner of its database, of every base's database it makes and of what it
+created in its schema. `CREATEDB` is what a base in a database of its own needs
+(`CAPSA_DATABASE_PER_BASE`, on by default), and it opens no way into a database of
+another's: on the image the repository pins (PostgreSQL 17.12, measured on 2026-12-13)
+the role may neither copy, alter nor drop a database it does not own, and connected to
+one it reads no table and creates nothing in it. `CREATE EXTENSION`
 is not among its rights: neither extension is a trusted one
 ([docs/postgresql.md](postgresql.md) §1), and an untrusted extension is a superuser's to
 create — done once, by an administrator (read on 2026-12-10). The superuser's address serves
@@ -297,8 +302,9 @@ names in databases of their own, each read after the databases the configuration
 restore brings each back where the archive had it — on the home's server, under its name. One
 that stands must be empty with the two extensions, as the home must. One the server lacks is
 made before anything is loaded, from the template `capsa_template` — stood first as a start
-stands it when it is missing — by a role with `CREATEDB`; one that may not is refused with what
-an administrator runs, and nothing is written. An archive that holds a base's database is
+stands it when it is missing — by a role with `CREATEDB`, the right `capsa init` gives the role it
+makes; a role made before it is left as it stands until an administrator grants it. One that may
+not is refused with what an administrator runs, and nothing is written. An archive that holds a base's database is
 refused where `CAPSA_DATABASE_PER_BASE` is `off`, naming the database.
 
 Each database is made whole on its own: its count and its commit are its own, and the databases

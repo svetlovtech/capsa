@@ -334,14 +334,30 @@ A column's comment in the migration names the query its index serves.
 
 ### A base in a database of its own
 
-`CAPSA_DATABASE_PER_BASE` is `off` by default. Off, nothing changes on any
-path: every base lives in the home database — the one `CAPSA_DATABASE_URL`
-names — and its row names no database. On, a base made from then on lives in
-a database of its own in the same instance. The home keeps the installation —
-the accounts, the tokens, the registry of bases — and a base's row in the
-registry names its database. What protects the rows is what protects the
+`CAPSA_DATABASE_PER_BASE` is `on` by default: a base made from now on lives
+in a database of its own in the same instance. The home keeps the installation
+— the accounts, the tokens, the registry of bases — and a base's row in the
+registry names its database. The role capsa serves as needs `CREATEDB`, which
+`capsa init` gives the role it makes. `off`: nothing changes on any path —
+every base lives in the home database, the one `CAPSA_DATABASE_URL` names, and
+its row names no database. What protects the rows is what protects the
 home's: the host's ([hardening.md](hardening.md)). A database of its own adds
 none.
+
+**An older installation** — one whose bases were made in the home, by a role
+`capsa init` made without `CREATEDB`. capsa never alters a role that stands:
+at the first start with the setting on the template is not made, one line with
+no address says so, and the making of a base is refused, naming the grant. An
+administrator runs two steps, in this order:
+
+1. `ALTER ROLE <the role> CREATEDB;` — by a superuser. `capsa init`, run again
+   with the same address, names the grant in its summary until it stands.
+2. `capsa migrate-bases --yes` — after every `capsa serve` was restarted on
+   this version; without the grant the move is refused the same way, and
+   nothing is written.
+
+Until the move every base the installation has stays in the home, where it is
+read as before.
 
 - **The column.** `0015_base_database.sql` adds `database text COLLATE "C"` to
   `bundles`. It is absent on every row that stood before the migration and on
@@ -359,6 +375,12 @@ none.
   it is missing, and so does whatever makes a base — a server's request, a
   command of the CLI such as `capsa import` under a new slug — before the
   registry's row is written: no server has to have started on the home first.
+  `capsa init --database` stands it too, at the end of a run with the setting
+  on: the database as the role the init made, which owns it and copies it when
+  a base is made, and the two extensions as the superuser whose address the
+  init was given — so a first deployment's import does not stop at the
+  template. A template that already stands is left alone, never re-owned and
+  never altered: the init's document says `template: made`, or `stood`.
   Each opens it only for as long as the ledger and the index take — the server
   refuses a copy from a template another session holds. A role without
   `CREATEDB` is refused at the making of a base before anything is written,
@@ -435,8 +457,10 @@ none.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
 - **The move of a base out of the home.** `capsa migrate-bases` moves the
-  bases an older installation keeps in the home into a database each — once,
-  when `CAPSA_DATABASE_PER_BASE` is turned on. With it off the command refuses:
+  bases an older installation keeps in the home into a database each — once:
+  the setting is on by default, and a base made before it stood on for an
+  installation waits in the home until it is moved. With it off the command
+  refuses:
   no base has a database, and a registry row naming one would make a base
   invisible. Without `--yes` it is a dry run: the plan — a base, its rows by
   table, the database it would take — and nothing written. The setting is on

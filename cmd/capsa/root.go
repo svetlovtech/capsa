@@ -116,6 +116,11 @@ func (c *cli) close() {
 	// What the meter holds is sent before the connection goes: a command's end and a server's. A server comes here
 	// already stopped, and the signal that ends a server cancels its own context, so the flush takes none of it.
 	_ = c.cfg.Meter.Close(context.Background())
+	// Before the home's own close: a base's store is closed while the home still stands. A process that exits closed them
+	// by exiting; a command run in a process that goes on left their pools open, and every connection of the server taken.
+	if c.svc != nil {
+		_ = c.svc.CloseBaseStores()
+	}
 	if c.st != nil {
 		_ = c.st.Close()
 	}

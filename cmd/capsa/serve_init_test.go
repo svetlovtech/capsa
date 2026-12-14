@@ -87,10 +87,8 @@ func TestInitWhereTheServerIsStartedByHand(t *testing.T) {
 	useSystemd(t, false)
 	p := testdb.NewPG(t)
 	admin := p.DB(t)
-	_, err := admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
-	require.NoError(t, err)
+	// The template goes first: a template an init stood is the role's, and a role is dropped once nothing depends on it.
+	dropInitNames(t, admin)
 	home := filepath.Join(t.TempDir(), "home")
 	args := []string{"--home", home, "--database", p.URL, "--login", "owner"}
 	env := filepath.Join(home, initEnvName)

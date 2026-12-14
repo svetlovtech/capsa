@@ -39,8 +39,9 @@ const (
 	TemplateDatabase = "capsa_template"
 
 	// TemplateStatements are the three statements an administrator runs when the role capsa serves as may not make the
-	// template — it is NOCREATEDB, as capsa init makes it, and the extensions are a superuser's: the first on the
-	// server, the other two in the database the first made. A refusal quotes them as they stand here.
+	// template — a role capsa init made before it gave CREATEDB, or one an administrator withheld the right from; the
+	// role capsa init makes has it. The extensions are a superuser's: the first on the server, the other two in the
+	// database the first made. A refusal quotes them as they stand here.
 	TemplateStatements = "CREATE DATABASE capsa_template TEMPLATE template0; CREATE EXTENSION vector; CREATE EXTENSION pg_textsearch;"
 
 	// TemplateOwnership says who runs TemplateStatements: a base's database is copied by the role capsa serves as, and
