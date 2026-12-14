@@ -8,11 +8,12 @@ import { TAU, clamp, drawStar, hueOf, radiusOf, starPaint } from '../stars.js'
 import { FOV, VIEW_ELEVATION, ballOf, framedDistance, limitsOf, project, scaleOf } from './view.js'
 
 export const STAR = 1.2 // a star's radius on the canvas, as a multiple of the flat Map's: the engine's own figure
-export const FLOOR = 1.5 // a star's radius on the canvas, never under it
-export const LINE_ALPHA = 0.42 // a line, at the flat Map's alpha
-export const LINE_ALPHA_FAR = LINE_ALPHA / 2 // the lines beyond the centre, thinner and fainter
-export const HALO = 0.3 // a star's halo, at its heart
-export const REACH = 3 // a halo's radius, as a multiple of its star's
+export const FINE = 0.6 // a still is a miniature: its stars are finer than the view's are on a canvas of the same height
+export const FLOOR = 1.2 // a star's radius on the canvas, never under it
+export const LINE_ALPHA = 0.55 // a line near the centre, of the poster's ink
+export const LINE_ALPHA_FAR = 0.35 // the lines beyond the centre, thinner and fainter
+export const HALO = 0.22 // a star's halo, at its heart
+export const REACH = 2.2 // a halo's radius, as a multiple of its star's
 export const REST = [0, VIEW_ELEVATION] // the rest view: straight on the plane, a third of the way up
 const DEGREE = Math.PI / 180
 export const AZIMUTH = 35 * DEGREE // how far either way the pointer turns the camera
@@ -43,11 +44,13 @@ export function frameOf(positions, islands, width, height) {
 }
 
 // sizesOf gives every star its world radius as the engine's sizeStars does on
-// a canvas of the same height: a sixth more than on the flat Map, less in a
-// large graph, by the fitted distance.
+// a canvas of the same height — a sixth more than on the flat Map, less in a
+// large graph, by the fitted distance — and finer by FINE: a still is a
+// miniature, and at the engine's own size its stars touch and its lines are
+// lost between them.
 export function sizesOf(nodes, positions, islands, width, height, out = new Float32Array(nodes.length)) {
   const shrink = Math.min(1, (300 / nodes.length) ** 0.25)
-  const k = (STAR * shrink * frameOf(positions, islands, width, height).fit) / scaleOf(height)
+  const k = (STAR * FINE * shrink * frameOf(positions, islands, width, height).fit) / scaleOf(height)
   for (let i = 0; i < nodes.length; i++) out[i] = radiusOf(nodes[i]) * k
   return out
 }
@@ -106,12 +109,12 @@ export function stillOf(positions, islands, radii, width, height, angle = REST, 
 const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name).trim()
 
 // paintStill paints the still: the poster as its ground; the lines — the
-// poster's ink, as the stage's are, at the flat Map's alpha, in two bands by
-// depth, the farther thinner and fainter, a stroke a band; then the stars far
-// to near, each with one soft halo and as drawStar draws it — the lightness by
-// status, the hue by type, the ring of a human-reviewed or verified star. A
-// star behind the camera is nowhere and is not painted, and a line with an
-// end behind it is not stroked. The canvas's tokens are read once a paint.
+// poster's ink, as the stage's are, a pixel wide, in two bands by depth, the
+// farther thinner and fainter, a stroke a band; then the stars far to near,
+// each with one soft halo and as drawStar draws it — the lightness by status,
+// the hue by type, the ring of a human-reviewed or verified star. A star
+// behind the camera is nowhere and is not painted, and a line with an end
+// behind it is not stroked. The canvas's tokens are read once a paint.
 export function paintStill(ctx, g) {
   const { nodes, ends, screen, fit, width, height } = g
   if (!(width > 0) || !(height > 0)) return
@@ -138,7 +141,7 @@ export function paintStill(ctx, g) {
       any = true
     }
     if (!any) continue
-    ctx.lineWidth = near ? 1 : 0.75
+    ctx.lineWidth = near ? 1 : 0.8
     ctx.globalAlpha = near ? LINE_ALPHA : LINE_ALPHA_FAR
     ctx.stroke()
   }

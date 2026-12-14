@@ -810,11 +810,13 @@ bases stands under the gallery as text, the second way in. The still is Canvas
 as the 3D view frames it at rest: laid out by the house's own layout in the
 module worker, one worker for the whole gallery and one graph at a time,
 asked for the positions at rest alone; the linked stars' ball in three
-quarters of the canvas, seen from a third of the way up; a star sized and
-coloured as the engine sizes and colours it, a line in the poster's ink, each
-star one soft halo. The camera's matrix is made by the page's own arithmetic,
-so `three` stays in the graph's chunk. A card's graph is read when the card
-comes into view — `GET /api/admin/bundles/{slug}/graph?limit=240`, two reads
+quarters of the canvas, seen from a third of the way up; a star sized by the
+engine's rule and finer — a still is a miniature: at the engine's own size its
+stars touch and its lines are lost — and coloured as the engine colours it, a
+line in the poster's ink, each star one soft halo. The camera's matrix is made
+by the page's own arithmetic, so `three` stays in the graph's chunk. A card's
+graph is read when the card comes into view —
+`GET /api/admin/bundles/{slug}/graph?limit=240`, two reads
 at a time across the gallery, the cards' order kept, a read once kept while
 the page stands and nothing polled. Under the pointer the still turns — the
 azimuth either way by its x, the elevation by its y, the centre of the card

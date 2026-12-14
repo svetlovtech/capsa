@@ -3,7 +3,7 @@
 // star before the camera, and the lines are stroked once a band.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { AZIMUTH, FLOOR, HIGH, LINE_ALPHA, LOW, REST, angleOf, frameOf, paintStill, sizesOf, stillOf } from '../../src/graph3d/still.js'
+import { AZIMUTH, FINE, FLOOR, HIGH, LINE_ALPHA, LINE_ALPHA_FAR, LOW, REST, STAR, angleOf, frameOf, paintStill, sizesOf, stillOf } from '../../src/graph3d/still.js'
 import { FOV, VIEW_ELEVATION, ballOf, scaleOf } from '../../src/graph3d/view.js'
 import { radiusOf } from '../../src/stars.js'
 
@@ -144,9 +144,10 @@ test('a paint of 240 stars and 400 lines: the lines are stroked at most twice, a
   assert.equal(counts.setTransform, 1)
   assert.equal(counts.fillRect, 1, 'the ground, once')
   assert.ok(counts.stroke >= 1, 'the lines are stroked')
-  // A star's radius on the canvas is what sizeStars gives, never under the floor.
+  // A star's radius on the canvas is the engine's rule at this height, finer
+  // by FINE, and never under the floor.
   const shrink = Math.min(1, (300 / 240) ** 0.25)
-  for (let i = 0; i < 240; i++) assert.ok(screen[i * 4 + 2] >= FLOOR && screen[i * 4 + 2] <= radiusOf(nodes[i]) * 1.2 * shrink * 2, `star ${i}`)
+  for (let i = 0; i < 240; i++) assert.ok(screen[i * 4 + 2] >= FLOOR && screen[i * 4 + 2] <= radiusOf(nodes[i]) * STAR * FINE * shrink * 2, `star ${i}`)
 })
 
 test('a star behind the camera gets no halo and is not painted, and a line with an end behind it is not stroked', () => {
@@ -185,7 +186,7 @@ test('a star behind the camera gets no halo and is not painted, and a line with 
   assert.equal(gone.counts.fillRect, 1)
 })
 
-test('a line is the poster\'s ink at the flat Map\'s alpha, thicker before the centre than beyond it', () => {
+test('a line is the poster\'s ink, a pixel wide near the centre and fainter beyond it', () => {
   const { positions, nodes, islands, ends } = graph(60, 0)
   const SW = 320
   const SH = 200
@@ -210,7 +211,7 @@ test('a line is the poster\'s ink at the flat Map\'s alpha, thicker before the c
   }
   paintStill(ctx, { nodes: fourNodes, ends: [[0, 1], [2, 3]], screen, fit: fourFit, width: SW, height: SH, dpr: 2 })
   assert.deepEqual(seen, [
-    [0.75, LINE_ALPHA / 2, '#fffaf6'],
+    [0.8, LINE_ALPHA_FAR, '#fffaf6'],
     [1, LINE_ALPHA, '#fffaf6'],
   ])
   assert.equal(counts.stroke, 2)
