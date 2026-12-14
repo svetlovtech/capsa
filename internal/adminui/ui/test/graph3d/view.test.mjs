@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ASSEMBLY_MS, FRAMED, VIEW_ELEVATION, ballOf, ballOfStars, dueThrough, extent, fitDistance, framedDistance, limitsOf, moveOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt } from '../../src/graph3d/view.js'
+import { ASSEMBLY_MS, FRAMED, GLIDE_MS, VIEW_ELEVATION, ballOf, glideStep, ballOfStars, dueThrough, extent, fitDistance, framedDistance, limitsOf, moveOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt } from '../../src/graph3d/view.js'
 
 // A camera on the z axis looking at the centre: the matrix three would give
 // it — column-major, for the field of view.js and the canvas's aspect — with
@@ -250,6 +250,26 @@ test('a queue still filling waits for the clock: a post that is the last to have
     assert.ok(shown[j] - 1 < j || (shown[j] - 1) * ms <= due, `post ${j} could have been shown a frame earlier`)
   }
   assert.ok(shown[99] * ms > ASSEMBLY_MS - ms, `at rest at frame ${shown[99]}`)
+})
+
+test('a glide starts at 0, ends at 1, never turns back and is the same from either end', () => {
+  assert.equal(glideStep(0), 0)
+  assert.equal(glideStep(1), 1)
+  assert.equal(glideStep(-1), 0, 'out of the span: the nearer end')
+  assert.equal(glideStep(2), 1)
+  assert.equal(glideStep(0.5), 0.5)
+  let last = -1
+  for (let k = 0; k <= 100; k++) {
+    const at = glideStep(k / 100)
+    assert.ok(at > last, `the step ${k} does not turn back`)
+    last = at
+    // Symmetric in its ease: the second half mirrors the first.
+    near(1 - glideStep(1 - k / 100), at)
+  }
+  // Eased in: the first tenth of the span moves little, the middle much.
+  assert.ok(glideStep(0.1) < 0.01, `a tenth of the span is ${glideStep(0.1)}`)
+  assert.ok(glideStep(0.6) - glideStep(0.4) > 0.4, 'the middle of the span moves the most')
+  assert.equal(GLIDE_MS, 700)
 })
 
 test('the written layer is hidden while the graph assembles and while the camera is moved, and shown at rest', () => {

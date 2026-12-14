@@ -192,6 +192,19 @@ export function starAt(screen, x, y, lit, touch = false) {
   return best
 }
 
+// How long the camera takes to glide to a star, and how far the wheel and
+// the keys may take it.
+export const GLIDE_MS = 700
+
+// glideStep is where a glide stands at the share `t` of its span: eased in
+// and out — a cubic that leaves its start and reaches its end with no speed,
+// the same from either end. 0 is the start and 1 the end; a share out of the
+// span is the nearer end.
+export function glideStep(t) {
+  const x = Math.max(0, Math.min(1, t))
+  return x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2
+}
+
 // moveOf is what a key of the canvas does. An arrow is a drag of `step`
 // pixels in its way — a drag orbits, and with Shift it pans — + and = bring
 // the camera a quarter nearer, − and _ a fifth farther, Home fits. null is a
