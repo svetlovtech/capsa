@@ -30,12 +30,6 @@ import './plugins.css'
 // rail has no Administration and the route lands them on their first screen
 // (access.js).
 
-// REREAD_AGAIN is the shell's window, and a little more: the session is read
-// again at most once in five seconds (app.jsx, `reread`), so a turn that comes
-// within five seconds of its last read is asked again when that time has
-// passed. Any read after the turn sees it.
-const REREAD_AGAIN = 5100
-
 // PluginRow is one plugin: its title, its summary, what it gives, where its
 // state comes from, and its switch at the right. A turn is one request: while
 // it travels the switch is disabled, the row then takes the answer, and a
@@ -130,8 +124,6 @@ export default function PluginsScreen() {
   // null until they are read.
   const [rows, setRows] = useState(null)
   const [error, setError] = useState(null)
-  const again = useRef(null)
-
   async function load() {
     setError(null)
     try {
@@ -145,21 +137,13 @@ export default function PluginsScreen() {
     load()
   }, [])
 
-  useEffect(() => () => clearTimeout(again.current), [])
-
-  // sessionAgain asks the shell to read the session again: the rail is drawn
-  // from the plugins /api/admin/me names (access.js), so a plugin's section
-  // shows or leaves at a turn.
-  function sessionAgain() {
-    sessionChanged()
-    clearTimeout(again.current)
-    again.current = setTimeout(sessionChanged, REREAD_AGAIN)
-  }
-
-  // turned: the row takes the answer, and the session is read again.
+  // turned: the row takes the answer, and the session is asked again — read
+  // at once, a page's own ask (app.jsx, `reread`): the rail is drawn from the
+  // plugins /api/admin/me names (access.js), so a plugin's section shows or
+  // leaves at the turn.
   function turned(status) {
     setRows((list) => (list || []).map((row) => (row.id === status.id ? status : row)))
-    sessionAgain()
+    sessionChanged()
   }
 
   return (
