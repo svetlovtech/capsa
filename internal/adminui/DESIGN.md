@@ -85,8 +85,12 @@ every link does.
 
 ## The screens
 
-**Today** (`/`). Workspace overview shows bundle and concept counts,
-indexed chunks, server availability and a direct link to Search. The status of
+**Today** (`/`). Workspace overview shows bundle, concept and edge counts,
+indexed chunks, server availability and a direct link to Search. An edge is
+a link from one concept to another; the figure is the sum over the bases the
+session is shown, links to the Galaxy, and a line under the figures says that
+the near edges of meaning are not counted. A base's line in the list under it
+says its own edges beside its concepts. The status of
 the whole installation is available to administrators only. Member totals come
 from the bundles that person can access. Each read can fail independently.
 

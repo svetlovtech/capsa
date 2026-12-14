@@ -3,6 +3,7 @@
 ### Added
 
 - **api** — `GET /bundles`, on both doors, and the rows of `GET /api/admin/status?rows=1` carry `links`: a bundle's edges — the links that leave its concepts, whoever made them — counted in the listing's one request, and in the database of a base that has one of its own. The near edges are not counted, and no total of the status adds the edges up.
+- **adminui** — Today's summary shows a fourth figure, **Edges**: the links that leave the concepts of the bases the session is shown, summed from the listing's rows, and a link to the Galaxy as «Bundles» and «Concepts» are links to the Catalogue. A base's line under the summary says its own edges beside its concepts; the near edges of meaning are not counted, and a line under the figures says so.
 
 ## [0.7.0] - 2026-12-14
 
