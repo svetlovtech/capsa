@@ -9,8 +9,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { When } from './ui.jsx'
-import { ACTION, LANES, RAIL, REASON, actionsOf, count, countOf, cutMiddle, initialOf, keyOf, laneOf, leaseWords, short } from './board-data.js'
-import { ALL, FILTERS, HEADS, ariaSort, laneLabel, nextSort, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from './board-table.js'
+import { ACTION, LANES, RAIL, REASON, actionsOf, count, cutMiddle, initialOf, keyOf, laneOf, leaseWords, short } from './board-data.js'
+import { ALL, FILTERS, HEADS, ariaSort, counted, laneLabel, nextSort, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from './board-table.js'
 import './board-table.css'
 
 // useQuery is the table's state in the address, as Pulse's ?day= is (router.jsx: a query after
@@ -139,7 +139,7 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
         <div className="board-lanes" role="group" aria-label="Lane">
           {FILTERS.map((lane) => (
             <button key={lane} type="button" className="board-lane" aria-pressed={query.lane === lane} onClick={() => onQuery({ lane })}>
-              {laneLabel(lane)} <span className="num">{count(countOf(board, lane))}</span>
+              {laneLabel(lane)} <span className="num">{count(counted(board, lane))}</span>
             </button>
           ))}
         </div>
@@ -157,8 +157,7 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
         </p>
       ) : (
         <div className="table-wrap board-table-wrap" ref={root} tabIndex={-1}>
-          <table className="table board-table">
-            <caption className="board-vh">The board as a table</caption>
+          <table className="table board-table" aria-label="The board as a table">
             <thead>
               <tr>
                 {HEADS.map((h) => (
@@ -274,7 +273,7 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
           <span key={lane}>
             {' '}
             <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMore(lane)}>
-              Show more of {LANES[lane].label}: first {count(laneOf(board, lane).cards.length)} of {count(countOf(board, lane))}
+              Show more of {LANES[lane].label}: first {count(laneOf(board, lane).cards.length)} of {count(counted(board, lane))}
             </button>
             .
           </span>
@@ -282,7 +281,7 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
         {closedBeyond && (
           <span>
             {' '}
-            Closed: the newest {count(Math.min(laneOf(board, 'closed').cards.length, RAIL))} of {count(countOf(board, 'closed'))}. <Link to={catalogue}>Every task in the catalogue</Link>.
+            Closed: the newest {count(Math.min(laneOf(board, 'closed').cards.length, RAIL))} of {count(counted(board, 'closed'))}. <Link to={catalogue}>Every task in the catalogue</Link>.
           </span>
         )}
       </p>

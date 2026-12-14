@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { merge } from '../src/board-data.js'
-import { ALL, DEFAULTS, ariaSort, nextSort, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from '../src/board-table.js'
+import { ALL, DEFAULTS, ariaSort, counted, nextSort, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from '../src/board-table.js'
 
 // A bundle's answer as the API gives it: the titles out of alphabetical order, a card in every
 // lane, leases and notes with their moments, and a Closed lane past what the rail holds.
@@ -109,6 +109,10 @@ test('the line under the table says how many rows are shown of how many the lane
   assert.equal(tally(one, rowsOf(one, { lane: 'ready' }), { lane: 'ready' }), '3 rows shown: Ready counts 3.')
   assert.equal(tally(one, rowsOf(one, { find: 'INK' }), { find: 'INK' }), '1 row shown: the lanes count 16; matching “INK”.')
   assert.equal(tally(one, rowsOf(one, { lane: 'closed' }), { lane: 'closed' }), '6 rows shown: Closed counts 9.')
+  // A chip's figure is its lane's count, and every lane's sum for All.
+  assert.equal(counted(one, 'closed'), 9)
+  assert.equal(counted(one, ALL), 16)
+  assert.equal(counted(null, ALL), 0)
 })
 
 test('the address keeps the view, the sort and its order, the lane and the find; a default writes nothing', () => {

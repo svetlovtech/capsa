@@ -42,6 +42,9 @@ export function stampOf(card) {
 export const waitsOf = (card) => (card?.waits_for ?? []).map((d) => d.title || d.path)
 
 const text = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+
+// counted is a chip's figure: a lane's count, and every lane's sum for ALL.
+export const counted = (board, lane) => (lane === ALL ? ROW_LANES.reduce((n, name) => n + countOf(board, name), 0) : countOf(board, lane))
 const titleOf = (card) => String(card?.title || card?.path || '')
 
 // COMPARATORS compare two rows by a head: least first. They never read the clock.
@@ -82,7 +85,7 @@ export function rowsOf(board, { lane = ALL, find = '', sort = '', order = 'asc' 
 // lane chosen alone, or every lane — and the find, named.
 export function tally(board, rows, { lane = ALL, find = '' } = {}) {
   const one = lane !== ALL && FILTERS.includes(lane)
-  const of = one ? countOf(board, lane) : ROW_LANES.reduce((n, name) => n + countOf(board, name), 0)
+  const of = counted(board, one ? lane : ALL)
   const n = rows.length
   const matching = String(find ?? '').trim() ? `; matching “${String(find).trim()}”` : ''
   return `${n} row${n === 1 ? '' : 's'} shown: ${one ? `${LANES[lane].label} counts` : 'the lanes count'} ${of}${matching}.`

@@ -115,7 +115,8 @@
 
 /* The heads are buttons: a head sorts, and its arrow says which way — ascending, descending,
    or neither (a head never sorted). The sorted head is in the ink. */
-.board-table th {
+/* Over `.table`'s own padding: the head's button carries it. */
+.table.board-table th {
   padding: 0;
   white-space: nowrap;
 }
@@ -174,7 +175,7 @@
   opacity: 0.6;
 }
 
-.board-row-task {
+.table td.board-row-task {
   min-width: 12rem;
 }
 
@@ -201,7 +202,7 @@
   text-overflow: ellipsis;
 }
 
-.board-row-lane {
+.table td.board-row-lane {
   min-width: 6rem;
 }
 
@@ -212,12 +213,12 @@
   color: var(--color-muted);
 }
 
-.board-row-waits {
+.table td.board-row-waits {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
-.board-row-holder {
+.table td.board-row-holder {
   min-width: 9rem;
   font-size: var(--type-data);
   color: var(--color-muted);
@@ -233,14 +234,14 @@
   margin-top: 2px;
 }
 
-.board-row-updated {
+.table td.board-row-updated {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 /* The actions: the card's menu in the row's last cell, in place, open under its «⋯» over the
    rows below. */
-.board-row-menu {
+.table td.board-row-menu {
   width: 1%;
   white-space: nowrap;
   text-align: right;
@@ -363,7 +364,7 @@
     display: block;
   }
 
-  .board-table td.board-row-menu {
+  .table.board-table td.board-row-menu {
     position: absolute;
     top: var(--space-1);
     right: var(--space-1);
@@ -372,14 +373,11 @@
     padding: 0;
   }
 
-  .board-table td.board-row-menu::before {
+  .table.board-table td.board-row-menu::before {
     content: none;
   }
 
   .board-table td.board-row-menu .card-menu {
-    position: absolute;
-    top: auto;
-    right: auto;
     display: block;
   }
 }
