@@ -94,3 +94,9 @@ A status is the plugin's `id`, `title`, `summary`, `default`, `enabled`,
 nothing writes no row. A write that changes something writes one row of the
 audit log, `plugin.enable` or `plugin.disable`, whose path is the plugin's id
 and whose detail is the id and a boolean; the change feed shows it.
+
+The command line has the same two, where the database is: `capsa plugin list`
+prints the statuses and `capsa plugin on ID`, `capsa plugin off ID` turn one
+and print its status, with `cli:plugin` as the audit row's actor — an id no
+plugin has is a usage error (exit 2), and with `CAPSA_PLUGINS` set the command
+refuses (exit 1), naming the setting.
