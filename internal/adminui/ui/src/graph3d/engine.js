@@ -33,6 +33,18 @@ const STAR = 1.2 // a star's radius on the canvas, as a multiple of the flat Map
 const INK_ALPHA = 0.28 // a link, in the page's ink
 const NEAR_ALPHA = 0.5 // a near edge, in the ice colour
 const LIT_ALPHA = 0.9 // a line of the neighbourhood lit
+export const LINE_FADE = { from: 0.1, to: 0.2 } // a line's alpha by its length against the graph's spread
+
+// lineFade is the share of its alpha a line keeps by its length against the
+// graph's spread: whole up to a tenth of it, falling to a fifth at the spread
+// and no lower — a short line is a cluster's, a long one a crossing, and a
+// crossing must stay legible. The lit neighbourhood is not faded.
+export function lineFade(len, spread) {
+  if (!(spread > 0)) return 1
+  const at = len / spread
+  if (at <= LINE_FADE.from) return 1
+  return Math.max(LINE_FADE.to, 1 - ((at - LINE_FADE.from) * (1 - LINE_FADE.to)) / (1 - LINE_FADE.from))
+}
 
 const VERTEX = /* glsl */ `
 attribute vec3 iPos;
@@ -307,8 +319,9 @@ export function createGraph(canvas, layer, options) {
   }
 
   // relight says at what each star and each line is drawn: the search's
-  // matches, the hover's neighbourhood, the selection's ring. Called on a
-  // change, never in a frame.
+  // matches, the hover's neighbourhood, the selection's ring, and a line's
+  // length against the graph's spread. Called on a change, never in a frame
+  // of its own.
   const relight = () => {
     if (!n) return
     const focus = hovered >= 0 ? hovered : selected
@@ -327,11 +340,15 @@ export function createGraph(canvas, layer, options) {
     const c = wires.attributes.color.array
     const base = near ? tokens.ice : tokens.ink
     const alpha = near ? NEAR_ALPHA : INK_ALPHA
+    const spread = extent(positions) // the graph's spread, a line's length read against it
     for (let e = 0; e + 1 < pairs.length; e++) {
       const [a, b] = pairs[e]
       const joined = (a === focus && nbr[b]) || (b === focus && nbr[a])
       const both = !match || (match[a] && match[b])
-      const k = joined ? LIT_ALPHA : alpha * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 ? 0.1 : 1)
+      const o = a * 3
+      const p = b * 3
+      const fade = joined ? 1 : lineFade(Math.hypot(positions[o] - positions[p], positions[o + 1] - positions[p + 1], positions[o + 2] - positions[p + 2]), spread)
+      const k = joined ? LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 ? 0.1 : 1)
       const col = joined ? tokens.accent : base
       c[e * 8] = c[e * 8 + 4] = col.r
       c[e * 8 + 1] = c[e * 8 + 5] = col.g
