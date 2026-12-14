@@ -1369,8 +1369,9 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	out.Name, out.Scopes, out.AllBundles, out.ExpiresAt = tok.Name, tok.Scopes, tok.BundleIDs == nil, tok.ExpiresAt
 	out.Bundles, out.Version = []string{}, s.opts.Version
 	// The rights as read at this request: the token comes cut to its account's, and the groups are
-	// those of the catalog it is shown.
-	out.ToolGroups, out.UserLogin = []string(s.groups.met(toolGroupsOf(tok))), tok.UserLogin
+	// those of the catalog it is shown — no group whose plugin is off among them. The plugins' state is
+	// held in memory and never read for a request: no context is the request's to pass.
+	out.ToolGroups, out.UserLogin = []string(s.effective(tok)), tok.UserLogin //nolint:contextcheck // held in memory, as the line above says
 	out.CatalogHash = s.catalogHash(tok)
 	// A restricted token is shown slugs, which are what the tools take; the
 	// stored restriction is a list of ids.
@@ -1387,11 +1388,27 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 }
 
 // catalogHash is what decides the catalog a token is shown: the server's version, its instructions,
-// its tool groups and the token's own. For one token the hash moves only between server starts.
+// its tool groups and the token's own. For one token the hash moves between server starts and when
+// a plugin is turned.
 func (s *Server) catalogHash(tok *store.Token) string {
-	met := strings.Join(s.groups.met(toolGroupsOf(tok)), ",")
+	met := strings.Join(s.effective(tok), ",")
 	sum := sha256.Sum256([]byte(s.opts.Version + "\x00" + s.opts.Instructions + "\x00" + strings.Join(s.groups, ",") + "\x00" + met))
 	return hex.EncodeToString(sum[:8])
+}
+
+// effective is the catalog's group set of a token: the installation's met with the token's own,
+// then less every group whose plugin is off. The plugins' door stands after the meet: a token
+// given the tasks group is shown none of it while the tasks plugin is off.
+func (s *Server) effective(tok *store.Token) groups {
+	eff := s.groups.met(toolGroupsOf(tok))
+	if s.svc == nil {
+		return eff // a server without a service, as a test reads a catalog: no plugin is off
+	}
+	out := slices.DeleteFunc(slices.Clone(eff), func(group string) bool { return !s.svc.GroupOn(group) })
+	if len(out) == 0 {
+		return groups{GroupCore}
+	}
+	return out
 }
 
 // lintCounts is what the linter found in what a write stored, as an import counts it: errors and
