@@ -4,6 +4,10 @@
 
 - **adminui** — the Board has a second view, a table of the same cards: a segmented control in its head chooses Board or Table, and the choice, the sort with its order, the lane and the find stand in the address (`/board/<slug>?view=table&sort=updated&order=desc&lane=ready`). The table reads nothing of its own — the Board's one read draws it and its one poll keeps it current —; a row is a card, with the same «⋯» of the same actions and the same dialogs, and Enter or a click on the row opens the task. Every head sorts, the lane chips filter with their counts, the find matches a title or a path, and where a lane says more «Show more» reads the boards again with the page grown — until a read comes back with fewer cards than it asked for while the lane still says more: the server gives no larger page, and a line with the catalogue's way stands in the button's place.
 
+### Changed
+
+- **adminui** — the knowledge graph is drawn in 3D: `/map` opens on a force layout that runs in a worker and is drawn on the GPU — the stars and the lines, two objects, a soft bloom — loaded as a lazy chunk, the same bundle drawing the same graph on every load. The flat Map stays as the second view and is where a browser without WebGL 2 goes; the switcher names the screen Graph. `three` 0.187.0 (MIT) is the console's dependency now; the layout is the house's own.
+
 ## [0.7.0] - 2026-12-14
 
 A minor release on 0.6.0: a document and its source are stored as written and read without a model — by `memory_attach`, by the door of a file and by `capsa watch`, which keeps a folder or an Obsidian vault in step with a server both ways — a base made from now on lives in a database of its own, `CAPSA_DATABASE_PER_BASE` on by default (the step an older installation takes is the last line under `Changed`), the change feed and the Events span every log of an installation, the console compares a concept's versions by a line diff and shows a review and the searches by day, the queries that found nothing are answered on both doors, and `capsa serve start | stop` runs the server of a home.

@@ -1,0 +1,80 @@
+// Which stars carry a label on the canvas, and where: pure. The engine hands
+// the stars as the camera sees them and measures the titles; this says which
+// label stands and in which box, so none is over another or over the edge.
+// A label is a title beside its star. The hovered star's card is placed first
+// and every label keeps clear of it. The selected star and its neighbours
+// are named before the hubs — the eight most linked, named at rest alone —
+// and a hub is named only while its star is larger than six pixels on the
+// canvas and no labelled star stands within a label's height of it: the core
+// is not crowded. A star a search dimmed is named by no label.
+
+export const HUB_LABELS = 8
+export const LABEL_MIN = 6 // a star's radius on the canvas, in pixels
+export const LABEL_HEIGHT = 16
+export const CARD_HEIGHT = 58
+export const CARD_MIN_WIDTH = 200
+const GAP = 6 // between a star and what is written beside it
+const EDGE = 4 // kept clear of the canvas's edge
+const PAD = 2 // between two boxes
+
+const over = (a, b) => a.x < b.x + b.w + PAD && a.x + a.w + PAD > b.x && a.y < b.y + b.h + PAD && a.y + a.h + PAD > b.y
+const inside = (b, width, height) =>
+  b.x >= EDGE && b.y >= EDGE && b.x + b.w <= width - EDGE && b.y + b.h <= height - EDGE
+
+// cardAt is where the hovered star's card stands: beside the star on its
+// right and inside the canvas — on its left when the right has no room, and
+// never off the top or the bottom.
+export function cardAt(x, y, r, w, h, width, height) {
+  let bx = x + r + GAP
+  if (bx + w > width - EDGE) bx = x - r - GAP - w
+  bx = Math.max(EDGE, Math.min(bx, width - w - EDGE))
+  const by = Math.max(EDGE, Math.min(y - h / 2, height - h - EDGE))
+  return { x: bx, y: by, w, h }
+}
+
+// placeLabels takes the stars as the canvas sees them (x, y, the radius on
+// the canvas and the distance from the camera, four a star), the stars by
+// links — the most linked first — and what is lit: the hovered star, the
+// selected one and its neighbours, and the search's matches. measure gives a
+// title's width; card is the hovered star's box when one is hovered. It
+// answers the labels that stand, in their order of claim, and the card's
+// place. A star behind the camera is nowhere.
+export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, width, height, measure, card = null }) {
+  const taken = []
+  let box = null
+  if (hovered >= 0 && card && screen[hovered * 4 + 3] > 0) {
+    box = cardAt(screen[hovered * 4], screen[hovered * 4 + 1], screen[hovered * 4 + 2], card.w, card.h, width, height)
+    taken.push(box)
+  }
+  const labels = []
+  const named = new Uint8Array(screen.length / 4)
+  const placed = [] // the stars a label stands on
+  const claim = (i, kind) => {
+    if (i < 0 || named[i] || (match && !match[i])) return
+    const o = i * 4
+    if (!(screen[o + 3] > 0) || screen[o + 2] < LABEL_MIN) return
+    if (kind === 'hub' && placed.some((j) => Math.hypot(screen[j * 4] - screen[o], screen[j * 4 + 1] - screen[o + 1]) < LABEL_HEIGHT)) return
+    const w = measure(i)
+    const y = screen[o + 1] - LABEL_HEIGHT / 2
+    for (const b of [
+      { x: screen[o] + screen[o + 2] + GAP, y, w, h: LABEL_HEIGHT },
+      { x: screen[o] - screen[o + 2] - GAP - w, y, w, h: LABEL_HEIGHT },
+    ]) {
+      if (!inside(b, width, height) || taken.some((t) => over(b, t))) continue
+      named[i] = 1
+      placed.push(i)
+      taken.push(b)
+      labels.push({ i, kind, ...b })
+      return
+    }
+  }
+  if (selected >= 0) {
+    claim(selected, 'kin')
+    for (const j of kin) claim(j, 'kin')
+  }
+  if (hovered < 0 && selected < 0) for (const i of hubs) {
+    if (labels.length >= HUB_LABELS) break
+    claim(i, 'hub')
+  }
+  return { labels, card: box }
+}
