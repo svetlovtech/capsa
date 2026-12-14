@@ -66,7 +66,7 @@ function Overview({ status, live, rows }) {
               <dd>{count(concepts)}</dd>
             </div>
             <div>
-              <dt><Link to="/map">{icon('out')}Edges</Link></dt>
+              <dt><Link to="/map">{icon('edges')}Edges</Link></dt>
               <dd>{count(edges)}</dd>
             </div>
             <div>

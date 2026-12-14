@@ -703,7 +703,8 @@ func TestWithTheSettingOffASearchThatNamesNoBaseReadsTheHomeAlone(t *testing.T) 
 // With the setting on, the figures of a base in a database of its own are read in that database: the listing and the
 // stats count its concepts and its chunks there — the home's row of it counts nothing —, a database that cannot be
 // opened leaves the home's zeros, and the log names the base. With the setting off the listing is the home's one
-// request, as it always was.
+// request, as it always was. A link written to the base is an edge in the row read in its own database, as in the
+// home's row of a base of the home.
 func TestWithTheSettingOnTheFiguresOfABaseAreReadInItsDatabase(t *testing.T) {
 	s := ownBaseOf(t)
 	var logs bytes.Buffer
@@ -718,10 +719,14 @@ func TestWithTheSettingOnTheFiguresOfABaseAreReadInItsDatabase(t *testing.T) {
 	ctx := t.Context()
 	tok := &store.Token{ID: "tok-own", Name: "root", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	const content = "---\ntype: Note\n---\nThe canary is kept.\n"
-	_, _, err = plain.PutConcept(ctx, tok, "inhome", "a/first", content)
-	require.NoError(t, err)
-	_, _, err = svc.PutConcept(ctx, tok, "own", "a/first", content)
-	require.NoError(t, err)
+	// A second concept links to the first: a link written to the base is an edge of its own.
+	const linked = "---\ntype: Note\n---\n# Second\n\nSee [the first](first.md).\n"
+	for slug, writer := range map[string]*service.Service{"inhome": plain, "own": svc} {
+		_, _, err := writer.PutConcept(ctx, tok, slug, "a/first", content)
+		require.NoError(t, err)
+		_, _, err = writer.PutConcept(ctx, tok, slug, "a/second", linked)
+		require.NoError(t, err)
+	}
 	figures := func(svc *service.Service) map[string]service.BundleInfo {
 		rows, err := svc.ListBundles(ctx)
 		require.NoError(t, err)
@@ -735,21 +740,26 @@ func TestWithTheSettingOnTheFiguresOfABaseAreReadInItsDatabase(t *testing.T) {
 	figured := figures(svc)
 	own, inhome := figured["own"], figured["inhome"]
 	assert.Equal(t, before+1, spy.lists, "the home's listing once; the base's database is asked by its own store")
-	assert.Equal(t, int64(1), own.Concepts, "the base's concepts are counted in its database")
+	assert.Equal(t, int64(2), own.Concepts, "the base's concepts are counted in its database")
 	assert.Positive(t, own.Chunks)
 	assert.Equal(t, inhome.Concepts, own.Concepts, "the same text: the same figures as the home's base")
 	assert.Equal(t, inhome.Chunks, own.Chunks)
+	assert.Equal(t, int64(1), own.Links, "the base's edges are counted in its database")
+	assert.Equal(t, inhome.Links, own.Links, "the same link: the same figure as the home's base")
 	stats, err := svc.Stats(ctx)
 	require.NoError(t, err)
 	require.Len(t, stats.Bundles, 2)
-	assert.Equal(t, int64(1), stats.Bundles[0].Concepts)
-	assert.Equal(t, int64(1), stats.Bundles[1].Concepts)
+	for _, row := range stats.Bundles {
+		assert.Equal(t, int64(2), row.Concepts, row.Slug)
+		assert.Equal(t, int64(1), row.Links, row.Slug)
+	}
 
 	b, err := s.home.GetBundle(ctx, "own")
 	require.NoError(t, err)
 	require.NoError(t, s.home.DropDatabase(ctx, b.Database))
 	own = figures(svc)["own"]
 	assert.Zero(t, own.Concepts, "a database that cannot be opened leaves the home's zeros")
+	assert.Zero(t, own.Links)
 	assert.Contains(t, logs.String(), "base=own", "the log names the base")
 	assert.Equal(t, "own", own.Slug, "the base's row stands in the registry")
 
