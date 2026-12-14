@@ -44,6 +44,8 @@
 .fraction progress::-webkit-progress-bar { background: var(--poster-track) }
 .fraction progress::-webkit-progress-value { background: var(--signal) }
 .fraction progress::-moz-progress-bar { background: var(--signal) }
+/* The line under the figures that says what an edge is. */
+.overview-note { width: 78%; max-width: 58ch; margin: 16px 0 0; font-size: var(--type-label); line-height: 1.5; color: var(--poster-muted) }
 .service-line { flex-wrap: wrap; gap: 10px 24px; width: 75%; margin-top: 21px; font-size: var(--type-body); color: var(--poster-muted) }
 .service-line a:last-child { color: var(--signal-soft) }
 .online { color: var(--positive); font-weight: 580 }
@@ -81,7 +83,7 @@
 }
 @media (max-width: 940px) {
   .overview .weave { opacity: .38; right: -21% }
-  .overview dl, .service-line { width: 100% }
+  .overview dl, .overview-note, .service-line { width: 100% }
 }
 @media (max-width: 760px) {
   .today-head { margin: 1px 0 16px; font-size: var(--type-body) }
@@ -97,7 +99,9 @@
 }
 @media (max-width: 520px) {
   .overview dl { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 22px 12px }
-  .overview dl > div:last-child { grid-column: 1 / -1 }
+  /* Four figures on a narrow screen: the first two share a row; edges and the
+     indexed bar each take a whole one, so nothing scrolls sideways. */
+  .overview dl > div:nth-child(3), .overview dl > div:last-child { grid-column: 1 / -1 }
   .overview .weave { top: 43%; right: -34%; width: 82%; opacity: .5 }
   .overview dd { font-size: var(--type-figure) }
   .service-line { width: fit-content; gap: 8px 16px; background: var(--poster); border-radius: 6px; position: relative }

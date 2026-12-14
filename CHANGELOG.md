@@ -3,6 +3,8 @@
 ### Added
 
 - **plugins** — a plugin is a feature the process runs without, and Tasks is the first. `CAPSA_PLUGINS` names the plugins on (`tasks`; `none` for none; unset: the console decides, and a plugin never set is on); an administrator reads and turns one at `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}`. A plugin that is off takes its tools, its routes, its screen and its passes with it, and its data stays.
+- **api** — `GET /bundles`, on both doors, and the rows of `GET /api/admin/status?rows=1` carry `links`: a bundle's edges — the links that leave its concepts, whoever made them — counted in the listing's one request, and in the database of a base that has one of its own. The near edges are not counted, and no total of the status adds the edges up.
+- **adminui** — Today's summary shows a fourth figure, **Edges**: the links that leave the concepts of the bases the session is shown, summed from the listing's rows, and a link to the Galaxy as «Bundles» and «Concepts» are links to the Catalogue. A base's line under the summary says its own edges beside its concepts; the near edges of meaning are not counted, and a line under the figures says so.
 - **cli** — `capsa plugin list` prints every plugin's status, and `capsa plugin on ID` and `capsa plugin off ID` turn one and print its status: the console's switches from the command line, where the database is, with `cli:plugin` as the audit row's actor. An id no plugin has is a usage error; with `CAPSA_PLUGINS` set the command refuses, naming the setting.
 
 ### Changed
