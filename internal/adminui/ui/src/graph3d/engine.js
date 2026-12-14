@@ -246,7 +246,7 @@ export function createGraph(canvas, layer, options) {
     let used = 1 // the card's place is the first; the labels follow it
     let card = null
     if (hovered >= 0) {
-      const w = Math.max(CARD_MIN_WIDTH, Math.min(measure(title(hovered), body), measure(nodes[hovered].path, mono)) + 20, width - 36)
+      const w = Math.min(width - 36, Math.max(CARD_MIN_WIDTH, Math.max(measure(title(hovered), body), measure(nodes[hovered].path, mono)) + 20))
       card = { w, h: CARD_HEIGHT }
     }
     const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, width, height, measure: (i) => measure(title(i), body) + 8, card })
