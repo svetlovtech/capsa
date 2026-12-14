@@ -47,7 +47,7 @@ func (r *importRun) storeSources(ctx context.Context, dir string, concepts []*ok
 	// Documents name it — as the import counts it when a blob stands.
 	stored := make(map[string]bool)
 	for _, c := range concepts {
-		src, ok := documentSource(c)
+		src, ok := DocumentSource(c)
 		if !ok || stored[src.SHA256] {
 			continue
 		}
