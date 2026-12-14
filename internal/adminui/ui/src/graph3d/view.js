@@ -12,6 +12,7 @@ export const CLOSEST_FIT = 0.08 // the nearest the wheel brings the camera
 export const FARTHEST_FIT = 3 // and the farthest it takes it
 export const FRAMED = 0.75 // the part of the canvas's smaller dimension the linked stars fill at rest
 export const VIEW_ELEVATION = Math.PI / 6 // at rest the camera stands a third of the way up from the plane
+export const LONE = 0.1 // a star with no line is framed alone, as a ball of this share of the graph's spread
 const FLOOR = 12 // a star's reach on the canvas, in pixels, when it is smaller
 const FLOOR_TOUCH = 9 // the same under a finger
 

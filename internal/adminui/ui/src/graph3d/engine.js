@@ -24,7 +24,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
-import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, limitsOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
+import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
 
@@ -190,6 +190,9 @@ export function createGraph(canvas, layer, options) {
     match() {},
     constellations() {},
     select() {},
+    frame() {},
+    hops() {},
+    focus() {},
     fit() {},
     zoom() {},
     orbit() {},
@@ -221,7 +224,17 @@ export function createGraph(canvas, layer, options) {
   let positions = null // the instance attribute: x, y, z a star
   let screen = null // x, y, the radius on the canvas and the distance, a star
   let lit = null // what each instance is drawn at
-  let nbr = null // the active star's neighbourhood
+  let nbr = null // the active star's neighbourhood: the star and its one-hop neighbours
+  let ring = null // the neighbours' neighbours, lit at two hops
+  let dim = null // what is drawn under a half: named by no label
+  let chosen = null // a constellation the legend chose: its stars lit, the rest dimmed
+  let focusMask = null // the mask a constellation's stars are written into
+  let hops = 0 // how far an opened star's neighbourhood is lit
+  const frameBall = new Float32Array(4) // the ball a flight frames
+  const glideFrom = new Float32Array(4) // a glide's start: the target and the distance
+  const glideTo = new Float32Array(4) // its end
+  const glideDir = new THREE.Vector3() // the direction the camera looks from, kept through a glide
+  let glide = null // a glide under way: the clock of its first frame; null at rest
   let pairs = []
   let near = false
   let match = null
@@ -335,11 +348,12 @@ export function createGraph(canvas, layer, options) {
     const seen = []
     for (const h of hazeGroups) {
       if (!(h.place[3] > 0) || h.place[2] < CONSTELLATION_RADIUS) continue
+      if (chosen && chosen[h.group.hub]) continue // a constellation chosen is named by the legend alone
       const o = h.rim * 4
       if (!(screen[o + 3] > 0)) continue
       seen.push({ hub: h.group.hub, id: h.group.id, size: h.group.size, x: screen[o], y: screen[o + 1], r: screen[o + 2], cx: centrePlace[0], cy: centrePlace[1], rad: h.place[2], d: screen[o + 3], w: measure(`${name(h.group)} · ${h.group.size}`, body) + 8 })
     }
-    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
+    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, dim, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
     if (box) {
       // The card is one box of three lines: the title, the path and the facts.
       if (!spans[0]) {
@@ -401,10 +415,15 @@ export function createGraph(canvas, layer, options) {
     wires.attributes.position.needsUpdate = true
   }
 
+  // opened says whether the page's choice lights the canvas with nothing
+  // under the pointer: an opened star's hops, or a constellation chosen. A
+  // hover keeps its own rule over both.
+  const opened = () => hovered < 0 && hops > 0 && selected >= 0
+  const picked = () => hovered < 0 && Boolean(chosen)
   // relight says at what each star and each line is drawn: the search's
-  // matches, the hover's neighbourhood, the selection's ring, and a line's
-  // length against the graph's spread. Called on a change, never in a frame
-  // of its own.
+  // matches, the hover's neighbourhood, the selection's ring, the hops of an
+  // opened star, and a line's length against the graph's spread. Called on a
+  // change, never in a frame of its own.
   const relight = () => {
     if (!n) return
     const focus = focusOf()
@@ -413,9 +432,17 @@ export function createGraph(canvas, layer, options) {
       nbr[focus] = 1
       for (const j of kinOf(focus)) nbr[j] = 1
     }
+    // At two hops the neighbours' neighbours are lit too, at a half.
+    ring.fill(0)
+    if (opened() && hops === 2)
+      for (const j of kinOf(selected))
+        for (const k of kinOf(j)) if (!nbr[k]) ring[k] = 1
     const flags = stars.attributes.iFlag.array
     for (let i = 0; i < n; i++) {
-      lit[i] = (match ? (match[i] ? 1 : 0.1) : 1) * (hovered >= 0 ? (nbr[i] ? 1 : 0.1) : 1)
+      const bySearch = match ? (match[i] ? 1 : 0.1) : 1
+      const byChoice = hovered >= 0 ? (nbr[i] ? 1 : 0.1) : chosen ? (chosen[i] ? 1 : 0.1) : opened() ? (nbr[i] ? 1 : ring[i] ? 0.5 : 0.1) : 1
+      lit[i] = bySearch * byChoice
+      dim[i] = lit[i] < 0.5 ? 1 : 0
       flags[i] = (nodes[i].status === 'deprecated' ? HOLLOW : 0) | (RING.has(nodes[i].trust_tier) ? TRUST : 0) | (i === selected ? SELECTED : 0)
     }
     stars.attributes.iLit.needsUpdate = true
@@ -475,8 +502,10 @@ export function createGraph(canvas, layer, options) {
     inkHaze()
   }
   // inkLines says at what each line is drawn: the lines of the lit
-  // neighbourhood in the accent, the rest by the search, the hover and their
-  // length against the graph's spread. Nothing changes the search, the hover,
+  // neighbourhood in the accent — of the hovered star; of an opened star,
+  // every line among its lit stars, and to its second ring at a half; of a
+  // constellation chosen, among its stars — the rest by the search, the hover
+  // and their length against the graph's spread. Nothing changes the search, the hover,
   // the selection or the lines without a relight, so what this reads of them
   // stands. A post of the layout moves the lines and nothing else, and each
   // is followed by this alone — a line is dimmed as it is seen to lengthen,
@@ -489,12 +518,13 @@ export function createGraph(canvas, layer, options) {
     const spread = extent(positions) // the graph's spread, a line's length read against it
     for (let e = 0; e + 1 < pairs.length; e++) {
       const [a, b] = pairs[e]
-      const joined = (a === focus && nbr[b]) || (b === focus && nbr[a])
+      const toRing = opened() && hops === 2 && ((ring[a] && nbr[b]) || (nbr[a] && ring[b]))
+      const joined = picked() ? chosen[a] && chosen[b] : opened() ? (nbr[a] && nbr[b]) || toRing : (a === focus && nbr[b]) || (b === focus && nbr[a])
       const both = !match || (match[a] && match[b])
       const o = a * 3
       const p = b * 3
       const fade = joined ? 1 : lineFade(Math.hypot(positions[o] - positions[p], positions[o + 1] - positions[p + 1], positions[o + 2] - positions[p + 2]), spread)
-      const k = joined ? LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 ? 0.1 : 1)
+      const k = joined ? toRing ? LIT_ALPHA / 2 : LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 || opened() || picked() ? 0.1 : 1)
       const col = joined ? tokens.accent : base
       c[e * 8] = c[e * 8 + 4] = col.r
       c[e * 8 + 1] = c[e * 8 + 5] = col.g
@@ -512,11 +542,34 @@ export function createGraph(canvas, layer, options) {
       const through = dueThrough(posts, head, t - clock)
       while (head < posts.length && head <= through) apply(head++)
       pulse = 0
+    } else if (glide) {
+      // A glide: the target and the distance eased over its span, then the
+      // layer is shown again.
+      if (!glide.at) glide.at = t
+      const k = glideStep((t - glide.at) / GLIDE_MS)
+      glideTo_(k)
+      pulse = 0
+      if (k >= 1) {
+        glide = null
+        curtain.end()
+        showLayer()
+        relabel()
+      }
     } else if (selected >= 0 && motionOn) pulse = 0.5 - 0.5 * Math.cos((t * 2 * Math.PI) / PULSE_MS)
     uniform.uPulse.value = pulse
     projectAll()
     composer.render()
-    if (head < posts.length || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
+    if (head < posts.length || glide || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
+  }
+  // glideTo_ puts the camera at the share k of a glide: the target between
+  // its start and its end, the distance between theirs on its own scale — the
+  // geometric mean, as a zoom is — from the direction the glide began with.
+  const glideTo_ = (k) => {
+    const a = glideFrom
+    const b = glideTo
+    controls.target.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k)
+    camera.position.copy(glideDir).multiplyScalar(a[3] * (b[3] / a[3]) ** k).add(controls.target)
+    camera.lookAt(controls.target)
   }
   // sizeStars gives every star its world radius from the canvas's height and
   // the fitted distance, so a star covers on the canvas what its chunks say:
@@ -640,6 +693,12 @@ export function createGraph(canvas, layer, options) {
     hubs = nodes.map((_, i) => i).sort((a, b) => nodes[b].links_in + nodes[b].links_out - nodes[a].links_in - nodes[a].links_out)
     lit = new Float32Array(n)
     nbr = new Uint8Array(n)
+    ring = new Uint8Array(n)
+    dim = new Uint8Array(n)
+    focusMask = new Uint8Array(n)
+    chosen = null
+    hops = 0
+    glide = null
     stars.dispose()
     stars.setAttribute('iPos', new THREE.InstancedBufferAttribute(positions, 3))
     stars.setAttribute('iColor', new THREE.InstancedBufferAttribute(colours, 3))
@@ -724,8 +783,71 @@ export function createGraph(canvas, layer, options) {
     relabel()
     need()
   }
+  // endGlide stops a glide where it stands: a drag or a control took the camera.
+  const endGlide = () => {
+    if (!glide) return
+    glide = null
+    curtain.end()
+    showLayer()
+  }
+  // out.frame flies the camera to the stars named — their ball in three
+  // quarters of the canvas's smaller dimension, a star with no line alone as a
+  // ball of a tenth of the graph's spread — from the direction it looks from
+  // now, eased over the glide's span. Under reduced motion it jumps. The
+  // limits of the controls and the stars' sizes stand as they were.
+  out.frame = (indices) => {
+    if (!n || !atRest || !indices || !indices.length) return
+    moved = true
+    ballOfStars(positions, indices, frameBall)
+    glideFrom[0] = controls.target.x
+    glideFrom[1] = controls.target.y
+    glideFrom[2] = controls.target.z
+    glideFrom[3] = camera.position.distanceTo(controls.target)
+    glideTo[0] = frameBall[0]
+    glideTo[1] = frameBall[1]
+    glideTo[2] = frameBall[2]
+    glideTo[3] = framedDistance(Math.max(frameBall[3], extent(positions) * LONE), width, height)
+    glideDir.copy(camera.position).sub(controls.target).normalize()
+    controls.minDistance = Math.min(controls.minDistance, glideTo[3])
+    if (!motionOn) {
+      glideTo_(1)
+      projectAll()
+      need()
+      return
+    }
+    glide = { at: 0 }
+    curtain.start()
+    showLayer()
+    need()
+  }
+  // out.hops lights the opened star's neighbourhood: 0 — its ring and its
+  // lines, nothing dimmed; 1 — the star and its neighbours over the lines,
+  // the rest at a tenth; 2 — the neighbours' neighbours at a half too.
+  out.hops = (k) => {
+    const to = k === 2 ? 2 : k === 1 ? 1 : 0
+    if (to === hops || !n) return // the page asks at every render: the same answer changes nothing
+    hops = to
+    relight()
+    relabel()
+    need()
+  }
+  // out.focus lights a constellation — the stars named, the rest at a tenth —
+  // until null.
+  out.focus = (indices) => {
+    chosen = null
+    if (indices && indices.length && n) {
+      focusMask.fill(0)
+      for (const i of indices) if (i >= 0 && i < n) focusMask[i] = 1
+      chosen = focusMask
+    }
+    if (!n) return
+    relight()
+    relabel()
+    need()
+  }
   out.fit = () => {
     if (!n) return
+    endGlide()
     moved = false
     if (!atRest) controls.target.set(0, 0, 0)
     refit(false, ball())
@@ -735,6 +857,7 @@ export function createGraph(canvas, layer, options) {
   }
   out.zoom = (f) => {
     if (!n) return
+    endGlide()
     moved = true
     offset.copy(camera.position).sub(controls.target).multiplyScalar(1 / f)
     if (offset.length() < controls.minDistance) offset.setLength(controls.minDistance)
@@ -747,6 +870,7 @@ export function createGraph(canvas, layer, options) {
   }
   out.orbit = (dx, dy) => {
     if (!n) return
+    endGlide()
     moved = true
     offset.copy(camera.position).sub(controls.target)
     spherical.setFromVector3(offset)
@@ -761,6 +885,7 @@ export function createGraph(canvas, layer, options) {
   }
   out.pan = (dx, dy) => {
     if (!n) return
+    endGlide()
     moved = true
     const unit = (2 * Math.tan(((FOV / 2) * Math.PI) / 180) * camera.position.distanceTo(controls.target)) / height
     panBy.set(-dx * unit, dy * unit, 0).applyQuaternion(camera.quaternion)
@@ -800,6 +925,7 @@ export function createGraph(canvas, layer, options) {
   canvas.addEventListener('webglcontextlost', lost)
   controls.addEventListener('change', () => need())
   controls.addEventListener('start', () => {
+    glide = null // a drag takes the camera: the glide ends where it stands
     curtain.start()
     showLayer()
   })
