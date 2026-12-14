@@ -18,6 +18,7 @@
 ### Fixed
 
 - **adminui** — Today's fourth figure, **Edges**, has an icon of the console's own set, three stars joined by two lines, in place of the sign-out's arrow. After a turn on the Plugins screen the rail is read again at once: a page's own ask is read however recent the last read was, and a refusal (403, 404) keeps the one read in five seconds; the screen keeps no second ask for later. The first render of `/plugins` is tried as every screen's is, and a test pins that a link written to a base is counted in the database of a base that has one of its own, as in the home's row.
+- **standalone image** — the image carries the root certificates, so every HTTPS call verifies. 0.7.0 shipped the all-in-one image without them — `/etc/ssl/certs` held the snakeoil pair alone — and an embeddings or a rerank endpoint on a public host was never reached: `transport error`, a search falling back to the words. The build refuses an image without the roots, the image's workflow asks a public chain from the built image, and the workaround for 0.7.0 (the host's bundle, mounted) is in [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## [0.7.0] - 2026-12-14
 
