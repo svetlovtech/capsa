@@ -298,6 +298,10 @@ export function createGraph(canvas, layer, options) {
     return out
   }
 
+  // focusOf is the star whose neighbourhood is lit: the hovered one, else the
+  // selected one.
+  const focusOf = () => (hovered >= 0 ? hovered : selected)
+
   // projectAll writes the screen's places and the lines' ends from where the
   // camera stands.
   const projectAll = () => {
@@ -324,7 +328,7 @@ export function createGraph(canvas, layer, options) {
   // of its own.
   const relight = () => {
     if (!n) return
-    const focus = hovered >= 0 ? hovered : selected
+    const focus = focusOf()
     nbr.fill(0)
     if (focus >= 0) {
       nbr[focus] = 1
@@ -337,6 +341,17 @@ export function createGraph(canvas, layer, options) {
     }
     stars.attributes.iLit.needsUpdate = true
     stars.attributes.iFlag.needsUpdate = true
+    inkLines()
+  }
+  // inkLines says at what each line is drawn: the lines of the lit
+  // neighbourhood in the accent, the rest by the search, the hover and their
+  // length against the graph's spread. Nothing changes the search, the hover,
+  // the selection or the lines without a relight, so what this reads of them
+  // stands. A post of the layout moves the lines and nothing else, and each
+  // is followed by this alone — a line is dimmed as it is seen to lengthen,
+  // not when the graph comes to rest.
+  const inkLines = () => {
+    const focus = focusOf()
     const c = wires.attributes.color.array
     const base = near ? tokens.ice : tokens.ink
     const alpha = near ? NEAR_ALPHA : INK_ALPHA
@@ -379,8 +394,9 @@ export function createGraph(canvas, layer, options) {
     for (let i = 0; i < n; i++) radii[i] = (radiusOf(nodes[i]) * STAR * shrink * fit) / scaleOf(height)
     stars.attributes.iSize.needsUpdate = true
   }
-  // apply takes a post of the worker's: the stars move to its positions, and
-  // at rest the graph is fitted, sized and named.
+  // apply takes a post of the worker's: the stars move to its positions and
+  // the lines' ink follows their lengths; at rest the graph is fitted, sized
+  // and named.
   const apply = (k) => {
     const post = posts[k]
     positions.set(post.positions)
@@ -397,6 +413,7 @@ export function createGraph(canvas, layer, options) {
       relabel()
       options.onPhase('rest')
     } else {
+      inkLines()
       options.progress(post.tick / post.ticks)
     }
   }
