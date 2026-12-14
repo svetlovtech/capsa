@@ -253,6 +253,13 @@ type Store interface {
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)
+	// PluginStates answers every plugin's row, by id: the plugins the console has set. A plugin never set stands
+	// in no row.
+	PluginStates(ctx context.Context) ([]PluginState, error)
+	// SetPluginState writes a plugin's row and its audit row in one transaction: the row first, the audit row
+	// last, and a row that cannot be written takes the state back with it. The store knows no registry: an id is
+	// the service's to check.
+	SetPluginState(ctx context.Context, state PluginState, audit AuditRow) error
 	// SetUserPassword replaces a user's password and ends the user's sessions — in one transaction, under
 	// one audit row — unless keepSessions is set. It answers how many sessions ended.
 	SetUserPassword(ctx context.Context, id, passwordHash string, keepSessions bool, audit *AuditRow) (int, error)
