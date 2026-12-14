@@ -41,6 +41,7 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
 import { MissList } from '../../src/misses.jsx'
+import { drawMap, FallbackLine } from '../../src/map.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
@@ -60,6 +61,10 @@ export const nameOf = sourceName
 export function render(me, route) {
   window.location.pathname = '/admin' + route
   return renderToString(createElement(Shell, { me, onSignOut() {}, route })).length
+}
+export const draw = drawMap
+export function fallback(reason) {
+  return renderToString(createElement(FallbackLine, { reason }))
 }
 `
 
@@ -91,6 +96,33 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // What the agents asked and did not find: the three states of the list, as
   // Today's card and Search's block draw them. The words below are invented.
   const bundle = await import(pathToFileURL(path.join(out, file)).href)
+
+  // The switch from the 3D view back to the flat Map. A browser that gives no
+  // WebGL 2 is told so in a line, and the flat Map is painted on a canvas of
+  // its own: the canvas the 3D view drew on gives no second context, and a
+  // paint that finds none asks for nothing and throws nothing.
+  assert.match(bundle.fallback('webgl'), /The graph needs WebGL 2, which this browser does not give; the flat map is drawn instead\./)
+  assert.match(bundle.fallback('lost'), /The graphics context was lost; the flat map is drawn instead\./)
+  assert.match(bundle.fallback('chunk'), /The graph could not be loaded; the flat map is drawn instead\./)
+  assert.equal(bundle.fallback(null), '')
+  // The canvas of the 3D view, after the switch: asked once, and never again.
+  let asked = 0
+  const spent = { width: 1200, height: 800, getContext: () => { asked++; return null } }
+  const two = { nodes: [{ path: 'notes/a', title: 'A', type: 'Note', status: 'stable', chunks: 1, links_in: 0, links_out: 0 }], ends: [], nearLines: [], near: false, pos: { x: new Float32Array([0]), y: new Float32Array([0]) }, view: { k: 1, tx: 60, ty: 40 }, match: new Uint8Array([1]), hovered: -1, selected: -1 }
+  assert.doesNotThrow(() => bundle.draw(spent, two))
+  assert.equal(asked, 1)
+  // A canvas of the flat Map's own: painted — the lines and the stars reach
+  // the context. The tokens are read from a style sheet made up for the test.
+  let calls = 0
+  const ctx = new Proxy({ canvas: null }, { get: (t, p) => (p in t ? t[p] : p === 'measureText' ? () => ({ width: 8 }) : (...a) => { calls++; return 0 }) })
+  const fresh = { width: 1200, height: 800, clientWidth: 1200, clientHeight: 800, getContext: (kind) => (kind === '2d' ? ctx : null) }
+  ctx.canvas = fresh
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  bundle.draw(fresh, two)
+  assert.ok(calls > 10, `the flat Map is drawn: ${calls} calls`)
+  bundle.draw(spent, two)
+  assert.equal(asked, 2)
+
   // The server renderer marks the joins of a sentence; they are not its words.
   const misses = (answer, onAsk) => bundle.misses(answer, onAsk).replaceAll('<!-- -->', '')
   // The counts are of searches: the first row was asked four times and the second once.
