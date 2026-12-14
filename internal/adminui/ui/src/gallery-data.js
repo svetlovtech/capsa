@@ -146,13 +146,15 @@ export function islandsOf(n, ends) {
 }
 
 // countsOf is a card's line from the graph read: stars, lines and islands;
-// when the read was cut, «the N most linked of M». A base with no star says
-// so, and names its tasks as the StarMap does.
+// when the read was cut, «the N most linked of M». The lines are those the
+// still draws (endsOf): a link a concept made to itself is none. A base with
+// no star says so, and names its tasks as the StarMap does.
 export function countsOf(g) {
-  const stars = (g?.nodes || []).length
+  const nodes = g?.nodes || []
+  const stars = nodes.length
   if (!stars) return g?.tasks > 0 ? `No stars yet — its ${g.tasks} ${g.tasks === 1 ? 'task is' : 'tasks are'} on the Board` : 'No stars yet'
   const said = g.truncated ? `the ${stars} most linked of ${g.total} stars` : `${stars} ${stars === 1 ? 'star' : 'stars'}`
-  const lines = (g.links || []).length
+  const lines = endsOf(nodes, g.links).length
   const islands = Number(g.islands) || 0
   return `${said} · ${lines} ${lines === 1 ? 'line' : 'lines'} · ${islands} ${islands === 1 ? 'island' : 'islands'}`
 }

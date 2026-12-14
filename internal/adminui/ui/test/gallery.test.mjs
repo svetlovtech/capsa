@@ -162,10 +162,16 @@ test('a worker that fails fails the line, and the next lay makes a worker anew; 
 })
 
 test('the caption of the counts: whole, cut, and a base with no star', () => {
-  const nodes = (n) => Array.from({ length: n }, () => ({}))
-  assert.equal(countsOf({ nodes: nodes(240), links: new Array(400), islands: 12, total: 1200, truncated: true }), 'the 240 most linked of 1200 stars · 400 lines · 12 islands')
-  assert.equal(countsOf({ nodes: nodes(37), links: new Array(51), islands: 3, total: 37, truncated: false }), '37 stars · 51 lines · 3 islands')
+  // A graph made for the test: n stars by path, and `n` lines from a star to the next one.
+  const nodes = (n) => Array.from({ length: n }, (_, i) => ({ path: `notes/${i}` }))
+  const lines = (count, of) => Array.from({ length: count }, (_, i) => ({ from: `notes/${i % of}`, to: `notes/${(i % of) + 1}` }))
+  assert.equal(countsOf({ nodes: nodes(240), links: lines(400, 239), islands: 12, total: 1200, truncated: true }), 'the 240 most linked of 1200 stars · 400 lines · 12 islands')
+  assert.equal(countsOf({ nodes: nodes(37), links: lines(51, 36), islands: 3, total: 37, truncated: false }), '37 stars · 51 lines · 3 islands')
   assert.equal(countsOf({ nodes: nodes(1), links: [], islands: 1, total: 1 }), '1 star · 0 lines · 1 island')
+  // The lines are the still’s: a self-link and a link out of the map are none of them.
+  const stray = [{ from: 'notes/0', to: 'notes/0' }, { from: 'notes/0', to: 'notes/1' }, { from: 'notes/1', to: 'gone' }]
+  assert.equal(countsOf({ nodes: nodes(2), links: stray, islands: 1, total: 2 }), '2 stars · 1 line · 1 island')
+  assert.equal(countsOf({ nodes: [{ path: 'notes/0' }], links: [{ from: 'notes/0', to: 'notes/0' }], islands: 1, total: 1 }), '1 star · 0 lines · 1 island')
   assert.equal(countsOf({ nodes: [], links: [], islands: 0, total: 0, tasks: 4 }), 'No stars yet — its 4 tasks are on the Board')
   assert.equal(countsOf({ nodes: [], links: [], islands: 0, total: 0, tasks: 1 }), 'No stars yet — its 1 task is on the Board')
   assert.equal(countsOf({ nodes: [], links: [], islands: 0, total: 0 }), 'No stars yet')
