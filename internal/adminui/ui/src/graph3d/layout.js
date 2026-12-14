@@ -22,6 +22,7 @@ const CUT = 2 // the cutoff of the repulsion, in lengths of a line
 const CUT2 = (CUT * K) * (CUT * K)
 const TEMP = 60 // a step's bound, at the start
 const REST = 0.4 // and at rest
+const SPRING = 6 // a spring's strength, before the share of its stars' links
 const PULL = 0.02 // the pull to the centre
 const SHELL = 0.6 // how firmly an island is held to the shell
 const CLEARED = 12 // how far the shell stands beyond the linked stars
@@ -184,7 +185,7 @@ export function newLayout(n, pairs) {
         const ey = y[b] - y[a]
         const ez = z[b] - z[a]
         const len = Math.sqrt(ex * ex + ey * ey + ez * ez) || 0.1
-        const f = (len - K) / len / Math.min(deg[a], deg[b])
+        const f = ((len - K) / len) * (SPRING / Math.min(deg[a], deg[b]))
         const ux = ex * f
         const uy = ey * f
         const uz = ez * f
