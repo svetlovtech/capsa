@@ -22,6 +22,7 @@ export const SKY_BOUNDS = {
   alphaSecond: [0.14, 0.2],
 }
 export const SKY_GRADIENTS = 3 // the most a paint makes: the two nebulae, and room for one
+export const SKY_SIZE = [768, 384] // the texture the sky is made into for the 3D view, stretched to its stage
 
 // fnv is FNV-1a over the code units of a text: a 32-bit word.
 const fnv = (text) => {

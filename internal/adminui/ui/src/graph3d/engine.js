@@ -24,6 +24,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
 import { ballOf, dueThrough, extent, fitDistance, FOV, framedDistance, limitsOf, newCurtain, project, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, placeLabels } from './labels.js'
+import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
 const QUAD = 1.6 // the quad's half-width, in radii: the halo's room
@@ -188,6 +189,7 @@ export function createGraph(canvas, layer, options) {
   let hovered = -1
   let selected = -1
   let hubs = [] // the stars by their links, the most linked first
+  let sky = null // the base's sky, a texture made once at a graph's load
   let worker = null
   let posts = []
   let head = 0
@@ -467,9 +469,10 @@ export function createGraph(canvas, layer, options) {
     }
   }
 
-  out.nodes = (list, ends) => {
+  out.nodes = (list, ends, slug = '') => {
     nodes = list
     n = nodes.length
+    paintSky(slug)
     atRest = false
     moved = false
     hovered = -1
@@ -541,6 +544,23 @@ export function createGraph(canvas, layer, options) {
       if (live) options.onPhase('failed')
     }
     worker.postMessage({ n, pairs: pairs32, every: motionOn ? 4 : 0 }, [pairs32.buffer])
+  }
+  // paintSky makes the base's sky — the poster whole and its two nebulae,
+    // from the base's name — into a texture, once at a graph's load: the
+    // scene's own background, drawn by the renderer and made in no frame.
+  const paintSky = (slug) => {
+    if (sky) sky.dispose()
+    sky = null
+    scene.background = tokens.stage.clone()
+    const canvas = document.createElement('canvas')
+    canvas.width = SKY_SIZE[0]
+    canvas.height = SKY_SIZE[1]
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    skyPaint(ctx, canvas.width, canvas.height, skyOf(slug), tokens.poster)
+    sky = new THREE.CanvasTexture(canvas)
+    sky.colorSpace = THREE.SRGBColorSpace
+    scene.background = sky
   }
   out.lines = (list, isNear) => {
     pairs = list
@@ -701,6 +721,7 @@ export function createGraph(canvas, layer, options) {
     controls.dispose()
     stars.dispose()
     wires.dispose()
+    if (sky) sky.dispose()
     material.dispose()
     ink.dispose()
     composer.dispose()

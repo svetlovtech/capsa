@@ -24,6 +24,7 @@ import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
+import { skyOf, skyPaint } from './graph3d/sky.js'
 import * as walker from './walker.js'
 import './map.css'
 
@@ -40,9 +41,12 @@ const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go
 // lightness and chroma are the canvas's tokens, so the dark mode is drawn,
 // not inverted. One kind of line is drawn: the links, or — near — the near
 // edges, in the muted ink, thinner than a link, and none leaves the canvas.
-// The paint asks whether the canvas's context stands before anything is
-// touched: a canvas gives one kind of context, and the one the 3D view drew
-// on gives no other — the flat Map is painted on a canvas of its own.
+// The base's sky is painted first at every paint, over no ground of its own:
+// the page's surface shows through it, so the flat Map stays light or dark
+// with the theme and prints as it did. The paint asks whether the canvas's
+// context stands before anything is touched: a canvas gives one kind of
+// context, and the one the 3D view drew on gives no other — the flat Map is
+// painted on a canvas of its own.
 export function drawMap(canvas, m) {
   const dpr = window.devicePixelRatio || 1
   const w = canvas.width / dpr
@@ -55,11 +59,12 @@ export function drawMap(canvas, m) {
   const muted = tokenOf(canvas, '--color-muted')
   const border = tokenOf(canvas, '--color-border-strong')
   const { surface, accent } = paint
-  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near } = m
+  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near, sky } = m
   const sx = (i) => pos.x[i] * view.k + view.tx
   const sy = (i) => pos.y[i] * view.k + view.ty
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
+  if (sky) skyPaint(ctx, w, h, sky, 'transparent')
 
   // The lines: dimmed ones first, then those between two lit stars.
   const pairs = near ? nearLines : ends
@@ -461,6 +466,8 @@ function StarMap({ slug }) {
   const showNear = kind === 'near' && Boolean(near) && near.status === 'ready'
   // A star's list under Near: its three nearest, the nearest first.
   const nearest = useMemo(() => (showNear ? nearestOf(near.edges, selected) : null), [showNear, near, selected])
+  // The base's sky: from its name alone, the same on every load.
+  const sky = useMemo(() => skyOf(slug), [slug])
   // A clause of the counts, in the body's ink: what is not made yet, how many
   // stars wait. It stands above the canvas, where it is seen at the first
   // fold — the canvas's foot is under it on a screen a thousand high.
@@ -550,7 +557,7 @@ function StarMap({ slug }) {
         })
         scene.current = engine
         const now = latest.current
-        engine.nodes(now.nodes, now.ends)
+        engine.nodes(now.nodes, now.ends, slug)
         engine.lines(now.lines, now.near)
         engine.match(now.match)
         engine.select(now.selected)
@@ -656,7 +663,7 @@ function StarMap({ slug }) {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !layout || three || nodes.length !== layout.x.length) return
-    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
+    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex, sky })
   })
 
   // The wheel zooms about the pointer; a passive listener cannot keep the
