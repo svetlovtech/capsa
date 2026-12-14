@@ -1,0 +1,317 @@
+package service
+
+// The second stage of the search and its view: the reranker, the cut to the limit, the answer.
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// rerankStage lets the reranker order the best candidates before anything is cut to the limit; its
+// scores replace the leg's, which are kept by the chunk they belong to. It runs when the request and
+// the switch of the mode that answered agree it does (rerankWanted). When the reranker fails, the
+// order stands and the answer says so.
+func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, q *Query, limit int) {
+	// The reranker judges the vectors' candidates: an answer of the nearest words is its own order.
+	if st.similar || !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
+		return
+	}
+	st.before = make(map[hitKey]float32, len(st.hits))
+	for i := range st.hits {
+		st.before[keyOf(&st.hits[i])] = st.hits[i].Score
+	}
+	reranked, err := s.rerank(ctx, text, st.hits, limit)
+	if err != nil {
+		st.fallback, st.fallbackClass = "reranker failed: "+shortErr(err), fallbackRerankerFailed
+		s.logger.Warn("capsa: reranker failed, keeping the search order", "error", err)
+		return
+	}
+	st.mode, st.hits = st.mode+rerankSuffix, reranked
+}
+
+// rerankWanted says whether the configured reranker runs over the answer of a mode: never when none
+// is configured or the request leaves it out (SkipRerank), always when the request asks for it
+// (RerankOn); otherwise the switch of the leg that answered decides — the words' when the word
+// search answered, the vectors' when the vector order or the fused hybrid did.
+func (s *Service) rerankWanted(mode string, q *Query) bool {
+	switch {
+	case s.cfg.Reranker == nil, q.SkipRerank:
+		return false
+	case q.RerankOn:
+		return true
+	case mode == ModeVector, mode == ModeHybrid:
+		return s.cfg.RerankVector
+	default:
+		return s.cfg.RerankWords
+	}
+}
+
+// order cuts a leg's answer to the limit the way of its mode: the provider's order with the lexical
+// tweaks on top of it, or the diversity rule alone under BM25. A reranked order is final.
+func (st *searchState) order(text string, limit int) {
+	switch {
+	case strings.HasSuffix(st.mode, rerankSuffix):
+		return
+	case st.mode == ModeVector:
+		st.vecScore = vectorScores(st.hits)
+		st.hits = lexRerank(st.hits, Terms(text), limit)
+	default:
+		// BM25 is a ranking by the words themselves: the key-term boost is a vector-mode correction on a
+		// cosine's scale, and on a BM25 score it would reorder what the score already weighs.
+		st.hits = diversify(st.hits, limit)
+	}
+}
+
+func (s *Service) hitsView(st *searchState, start time.Time) *Result {
+	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.rerankerOf(st.mode), Filtered: st.filtered}
+	// placed is the leg that set a hit: one leg's answer names it whole; the hybrid's names
+	// each hit by the vector leg's cosines — a chunk of that map the vectors placed.
+	placed := func(h *store.Hit) string {
+		switch strings.TrimSuffix(st.mode, rerankSuffix) {
+		case ModeVector:
+			return ModeVector
+		case ModeHybrid:
+			if _, byVector := st.vecScore[keyOf(h)]; byVector {
+				return ModeVector
+			}
+		}
+		return ModeWord
+	}
+	// identity is the configured model's: a chunk whose vector another identity
+	// made — or none — is pending. Without a provider nothing is pending.
+	identity := s.chunkIdentity()
+	for i := range st.hits {
+		h := &st.hits[i]
+		var search *float32
+		if sc, ok := st.before[keyOf(h)]; ok {
+			search = &sc
+		}
+		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
+			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
+			Stale:          h.StaleAt(start),
+			Heading:        h.Heading,
+			Text:           h.Text,
+			Score:          h.Score,
+			Version:        h.Version,
+			Ord:            h.Ord,
+			Source:         placed(h),
+			SearchScore:    search,
+			EmbeddingModel: h.EmbeddingModel,
+			Pending:        identity != "" && h.EmbeddingModel != identity,
+		})
+	}
+	res.LowConfidence = lowConfidenceOf(st)
+	if st.similar {
+		res.Similar = FallbackSimilar
+	}
+	res.LatencyMs = int(time.Since(start).Milliseconds())
+	return res
+}
+
+// rerankerOf is the reranker's name when it ordered an answer of this mode, "" when it did not run:
+// not configured, left out by the request or by the switch of the mode, or failed.
+func (s *Service) rerankerOf(mode string) string {
+	if strings.HasSuffix(mode, rerankSuffix) {
+		return s.cfg.RerankerName()
+	}
+	return ""
+}
+
+// keepStale applies the stale filter to the candidates a search read, before the reranker chooses
+// its documents and before the answer is cut: a hit the filter refuses never takes a place among
+// them. The pool is read four times the limit wide, so the answer keeps its length while every
+// fourth candidate or fewer is refused; past that it comes short, and filtered says how many went.
+func (st *searchState) keepStale(keep store.StaleFilter, now time.Time) {
+	if keep.None() {
+		return
+	}
+	kept := make([]store.Hit, 0, len(st.hits))
+	for i := range st.hits {
+		if st.hits[i].StaleAt(now) == (keep == store.StaleOnly) {
+			kept = append(kept, st.hits[i])
+		}
+	}
+	st.filtered, st.hits = len(st.hits)-len(kept), kept
+	if len(st.hits) == 0 {
+		// The mark follows the hits: an answer of the nearest words that the filter empties is an empty answer.
+		st.similar = false
+	}
+}
+
+// lowConfidence flags a vector answer that may have nothing behind it: no hit, a weak best score,
+// or two equally close candidates. It is an advisory signal: a threshold cannot replace reading the chunks.
+func lowConfidence(scores []float32) bool {
+	switch {
+	case len(scores) == 0, scores[0] < 0.3:
+		return true
+	case len(scores) > 1 && scores[0]-scores[1] < 0.01:
+		return true
+	default:
+		return false
+	}
+}
+
+// lowConfidenceOf compares the original cosines of the hits that reached the page.
+// Their displayed order may differ after the lexical boost, fusion or a hybrid rerank.
+// A reranked vector answer and a word answer have no confidence signal.
+func lowConfidenceOf(st *searchState) bool {
+	if st.mode != ModeVector && strings.TrimSuffix(st.mode, rerankSuffix) != ModeHybrid {
+		return false
+	}
+	cosines := make([]float32, 0, len(st.hits))
+	for i := range st.hits {
+		if sc, ok := st.vecScore[keyOf(&st.hits[i])]; ok {
+			cosines = append(cosines, sc)
+		}
+	}
+	slices.SortFunc(cosines, func(a, b float32) int { return cmp.Compare(b, a) })
+	return lowConfidence(cosines)
+}
+
+const (
+	keyBoostPerTerm = 0.02
+	keyBoostMax     = 0.06
+	// maxPerConcept is how many chunks of one concept diversify lets among the first diversityWindow
+	// hits: one, so a default page of eight hits holds eight distinct files whenever the answer has them.
+	maxPerConcept   = 1
+	diversityWindow = 8
+)
+
+// lexRerank applies the cheap tweaks on top of the provider's order: a small boost for chunks that
+// literally contain query terms (identifiers and numbers stay findable whatever the model makes of them).
+func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
+	long := make([]string, 0, len(terms))
+	for _, t := range terms {
+		if utf8.RuneCountInString(t) >= 4 {
+			long = append(long, t)
+		}
+	}
+	if len(long) > 0 {
+		boosted := slices.Clone(hits)
+		for i := range boosted {
+			text := strings.ToLower(boosted[i].Heading + " " + boosted[i].Text)
+			boost := 0.0
+			for _, t := range long {
+				if strings.Contains(text, t) {
+					boost += keyBoostPerTerm
+				}
+			}
+			boosted[i].Score += float32(min(boost, keyBoostMax))
+		}
+		slices.SortStableFunc(boosted, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+		hits = boosted
+	}
+	return diversify(hits, limit)
+}
+
+// rerank lets the configured reranker order the candidates: the best chunk of each of the first
+// RerankCandidates concepts goes to it with its heading; hits under RerankMinScore are dropped, and the
+// diversity rule still applies. The hits it keeps are made with the capacity of the reranker's scores —
+// a score adds one hit at most — and never with the limit asked for: a request sizes no allocation here,
+// and the limit cuts the answer in diversify alone.
+func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
+	cand := onePerConcept(hits, s.cfg.RerankCandidates)
+	n := len(cand)
+	texts := make([]string, n)
+	for i := range n {
+		if cand[i].Heading != "" {
+			texts[i] = cand[i].Heading + "\n" + cand[i].Text
+		} else {
+			texts[i] = cand[i].Text
+		}
+	}
+	scores, err := s.cfg.Reranker.Rerank(ctx, query, texts)
+	if err != nil {
+		return nil, fmt.Errorf("rerank %s: %w", s.cfg.Reranker.Name(), err)
+	}
+	out := make([]store.Hit, 0, len(scores))
+	for _, sc := range scores {
+		if sc.Index < 0 || sc.Index >= n || sc.Value < s.cfg.RerankMinScore || math.IsNaN(float64(sc.Value)) {
+			continue
+		}
+		h := cand[sc.Index]
+		h.Score = sc.Value
+		out = append(out, h)
+	}
+	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+	return diversify(out, limit), nil
+}
+
+// onePerConcept keeps, of a search's chunks in their order, the best chunk of each of the first n
+// concepts: the reranker is shown documents, not chunks (2026-12-04).
+func onePerConcept(hits []store.Hit, n int) []store.Hit {
+	out := make([]store.Hit, 0, min(n, len(hits)))
+	seen := make(map[conceptKey]struct{}, min(n, len(hits)))
+	for i := range hits {
+		if _, ok := seen[conceptOf(&hits[i])]; ok {
+			continue
+		}
+		seen[conceptOf(&hits[i])] = struct{}{}
+		out = append(out, hits[i])
+		if len(out) == n {
+			break
+		}
+	}
+	return out
+}
+
+// diversify keeps at most maxPerConcept chunks of one concept among the first diversityWindow
+// hits, so one long document cannot fill the whole answer. A hit that is the first of its concept is
+// never skipped. A limit of zero or less answers no hit and makes nothing, and the slice is made
+// with the capacity the answer needs at most: the number of the hits the limit names, taken from
+// the hits and never from the limit alone.
+func diversify(hits []store.Hit, limit int) []store.Hit {
+	if limit <= 0 {
+		return nil
+	}
+	named := hits
+	if limit < len(hits) {
+		named = hits[:limit]
+	}
+	out := make([]store.Hit, 0, len(named))
+	perConcept := map[conceptKey]int{}
+	for i := range hits {
+		if len(out) >= limit {
+			break
+		}
+		h := &hits[i]
+		if len(out) < diversityWindow {
+			c := conceptOf(h)
+			if perConcept[c] >= maxPerConcept {
+				continue
+			}
+			perConcept[c]++
+		}
+		out = append(out, *h)
+	}
+	return out
+}
+
+// Terms splits a text into the words the key boost of the vector search uses: lowercase runs of
+// letters, digits and combining marks of at least two characters, at most 32. It is not what the word
+// search matches (store.SearchFTS).
+func Terms(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+	}) {
+		if utf8.RuneCountInString(w) >= 2 && !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+		if len(out) == 32 {
+			break
+		}
+	}
+	return out
+}
