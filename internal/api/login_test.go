@@ -112,7 +112,7 @@ func TestLoginSetsTheSessionCookie(t *testing.T) {
 	// /me answers the login and the role; the admin API admits the cookie as an admin.
 	me := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), token))
 	require.Equal(t, http.StatusOK, me.status, me.raw)
-	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin}, me.obj())
+	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin, "plugins": []any{"tasks"}}, me.obj())
 	assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/bundles", ""), token)).status,
 		"the rest of the admin API admits the session as an admin")
 
@@ -351,7 +351,7 @@ func TestTheConsoleWithNoUser(t *testing.T) {
 	token := sessionCookie(t, rec).Value
 	me := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), token))
 	require.Equal(t, http.StatusOK, me.status)
-	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin}, me.obj())
+	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin, "plugins": []any{"tasks"}}, me.obj())
 }
 
 // A page of another site cannot spend a session: with the cookie, a write on the admin API from
@@ -388,7 +388,7 @@ func TestASessionIsNotSpentByAnotherSite(t *testing.T) {
 	assert.Equal(t, before, tokens(), "nothing was minted")
 	me := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), token))
 	require.Equal(t, http.StatusOK, me.status, "the session still opens the admin API")
-	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin}, me.obj())
+	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin, "plugins": []any{"tasks"}}, me.obj())
 }
 
 // deadStore is the store of a database whose pool is closed: every question
@@ -645,7 +645,7 @@ func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 		assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, path, ""), admin)).status, path)
 	}
 	me = get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), admin))
-	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin}, me.obj())
+	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin, "plugins": []any{"tasks"}}, me.obj())
 }
 
 // A password changed from the command line ends the user's sessions: a cookie that was admitted is 401

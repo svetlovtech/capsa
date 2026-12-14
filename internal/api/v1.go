@@ -36,6 +36,10 @@ const (
 // defaultPageDoc is what the document says of a limit left at 0.
 const defaultPageDoc = "0: the default page"
 
+// tasksOffDoc is what the document says of every tasks line: the routes are the tasks plugin's, and are
+// gone while it is off.
+const tasksOffDoc = "404 while the tasks plugin is off"
+
 // queryDescription is what the document says of q: the service's bound, read
 // from it, so the two cannot drift apart.
 func queryDescription() string {
@@ -250,30 +254,30 @@ func (h *Handler) routes() []route {
 				{paramLimit, typeInteger, "1 to 100; absent is 50"},
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another bundle or reason is refused"}},
 			refuses: "a reason that is none of the review's, a limit outside 1 to 100"}).of(mcp.GroupLint),
-		both("GET", "/bundles/{slug}/tasks", store.ScopeRead, h.listTasks, &opDoc{summary: "A bundle's tasks, one page", kind: kindTasks, answer: reflect.TypeFor[taskListView](),
+		both("GET", "/bundles/{slug}/tasks", store.ScopeRead, h.listTasks, &opDoc{refuses: tasksOffDoc, summary: "A bundle's tasks, one page", kind: kindTasks, answer: reflect.TypeFor[taskListView](),
 			query: []queryDoc{{keyStatus, typeString, "one status"}, {"prefix", typeString, "the paths under it"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped"}}}).of(mcp.GroupTasks),
 		consoleOnly("GET", "/bundles/{slug}/tasks/board", store.ScopeRead, h.taskBoard).of(mcp.GroupTasks),
 		consoleOnly("POST", "/bundles/{slug}/tasks/move", store.ScopeWrite, h.taskMove).of(mcp.GroupTasks),
 		consoleOnly("GET", "/bundles/{slug}/tasks/edit", store.ScopeRead, h.taskForm).of(mcp.GroupTasks),
 		consoleOnly("POST", "/bundles/{slug}/tasks/edit", store.ScopeWrite, h.taskEdit).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks", store.ScopeWrite, h.createTask, &opDoc{summary: "A task created", kind: kindTasks, status: http.StatusCreated,
+		both("POST", "/bundles/{slug}/tasks", store.ScopeWrite, h.createTask, &opDoc{refuses: tasksOffDoc, summary: "A task created", kind: kindTasks, status: http.StatusCreated,
 			body: reflect.TypeFor[taskCreateBody](), answer: reflect.TypeFor[taskCreatedView]()}).of(mcp.GroupTasks),
 		// A transition names its action in the path and the task in the body:
 		// a task's path cannot be followed by a literal.
-		both("POST", "/bundles/{slug}/tasks/claim", store.ScopeWrite, h.claimTask, &opDoc{summary: "A task claimed, and the lease renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/claim-next", store.ScopeWrite, h.claimNextTask, &opDoc{summary: "The next ready task claimed; task null when none is", kind: kindTasks,
+		both("POST", "/bundles/{slug}/tasks/claim", store.ScopeWrite, h.claimTask, &opDoc{refuses: tasksOffDoc, summary: "A task claimed, and the lease renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/claim-next", store.ScopeWrite, h.claimNextTask, &opDoc{refuses: tasksOffDoc, summary: "The next ready task claimed; task null when none is", kind: kindTasks,
 			body: reflect.TypeFor[claimNextBody](), answer: reflect.TypeFor[claimView]()}).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, h.renewTask, &opDoc{summary: "The lease of a claimed task renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, h.completeTask, &opDoc{summary: "A claimed task completed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, h.failTask, &opDoc{summary: "A claimed task failed, with its reason", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{summary: "A claimed task released; an optional handoff is left in its journal", kind: kindTasks, body: reflect.TypeFor[taskReleaseBody](), answer: reflect.TypeFor[taskReleaseView]()}).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, &opDoc{summary: "An open task cancelled", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, &opDoc{summary: "A closed task reopened", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, h.renewTask, &opDoc{refuses: tasksOffDoc, summary: "The lease of a claimed task renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, h.completeTask, &opDoc{refuses: tasksOffDoc, summary: "A claimed task completed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, h.failTask, &opDoc{refuses: tasksOffDoc, summary: "A claimed task failed, with its reason", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{refuses: tasksOffDoc, summary: "A claimed task released; an optional handoff is left in its journal", kind: kindTasks, body: reflect.TypeFor[taskReleaseBody](), answer: reflect.TypeFor[taskReleaseView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, &opDoc{refuses: tasksOffDoc, summary: "An open task cancelled", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
+		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, &opDoc{refuses: tasksOffDoc, summary: "A closed task reopened", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(mcp.GroupTasks),
 		consoleOnly("POST", "/bundles/{slug}/tasks/reorder", store.ScopeWrite, h.reorderTask).of(mcp.GroupTasks),
 		// The journal of a task: the path is in the query and in the body.
-		both("GET", "/bundles/{slug}/tasks/notes", store.ScopeRead, h.listTaskNotes, &opDoc{summary: "A page of a task's journal, the newest note first", kind: kindTasks, answer: reflect.TypeFor[taskNotesView](),
+		both("GET", "/bundles/{slug}/tasks/notes", store.ScopeRead, h.listTaskNotes, &opDoc{refuses: tasksOffDoc, summary: "A page of a task's journal, the newest note first", kind: kindTasks, answer: reflect.TypeFor[taskNotesView](),
 			query: []queryDoc{{keyPath, typeString, "the task's path"}, {"before", typeInteger, "the id of the note the page follows; 0 the head"}, {paramLimit, typeInteger, defaultPageDoc}}}).of(mcp.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/notes", store.ScopeWrite, h.addTaskNote, &opDoc{summary: "A note appended to a task's journal", kind: kindTasks, status: http.StatusCreated,
+		both("POST", "/bundles/{slug}/tasks/notes", store.ScopeWrite, h.addTaskNote, &opDoc{refuses: tasksOffDoc, summary: "A note appended to a task's journal", kind: kindTasks, status: http.StatusCreated,
 			body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskNoteView]()}).of(mcp.GroupTasks),
 		forAnySession("GET", "/tokens", h.listTokens),
 		forAnySession("POST", "/tokens", h.createToken),
@@ -285,6 +289,9 @@ func (h *Handler) routes() []route {
 		adminOnly("PUT", "/users/{login}/role", h.userRole),
 		adminOnly("PUT", "/users/{login}/bundles", h.userBundles),
 		adminOnly("PUT", "/users/{login}/disabled", h.userDisabled),
+		// The plugins: what is on, and turning one — of the whole installation (plugins.go).
+		adminOnly("GET", "/plugins", h.listPlugins),
+		adminOnly("PUT", "/plugins/{id}", h.setPlugin),
 		adminOnly("GET", "/stats", h.stats),
 		adminOnly("GET", "/queries", h.queries),
 		adminOnly("GET", "/queries/{id}", h.query),
@@ -358,7 +365,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
 	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
-			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the journal, the pulse, the link graph, the board, the reorder, creating a bundle, the management of a base by its owner"}}
+			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the journal, the pulse, the link graph, the board, the reorder, creating a bundle, the plugins, the management of a base by its owner"}}
 	for _, rt := range h.routes() {
 		if !rt.v1 && !rt.planned {
 			continue
@@ -367,6 +374,9 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if !h.svc.HoldsGroup(tok, rt.group) { // the door answers a route of a group the token lacks 403
+			continue
+		}
+		if _, off := h.pluginOff(rt.group); off { //nolint:contextcheck // held in memory // the door answers a route of a plugin that is off 404
 			continue
 		}
 		line := v1RouteView{Method: rt.method, Path: publicPath(rt.pattern), Scope: rt.scope, Summary: rt.doc.summary}
