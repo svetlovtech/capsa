@@ -150,7 +150,10 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
         </p>
       </div>
       {rows.length === 0 ? (
-        <p className="state">
+        // The empty line stands where the table was, as focusable as the table's wrap: after
+        // a write leaves no row — the task completed under a chip that held it alone — the
+        // focus goes to it, and stays on the page.
+        <p className="state" ref={root} tabIndex={-1}>
           No row matches.{' '}
           <button type="button" className="btn btn-quiet btn-sm" onClick={() => onQuery({ lane: ALL, find: '' })}>
             Clear

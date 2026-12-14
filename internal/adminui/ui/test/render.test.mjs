@@ -362,11 +362,15 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.deepEqual(titles(found), ['Ink'])
   assert.match(found, /autoComplete="off" value="ink"\/>/)
   assert.match(found, /1 row shown: the lanes count 5; matching “ink”\./)
-  // No row: one line and the way back to every row.
+  // No row: one line and the way back to every row — focusable as the table's wrap is, so the
+  // focus a write leaves on a row that is gone lands here and stays on the page.
   const empty = drawn('/board/notes?view=table&find=zzz')
-  assert.match(empty, /<p class="state">No row matches\. <button type="button" class="btn btn-quiet btn-sm">Clear<\/button><\/p>/)
+  assert.match(empty, /<p class="state" tabindex="-1">No row matches\. <button type="button" class="btn btn-quiet btn-sm">Clear<\/button><\/p>/)
+  assert.equal([...empty.matchAll(/tabindex="-1"/g)].length, 1)
   assert.match(empty, /0 rows shown: the lanes count 5; matching “zzz”\./)
   assert.doesNotMatch(empty, /<table|<tr/)
+  // A table's wrap is the focus's fallback while its rows stand.
+  assert.equal([...all.matchAll(/class="table-wrap board-table-wrap" tabindex="-1"/g)].length, 1)
   // A session that may not write in the bundle has no menu on a row.
   const read = drawn('/board/notes?view=table', board, { writable: () => false })
   assert.equal([...read.matchAll(/<td class="board-row-menu"><\/td>/g)].length, 5)
