@@ -157,9 +157,10 @@ func (h *Handler) wrapped(next http.Handler) http.Handler {
 // the member's level on the base the route names, or the union of their grants where it names none; a line every
 // session reaches takes none; a route of the whole installation takes the admin scope (route.sessionScope). A
 // bearer takes the line's own scope on a line of the console and the admin scope on any other
-// (route.bearerScope). Inside each stands the door of the tool groups, the line's own.
+// (route.bearerScope). Inside each stands the door of the plugins, then the door of the tool groups, the
+// line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
-	held := h.holding(rt.group, rt.h)
+	held := h.pluginsDoor(rt.group, h.holding(rt.group, rt.h)) // a plugin that is off is asked before the group
 	if rt.owners {
 		held = h.owning(held) // who the caller is on the base is asked before the door of the groups
 	}
@@ -357,13 +358,15 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
 		errors.Is(err, service.ErrFeedRefusal), // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
-		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug):
+		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug),
+		errors.Is(err, service.ErrUnknownPlugin): // a plugin named by an id no plugin has
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
 		errors.Is(err, store.ErrLeaseHeld), errors.Is(err, service.ErrVersionConflict),
 		errors.Is(err, store.ErrLoginTaken), errors.Is(err, store.ErrLastAdmin), errors.Is(err, store.ErrUserNoBundle),
-		errors.Is(err, service.ErrSourcePath):
+		errors.Is(err, service.ErrSourcePath),
+		errors.Is(err, service.ErrPluginFixed): // CAPSA_PLUGINS names the plugins: the console cannot turn one
 		status = http.StatusConflict
 	case errors.Is(err, service.ErrBaseDatabase),
 		errors.Is(err, service.ErrNoCreatedB), errors.Is(err, service.ErrNoTemplate):

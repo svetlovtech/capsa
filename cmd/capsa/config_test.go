@@ -33,6 +33,7 @@ const (
 	envAdminPassword    = "CAPSA_ADMIN_PASSWORD"
 	envInstructionsFile = "CAPSA_INSTRUCTIONS_FILE"
 	envTools            = "CAPSA_TOOLS"
+	envPlugins          = "CAPSA_PLUGINS"
 	msgUnknownCommand   = `unknown command "extra"`
 )
 
@@ -81,6 +82,7 @@ func configured(t *testing.T) markers {
 		envInstructionsFile:                  instructions,
 		"CAPSA_MCP_MAX_RESULT_BYTES":         "4096",
 		envTools:                             "memory,tasks",
+		envPlugins:                           "tasks",
 		"CAPSA_TRUSTED_PROXIES":              "10.0.0.0/8, 192.0.2.4",
 		"CAPSA_UPDATE_CHECK":                 "on",
 	} {
@@ -153,6 +155,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "ops-root", got["CAPSA_ADMIN_LOGIN"])
 	assert.Equal(t, "postgres://u:***@127.0.0.1:5440/db", got[envDatabaseURL])
 	assert.Equal(t, "memory,tasks", got[envTools])
+	assert.Equal(t, "tasks", got[envPlugins])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
 	assert.Equal(t, "on", got["CAPSA_UPDATE_CHECK"], "the release check is on until it is turned off")
 	assert.Equal(t, "10.0.0.0/8,192.0.2.4", got["CAPSA_TRUSTED_PROXIES"], "the list is no secret: shown as it is read")
@@ -225,7 +228,17 @@ func TestSettingsTableMatchesEnvExample(t *testing.T) {
 		assert.NotContains(t, keysOf(shared), name)
 	}
 	assert.Equal(t, []string{envInstructionsFile}, keysOf(byFile))
-	assert.Subset(t, keysOf(shared), []string{envDatabaseURL, envEmbeddingsModel, envTools})
+	assert.Subset(t, keysOf(shared), []string{envDatabaseURL, envEmbeddingsModel, envTools, envPlugins})
+	for _, c := range []struct {
+		plugins []string
+		want    string
+	}{
+		{nil, ""},
+		{[]string{}, "none"},
+		{[]string{"tasks"}, "tasks"},
+	} {
+		assert.Equal(t, c.want, pluginsOf(&capsa.Config{Plugins: c.plugins}), "CAPSA_PLUGINS of %v", c.plugins)
+	}
 	for _, gone := range []string{"CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE"} {
 		assert.NotContains(t, listed, gone, "%s is no setting and no template line", gone)
 		assert.NotContains(t, in, gone, "%s has no row of the table", gone)

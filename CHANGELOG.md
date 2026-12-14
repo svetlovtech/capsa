@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **plugins** — a plugin is a feature the process runs without, and Tasks is the first. `CAPSA_PLUGINS` names the plugins on (`tasks`; `none` for none; unset: the console decides, and a plugin never set is on); an administrator reads and turns one at `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}`. A plugin that is off takes its tools, its routes, its screen and its passes with it, and its data stays.
+
 ### Changed
 
 - **adminui** — the graph in 3D reads as linked clusters: two stars within two hops of each other — a line's ends, or two that one star is linked to — repel at a tenth of the rest, so linked stars sit closer than unlinked ones where the lines ran across the whole canvas; the layout is held to four figures of shape, measured at rest on three graphs made under a fixed seed and pinned by a test; a long line is dimmer than a short one, its alpha falling with its length against the graph's spread; and at rest the most linked star is named whatever the crowd around it.
