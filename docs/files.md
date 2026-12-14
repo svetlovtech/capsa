@@ -56,7 +56,9 @@ the list does not name (a BMP, an AVIF, a TIFF) —, with
 `X-Content-Type-Options: nosniff`.
 Beside
 it stand the facts the door answers: the name, the bytes, the type, the hash
-and the reader. The original's name is kept nowhere — a saved source is called
+and the reader. The hash and the reader come in the concept's own answer —
+its `source`, as the server parsed the frontmatter — and the console reads no
+key of a file. The original's name is kept nowhere — a saved source is called
 by the concept's path and the type's extension, and `.bin` where the console
 knows none for the type. A picture, or a scan no reader
 took text from, says that no text was read and names the operator's OCR. A
