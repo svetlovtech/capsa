@@ -98,7 +98,7 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
       const b = { x: c.x - c.w / 2, y: c.y - LABEL_HEIGHT / 2, w: c.w, h: LABEL_HEIGHT }
       if (!inside(b, width, height) || taken.some((t) => over(b, t))) continue
       taken.push(b)
-      labels.push({ hub: c.hub, kind: 'constellation', ...b })
+      labels.push({ hub: c.hub, community: c.id, kind: 'constellation', ...b })
       named++
     }
   }

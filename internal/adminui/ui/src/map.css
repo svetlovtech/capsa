@@ -470,6 +470,14 @@
   line-height: 16px;
 }
 .graph-label.is-kin { color: var(--signal-soft) }
+/* A constellation's name: the hub's title and its count of stars, at the
+   centre of its haze — in the poster's ink, heavier than a star's. */
+.graph-label.is-constellation {
+  background: color-mix(in oklab, var(--poster) 62%, transparent);
+  color: var(--poster-ink);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
 .graph-card {
   box-sizing: border-box;
   height: 58px;
