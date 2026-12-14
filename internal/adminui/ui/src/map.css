@@ -112,7 +112,7 @@
 /* A constellation: a haze at the sky's hue on the canvas, named in the legend
    by its hub and its count of stars. */
 .map-key-haze {
-  background: oklch(0.75 0.13 var(--haze-hue) / 0.55);
+  background: var(--haze-key);
 }
 .map-constellations {
   max-width: 52ch;
@@ -184,6 +184,7 @@
 .replay-canvas,
 .map-legend {
   --star-chroma: 0.11;
+  --haze-key: oklch(0.75 0.13 var(--haze-hue, 200) / 0.55); /* a constellation's swatch, at the base's hue */
   --star-key-l: 0.62;
   --star-stable-l: 0.6;
   --star-draft-l: 0.8;
