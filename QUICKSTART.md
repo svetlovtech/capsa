@@ -1,6 +1,6 @@
 # capsa in ten minutes
 
-From an empty machine to the first answer. You need Linux or macOS, Docker Compose and OpenCode, the assistant you will ask; [other clients](README.md#connect-an-mcp-client) take the same flags. Under every command is what it printed. To let an agent install capsa, give it [llms-install.md](llms-install.md).
+From an empty machine to the first answer. You need Linux or macOS, Docker Compose and OpenCode, the assistant you will ask; [other clients](README.md#connect-an-mcp-client) take the same flags. On Windows the database needs Docker Desktop or WSL2: neither pgvector nor pg_textsearch publishes a Windows build. Under every command is what it printed. To let an agent install capsa, give it [llms-install.md](llms-install.md).
 
 ## 1. Install
 

@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-14
+
+A minor release on 0.6.0: a document and its source are stored as written and read without a model — by `memory_attach`, by the door of a file and by `capsa watch`, which keeps a folder or an Obsidian vault in step with a server both ways — a base made from now on lives in a database of its own, `CAPSA_DATABASE_PER_BASE` on by default (the step an older installation takes is the last line under `Changed`), the change feed and the Events span every log of an installation, the console compares a concept's versions by a line diff and shows a review and the searches by day, the queries that found nothing are answered on both doors, and `capsa serve start | stop` runs the server of a home.
+
 ### Added
 
 - **eval** — `capsa eval run --mode vector --arm rrf-60,rrf-doc` compares fusion by chunk with fusion by file. The experiment leaves the production search order unchanged.
@@ -596,7 +600,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.7.0
 [0.6.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.6.0
 [0.5.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.2
 [0.5.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.1

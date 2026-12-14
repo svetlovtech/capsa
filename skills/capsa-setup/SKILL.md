@@ -15,7 +15,7 @@ Tick a box when its command ran and its output was read. Ask the user only where
 
 ## 1. Preflight
 
-- [ ] `uname -s -m` — Linux or macOS, amd64 or arm64 (Windows: Scoop, or the `.zip`).
+- [ ] `uname -s -m` — Linux or macOS, amd64 or arm64 (Windows: Scoop, or the `.zip`; the database there needs Docker Desktop or WSL2 — neither pgvector nor pg_textsearch publishes a Windows build).
 - [ ] `docker info >/dev/null 2>&1 && echo docker:yes || echo docker:no` — `yes`: `capsa init --docker` starts capsa and its database too; `no`: an existing PostgreSQL instance takes `capsa init --database` (step 2), or the compose way runs where Docker is.
 - [ ] `capsa version` — the binary is on `PATH`. Without it,
   `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh`
