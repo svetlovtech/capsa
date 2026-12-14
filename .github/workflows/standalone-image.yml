@@ -186,7 +186,8 @@ jobs:
       # and a port published on the runner's loopback alone, /readyz answers
       # 200, both extensions stand in the database, the server speaks — /mcp
       # answers tools/list to a token made in the container, where the
-      # entrypoint builds the database's address — and `docker stop` ends with
+      # entrypoint builds the database's address —, a Go client of the image
+      # verifies a public chain, and `docker stop` ends with
       # PostgreSQL's clean shutdown in the container's log, the exit code 0.
       # The stop window is the documented command's, `--stop-timeout 60` on the
       # run: `docker stop` is given no `--time` of its own.
@@ -248,6 +249,17 @@ jobs:
           case " $tools " in
             *" memory_search "*) echo "/mcp: 200, the tools of read: $tools" ;;
             *) echo "::error::tools/list did not name memory_search: $tools"; exit 1 ;;
+          esac
+
+          # The roots: a Go client of the image — the bridge, `capsa mcp` — asks
+          # a public HTTPS host; its ping is answered over a chain the image
+          # verified, and the answer is a status, whatever it is. Without the
+          # roots the handshake ends in x509 and no status comes back. The
+          # token is a word: the host is not capsa and is asked nothing.
+          reached="$(docker exec -e CAPSA_SERVER_URL=https://api.github.com -e CAPSA_TOKEN=proof capsa-standalone-proof /capsa mcp < /dev/null 2>&1 || true)"
+          case "$reached" in
+            *"answered "*" to a ping") echo "the roots: a public chain verified ($reached)" ;;
+            *) echo "::error::the image verifies no public chain: $reached"; exit 1 ;;
           esac
 
           # A stop is a clean shutdown: the exit code is the server's (0), and
