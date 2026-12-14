@@ -90,6 +90,7 @@ export function Gallery({ bundles, me }) {
       return () => {}
     }
     if (!watcher.current) {
+      // No margin: a card is asked for when it comes into view, not before.
       watcher.current = new IntersectionObserver((entries) => {
         for (const entry of entries) {
           const card = watched.current.get(entry.target)
@@ -97,7 +98,7 @@ export function Gallery({ bundles, me }) {
           if (entry.isIntersecting) card.seen()
           else card.left()
         }
-      }, { rootMargin: '160px' })
+      })
     }
     watched.current.set(element, { seen: () => seenRef.current(slug, index), left: () => queue.current.drop(slug) })
     watcher.current.observe(element)
@@ -136,7 +137,9 @@ function Card({ card, index, watch, onRetry, read, layout }) {
   const has = Boolean(positions) && nodes.length > 0
   const failed = read?.status === 'failed' || layout?.status === 'failed'
 
-  useEffect(() => watch(canvas.current, card.slug, index), [card.slug, index])
+  // The canvas is watched again when the card stops being a link or becomes
+  // one again: its element is made anew.
+  useEffect(() => watch(canvas.current, card.slug, index), [card.slug, index, failed])
   useEffect(
     () => () => {
       if (raf.current) cancelAnimationFrame(raf.current)
@@ -155,9 +158,9 @@ function Card({ card, index, watch, onRetry, read, layout }) {
     const height = element.height / dpr
     const ctx = element.getContext('2d')
     if (!ctx || width < 1 || height < 1) return
-    if (!model.current || model.current.width !== width || model.current.height !== height) {
+    if (!model.current || model.current.width !== width || model.current.height !== height || model.current.positions !== positions || model.current.ends !== ends) {
       const islands = islandsOf(nodes.length, ends)
-      model.current = { ends, islands, radii: sizesOf(nodes, positions, islands, width, height), fit: frameOf(positions, islands, width, height).fit, screen: new Float32Array(nodes.length * 4), width, height }
+      model.current = { ends, positions, islands, radii: sizesOf(nodes, positions, islands, width, height), fit: frameOf(positions, islands, width, height).fit, screen: new Float32Array(nodes.length * 4), width, height }
     }
     const m = model.current
     stillOf(positions, m.islands, m.radii, width, height, angle.current, m.screen)
