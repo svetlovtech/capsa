@@ -54,6 +54,8 @@ paths:
                       type: integer
                     indexed:
                       type: integer
+                    links:
+                      type: integer
                     settings: true
                     created_at:
                       type: string

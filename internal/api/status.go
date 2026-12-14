@@ -42,7 +42,8 @@ type statusView struct {
 	ChunksTotal   int64 `json:"chunks_total"`
 	// Bundles is the indexing of each bundle, by slug — answered to `?rows=1`
 	// alone: the listing walks every chunk, and the poll asks the totals
-	// without it. The rows add up to ChunksIndexed and ChunksTotal.
+	// without it. The rows add up to ChunksIndexed and ChunksTotal; a row's
+	// `links` is the bundle's own — its edges — and no total adds them up.
 	Bundles []service.IndexingRow `json:"bundles,omitempty"`
 	// Database is the store's database as the start read it — the server's
 	// version and the two extensions — with the ledger read live: identifiers

@@ -184,12 +184,15 @@ func Links(t *testing.T, newStore Factory) {
 	})
 
 	// CountLinks is the edges that leave a bundle's concepts, and only its
-	// own: made again, they are the same number.
+	// own: made again, they are the same number. The listing counts them the
+	// same way, a bundle's row in the same request as its other counts: an
+	// edge is its source's, and a bundle without links has none.
 	t.Run("the links of a bundle are its own concepts' edges", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
 		kb := seedBundle(t, r, "kb")
 		other := seedBundle(t, r, "zz")
+		seedBundle(t, r, "empty")
 		seedConcept(t, r, kb, &concept{path: pathB, typ: typeNote, content: "b\n"})
 		seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\nlinks: b\n",
 			links: []store.LinkInput{{Kind: kindLink, Path: pathB}}})
@@ -200,6 +203,16 @@ func Links(t *testing.T, newStore Factory) {
 		n, err := r.CountLinks(ctx, kb.ID)
 		require.NoError(t, err)
 		assert.Equal(t, 1, n, "a to b; the other bundle's edge is not counted")
+		list, err := r.ListBundles(ctx, "")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"empty", "kb", "zz"}, bundleSlugs(list), "by slug")
+		assert.Equal(t, []int64{0, 1, 1}, bundleCounts(list, func(b store.BundleWithCount) int64 { return b.Links }),
+			"a bundle's links are the edges that leave its own concepts, whoever made them; an empty bundle has none")
+		for i := range list {
+			n, err := r.CountLinks(ctx, list[i].ID)
+			require.NoError(t, err)
+			assert.Equal(t, int64(n), list[i].Links, "%s: the listing's count is CountLinks'", list[i].Slug)
+		}
 		edges, err := r.RelinkBundle(ctx, "kb", "", linksOfLine)
 		require.NoError(t, err)
 		assert.Equal(t, 1, edges, "the pass answers the links that are edges")
