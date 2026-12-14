@@ -5,7 +5,11 @@
 // route of the console is rendered once for an administrator, an owner, a
 // writer and a reader, through the server renderer: the first render alone (no
 // effect runs, no answer of the server is in view), and a throw fails the
-// test. The bundle is Vite's own build of a virtual entry, written under
+// test. The Board's table is rendered too, with a board made up for the test
+// and the props the Board passes it: a route's first render is the Board's
+// loading, so the rows are reached by no route — the table read a name it did
+// not import, and the page was blank on the stand while this file was green.
+// The bundle is Vite's own build of a virtual entry, written under
 // node_modules — where its bare imports resolve — and removed afterwards.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,11 +17,12 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
+import { merge } from '../src/board-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Every login and slug below is invented for the test.
-const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/board', '/board/notes', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
+const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
 const SESSIONS = [
   ['an administrator', { login: 'ada', role: 'admin' }],
   ['an owner', { login: 'mia', role: 'user', bases: [{ slug: 'notes', level: 'owner' }] }],
@@ -40,6 +45,8 @@ import './globals.mjs'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
+import BoardTable, { ViewControl } from '../../src/board-table.jsx'
+import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
@@ -60,8 +67,35 @@ export function readerTitled(body) {
 export const answer = sourceAnswer
 export const nameOf = sourceName
 export function render(me, route) {
-  window.location.pathname = '/admin' + route
-  return renderToString(createElement(Shell, { me, onSignOut() {}, route })).length
+  const [pathname, search = ''] = route.split('?')
+  window.location.pathname = '/admin' + pathname
+  window.location.search = search
+  return renderToString(createElement(Shell, { me, onSignOut() {}, route: pathname })).length
+}
+export function control(view) {
+  return renderToString(createElement(ViewControl, { view, onView() {} })).replaceAll('<!-- -->', '')
+}
+export function table(route, board, props = {}) {
+  const search = route.slice(route.indexOf('?') + 1)
+  window.location.pathname = '/admin' + route.slice(0, route.indexOf('?'))
+  window.location.search = search
+  return renderToString(
+    createElement(BoardTable, {
+      board,
+      query: queryOf(search),
+      onQuery() {},
+      keysId: 'keys',
+      sortId: 'sort',
+      writable: () => true,
+      moving: () => false,
+      onChoose() {},
+      onMore() {},
+      catalogue: '/browse/notes?type=Task',
+      handle: { current: null },
+      stuck: [],
+      ...props,
+    }),
+  ).replaceAll('<!-- -->', '')
 }
 export const draw = drawMap
 export function fallback(reason) {
@@ -304,4 +338,144 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(readerSource, /api\.get\(|\bfetch\(/)
   assert.match(readerSource, /probe\(`\$\{base\}\/files\/\$\{sha256\}`\)/)
   assert.match(readerSource, /if \(!slug \|\| !path \|\| !sha256\) return undefined/)
+
+  // The Board's table at /board/<slug>?view=table: a board made up for the test — three lanes —
+  // drawn as the Board draws it, the query read from the address as useQuery reads it at the
+  // mount. A throw here is a page blank under the top bar. The titles, the paths and the
+  // holders below are invented.
+  const card = (path, title, extra = {}) => ({ path, title, status: 'open', rank: 1, lane: 'ready', ...extra })
+  const lease = (holder, claimed_at, expires_at) => ({ holder, session: 'abcdef123456', claimed_at, expires_at })
+  const three = {
+    total: 5,
+    next: 'tasks/zeta',
+    lanes: [
+      { lane: 'ready', count: 2, more: false, cards: [card('tasks/zeta', 'Zeta'), card('tasks/alpha', 'Alpha', { waits_for: [{ path: 'tasks/h', title: 'Hold' }] })] },
+      {
+        lane: 'in_progress',
+        count: 2,
+        more: true,
+        cards: [
+          card('tasks/h', 'Hold', { status: 'in_progress', lane: 'in_progress', health: 'live', lease: lease('pressman', '2026-12-09T11:00:00Z', '2026-12-09T14:00:00Z') }),
+          card('tasks/i', 'Ink', { status: 'in_progress', lane: 'in_progress', health: 'ran_out', lease: lease('inker', '2026-12-09T08:00:00Z', '2026-12-09T09:00:00Z') }),
+        ],
+      },
+      { lane: 'attention', count: 1, more: false, cards: [card('tasks/f', '<b>Fail</b>', { status: 'failed', lane: 'attention', reason: 'failed', last_note: { at: '2026-12-09T09:30:00Z', text: 'n' } })] },
+    ],
+  }
+  const board = merge([{ slug: 'notes', board: three }])
+  const drawn = (route, held = board, props) => bundle.table(route, held, props).replaceAll('<!-- -->', '')
+  // The Board hands the table whether it may write in a card, read in its source — the Board's
+  // first render is its loading, so no route reaches the table. The table asks of a card, and
+  // may is answered a slug: handed to the table as it is, a writer's and an owner's rows lost
+  // their menu, and an administrator's alone kept it.
+  assert.match(source('board.jsx'), /writable=\{\(card\) => may\(card\.bundle\)\}/)
+  assert.doesNotMatch(source('board.jsx'), /writable=\{may\}/)
+  const titles = (html) => [...html.matchAll(/class="board-row-title">([^<]*)<\/a>/g)].map((m) => m[1])
+  const chips = (html) => Object.fromEntries([...html.matchAll(/class="board-lane" aria-pressed="(true|false)">([^<]*?) <span class="num">([^<]*)<\/span><\/button>/g)].map((m) => [m[2], [m[3], m[1]]]))
+  const fail = '&lt;b&gt;Fail&lt;/b&gt;'
+  const all = drawn('/board/notes?view=table')
+  // The rows are the board's own order; every chip carries its count, and All the sum.
+  assert.deepEqual(titles(all), ['Zeta', 'Alpha', 'Hold', 'Ink', fail])
+  assert.deepEqual(chips(all), { All: ['5', 'true'], Ready: ['2', 'false'], Waiting: ['0', 'false'], 'In progress': ['2', 'false'], 'Needs a look': ['1', 'false'], Closed: ['0', 'false'] })
+  assert.match(all, /<input id="[^"]*" type="search" placeholder="A title or a path" autoComplete="off" value=""\/>/)
+  // The heads are buttons; none sorts until the address says so; the last cell sorts nothing.
+  for (const label of ['Task', 'Lane', 'Waits for', 'Holder', 'Updated']) assert.ok(all.includes(`<th scope="col"><button type="button" class="board-sort" aria-describedby="sort">${label}</button></th>`), label)
+  assert.doesNotMatch(all, /aria-sort=/)
+  assert.match(all, /<th scope="col"><span class="board-vh">Actions<\/span><\/th>/)
+  // A row is its card: focusable, the title the way to the reader, the path under it, Next on
+  // the lane's own card, the waits in the row's description, the lane and an attention card's
+  // reason, the lease with its health, the stamp — and the card's own menu.
+  assert.match(all, /<tr data-key="[^"]*tasks\/zeta" tabindex="0" aria-busy="false"><td class="board-row-task" data-label="Task"><a href="\/admin\/browse\/notes\/tasks\/zeta" class="board-row-title">Zeta<\/a><span class="board-row-path mono" title="tasks\/zeta">tasks\/zeta<\/span><span class="chip chip-ok">Next<span class="board-vh"> for task_claim<\/span><\/span><\/td>/)
+  const described = all.match(/<tr data-key="[^"]*tasks\/alpha" tabindex="0" aria-busy="false" aria-describedby="([^"]+)">/)?.[1]
+  assert.ok(described, 'a card that waits has a description')
+  assert.ok(all.includes(`<span id="${described}" class="board-vh">Waits for Hold</span></td><td class="board-row-lane" data-label="Lane">Ready</td><td class="board-row-waits" data-label="Waits for" title="Waits for Hold"><span class="num">1</span></td><td class="board-row-holder" data-label="Holder">—</td><td class="board-row-updated" data-label="Updated">—</td>`))
+  assert.match(all, /<td class="board-row-lane" data-label="Lane">Needs a look<span class="board-row-reason">Failed<\/span><\/td>/)
+  assert.match(all, /<td class="board-row-holder" data-label="Holder"><span class="card-holder"><span class="roundel" aria-hidden="true">P<\/span>pressman<span class="card-session">abcdef12<\/span><\/span><time class="card-time" dateTime="2026-12-09T11:00:00Z">[^<]*<\/time><time class="card-time" dateTime="2026-12-09T14:00:00Z">/)
+  assert.match(all, /<span class="card-holder"><span class="roundel" aria-hidden="true">I<\/span>inker<span class="card-session">abcdef12<\/span><\/span><time class="card-time" dateTime="2026-12-09T08:00:00Z">[^<]*<\/time><time class="card-time is-danger" dateTime="2026-12-09T09:00:00Z">/)
+  assert.match(all, /<td class="board-row-updated" data-label="Updated"><time class="when" dateTime="2026-12-09T09:30:00\.000Z"/)
+  assert.match(all, /<summary class="card-menu-btn" aria-label="Actions for Zeta" aria-describedby="keys"><span aria-hidden="true">⋯<\/span><\/summary><div class="card-menu-items"><button type="button" class="btn">Claim<\/button><button type="button" class="btn">Edit…<\/button><button type="button" class="btn">Cancel…<\/button><\/div>/)
+  assert.match(all, /aria-label="Actions for Ink"[^>]*><span aria-hidden="true">⋯<\/span><\/summary><div class="card-menu-items"><button type="button" class="btn">Claim<\/button><button type="button" class="btn">Cancel…<\/button>/)
+  // A title of the API is a text node, in the link and in the menu's name alike.
+  assert.doesNotMatch(all, /<b>/)
+  assert.match(all, /aria-label="Actions for &lt;b&gt;Fail&lt;\/b&gt;"/)
+  // The line under the table: the rows shown of what the lanes count, and the lanes that say more.
+  assert.match(all, /<p class="board-tally">5 rows shown: the lanes count 5\.<span> <button type="button" class="btn btn-quiet btn-sm">Show more of In progress: first 2 of 2<\/button>\.<\/span><\/p>/)
+  // The address is the table's state: a sort and its order, a lane chip, the find. A card with
+  // no stamp stands last under the newest first.
+  const sorted = drawn('/board/notes?view=table&sort=task&order=desc')
+  assert.deepEqual(titles(sorted), ['Zeta', 'Ink', 'Hold', 'Alpha', fail])
+  assert.match(sorted, /<th scope="col" aria-sort="descending"><button type="button" class="board-sort" aria-describedby="sort">Task<\/button>/)
+  assert.equal([...sorted.matchAll(/aria-sort=/g)].length, 1)
+  const newest = drawn('/board/notes?view=table&sort=updated&order=desc')
+  assert.deepEqual(titles(newest), ['Hold', fail, 'Ink', 'Zeta', 'Alpha'])
+  assert.match(newest, /<th scope="col" aria-sort="descending"><button type="button" class="board-sort" aria-describedby="sort">Updated<\/button>/)
+  const look = drawn('/board/notes?view=table&lane=attention')
+  assert.deepEqual(titles(look), [fail])
+  assert.deepEqual(chips(look)['Needs a look'], ['1', 'true'])
+  assert.deepEqual(chips(look).All, ['5', 'false'])
+  assert.match(look, /<p class="board-tally">1 row shown: Needs a look counts 1\./)
+  const found = drawn('/board/notes?view=table&find=ink')
+  assert.deepEqual(titles(found), ['Ink'])
+  assert.match(found, /autoComplete="off" value="ink"\/>/)
+  assert.match(found, /1 row shown: the lanes count 5; matching “ink”\./)
+  // No row: one line and the way back to every row — focusable as the table's wrap is, so the
+  // focus a write leaves on a row that is gone lands here and stays on the page.
+  const empty = drawn('/board/notes?view=table&find=zzz')
+  assert.match(empty, /<p class="state" tabindex="-1">No row matches\. <button type="button" class="btn btn-quiet btn-sm">Clear<\/button><\/p>/)
+  assert.equal([...empty.matchAll(/tabindex="-1"/g)].length, 1)
+  assert.match(empty, /0 rows shown: the lanes count 5; matching “zzz”\./)
+  assert.doesNotMatch(empty, /<table|<tr/)
+  // A table's wrap is the focus's fallback while its rows stand.
+  assert.equal([...all.matchAll(/class="table-wrap board-table-wrap" tabindex="-1"/g)].length, 1)
+  // A session that may not write in the bundle has no menu on a row.
+  const read = drawn('/board/notes?view=table', board, { writable: () => false })
+  assert.equal([...read.matchAll(/<td class="board-row-menu"><\/td>/g)].length, 5)
+  assert.doesNotMatch(read, /<details|card-menu/)
+  // On /board every bundle is one table: the count is the sum and a row names its bundle.
+  const every = drawn('/board?view=table', merge([{ slug: 'notes', board: three }, { slug: 'guide', board: { ...three, next: '' } }]), { bundleChip: true })
+  assert.deepEqual(chips(every).All, ['10', 'true'])
+  assert.equal([...every.matchAll(/<span class="chip card-bundle">notes<\/span>/g)].length, 5)
+  assert.equal([...every.matchAll(/<span class="chip card-bundle">guide<\/span>/g)].length, 5)
+  assert.equal([...every.matchAll(/<span class="chip chip-ok">Next/g)].length, 1)
+  // The Closed lane is the rail's rows, and past them the catalogue's way is named.
+  const shut = drawn('/board/notes?view=table', merge([{ slug: 'notes', board: { ...three, lanes: [...three.lanes, { lane: 'closed', count: 8, more: true, cards: [1, 2, 3, 4, 5, 6, 7].map((n) => card(`tasks/d${n}`, `Done ${n}`, { status: 'done', lane: 'closed', closed_at: `2026-01-0${n}T10:00:00Z` })) }] } }]))
+  assert.deepEqual(titles(shut).slice(5), ['Done 7', 'Done 6', 'Done 5', 'Done 4', 'Done 3', 'Done 2'])
+  assert.match(shut, /<td class="board-row-lane" data-label="Lane">Closed<span class="board-row-reason">done<\/span><\/td>/)
+  assert.match(shut, /11 rows shown: the lanes count 13\./)
+  assert.equal([...shut.matchAll(/Show more of/g)].length, 1)
+  assert.match(shut, /Closed: the newest 6 of 8\. <a href="\/admin\/browse\/notes\?type=Task"[^>]*>Every task in the catalogue<\/a>\./)
+  // A lane cut to the server's largest page — its answer shorter than the page of its read —
+  // is offered no «Show more»: the line says how many of how many, that it is the most one page
+  // holds, and the catalogue's way. Under a chip, that lane's line alone; a lane that says no
+  // more has none, cut or not.
+  const many = (n) => Array.from({ length: n }, (_, i) => card(`tasks/i${i}`, `Ink ${i}`, { status: 'in_progress', lane: 'in_progress' }))
+  const cut = merge([{ slug: 'notes', board: { ...three, total: 203, lanes: three.lanes.map((l) => (l.lane === 'in_progress' ? { ...l, count: 201, cards: many(200) } : l)) } }])
+  const capped = drawn('/board/notes?view=table', cut, { stuck: ['in_progress'] })
+  assert.equal([...capped.matchAll(/Show more of/g)].length, 0)
+  assert.match(capped, /<p class="board-tally">203 rows shown: the lanes count 204\.<span> In progress: the first 200 of 201 — the most one page holds on the server\. <a href="\/admin\/browse\/notes\?type=Task"[^>]*>Every task in the catalogue<\/a>\.<\/span><\/p>/)
+  const own = drawn('/board/notes?view=table&lane=in_progress', cut, { stuck: ['in_progress'] })
+  assert.match(own, /200 rows shown: In progress counts 201\.<span> In progress: the first 200 of 201 — the most one page holds on the server\. /)
+  const other = drawn('/board/notes?view=table&lane=attention', cut, { stuck: ['in_progress'] })
+  assert.match(other, /1 row shown: Needs a look counts 1\.<\/p>/)
+  const quiet = drawn('/board/notes?view=table', board, { stuck: ['in_progress', 'attention'] })
+  assert.equal([...quiet.matchAll(/Show more of/g)].length, 0)
+  assert.equal([...quiet.matchAll(/the most one page holds/g)].length, 1)
+  // The head's control: one of the two views pressed.
+  assert.equal(bundle.control('table').replaceAll('<!-- -->', ''), '<div class="board-view" role="group" aria-label="The view"><button type="button" class="board-view-item" aria-pressed="false">Board</button><button type="button" class="board-view-item" aria-pressed="true">Table</button></div>')
+  // Nothing of it is an inline style: the policy has no unsafe-inline.
+  for (const html of [all, sorted, newest, look, found, empty, read, every, shut, capped, own, other, quiet]) assert.doesNotMatch(html, /\sstyle=/)
+  // What the Board asks of the server, read in its source: the Board's first render is its
+  // loading, so no route reaches the request. A read asks for the page the Board holds — the
+  // ref, never a snapshot of the epoch under the same name: limit=undefined was the server's
+  // default page, and «Show more» read the same cards again. The page is taken as the read
+  // starts and travels with its answer: the table tells a lane the server cut by an answer
+  // shorter than the page of its own read, never the page as it stands.
+  const readOne = source('board.jsx')
+  const ask = readOne.slice(readOne.indexOf('const readOne = useCallback('), readOne.indexOf('// publish puts one bundle'))
+  assert.match(ask, /const asked = page\.current\n\s+return start\.current\(slug, api\.get\(`\$\{apiBase\(slug\)\}\/tasks\/board\?limit=\$\{asked\}`\)\)/)
+  assert.match(ask, /publish\(slug, read\.value, read\.error, asked\)/)
+  assert.doesNotMatch(ask, /const page\b/)
+  assert.match(readOne, /function publish\(slug, board, err, asked\) \{[\s\S]*?\[slug\]: asked \}[\s\S]*?setAsks\(nextAsks\)/)
+  assert.match(readOne, /stuckLanes\(answers\.map\(\(slug\) => \(\{ slug, board: boards\[slug\] \}\)\), \(slug\) => asks\[slug\]\)/)
+  assert.match(readOne, /handle=\{tableApi\}\s+stuck=\{stuck\}/)
 })
