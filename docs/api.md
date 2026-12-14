@@ -194,7 +194,9 @@ curl -s -H "Authorization: Bearer $CAPSA_TOKEN" \
 ```
 
 `GET /bundles/{slug}/files/{sha256}` answers the source back as it was stored, under the blob's
-`Content-Type`. The two routes stand under `/api/admin` too, behind the admin scope.
+`Content-Type` and with a `Content-Disposition` by the console's own list of types — `inline` for a
+PDF, a PNG, a JPEG, a GIF, a WebP and a plain text alone, an attachment under the hash's name for
+every other type. The two routes stand under `/api/admin` too, behind the admin scope.
 
 ## Not in v1
 
