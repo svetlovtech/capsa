@@ -1,0 +1,119 @@
+/* The Plugins screen (plugins.jsx): a list, a row a plugin, and its switch at
+   the row's right. A row is the same at every width — its text wraps and the
+   switch stands — so the screen has no narrow rule of its own: a list of one
+   column is never cut. The switch has two states and nothing moves between
+   them: the word «On» or «Off» says the state with the colour, never the
+   colour alone (DESIGN.md, «Plugins»). */
+
+.plugins {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-border);
+}
+
+.plugins > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'text switch'
+    'refusal refusal';
+  gap: var(--space-2) var(--space-4);
+  align-items: start;
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.plugin-text {
+  grid-area: text;
+  min-width: 0;
+}
+
+/* A refusal is said where it happened: under its own row, under its switch. */
+.plugin-refusal {
+  grid-area: refusal;
+  min-width: 0;
+}
+
+/* The line of what a plugin gives and of where its state comes from. */
+.plugin-meta {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--type-label);
+}
+
+.plugin-meta + .plugin-meta {
+  margin-top: var(--space-1);
+}
+
+/* The fixed line stands in the warning ink, as a bundle's «read-only» does on
+   Tokens: the configuration, not the console, says the state. */
+.plugin-fixed {
+  color: var(--color-warning);
+}
+
+/* The switch: a named target of 24px at least, a pill with a dot and the
+   word. The dot is filled with the accent while the plugin is on and hollow
+   while it is off. */
+.plugin-switch {
+  grid-area: switch;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+  font-size: var(--type-control);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.plugin-switch::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--color-muted);
+  border-radius: var(--radius-pill);
+  background: transparent;
+}
+
+.plugin-switch[aria-checked='true'] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.plugin-switch[aria-checked='true']::before {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.plugin-switch:not(:disabled):hover {
+  background: var(--color-surface);
+}
+
+.plugin-switch:not(:disabled):hover[aria-checked='true'] {
+  background: var(--color-accent-soft);
+}
+
+/* Disabled: while the request travels, or for a plugin the configuration
+   fixed. The muted ink and no hand; its word stays. */
+.plugin-switch:disabled {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.plugin-switch:disabled::before {
+  border-color: var(--color-border-strong);
+}
+
+.plugin-switch:disabled[aria-checked='true']::before {
+  border-color: var(--color-muted);
+  background: var(--color-muted);
+}
