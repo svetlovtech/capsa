@@ -3,6 +3,7 @@
 ### Added
 
 - **plugins** — a plugin is a feature the process runs without, and Tasks is the first. `CAPSA_PLUGINS` names the plugins on (`tasks`; `none` for none; unset: the console decides, and a plugin never set is on); an administrator reads and turns one at `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}`. A plugin that is off takes its tools, its routes, its screen and its passes with it, and its data stays.
+- **cli** — `capsa plugin list` prints every plugin's status, and `capsa plugin on ID` and `capsa plugin off ID` turn one and print its status: the console's switches from the command line, where the database is, with `cli:plugin` as the audit row's actor. An id no plugin has is a usage error; with `CAPSA_PLUGINS` set the command refuses, naming the setting.
 
 ### Changed
 
