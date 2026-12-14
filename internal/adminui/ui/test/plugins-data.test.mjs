@@ -145,8 +145,13 @@ test('the switch is a button of the browser’s own with the switch’s role, na
   assert.doesNotMatch(jsx, /\sstyle=/)
 })
 
-test('the page asks the session again after a turn, and its stylesheet moves nothing and writes no size of its own', () => {
-  assert.match(source('plugins.jsx'), /import \{ api, sessionChanged \} from '\.\/api\.js'/)
+test('the page asks the session again after a turn — once, with no timer of its own — and its stylesheet moves nothing and writes no size of its own', () => {
+  const jsx = source('plugins.jsx')
+  assert.match(jsx, /import \{ api, sessionChanged \} from '\.\/api\.js'/)
+  // The ask is a page’s own, and the shell reads the session at once (app.jsx, `reread`): the page asks one
+  // time and keeps no second ask for later.
+  assert.match(jsx, /row\.id === status\.id \? status : row\)\)\)\n {4}sessionChanged\(\)\n {2}\}/)
+  assert.doesNotMatch(jsx, /setTimeout|REREAD_AGAIN/)
   const css = source('plugins.css')
   assert.doesNotMatch(css, /transition|animation|@keyframes/)
   assert.doesNotMatch(css, /--text-(?:xs|sm|base|md|lg|xl)\b|^\s*font(?:-size)?:\s*[^;]*\d(?:px|rem|em)\b/m)
