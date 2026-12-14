@@ -598,7 +598,7 @@ func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 	me := as(http.MethodGet, "/api/admin/me", "")
 	require.Equal(t, http.StatusOK, me.status, me.raw)
 	assert.Equal(t, map[string]any{fieldLogin: worker, fieldRole: service.RoleUser,
-		"bases": []any{map[string]any{"slug": slugOps, "level": service.LevelWrite}}}, me.obj())
+		"bases": []any{map[string]any{"slug": slugOps, "level": service.LevelWrite}}, "plugins": []any{"tasks"}}, me.obj())
 	assert.Equal(t, []string{slugOps}, slugs())
 
 	// Reads and writes in the bundle they are given; another is as unknown, a read and a write alike.
