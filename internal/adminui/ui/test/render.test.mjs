@@ -382,4 +382,11 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(bundle.control('table').replaceAll('<!-- -->', ''), '<div class="board-view" role="group" aria-label="The view"><button type="button" class="board-view-item" aria-pressed="false">Board</button><button type="button" class="board-view-item" aria-pressed="true">Table</button></div>')
   // Nothing of it is an inline style: the policy has no unsafe-inline.
   for (const html of [all, sorted, newest, look, found, empty, read, every, shut]) assert.doesNotMatch(html, /\sstyle=/)
+  // What the Board asks of the server, read in its source: the Board's first render is its
+  // loading, so no route reaches the request. A read asks for the page the Board holds — the
+  // ref, never a snapshot of the epoch under the same name: limit=undefined was the server's
+  // default page, and «Show more» read the same cards again.
+  const readOne = source('board.jsx')
+  assert.match(readOne.slice(readOne.indexOf('const readOne = useCallback('), readOne.indexOf('// publish puts one bundle')), /tasks\/board\?limit=\$\{page\.current\}`/)
+  assert.doesNotMatch(readOne.slice(readOne.indexOf('const readOne = useCallback('), readOne.indexOf('// publish puts one bundle')), /const page\b/)
 })

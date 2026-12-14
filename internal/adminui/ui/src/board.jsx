@@ -324,15 +324,16 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
   // answers what the newest one did. It never rejects.
   const readOne = useCallback(
     (slug) => {
-      const page = epoch.current
+      const turn = epoch.current
       return start.current(slug, api.get(`${apiBase(slug)}/tasks/board?limit=${page.current}`)).then((read) => {
-        if (read.shown && alive.current && page === epoch.current) publish(slug, read.value, read.error)
+        if (read.shown && alive.current && turn === epoch.current) publish(slug, read.value, read.error)
         return read
       })
     },
-    // publish is of this render; it reads no state.
+    // publish is of this render; it reads no state. The page is a ref: a read takes its value
+    // as it starts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [limit, onRead],
+    [onRead],
   )
 
   // publish puts one bundle's answer on the page — the board stays while the others are read —
