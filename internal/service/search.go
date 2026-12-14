@@ -192,8 +192,7 @@ type searchState struct {
 	fallbackClass string
 	before        map[hitKey]float32
 	filtered      int
-	// vecScore is the vector leg's cosine by the chunk, the hybrid's alone: low_confidence
-	// reads it, and the view names the leg that placed a hit by it.
+	// vecScore keeps the original cosines when fusion or a lexical boost changes scores.
 	vecScore map[hitKey]float32
 	// similar says the nearest words answered: no leg found a row.
 	similar bool
@@ -700,11 +699,15 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 	for i := range fused {
 		fused[i].Score = float32(scores[i])
 	}
-	vecScore := make(map[hitKey]float32, len(vh))
-	for i := range vh {
-		vecScore[keyOf(&vh[i])] = vh[i].Score
+	return searchState{mode: ModeHybrid, hits: fused, vecScore: vectorScores(vh), vectors: vh, words: wh}, nil
+}
+
+func vectorScores(hits []store.Hit) map[hitKey]float32 {
+	scores := make(map[hitKey]float32, len(hits))
+	for i := range hits {
+		scores[keyOf(&hits[i])] = hits[i].Score
 	}
-	return searchState{mode: ModeHybrid, hits: fused, vecScore: vecScore, vectors: vh, words: wh}, nil
+	return scores
 }
 
 // rerankStage lets the reranker order the best candidates before anything is cut to the limit; its
@@ -753,6 +756,7 @@ func (st *searchState) order(text string, limit int) {
 	case strings.HasSuffix(st.mode, rerankSuffix):
 		return
 	case st.mode == ModeVector:
+		st.vecScore = vectorScores(st.hits)
 		st.hits = lexRerank(st.hits, Terms(text), limit)
 	default:
 		// BM25 is a ranking by the words themselves: the key-term boost is a vector-mode correction on a
@@ -905,32 +909,20 @@ func lowConfidence(scores []float32) bool {
 	}
 }
 
-// lowConfidenceOf reads the answer's advisory signal where the cosines are: the vector mode's
-// order is their order (a reranked answer carries the reranker's scores, and is not low); the
-// hybrid reads them from the vector leg of the hits kept, best first —
-// a hit the vectors did not return is not low by itself. A word answer has no cosine to read.
+// lowConfidenceOf compares the original cosines of the hits that reached the page.
+// Their displayed order may differ after the lexical boost, fusion or a hybrid rerank.
+// A reranked vector answer and a word answer have no confidence signal.
 func lowConfidenceOf(st *searchState) bool {
-	var cosines []float32
-	switch strings.TrimSuffix(st.mode, rerankSuffix) {
-	case ModeVector:
-		if strings.HasSuffix(st.mode, rerankSuffix) {
-			// The reranker's scores stand where the cosines were: nothing is read from them.
-			return false
-		}
-		cosines = make([]float32, len(st.hits))
-		for i := range st.hits {
-			cosines[i] = st.hits[i].Score
-		}
-	case ModeHybrid:
-		for i := range st.hits {
-			if sc, byVector := st.vecScore[keyOf(&st.hits[i])]; byVector {
-				cosines = append(cosines, sc)
-			}
-		}
-		slices.SortFunc(cosines, func(a, b float32) int { return cmp.Compare(b, a) })
-	default:
+	if st.mode != ModeVector && strings.TrimSuffix(st.mode, rerankSuffix) != ModeHybrid {
 		return false
 	}
+	cosines := make([]float32, 0, len(st.hits))
+	for i := range st.hits {
+		if sc, ok := st.vecScore[keyOf(&st.hits[i])]; ok {
+			cosines = append(cosines, sc)
+		}
+	}
+	slices.SortFunc(cosines, func(a, b float32) int { return cmp.Compare(b, a) })
 	return lowConfidence(cosines)
 }
 

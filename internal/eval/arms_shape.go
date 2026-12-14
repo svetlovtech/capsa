@@ -258,7 +258,8 @@ func KwMin(answers [][]service.Hit) []service.Hit {
 // name, as a server without a reranker answers it (SkipRerank: the arm is
 // without a model), and a leg that answered as another refuses the arm. sh
 // counts; nil is one of the arm's own, thrown away.
-func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, arm string, sh *Shape) (*service.Result, error) {
+func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, opts *Options) (*service.Result, error) {
+	arm, sh := opts.Arm.Fusion, opts.Shape
 	if sh == nil {
 		sh = NewShape(arm)
 	}
@@ -266,7 +267,7 @@ func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 	case ArmCap2:
 		return shapeCap(ctx, svc, tok, q, limit)
 	case ArmAll:
-		return shapeAll(ctx, svc, tok, q, limit, sh)
+		return shapeAll(ctx, svc, tok, q, limit, sh, opts.Slug)
 	case ArmKwMin:
 		return shapeKwMin(ctx, svc, tok, q, limit, sh)
 	}
@@ -305,7 +306,7 @@ func shapeCap(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 // shapeAll is the all arm's answer: the word leg's, kept where every keyword
 // of the question is met — or the leg's own, the fallback counted — and the
 // question's rare words asked apart.
-func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape) (*service.Result, error) {
+func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape, slug string) (*service.Result, error) {
 	res, err := askLeg(ctx, svc, tok, service.ModeWord, q.Question, limit)
 	if err != nil {
 		return nil, err
@@ -316,7 +317,7 @@ func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 	} else {
 		sh.fallback++
 	}
-	if err := sh.rare(ctx, svc, tok, q, leg, limit); err != nil {
+	if err := sh.rare(ctx, svc, tok, q, leg, limit, slug); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -347,7 +348,7 @@ func shapeKwMin(ctx context.Context, svc *service.Service, tok *store.Token, q Q
 // and of the all arm, and counts the hits of each answer, the fallbacks and
 // whether the question's own gold is within the first five. A word search
 // is one call, no model; the terms are never written anywhere.
-func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Token, q Question, candidates []service.Hit, limit int) error {
+func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Token, q Question, candidates []service.Hit, limit int, slug string) error {
 	want, err := goldFilesOf(q)
 	if err != nil {
 		return err
@@ -379,7 +380,7 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 		if !ok {
 			kept = res.Hits
 		}
-		f.countRare(res, kept, ok, want)
+		f.countRare(corpusHits(res.Hits, slug), corpusHits(kept, slug), ok, want)
 	}
 	return nil
 }
@@ -387,31 +388,22 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 // countRare counts one answer of the rare words: its hits, a fallback of the
 // "all" arm, and, for a question with gold, whether the gold is within the
 // first five.
-func (f *RareFigures) countRare(res *service.Result, kept []service.Hit, all bool, want map[string]struct{}) {
+func (f *RareFigures) countRare(found, kept Hits, all bool, want map[scoredFile]struct{}) {
 	f.Questions++
-	f.HitsAny += float64(len(res.Hits))
-	f.HitsAll += float64(len(kept))
+	f.HitsAny += float64(len(found.Paths))
+	f.HitsAll += float64(len(kept.Paths))
 	if !all {
 		f.Fallback++
 	}
 	if len(want) > 0 {
 		f.Answerable++
-		if rank(distinct(hitPaths(res.Hits)), want) <= 5 {
+		if r := rank(found.distinct(), want); r > 0 && r <= 5 {
 			f.R5Any++
 		}
-		if rank(distinct(hitPaths(kept)), want) <= 5 {
+		if r := rank(kept.distinct(), want); r > 0 && r <= 5 {
 			f.R5All++
 		}
 	}
-}
-
-// hitPaths is the paths of a list of hits.
-func hitPaths(hits []service.Hit) []string {
-	out := make([]string, 0, len(hits))
-	for i := range hits {
-		out = append(out, hits[i].Path)
-	}
-	return out
 }
 
 // shapeFigures is what a run's JSON carries of its answers' shape: the folder
