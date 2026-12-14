@@ -879,7 +879,9 @@ Forward. Nothing is made in a glide's frame.
 neighbours over the lines on the canvas are lit and the rest is dimmed to a
 tenth, as a hover dims them, with every line among them in the accent; at two
 the neighbours' neighbours are lit too, at a half, with the lines out to them.
-A hover keeps its own rule over the hops, and `All` in the bar returns to none
+Every way a star is opened by hand — a click on the canvas among them — puts
+the hops at one; a place read from the address stands as the address says. A
+hover keeps its own rule over the hops, and `All` in the bar returns to none
 and changes nothing else. A star drawn dim is named by no label. The flat Map
 takes the same masks — the search, the hops, a constellation — and its view
 does not move: the flight is the 3D view's.

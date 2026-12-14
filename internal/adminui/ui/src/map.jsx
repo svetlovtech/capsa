@@ -611,7 +611,7 @@ function StarMap({ slug }) {
         engine = createGraph(canvasRef.current, layer.current, {
           onHover: setHovered,
           // A click on a star opens the reader, and the camera does not move.
-          onOpen: (i) => show(i < 0 ? null : (nodes[i]?.path ?? null), null, false),
+          onOpen: (i) => openStar(i < 0 ? null : (nodes[i]?.path ?? null), false),
           onPhase: (at) => {
             setPhase(at)
             phaseAt.current = at
@@ -681,6 +681,11 @@ function StarMap({ slug }) {
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [drawn, three])
+  // The address may choose Near before any click did: its edges are read then,
+  // once — as the button reads them.
+  useEffect(() => {
+    if (kind === 'near' && g && !near) readNear()
+  }, [kind, g, near])
   // A star the base no longer draws is dropped from the address.
   useEffect(() => {
     const star = placeRef.current.star
@@ -891,7 +896,7 @@ function StarMap({ slug }) {
     const i = pendingClick.current
     pendingClick.current = null
     if (i === null) return
-    show(i < 0 ? null : (nodes[i]?.path ?? null), null, false)
+    openStar(i < 0 ? null : (nodes[i]?.path ?? null), false)
   }
   // A pointer the browser cancels — or takes the capture from — ends its
   // drag and selects nothing; a record left behind would refuse the next press.
@@ -929,22 +934,23 @@ function StarMap({ slug }) {
     show(null, null, false)
     if (canvasRef.current) canvasRef.current.focus()
   }
-  // show is the way a star is opened: the reader at once, the place in the
-  // address and — unless the canvas was clicked — a flight in the 3D view.
-  // `walked` is the trail after it: the same trail when the canvas was
-  // clicked, the step's own when Back or Forward walks it.
+  // show is the way a star is opened: the reader at once and the place in the
+  // address — an opened star stands at one hop — with a flight in the 3D view
+  // unless the canvas was clicked. `walked` is the trail after it: the step's
+  // own when Back or Forward walks it.
   const show = (path, walked, fly) => {
     setHovered(-1)
     if (walked && walked !== trailRef.current) {
       trailRef.current = walked
       setTrail(walked)
     }
-    writePlace({ star: path || '' })
+    writePlace(path ? { star: path, hop: 1 } : { star: '' })
     if (fly) flyTo(path)
   }
-  // openStar is every other way: a match of the finder, a row of the list,
-  // the picker, an end in the reader — the star joins the trail and is flown to.
-  const openStar = (path) => show(path, trailPush(trailRef.current, path), true)
+  // openStar is every way a star is opened by hand: a click on the canvas —
+  // no flight —, a match of the finder, a row of the list, the picker, an end
+  // in the reader. The star joins the trail.
+  const openStar = (path, fly = true) => show(path, trailPush(trailRef.current, path), fly)
   const back = () => {
     const step = trailBack(trailRef.current)
     if (step) show(step.star, step.trail, true)
