@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **adminui** — the knowledge graph is drawn in 3D: `/map` opens on a force layout that runs in a worker and is drawn on the GPU — the stars and the lines, two objects, a soft bloom — loaded as a lazy chunk, the same bundle drawing the same graph on every load. The flat Map stays as the second view and is where a browser without WebGL 2 goes; the switcher names the screen Graph. `three` 0.187.0 and `d3-force-3d` 3.0.8 (MIT each) are the console's dependencies now.
+
 ## [0.7.0] - 2026-12-14
 
 A minor release on 0.6.0: a document and its source are stored as written and read without a model — by `memory_attach`, by the door of a file and by `capsa watch`, which keeps a folder or an Obsidian vault in step with a server both ways — a base made from now on lives in a database of its own, `CAPSA_DATABASE_PER_BASE` on by default (the step an older installation takes is the last line under `Changed`), the change feed and the Events span every log of an installation, the console compares a concept's versions by a line diff and shows a review and the searches by day, the queries that found nothing are answered on both doors, and `capsa serve start | stop` runs the server of a home.
