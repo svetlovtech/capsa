@@ -253,12 +253,15 @@ jobs:
 
           # The roots: a Go client of the image — the bridge, `capsa mcp` — asks
           # a public HTTPS host; its ping is answered over a chain the image
-          # verified, and the answer is a status, whatever it is. Without the
-          # roots the handshake ends in x509 and no status comes back. The
-          # token is a word: the host is not capsa and is asked nothing.
+          # verified, and the answer is a status, whatever it is: the bridge
+          # reports a status as answered, and a 401 or a 403 as a refused token
+          # — a status too —, either only once the answer's headers arrived.
+          # Without the roots the handshake ends in x509 and no status comes
+          # back: the bridge says the server is not reached. The token is a
+          # word: the host is not capsa and is asked nothing.
           reached="$(docker exec -e CAPSA_SERVER_URL=https://api.github.com -e CAPSA_TOKEN=proof capsa-standalone-proof /capsa mcp < /dev/null 2>&1 || true)"
           case "$reached" in
-            *"answered "*" to a ping") echo "the roots: a public chain verified ($reached)" ;;
+            *"answered "*" to a ping" | *"is not an active token"*) echo "the roots: a public chain verified ($reached)" ;;
             *) echo "::error::the image verifies no public chain: $reached"; exit 1 ;;
           esac
 
