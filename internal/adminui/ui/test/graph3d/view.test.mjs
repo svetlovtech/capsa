@@ -208,6 +208,50 @@ test('under reduced motion the one post, at rest, is due at once', () => {
   assert.equal(dueThrough(none, 0, 0), -1)
 })
 
+test('a queue still filling waits for the clock: a post that is the last to have arrived is shown no earlier for standing alone', () => {
+  // The worker posts while it steps the layout, and a frame can find one post
+  // waiting whose next has not arrived. Shown at once for standing alone, the
+  // graph would assemble in the worker's time, not in the span — before the
+  // clock says so.
+  const dueAt = (tick, ticks) => ((tick - 1) * ASSEMBLY_MS) / ticks // a post of a tick is due once the clock is past the tick before it
+  const first = [{ tick: 4, ticks: 400, rest: false }]
+  assert.equal(dueThrough(first, 0, 0), -1)
+  assert.equal(dueThrough(first, 0, dueAt(4, 400) - 1), -1)
+  assert.equal(dueThrough(first, 0, dueAt(4, 400) + 1), 0)
+  // The first shown, the second alone: it waits for its own tick.
+  const second = [{ tick: 4, ticks: 400 }, { tick: 8, ticks: 400 }]
+  assert.equal(dueThrough(second, 1, dueAt(8, 400) - 1), 0)
+  assert.equal(dueThrough(second, 1, dueAt(8, 400) + 1), 1)
+  // Once the clock is past a post's tick it is due whenever it arrives; the
+  // one at rest, alone at the head, at once.
+  assert.equal(dueThrough(first.slice(0, 1), 0, 2000), 0)
+  assert.equal(dueThrough([{ tick: 400, ticks: 400, rest: true }], 0, 0), 0)
+  // Through the engine's loop: the posts one at a time, one a frame — the
+  // worker at about the clock's pace — each alone at its frame. None is shown
+  // at the frame it arrives before its due time: each at the first frame
+  // after it, the last at rest after the span.
+  const ms = 1000 / 60
+  let head = 0
+  const arrived = []
+  const shown = []
+  for (let f = 0; head < 100; f++) {
+    if (f < 100) arrived.push({ tick: (f + 1) * 4, ticks: 400, rest: f === 99 })
+    const through = dueThrough(arrived, head, f * ms)
+    while (head <= through) {
+      shown.push(f)
+      head++
+    }
+  }
+  assert.equal(shown.length, 100)
+  for (let j = 0; j < 99; j++) {
+    const due = dueAt((j + 1) * 4, 400)
+    assert.ok(shown[j] >= j, `post ${j} shown at frame ${shown[j]}, arrived at ${j}`)
+    assert.ok(shown[j] * ms > due, `post ${j} shown at ${(shown[j] * ms).toFixed(1)} ms, due after ${due} ms`)
+    assert.ok(shown[j] - 1 < j || (shown[j] - 1) * ms <= due, `post ${j} could have been shown a frame earlier`)
+  }
+  assert.ok(shown[99] * ms > ASSEMBLY_MS - ms, `at rest at frame ${shown[99]}`)
+})
+
 test('the written layer is hidden while the graph assembles and while the camera is moved, and shown at rest', () => {
   const c = newCurtain()
   assert.equal(c.hidden, true)

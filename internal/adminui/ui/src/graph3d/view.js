@@ -146,16 +146,18 @@ export function moveOf(key, shift, step = 48) {
 export const ASSEMBLY_MS = 1700 // how long the graph is seen assembling itself: a post a frame at sixty a second
 
 // dueThrough says which of the worker's posts a frame applies — a post carries
-// its tick and the layout's last —: the last of them when it alone is left,
-// else the last whose tick is due by the clock since the first stood waiting,
-// and head - 1 — none — while the one at `head` is not due. A frame that
-// takes long applies every post that fell due in it, and a frame that is
-// quick waits for the clock, so the graph comes to rest in about the span on
-// every renderer and at every frame rate: about one post a frame at sixty
-// a second, one every two at a hundred and twenty.
+// its tick and the layout's last —: the one at rest at once when it stands at
+// the head, else the last whose tick is due by the clock since the first stood
+// waiting, and head - 1 — none — while the one at `head` is not due, the last
+// to have arrived as any other: the worker posts while it steps, and the next
+// may be still to come. A frame that takes long applies every post that fell
+// due in it, and a frame that is quick waits for the clock, so the graph comes
+// to rest in about the span on every renderer and at every frame rate: about
+// one post a frame at sixty a second, one every two at a hundred and twenty.
 export function dueThrough(posts, head, elapsed, span = ASSEMBLY_MS) {
   const last = posts.length - 1
-  if (head >= last) return last
+  if (head > last) return last
+  if (posts[head].rest) return head
   const due = Math.ceil((posts[head].ticks * Math.max(0, elapsed)) / span)
   if (posts[head].tick > due) return head - 1
   let k = head
