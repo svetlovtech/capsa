@@ -24,6 +24,7 @@ import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
+import { HOPS, lightOf, matchesOf, newTrail, placeSearch, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
 const CONSTELLATION_IN_LEGEND = 3 // the names the legend carries: the three biggest; the rest are counted
 import { communitiesOf } from './graph3d/communities.js'
@@ -50,7 +51,9 @@ const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go
 // faint tint just off the page's colour, on a dark page as the 3D stage's. The paint asks whether the canvas's
 // context stands before anything is touched: a canvas gives one kind of
 // context, and the one the 3D view drew on gives no other — the flat Map is
-// painted on a canvas of its own.
+// painted on a canvas of its own. What each star is drawn at is the page's
+// (light: the hops of an opened star, a constellation chosen), as the 3D view
+// lights them; its view does not move.
 export function drawMap(canvas, m) {
   const dpr = window.devicePixelRatio || 1
   const w = canvas.width / dpr
@@ -63,7 +66,10 @@ export function drawMap(canvas, m) {
   const muted = tokenOf(canvas, '--color-muted')
   const border = tokenOf(canvas, '--color-border-strong')
   const { surface, accent } = paint
-  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near, sky } = m
+  const { nodes, ends, nearLines, pos, view, match, light, hovered, selected, near, sky } = m
+  // A star is alight when the search lights it at a half or more.
+  const at = (i) => (light ? light[i] : 1)
+  const alight = (i) => Boolean(match[i]) && at(i) >= 0.5
   const sx = (i) => pos.x[i] * view.k + view.tx
   const sy = (i) => pos.y[i] * view.k + view.ty
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -78,7 +84,7 @@ export function drawMap(canvas, m) {
     ctx.globalAlpha = near ? (lit ? 0.6 : 0.06) : lit ? 0.42 : 0.05
     ctx.beginPath()
     for (const [a, b] of pairs) {
-      if (Boolean(match[a] && match[b]) !== lit) continue
+      if ((alight(a) && alight(b)) !== lit) continue
       ctx.moveTo(sx(a), sy(a))
       ctx.lineTo(sx(b), sy(b))
     }
@@ -91,7 +97,7 @@ export function drawMap(canvas, m) {
     ctx.setLineDash([3, 3])
     ctx.beginPath()
     for (let i = 0; i < nodes.length; i++) {
-      if (!nodes[i].stubs || !match[i]) continue
+      if (!nodes[i].stubs || !alight(i)) continue
       const len = Math.hypot(pos.x[i], pos.y[i]) || 1
       const ux = pos.x[i] / len
       const uy = pos.y[i] / len
@@ -108,7 +114,7 @@ export function drawMap(canvas, m) {
     const r = radiusOf(n)
     const X = sx(i)
     const Y = sy(i)
-    ctx.globalAlpha = match[i] ? 1 : 0.12
+    ctx.globalAlpha = match[i] ? at(i) : 0.12
     drawStar(ctx, n, X, Y, r, paint)
     if (RING.has(n.trust_tier)) {
       ctx.lineWidth = 1.25
@@ -420,6 +426,16 @@ function StarMap({ slug }) {
   const nodes = g && Array.isArray(g.nodes) ? g.nodes : []
   const links = g && Array.isArray(g.links) ? g.links : []
   const [query, setQuery] = useState('')
+  // The place is in the address — the star opened, Near and the hops — read
+  // on load and on popstate, written in place at every change, as the Board's
+  // table writes its queries: no history row.
+  const [place, setPlace] = useState(() => readPlace(window.location.search))
+  // The finder's list and its choice, the trail of the stars opened in turn
+  // and the constellation the legend chose.
+  const [listing, setListing] = useState(false)
+  const [choice, setChoice] = useState(0)
+  const [trail, setTrail] = useState(newTrail)
+  const [constellation, setConstellation] = useState(null)
   // The route opens in 3D; the flat Map is the second view. A browser that
   // gives no WebGL 2, or loses it, is sent back to it, and the line says why.
   const [space, setSpace] = useState(true)
@@ -434,11 +450,13 @@ function StarMap({ slug }) {
   const [expanded, setExpanded] = useState(false)
   const [layout, setLayout] = useState(null) // {x, y}: the stars at rest
   const [hovered, setHovered] = useState(-1)
-  const [selected, setSelected] = useState(null)
+  const selected = place.star || null
+  const hops = place.hop
   const [, setStamp] = useState(0)
   // What joins the stars: the links until a choice says the near edges. One
   // kind of line is on the canvas at a time.
-  const [kind, setKind] = useState('links')
+  // The kind of line stands in the address: near=1 chooses Near.
+  const kind = place.near ? 'near' : 'links'
   // The near edges, once read: kept for the link graph they belong to, so a
   // link graph read again reads them again — and for no other reason.
   const [held, setHeld] = useState(null)
@@ -449,6 +467,24 @@ function StarMap({ slug }) {
   const drag = useRef(null)
   const pendingClick = useRef(null)
   const bump = () => setStamp((n) => n + 1)
+  const placeRef = useRef(place)
+  const trailRef = useRef(trail)
+  const constellationRef = useRef(constellation)
+  const queryRef = useRef(query)
+  const findRef = useRef(null)
+  const flight = useRef(null) // a star to fly to when the graph comes to rest
+  const phaseAt = useRef(null)
+  const focused = useRef(undefined) // the constellation the scene lights
+  constellationRef.current = constellation
+  queryRef.current = query
+  // writePlace is the place after a change: the address in place, then the page.
+  const writePlace = (patch) => {
+    const next = { ...placeRef.current, ...patch }
+    const search = placeSearch(next)
+    window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`)
+    placeRef.current = next
+    setPlace(next)
+  }
 
   // The line's ends, by index.
   const ends = useMemo(() => {
@@ -499,7 +535,7 @@ function StarMap({ slug }) {
     )
   }
   const choose = (to) => {
-    setKind(to)
+    writePlace({ near: to === 'near' })
     if (to === 'near' && !near) readNear()
   }
   // A star's lines as text, for its reader: where they go and where they come
@@ -515,10 +551,15 @@ function StarMap({ slug }) {
     }
     return { to: [...to].sort(), from: [...from].sort() }
   }, [links, selected])
-  const match = useMemo(() => {
-    const s = query.trim().toLowerCase()
-    return nodes.map((n) => !s || String(n.title || '').toLowerCase().includes(s) || String(n.path || '').toLowerCase().includes(s))
-  }, [nodes, query])
+  const match = useMemo(() => searchOf(nodes, query), [nodes, query])
+  // The finder's list — the most linked of the matches first — and what each
+  // star is drawn at on the flat Map.
+  const matches = useMemo(() => matchesOf(nodes, query), [nodes, query])
+  const light = useMemo(
+    () => lightOf(nodes.length, onCanvas, { selected: selectedIndex, hops, chosen: constellation ? [...constellation.stars] : null }),
+    [nodes.length, onCanvas, selectedIndex, hops, constellation],
+  )
+  const listed = listing && query.trim() !== ''
   const types = useMemo(() => {
     const seen = new Map()
     for (const n of nodes) seen.set(n.type, (seen.get(n.type) || 0) + 1)
@@ -529,7 +570,19 @@ function StarMap({ slug }) {
   const three = space && !fallback
   // What the last render holds of the graph, the lines, the search and the
   // selection: the scene is asked through it when its chunk has arrived.
-  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match, selected: selectedIndex, names: constellationNames, constellations }
+  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match, selected: selectedIndex, names: constellationNames, constellations, hops, constellation }
+  // flyTo frames a star and its one-hop neighbours over the lines on the
+  // canvas — the 3D view's alone: the flat Map does not move. A graph still
+  // assembling takes the flight at its rest.
+  const flyTo = (path) => {
+    if (!path || !three) return
+    if (!scene.current?.frame || phaseAt.current !== 'rest') {
+      flight.current = path
+      return
+    }
+    const i = latest.current.nodes.findIndex((n) => n.path === path)
+    if (i >= 0) scene.current.frame(reach(latest.current.lines, i))
+  }
   const drawn = nodes.length > 0
   useEffect(() => {
     const syncSize = () => setExpanded(Boolean(document.fullscreenElement) && document.fullscreenElement === container.current)
@@ -557,11 +610,18 @@ function StarMap({ slug }) {
         const syncMotion = () => engine.motion(!preference.matches)
         engine = createGraph(canvasRef.current, layer.current, {
           onHover: setHovered,
-          onOpen: (i) => {
-            setHovered(-1)
-            setSelected(i < 0 ? null : (nodes[i]?.path ?? null))
+          // A click on a star opens the reader, and the camera does not move.
+          onOpen: (i) => show(i < 0 ? null : (nodes[i]?.path ?? null), null, false),
+          onPhase: (at) => {
+            setPhase(at)
+            phaseAt.current = at
+            // A star read from the address is flown to when the graph comes to rest.
+            if (at === 'rest' && flight.current) {
+              const path = flight.current
+              flight.current = null
+              flyTo(path)
+            }
           },
-          onPhase: setPhase,
           progress: (f) => {
             if (progressRef.current) progressRef.current.textContent = `${Math.min(99, Math.round(100 * f))} %`
           },
@@ -578,6 +638,7 @@ function StarMap({ slug }) {
         engine.constellations?.(now.names, now.constellations)
         engine.match(now.match)
         engine.select(now.selected)
+        engine.hops(now.hops)
         syncMotion()
         preference.addEventListener('change', syncMotion)
         engine.untie = () => preference.removeEventListener('change', syncMotion)
@@ -589,6 +650,9 @@ function StarMap({ slug }) {
       engine?.untie?.()
       engine?.dispose()
       scene.current = null
+      focused.current = undefined
+      flight.current = null
+      phaseAt.current = null
     }
   }, [drawn, three, nodes, ends])
   useEffect(() => {
@@ -598,7 +662,53 @@ function StarMap({ slug }) {
     scene.current.constellations?.(now.names, now.constellations)
     scene.current.match(now.match)
     scene.current.select(now.selected)
+    scene.current.hops?.(now.hops)
+    if (now.constellation !== focused.current) {
+      // A constellation chosen lights its stars; its flight is the legend's own.
+      focused.current = now.constellation
+      scene.current.focus?.(now.constellation ? [...now.constellation.stars] : null)
+    }
   })
+  // The address is read again on popstate, and the star it names is flown to.
+  useEffect(() => {
+    const onPop = () => {
+      const before = placeRef.current.star
+      const next = readPlace(window.location.search)
+      placeRef.current = next
+      setPlace(next)
+      if (next.star && next.star !== before) flyTo(next.star)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [drawn, three])
+  // A star the base no longer draws is dropped from the address.
+  useEffect(() => {
+    const star = placeRef.current.star
+    if (g && star && !nodes.some((n) => n.path === star)) writePlace({ star: '' })
+  }, [g, nodes])
+  // `/` focuses the finder when no field has the focus; Esc clears the choice
+  // — a constellation, then the hops — then the query. The finder's own Esc
+  // closes its list and clears the query.
+  useEffect(() => {
+    const onKey = (e) => {
+      const t = e.target
+      const field = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      if (e.key === '/' && !field) {
+        e.preventDefault()
+        findRef.current?.focus()
+        setListing(true)
+      } else if (e.key === 'Escape' && t !== findRef.current) {
+        if (constellationRef.current) clearConstellation()
+        else if (placeRef.current.hop) writePlace({ hop: 0 })
+        else if (queryRef.current) {
+          setQuery('')
+          setListing(false)
+        }
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [drawn, three])
   const expand = async () => {
     try {
       if (expanded) await document.exitFullscreen()
@@ -681,7 +791,7 @@ function StarMap({ slug }) {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !layout || three || nodes.length !== layout.x.length) return
-    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex, sky })
+    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, light, hovered, selected: selectedIndex, sky })
   })
 
   // The wheel zooms about the pointer; a passive listener cannot keep the
@@ -781,8 +891,7 @@ function StarMap({ slug }) {
     const i = pendingClick.current
     pendingClick.current = null
     if (i === null) return
-    setHovered(-1)
-    setSelected(i < 0 ? null : nodes[i]?.path ?? null)
+    show(i < 0 ? null : (nodes[i]?.path ?? null), null, false)
   }
   // A pointer the browser cancels — or takes the capture from — ends its
   // drag and selects nothing; a record left behind would refuse the next press.
@@ -817,8 +926,65 @@ function StarMap({ slug }) {
     bump()
   }
   const close = () => {
-    setSelected(null)
+    show(null, null, false)
     if (canvasRef.current) canvasRef.current.focus()
+  }
+  // show is the way a star is opened: the reader at once, the place in the
+  // address and — unless the canvas was clicked — a flight in the 3D view.
+  // `walked` is the trail after it: the same trail when the canvas was
+  // clicked, the step's own when Back or Forward walks it.
+  const show = (path, walked, fly) => {
+    setHovered(-1)
+    if (walked && walked !== trailRef.current) {
+      trailRef.current = walked
+      setTrail(walked)
+    }
+    writePlace({ star: path || '' })
+    if (fly) flyTo(path)
+  }
+  // openStar is every other way: a match of the finder, a row of the list,
+  // the picker, an end in the reader — the star joins the trail and is flown to.
+  const openStar = (path) => show(path, trailPush(trailRef.current, path), true)
+  const back = () => {
+    const step = trailBack(trailRef.current)
+    if (step) show(step.star, step.trail, true)
+  }
+  const forward = () => {
+    const step = trailForward(trailRef.current)
+    if (step) show(step.star, step.trail, true)
+  }
+  // chooseConstellation frames a constellation and lights its stars, until
+  // All or Esc; the camera returns to the whole galaxy when it is cleared.
+  const chooseConstellation = (g) => {
+    setConstellation(g)
+    scene.current?.frame?.([...g.stars])
+  }
+  const clearConstellation = () => {
+    setConstellation(null)
+    if (three) scene.current?.fit()
+  }
+  const chooseHops = (k) => {
+    writePlace({ hop: k })
+    if (k === 0) clearConstellation()
+  }
+  // pick is a match of the finder opened: the list closes, the query stands.
+  const pick = (i) => {
+    setListing(false)
+    openStar(nodes[i].path)
+  }
+  // The finder's keys: the arrows move the choice, Enter opens it, Esc closes
+  // the list and clears the query. Typing alone moves nothing.
+  const finderKey = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (!matches.length) return
+      setChoice((c) => (c + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+    } else if (e.key === 'Enter') {
+      if (matches[choice] !== undefined) pick(matches[choice])
+    } else if (e.key === 'Escape') {
+      setListing(false)
+      setQuery('')
+    }
   }
 
   const shown = nodes.filter((_, i) => match[i])
@@ -845,10 +1011,41 @@ function StarMap({ slug }) {
       {nodes.length > 0 && (
         <>
           <div className="map-bar">
-            <p className="map-search">
+            <div className="map-search">
               <label htmlFor="map-query">Find</label>
-              <input id="map-query" type="search" value={query} placeholder="A title or a path" onChange={(e) => setQuery(e.target.value)} />
-            </p>
+              <input
+                id="map-query"
+                type="search"
+                role="combobox"
+                aria-expanded={listed}
+                aria-controls="map-matches"
+                aria-autocomplete="list"
+                aria-activedescendant={listed && matches[choice] !== undefined ? `map-match-${choice}` : undefined}
+                ref={findRef}
+                value={query}
+                placeholder="A title or a path"
+                onChange={(e) => {
+                  setQuery(e.target.value)
+                  setChoice(0)
+                  setListing(true)
+                }}
+                onKeyDown={finderKey}
+              />
+              {listed && (
+                <ul id="map-matches" role="listbox" aria-label="Stars that match" className="map-matches" onPointerDown={(e) => e.preventDefault()}>
+                  {matches.length === 0 ? (
+                    <li className="map-match is-none">No star matches</li>
+                  ) : (
+                    matches.map((i, k) => (
+                      <li key={nodes[i].path} id={`map-match-${k}`} role="option" aria-selected={k === choice} className={`map-match${k === choice ? ' is-chosen' : ''}`} onClick={() => pick(i)}>
+                        <span className="map-match-title">{nodes[i].title || '—'}</span>
+                        <span className="mono map-match-path">{nodes[i].path}</span>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              )}
+            </div>
             <div className="seg" role="group" aria-label="View">
               <button type="button" className="seg-btn" aria-pressed={three} onClick={() => { setFallback(null); setSpace(true) }}>3D</button>
               <button type="button" className="seg-btn" aria-pressed={!three} onClick={() => setSpace(false)}>Map</button>
@@ -868,6 +1065,21 @@ function StarMap({ slug }) {
               </button>
               <button type="button" className="seg-btn" aria-pressed={kind === 'near'} onClick={() => choose('near')}>
                 Near
+              </button>
+            </div>
+            <div className="seg" role="group" aria-label="How far an opened star lights its neighbourhood">
+              {HOPS.map((k) => (
+                <button key={k} type="button" className="seg-btn" aria-pressed={hops === k} onClick={() => chooseHops(k)}>
+                  {k === 0 ? 'All' : k === 1 ? '1 hop' : '2 hops'}
+                </button>
+              ))}
+            </div>
+            <div className="map-trail" role="group" aria-label="The stars opened in turn">
+              <button type="button" className="btn btn-quiet" onClick={back} disabled={!trailBack(trail)}>
+                Back
+              </button>
+              <button type="button" className="btn btn-quiet" onClick={forward} disabled={!trailForward(trail)}>
+                Forward
               </button>
             </div>
           </div>
@@ -895,11 +1107,22 @@ function StarMap({ slug }) {
                 </li>
               )
             )}
-            {three && constellations.length > 0 && (
+            {constellations.length > 0 && (
               <li className="map-constellations">
                 <span className="map-key map-key-haze" style={{ '--haze-hue': sky.hue }} aria-hidden="true" /> {constellations.length} constellation
-                {constellations.length === 1 ? '' : 's'}: {constellations.slice(0, CONSTELLATION_IN_LEGEND).map((g) => `${constellationNames[g.id]} · ${g.size}`).join('; ')}
-                {constellations.length > CONSTELLATION_IN_LEGEND ? `; … and ${constellations.length - CONSTELLATION_IN_LEGEND} more` : ''}
+                {constellations.length === 1 ? '' : 's'}:{' '}
+                {constellations.slice(0, CONSTELLATION_IN_LEGEND).map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className="map-constellation"
+                    aria-pressed={constellation?.id === g.id}
+                    onClick={() => (constellation?.id === g.id ? clearConstellation() : chooseConstellation(g))}
+                  >
+                    {constellationNames[g.id]} · <span className="num">{g.size}</span>
+                  </button>
+                ))}
+                {constellations.length > CONSTELLATION_IN_LEGEND ? ` … and ${constellations.length - CONSTELLATION_IN_LEGEND} more` : ''}
               </li>
             )}
             {types.map(([type, count]) => (
@@ -935,7 +1158,7 @@ function StarMap({ slug }) {
                 ref={canvasRef}
                 className={three ? 'map-canvas graph-canvas' : 'map-canvas'}
                 tabIndex={0}
-                aria-label={`${three ? 'Graph' : 'Map'} of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. ${three ? 'Arrow keys orbit; Shift with an arrow pans.' : 'Arrow keys pan.'} Plus and minus zoom. Home fits. ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
+                aria-label={`${three ? 'Graph' : 'Map'} of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. ${three ? 'Arrow keys orbit; Shift with an arrow pans.' : 'Arrow keys pan.'} Plus and minus zoom. Home fits. Slash finds a star. ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
@@ -952,10 +1175,7 @@ function StarMap({ slug }) {
                   aria-label="Open a note"
                   value={match[selectedIndex] ? selected : ''}
                   disabled={!shown.length}
-                  onChange={e => {
-                    setHovered(-1)
-                    setSelected(e.target.value || null)
-                  }}
+                  onChange={e => openStar(e.target.value || null)}
                 >
                   <option value="">{shown.length ? 'Choose a note' : 'No matching notes'}</option>
                   {shown.map(n => (
@@ -1005,7 +1225,7 @@ function StarMap({ slug }) {
                 lines={lines}
                 nearest={nearest}
                 onClose={close}
-                onOpen={setSelected}
+                onOpen={openStar}
                 onBrowse={walker.openedBy({ kind: 'map', slug, back: `/map/${enc(slug)}` })}
               />
             )}
@@ -1038,7 +1258,7 @@ function StarMap({ slug }) {
                   {shown.map((n) => (
                     <tr key={n.path}>
                       <td>
-                        <button type="button" className="map-open mono" onClick={() => setSelected(n.path)}>
+                        <button type="button" className="map-open mono" onClick={() => openStar(n.path)}>
                           {n.path}
                         </button>
                       </td>
