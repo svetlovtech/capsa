@@ -27,6 +27,7 @@ const KINDS = [
   'concept.put', 'concept.edit', 'concept.deprecate', 'concept.delete',
   'task.create', 'task.claim', 'task.complete', 'task.fail', 'task.release', 'task.cancel', 'task.reopen', 'task.reorder',
   'bundle.import', 'bundle.delete',
+  'plugin.enable', 'plugin.disable',
 ]
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const ROWS_SHOWN = 50

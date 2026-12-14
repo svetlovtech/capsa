@@ -26,7 +26,7 @@ const sections = [
   { path: '/', label: 'Today' },
   { path: '/search', label: 'Search' },
   { path: '/browse', label: 'Memory', screens: [{ path: '/browse' }, { path: '/map' }, { path: '/hygiene' }] },
-  { path: '/board', label: 'Tasks' },
+  { path: '/board', label: 'Tasks', plugin: 'tasks' },
   { path: '/logs', label: 'Activity', screens: [{ path: '/logs' }, { path: '/pulse' }, { path: '/replay' }, { path: '/journal' }] },
   { path: '/state', label: 'System', screens: [{ path: '/state' }, { path: '/tokens' }] },
   { path: '/api', label: 'API' },
@@ -37,9 +37,9 @@ const groups = [
   { label: 'Administration', paths: ['/state', '/api'] },
 ]
 
-const admin = { login: 'avery', role: 'admin' }
-const owner = { login: 'blake', role: 'user', bases: [{ slug: 'atlas', level: 'owner' }, { slug: 'boreas', level: 'read' }] }
-const reader = { login: 'casey', role: 'user', bases: [{ slug: 'atlas', level: 'read' }] }
+const admin = { login: 'avery', role: 'admin', plugins: ['tasks'] }
+const owner = { login: 'blake', role: 'user', bases: [{ slug: 'atlas', level: 'owner' }, { slug: 'boreas', level: 'read' }], plugins: ['tasks'] }
+const reader = { login: 'casey', role: 'user', bases: [{ slug: 'atlas', level: 'read' }], plugins: ['tasks'] }
 
 test('an administrator’s rail is every section, in the table’s order', () => {
   assert.deepEqual(
@@ -52,7 +52,7 @@ test('an administrator’s rail is every section, in the table’s order', () =>
 
 test('a user’s rail is the sections in which they work, whatever their level', () => {
   // The level is on a grant, not on the user: an owner's rail is a reader's.
-  for (const me of [owner, reader, { login: 'drew', role: 'user' }]) {
+  for (const me of [owner, reader, { login: 'drew', role: 'user', plugins: ['tasks'] }]) {
     assert.deepEqual(
       sectionsFor(me, sections, groups).map((section) => section.path),
       ['/', '/search', '/browse', '/board', '/logs'],
@@ -61,6 +61,18 @@ test('a user’s rail is the sections in which they work, whatever their level',
   assert.equal(isAdmin(admin), true)
   assert.equal(isAdmin(owner), false)
   assert.equal(isAdmin(null), false)
+})
+
+test('a section of a plugin that is off is in no rail, and its route lands on the first screen', () => {
+  const off = { ...admin, plugins: [] }
+  const paths = ['/', '/search', '/browse', '/logs', '/state', '/api']
+  assert.deepEqual(sectionsFor(off, sections, groups).map((section) => section.path), paths)
+  assert.equal(landsOn('/board', off, sections, groups), '/', 'the rule that stands: the first screen shown')
+  // A plugin /me does not name at all (an answer without the field) is off alike.
+  const { plugins, ...bare } = admin
+  assert.deepEqual(sectionsFor(bare, sections, groups).map((section) => section.path), paths)
+  // A section of no plugin is never dropped.
+  assert.equal(sectionsFor(off, sections, groups).some((section) => section.path === '/browse'), true)
 })
 
 test('the first screen is the first of the rail: Today for every role', () => {
