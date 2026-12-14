@@ -12,7 +12,9 @@
 # scripts/smoke.sh pin (PostgreSQL 17 with pgvector and pg_textsearch); the
 # three lines move together. The server's binary is built as Dockerfile builds
 # it — the same stage and the same pin — and nothing else is added: no
-# supervisor, no shell but the base's own. The entrypoint starts the two
+# supervisor, no shell but the base's own, and the root certificates, the one
+# addition: every HTTPS call the server makes verifies against them, and the
+# build refuses an image without them. The entrypoint starts the two
 # (docker/standalone-entrypoint.sh). The image holds no key and mounts no
 # volume of its own: the cluster is the base's $PGDATA.
 
@@ -58,6 +60,23 @@ LABEL org.opencontainers.image.title="capsa-standalone" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.base.digest="${CAPSA_PG_DIGEST}" \
       org.opencontainers.image.base.name="ghcr.io/svetlovtech/capsa-pg"
+
+# The root certificates. The base image holds the snakeoil pair alone in
+# /etc/ssl/certs and no public root, so no HTTPS call verified: the embeddings
+# endpoint was not reached, and a search fell back to the words. ssl-cert
+# stays: PostgreSQL's own packages depend on it. The version is the base's
+# distribution, never a pin: a new root, or one withdrawn, reaches the image
+# as the distribution ships it, at every build.
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# The build refuses an image without the roots. The bundle holds about 150
+# certificates as the base ships them; 100 is the floor — under it the store
+# is a broken one. An empty or a missing bundle fails the build here.
+RUN test -s /etc/ssl/certs/ca-certificates.crt \
+    && test "$(grep -c 'BEGIN CERTIFICATE' /etc/ssl/certs/ca-certificates.crt)" -ge 100
 
 # The third-party notices (scripts/thirdparty.sh --notices), when the
 # checkout holds one: the release workflow generates it before the build. The
