@@ -5,8 +5,8 @@ import './switcher.css'
 // the rail gives each one name: the switcher is its links under the lede,
 // each with the screen's own name (the heading keeps it too), the one the
 // route opens marked. Activity is four — The feed, Pulse, Replay and
-// Journal; System is three. A section's route is its first screen's; the
-// others stand beside it, and the rail marks the section on any of them
+// Journal; System is four — State, Tokens, Users and Plugins. A section's route is its first screen's;
+// the others stand beside it, and the rail marks the section on any of them
 // (shell.jsx reads these). No path moved: a bookmark of any opens its section.
 // Memory is five — Catalogue, Graph, Hygiene, Bases and Review (DESIGN.md, «Review»).
 export const MEMORY_SCREENS = [
@@ -26,6 +26,7 @@ export const SYSTEM_SCREENS = [
   { path: '/state', label: 'State' },
   { path: '/tokens', label: 'Tokens' },
   { path: '/users', label: 'Users' },
+  { path: '/plugins', label: 'Plugins' },
 ]
 
 // isScreen says whether a route is a screen's own or runs under it
