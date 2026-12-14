@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -906,20 +907,24 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	// The names are the run's own: whatever an earlier test's home left on them is dropped, so the run
 	// meets a server that carries nothing of capsa's.
 	// The names are the run's own: whatever an earlier test's home left on them is dropped, so the run
-	// meets a server that carries nothing of capsa's.
-	_, err = admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
-	require.NoError(t, err)
+	// meets a server that carries nothing of capsa's — the template first: an init stands it as the role's.
+	dropInitNames(t, admin)
 	useSystemd(t, true)
 	home := filepath.Join(t.TempDir(), "home")
 	args := []string{"--home", home, "--database", p.URL, "--login", "owner", "--bundle", bundle, "--slug", "smoke"}
 
+	// The environment names no setting: a base lives in a database of its own by default, and the init stands the
+	// template itself — the role it made may make the database and is refused the extensions — so the import runs.
 	code, out, doc := initRun(t, append([]string{"init"}, args...)...)
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, initModeDatabase, doc.Server.Mode)
 	require.NotNil(t, doc.Database)
 	assert.Equal(t, initDatabaseMade, doc.Database.Status)
+	assert.Equal(t, initTemplateMade, doc.Database.Template)
+	var owner string
+	require.NoError(t, admin.QueryRowContext(t.Context(),
+		`SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1`, store.TemplateDatabase).Scan(&owner))
+	assert.Equal(t, initDatabaseRole, owner, "the role owns the template, and copies it when a base is made")
 	assert.NotEmpty(t, doc.Database.Password, "the role's password, shown once")
 	assert.NotContains(t, out.stderr, doc.Database.Password, "a password is on stderr never")
 	assert.Equal(t, "http://127.0.0.1:8116/admin/", doc.Server.ConsoleURL)
@@ -976,6 +981,7 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	require.NotNil(t, doc.Database)
 	assert.Equal(t, initDatabaseKept, doc.Database.Status, "the installation stood: nothing was made again")
+	assert.Equal(t, initTemplateStood, doc.Database.Template, "the template stood: it is left alone")
 	assert.Empty(t, doc.Database.Password, "the password is kept: there is none to show")
 	assert.True(t, doc.LoginKept)
 	assert.Empty(t, doc.Password, "the login is kept: there is no password to show")
@@ -1089,11 +1095,9 @@ func initDockerReady(t *testing.T) string {
 	t.Cleanup(func() { initGeneratePassword = prev })
 	p := testdb.NewPG(t)
 	admin := p.DB(t)
-	_, err := admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `CREATE ROLE capsa LOGIN PASSWORD '`+initTestPassword+`'`)
+	// The template goes first: a template an init stood is the role's, and a role is dropped once nothing depends on it.
+	dropInitNames(t, admin)
+	_, err := admin.ExecContext(t.Context(), `CREATE ROLE capsa LOGIN PASSWORD '`+initTestPassword+`'`)
 	require.NoError(t, err)
 	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE capsa OWNER capsa`)
 	require.NoError(t, err)
@@ -1113,19 +1117,24 @@ func initDockerReady(t *testing.T) string {
 }
 
 // roleDatabase is a ready database as an administrator leaves it for capsa: both extensions and the ledger in
-// it, owned by a LOGIN role that is not a superuser's. Its connection string is answered — `capsa init
-// --database` reads it, writes nothing on the server, and goes on with the console's login and the tokens.
+// it, owned by a LOGIN role that is not a superuser's and may make a database; and the template a base's own is
+// made from, stood as the documents tell an administrator — its database as the role, which owns it then, the two
+// extensions in it as the superuser. Its connection string is answered — `capsa init --database` reads it, writes
+// nothing on the server, and goes on with the console's login and the tokens.
 func roleDatabase(t *testing.T) string {
 	t.Helper()
 	p := testdb.NewPG(t)
 	admin := p.DB(t)
 	name := "cli_" + p.Name // a role is the server's; the database's name is this test's own
+	dropInitNames(t, admin)
+	t.Cleanup(func() { dropTemplate(t, admin) })
 	_, err := admin.ExecContext(t.Context(),
-		`CREATE ROLE `+name+` LOGIN NOSUPERUSER PASSWORD '`+dsnPassword+`'`)
+		`CREATE ROLE `+name+` LOGIN NOSUPERUSER CREATEDB NOCREATEROLE PASSWORD '`+dsnPassword+`'`)
 	require.NoError(t, err)
 	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE `+name+` OWNER `+name)
 	require.NoError(t, err)
-	// The extensions are a superuser's act, in the database the role owns.
+	// The extensions are a superuser's act, in the database the role owns — and in the template, which the role
+	// makes and is refused the extensions in.
 	adminDSN, err := initAddressAs(p.URL, "", "", name)
 	require.NoError(t, err)
 	adb, err := postgres.Open(adminDSN)
@@ -1139,6 +1148,17 @@ func roleDatabase(t *testing.T) string {
 	require.NoError(t, err)
 	db, err := postgres.Open(dsn)
 	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `CREATE DATABASE `+store.TemplateDatabase+` TEMPLATE template0`)
+	require.NoError(t, err)
+	templateDSN, err := initAddressAs(p.URL, "", "", store.TemplateDatabase)
+	require.NoError(t, err)
+	tdb, err := postgres.Open(templateDSN)
+	require.NoError(t, err)
+	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
+		_, err := tdb.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		require.NoError(t, err)
+	}
+	require.NoError(t, tdb.Close())
 	schema, err := postgres.Schema()
 	require.NoError(t, err)
 	require.NoError(t, postgres.Apply(t.Context(), db, schema))

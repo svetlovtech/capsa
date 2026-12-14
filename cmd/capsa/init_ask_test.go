@@ -497,10 +497,8 @@ func TestInitSetupOnAnExistingServer(t *testing.T) {
 	clearSettings(t)
 	p := testdb.NewPG(t)
 	admin := p.DB(t)
-	_, err := admin.ExecContext(t.Context(), `DROP DATABASE IF EXISTS capsa WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS capsa`)
-	require.NoError(t, err)
+	// The names are the run's own: whatever an earlier test's home left on them is dropped, the template first.
+	dropInitNames(t, admin)
 	parsed, err := url.Parse(p.URL)
 	require.NoError(t, err)
 	_, port, err := net.SplitHostPort(parsed.Host)

@@ -546,6 +546,9 @@ func TestLintDirectoryHygiene(t *testing.T) {
 // holds no lease: a fix that would change a claimed task is refused, exit 1.
 func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	clearSettings(t)
+	// The home alone: the worker claims the task through a service on the home's store, where the base lives with the
+	// setting off.
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
 	st, _, dsn := teststore.StoreOnDB(t)
 	t.Setenv(envDatabaseURL, dsn)
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))

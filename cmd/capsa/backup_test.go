@@ -19,6 +19,9 @@ import (
 // what was backed up — a bundle exported from the source and from the restored database is the same, byte for byte.
 func TestBackupAndRestoreCommands(t *testing.T) {
 	clearSettings(t)
+	// The home alone: with the setting off every base lives in it, and the archive names one database. A base in a
+	// database of its own is the next test's.
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
 	smoke, err := filepath.Abs("../../testdata/smoke")
 	require.NoError(t, err)
 	from := extendedDatabase(t)
@@ -125,7 +128,9 @@ func TestBackupAndRestoreCommandsWithABaseInItsOwnDatabase(t *testing.T) {
 	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
 	t.Setenv(envDatabaseURL, from.URL)
 	admin := from.DB(t)
-	// The template as a start stands it: made with the two extensions, and brought to the head by one open.
+	// The template as a start stands it: made with the two extensions, and brought to the head by one open. Whatever
+	// an earlier test left of it is dropped first, so the run meets a server without one whatever tests were chosen.
+	dropTemplate(t, admin)
 	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE capsa_template TEMPLATE template0`)
 	require.NoError(t, err)
 	t.Cleanup(func() {

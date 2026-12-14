@@ -132,6 +132,8 @@ func TestIndexMakesTheSearchStatisticsFresh(t *testing.T) {
 // refusal, never a name — and exits 0: the import is done.
 func TestImportAnswersDeniedStatisticsAndExitsZero(t *testing.T) {
 	clearSettings(t)
+	// The home alone: the role's grants are on the home's tables, where the base lives with the setting off.
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
 	smoke := smokeBundle(t) // before the first runArgs: each call changes the working directory
 	// The store is opened at the shipped width first, so the vector index stands: the role's start
 	// finds it and builds nothing — the refusal is the ANALYZE's alone.

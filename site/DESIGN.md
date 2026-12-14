@@ -15,6 +15,16 @@ One chat records a decision. Another finds the source. The three notes under
 - The old playground URL redirects to the galaxy in the page.
 - Installation offers a prompt for an agent and the manual path. Keep commands
   consistent with the README and link to the maintained installation guide.
+- “How it works” is one picture: the assistant, capsa and PostgreSQL 17 in a
+  row, with a folder or a vault, documents and the console under capsa. It is
+  a single inline SVG with real text, the page’s colours and no style
+  attribute; under it stand the README’s three reasons in three columns. The
+  menu’s “How it works” leads here. “What was measured” is a strip of three
+  figures, each with its day and a link to the page that states it. Never
+  round a figure anew and never print one that `docs/benchmark.md` or the
+  README does not state: a test holds them. The features and the questions
+  say what the product does today — documents, a folder or an Obsidian vault,
+  tasks with a lease — and answer the person who does not write code.
 
 ## Knowledge galaxy
 

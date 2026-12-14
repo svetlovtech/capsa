@@ -471,6 +471,9 @@ func TestImportAnswersOneDocumentWhenItsIndexingStepFails(t *testing.T) {
 // waits for a lease; a prune that loses the directory's file counts it `kept_native`. Exit 0 all along.
 func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	clearSettings(t)
+	// The home alone: the worker claims the task through a service on the home's store, where the base lives with the
+	// setting off.
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
 	st, _, dsn := teststore.StoreOnDB(t)
 	t.Setenv(envDatabaseURL, dsn)
 	root := t.TempDir()
