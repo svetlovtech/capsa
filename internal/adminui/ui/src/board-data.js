@@ -51,6 +51,9 @@ export function merge(answers) {
 
 const moment = (at) => Date.parse(at ?? '') || 0
 
+// count is a figure on the page: the English thousands, a dash for what is not a number.
+export const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
+
 export const laneOf = (board, lane) => (board?.lanes ?? []).find((l) => l.lane === lane) ?? { lane, count: 0, cards: [], more: false }
 
 export const countOf = (board, lane) => laneOf(board, lane).count
