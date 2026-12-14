@@ -25,8 +25,11 @@ type BundleInfo struct {
 	Pending int `json:"pending_chunks"`
 	// Chunks is every chunk of the bundle; Indexed those with a vector of the
 	// configured identity — «chunks indexed of all» is the pair.
-	Chunks   int64           `json:"chunks"`
-	Indexed  int64           `json:"indexed"`
+	Chunks  int64 `json:"chunks"`
+	Indexed int64 `json:"indexed"`
+	// Links is the bundle's edges: how many links leave its concepts for another, whoever made the link — what
+	// the import reports as `edges`. A near edge of meaning is not a link and is not counted.
+	Links    int64           `json:"links"`
 	Settings json.RawMessage `json:"settings"`
 	// CreatedAt is the server's time of bundle.create (or of the import that made it).
 	CreatedAt time.Time `json:"created_at"`
@@ -45,7 +48,7 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	for i := range rows {
 		r := &rows[i]
 		out = append(out, BundleInfo{ID: r.ID, Slug: r.Slug, Title: r.Title, Description: r.Description, OKFVersion: r.OKFVersion,
-			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed,
+			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed, Links: r.Links,
 			Settings: r.Settings, CreatedAt: r.CreatedAt})
 	}
 	return out, nil
@@ -82,7 +85,7 @@ func (s *Service) countsOfOwnBases(ctx context.Context, rows []store.BundleWithC
 			}
 			for k := range own {
 				if own[k].ID == rows[j].ID {
-					rows[j].Concepts, rows[j].Pending, rows[j].Chunks, rows[j].Indexed = own[k].Concepts, own[k].Pending, own[k].Chunks, own[k].Indexed
+					rows[j].Concepts, rows[j].Pending, rows[j].Chunks, rows[j].Indexed, rows[j].Links = own[k].Concepts, own[k].Pending, own[k].Chunks, own[k].Indexed, own[k].Links
 				}
 			}
 		}
