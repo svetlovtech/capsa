@@ -40,12 +40,16 @@ const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go
 // lightness and chroma are the canvas's tokens, so the dark mode is drawn,
 // not inverted. One kind of line is drawn: the links, or — near — the near
 // edges, in the muted ink, thinner than a link, and none leaves the canvas.
-function drawMap(canvas, m) {
+// The paint asks whether the canvas's context stands before anything is
+// touched: a canvas gives one kind of context, and the one the 3D view drew
+// on gives no other — the flat Map is painted on a canvas of its own.
+export function drawMap(canvas, m) {
   const dpr = window.devicePixelRatio || 1
   const w = canvas.width / dpr
   const h = canvas.height / dpr
   if (w < 1 || h < 1) return
   const ctx = canvas.getContext('2d')
+  if (!ctx) return
   const paint = starPaint(ctx)
   const fg = tokenOf(canvas, '--color-fg')
   const muted = tokenOf(canvas, '--color-muted')
@@ -386,6 +390,20 @@ function MapHead({ admin }) {
 
 // StarMap is /map/<slug>: the canvas — the graph in 3D or the flat map — its
 // bar (the question is the view's lede), the legend, and the list.
+// The line that says why the flat Map stands in for the 3D view.
+export function FallbackLine({ reason }) {
+  if (!reason) return null
+  return (
+    <p className="state" role="status">
+      {reason === 'lost'
+        ? 'The graphics context was lost; the flat map is drawn instead.'
+        : reason === 'chunk'
+          ? 'The graph could not be loaded; the flat map is drawn instead.'
+          : 'The graph needs WebGL 2, which this browser does not give; the flat map is drawn instead.'}
+    </p>
+  )
+}
+
 function StarMap({ slug }) {
   const q = useGraph(slug)
   const bundles = useBundles()
@@ -491,7 +509,7 @@ function StarMap({ slug }) {
   latest.current = { nodes, ends, lines: showNear ? nearLines : ends, near: showNear, match, selected: selectedIndex }
   const drawn = nodes.length > 0
   useEffect(() => {
-    const syncSize = () => setExpanded(document.fullscreenElement === container.current)
+    const syncSize = () => setExpanded(Boolean(document.fullscreenElement) && document.fullscreenElement === container.current)
     setCanExpand(!!document.fullscreenEnabled)
     syncSize()
     document.addEventListener('fullscreenchange', syncSize)
@@ -789,15 +807,7 @@ function StarMap({ slug }) {
   return (
     <View title={`${three ? 'Graph' : 'Map'} · ${slug}`}>
       <p className="lede">Choose a star to read the note. Links show references. Near shows semantic neighbours when embeddings are ready.</p>
-      {fallback && (
-        <p className="state" role="status">
-          {fallback === 'lost'
-            ? 'The graphics context was lost; the flat map is drawn instead.'
-            : fallback === 'chunk'
-              ? 'The graph could not be loaded; the flat map is drawn instead.'
-              : 'The graph needs WebGL 2, which this browser does not give; the flat map is drawn instead.'}
-        </p>
-      )}
+      <FallbackLine reason={fallback} />
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {!bundles.error && <Switcher slug={slug} bundles={bundles.data} />}
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
@@ -883,6 +893,7 @@ function StarMap({ slug }) {
           <div ref={container} className={`map-split${star ? ' has-reader' : ''}`}>
             <div className="map-stage">
               <canvas
+                key={three ? 'graph' : 'map'}
                 ref={canvasRef}
                 className={three ? 'map-canvas graph-canvas' : 'map-canvas'}
                 tabIndex={0}
