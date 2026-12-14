@@ -265,7 +265,12 @@ func TestRunRestrictsItsSearchToTheBundle(t *testing.T) {
 	own, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: slugEvaltest, Mode: ModeFTS, NoImport: true, Restrict: true, Actor: nameTest})
 	require.NoError(t, err)
 	assert.True(t, own.Arm.Restricted)
-	assert.Equal(t, every.Metrics, own.Metrics, "the gold is the bundle's own: its restriction changes no figure here")
+	for id, r := range own.Rank {
+		require.Positive(t, r)
+		assert.GreaterOrEqual(t, every.Rank[id], r, "the foreign copies can take earlier places")
+		assert.Empty(t, own.raw[id].OtherBundles)
+		assert.NotEmpty(t, every.raw[id].OtherBundles)
+	}
 	require.NotEmpty(t, rec.bundles)
 	for _, limited := range rec.bundles {
 		assert.Equal(t, []string{bundles[i].ID}, limited, "the bundle's id is the search's restriction")
