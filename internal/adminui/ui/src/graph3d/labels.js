@@ -8,9 +8,15 @@
 // canvas and no labelled star stands within a label's height of it: the core
 // is not crowded. The most linked star is the one hub named whatever the
 // crowd around it: a graph at rest names its centre. A star a search dimmed is
-// named by no label.
+// named by no label. A constellation is named after the hubs, at rest alone:
+// the six biggest, each at the centre of its stars, and only while its radius
+// on the canvas is forty pixels or more and its hub is not dimmed; its name
+// keeps clear of every label, of the card and of the edge, and stands or is
+// dropped — it is not moved aside.
 
 export const HUB_LABELS = 8
+export const CONSTELLATION_LABELS = 6
+export const CONSTELLATION_RADIUS = 40 // a constellation's radius on the canvas, in pixels, under which it is not named
 export const LABEL_MIN = 6 // a star's radius on the canvas, in pixels
 export const LABEL_HEIGHT = 16
 export const CARD_HEIGHT = 58
@@ -40,8 +46,11 @@ export function cardAt(x, y, r, w, h, width, height) {
 // selected one and its neighbours, and the search's matches. measure gives a
 // title's width; card is the hovered star's box when one is hovered. It
 // answers the labels that stand, in their order of claim, and the card's
-// place. A star behind the camera is nowhere.
-export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, width, height, measure, card = null }) {
+// place. A star behind the camera is nowhere. constellations are the
+// communities as the canvas sees them — their hub, the centre's x and y, the
+// radius on the canvas, the distance of the centre and the width of the name
+// — the biggest first; their labels come last, at rest alone.
+export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, width, height, measure, card = null, constellations = [] }) {
   const taken = []
   let box = null
   if (hovered >= 0 && card && screen[hovered * 4 + 3] > 0) {
@@ -80,5 +89,18 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
       if (labels.length >= HUB_LABELS) break
       claim(i, 'hub', rank === 0)
     }
+  if (hovered < 0 && selected < 0) {
+    let named = 0
+    for (const c of constellations) {
+      if (named >= CONSTELLATION_LABELS) break
+      if (!(c.d > 0) || !(c.r >= CONSTELLATION_RADIUS)) continue
+      if (match && !match[c.hub]) continue
+      const b = { x: c.x - c.w / 2, y: c.y - LABEL_HEIGHT / 2, w: c.w, h: LABEL_HEIGHT }
+      if (!inside(b, width, height) || taken.some((t) => over(b, t))) continue
+      taken.push(b)
+      labels.push({ hub: c.hub, kind: 'constellation', ...b })
+      named++
+    }
+  }
   return { labels, card: box }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CARD_HEIGHT, CARD_MIN_WIDTH, HUB_LABELS, LABEL_HEIGHT, LABEL_MIN, cardAt, placeLabels } from '../../src/graph3d/labels.js'
+import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_LABELS, CONSTELLATION_RADIUS, HUB_LABELS, LABEL_HEIGHT, LABEL_MIN, cardAt, placeLabels } from '../../src/graph3d/labels.js'
 
 // Twelve stars in a row, ten pixels wide on the canvas, a hundred apart.
 const N = 12
@@ -93,4 +93,49 @@ test('the hovered star\'s card stands beside it, inside the canvas, on the left 
   const out = placeLabels({ screen: new Float32Array([100, 200, 10, 50, 150, 200, 10, 50]), width: 1000, height: 400, measure: () => 40, hovered: 0, selected: 1, kin: [1], card: { w, h: CARD_HEIGHT } })
   assert.deepEqual([out.card.x, out.card.y], [116, 171])
   assert.equal(of(out, 1), undefined, 'a label gives way to the card')
+})
+
+// A constellation is named at rest alone, after the hubs: the six biggest,
+// at the centre of its stars, while its radius on the canvas is forty pixels
+// or more and its hub is not dimmed. Its name keeps clear of every label, of
+// the card and of the edge — or is dropped: it is not moved aside.
+const sky = [700, 700, 200, 80, 60] // a constellation: its hub, the centre's x and y, the radius, the distance
+const seen = (...rest) => rest.map(([hub, x, y, r, d = 60]) => ({ hub, x, y, r, d, w: 120 }))
+
+test('a constellation is named at rest after the hubs, and by no hover or selection', () => {
+  const rest = placeLabels({ ...wide(1400), hubs: [0, 1, 2], constellations: seen(sky) })
+  assert.deepEqual(rest.labels.filter((l) => l.i !== undefined).map((l) => l.i), [0, 1, 2], 'the hubs first')
+  const name = rest.labels.at(-1)
+  assert.equal(name.kind, 'constellation')
+  assert.equal(name.hub, 700)
+  assert.deepEqual([name.x, name.y, name.w, name.h], [700 - 60, 200 - LABEL_HEIGHT / 2, 120, LABEL_HEIGHT], 'at the centre of its stars')
+  const noConstellation = (out) => assert.equal(out.labels.filter((l) => l.kind === 'constellation').length, 0)
+  noConstellation(placeLabels({ ...wide(1400), constellations: seen(sky), hovered: 3 }))
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen(sky), hovered: 3 }).labels.length, 0, 'not under a hover')
+  const picked = placeLabels({ ...wide(1400), constellations: seen(sky), selected: 3, kin: [4] })
+  assert.deepEqual(picked.labels.map((l) => l.i), [3, 4], 'not under a selection: the selected and its neighbours alone')
+})
+
+test('a constellation is not named under forty pixels, nor dimmed, nor over a label, nor off the edge; six at the most', () => {
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen([700, 700, 200, CONSTELLATION_RADIUS - 0.01]) }).labels.length, 0, 'a small far cluster is not named')
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen([700, 700, 200, CONSTELLATION_RADIUS]) }).labels.length, 1, 'forty pixels is named')
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen([700, 700, 200, 80, -1]) }).labels.length, 0, 'a centre behind the camera')
+  const dim = Array.from({ length: N }, () => true)
+  dim[700] = false
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen(sky), match: dim }).labels.length, 0, 'its hub dimmed by a search')
+  // A hub's label stands where the constellation's name would: the name gives way.
+  const under = new Float32Array(N * 4)
+  for (let i = 0; i < N; i++) under.set([100 + i * 100, 200, 10, 50], i * 4)
+  const crowded = placeLabels({ screen: under, width: 1400, height: 400, measure: () => 40, hubs: [6], constellations: seen([700, 700, 200, 80]) })
+  assert.deepEqual(crowded.labels.map((l) => l.i), [6], 'the star is named, the constellation is not')
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen([700, 700, 200, 80], [700, 700, 200, 90]) }).labels.length, 1, 'two names on one place: the first stands')
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen([10, 10, 200, 80]) }).labels.length, 0, 'off the edge')
+  const seven = seen(...Array.from({ length: 7 }, (_, k) => [k, 100 + k * 190, 200, 80]))
+  const six = placeLabels({ ...wide(1400), constellations: seven })
+  assert.deepEqual(six.labels.map((l) => l.hub), [0, 1, 2, 3, 4, 5].slice(0, CONSTELLATION_LABELS), 'the six biggest, in their order')
+  for (const [a, b] of [[0, 1], [1, 2]]) {
+    const p = six.labels[a]
+    const q = six.labels[b]
+    assert.ok(p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y, 'no name over another')
+  }
 })

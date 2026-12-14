@@ -90,6 +90,52 @@ export function ballOf(positions, islands = null) {
   return { centre: [cx, cy, cz], radius: Math.sqrt(far) }
 }
 
+// ballOfStars is the ball of the stars named — a constellation's: their
+// centre and the farthest of them from it — written into `out` (x, y, z and
+// the radius), which the caller keeps, never made here.
+export function ballOfStars(positions, stars, out) {
+  let cx = 0
+  let cy = 0
+  let cz = 0
+  for (let k = 0; k < stars.length; k++) {
+    const o = stars[k] * 3
+    cx += positions[o]
+    cy += positions[o + 1]
+    cz += positions[o + 2]
+  }
+  cx /= stars.length
+  cy /= stars.length
+  cz /= stars.length
+  let far = 0
+  for (let k = 0; k < stars.length; k++) {
+    const o = stars[k] * 3
+    const d = (positions[o] - cx) ** 2 + (positions[o + 1] - cy) ** 2 + (positions[o + 2] - cz) ** 2
+    if (d > far) far = d
+  }
+  out[0] = cx
+  out[1] = cy
+  out[2] = cz
+  out[3] = Math.sqrt(far)
+  return out
+}
+
+// projectBall writes a ball's place on the canvas — x and y of its centre,
+// its radius there and the distance of its centre — from its centre and
+// radius (ballOfStars' four numbers), as project writes a star's. A centre
+// behind the camera keeps a distance that is not positive.
+export function projectBall(ball, matrix, scale, width, height, out) {
+  const e = matrix.elements || matrix
+  const x = ball[0]
+  const y = ball[1]
+  const z = ball[2]
+  const w = e[3] * x + e[7] * y + e[11] * z + e[15]
+  out[0] = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / w + 1) * (width / 2)
+  out[1] = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / w) * (height / 2)
+  out[2] = (ball[3] * scale) / w
+  out[3] = w
+  return out
+}
+
 // framedDistance is how far the camera stands at rest for a ball of `radius`
 // to fill FRAMED of the canvas's smaller dimension. A pixel is the same angle
 // on both axes, so a tall canvas is asked by the taller side.
