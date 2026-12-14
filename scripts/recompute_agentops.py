@@ -33,7 +33,10 @@ def files_of(entry):
     """The files of one question's answer, each once, in answer order — and
     whether they are spelled as the tool spells them (no bundle, no .md)."""
     if isinstance(entry, dict) and "paths" in entry:  # the product's runner
-        hit, bare = entry["paths"], True
+        # A file from another bundle takes a place but cannot answer for the corpus.
+        other = entry.get("other_bundles", {})
+        hit = [(other[str(i)], p) if str(i) in other else p for i, p in enumerate(entry["paths"])]
+        bare = True
     else:  # a harness list: whole paths
         hit, bare = [h["File"] for h in entry], False
     seen = []

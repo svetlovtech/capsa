@@ -82,16 +82,20 @@ func TestWatchWalkTakesTheReadersFiles(t *testing.T) {
 // A source is hashed anew only when its size or its time of modification differs from the last walk's,
 // and at the first walk of a run; between, the walk takes the hash it took. A pass comes every interval,
 // and a folder of large files would be read whole each time.
+//
+// The times are the test's. A write leaves the clock's own time on a file, and two writes inside one tick
+// of the clock leave one time: the stamps are set by hand, whole seconds apart, and no clock is asked.
 func TestWatchHashesASourceOnlyWhenItMoved(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "specs", "spec.pdf")
 	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
-	write := func(data string) {
+	written := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
+	rewritten := written.Add(2 * time.Second)
+	write := func(data string, at time.Time) {
 		require.NoError(t, os.WriteFile(name, []byte(data), 0o600))
-		at := time.Now().Add(2 * time.Second).UTC()
 		require.NoError(t, os.Chtimes(name, at, at))
 	}
-	write("%PDF-1.7\nfirst\n")
+	write("%PDF-1.7\nfirst\n", written)
 	opens := 0
 	own := openSource
 	openSource = func(rt *os.Root, rel string) (*os.File, error) {
@@ -109,17 +113,16 @@ func TestWatchHashesASourceOnlyWhenItMoved(t *testing.T) {
 	assert.Equal(t, first.srcs, second.srcs)
 
 	// The same count and a new time: hashed again, and the hash is the new bytes'.
-	write("%PDF-1.7\nother\n")
+	write("%PDF-1.7\nother\n", rewritten)
 	third, err := walkFolder(dir, &cache)
 	require.NoError(t, err)
 	assert.Equal(t, 2, opens)
 	require.Len(t, third.srcs, 1)
 	assert.Equal(t, sumOfBytes([]byte("%PDF-1.7\nother\n")), third.srcs["specs/spec.pdf"].sum)
 
-	// Another count is hashed again without a new time.
-	require.NoError(t, os.WriteFile(name, []byte("%PDF-1.7\nthird, longer\n"), 0o600))
-	at := time.Now().Add(2 * time.Second).UTC()
-	require.NoError(t, os.Chtimes(name, at, at))
+	// Another count is hashed again without a new time: the stamp of the write before is set again on
+	// purpose, so the count alone is what moved.
+	write("%PDF-1.7\nthird, longer\n", rewritten)
 	_, err = walkFolder(dir, &cache)
 	require.NoError(t, err)
 	assert.Equal(t, 3, opens)

@@ -21,7 +21,8 @@ import (
 // none of the other's. The vector leg's score is the service's — the cosine with its key-term boost on
 // top — which is the vector arm every published number was measured on.
 //
-// The arms are competitors' forms: fusion-abs is MilaMem's `(1−w)·BM25_norm + w·cosine` at w = 0,5,
+// rrf-doc tests agreement across sections of a file. The other arms follow
+// competitors' forms: fusion-abs is MilaMem's `(1−w)·BM25_norm + w·cosine` at w = 0,5,
 // rrf-60 the RRF of k = 60 that xerj measured, w-06 the 0,6 / 0,4 weighting of MemPalace and maxmin-03
 // Basic Memory's `max(v,f) + 0,3·min(v,f)`. The ideas, never a line.
 
@@ -34,6 +35,8 @@ const (
 	// ArmRRF60 is the reciprocal rank fusion at k = 60: a chunk's ranks in
 	// the two legs, each as 1 / (60 + rank), summed.
 	ArmRRF60 = "rrf-60"
+	// ArmRRFDoc gives each distinct file one rank per leg, even when the legs matched different chunks.
+	ArmRRFDoc = "rrf-doc"
 	// ArmW06 is 0,6 of the vectors and 0,4 of the words, each divided by
 	// its leg's best score among the candidates.
 	ArmW06 = "w-06"
@@ -59,7 +62,7 @@ const (
 
 // Arms is every fusion `--arm` takes, in the order the document's tables
 // carry them.
-var Arms = []string{ArmFusionAbs, ArmRRF60, ArmW06, ArmMaxMin03}
+var Arms = []string{ArmFusionAbs, ArmRRF60, ArmRRFDoc, ArmW06, ArmMaxMin03}
 
 // Errors of the arms.
 var (
@@ -112,9 +115,13 @@ func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 	if a.Fusion == ArmFusionAbs && !boundOK(bm25max) {
 		return nil, ErrNoBM25Max
 	}
-	if a.Fusion == ArmRRF60 {
-		// One copy of the formula: the service's own, the one its hybrid runs.
-		fused, scores := service.FuseRRF(vector, word, chunkKey)
+	if a.Fusion == ArmRRF60 || a.Fusion == ArmRRFDoc {
+		key := chunkKey
+		if a.Fusion == ArmRRFDoc {
+			vector, word = firstPerFile(vector), firstPerFile(word)
+			key = priorKey
+		}
+		fused, scores := service.FuseRRF(vector, word, key)
 		for i := range fused {
 			fused[i].Score, fused[i].Source = float32(scores[i]), FusionMode
 		}
@@ -148,8 +155,8 @@ func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 
 // scoreBy gives every chunk of the union its fused score by the fusion: the
 // bound is fusion-abs's alone, vmax and fmax the legs' best. A fusion that is
-// no arm is ErrUnknownArm. rrf-60 is not here: it is the service's FuseRRF,
-// read before the union is laid.
+// no arm is ErrUnknownArm. Both RRF arms use the service's FuseRRF before
+// the union is laid.
 func scoreBy(a Fusion, u []*candidate, bm25max, vmax, fmax float64) error {
 	switch a.Fusion {
 	case ArmFusionAbs:
@@ -230,9 +237,25 @@ func union(vector, word []service.Hit) []*candidate {
 	return out
 }
 
+// firstPerFile ranks distinct files in order of first appearance. FuseRRF keeps
+// the vector leg's first chunk when both legs found the file.
+func firstPerFile(hits []service.Hit) []service.Hit {
+	seen := make(map[string]struct{}, len(hits))
+	out := make([]service.Hit, 0, len(hits))
+	for i := range hits {
+		key := priorKey(&hits[i])
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, hits[i])
+	}
+	return out
+}
+
 // chunkKey names a chunk of a leg's answer.
 func chunkKey(h *service.Hit) string {
-	return h.Bundle + "\x1f" + h.Path + "\x1f" + strconv.Itoa(h.Ord)
+	return priorKey(h) + "\x1f" + strconv.Itoa(h.Ord)
 }
 
 // legScore is a hit's score as its leg scored it; a NaN or an infinity is no

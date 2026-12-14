@@ -446,15 +446,11 @@ func ndcg10(qs []Question, arm map[string]Hits, sp *Split) *NDCGColumns {
 // when there is no ideal to divide by — no gold file the tool's spelling
 // names — and the question is left out of the samples.
 func ndcgOf(q Question, hits Hits) (x float64, ok bool) {
-	want := make(map[string]struct{}, len(q.Gold))
-	for _, g := range q.Gold {
-		_, rest, found := strings.Cut(g, "/")
-		if !found {
-			continue
-		}
-		want[strings.TrimSuffix(rest, ".md")] = struct{}{}
+	want, err := goldFilesOf(q)
+	if err != nil {
+		return 0, false
 	}
-	files := distinct(hits.Paths)
+	files := hits.distinct()
 	dcg := 0.0
 	for i, f := range files[:min(len(files), 10)] {
 		if _, gold := want[f]; gold {
