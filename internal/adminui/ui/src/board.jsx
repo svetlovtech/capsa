@@ -795,7 +795,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
           bundleChip={names.length > 1}
           keysId={keysId}
           sortId={sortId}
-          writable={may}
+          writable={(card) => may(card.bundle)}
           moving={isMoving}
           onChoose={choose}
           onMore={showMore}

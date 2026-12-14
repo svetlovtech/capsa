@@ -308,6 +308,12 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   }
   const board = merge([{ slug: 'notes', board: three }])
   const drawn = (route, held = board, props) => bundle.table(route, held, props).replaceAll('<!-- -->', '')
+  // The Board hands the table whether it may write in a card, read in its source — the Board's
+  // first render is its loading, so no route reaches the table. The table asks of a card, and
+  // may is answered a slug: handed to the table as it is, a writer's and an owner's rows lost
+  // their menu, and an administrator's alone kept it.
+  assert.match(source('board.jsx'), /writable=\{\(card\) => may\(card\.bundle\)\}/)
+  assert.doesNotMatch(source('board.jsx'), /writable=\{may\}/)
   const titles = (html) => [...html.matchAll(/class="board-row-title">([^<]*)<\/a>/g)].map((m) => m[1])
   const chips = (html) => Object.fromEntries([...html.matchAll(/class="board-lane" aria-pressed="(true|false)">([^<]*?) <span class="num">([^<]*)<\/span><\/button>/g)].map((m) => [m[2], [m[3], m[1]]]))
   const fail = '&lt;b&gt;Fail&lt;/b&gt;'
