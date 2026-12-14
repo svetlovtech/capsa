@@ -4,9 +4,9 @@
 // mesh of camera-facing quads under a shader of the house, and the lines, one
 // LineSegments — through bloom from three's own addons. The layout runs in a
 // module worker, stepped by hand there; its posts are paced by the clock —
-// one a frame where frames are quick — so the graph is seen assembling itself
-// and comes to rest in about the same time on every renderer. A frame is
-// rendered when something
+// about one a frame at sixty a second, none before the clock says so — so the
+// graph is seen assembling itself and comes to rest in about the same time on
+// every renderer and at every frame rate. A frame is rendered when something
 // changed — a control, a hover, a post, the pulse of a selected star — and
 // never while nothing moves, while the tab is hidden or while the canvas is
 // out of view. Nothing is made in a frame's path: the positions, the lights
@@ -191,7 +191,7 @@ export function createGraph(canvas, layer, options) {
   let worker = null
   let posts = []
   let head = 0
-  let clock = 0 // the frame that applied the first post: the ones after it are due by the clock
+  let clock = 0 // the frame that found the first post waiting: the posts are due by the clock from it
   let atRest = false
   let pulse = 0
   const tokens = paint(canvas)
@@ -405,9 +405,10 @@ export function createGraph(canvas, layer, options) {
   }
   // apply takes a post of the worker's: the stars move to its positions and
   // the lines' ink follows their lengths; at rest the graph is fitted, sized
-  // and named. The posts are paced by the clock (view.js' dueThrough): one a
-  // frame where frames are quick, every one due in a frame that takes long,
-  // so the graph comes to rest in about the same time on every renderer.
+  // and named. The posts are paced by the clock (view.js' dueThrough): none
+  // before its tick is due — about one a frame at sixty a second — and every
+  // one due in a frame that takes long, so the graph comes to rest in about
+  // the same time on every renderer.
   const apply = (k) => {
     const post = posts[k]
     positions.set(post.positions)

@@ -132,36 +132,67 @@ function postsOfLayout() {
   return posts
 }
 
-test('the graph is seen assembling itself one post a frame where frames are quick', () => {
-  const posts = postsOfLayout()
+// The frames of the posts, as the engine's loop applies them: a frame at each
+// `ms` of the clock, the posts dueThrough names applied one after another
+// until the one at rest. The answer is the frame of each post, in their order.
+function framesOf(posts, ms) {
   let head = 0
-  let frames = 0
-  for (let t = 0; head < posts.length; t += 1000 / 60, frames++) {
-    const through = dueThrough(posts, head, t)
-    assert.equal(through, head, `frame ${frames}: one post, not ${through - head + 1}`)
-    if (head < posts.length - 1) assert.equal(posts[through].rest, undefined, `frame ${frames}: not at rest yet`)
-    head = through + 1
+  const at = []
+  for (let f = 0; head < posts.length; f++) {
+    const through = dueThrough(posts, head, f * ms)
+    while (head <= through) {
+      at.push(f)
+      head++
+    }
   }
-  // The hundredth frame applies the one at rest, within the span.
-  assert.equal(head, 100)
-  assert.equal(frames, 100)
-  assert.ok((frames * 1000) / 60 <= ASSEMBLY_MS)
+  return at
+}
+
+test('the graph is seen assembling itself about one post a frame at sixty a second, none before the clock says so', () => {
+  const at = framesOf(postsOfLayout(), 1000 / 60)
+  // The first frame finds the posts and starts the clock: none is due in it.
+  assert.deepEqual(at.slice(0, 3), [1, 2, 3])
+  assert.equal(new Set(at).size, 100, 'a frame shows one post, never two')
+  // The hundred and third frame applies the one at rest, the clock at the span.
+  assert.equal(at[99], 102)
+  assert.equal((at[99] * 1000) / 60, ASSEMBLY_MS)
+  // Before the clock reaches a post's tick the frame applies none: the sixth
+  // post, at the tick twenty-four, is due after ninety-eight milliseconds.
+  assert.equal(dueThrough(postsOfLayout(), 5, 97), 4)
+  assert.equal(dueThrough(postsOfLayout(), 5, 98), 5)
+})
+
+test('at a hundred and twenty a second, and at a hundred and forty-four, a post is shown at the first frame after its due time', () => {
+  // The clock paces the posts alike on a quick display: one every two frames
+  // at a hundred and twenty a second, and the graph at rest at the span —
+  // not at half of it, as one a frame whatever the clock would make it.
+  assert.deepEqual(framesOf(postsOfLayout(), 1000 / 120).slice(0, 5), [2, 4, 6, 8, 10])
+  assert.deepEqual(framesOf(postsOfLayout(), 1000 / 144).slice(0, 5), [2, 5, 7, 10, 12])
+  for (const [hz, rest] of [[60, 102], [120, 203], [144, 243]]) {
+    const posts = postsOfLayout()
+    const at = framesOf(posts, 1000 / hz)
+    assert.equal(at.length, 100, `${hz} a second: every post is shown`)
+    assert.equal(new Set(at).size, 100, `${hz} a second: a frame shows one post, never two`)
+    for (const j of [0, 48, 49, 98]) {
+      // A post of the tick T is due once the clock is past the tick before it,
+      // its share of the span: the frame before that applies none.
+      const due = ((posts[j].tick - 1) * ASSEMBLY_MS) / posts[j].ticks
+      assert.ok(at[j] * (1000 / hz) > due - 1e-9 && (at[j] - 1) * (1000 / hz) <= due + 1e-9, `${hz} a second: post ${j} at ${((at[j] * 1000) / hz).toFixed(1)} ms, due after ${due} ms`)
+    }
+    // The one at rest follows the last by a frame, and the clock is at the span.
+    assert.equal(at[99], rest, `${hz} a second: the frame of the rest`)
+    assert.ok(at[99] * (1000 / hz) > ASSEMBLY_MS - 17 && at[99] * (1000 / hz) <= ASSEMBLY_MS + 1e-9, `${hz} a second: at rest at the span`)
+  }
 })
 
 test('a frame that takes long applies every post that fell due in it, and the graph comes to rest in about the span', () => {
   const posts = postsOfLayout()
-  const applied = []
-  let head = 0
-  let frames = 0
-  // A frame of 450 ms, as a browser drawing WebGL through software takes.
-  for (let t = 0; head < posts.length; t += 450, frames++) {
-    const through = dueThrough(posts, head, t)
-    applied.push(through - head + 1)
-    head = through + 1
-  }
-  assert.equal(head, 100)
-  assert.deepEqual(applied, [1, 25, 27, 26, 21])
-  assert.ok(frames * 450 < 2 * ASSEMBLY_MS, `${frames} frames of 450 ms`)
+  const at = framesOf(posts, 450)
+  // A frame of 450 ms, as a browser drawing WebGL through software takes: the
+  // first starts the clock and applies none, then every post that fell due.
+  assert.deepEqual([...new Set(at)], [1, 2, 3, 4])
+  assert.deepEqual([1, 2, 3, 4].map((f) => at.filter((x) => x === f).length), [26, 27, 26, 21])
+  assert.ok(at[99] * 450 < 2 * ASSEMBLY_MS, `${at[99]} frames of 450 ms`)
   // Two seconds away — the tab hidden — and every post standing is due at once.
   assert.equal(dueThrough(postsOfLayout(), 0, 2000), 99)
   // A post is due by the layout's last tick, never by the last that arrived:

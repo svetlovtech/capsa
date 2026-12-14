@@ -810,10 +810,11 @@ holds together; a line a spring to its length, weak in a hub's many lines; a
 mild pull to the centre — stepped by hand, with no random source at all: the
 same bundle draws the same graph on every load, to the bit. The graph is seen
 assembling itself for about a second and a half: the worker's posts are paced
-by the clock — one a frame where frames are quick, and every one that fell due
-in a frame that takes long — so the graph comes to rest in about the same time
-whatever draws it, and a slow renderer names its hubs too. Under reduced
-motion the positions stand at rest at once.
+by the clock — a post is shown when its tick is due, about one a frame at sixty
+a second and none before the clock says so, and every one that fell due in a
+frame that takes long — so the graph comes to rest in about the same time
+whatever draws it and at every frame rate, and a slow renderer names its hubs
+too. Under reduced motion the positions stand at rest at once.
 **The layout is held to four figures of shape**, pure functions of its
 positions and its lines, read at rest on three graphs made under a fixed seed
 — communities, hubs and chains — and pinned by a test: the mean length of a
