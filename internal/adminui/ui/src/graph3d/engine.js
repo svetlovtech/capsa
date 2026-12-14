@@ -233,7 +233,8 @@ export function createGraph(canvas, layer, options) {
   let groups = [] // the constellations, as the page found them: the biggest first
   let names = null // their names by community, as the page read them from the hubs' titles
   let hazeGroups = [] // those of three stars and more, each with its ball and its place on the canvas
-  let linkedCentre = null // the linked stars' centre at rest: a constellation is named away from it
+  let linkedCentre = null // the linked stars' centre at rest, x y and z: a constellation is named away from it
+  const linkedBall = new Float32Array(4) // the centre as a ball, to be put on the canvas
   const centrePlace = new Float32Array(4) // its place on the canvas
   let worker = null
   let posts = []
@@ -386,7 +387,7 @@ export function createGraph(canvas, layer, options) {
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     project(positions, radii, matrix, scaleOf(height), width, height, screen)
     for (const h of hazeGroups) projectBall(h.ball, matrix, scaleOf(height), width, height, h.place)
-    if (linkedCentre) projectBall(linkedCentre, matrix, scaleOf(height), width, height, centrePlace)
+    if (linkedCentre) projectBall(linkedBall, matrix, scaleOf(height), width, height, centrePlace)
     const p = wires.attributes.position.array
     for (let e = 0; e + 1 < pairs.length; e++) {
       const [a, b] = pairs[e]
@@ -447,7 +448,10 @@ export function createGraph(canvas, layer, options) {
     if (haze) haze.dispose()
     haze = new THREE.InstancedBufferGeometry()
     const kept = groups.filter((g) => g.size >= HAZE_MIN)
-    linkedCentre = ballOf(positions, island) // a constellation's outermost star is the one farthest from the linked centre
+    // A constellation's outermost star is the one farthest from the linked centre.
+    const linked = ballOf(positions, island)
+    linkedCentre = linked.centre
+    linkedBall.set([...linked.centre, 0])
     const pos = new Float32Array(kept.length * 3)
     const size = new Float32Array(kept.length)
     const colour = new Float32Array(kept.length * 3)

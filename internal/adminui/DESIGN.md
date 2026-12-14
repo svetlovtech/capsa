@@ -836,7 +836,10 @@ soft hazes in OKLCH over the poster's colour, one at the sky's hue and a second
 at another hue, smaller and dimmer, never a sharp shape. In 3D it is the
 scene's own background, made once at a graph's load and in no frame; the flat
 Map paints it first at every paint, over no ground of its own, so it stays
-light or dark with the theme. The constellations are the communities of the
+light or dark with the theme, and a nebula there is at the page's own
+lightness — a token of the canvas, read at a paint as the stars' are: on a
+light page a faint tint just off the page's colour, on a dark page as the 3D
+stage's. The constellations are the communities of the
 lines on the canvas, found by modularity — the first phase of Louvain, a star
 taking a neighbour's community when the move raises it, a tie staying — from
 the lines alone: the layout does not enter, and choosing Near finds them again
@@ -847,9 +850,14 @@ quad at the centre of its stars, a third beyond the farthest, tinted at the
 sky's hue turned by the golden angle a rank — drawn under the lines and the
 stars, under the bloom's threshold, at the share of its stars that match under
 a search. At rest, after the hubs, the six biggest are named by their hub —
-its title and its count of stars, «Deploy · 12» — at the centre of their stars,
-only while their radius on the canvas is forty pixels or more; the legend
-carries their number and the six names. The figures are pinned on the three
+its title and its count of stars, «Deploy · 12» — beside the outermost of
+their stars, the one farthest from the centre of the linked stars, on the side
+away from it, as an atlas writes its figures at the rim: the core is the
+hubs', and a name at a centre is a name over a hub's label. A constellation is
+named only while its radius on the canvas is forty pixels or more, and its
+name keeps clear of every label, of the card and of the edge, or is dropped.
+The legend carries their number and the three biggest names on a row of its
+own — «… and N more» for the rest — so it keeps its height. The figures are pinned on the three
 graphs: purity over 0.9 on the communities, with twenty to twenty-eight
 communities of twenty stars and more, and over 0.95 on the chains, with one
 community to a chain.

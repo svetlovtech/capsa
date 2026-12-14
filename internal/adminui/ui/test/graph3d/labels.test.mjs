@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { communitiesOf } from '../../src/graph3d/communities.js'
+import { newLayout } from '../../src/graph3d/layout.js'
+import { FOV, ballOf, ballOfStars, framedDistance, limitsOf, project, projectBall, rimOf, scaleOf, VIEW_ELEVATION } from '../../src/graph3d/view.js'
+import { radiusOf } from '../../src/stars.js'
+import { stand } from './graphs.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_LABELS, CONSTELLATION_RADIUS, HUB_LABELS, LABEL_HEIGHT, LABEL_MIN, cardAt, placeLabels } from '../../src/graph3d/labels.js'
 
 // Twelve stars in a row, ten pixels wide on the canvas, a hundred apart.
@@ -163,3 +168,96 @@ test('a constellation is not named under forty pixels, nor dimmed, nor over a la
     assert.ok(p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y, 'no name over another')
   }
 })
+
+// The rest camera, as the engine frames a graph: it stands a third of the way
+// up from the plane, at the distance that frames the linked ball in three
+// quarters of the canvas's smaller side, and looks at the ball's centre.
+function restMatrix(centre, radius, width, height) {
+  const fit = framedDistance(radius, width, height)
+  const { near, far } = limitsOf(fit)
+  const e = VIEW_ELEVATION
+  const eye = [centre[0], centre[1] + Math.sin(e) * fit, centre[2] + Math.cos(e) * fit]
+  const zx = [0, Math.sin(e), Math.cos(e)]
+  const yx = [0, Math.cos(e), -Math.sin(e)]
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  // Column-major, as the renderer keeps it: the axes, then the eye's place.
+  const v = new Float64Array(16)
+  v[0] = 1
+  v[5] = yx[1]
+  v[6] = yx[2]
+  v[9] = zx[1]
+  v[10] = zx[2]
+  v[12] = -eye[0]
+  v[13] = -dot(yx, eye)
+  v[14] = -dot(zx, eye)
+  v[15] = 1
+  const top = Math.tan(((FOV / 2) * Math.PI) / 180) * near
+  const p = new Float64Array(16)
+  p[0] = near / (top * (width / height))
+  p[5] = near / top
+  p[10] = -(far + near) / (far - near)
+  p[11] = -1
+  p[14] = (-2 * far * near) / (far - near)
+  const m = new Float64Array(16)
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) m[c * 4 + r] += p[k * 4 + r] * v[c * 4 + k]
+  return { m, fit }
+}
+
+// How many of the six biggest constellations are named at rest on a canvas
+// 1,107 × 558 — printed, never pinned: a look is the hand's. The graph is made
+// under a fixed seed (graphs.js, stand); its titles are made, and a title's
+// width is taken at 6.6 pixels a character. CAPSA_LAYOUT_TIME=1 npm test.
+test(
+  'the constellations named at rest on a made stand — printed',
+  { skip: process.env.CAPSA_LAYOUT_TIME !== '1' && 'set CAPSA_LAYOUT_TIME=1 to print the names' },
+  () => {
+    const { n, pairs } = stand()
+    const W = 1107
+    const H = 558
+    const layout = newLayout(n, pairs)
+    while (!layout.step());
+    const q = layout.positions()
+    const c = communitiesOf(n, pairs)
+    const island = new Uint8Array(n).fill(1)
+    const links = new Uint32Array(n)
+    for (let e = 0; e + 1 < pairs.length; e += 2) {
+      island[pairs[e]] = 0
+      island[pairs[e + 1]] = 0
+      links[pairs[e]]++
+      links[pairs[e + 1]]++
+    }
+    const whole = ballOf(q, island)
+    const { m, fit } = restMatrix(whole.centre, whole.radius, W, H)
+    const radii = Float32Array.from({ length: n }, (_, i) => (radiusOf({ chunks: 2 }) * 1.2 * Math.min(1, (300 / n) ** 0.25) * fit) / scaleOf(H))
+    const screen = new Float32Array(n * 4)
+    project(q, radii, m, scaleOf(H), W, H, screen)
+    const centre = new Float32Array(4)
+    projectBall([...whole.centre, 0], m, scaleOf(H), W, H, centre)
+    const hubs = Array.from({ length: n }, (_, i) => i).sort((a, b) => links[b] - links[a])
+    const measure = (i) => `Made note ${String(i).padStart(3, '0')}`.length * 6.6 + 8
+    const seen = c.groups.slice(0, 6).map((g) => {
+      const ball = new Float32Array(4)
+      ballOfStars(q, g.stars, ball)
+      const place = new Float32Array(4)
+      projectBall(ball, m, scaleOf(H), W, H, place)
+      const rim = rimOf(q, g.stars, whole.centre)
+      const o = rim * 4
+      return { place, entry: { hub: g.hub, id: g.id, size: g.size, x: screen[o], y: screen[o + 1], r: screen[o + 2], cx: centre[0], cy: centre[1], rad: place[2], d: screen[o + 3], w: measure(g.hub) + String(g.size).length * 6.6 } }
+    })
+    // Before: one box at the centre of its stars, clear of the hubs' labels.
+    const taken = placeLabels({ screen, hubs, width: W, height: H, measure }).labels.map(({ x, y, w, h }) => ({ x, y, w, h }))
+    const clear = (b) => b.x >= 4 && b.y >= 4 && b.x + b.w <= W - 4 && b.y + b.h <= H - 4 && !taken.some((t) => b.x < t.x + t.w + 2 && b.x + b.w + 2 > t.x && b.y < t.y + t.h + 2 && b.y + b.h + 2 > t.y)
+    let before = 0
+    for (const { place, entry } of seen) {
+      if (!(place[3] > 0) || place[2] < CONSTELLATION_RADIUS) continue
+      const b = { x: place[0] - entry.w / 2, y: place[1] - LABEL_HEIGHT / 2, w: entry.w, h: LABEL_HEIGHT }
+      if (!clear(b)) continue
+      taken.push(b)
+      before++
+    }
+    const after = placeLabels({ screen, hubs, width: W, height: H, measure, constellations: seen.map((s) => s.entry) }).labels.filter((l) => l.kind === 'constellation').length
+    console.log(`node ${process.version}`)
+    for (const { place, entry } of seen) console.log(`  a constellation of ${entry.size}: radius ${place[2].toFixed(0)} px on the canvas, its centre at (${place[0].toFixed(0)}, ${place[1].toFixed(0)}), its outermost star at (${entry.x.toFixed(0)}, ${entry.y.toFixed(0)})`)
+    console.log(`stand: ${n} stars, ${pairs.length / 2} lines, ${c.groups.length} communities; of the six biggest, named at rest on ${W} × ${H}: ${before} at the centre of its stars, ${after} beside its outermost star`)
+  },
+)
