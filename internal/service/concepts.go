@@ -31,7 +31,7 @@ type ConceptView struct {
 	Version      int              `json:"version"`
 	Content      string           `json:"content"`
 	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
-	// Source is the concept's when it is a Document with a source (documentSource): the hash and the reader
+	// Source is the concept's when it is a Document with a source (DocumentSource): the hash and the reader
 	// as the server parsed the frontmatter. Absent on any other concept and on a version's answer, and
 	// never null.
 	Source *ConceptSource `json:"source,omitempty"`

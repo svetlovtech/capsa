@@ -38,6 +38,9 @@ type Question struct {
 type Hits struct {
 	Paths []string `json:"paths"`
 	Mode  string   `json:"mode,omitempty"`
+	// OtherBundles maps zero-based positions outside the imported corpus to their slugs.
+	// Old hit lists have only paths, all relative to the corpus.
+	OtherBundles map[int]string `json:"other_bundles,omitempty"`
 }
 
 // CategoryScore is R@5 over the answerable questions of one category.
@@ -142,16 +145,21 @@ func answerables(qs []Question) ([]Question, error) {
 	return answerable, nil
 }
 
-// goldFilesOf is a question's gold files as the tool spells them: the bundle dropped, ".md"
-// removed. A gold file without a bundle prefix is refused.
-func goldFilesOf(q Question) (map[string]struct{}, error) {
-	want := make(map[string]struct{}, len(q.Gold))
+// scoredFile identifies a document relative to the corpus. Its source directory
+// may have been imported under a different slug. Other bundles still occupy ranks.
+type scoredFile struct {
+	other string
+	path  string
+}
+
+func goldFilesOf(q Question) (map[scoredFile]struct{}, error) {
+	want := make(map[scoredFile]struct{}, len(q.Gold))
 	for _, g := range q.Gold {
 		_, rest, found := strings.Cut(g, "/")
 		if !found {
 			return nil, fmt.Errorf("%w: question %s", ErrGoldPath, q.ID)
 		}
-		want[strings.TrimSuffix(rest, ".md")] = struct{}{}
+		want[scoredFile{path: strings.TrimSuffix(rest, ".md")}] = struct{}{}
 	}
 	return want, nil
 }
@@ -171,7 +179,7 @@ func ranksOf(answerable []Question, arm map[string]Hits) (byQuestion map[string]
 		if err != nil {
 			return nil, missing, err
 		}
-		ranks[q.ID] = rank(distinct(hits.Paths), want)
+		ranks[q.ID] = rank(hits.distinct(), want)
 	}
 	return ranks, missing, nil
 }
@@ -202,7 +210,7 @@ func recallByCategory(answerable []Question, ranks map[string]int) []CategorySco
 func negativesReturned(qs []Question, arm map[string]Hits) int {
 	var n int
 	for _, q := range qs {
-		if len(q.Gold) == 0 && len(distinct(arm[q.ID].Paths)) > 0 {
+		if len(q.Gold) == 0 && len(arm[q.ID].Paths) > 0 {
 			n++
 		}
 	}
@@ -211,10 +219,11 @@ func negativesReturned(qs []Question, arm map[string]Hits) int {
 
 // distinct keeps each file once, in the order of its first appearance: a hit is looked for among
 // the first k.
-func distinct(files []string) []string {
-	seen := make(map[string]struct{}, len(files))
-	out := make([]string, 0, len(files))
-	for _, f := range files {
+func (h Hits) distinct() []scoredFile {
+	seen := make(map[scoredFile]struct{}, len(h.Paths))
+	out := make([]scoredFile, 0, len(h.Paths))
+	for i, path := range h.Paths {
+		f := scoredFile{other: h.OtherBundles[i], path: path}
 		if _, ok := seen[f]; ok {
 			continue
 		}
@@ -225,7 +234,7 @@ func distinct(files []string) []string {
 }
 
 // rank is the 1-based position of the first gold file among the files, and 0 when none of them is one.
-func rank(files []string, gold map[string]struct{}) int {
+func rank(files []scoredFile, gold map[scoredFile]struct{}) int {
 	for i, f := range files {
 		if _, ok := gold[f]; ok {
 			return i + 1

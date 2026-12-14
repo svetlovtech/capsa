@@ -46,8 +46,15 @@ source is at most 1 GiB.
 
 **In the console.** The reader of a Document opens with «Open the original»:
 the source by its hash at the door of files — in a new tab where a browser
-shows the type (a PDF, a picture, a text), saved where it does not. HTML and
-SVG are always saved: opened, they would run under the console's origin. Beside
+shows the type (a PDF, a PNG, a JPEG, a GIF, a WebP, a plain text), saved
+where it does not. HTML and SVG are always saved: opened, they would run under
+the console's origin. The rule is the route's, not the page's: the door itself
+answers a source `inline` for a PDF, a PNG, a JPEG, a GIF, a WebP and a plain
+text alone, and every other type as an attachment under the hash's name — an
+HTML, an SVG, any type whose subtype ends in `+xml`, and a picture of a type
+the list does not name (a BMP, an AVIF, a TIFF) —, with
+`X-Content-Type-Options: nosniff`.
+Beside
 it stand the facts the door answers: the name, the bytes, the type, the hash
 and the reader. The original's name is kept nowhere — a saved source is called
 by the concept's path and the type's extension, and `.bin` where the console

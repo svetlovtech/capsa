@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -251,4 +253,71 @@ func TestAttachBundleRestriction(t *testing.T) {
 	e := &endpoint{t: t, url: served(t, srv), token: restricted}
 	text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","url":"`+src.URL+`/harbour.txt"}`)
 	assert.Contains(t, text, "memory_whoami lists the bundles")
+}
+
+// documentWithoutSource makes slug hold a Document without its source: the file stored through the door in
+// another bundle, and that Document's file — as the store holds it — imported from a directory without
+// files/<sha256>. It is the state the import's line tells a person to mend through the door.
+func documentWithoutSource(t *testing.T, f *fixture, slug, name string) {
+	t.Helper()
+	tok := f.token(t, tokenWriter)
+	_, err := f.svc.CreateBundle(t.Context(), "test", opsBundle, "Ops", "")
+	require.NoError(t, err)
+	_, err = f.svc.PutFile(t.Context(), tok, opsBundle, name, "", "text/plain", int64(len(attachBytes)), bytes.NewReader(attachBytes))
+	require.NoError(t, err)
+	v, err := f.svc.GetConcept(t.Context(), tok, opsBundle, strings.TrimSuffix(name, path.Ext(name)))
+	require.NoError(t, err)
+	dir := t.TempDir()
+	file := filepath.Join(dir, strings.TrimSuffix(name, path.Ext(name))+".md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+	require.NoError(t, os.WriteFile(file, []byte(v.Content), 0o600))
+	st, err := f.svc.ImportBundle(t.Context(), "import", dir, slug, false, false)
+	require.NoError(t, err)
+	require.Equal(t, 1, st.SourcesMissing, "the Document stands without its source")
+}
+
+// The same file attached again over a Document that stands without its source is a change: the answer names
+// the new version and the feed names the write by the Document's path. Over a Document that holds its source
+// it is no change, as it was.
+func TestAttachAgainOverADocumentWithoutItsSourceIsAChange(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		held    bool
+		version float64
+		fed     int
+	}{
+		{name: "a Document holding its source", held: true, version: 1},
+		{name: "a Document whose source the store does not hold", version: 2, fed: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.seed(t)
+			root := t.TempDir()
+			file := filepath.Join(root, "notes.txt")
+			require.NoError(t, os.WriteFile(file, attachBytes, 0o600))
+			srv, _ := f.attachServer(t, "", root)
+			e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenWriter]}
+			args := `{"bundle":"` + testCompany + `","path":"` + file + `"}`
+			if tc.held {
+				e.must(toolAttach, args)
+			} else {
+				documentWithoutSource(t, f, testCompany, "notes.txt")
+			}
+			cursor, err := f.svc.FeedHead(t.Context(), testCompany)
+			require.NoError(t, err)
+
+			stored := fileOf(t, e.must(toolAttach, args))
+			assert.Equal(t, "notes", stored["path"])
+			assert.EqualValues(t, tc.version, stored["version"], "the version the answer names")
+
+			fed := e.must("memory_changes", `{"bundle":"`+testCompany+`","since":`+strconv.FormatInt(cursor, 10)+`}`)
+			changes, _ := fed["changes"].([]any)
+			require.Len(t, changes, tc.fed, "the feed since the cursor: %v", fed)
+			if tc.fed > 0 {
+				row, _ := changes[0].(map[string]any)
+				assert.Equal(t, store.ActionConceptPut, row["kind"])
+				assert.Equal(t, "notes", row["path"])
+			}
+		})
+	}
 }
