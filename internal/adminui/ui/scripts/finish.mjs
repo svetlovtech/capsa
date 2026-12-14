@@ -30,9 +30,11 @@ async function filesUnder(dir, prefix = '') {
   return out
 }
 
-// RUNTIME is every package Vite bundles into ../static/assets: the two of
-// package.json's dependencies and the one they pull in.
-const RUNTIME = ['react', 'react-dom', 'scheduler']
+// RUNTIME is every package Vite bundles into ../static/assets: those of
+// package.json's dependencies and the ones they pull in — the d3 packages
+// under d3-force-3d, read from the lock file. The graph's chunk and the
+// worker's carry the notice as the entry does.
+const RUNTIME = ['react', 'react-dom', 'scheduler', 'three', 'd3-force-3d', 'd3-binarytree', 'd3-dispatch', 'd3-octree', 'd3-quadtree', 'd3-timer']
 const staticDir = path.join(ui, '..', 'static')
 let notices = ''
 for (const name of RUNTIME) {
