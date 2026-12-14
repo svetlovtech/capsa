@@ -862,7 +862,39 @@ An island, a star with no link, takes a thin shell around the linked graph,
 never a clump at its centre. The near edges are lines over the links' graph, as
 on the flat Map, and choosing the kind of line lays nothing out again; a bundle
 read again is laid out again.
-**Two objects, and nothing made in a frame.** The stars are one instanced mesh
+**The sky is the base's own, and the constellations are its links'.** A base
+draws its sky from its name alone — a hash, and no random source — so the same
+base gives the same sky to the bit and no other base shares its nebulae: two
+soft hazes in OKLCH over the poster's colour, one at the sky's hue and a second
+at another hue, smaller and dimmer, never a sharp shape. In 3D it is the
+scene's own background, made once at a graph's load and in no frame; the flat
+Map paints it first at every paint, over no ground of its own, so it stays
+light or dark with the theme, and a nebula there is at the page's own
+lightness — a token of the canvas, read at a paint as the stars' are: on a
+light page a faint tint just off the page's colour, on a dark page as the 3D
+stage's. The constellations are the communities of the
+lines on the canvas, found by modularity — the first phase of Louvain, a star
+taking a neighbour's community when the move raises it, a tie staying — from
+the lines alone: the layout does not enter, and choosing Near finds them again
+over the near edges without a layout. The phase is run over the graph of the
+communities it finds, as Louvain runs it: over the stars alone a chain stands
+in pairs. A community of three stars and more is a haze — one faint, additive
+quad at the centre of its stars, a third beyond the farthest, tinted at the
+sky's hue turned by the golden angle a rank — drawn under the lines and the
+stars, under the bloom's threshold, at the share of its stars that match under
+a search. At rest, after the hubs, the six biggest are named by their hub —
+its title and its count of stars, «Deploy · 12» — beside the outermost of
+their stars, the one farthest from the centre of the linked stars, on the side
+away from it, as an atlas writes its figures at the rim: the core is the
+hubs', and a name at a centre is a name over a hub's label. A constellation is
+named only while its radius on the canvas is forty pixels or more, and its
+name keeps clear of every label, of the card and of the edge, or is dropped.
+The legend carries their number and the three biggest names on a row of its
+own — «… and N more» for the rest — so it keeps its height. The figures are pinned on the three
+graphs: purity over 0.9 on the communities, with twenty to twenty-eight
+communities of twenty stars and more, and over 0.95 on the chains, with one
+community to a chain.
+**Three objects, and nothing made in a frame.** The stars are one instanced mesh
 of camera-facing quads under a shader of the house: a bright core in the type's
 hue and the status's lightness — the canvas's tokens, read once —, a halo by a
 falloff in the fragment and never a canvas gradient, a hollow core for a
@@ -1109,6 +1141,8 @@ What no drive has run:
 - The pulse: the AA gate; a listing cut at its page against a live server.
 - Plugins: no drive has run; the look at 1440 and 390, in both themes, is not
   measured.
+- The sky and the constellations: the look at 1440 and 390, in both schemes,
+  and whether the names can be read, is not measured.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
