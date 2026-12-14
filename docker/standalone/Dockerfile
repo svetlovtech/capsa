@@ -64,7 +64,10 @@ LABEL org.opencontainers.image.title="capsa-standalone" \
 # The root certificates. The base image holds the snakeoil pair alone in
 # /etc/ssl/certs and no public root, so no HTTPS call verified: the embeddings
 # endpoint was not reached, and a search fell back to the words. ssl-cert
-# stays: PostgreSQL's own packages depend on it.
+# stays: PostgreSQL's own packages depend on it. The version is the base's
+# distribution, never a pin: a new root, or one withdrawn, reaches the image
+# as the distribution ships it, at every build.
+# hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
