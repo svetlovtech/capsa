@@ -10,7 +10,7 @@ import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { When } from './ui.jsx'
 import { ACTION, LANES, RAIL, REASON, actionsOf, count, cutMiddle, initialOf, keyOf, laneOf, leaseWords, short } from './board-data.js'
-import { ALL, FILTERS, HEADS, ariaSort, counted, laneLabel, nextSort, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from './board-table.js'
+import { ALL, FILTERS, HEADS, ariaSort, counted, laneLabel, nextSort, opensMenu, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from './board-table.js'
 import './board-table.css'
 
 // useQuery is the table's state in the address, as Pulse's ?day= is (router.jsx: a query after
@@ -112,8 +112,9 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
   }
 
   // The «⋯» takes Enter and the menu key as a card's does: the menu opens on its first action.
-  // The arrows walk the rows' menus, for a reorder and a transition by the arrow are the
-  // kanban's.
+  // Enter on an action is the button's own: its keydown bubbles to the menu and is left alone
+  // (opensMenu). The arrows walk the rows' menus, for a reorder and a transition by the arrow
+  // are the kanban's.
   function onMenuKey(event) {
     const d = event.currentTarget
     if (event.key === 'Escape') {
@@ -121,7 +122,7 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
       close(d)
       return
     }
-    if (event.key === 'ContextMenu' || event.key === 'Enter') {
+    if (opensMenu(event.key, event.target === d.querySelector('summary'))) {
       event.preventDefault()
       d.open = true
       d.querySelector('button')?.focus()

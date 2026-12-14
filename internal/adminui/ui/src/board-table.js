@@ -41,6 +41,11 @@ export function stampOf(card) {
 // titles, or the paths of the untitled. A closed card carries none.
 export const waitsOf = (card) => (card?.waits_for ?? []).map((d) => d.title || d.path)
 
+// opensMenu says whether a keydown in a row's menu opens it on its first action: the menu key,
+// and Enter on the «⋯» alone. Enter on an action is the button's own — its keydown bubbles to
+// the menu, and the menu leaves it to the button.
+export const opensMenu = (key, onSummary) => key === 'ContextMenu' || (key === 'Enter' && onSummary)
+
 const text = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 // counted is a chip's figure: a lane's count, and every lane's sum for ALL.

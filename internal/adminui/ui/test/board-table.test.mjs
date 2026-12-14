@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { merge } from '../src/board-data.js'
-import { ALL, DEFAULTS, ariaSort, counted, nextSort, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from '../src/board-table.js'
+import { ALL, DEFAULTS, ariaSort, counted, nextSort, opensMenu, queryOf, rowsOf, searchOf, stampOf, tally, waitsOf } from '../src/board-table.js'
 
 // A bundle's answer as the API gives it: the titles out of alphabetical order, a card in every
 // lane, leases and notes with their moments, and a Closed lane past what the rail holds.
@@ -102,6 +102,16 @@ test('an empty board has no row, and its line says so', () => {
   assert.deepEqual(rowsOf(null), [])
   assert.deepEqual(rowsOf(merge([])), [])
   assert.equal(tally(null, []), '0 rows shown: the lanes count 0.')
+})
+
+test('the «⋯» opens its menu by the menu key and by Enter on it alone; Enter on an action is the button’s own', () => {
+  assert.equal(opensMenu('ContextMenu', false), true)
+  assert.equal(opensMenu('ContextMenu', true), true)
+  assert.equal(opensMenu('Enter', true), true)
+  // The keydown of a focused action reaches the menu: nothing is taken from the button.
+  assert.equal(opensMenu('Enter', false), false)
+  assert.equal(opensMenu(' ', false), false)
+  assert.equal(opensMenu('ArrowDown', true), false)
 })
 
 test('the line under the table says how many rows are shown of how many the lanes count', () => {
