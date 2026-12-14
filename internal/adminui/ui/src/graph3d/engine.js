@@ -690,6 +690,7 @@ export function createGraph(canvas, layer, options) {
     need()
   }
   out.constellations = (labels, list) => {
+    if (list === groups && labels === names) return // the page asks at every render: the same answer changes nothing
     groups = Array.isArray(list) ? list : []
     names = labels || null
     if (!atRest || !n) return

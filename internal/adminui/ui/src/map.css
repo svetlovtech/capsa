@@ -109,6 +109,14 @@
   vertical-align: -1px;
 }
 
+/* A constellation: a haze at the sky's hue on the canvas, named in the legend
+   by its hub and its count of stars. */
+.map-key-haze {
+  background: oklch(0.75 0.13 var(--haze-hue) / 0.55);
+}
+.map-constellations {
+  max-width: 52ch;
+}
 .map-key-draft {
   opacity: 0.45;
 }

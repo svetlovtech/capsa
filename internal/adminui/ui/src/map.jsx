@@ -25,6 +25,7 @@ import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
+import { communitiesOf } from './graph3d/communities.js'
 import * as walker from './walker.js'
 import './map.css'
 
@@ -468,6 +469,18 @@ function StarMap({ slug }) {
   const nearest = useMemo(() => (showNear ? nearestOf(near.edges, selected) : null), [showNear, near, selected])
   // The base's sky: from its name alone, the same on every load.
   const sky = useMemo(() => skyOf(slug), [slug])
+  // The constellations: the communities of the lines on the canvas — the
+  // links, or the near edges — found from the lines alone, never from the
+  // layout, so choosing Near finds them again and lays nothing out. The scene
+  // draws and names them from its rest; the legend reads them here. A
+  // constellation is named by its hub's title.
+  const onCanvas = showNear ? nearLines : ends
+  const constellations = useMemo(() => {
+    const flat = new Int32Array(onCanvas.length * 2)
+    onCanvas.forEach(([a, b], i) => flat.set([a, b], i * 2))
+    return communitiesOf(nodes.length, flat).groups
+  }, [nodes.length, onCanvas])
+  const constellationNames = useMemo(() => Object.fromEntries(constellations.map((g) => [g.id, nodes[g.hub]?.title || nodes[g.hub]?.path || ''])), [constellations, nodes])
   // A clause of the counts, in the body's ink: what is not made yet, how many
   // stars wait. It stands above the canvas, where it is seen at the first
   // fold — the canvas's foot is under it on a screen a thousand high.
@@ -513,7 +526,7 @@ function StarMap({ slug }) {
   const three = space && !fallback
   // What the last render holds of the graph, the lines, the search and the
   // selection: the scene is asked through it when its chunk has arrived.
-  latest.current = { nodes, ends, lines: showNear ? nearLines : ends, near: showNear, match, selected: selectedIndex }
+  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match, selected: selectedIndex, names: constellationNames, constellations }
   const drawn = nodes.length > 0
   useEffect(() => {
     const syncSize = () => setExpanded(Boolean(document.fullscreenElement) && document.fullscreenElement === container.current)
@@ -559,6 +572,7 @@ function StarMap({ slug }) {
         const now = latest.current
         engine.nodes(now.nodes, now.ends, slug)
         engine.lines(now.lines, now.near)
+        engine.constellations?.(now.names, now.constellations)
         engine.match(now.match)
         engine.select(now.selected)
         syncMotion()
@@ -578,6 +592,7 @@ function StarMap({ slug }) {
     const now = latest.current
     if (!scene.current) return
     scene.current.lines(now.lines, now.near)
+    scene.current.constellations?.(now.names, now.constellations)
     scene.current.match(now.match)
     scene.current.select(now.selected)
   })
@@ -877,6 +892,13 @@ function StarMap({ slug }) {
                 </li>
               )
             )}
+            {three && constellations.length > 0 && (
+              <li className="map-constellations">
+                <span className="map-key map-key-haze" style={{ '--haze-hue': sky.hue }} aria-hidden="true" /> {constellations.length} constellations
+                {constellations.length === 1 ? '' : 's'}: {constellations.slice(0, 6).map((g) => `${constellationNames[g.id]} · ${g.size}`).join('; ')}
+                {constellations.length > 6 ? '; …' : ''}
+              </li>
+            )}
             {types.map(([type, count]) => (
               <li key={type}>
                 <span className="map-key map-key-type" style={{ '--star-hue': hueOf(type) }} aria-hidden="true" /> {type}
@@ -888,6 +910,12 @@ function StarMap({ slug }) {
           <p className="help">
             <span className="num">{nodes.length}</span> stars · <span className="num">{showNear ? nearLines.length : ends.length}</span>{' '}
             {showNear ? 'near edges' : 'lines'} · <span className="num">{g.islands}</span> islands
+            {three && constellations.length > 0 && (
+              <>
+                {' · '}
+                <span className="num">{constellations.length}</span> constellations
+              </>
+            )}
             {said && (
               <>
                 {' · '}
