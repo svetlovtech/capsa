@@ -73,6 +73,61 @@ func TestAdminStatusCountsChunks(t *testing.T) {
 }
 
 // The pair is on a bundle's own listing too, where a bundle-restricted token
+// A bundle's row carries its edges — the links that leave its concepts, as the import reports them — on both
+// doors and among the status's rows; the status's totals add none of them up. A bundle-restricted token reads its
+// bundles' rows alone.
+func TestBundlesCarryTheirLinksOnBothDoors(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"empty"}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
+	for _, c := range []struct{ path, links string }{{"notes/b", ""}, {"notes/hub", "- [b](b.md)\n"}, {"notes/second", "- [b](b.md)\n- [hub](hub.md)\n"}} {
+		_, _, err := svc.PutConcept(t.Context(), writer, slugOps, c.path, "---\ntype: Note\n---\n# "+c.path+"\n\nThe body of the note.\n\n"+c.links)
+		require.NoError(t, err, c.path)
+	}
+	linksOf := func(raw []any) map[string]float64 {
+		out := map[string]float64{}
+		for _, item := range raw {
+			row := item.(map[string]any)
+			links, ok := row["links"].(float64)
+			require.True(t, ok, "%v: the row carries links", row["slug"])
+			out[row["slug"].(string)] = links
+		}
+		return out
+	}
+
+	// The door of the automations asks `read`; a bearer unrestricted reads every bundle.
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	for path, tok := range map[string]string{"/api/admin/bundles": admin, "/api/v1/bundles": reader} {
+		r := call(t, h, methodGET, path, tok, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		list, ok := r.body.([]any)
+		require.True(t, ok, r.raw)
+		assert.Equal(t, map[string]float64{"empty": 0, slugOps: 3}, linksOf(list), path)
+	}
+
+	r = call(t, h, methodGET, "/api/admin/status?rows=1", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	obj := r.obj()
+	rows, ok := obj["bundles"].([]any)
+	require.True(t, ok, r.raw)
+	assert.Equal(t, map[string]float64{"empty": 0, slugOps: 3}, linksOf(rows), "a row a bundle, among the status's rows")
+	for _, key := range []string{"links", "links_total", "edges", "edges_total"} {
+		assert.NotContains(t, obj, key, "the status's totals add no edges up")
+	}
+
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin, store.ScopeRead}, []string{slugOps})
+	require.NoError(t, err)
+	for _, path := range []string{"/api/admin/bundles", "/api/v1/bundles"} {
+		r := call(t, h, methodGET, path, restricted, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		list, ok := r.body.([]any)
+		require.True(t, ok, r.raw)
+		assert.Equal(t, map[string]float64{slugOps: 3}, linksOf(list), "%s: its bundles alone", path)
+	}
+}
+
 // reads it: /status stays whole-installation data, refused to that token.
 func TestAdminBundlesCarryTheIndexingRow(t *testing.T) {
 	svc, h, admin := adminAPI(t)
