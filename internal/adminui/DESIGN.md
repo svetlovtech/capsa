@@ -728,13 +728,16 @@ mark whose meaning is not written here is not drawn.
   worker, each under a hash.
 
 **The graph in 3D** (`/map/<slug>`) is what the route opens. The bundle's
-concepts are stars in three dimensions: a force simulation lays them out in a
-module worker, and the scene is drawn on the GPU — the house's on `three`, the
-layout `d3-force-3d`'s, and no other package. The view is a lazy chunk, loaded
-the first time it mounts; the entry does not grow by it. The seeds and the
-simulation's random source are set, so the same bundle draws the same graph on
-every load. The graph is seen assembling itself — one post of the worker's is
-applied a frame — and under reduced motion the positions stand at rest at once.
+concepts are stars in three dimensions: a force layout of the house's own lays
+them out in a module worker, and the scene is drawn on the GPU — the house's on
+`three`, and no other package. The view is a lazy chunk, loaded the first time
+it mounts; the entry does not grow by it. The layout is the flat Map's rules in
+three dimensions — a star pushed from the stars near it through a uniform grid,
+a line a spring to its length, weak in a hub's many lines, a mild pull to the
+centre — stepped by hand, with no random source at all: the same bundle draws
+the same graph on every load, to the bit. The graph is seen assembling itself —
+one post of the worker's is applied a frame — and under reduced motion the
+positions stand at rest at once.
 An island, a star with no link, takes a thin shell around the linked graph,
 never a clump at its centre. The near edges are lines over the links' graph, as
 on the flat Map, and choosing the kind of line lays nothing out again; a bundle

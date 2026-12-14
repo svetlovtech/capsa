@@ -66,7 +66,7 @@ test('an island stands on a thin shell round the linked stars, never among them'
 })
 
 test('rest comes after the ticks of the count alone, and nothing moves after it', () => {
-  for (const [n, ticks] of [[0, 0], [1, 600], [1000, 600], [1300, 350], [3000, 200]]) {
+  for (const [n, ticks] of [[0, 0], [1, 400], [1000, 400], [1300, 300], [3000, 300]]) {
     assert.equal(newLayout(n, new Int32Array(0)).ticks, ticks, `${n} stars`)
   }
   for (const n of [0, 1, 50]) {
