@@ -421,6 +421,12 @@ export function createGraph(canvas, layer, options) {
       else out.fit()
       sizeStars()
       relight()
+      // The labels and the card are placed from the screen's places: these are
+      // read again first — the rest positions, under the camera as it stands
+      // and at the rest sizes — for a drag that moved the camera keeps it, its
+      // fit alone read again above, and the screen held the last frame's
+      // projection, a post or a pause old.
+      projectAll()
       curtain.rest()
       showLayer()
       relabel()
