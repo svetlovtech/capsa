@@ -114,6 +114,9 @@ type meView struct {
 	Login string          `json:"login"`
 	Role  string          `json:"role"`
 	Bases []service.Grant `json:"bases,omitempty"`
+	// Plugins is the ids of the plugins that are on, in the registry's order: the console draws a
+	// section only when its plugin is among them.
+	Plugins []string `json:"plugins"`
 }
 
 // me answers the login and the role of the session the cookie carries, a user's as an admin's. A bearer
@@ -142,5 +145,5 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	for _, g := range u.Bundles {
 		bases = append(bases, service.Grant{Slug: g.Slug, Level: g.Level, Groups: g.Groups})
 	}
-	httpx.WriteJSON(w, http.StatusOK, meView{Login: u.Login, Role: u.Role, Bases: bases})
+	httpx.WriteJSON(w, http.StatusOK, meView{Login: u.Login, Role: u.Role, Bases: bases, Plugins: h.pluginsOn()}) //nolint:contextcheck // the plugins' state is held in memory: no table is read for a request
 }

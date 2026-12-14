@@ -122,6 +122,12 @@ Open Knowledge Format: a knowledge base is a directory of OKF Markdown — typed
 
 Links: [the README](../README.md#why-capsa), [the okf package](../okf/)
 
+### plugin
+
+A feature the process can run without: compiled in, named by a lower-case id, keyed by its tool group, and on or off by `CAPSA_PLUGINS` or by the console's stored word. Off, its tools are unknown, its routes answer 404 and its screen leaves the rail; its data stays. The first is Tasks.
+
+Links: [docs/plugins.md](plugins.md), [the README](../README.md#plugins)
+
 ### recipe (v1, v2)
 
 What text a chunk is embedded as: `v2`, the default, is the concept's title before the chunk's text; `v1` is the section's breadcrumb and the chunk's text. A switch makes every vector again at the next index pass.

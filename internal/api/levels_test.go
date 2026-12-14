@@ -79,7 +79,7 @@ func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 		map[string]any{"slug": "own", "level": service.LevelOwner},
 		map[string]any{"slug": "rea", "level": service.LevelRead},
 		map[string]any{"slug": "wri", "level": service.LevelWrite},
-	}}, me.obj())
+	}, "plugins": []any{"tasks"}}, me.obj())
 	r = as(member, http.MethodGet, "/api/admin/changes?since=0", "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	seen := map[string]bool{}
@@ -103,7 +103,7 @@ func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 		assert.NotContains(t, r.raw, `"level"`, "no level of a token's or an admin's")
 	}
 	me = get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), admin))
-	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin}, me.obj())
+	assert.Equal(t, map[string]any{fieldLogin: userAlice, fieldRole: roleAdmin, "plugins": []any{"tasks"}}, me.obj())
 }
 
 // A grant's tool groups are answered where its level is: /me and GET /bundles carry them, absent where the
@@ -122,7 +122,7 @@ func TestAMembersGrantsAnswerTheirGroups(t *testing.T) {
 
 	me := as(http.MethodGet, "/api/admin/me", "")
 	require.Equal(t, http.StatusOK, me.status, me.raw)
-	assert.JSONEq(t, `{"login":"gated","role":"user","bases":[{"slug":"gate","level":"write","groups":["lint"]},{"slug":"plain","level":"read"}]}`, me.raw)
+	assert.JSONEq(t, `{"login":"gated","role":"user","bases":[{"slug":"gate","level":"write","groups":["lint"]},{"slug":"plain","level":"read"}],"plugins":["tasks"]}`, me.raw)
 	listed := as(http.MethodGet, "/api/admin/bundles", "")
 	require.Equal(t, http.StatusOK, listed.status, listed.raw)
 	bySlug := map[string]map[string]any{}

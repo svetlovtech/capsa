@@ -169,6 +169,8 @@ itself, so a chunk is findable by its words from the moment it is written.
   it either. An administrator makes no token for another administrator, and an owner's token for a member
   is restricted to the owner's base. The installation's tokens — bound to no account — are an
   administrator's alone: the command line's, a bearer of the `admin` scope and an administrator's session.
+  Turning a plugin on or off is an administrator's alone too
+  (`PUT /api/admin/plugins/{id}`), and the change feed has its row.
   Who makes a token for whom is in [docs/roles.md](docs/roles.md).
 - Revocation: `capsa token revoke --name X` or `DELETE /api/admin/tokens/{id}`;
   a revoked token answers 403 from then on. Revoking twice is not an error,
