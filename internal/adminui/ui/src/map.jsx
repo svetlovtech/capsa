@@ -24,6 +24,9 @@ import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
+import { skyOf, skyPaint } from './graph3d/sky.js'
+const CONSTELLATION_IN_LEGEND = 3 // the names the legend carries: the three biggest; the rest are counted
+import { communitiesOf } from './graph3d/communities.js'
 import * as walker from './walker.js'
 import './map.css'
 
@@ -40,9 +43,14 @@ const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go
 // lightness and chroma are the canvas's tokens, so the dark mode is drawn,
 // not inverted. One kind of line is drawn: the links, or — near — the near
 // edges, in the muted ink, thinner than a link, and none leaves the canvas.
-// The paint asks whether the canvas's context stands before anything is
-// touched: a canvas gives one kind of context, and the one the 3D view drew
-// on gives no other — the flat Map is painted on a canvas of its own.
+// The base's sky is painted first at every paint, over no ground of its own:
+// the page's surface shows through it, so the flat Map stays light or dark
+// with the theme and prints as it did. A nebula is drawn at the page's own
+// lightness, read from the canvas's token with the stars': on a light page a
+// faint tint just off the page's colour, on a dark page as the 3D stage's. The paint asks whether the canvas's
+// context stands before anything is touched: a canvas gives one kind of
+// context, and the one the 3D view drew on gives no other — the flat Map is
+// painted on a canvas of its own.
 export function drawMap(canvas, m) {
   const dpr = window.devicePixelRatio || 1
   const w = canvas.width / dpr
@@ -55,11 +63,12 @@ export function drawMap(canvas, m) {
   const muted = tokenOf(canvas, '--color-muted')
   const border = tokenOf(canvas, '--color-border-strong')
   const { surface, accent } = paint
-  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near } = m
+  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near, sky } = m
   const sx = (i) => pos.x[i] * view.k + view.tx
   const sy = (i) => pos.y[i] * view.k + view.ty
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
+  if (sky) skyPaint(ctx, w, h, sky, 'transparent', parseFloat(tokenOf(canvas, '--sky-light-l')) || 0)
 
   // The lines: dimmed ones first, then those between two lit stars.
   const pairs = near ? nearLines : ends
@@ -461,6 +470,20 @@ function StarMap({ slug }) {
   const showNear = kind === 'near' && Boolean(near) && near.status === 'ready'
   // A star's list under Near: its three nearest, the nearest first.
   const nearest = useMemo(() => (showNear ? nearestOf(near.edges, selected) : null), [showNear, near, selected])
+  // The base's sky: from its name alone, the same on every load.
+  const sky = useMemo(() => skyOf(slug), [slug])
+  // The constellations: the communities of the lines on the canvas — the
+  // links, or the near edges — found from the lines alone, never from the
+  // layout, so choosing Near finds them again and lays nothing out. The scene
+  // draws and names them from its rest; the legend reads them here. A
+  // constellation is named by its hub's title.
+  const onCanvas = showNear ? nearLines : ends
+  const constellations = useMemo(() => {
+    const flat = new Int32Array(onCanvas.length * 2)
+    onCanvas.forEach(([a, b], i) => flat.set([a, b], i * 2))
+    return communitiesOf(nodes.length, flat).groups
+  }, [nodes.length, onCanvas])
+  const constellationNames = useMemo(() => Object.fromEntries(constellations.map((g) => [g.id, nodes[g.hub]?.title || nodes[g.hub]?.path || ''])), [constellations, nodes])
   // A clause of the counts, in the body's ink: what is not made yet, how many
   // stars wait. It stands above the canvas, where it is seen at the first
   // fold — the canvas's foot is under it on a screen a thousand high.
@@ -506,7 +529,7 @@ function StarMap({ slug }) {
   const three = space && !fallback
   // What the last render holds of the graph, the lines, the search and the
   // selection: the scene is asked through it when its chunk has arrived.
-  latest.current = { nodes, ends, lines: showNear ? nearLines : ends, near: showNear, match, selected: selectedIndex }
+  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match, selected: selectedIndex, names: constellationNames, constellations }
   const drawn = nodes.length > 0
   useEffect(() => {
     const syncSize = () => setExpanded(Boolean(document.fullscreenElement) && document.fullscreenElement === container.current)
@@ -550,8 +573,9 @@ function StarMap({ slug }) {
         })
         scene.current = engine
         const now = latest.current
-        engine.nodes(now.nodes, now.ends)
+        engine.nodes(now.nodes, now.ends, slug)
         engine.lines(now.lines, now.near)
+        engine.constellations?.(now.names, now.constellations)
         engine.match(now.match)
         engine.select(now.selected)
         syncMotion()
@@ -571,6 +595,7 @@ function StarMap({ slug }) {
     const now = latest.current
     if (!scene.current) return
     scene.current.lines(now.lines, now.near)
+    scene.current.constellations?.(now.names, now.constellations)
     scene.current.match(now.match)
     scene.current.select(now.selected)
   })
@@ -656,7 +681,7 @@ function StarMap({ slug }) {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !layout || three || nodes.length !== layout.x.length) return
-    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
+    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex, sky })
   })
 
   // The wheel zooms about the pointer; a passive listener cannot keep the
@@ -870,6 +895,13 @@ function StarMap({ slug }) {
                 </li>
               )
             )}
+            {three && constellations.length > 0 && (
+              <li className="map-constellations">
+                <span className="map-key map-key-haze" style={{ '--haze-hue': sky.hue }} aria-hidden="true" /> {constellations.length} constellation
+                {constellations.length === 1 ? '' : 's'}: {constellations.slice(0, CONSTELLATION_IN_LEGEND).map((g) => `${constellationNames[g.id]} · ${g.size}`).join('; ')}
+                {constellations.length > CONSTELLATION_IN_LEGEND ? `; … and ${constellations.length - CONSTELLATION_IN_LEGEND} more` : ''}
+              </li>
+            )}
             {types.map(([type, count]) => (
               <li key={type}>
                 <span className="map-key map-key-type" style={{ '--star-hue': hueOf(type) }} aria-hidden="true" /> {type}
@@ -881,6 +913,12 @@ function StarMap({ slug }) {
           <p className="help">
             <span className="num">{nodes.length}</span> stars · <span className="num">{showNear ? nearLines.length : ends.length}</span>{' '}
             {showNear ? 'near edges' : 'lines'} · <span className="num">{g.islands}</span> islands
+            {three && constellations.length > 0 && (
+              <>
+                {' · '}
+                <span className="num">{constellations.length}</span> constellations
+              </>
+            )}
             {said && (
               <>
                 {' · '}

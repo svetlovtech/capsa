@@ -1,8 +1,10 @@
 // The graph on three: the scene, the worker and the frames. The page hands it
 // a canvas, a layer for what is written over it and what it wants to know;
-// nothing here is React's. Two objects are drawn — the stars, one instanced
-// mesh of camera-facing quads under a shader of the house, and the lines, one
-// LineSegments — through bloom from three's own addons. The layout runs in a
+// nothing here is React's. Three objects are drawn — the hazes of the
+// constellations (the communities of the lines, handed by the page), the
+// stars, one instanced mesh of camera-facing quads under a shader of the
+// house, and the lines, one LineSegments — through bloom from three's own
+// addons. The base's sky is the scene's own background, made once at a load. The layout runs in a
 // module worker, stepped by hand there; its posts are paced by the clock —
 // about one a frame at sixty a second, none before the clock says so — so the
 // graph is seen assembling itself and comes to rest in about the same time on
@@ -22,8 +24,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
-import { ballOf, dueThrough, extent, fitDistance, FOV, framedDistance, limitsOf, newCurtain, project, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
-import { CARD_HEIGHT, CARD_MIN_WIDTH, placeLabels } from './labels.js'
+import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, limitsOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
+import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
+import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
 const QUAD = 1.6 // the quad's half-width, in radii: the halo's room
@@ -36,6 +39,12 @@ const INK_ALPHA = 0.28 // a link, in the page's ink
 const NEAR_ALPHA = 0.5 // a near edge, in the ice colour
 const LIT_ALPHA = 0.9 // a line of the neighbourhood lit
 export const LINE_FADE = { from: 0.1, to: 0.2 } // a line's alpha by its length against the graph's spread
+const HAZE = 0.2 // a haze's light at its centre: under the bloom's threshold, whatever the count
+const HAZE_MIN = 3 // a community under three stars draws no haze
+const HAZE_SPAN = 4 / 3 // a haze's half-width against its community's radius: a third beyond the farthest star
+const HAZE_LIGHT = 0.75 // a haze's lightness and chroma in OKLCH; its hue is the sky's turned by the golden angle a rank
+const HAZE_CHROMA = 0.13
+const HAZE_TURN = 137.508
 
 // lineFade is the share of its alpha a line keeps by its length against the
 // graph's spread: whole up to a tenth of it, falling to a fifth at the spread
@@ -95,6 +104,36 @@ void main() {
   gl_FragColor = vec4((col * body + vColor * halo + uAccent * rings) * k, (body + halo + rings) * k);
 }`
 
+const HAZE_VERTEX = /* glsl */ `
+attribute vec3 iPos;
+attribute vec3 iColor;
+attribute float iSize;
+attribute float iLit;
+uniform float uFit;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vLit;
+varying float vDim;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+  mv.xy += position.xy * iSize;
+  gl_Position = projectionMatrix * mv;
+  vUv = position.xy;
+  vColor = iColor;
+  vLit = iLit;
+  vDim = clamp(1.3 - 0.5 * (-mv.z) / uFit, 0.35, 1.0);
+}`
+const HAZE_FRAGMENT = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vLit;
+varying float vDim;
+void main() {
+  float d = length(vUv);
+  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE} * vLit * vDim;
+  gl_FragColor = vec4(vColor * a, a);
+}`
+
 // linear is a colour of the canvas's tokens in the shader's space: OKLCH to
 // linear sRGB, clipped to the gamut. A hue is a type's place around the wheel.
 export function linear(l, c, h) {
@@ -149,6 +188,7 @@ export function createGraph(canvas, layer, options) {
     nodes() {},
     lines() {},
     match() {},
+    constellations() {},
     select() {},
     fit() {},
     zoom() {},
@@ -188,6 +228,14 @@ export function createGraph(canvas, layer, options) {
   let hovered = -1
   let selected = -1
   let hubs = [] // the stars by their links, the most linked first
+  let sky = null // the base's sky, a texture made once at a graph's load
+  let skyHue = 0 // its hue: a haze's is this turned by the golden angle a rank
+  let groups = [] // the constellations, as the page found them: the biggest first
+  let names = null // their names by community, as the page read them from the hubs' titles
+  let hazeGroups = [] // those of three stars and more, each with its ball and its place on the canvas
+  let linkedCentre = null // the linked stars' centre at rest, x y and z: a constellation is named away from it
+  const linkedBall = new Float32Array(4) // the centre as a ball, to be put on the canvas
+  const centrePlace = new Float32Array(4) // its place on the canvas
   let worker = null
   let posts = []
   let head = 0
@@ -217,6 +265,15 @@ export function createGraph(canvas, layer, options) {
   mesh.frustumCulled = false
   mesh.renderOrder = 1
   scene.add(mesh)
+  // The hazes: a quad a constellation, additive and faint, drawn first —
+  // under the lines and the stars — and hidden until the graph is at rest.
+  let haze = null
+  const hazeMaterial = new THREE.ShaderMaterial({ vertexShader: HAZE_VERTEX, fragmentShader: HAZE_FRAGMENT, uniforms: uniform, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending })
+  const hazeMesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), hazeMaterial)
+  hazeMesh.frustumCulled = false
+  hazeMesh.renderOrder = -1
+  hazeMesh.visible = false
+  scene.add(hazeMesh)
   const wires = new THREE.BufferGeometry()
   const ink = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false })
   const linesMesh = new THREE.LineSegments(wires, ink)
@@ -261,6 +318,8 @@ export function createGraph(canvas, layer, options) {
   const relabel = () => {
     if (!n || !atRest) return
     const title = (i) => nodes[i].title || nodes[i].path
+    // A constellation is named by its hub's title, as the page read it.
+    const name = (g) => (names && names[g.id]) || title(g.hub)
     const body = `600 13px ${tokens.body}`
     const mono = `12px ${tokens.mono}`
     let used = 1 // the card's place is the first; the labels follow it
@@ -269,7 +328,18 @@ export function createGraph(canvas, layer, options) {
       const w = Math.min(width - 36, Math.max(CARD_MIN_WIDTH, Math.max(measure(title(hovered), body), measure(nodes[hovered].path, mono)) + 20))
       card = { w, h: CARD_HEIGHT }
     }
-    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, width, height, measure: (i) => measure(title(i), body) + 8, card })
+    // A constellation is named beside its outermost star, as projectAll
+    // placed it on the canvas, away from the linked centre: the six biggest
+    // after the hubs, labels.js says which stand. The name's width is the
+    // width of the text the layer writes.
+    const seen = []
+    for (const h of hazeGroups) {
+      if (!(h.place[3] > 0) || h.place[2] < CONSTELLATION_RADIUS) continue
+      const o = h.rim * 4
+      if (!(screen[o + 3] > 0)) continue
+      seen.push({ hub: h.group.hub, id: h.group.id, size: h.group.size, x: screen[o], y: screen[o + 1], r: screen[o + 2], cx: centrePlace[0], cy: centrePlace[1], rad: h.place[2], d: screen[o + 3], w: measure(`${name(h.group)} · ${h.group.size}`, body) + 8 })
+    }
+    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
     if (box) {
       // The card is one box of three lines: the title, the path and the facts.
       if (!spans[0]) {
@@ -289,8 +359,8 @@ export function createGraph(canvas, layer, options) {
       place(spans[0], box)
     } else hide(0)
     for (const l of labels) {
-      const s = span(used++, 'graph-label' + (l.kind === 'kin' ? ' is-kin' : ''))
-      place(s, l, title(l.i))
+      const s = span(used++, 'graph-label' + (l.kind === 'kin' ? ' is-kin' : l.kind === 'constellation' ? ' is-constellation' : ''))
+      place(s, l, l.kind === 'constellation' ? `${(names && names[l.community]) || title(l.hub)} · ${l.size}` : title(l.i))
     }
     for (let k = used; k < spans.length; k++) hide(k)
   }
@@ -316,6 +386,8 @@ export function createGraph(canvas, layer, options) {
     camera.updateMatrixWorld()
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     project(positions, radii, matrix, scaleOf(height), width, height, screen)
+    for (const h of hazeGroups) projectBall(h.ball, matrix, scaleOf(height), width, height, h.place)
+    if (linkedCentre) projectBall(linkedBall, matrix, scaleOf(height), width, height, centrePlace)
     const p = wires.attributes.position.array
     for (let e = 0; e + 1 < pairs.length; e++) {
       const [a, b] = pairs[e]
@@ -348,7 +420,59 @@ export function createGraph(canvas, layer, options) {
     }
     stars.attributes.iLit.needsUpdate = true
     stars.attributes.iFlag.needsUpdate = true
+    inkHaze()
     inkLines()
+  }
+  // inkHaze says at what each haze is drawn: whole, and under a search the
+  // share of its stars that match.
+  const inkHaze = () => {
+    if (!haze) return
+    const lit = haze.attributes.iLit.array
+    hazeGroups.forEach((h, k) => {
+      if (!match) {
+        lit[k] = 1
+        return
+      }
+      let hit = 0
+      for (const i of h.group.stars) if (match[i]) hit++
+      lit[k] = h.group.size ? hit / h.group.size : 0
+    })
+    haze.attributes.iLit.needsUpdate = true
+  }
+  // writeHaze gives the constellations their attributes from the positions as
+  // they stand: a haze a community of three stars and more, at the centre of
+  // its stars, as wide as a third beyond the farthest of them, tinted at a
+  // hue of its own. Called when the graph comes to rest and when the
+  // communities change — never in a frame's path.
+  const writeHaze = () => {
+    if (haze) haze.dispose()
+    haze = new THREE.InstancedBufferGeometry()
+    const kept = groups.filter((g) => g.size >= HAZE_MIN)
+    // A constellation's outermost star is the one farthest from the linked centre.
+    const linked = ballOf(positions, island)
+    linkedCentre = linked.centre
+    linkedBall.set([...linked.centre, 0])
+    const pos = new Float32Array(kept.length * 3)
+    const size = new Float32Array(kept.length)
+    const colour = new Float32Array(kept.length * 3)
+    hazeGroups = kept.map((g, k) => {
+      const ball = new Float32Array(4)
+      ballOfStars(positions, g.stars, ball)
+      pos.set(ball.subarray(0, 3), k * 3)
+      size[k] = ball[3] * HAZE_SPAN
+      colour.set(linear(HAZE_LIGHT, HAZE_CHROMA, (skyHue + k * HAZE_TURN) % 360), k * 3)
+      return { group: g, ball, place: new Float32Array(4), rim: rimOf(positions, g.stars, linkedCentre) }
+    })
+    haze.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
+    haze.setIndex([0, 1, 2, 0, 2, 3])
+    haze.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 3))
+    haze.setAttribute('iColor', new THREE.InstancedBufferAttribute(colour, 3))
+    haze.setAttribute('iSize', new THREE.InstancedBufferAttribute(size, 1))
+    haze.setAttribute('iLit', new THREE.InstancedBufferAttribute(new Float32Array(kept.length), 1))
+    haze.instanceCount = kept.length
+    hazeMesh.geometry = haze
+    hazeMesh.visible = atRest && kept.length > 0
+    inkHaze()
   }
   // inkLines says at what each line is drawn: the lines of the lit
   // neighbourhood in the accent, the rest by the search, the hover and their
@@ -421,6 +545,7 @@ export function createGraph(canvas, layer, options) {
       if (moved) refit(true, ball())
       else out.fit()
       sizeStars()
+      writeHaze()
       relight()
       // The labels and the card are placed from the screen's places: these are
       // read again first — the rest positions, under the camera as it stands
@@ -467,9 +592,10 @@ export function createGraph(canvas, layer, options) {
     }
   }
 
-  out.nodes = (list, ends) => {
+  out.nodes = (list, ends, slug = '') => {
     nodes = list
     n = nodes.length
+    paintSky(slug)
     atRest = false
     moved = false
     hovered = -1
@@ -482,6 +608,11 @@ export function createGraph(canvas, layer, options) {
     const pairs32 = new Int32Array(ends.length * 2)
     ends.forEach(([a, b], i) => pairs32.set([a, b], i * 2))
     pairs = ends
+    groups = []
+    names = null
+    hazeGroups = []
+    linkedCentre = null
+    hazeMesh.visible = false
     island = new Uint8Array(n).fill(1)
     for (const [a, b] of ends) {
       island[a] = 0
@@ -542,6 +673,24 @@ export function createGraph(canvas, layer, options) {
     }
     worker.postMessage({ n, pairs: pairs32, every: motionOn ? 4 : 0 }, [pairs32.buffer])
   }
+  // paintSky makes the base's sky — the poster whole and its two nebulae,
+    // from the base's name — into a texture, once at a graph's load: the
+    // scene's own background, drawn by the renderer and made in no frame.
+  const paintSky = (slug) => {
+    if (sky) sky.dispose()
+    sky = null
+    scene.background = tokens.stage.clone()
+    const canvas = document.createElement('canvas')
+    canvas.width = SKY_SIZE[0]
+    canvas.height = SKY_SIZE[1]
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    skyPaint(ctx, canvas.width, canvas.height, skyOf(slug), tokens.poster)
+    sky = new THREE.CanvasTexture(canvas)
+    sky.colorSpace = THREE.SRGBColorSpace
+    scene.background = sky
+    skyHue = skyOf(slug).hue
+  }
   out.lines = (list, isNear) => {
     pairs = list
     near = isNear
@@ -550,6 +699,16 @@ export function createGraph(canvas, layer, options) {
     wires.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pairs.length * 8), 4))
     projectAll()
     relight()
+    relabel()
+    need()
+  }
+  out.constellations = (labels, list) => {
+    if (list === groups && labels === names) return // the page asks at every render: the same answer changes nothing
+    groups = Array.isArray(list) ? list : []
+    names = labels || null
+    if (!atRest || !n) return
+    writeHaze()
+    projectAll()
     relabel()
     need()
   }
@@ -701,6 +860,9 @@ export function createGraph(canvas, layer, options) {
     controls.dispose()
     stars.dispose()
     wires.dispose()
+    if (haze) haze.dispose()
+    hazeMaterial.dispose()
+    if (sky) sky.dispose()
     material.dispose()
     ink.dispose()
     composer.dispose()

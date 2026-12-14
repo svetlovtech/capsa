@@ -79,4 +79,22 @@ export function chains() {
   return { n, pairs: Int32Array.from(pairs) }
 }
 
+// (D) A stand: 228 stars — 220 in ten communities of twenty-two, two lines or
+// more inside its community for every star, two of each community joined to
+// the next — beside eight islands; 453 lines. The size of a base a stand
+// shows; it measures how many constellations are named at rest.
+export function stand() {
+  const n = 228
+  const rand = chance(1228)
+  const b = book(n)
+  for (let i = 8; i < n; i++) for (let k = 0; k < 2; k++) b.add(i, 8 + Math.floor((i - 8) / 22) * 22 + Math.floor(rand() * 22))
+  while (b.pairs.length < 2 * 433) {
+    const own = Math.floor(rand() * 10)
+    b.add(8 + own * 22 + Math.floor(rand() * 22), 8 + own * 22 + Math.floor(rand() * 22))
+  }
+  for (let own = 0; own < 10; own++)
+    for (const off of [0, 11]) b.add(8 + own * 22 + off, 8 + ((own + 1) % 10) * 22 + Math.floor(rand() * 22))
+  return { n, pairs: Int32Array.from(b.pairs) }
+}
+
 export const GRAPHS = { communities, hubs, chains }

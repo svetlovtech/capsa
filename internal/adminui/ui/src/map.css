@@ -109,6 +109,16 @@
   vertical-align: -1px;
 }
 
+/* A constellation: a haze at the sky's hue on the canvas, named in the legend
+   by its hub and its count of stars. */
+.map-key-haze {
+  background: var(--haze-key);
+}
+/* The line of the constellations begins on its own row, so the keys before it
+   keep theirs and the legend keeps its height: three names are written. */
+.map-constellations {
+  flex-basis: 100%;
+}
 .map-key-draft {
   opacity: 0.45;
 }
@@ -176,10 +186,12 @@
 .replay-canvas,
 .map-legend {
   --star-chroma: 0.11;
+  --haze-key: oklch(0.75 0.13 var(--haze-hue, 200) / 0.55); /* a constellation's swatch, at the base's hue */
   --star-key-l: 0.62;
   --star-stable-l: 0.6;
   --star-draft-l: 0.8;
   --star-gone-l: 0.66;
+  --sky-light-l: 0.955; /* a nebula on a light page: a faint tint just off the page's colour */
 }
 
 .map-canvas {
@@ -197,6 +209,7 @@
     --star-stable-l: 0.74;
     --star-draft-l: 0.52;
     --star-gone-l: 0.62;
+    --sky-light-l: 0; /* on a dark page a nebula is at its own lightness, as the 3D stage's */
   }
 }
 
@@ -470,6 +483,15 @@
   line-height: 16px;
 }
 .graph-label.is-kin { color: var(--signal-soft) }
+/* A constellation's name: the hub's title and its count of stars, beside its
+   outermost star — in the poster's ink, heavier than a star's. Its text is set
+   as a star's label is: no letter-spacing, which the canvas's measure does
+   not see, and the name would stand over its neighbour. */
+.graph-label.is-constellation {
+  background: color-mix(in oklab, var(--poster) 62%, transparent);
+  color: var(--poster-ink);
+  font-weight: 600;
+}
 .graph-card {
   box-sizing: border-box;
   height: 58px;

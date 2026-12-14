@@ -8,9 +8,17 @@
 // canvas and no labelled star stands within a label's height of it: the core
 // is not crowded. The most linked star is the one hub named whatever the
 // crowd around it: a graph at rest names its centre. A star a search dimmed is
-// named by no label.
+// named by no label. A constellation is named after the hubs, at rest alone:
+// the six biggest, each beside its outermost star — on the side away from
+// the centre of the linked stars, as an atlas writes its figures at the rim
+// — and only while its radius on the canvas is forty pixels or more and its
+// hub is not dimmed. Its name carries its count of stars: the text the layer
+// writes is the text whose width it was given. It keeps clear of every label,
+// of the card and of the edge, and stands or is dropped — it is not moved.
 
 export const HUB_LABELS = 8
+export const CONSTELLATION_LABELS = 6
+export const CONSTELLATION_RADIUS = 40 // a constellation's radius on the canvas, in pixels, under which it is not named
 export const LABEL_MIN = 6 // a star's radius on the canvas, in pixels
 export const LABEL_HEIGHT = 16
 export const CARD_HEIGHT = 58
@@ -34,14 +42,28 @@ export function cardAt(x, y, r, w, h, width, height) {
   return { x: bx, y: by, w, h }
 }
 
+// constellationBoxes is where a constellation's name may stand: beside its
+// outermost star as a star's label is, a gap away from its radius — on the
+// side away from the linked centre first, then on the other.
+const constellationBoxes = (c) => {
+  const y = c.y - LABEL_HEIGHT / 2
+  const right = { x: c.x + c.r + GAP, y, w: c.w, h: LABEL_HEIGHT }
+  const left = { x: c.x - c.r - GAP - c.w, y, w: c.w, h: LABEL_HEIGHT }
+  return c.x >= c.cx ? [right, left] : [left, right]
+}
+
 // placeLabels takes the stars as the canvas sees them (x, y, the radius on
 // the canvas and the distance from the camera, four a star), the stars by
 // links — the most linked first — and what is lit: the hovered star, the
 // selected one and its neighbours, and the search's matches. measure gives a
 // title's width; card is the hovered star's box when one is hovered. It
 // answers the labels that stand, in their order of claim, and the card's
-// place. A star behind the camera is nowhere.
-export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, width, height, measure, card = null }) {
+// place. A star behind the camera is nowhere. constellations are the
+// communities as the canvas sees them — their hub, their outermost star's
+// x, y and radius, the linked centre's x and y, the radius of the community,
+// the distance of the star and the width of the name — the biggest first;
+// their labels come last, at rest alone.
+export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, width, height, measure, card = null, constellations = [] }) {
   const taken = []
   let box = null
   if (hovered >= 0 && card && screen[hovered * 4 + 3] > 0) {
@@ -80,5 +102,20 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
       if (labels.length >= HUB_LABELS) break
       claim(i, 'hub', rank === 0)
     }
+  if (hovered < 0 && selected < 0) {
+    let named = 0
+    for (const c of constellations) {
+      if (named >= CONSTELLATION_LABELS) break
+      if (!(c.d > 0) || !(c.rad >= CONSTELLATION_RADIUS)) continue
+      if (match && !match[c.hub]) continue
+      for (const b of constellationBoxes(c)) {
+        if (!inside(b, width, height) || taken.some((t) => over(b, t))) continue
+        taken.push(b)
+        labels.push({ hub: c.hub, community: c.id, size: c.size, kind: 'constellation', ...b })
+        named++
+        break
+      }
+    }
+  }
   return { labels, card: box }
 }
