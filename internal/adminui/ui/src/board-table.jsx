@@ -60,7 +60,7 @@ export default function BoardTable({ board, query, onQuery, bundleChip = false, 
   // not among them — the table lists what its rail holds, and the catalogue is the way to the
   // whole lane, as on the rail.
   const moreLanes = FILTERS.filter((lane) => lane !== ALL && lane !== 'closed' && (query.lane === ALL || query.lane === lane) && laneOf(board, lane).more)
-  const closedBeyond = countOf(board, 'closed') > RAIL
+  const closedBeyond = counted(board, 'closed') > RAIL
 
   useEffect(() => {
     handle.current = {
