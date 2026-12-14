@@ -3,6 +3,7 @@
 ### Added
 
 - **plugins** — a plugin is a feature the process runs without, and Tasks is the first. `CAPSA_PLUGINS` names the plugins on (`tasks`; `none` for none; unset: the console decides, and a plugin never set is on); an administrator reads and turns one at `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}`. A plugin that is off takes its tools, its routes, its screen and its passes with it, and its data stays.
+- **adminui** — the Plugins screen (`/plugins`, under System, an administrator's alone) lists the plugins in the registry's order and turns one on or off: a row a plugin with its switch, a refusal said on its row, and a line for a plugin the configuration fixed. After a turn the rail shows or hides the plugin's section.
 
 ### Changed
 

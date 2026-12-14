@@ -25,6 +25,7 @@ to paths, titles, changes and controls.
 | (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles |
 | (e) is it healthy; what did the last query cost | Today's sentence of health; System, one cause and one remedy; the last query is the first row of Activity's «What was asked» |
 | (f) who called which tool and route, with which token, and what answered | Journal |
+| (g) which feature is on; turning one | System — Plugins: a switch a plugin; one turned off keeps its data |
 
 ## The navigation
 
@@ -39,7 +40,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
-| System | `/state` — State; `/tokens` — Tokens; `/users` — Users | is it healthy; a token; a bundle; who signs in as what | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users` |
+| System | `/state` — State; `/tokens` — Tokens; `/users` — Users; `/plugins` — Plugins | is it healthy; a token; a bundle; who signs in as what; which plugin is on | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users`; `/plugins` |
 | API | `/api` — API | what a route of the HTTP API takes and answers; send a call | `/api/openapi.json`, the document as the server answers it; the call goes to `/api/admin` with the session |
 
 **The rail by role.** `/api/admin/me` says who is signed in — the login, the
@@ -47,7 +48,7 @@ role and the bases with their levels — and the rail is drawn from that answer
 (`ui/src/access.js`, pure functions tried by `npm test`). An administrator's rail
 is every section. A user's is the sections in which they work — Today, Search,
 Memory, Tasks, Activity — and never the Administration: its group is not drawn,
-and a route of it (`/state`, `/tokens`, `/users`, `/api`) lands them on their
+and a route of it (`/state`, `/tokens`, `/users`, `/plugins`, `/api`) lands them on their
 first screen, the address giving way to it. The foot names the role in words.
 
 **The rail by plugin.** A section of a plugin names it in the table of sections
@@ -73,7 +74,7 @@ The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
 offers Find on every screen. A switcher below the introduction connects
 sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review**,
-**The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. A route change moves focus to the view heading. An unknown
+**The feed · Pulse · Replay · Journal**, **State · Tokens · Users · Plugins**. A route change moves focus to the view heading. An unknown
 route offers a way home.
 
 Under 760px, Menu opens the sections. Escape returns focus to Menu. Choosing a
@@ -538,6 +539,41 @@ casey   user           ops:write:memory,lint 11 Dec  closed Password Role Bases 
 [New user]
 ```
 
+**System — Plugins** (`/plugins`). An administrator's alone. One list — the
+installation's plugins, in the registry's order — and a row a plugin: the
+title, the summary, what it gives (its section of the console as a link while
+the plugin is on, and its tool group), where its state comes from, and the
+switch at the right. The state's line is «On by default» or «Off by default»
+where nobody set it, and «Changed <the age> by <the actor>» where the console
+did — the actor as the audit log writes it, a door alone for a session. **The
+switch** is a button of the browser's own with the `switch` role: its name is
+the plugin's title, `aria-checked` is its state, and it reads «On» or «Off»
+beside a dot — the word says the state, never the colour alone. Space turns
+it and Enter does; no arrow is captured. A turn is one request: while it
+travels the switch is disabled and says it is busy, the row then takes the
+answer, and the session is read again, so the rail shows or hides the
+plugin's section at once. A refusal is said on its row, under the switch —
+the API's `detail` with its status and «Try again» — and the list is read
+again with it. **The fixed line:** a plugin that `CAPSA_PLUGINS` names has
+its switch disabled and one line in the warning ink, «Set by CAPSA_PLUGINS in
+the environment». Under the list one paragraph says that turning a plugin off
+keeps what it stored. The words are pure functions over the two routes'
+answers (`ui/src/plugins-data.js`), tried by `npm test`. The row is the same
+at every width — its text wraps and its switch stands — and nothing moves:
+the switch has two states and no animation between them.
+
+```
+System
+PLUGINS
+Tasks                                                   ● On
+Tasks with a lease, claimed and closed by agents, and the
+Board that lists them.
+Gives /board and the tools of the tasks group.
+On by default
+
+Turning a plugin off keeps what it stored: nothing is deleted, …
+```
+
 **The palette**, the browser's own dialog; behind it the screen stays as it was.
 
 ```
@@ -575,7 +611,7 @@ Every screen has each of the five.
 | Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
-| System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them |
+| System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked; on `/plugins`: «This build has no plugin: one comes with a release» | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them; a plugin's row wraps under its text and its switch stands — no narrow rule of its own |
 
 ### Density and type
 
@@ -987,6 +1023,8 @@ What no drive has run:
 - Tokens and bundles: a 400 on a delete; a copy a browser writes.
 - The map: a stub of the routes; the keyboard alone.
 - The pulse: the AA gate; a listing cut at its page against a live server.
+- Plugins: no drive has run; the look at 1440 and 390, in both themes, is not
+  measured.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
