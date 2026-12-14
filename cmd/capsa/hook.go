@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -21,7 +22,9 @@ const (
 	cmdHookSession    = "session-start"
 	cmdHookPreCompact = "pre-compact"
 	flagBundle        = "--bundle"
-	flagSummary       = "--summary"
+	// hookTasksOff is what the brief says where the tasks stand while the tasks plugin is off.
+	hookTasksOff = "the tasks plugin is off"
+	flagSummary  = "--summary"
 )
 
 // hookLines bounds the text a hook prints: a host sets it before the agent's first message.
@@ -147,11 +150,16 @@ func runHookSessionStart(cmd *cobra.Command, c *cli, in hookSessionInput) error 
 		return hookStops(tokenEnv + " has no read scope")
 	}
 	b := svc.Resume(ctx, tok, in.bundle, in.limit)
+	// The tasks are listed only while the tasks plugin is on: off, one line says so where the list stands.
+	tasksOff := !svc.PluginOn(plugin.Tasks.ID)
+	if tasksOff {
+		b.Tasks = nil
+	}
 	if in.format == "json" {
 		printJSON(b)
 		return nil
 	}
-	fmt.Print(resumeText(b, in.limit, time.Now()))
+	fmt.Print(resumeText(b, in.limit, time.Now(), tasksOff))
 	return nil
 }
 
@@ -183,8 +191,9 @@ func (in hookSessionInput) validate() error {
 }
 
 // resumeText is the brief as text: the token, the two lists, what was not read, the skill.
-// The two lists share the lines the others leave, at most limit each.
-func resumeText(b *service.ResumeBrief, limit int, now time.Time) string {
+// The two lists share the lines the others leave, at most limit each. While the tasks plugin is
+// off, the tasks' place is one line saying so.
+func resumeText(b *service.ResumeBrief, limit int, now time.Time, tasksOff bool) string {
 	limit = max(limit, service.DefaultResumeLimit)
 	fixed := 4
 	if len(b.Unread) > 0 {
@@ -203,20 +212,24 @@ func resumeText(b *service.ResumeBrief, limit int, now time.Time) string {
 	}
 	line("token %s; bundles: %s", b.Token.Name, bundles)
 
-	list(&w, "tasks", len(b.Tasks), perList, func(i int) string {
-		t := &b.Tasks[i]
-		when := "not in the last changes"
-		switch {
-		case t.Holder != "":
-			when = "held by " + t.Holder + age(t.ClaimedAt, now)
-			if t.ExpiresAt != nil {
-				when += ", lease to " + clockTime(*t.ExpiresAt)
+	if tasksOff {
+		line("tasks: %s", hookTasksOff)
+	} else {
+		list(&w, "tasks", len(b.Tasks), perList, func(i int) string {
+			t := &b.Tasks[i]
+			when := "not in the last changes"
+			switch {
+			case t.Holder != "":
+				when = "held by " + t.Holder + age(t.ClaimedAt, now)
+				if t.ExpiresAt != nil {
+					when += ", lease to " + clockTime(*t.ExpiresAt)
+				}
+			case t.ChangedAt != nil:
+				when = "last change" + age(t.ChangedAt, now)
 			}
-		case t.ChangedAt != nil:
-			when = "last change" + age(t.ChangedAt, now)
-		}
-		return fmt.Sprintf("%s  %s  %s", t.Path, t.Status, when)
-	})
+			return fmt.Sprintf("%s  %s  %s", t.Path, t.Status, when)
+		})
+	}
 	list(&w, "changes, newest first", len(b.Changes), perList, func(i int) string {
 		c := &b.Changes[i]
 		by := ""
