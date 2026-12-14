@@ -53,6 +53,7 @@ const (
 	groupMemory          = "memory"
 	groupLint            = "lint"
 	envTools             = "CAPSA_TOOLS"
+	envPlugins           = "CAPSA_PLUGINS"
 	envLogLevel          = "CAPSA_LOG_LEVEL"
 	envRerankMinScore    = "CAPSA_RERANK_MIN_SCORE"
 	envRerankWords       = "CAPSA_RERANK_WORDS"
@@ -85,7 +86,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
-	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, "CAPSA_UPDATE_CHECK"}
+	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
 
 // The release check is on until it is turned off; on and off are the only words it takes.
 func TestUpdateCheckConfig(t *testing.T) {
@@ -817,6 +818,36 @@ func TestToolGroupsConfig(t *testing.T) {
 	// A Config built by hand: nothing is every group, an unknown one is refused.
 	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase}).Validate())
 	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, Tools: []string{groupMemory, "notes"}}).Validate(), "unknown tool group")
+}
+
+// The plugins: unset by default (nil — the console decides), `none` a list that is set and empty, and a list
+// of ids; an unknown name is refused at load and by a Config built by hand, as a tool group is.
+func TestPluginsConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Nil(t, cfg.Plugins, "the variable is unset: nil, never an empty list")
+
+	for name, c := range map[string]struct {
+		env  string
+		want []string
+	}{
+		"one plugin": {"tasks", []string{"tasks"}},
+		"padded":     {" tasks , ", []string{"tasks"}},
+		"duplicate":  {"tasks,tasks", []string{"tasks"}},
+		"none":       {"none", []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(envPlugins, c.env)
+			cfg, err := LoadConfig("")
+			require.NoError(t, err)
+			assert.Equal(t, c.want, cfg.Plugins)
+			require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase, Plugins: cfg.Plugins}).Validate())
+		})
+	}
+	assert.Contains(t, refusal(t, map[string]string{envPlugins: "memory"}), `unknown plugin "memory" (tasks)`)
+	assert.Contains(t, refusal(t, map[string]string{envPlugins: "none,tasks"}), `unknown plugin "none"`)
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, Plugins: []string{"memory"}}).Validate(), "CAPSA_PLUGINS: unknown plugin")
 }
 
 // Every key of .env.example is read by LoadConfig, and every setting is in it.

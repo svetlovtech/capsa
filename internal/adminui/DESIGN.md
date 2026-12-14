@@ -50,6 +50,13 @@ Memory, Tasks, Activity — and never the Administration: its group is not drawn
 and a route of it (`/state`, `/tokens`, `/users`, `/api`) lands them on their
 first screen, the address giving way to it. The foot names the role in words.
 
+**The rail by plugin.** A section of a plugin names it in the table of sections
+(`plugin`), and `/api/admin/me` names the plugins that are on: the rail drops a
+section whose plugin is not among them, for an administrator as for a user, and
+a route under it lands on the first screen shown — the rule that stands for a
+route a session is not shown. The plugin's data stays; the screen is gone while
+the plugin is off ([docs/plugins.md](../../docs/plugins.md)).
+
 **The lines of a user.** A screen asks only what the session is answered, and
 where it leaves something out it says so in one line of the muted ink, never as
 a failure: the installation's routes (`/status`, the audit log, the query log,

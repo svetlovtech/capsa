@@ -23,6 +23,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/metrics"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
@@ -448,9 +449,10 @@ func (s *Server) CloseBaseStores() error {
 }
 
 // RunWorker does the server's periodic work every IndexInterval until ctx is
-// done: the janitors always, the normalised words of the chunks that wait for
-// them, the pending chunks and the near edges when there is a provider, and
-// the query log's fold and retention. The first pass runs at start, so a
+// done: the janitors always — the lease one only while the tasks plugin is on
+// —, the plugins' rows read again, the normalised words of the chunks that
+// wait for them, the pending chunks and the near edges when there is a
+// provider, and the query log's fold and retention. The first pass runs at start, so a
 // restart releases what ran out while the server was down. The
 // release check runs beside it on a schedule of its own — a minute after the
 // start, then once a day — in a goroutine that ends with the same ctx.
@@ -470,6 +472,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		s.foldQueryLog(ctx)
 		s.pruneQueryLog(ctx)
 		s.pruneJournal(ctx)
+		s.reloadPlugins(ctx)
 		if first {
 			s.relinkOnce(ctx)
 			s.fillRanksOnce(ctx)
@@ -581,8 +584,12 @@ func (s *Server) relinkOnce(ctx context.Context) {
 }
 
 // fillRanksOnce gives every task written before the rank existed `created_at` as
-// its rank, so the queue sees it. Once a run; a failure waits for the next start.
+// its rank, so the queue sees it. Once a run, and only while the tasks plugin
+// is on; a failure waits for the next start.
 func (s *Server) fillRanksOnce(ctx context.Context) {
+	if !s.svc.PluginOn(plugin.Tasks.ID) { //nolint:contextcheck // the plugins' state is held in memory: no table is read for a pass
+		return
+	}
 	filled, err := s.svc.FillTaskRanks(ctx)
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -593,8 +600,13 @@ func (s *Server) fillRanksOnce(ctx context.Context) {
 	}
 }
 
-// releaseExpiredTasks is one pass of the lease janitor; it needs no provider.
+// releaseExpiredTasks is one pass of the lease janitor; it needs no provider. It
+// runs only while the tasks plugin is on: a lease that ran out is kept until the
+// plugin is on again, and the next pass takes it.
 func (s *Server) releaseExpiredTasks(ctx context.Context) {
+	if !s.svc.PluginOn(plugin.Tasks.ID) { //nolint:contextcheck // the plugins' state is held in memory: no table is read for a pass
+		return
+	}
 	n, err := s.svc.ReleaseExpiredTasks(ctx)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
@@ -605,6 +617,16 @@ func (s *Server) releaseExpiredTasks(ctx context.Context) {
 	if n > 0 {
 		s.logger.Info("capsa: tasks released whose lease ran out", "count", n)
 	}
+}
+
+// reloadPlugins reads the plugins' rows again, once a tick: another process's
+// word. A failed read is the service's one line, and every plugin stands in its
+// default until the next ask.
+func (s *Server) reloadPlugins(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	_ = s.svc.ReloadPlugins(ctx)
 }
 
 // expireSessions is one pass of the session janitor; it needs no provider.

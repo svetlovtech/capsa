@@ -232,8 +232,12 @@ func (s *Server) token(ctx context.Context) *store.Token {
 
 // serverFor returns the SDK server whose tools are the ones tok's scopes allow of the groups
 // met with the token's own, building it on first use.
+//
+// A server is kept by the groups it was built with, so a plugin turned in this process makes the
+// next call build another: off, the tools of its group are unknown tools (-32602), as a group
+// CAPSA_TOOLS leaves out is; on again, the server kept before answers.
 func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
-	set, eff := scopesOf(tok), s.groups.met(toolGroupsOf(tok))
+	set, eff := scopesOf(tok), s.effective(tok)
 	key := catalogKey{set, strings.Join(eff, ",")}
 	s.mu.Lock()
 	defer s.mu.Unlock()

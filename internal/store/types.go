@@ -413,7 +413,8 @@ type Change struct {
 	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
 	// concept.delete, task.create, task.claim, task.complete, task.fail,
-	// task.release, bundle.import, bundle.delete, bundle.migrate —
+	// task.release, bundle.import, bundle.delete, bundle.migrate,
+	// plugin.enable, plugin.disable —
 	// and, for a row of a past build only, skill.put, skill.replace_files
 	// and bundle.import_skills (names no write records any more).
 	Kind string `json:"kind"`

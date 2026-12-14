@@ -46,12 +46,15 @@ export const given = (me) => (isAdmin(me) ? null : (me?.bases || []).map((base) 
 const ADMINISTRATION = 'Administration'
 
 // sectionsFor is the rail: every section for an administrator, and for a user
-// the sections in which they work — never the Administration. The order is
-// the table's.
+// the sections in which they work — never the Administration; and for both, a
+// section of a plugin only while /me names the plugin among those that are on
+// (docs/plugins.md). The order is the table's.
 export function sectionsFor(me, sections, groups) {
-  if (isAdmin(me)) return sections.slice()
+  const on = me?.plugins || []
+  const live = sections.filter((section) => !section.plugin || on.includes(section.plugin))
+  if (isAdmin(me)) return live
   const hidden = new Set(groups.filter((group) => group.label === ADMINISTRATION).flatMap((group) => group.paths))
-  return sections.filter((section) => !hidden.has(section.path))
+  return live.filter((section) => !hidden.has(section.path))
 }
 
 // screensOf is a section's screens: its own route alone, or those of its switcher.

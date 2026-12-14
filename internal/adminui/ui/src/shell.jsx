@@ -56,7 +56,8 @@ const SECTIONS = [
     screens: MEMORY_SCREENS,
     task: 'Browse bundles, edit notes and explore connections.',
   },
-  { path: '/board', label: 'Tasks', glyph: 'tasks', task: 'Check ownership, dependencies and deadlines.' },
+  // A section of a plugin names it: the rail drops the section while the plugin is off (access.js).
+  { path: '/board', label: 'Tasks', glyph: 'tasks', plugin: 'tasks', task: 'Check ownership, dependencies and deadlines.' },
   {
     path: '/logs',
     label: 'Activity',
