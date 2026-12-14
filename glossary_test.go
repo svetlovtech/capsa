@@ -33,6 +33,7 @@ var glossaryTerms = []string{
 	"ledger",
 	"near edge",
 	"OKF",
+	"plugin",
 	"recipe (v1, v2)",
 	"reranker",
 	"scope (read, write, admin)",
