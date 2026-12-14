@@ -59,8 +59,9 @@ name, `X.md` and `X.<ext>` — a file of yours is never written over ([docs/file
 and with `--prune` takes it to `.trash/`. The state and the cursor stand in capsa's home, never in the
 vault.
 
-**The store → the folder is not built yet.** An edit made by an agent is seen in Obsidian at the next
-export — never, when the folder is not exported again ([docs/design.md](design.md#7-decisions)).
+**The store → the folder is built into `capsa watch`, which writes what an export carries into the
+folder; without a watch it is an export alone.** An edit made by an agent is seen in Obsidian at the
+next export — never, when the folder is not exported again ([docs/design.md](design.md#7-decisions)).
 
 ## What stays in the vault alone
 
