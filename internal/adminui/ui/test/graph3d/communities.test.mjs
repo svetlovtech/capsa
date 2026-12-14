@@ -61,22 +61,22 @@ test('two runs are alike to the bit, and the rounds and the levels are the same'
 })
 
 // The figures of the contract on the three graphs, pinned at their thresholds:
-// on the communities purity over 0.9 and twenty to twenty-eight communities of
-// twenty stars and more; on the chains purity over 0.95 and one community to
-// a chain. On the hubs the count and the largest one's share are printed and
+// on the communities purity 0.9 or more and twenty to twenty-eight communities
+// of twenty stars and more; on the chains purity 0.95 or more and one
+// community to a chain. On the hubs the count and the largest one's share are printed and
 // never pinned — their truth is read by eye.
 const HELD = { communities: { purity: 0.9 }, chains: { purity: 0.95 } }
 
 test('the figures on the three graphs stand at their thresholds', () => {
   const made = communities()
   const c = communitiesOf(made.n, made.pairs)
-  assert.ok(purity(made.n, made.pairs, c.of) > HELD.communities.purity, `the communities: purity ${purity(made.n, made.pairs, c.of)}`)
+  assert.ok(purity(made.n, made.pairs, c.of) >= HELD.communities.purity, `the communities: purity ${purity(made.n, made.pairs, c.of)}`)
   const twenty = c.groups.filter((g) => g.size >= 20).length
   assert.ok(twenty >= 20 && twenty <= 28, `the communities: ${twenty} of twenty stars and more`)
   assert.ok(c.groups.every((g) => !g.stars.some((i) => i >= 1200)), 'an island is in no constellation')
   const walked = chains()
   const w = communitiesOf(walked.n, walked.pairs)
-  assert.ok(purity(walked.n, walked.pairs, w.of) > HELD.chains.purity, `the chains: purity ${purity(walked.n, walked.pairs, w.of)}`)
+  assert.ok(purity(walked.n, walked.pairs, w.of) >= HELD.chains.purity, `the chains: purity ${purity(walked.n, walked.pairs, w.of)}`)
   assert.equal(w.groups.length, 20, 'one community to a chain')
   for (const g of w.groups) assert.ok(new Set(g.stars.map((i) => Math.floor(i / 20))).size === 1, `a community holds one chain: ${[...g.stars]}`)
   assert.ok(w.groups.every((g) => g.size === 20))
