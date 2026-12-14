@@ -26,12 +26,45 @@ const (
 // version is set at release time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// buildInfo is what this binary can say of its build: the version the commands
+// print, the commit `go build` recorded, and whether the tree it was built
+// from was not clean.
+type buildInfo struct {
+	version string
+	commit  string
+	dirty   bool
+}
+
+// readBuildInfo reads the binary's build info — the package's one reader of
+// debug.ReadBuildInfo; the version, the commit and the backup's build ask it.
+func readBuildInfo() buildInfo {
+	info, _ := debug.ReadBuildInfo() // nil when the binary carries no build info
+	return buildInfoOf(version, info)
+}
+
+// buildInfoOf is the one rule over a build info: the version is what a release
+// build set, else the main module's version of the info without its leading
+// `v`; the commit is the `vcs.revision` setting, and the tree was not clean
+// when `vcs.modified` says so.
+func buildInfoOf(set string, info *debug.BuildInfo) buildInfo {
+	out := buildInfo{version: capsa.VersionOf(set, info)}
+	if info == nil {
+		return out
+	}
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			out.commit = s.Value
+		case "vcs.modified":
+			out.dirty = s.Value == "true"
+		}
+	}
+	return out
+}
+
 // buildVersion is the version the commands print: what a release build set,
 // else what the build info says of the main module.
-func buildVersion() string {
-	info, _ := debug.ReadBuildInfo() // nil when the binary carries no build info
-	return capsa.VersionOf(version, info)
-}
+func buildVersion() string { return readBuildInfo().version }
 
 func main() {
 	os.Exit(run())

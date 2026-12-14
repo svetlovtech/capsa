@@ -108,9 +108,10 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	// Closed under the claim: the previous holder's result landed after the
 	// lease statement (written here as the row, since the holder's own write
 	// is refused once the row is another token's).
-	closed, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, taskPathClosed), rival.ID, rival.Name, time.Minute)
+	claimed, ok, err := f.repo.ClaimTaskRowBy(t.Context(), f.id(t, taskPathClosed), rival.ID, store.Claimant{Holder: rival.Name}, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
+	closed := claimed.TaskLease
 	c := f.get(t, taskPathClosed)
 	done, err := setFrontmatterKeys(c.Content, map[string]string{fixtureStatus: okf.TaskDone})
 	require.NoError(t, err)
@@ -131,9 +132,10 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	// Moved under the claim: the task is written back to open after the lease statement — around the
 	// service, since a put under a live lease is refused; the claim's write expected the version it read,
 	// and wants another status than the one stored.
-	changed, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/changed"), rival.ID, rival.Name, time.Minute)
+	claimed, ok, err = f.repo.ClaimTaskRowBy(t.Context(), f.id(t, "tasks/changed"), rival.ID, store.Claimant{Holder: rival.Name}, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
+	changed := claimed.TaskLease
 	before := f.get(t, "tasks/changed")
 	reopened, err := setFrontmatterKeys(before.Content, map[string]string{fixtureStatus: okf.TaskOpen})
 	require.NoError(t, err)
@@ -153,9 +155,10 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 
 	// A write that keeps the status the claim writes: the claim's write is what is stored already —
 	// a no-op, not a conflict over a version. The claim stands and so does the write.
-	same, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/same"), rival.ID, rival.Name, time.Minute)
+	claimed, ok, err = f.repo.ClaimTaskRowBy(t.Context(), f.id(t, "tasks/same"), rival.ID, store.Claimant{Holder: rival.Name}, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
+	same := claimed.TaskLease
 	before = f.get(t, "tasks/same")
 	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, "tasks/same", okf.TaskInProgress, before.Content+"\nmore work\n"), "put")
 	require.NoError(t, err)

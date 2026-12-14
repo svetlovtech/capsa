@@ -2,6 +2,55 @@ package store
 
 import "slices"
 
+// The actions of the audit log, each one constant and spelled nowhere else. A write names its row by one of
+// them, and the lists that read the log — the feed's kinds, the kinds of a whole bundle — read the same names:
+// a name misspelt at a write does not build. A value is what a stored row carries, so it never changes.
+const (
+	ActionConceptPut       = "concept.put"
+	ActionConceptEdit      = "concept.edit"
+	ActionConceptDeprecate = "concept.deprecate"
+	ActionConceptDelete    = "concept.delete"
+
+	ActionTaskCreate   = "task.create"
+	ActionTaskClaim    = "task.claim"
+	ActionTaskComplete = "task.complete"
+	ActionTaskFail     = "task.fail"
+	ActionTaskRelease  = "task.release"
+	ActionTaskCancel   = "task.cancel"
+	ActionTaskReopen   = "task.reopen"
+	// task.reorder is ActionTaskReorder and task.note is ActionTaskNote, beside their families.
+
+	ActionSkillPut          = "skill.put"
+	ActionSkillReplaceFiles = "skill.replace_files"
+
+	ActionBundleImport       = "bundle.import"
+	ActionBundleImportSkills = "bundle.import_skills"
+	ActionBundleDelete       = "bundle.delete"
+	ActionBundleMigrate      = "bundle.migrate"
+	ActionBundleCreate       = "bundle.create"
+	ActionBundleUpdate       = "bundle.update"
+	ActionBundleLintFix      = "bundle.lint_fix"
+
+	ActionTokenCreate = "token.create"
+	ActionTokenRevoke = "token.revoke"
+
+	ActionSessionLogin  = "session.login"
+	ActionSessionLogout = "session.logout"
+	ActionSessionDelete = "session.delete"
+
+	ActionUserAdd     = "user.add"
+	ActionUserRole    = "user.role"
+	ActionUserBundles = "user.bundles"
+	ActionUserPasswd  = "user.passwd"
+	ActionUserEnable  = "user.enable"
+	ActionUserDisable = "user.disable"
+
+	ActionMemberSet    = "member.set"
+	ActionMemberRemove = "member.remove"
+
+	ActionBlobPut = "blob.put"
+)
+
 // changeActions are the actions the change feed shows: what changed the
 // knowledge. Not the tokens', not a bundle's creation (empty: its first
 // concept is the change), not a lint run's summary (each fixed concept is a
@@ -20,11 +69,11 @@ import "slices"
 // mark's row named an episode — a thing no request reads any more — not a
 // path: the row stays in the database, out of the feed.
 var changeActions = []string{
-	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
-	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
-	"task.cancel", "task.reopen", "task.reorder",
-	"skill.put", "skill.replace_files",
-	"bundle.import", "bundle.import_skills", "bundle.delete", "bundle.migrate",
+	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete,
+	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
+	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder,
+	ActionSkillPut, ActionSkillReplaceFiles,
+	ActionBundleImport, ActionBundleImportSkills, ActionBundleDelete, ActionBundleMigrate,
 }
 
 // ChangeKinds is the feed's kinds, in the feed's own order: the order the

@@ -311,6 +311,15 @@ the name. Every sentence of this section is held by a test, in
   the cookie, a write on the admin API from another origin is 403 before the
   route — nothing is minted and the session is not ended. `SameSite=Strict` is
   the browser's half of this.
+- **A stored source runs nowhere.** A source is anybody's bytes — an agent
+  attaches a page by URL, a token puts a file — and a browser navigated to an
+  HTML or an SVG one under the console's origin would run its scripts where the
+  session cookie is read, so the file door answers a source `inline` for a PDF,
+  a PNG, a JPEG, a GIF, a WebP and a plain text alone — the console's own list —
+  and every other type as an attachment named by its hash: an HTML, an SVG,
+  any type whose subtype ends in `+xml`, which a browser reads as XML, and a
+  picture of a type the list does not name. `X-Content-Type-Options: nosniff`
+  stands on the answer.
 - **Revocation.** A logout deletes the session, with its audit row, and clears
   the cookie; `capsa user disable` deletes every session of the user in the same
   call; a session that ran out, or one of a disabled user, is refused at the
@@ -441,7 +450,9 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   writes its file with mode `0600` — on Windows the folder's access list alone; keep it
   as the database's own disk is kept ([the backup and the restore](docs/hardening.md)).
   `capsa export --slug X --dir D` writes a bundle as markdown (files `0600`,
-  directories `0750`): treat the directory as you treat the database.
+  directories `0750`) and a `type: Document` concept's source under `files/` as
+  it was written ([docs/files.md](docs/files.md)): treat the directory as you
+  treat the database.
   Its sidecar (`.capsa/vectors.jsonl.gz`, from `capsa export --vectors`) is derived
   from that text: treat it the same.
   An export over the HTTP API (`GET /api/v1/bundles/{slug}/export`) answers the same

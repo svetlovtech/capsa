@@ -8,7 +8,7 @@
 // test. The bundle is Vite's own build of a virtual entry, written under
 // node_modules — where its bare imports resolve — and removed afterwards.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -41,9 +41,22 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
 import { MissList } from '../../src/misses.jsx'
+import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
 }
+export function source(answer) {
+  return renderToString(createElement(Source, { source: answer })).replaceAll('<!-- -->', '')
+}
+export const view = sourceView
+export function reader(body) {
+  return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain' }))
+}
+export function readerTitled(body) {
+  return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain', title: 'Plain' }))
+}
+export const answer = sourceAnswer
+export const nameOf = sourceName
 export function render(me, route) {
   window.location.pathname = '/admin' + route
   return renderToString(createElement(Shell, { me, onSignOut() {}, route })).length
@@ -116,4 +129,124 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(inline, /href="\/admin\/search"/)
   // One search on the list: the sentence is the same in the singular.
   assert.match(misses({ ...window, empty: 0, weak: 1, words: 1, rows: [{ query: 'roll back', bundle: 'guide', mode: 'fts', times: 1, results: 2, low_confidence: true, last_at: '2026-01-07T09:00:00Z' }] }), /<span class="num">1<\/span> with nothing or a weak answer/)
+
+  // A Document's original, as the reader draws it from an answer made up for
+  // the test: the way to the source, and the facts the door of files answers.
+  // The hash is made here, of a string of the test's own.
+  const { createHash: hashOf } = await import('node:crypto')
+  const doorSum = hashOf('sha256').update('a file of the test').digest('hex')
+  const drawSource = (answer) => bundle.source(answer)
+  const pdfSource = drawSource({ slug: 'notes', sha256: doorSum, reader: 'pdftotext', type: 'application/pdf', size: '526425', name: 'invoice.pdf', noText: false })
+  const doorHref = `/api/admin/bundles/notes/files/${doorSum}`
+  assert.match(pdfSource, /<section class="source" aria-labelledby="source-[A-Za-z0-9]+"><h3 id="source-[A-Za-z0-9]+" class="source-title">The original<\/h3>/)
+  // A type a browser shows opens in a new tab, and is never saved by the link.
+  assert.ok(pdfSource.includes(`<a class="link" href="${doorHref}" target="_blank" rel="noopener noreferrer">Open the original</a>`))
+  assert.doesNotMatch(pdfSource, /download=/)
+  assert.match(pdfSource, /opens in a new tab/)
+  // The facts: the name, the bytes with their thousands apart, the type, the hash, the reader.
+  for (const oneFact of ['<dt class="mono">name</dt><dd>invoice.pdf</dd>', '<dt class="mono">bytes</dt><dd class="fm-value">526,425</dd>', '<dt class="mono">type</dt><dd class="fm-value">application/pdf</dd>', `<dt class="mono">SHA-256</dt><dd class="fm-value">${doorSum}</dd>`, '<dt class="mono">read by</dt><dd>pdftotext</dd>']) {
+    assert.ok(pdfSource.includes(oneFact), oneFact)
+  }
+  // No figure the door does not answer is drawn: no count of characters, no time.
+  assert.doesNotMatch(pdfSource, /characters?|seconds?|\d+\.\d s/)
+  assert.doesNotMatch(pdfSource, /No text was read/)
+  // A type no browser shows in a tab — HTML, which would run under the console's
+  // origin — is saved under the name the path gives it, and never opened.
+  const htmlSource = drawSource({ slug: 'notes', sha256: doorSum, reader: 'process:html', type: 'text/html; charset=utf-8', size: '900', name: 'page.html', noText: false })
+  assert.ok(htmlSource.includes(`<a class="link" href="${doorHref}" download="page.html">Open the original</a>`))
+  assert.doesNotMatch(htmlSource, /target=|noopener/)
+  assert.ok(htmlSource.includes('<dt class="mono">type</dt><dd class="fm-value">text/html; charset=utf-8</dd>'))
+  // A picture: no text was read, and the line of the operator's OCR.
+  const scanSource = drawSource({ slug: 'notes', sha256: doorSum, reader: '', type: 'image/png', size: '2048', name: 'scan.png', noText: true })
+  assert.match(scanSource, /No text was read from this source/)
+  assert.match(scanSource, /An OCR of the operator.s makes a Markdown file/)
+  assert.ok(scanSource.includes(`<a class="link" href="${doorHref}" target="_blank" rel="noopener noreferrer">Open the original</a>`))
+  assert.doesNotMatch(scanSource, /read by/)
+  // A source the store does not hold: one sentence, and no way to it.
+  const absentSource = drawSource({ slug: 'notes', sha256: doorSum, reader: 'pdftotext', missing: true })
+  assert.match(absentSource, /^<section class="source" aria-labelledby="source-[A-Za-z0-9]+"><h3 id="source-[A-Za-z0-9]+" class="source-title">The original<\/h3><p class="help">The original is not stored here:[^<]*<\/p><\/section>$/)
+  assert.doesNotMatch(absentSource, /<a |download=|<dl/)
+  // The reader's own view of a door's answer. A source the store does not hold
+  // — the door's 404 — has no type: it is given back as it stands, no name is
+  // read from a type it has not, and the panel says the original is absent.
+  const view = (answer, onRetry) => bundle.view(answer, 'notes', 'docs/invoice.md', 'text of the concept', onRetry)
+  assert.equal(view(null), null)
+  const absent = view({ sha256: doorSum, reader: 'pdftotext', missing: true })
+  assert.equal(absent.missing, true)
+  assert.equal(absent.name, undefined)
+  assert.equal(bundle.source(absent), absentSource)
+  // A door that failed once the concept was read — its 500 — is said in the
+  // panel's words with the status and the detail, and asks again; no fact of
+  // a source is drawn, and the concept's body is the reader's still.
+  const retry = () => {}
+  const failed = view({ sha256: doorSum, reader: 'pdftotext', failed: { status: 500, detail: 'the store did not answer' } }, retry)
+  assert.equal(failed.onRetry, retry)
+  const failedSource = drawSource(failed)
+  assert.match(failedSource, /^<section class="source" aria-labelledby="source-[A-Za-z0-9]+"><h3 id="source-[A-Za-z0-9]+" class="source-title">The original<\/h3>/)
+  assert.match(failedSource, /The original was not read\./)
+  assert.match(failedSource, /<strong>capsa answered 500\.<\/strong> the store did not answer/)
+  assert.match(failedSource, /Try again<\/button>/)
+  assert.doesNotMatch(failedSource, /<a |download=|<dl|not stored here/)
+  // A request that reached no server is said the same way.
+  const unreachedSource = drawSource(view({ sha256: doorSum, failed: { status: 0, detail: 'The server may be down, or the tunnel closed.' } }))
+  assert.match(unreachedSource, /<strong>capsa did not answer\.<\/strong> The server may be down, or the tunnel closed\./)
+  // A source that stands keeps its facts and asks nothing again.
+  const standing = view({ sha256: doorSum, reader: 'pdftotext', type: 'application/pdf', size: '526425' }, retry)
+  assert.equal(standing.name, 'invoice.pdf')
+  assert.equal(standing.onRetry, undefined)
+  // The source is the view's, as the server parsed the frontmatter: a reader
+  // in a quoted value with an escape, a hash after a comment — forms a reader
+  // of lines missed — draw the original from what the answer carries. The
+  // name a saved original takes is read off the concept's path and the type.
+  assert.match(drawSource(view({ sha256: doorSum, reader: 'pdftotext\t#1', type: 'application/pdf', size: '526425' }, retry)), /read by<\/dt><dd>pdftotext\t#1<\/dd>/)
+  // What the door's answer says of a source: the facts of one that stands, the
+  // type and the size its headers give; missing for a 404; the door's own
+  // error, with its status and detail, for every other refusal.
+  assert.deepEqual(bundle.answer({ ok: true, status: 200, type: 'application/pdf', length: '526425', error: null }), { type: 'application/pdf', size: '526425' })
+  assert.deepEqual(bundle.answer({ ok: false, status: 404, type: null, length: null, error: { status: 404, detail: 'No file.' } }), { missing: true })
+  assert.deepEqual(bundle.answer({ ok: false, status: 500, type: null, length: null, error: { status: 500, detail: 'HTTP 500.' } }), { failed: { status: 500, detail: 'HTTP 500.' } })
+  // One table, a type a reader takes to an extension; a type of the door as it
+  // comes — with its parameter, in any case — is the same type; and any other
+  // is .bin: never the stem alone, which no program knows how to open.
+  for (const [type, ext] of [
+    ['application/pdf', 'pdf'],
+    ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
+    ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
+    ['text/html', 'html'],
+    ['image/png', 'png'],
+    ['image/jpeg', 'jpg'],
+    ['image/gif', 'gif'],
+    ['image/webp', 'webp'],
+    ['text/plain', 'txt'],
+  ]) {
+    assert.equal(bundle.nameOf('docs/invoice.md', type), `invoice.${ext}`, type)
+    assert.equal(bundle.nameOf('docs/invoice.md', `${type.toUpperCase()}; charset=utf-8`), `invoice.${ext}`, type)
+  }
+  assert.equal(bundle.nameOf('docs/invoice', 'application/vnd.unknown'), 'invoice.bin')
+  assert.equal(bundle.nameOf('docs/invoice', ''), 'invoice.bin')
+  assert.equal(bundle.nameOf('', ''), 'source.bin')
+  // A concept that is not a Document is the reader as it was: the body alone,
+  // with its table of contents when two headings earn one, and nothing before.
+  assert.equal(bundle.reader('Hello.'), '<div class="reader"><p>Hello.</p></div>')
+  const twoHeadings = bundle.readerTitled('## One\n\ntext\n\n## Two\n\nmore\n')
+  assert.ok(twoHeadings.startsWith('<div class="reader-grid"><nav class="toc"'), twoHeadings)
+  assert.doesNotMatch(twoHeadings, /source|Open the original/)
+  // Nothing of it is an inline style: the policy has no unsafe-inline.
+  for (const html of [pdfSource, htmlSource, scanSource, absentSource, failedSource, unreachedSource, twoHeadings]) assert.doesNotMatch(html, /\sstyle=/)
+  // The concept is the page's read, once: both pages hand the reader the source
+  // of the view they read with the body, and the reader sends one request of
+  // its own — the door of files, through api.js's probe, which tells the
+  // session what a 401, a 403 or a 404 means. It reads no concept and calls no
+  // fetch of its own: before, every open of a reader read the concept again,
+  // a note without a source alike, and a 401 of the door left a session open.
+  // A view with no source asks the door nothing, and no reader of lines is
+  // left in the console: the server parsed the frontmatter.
+  const source = (name) => readFileSync(path.join(ui, 'src', name), 'utf8')
+  assert.ok(source('browse.jsx').includes('<Reader body={file.body} source={view.source} '))
+  assert.ok(source('map.jsx').includes('<Reader body={file.body} source={source} '))
+  for (const page of ['reader.jsx', 'browse.jsx', 'map.jsx']) assert.doesNotMatch(source(page), /sourceKeys|function scalar\(|x-capsa-source-reader/, page)
+  const readerSource = source('reader.jsx')
+  assert.doesNotMatch(readerSource, /api\.get\(|\bfetch\(/)
+  assert.match(readerSource, /probe\(`\$\{base\}\/files\/\$\{sha256\}`\)/)
+  assert.match(readerSource, /if \(!slug \|\| !path \|\| !sha256\) return undefined/)
 })

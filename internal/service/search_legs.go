@@ -234,11 +234,15 @@ func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, 
 	for i := range fused {
 		fused[i].Score = float32(scores[i])
 	}
-	vecScore := make(map[hitKey]float32, len(vh))
-	for i := range vh {
-		vecScore[keyOf(&vh[i])] = vh[i].Score
+	return searchState{mode: ModeHybrid, hits: fused, vecScore: vectorScores(vh), vectors: vh, words: wh}, nil
+}
+
+func vectorScores(hits []store.Hit) map[hitKey]float32 {
+	scores := make(map[hitKey]float32, len(hits))
+	for i := range hits {
+		scores[keyOf(&hits[i])] = hits[i].Score
 	}
-	return searchState{mode: ModeHybrid, hits: fused, vecScore: vecScore, vectors: vh, words: wh}, nil
+	return scores
 }
 
 // candidateWidth is how many chunks a search fetches: the pool the reranker and the lexical pass work

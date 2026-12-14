@@ -12,21 +12,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// updatedKeptBy reports whether the filter's updated range keeps concept i of a litter of n.
-func updatedKeptBy(i, n int, f *store.Filter) bool {
-	at := datedAt(i, n)
-	if !f.UpdatedAfter.IsZero() && at.Before(f.UpdatedAfter) {
-		return false
-	}
-	if !f.UpdatedBefore.IsZero() && at.After(f.UpdatedBefore) {
-		return false
-	}
-	return true
-}
-
 // UpdatedRange is the suite of the updated range on a search: what it keeps, in both modes, and the
 // token's restriction inside it. The dater writes the time of a last change, not of a first write.
-func UpdatedRange(t *testing.T, open Dated) {
+func UpdatedRange(t *testing.T, open DatedStore) {
 	t.Helper()
 	runRangeSuite(t, open, rangeBounds{
 		noun:       "updated",
@@ -34,6 +22,8 @@ func UpdatedRange(t *testing.T, open Dated) {
 		set: func(f *store.Filter, after, before time.Time) {
 			f.UpdatedAfter, f.UpdatedBefore = after, before
 		},
-		keeps: updatedKeptBy,
+		get: func(f *store.Filter) (time.Time, time.Time) {
+			return f.UpdatedAfter, f.UpdatedBefore
+		},
 	})
 }

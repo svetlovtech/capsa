@@ -100,6 +100,13 @@ type storeCounts struct {
 	asked bool
 	// rows is the feed's last row of each path, when there is one.
 	rows map[string]*change
+	// ours names, by a concept's file, what the file's door wrote this pass from a source: its text is
+	// the source's as just read, and a Markdown file beside it is no change of the store's own.
+	ours map[string]bool
+	// refusedStood is the state's refused as the pass began, and brought the sources the pass wrote
+	// into the folder from the store: the line counts by them, not by what the state becomes.
+	refusedStood map[string]string
+	brought      map[string]bool
 }
 
 // took says the pass brought something from the store: a line of its own; an export that took nothing
@@ -245,9 +252,12 @@ func (w *watch) getJSON(ctx context.Context, route string, q url.Values, into an
 	return nil
 }
 
-// take walks the export's archive: the files of the removed concepts, then each entry. An archive that is
-// not what the route answers ends the pass with nothing more written.
+// take walks the export's archive: the files of the removed concepts, then each entry — a concept's file, or
+// a Document's source under files/<sha256>, written into the folder under the Document's own name
+// (watch_name.go). An archive that is not what the route answers ends the pass with nothing more written.
 func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, synced map[string]string, rows map[string]*change, c *storeCounts) error {
+	n := w.namingOf(now, synced, c)
+	defer n.over()
 	for _, p := range head.Removed {
 		if !plainPath(p) {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute(apiExportMeta+" names a path that is not a concept's"))
@@ -278,6 +288,17 @@ func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, syn
 		if err != nil {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("it ends early"))
 		}
+		if sum, source := service.SourceOf(hdr.Name); source {
+			if hdr.Typeflag != tar.TypeReg || hdr.Size > maxSource {
+				return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("a source that is not one of the route's"))
+			}
+			// A source is no concept's file: nothing is compared, nothing is sent back. It is named
+			// under the Document whose file named it (watch_name.go).
+			if err := n.take(sum, hdr.Size, tr); err != nil {
+				return fmt.Errorf("watch %s: %w", w.slug, err)
+			}
+			continue
+		}
 		if hdr.Typeflag != tar.TypeReg || !entryName(hdr.Name) || hdr.Size > maxEntry {
 			return fmt.Errorf("watch %s: %w", w.slug, errNotRoute("an entry that is not one of the route's"))
 		}
@@ -290,6 +311,9 @@ func (w *watch) take(tr *tar.Reader, head service.ExportHead, now *snapshot, syn
 		}
 		if err := w.takeFile(hdr.Name, data, now, synced, rows[hdr.Name], c); err != nil {
 			return err
+		}
+		if err := n.note(hdr.Name, data); err != nil {
+			return fmt.Errorf("watch %s: %w", w.slug, err)
 		}
 	}
 }
@@ -536,10 +560,11 @@ func (w *watch) throughDoor(ctx context.Context, n *watchCounts, c *storeCounts,
 	}
 	m := compare(synced, now)
 	n.sent, n.unchanged, n.gone = m.sent, m.unchanged, m.gone
+	n.countSources(w.state.Files, c.refusedStood, c.brought, now)
 	n.store = *c
 	n.failed, n.note = st.ClaimedLeft+len(pack.skipped), strings.TrimSpace(doorNote(st)+"; "+fmt.Sprintf(
 		"%d changed in the folder went through the concept's door", carried))
-	w.follow(synced, now.sums)
+	w.follow(synced, w.stood(now))
 	if c.remote == nil {
 		c.remote = map[string]string{}
 	}
@@ -563,7 +588,9 @@ func (w *watch) putChanged(ctx context.Context, name string, data []byte, c *sto
 	switch sum := sumOfBytes([]byte(view.Content)); {
 	case sum == sumOfBytes(data):
 		return nil // the door stored it with the archive
-	case sum != w.knownOf(name, c):
+	case sum != w.knownOf(name, c) && !c.ours[name]:
+		// A concept the file's door wrote this pass is not a change of the store's own: the Markdown
+		// beside the source is the person's word on the text, and goes in without a conflict.
 		if err := w.writeConflict(name, c.rows[name], []byte(view.Content)); err != nil {
 			return err
 		}
@@ -600,6 +627,17 @@ func (w *watch) root() (*os.Root, error) {
 // write puts a concept's file into the folder as an editor saves: a temporary file beside it — a dot-file
 // the walk never takes — renamed over, so a reader never sees half a note. The directories it needs are made.
 func (w *watch) write(name string, data []byte) error {
+	return w.writeFrom(name, func(f *os.File) error {
+		if _, err := f.Write(data); err != nil {
+			return fmt.Errorf("the bytes: %w", err)
+		}
+		return nil
+	})
+}
+
+// writeFrom is write with the bytes given by put, read from wherever they stand — a concept's file whole,
+// a source's stream. A put that fails takes its file with it.
+func (w *watch) writeFrom(name string, put func(*os.File) error) error {
 	rt, err := w.root()
 	if err != nil {
 		return err
@@ -619,7 +657,7 @@ func (w *watch) write(name string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("making %s: %w", tmp, err)
 	}
-	if _, err = f.Write(data); err == nil {
+	if err = put(f); err == nil {
 		err = f.Close()
 	} else {
 		_ = f.Close()
@@ -634,8 +672,6 @@ func (w *watch) write(name string, data []byte) error {
 	return nil
 }
 
-// trash takes a file of the folder to .trash/ under its own path — or under the first name that is free
-// there — so nothing already in it is ever erased.
 func (w *watch) trash(name string) error {
 	rt, err := w.root()
 	if err != nil {

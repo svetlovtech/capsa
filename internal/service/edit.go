@@ -73,7 +73,7 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	if err != nil {
 		return nil, false, err
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs("concept.edit", editDetail(info)))...)
+	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs(store.ActionConceptEdit, editDetail(info)))...)
 	if v != nil {
 		v.Changed = changed // the same answer as the second return value
 	}

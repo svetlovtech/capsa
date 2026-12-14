@@ -171,7 +171,8 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 	b := *bp
 	defer func() { *bp = b }()
 	key := b.Slug + "/" + c.Path
-	d := conceptDataOf(c, linkPaths(o.Links))
+	_, _, paths := linkRows(key, o.Links)
+	d := conceptDataOf(c, paths)
 	isTask := c.Type == okf.TaskType
 	var rank *int64
 	if isTask && c.Rank != nil {

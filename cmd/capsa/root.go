@@ -48,7 +48,7 @@ func newRootCmd() *cobra.Command {
 			if cmd.Parent() == nil {
 				return nil // the root itself only prints help
 			}
-			return c.load(cmd.Name())
+			return c.load()
 		},
 		PersistentPostRun: func(_ *cobra.Command, _ []string) {
 			c.close()
@@ -66,7 +66,7 @@ func newRootCmd() *cobra.Command {
 
 // load reads the configuration. LoadConfigFrom finds the env file: the one ENV_FILE names, else .env of the
 // working directory, else the default home's — each when it stands.
-func (c *cli) load(_ string) error {
+func (c *cli) load() error {
 	cfg, envFile, err := capsa.LoadConfigFrom(os.Getenv("ENV_FILE"))
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
@@ -113,7 +113,8 @@ func (c *cli) wire(st store.Store) (*service.Service, error) {
 }
 
 func (c *cli) close() {
-	// What the meter holds is sent before the connection goes: a command's end.
+	// What the meter holds is sent before the connection goes: a command's end and a server's. A server comes here
+	// already stopped, and the signal that ends a server cancels its own context, so the flush takes none of it.
 	_ = c.cfg.Meter.Close(context.Background())
 	if c.st != nil {
 		_ = c.st.Close()
@@ -142,7 +143,7 @@ func printJSON(v any) {
 	_ = enc.Encode(v)
 }
 
-func split(s string) []string {
+func splitCommas(s string) []string {
 	var out []string
 	for p := range strings.SplitSeq(s, ",") {
 		if p = strings.TrimSpace(p); p != "" {

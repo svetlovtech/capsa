@@ -80,16 +80,17 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 - `memory_get` (`read`): returns a concept whole.
 - `memory_list` (`read`): lists a bundle's concepts.
 - `memory_changes` (`read`): the feed of every write.
-- `memory_health` (`read`): a bundle's hygiene, or its review.
+- `memory_health` (`read`): a bundle's hygiene.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
 - `task_list` (`read`): lists a bundle's tasks.
-- `memory_grep` (`read`): a literal search, off by default.
-- `memory_whoami` (any token): the token's own scopes.
+- `memory_grep` (`read`): a literal search.
+- `memory_whoami` (any token): its own scopes.
 - `memory_store` (`write`): stores a concept.
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.
+- `memory_attach` (`write`): a file becomes a Document.
 - `task_create` (`write`): creates a task.
-- `task_claim` (`write`): claims a task under a lease.
+- `task_claim` (`write`): claims a task.
 - `task_update` (`write`): closes or reopens a task.
 - `task_note` (`write`): adds a note to a task.
 

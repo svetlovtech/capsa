@@ -356,11 +356,23 @@ none.
 - **The template.** A base's database is a copy of `capsa_template`, which
   stands at the head of the migrations with both extensions: nothing is applied
   in a base at its making. `capsa serve` stands the template at its start when
-  it is missing, and opens it only for as long as the ledger and the index
-  take — the server refuses a copy from a template another session holds. A
-  role that may not leaves it missing, and nothing fails at the start: the
-  making of a base is refused before anything is written, with the grant and
-  the statements an administrator runs:
+  it is missing, and so does whatever makes a base — a server's request, a
+  command of the CLI such as `capsa import` under a new slug — before the
+  registry's row is written: no server has to have started on the home first.
+  Each opens it only for as long as the ledger and the index take — the server
+  refuses a copy from a template another session holds. A role without
+  `CREATEDB` is refused at the making of a base before anything is written,
+  the grant named, and the template is not asked for; a role that has it and a
+  template that cannot be stood read the statements an administrator runs. A
+  role with `CREATEDB` and no superuser's right is such a role on the image
+  capsa pins: it makes the template's database and not its extensions, which
+  are not trusted there, and the server answers `42501` (2026-12-13). Its
+  making of a base is refused with the statements and the code, and nothing
+  half-made stands. Two makings at once on an installation without the
+  template both go on: the second finds it made and reads the name again.
+  Nothing fails at the start. A template that stands behind the head of the
+  migrations is left to a start: a base's database is brought to the head at
+  its first open. An administrator runs:
 
   ```
   ALTER ROLE <the role> CREATEDB;
@@ -1200,6 +1212,17 @@ the database.
 `ChangesOf` with no path answers an empty page and the head: no row of a
 concept stands without a path, and a row of a bundle as a whole is not one
 of them.
+
+The administrator's log (`GET /api/admin/audit`) is one more reader of that
+machinery: it spans the logs the same way — the home's and every database of
+the registry, whatever a token may read — with `AuditAfter` a log, the
+statement of one log and no other, and the pages merged by the stamp and cut
+once as the feed's are: every row once, with its detail whole. Over one log —
+every base in the home — the route answers as it always did and `since` is an
+integer. Over several logs `since` is `0` or absent alone, the page answers
+its position in `next_cursor`, and a database that cannot be opened is named
+in the log and left out: it keeps its entry and `has_more` stands until it
+opens.
 
 #### The seek by a time
 

@@ -3,8 +3,10 @@
 // file split into its parts, and a task's lifecycle in words. Nothing here
 // reaches for an HTML sink — every string is a text node (the policy has no
 // unsafe-inline, and ui_test.go guards the bundle).
-import { Fragment, useId } from 'react'
+import { Fragment, useEffect, useId, useState } from 'react'
 import { Link } from './router.jsx'
+import { probe } from './api.js'
+import { Failure } from './ui.jsx'
 
 // browseTo is the route of a concept in the browser, under the console's
 // base: its bundle and its path, each segment its own.
@@ -402,18 +404,193 @@ function Body({ body, slug, path, base }) {
   return <div className="reader">{nodes}</div>
 }
 
+// A Document's source is named by the hash and the reader in the view of its
+// concept — the server parsed the frontmatter; the console reads no key of a
+// file. The door of files answers the bytes by the hash, under the type it
+// came with. What a browser shows in a tab is opened; the rest — HTML and SVG
+// always, which would run under the console's origin — is saved.
+const SHOWN = /^(application\/pdf|image\/(png|jpeg|gif|webp)|text\/plain)(\s*;|$)/
+const PICTURE = /^image\//
+const NO_TEXT = /^no text was read\b/
+// EXTENSION names a saved original under its type: one for every type a reader
+// takes a text from. Any other type is saved as .bin — never by the stem alone,
+// which no program knows how to open.
+const EXTENSION = {
+  'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'text/html': 'html',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'text/plain': 'txt',
+}
+
+// sourceName is what a saved original is called: the concept's path is the
+// source's name without its extension, which the store keeps nowhere else, and
+// the type's is put back — .bin for a type the table does not know.
+export function sourceName(path, type) {
+  const stem = String(path || '').replace(/\.md$/i, '').split('/').pop() || 'source'
+  return `${stem}.${EXTENSION[String(type || '').split(';')[0].trim().toLowerCase()] || 'bin'}`
+}
+
+// grouped is a count as a person reads it: the thousands apart.
+function grouped(n) {
+  return /^\d+$/.test(String(n)) ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : String(n ?? '')
+}
+
+// useSource is a Document's source. The page read the concept with the body,
+// and hands the source of its view: the server parsed the frontmatter, and the
+// hash and the reader it answers name the source — a concept that is no
+// Document with one carries none. The door of files is the reader's one
+// request — asked for the type and the size alone, its bytes released unread.
+// A hash the door does not know is said, not hidden; a door that failed is
+// said apart from the concept, which is the page's own read, with the way to
+// ask the door again. The first render draws nothing of it: a view with no
+// source never asks the door.
+function useSource(slug, path, source, body) {
+  const [answer, setAnswer] = useState(null)
+  const [attempt, again] = useState(0)
+  const sha256 = source && source.sha256
+  const reader = source && source.reader
+  useEffect(() => {
+    setAnswer(null)
+    if (!slug || !path || !sha256) return undefined
+    let live = true
+    const base = `/api/admin/bundles/${encodeURIComponent(slug)}`
+    probe(`${base}/files/${sha256}`).then(
+      (res) => {
+        if (live) setAnswer({ sha256, reader, ...sourceAnswer(res) })
+      },
+      (error) => {
+        // The request did not reach the server, or its answer broke off.
+        if (live) setAnswer({ sha256, reader, failed: error })
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [slug, path, sha256, reader, attempt])
+  return sourceView(answer, slug, path, body, () => again((n) => n + 1))
+}
+
+// sourceAnswer is what the door's answer says of a source: the facts of one
+// that stands; missing for a 404 — nothing answers its hash; failed for every
+// other refusal, with its status and detail.
+export function sourceAnswer(res) {
+  if (res.ok) return { type: res.type || '', size: res.length }
+  return res.status === 404 ? { missing: true } : { failed: res.error }
+}
+
+// sourceView is what Source is given for the door's answer: nothing for none;
+// a source the store does not hold and a door that failed as they stand — the
+// failure with the way to ask it again — before one asks them for a type,
+// which they have not; and the facts of a source that stands.
+export function sourceView(source, slug, path, body, onRetry) {
+  if (!source) return null
+  if (source.missing) return { ...source, slug }
+  if (source.failed) return { ...source, slug, onRetry }
+  // The type as the door answers it is the fact; its base names the file.
+  const base = source.type.split(';')[0].trim()
+  return {
+    ...source,
+    slug,
+    name: sourceName(path, base),
+    // A picture, or a scan no reader took text from: the body says it first.
+    noText: PICTURE.test(base) || NO_TEXT.test(String(body).trimStart()),
+  }
+}
+
+// Source is what the reader says of a Document's original: the way to it —
+// «Open the original», a new tab where a browser shows the type, a saved file
+// where it does not — and the facts the door answers: the name, the bytes,
+// the type, the hash and the reader. A source the store does not hold says so
+// in one sentence; a door of files that failed after the concept was read
+// says so with its status and the way to ask it again.
+export function Source({ source }) {
+  const id = `source-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
+  if (source.missing) {
+    return (
+      <section className="source" aria-labelledby={id}>
+        <h3 id={id} className="source-title">The original</h3>
+        <p className="help">The original is not stored here: nothing answers its hash at the door of files, so there is nothing to open.</p>
+      </section>
+    )
+  }
+  if (source.failed) {
+    return (
+      <section className="source" aria-labelledby={id}>
+        <h3 id={id} className="source-title">The original</h3>
+        <Failure error={source.failed} onRetry={source.onRetry}>
+          <p>The original was not read.</p>
+        </Failure>
+      </section>
+    )
+  }
+  const shown = SHOWN.test(source.type)
+  const facts = [
+    ['name', source.name],
+    ['bytes', grouped(source.size)],
+    ['type', source.type || 'unknown'],
+    ['SHA-256', source.sha256],
+  ]
+  if (source.reader) facts.push(['read by', source.reader])
+  return (
+    <section className="source" aria-labelledby={id}>
+      <h3 id={id} className="source-title">The original</h3>
+      <p className="source-way">
+        <a
+          className="link"
+          href={`/api/admin/bundles/${encodeURIComponent(source.slug)}/files/${source.sha256}`}
+          target={shown ? '_blank' : undefined}
+          rel={shown ? 'noopener noreferrer' : undefined}
+          download={shown ? undefined : source.name}
+        >
+          Open the original
+        </a>
+        <span className="muted"> · {shown ? 'opens in a new tab' : 'saves the file: a browser shows no tab of this type'}</span>
+      </p>
+      {source.noText && (
+        <p className="help">
+          No text was read from this source — a picture, or a scan with no text layer. An OCR of the operator&rsquo;s makes a Markdown file of
+          the text; stored under this concept&rsquo;s path, it becomes this concept&rsquo;s text.
+        </p>
+      )}
+      <dl className="doc-facts">
+        {facts.map(([key, value]) => (
+          <Fragment key={key}>
+            <dt className="mono">{key}</dt>
+            <dd className={key === 'name' || key === 'read by' ? undefined : 'fm-value'}>{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
 // Reader is a concept's body: the text, with a table of contents beside it
 // when two headings or more earn one (sticky on wide screens, a row of chips
 // under 960px — styles.css). title is the concept's: a body that opens with
-// it as a heading does not say it twice.
-export function Reader({ body, slug, path, title }) {
+// it as a heading does not say it twice. source is the view's — a Document's
+// hash and reader as the server parsed them, absent for any other concept: a
+// Document's original, when the store holds its source, is opened from above
+// the text — the concept is not read again.
+export function Reader({ body, source, slug, path, title }) {
   const { nodes, headings } = useBody(body, slug, path, 3, title)
   const titleId = `toc-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
-  if (headings.length < 2) return <div className="reader">{nodes}</div>
+  const original = useSource(slug, path, source, body)
   return (
-    <div className="reader-grid">
-      <Toc headings={headings} titleId={titleId} />
-      <div className="reader">{nodes}</div>
-    </div>
+    <>
+      {original && <Source source={original} />}
+      {headings.length < 2 ? (
+        <div className="reader">{nodes}</div>
+      ) : (
+        <div className="reader-grid">
+          <Toc headings={headings} titleId={titleId} />
+          <div className="reader">{nodes}</div>
+        </div>
+      )}
+    </>
   )
 }

@@ -548,6 +548,36 @@
   line-height: 1.65;
 }
 
+/* The original of a Document: the way to it and the facts the door answers,
+   above the text the source was read into. */
+.source {
+  max-width: 72ch;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.source-title {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.source-way {
+  margin: 0;
+}
+
+.source .help {
+  margin: 0;
+}
+
 .reader p,
 .reader ul,
 .reader ol,

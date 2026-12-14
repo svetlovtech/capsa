@@ -24,6 +24,24 @@ var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
 // and kept answering a transaction conflict. Nothing of it committed.
 var ErrConflict = errors.New("capsa: the write kept conflicting")
 
+// ErrExists marks a creation refused because another already holds what it would take: a bundle's slug
+// that stands. It is the tree's one sentinel of that refusal — the service's ErrExists is this value — so a
+// door answers the store's refusal as it answers the service's own.
+var ErrExists = errors.New("capsa: already exists")
+
+// TakenSlugError says a bundle's creation was refused because a bundle stands under the slug: nothing was
+// written. Slug is the one the caller gave: the text names it alone, and nothing of the bundle that holds
+// it. The text is kept as it is because a script may read it.
+type TakenSlugError struct {
+	Slug string
+}
+
+func (e *TakenSlugError) Error() string {
+	return fmt.Sprintf("create bundle: slug %s is taken", e.Slug)
+}
+
+func (e *TakenSlugError) Unwrap() error { return ErrExists }
+
 // UniqueViolationError: a unique index refused a value. Nothing committed,
 // and the same request fails again: an unguarded create, a bug in the
 // caller. Index is capsa's name of the index.
@@ -59,9 +77,6 @@ type VersionConflictError struct {
 	// MustNotExist says the write was a creation only: the text says the
 	// concept exists rather than that the version is another one.
 	MustNotExist bool
-	// meanwhile says the write was unconditional and the row appeared
-	// under it: the text asks the caller to read the concept and decide.
-	meanwhile bool
 }
 
 func (e *VersionConflictError) Error() string {
@@ -70,8 +85,6 @@ func (e *VersionConflictError) Error() string {
 		return fmt.Sprintf("%v: %s does not exist; expected version %d", ErrVersionConflict, e.Path, e.Expected)
 	case e.MustNotExist:
 		return fmt.Sprintf("%v: %s exists, at version %d; it was to be created new", ErrVersionConflict, e.Path, e.Stored)
-	case e.meanwhile:
-		return fmt.Sprintf("%v: %s was created meanwhile, at version %d; read it and decide", ErrVersionConflict, e.Path, e.Stored)
 	}
 	return fmt.Sprintf("%v: %s is at version %d, not %d", ErrVersionConflict, e.Path, e.Stored, e.Expected)
 }

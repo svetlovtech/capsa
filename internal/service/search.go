@@ -186,8 +186,7 @@ type searchState struct {
 	fallbackClass string
 	before        map[hitKey]float32
 	filtered      int
-	// vecScore is the vector leg's cosine by the chunk, the hybrid's alone: low_confidence
-	// reads it, and the view names the leg that placed a hit by it.
+	// vecScore keeps the original cosines when fusion or a lexical boost changes scores.
 	vecScore map[hitKey]float32
 	// similar says the nearest words answered: no leg found a row.
 	similar bool

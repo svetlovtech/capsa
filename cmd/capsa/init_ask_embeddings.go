@@ -410,7 +410,7 @@ func initAskURL(ask initAsker, question string) (string, error) {
 			return "", err
 		}
 		u, perr := url.Parse(strings.TrimSpace(raw))
-		if perr == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		if perr == nil && (u.Scheme == httpScheme || u.Scheme == httpsScheme) && u.Host != "" {
 			return strings.TrimRight(u.String(), "/"), nil
 		}
 		ask.say("an http(s) URL, as http://127.0.0.1:11434/v1 or https://api.example.com/v1")

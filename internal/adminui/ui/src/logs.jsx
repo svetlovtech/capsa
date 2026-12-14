@@ -453,7 +453,8 @@ export default function LogsScreen({ me }) {
   const [revision, setRevision] = useState(0)
   const cursor = useRef(0)
   // The audit rows: newest first; auditNext is where a read after the cursor
-  // resumes (0 before the first row).
+  // resumes (0 before the first row). A page over several logs answers where
+  // it stopped in next_cursor, a text — sent back as cursor.
   const [auditRows, setAuditRows] = useState(null)
   const [auditError, setAuditError] = useState(null)
   const [auditOff, setAuditOff] = useState(!admin)
@@ -482,10 +483,17 @@ export default function LogsScreen({ me }) {
   const readAudit = useCallback(async (first = false) => {
     const mine = ++auditGen.current
     try {
-      const page = await api.get(first ? `/api/admin/audit?limit=${PAGE}` : `/api/admin/audit?since=${auditNext.current}&limit=${PAGE}`)
+      const at = auditNext.current
+      const page = await api.get(
+        first
+          ? `/api/admin/audit?limit=${PAGE}`
+          : typeof at === 'string'
+            ? `/api/admin/audit?cursor=${enc(at)}&limit=${PAGE}`
+            : `/api/admin/audit?since=${at}&limit=${PAGE}`,
+      )
       if (mine !== auditGen.current) return false
       const list = Array.isArray(page?.audit) ? page.audit : []
-      auditNext.current = page?.next ?? auditNext.current
+      auditNext.current = page?.next_cursor ?? page?.next ?? auditNext.current
       setAuditRows((old) => (first ? list : merge(list.slice().reverse(), old, (r) => r.id)))
       setAuditError(null)
       setAuditOff(false)

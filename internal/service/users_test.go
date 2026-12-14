@@ -830,7 +830,7 @@ func TestThePasswordHashIsPBKDF2HMACSHA256(t *testing.T) {
 // the count read from the stored string is bounded. This pins that it is the one comparison.
 func TestThePasswordsKeyIsComparedInConstantTime(t *testing.T) {
 	const compare = "subtle.ConstantTimeCompare"
-	nodes := tracedFunc(t, "users.go", "verifyPassword")
+	nodes := tracedFunc(t, "password.go", "verifyPassword")
 	comparisons := 0
 	for _, tr := range nodes {
 		ident, ok := tr.node.(*ast.Ident)
@@ -896,37 +896,43 @@ func TestAnUnknownLoginCostsTheSameWork(t *testing.T) {
 	require.Equal(t, []string{"dummyHash()", "u.PasswordHash"}, against)
 }
 
-// No log call of the file takes a password, a hash or a token: not as an
-// argument, not as the attribute of one.
+// No log call of the login's files takes a password, a hash or a token: not
+// as an argument, not as the attribute of one.
 func TestNoLogCallNamesThePasswordOrAToken(t *testing.T) {
-	parsed, err := parser.ParseFile(gotoken.NewFileSet(), "users.go", nil, 0)
-	require.NoError(t, err)
+	parsed := make([]*ast.File, 0, 4)
+	for _, file := range []string{"users.go", "password.go", "login_throttle.go", "session.go"} {
+		f, err := parser.ParseFile(gotoken.NewFileSet(), file, nil, 0)
+		require.NoError(t, err)
+		parsed = append(parsed, f)
+	}
 	var logs int
-	ast.Inspect(parsed, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		fn, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		switch fn.Sel.Name {
-		case "Warn", "Info", "Error", "Debug": // a logger's
-		default:
-			return true
-		}
-		logs++
-		for _, arg := range call.Args {
-			text := exprText(arg)
-			for _, word := range []string{"assword", "oken", "ash"} {
-				if strings.Contains(text, word) {
-					t.Errorf("a log call takes %q: %s", text, exprText(call))
+	for _, f := range parsed {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			fn, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch fn.Sel.Name {
+			case "Warn", "Info", "Error", "Debug": // a logger's
+			default:
+				return true
+			}
+			logs++
+			for _, arg := range call.Args {
+				text := exprText(arg)
+				for _, word := range []string{"assword", "oken", "ash"} {
+					if strings.Contains(text, word) {
+						t.Errorf("a log call takes %q: %s", text, exprText(call))
+					}
 				}
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
 	require.Positive(t, logs, "the capture met the calls: %d", logs)
 }
 
@@ -1312,4 +1318,132 @@ func TestAGrantNamesItsToolGroups(t *testing.T) {
 	on, _, err = svc.SessionOn(ctx, admin, "ops")
 	require.NoError(t, err)
 	assert.Nil(t, on.ToolGroups)
+}
+
+// What a client reads of a user's refusals, as the service answers them: a request at fault in every way is
+// answered by the first fault the door reads, and one fault mended at a time by the next — the texts stand
+// here whole. A user is made in this order: the administrator of the environment, the login, the password, the
+// role, the bases — each its level, then its tool groups — and the base that is no bundle.
+func TestAUsersRefusalsReadAsTheyDo(t *testing.T) {
+	svc, _ := newService(t, nil)
+	ctx := t.Context()
+	_, err := svc.CreateBundle(ctx, "admin", "ops", "", "")
+	require.NoError(t, err)
+
+	_, err = svc.AddUserAs(ctx, "cli:user", "bad login!", "short", "boss", []string{"ghost:boss:nope"})
+	require.EqualError(t, err, `capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
+	_, err = svc.AddUserAs(ctx, "cli:user", "", testPassword, RoleAdmin, nil)
+	require.EqualError(t, err, `capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 0 bytes`)
+	_, err = svc.AddUserAs(ctx, "cli:user", "amy", "short", "boss", []string{"ghost:boss:nope"})
+	require.EqualError(t, err, `capsa: a password is 8 to 1024 bytes`)
+	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, "boss", []string{"ghost:boss:nope"})
+	require.EqualError(t, err, `capsa: a role is admin or user`)
+	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost:boss:nope"})
+	require.EqualError(t, err, `capsa: a level is read, write or owner, not "boss"`)
+	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost:write:nope"})
+	require.EqualError(t, err, `capsa: a tool group is memory, tasks, lint, core or literal, not "nope"`)
+	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost"})
+	require.EqualError(t, err, `capsa: bundle not found: ghost`)
+	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, nil)
+	require.EqualError(t, err, `capsa: a user is given at least one bundle`)
+
+	// The administrator of the environment is refused first, whatever else is wrong with the request.
+	protected, _ := newEnvAdminService(t, "root")
+	_, err = protected.AddUserAs(ctx, "cli:user", "ROOT", "short", "boss", nil)
+	require.EqualError(t, err, `capsa: the administrator named by CAPSA_ADMIN_LOGIN is set by the environment: change the setting`)
+	require.EqualError(t, protected.SetUserRole(ctx, "cli:user", "ROOT", RoleUser),
+		`capsa: the administrator named by CAPSA_ADMIN_LOGIN is set by the environment: change the setting`)
+
+	// The start's assertion reads the login and the password as a user is made to.
+	require.EqualError(t, svc.AssertEnvAdmin(ctx, "bad login!", "short"),
+		`capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
+	require.EqualError(t, svc.AssertEnvAdmin(ctx, "root", "short"), `capsa: a password is 8 to 1024 bytes`)
+
+	_, err = svc.AddUserAs(ctx, "cli:user", "ada", testPassword, RoleAdmin, nil)
+	require.NoError(t, err)
+	_, err = svc.AddUserAs(ctx, "cli:user", " ADA ", testPassword, RoleAdmin, nil)
+	require.EqualError(t, err, `add user: capsa: the login is taken`)
+
+	// The doors that read a user: a role is read before the login; the grammar of a list of bases before the
+	// user, and a base that is no bundle after them.
+	require.EqualError(t, svc.SetUserRole(ctx, "cli:user", "bad login!", "boss"), `capsa: a role is admin or user`)
+	require.EqualError(t, svc.SetUserRole(ctx, "cli:user", "bad login!", RoleUser),
+		`capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
+	require.EqualError(t, svc.SetUserRole(ctx, "cli:user", "nobody", RoleUser), `get user by login: capsa: not found`)
+	require.EqualError(t, svc.SetUserRole(ctx, "cli:user", "ada", RoleUser), `capsa: a user is given at least one bundle`)
+	require.EqualError(t, svc.SetUserBundles(ctx, "cli:user", "nobody", []string{"ghost:boss"}),
+		`capsa: a level is read, write or owner, not "boss"`)
+	require.EqualError(t, svc.SetUserBundles(ctx, "cli:user", "nobody", []string{"ops:write:nope"}),
+		`capsa: a tool group is memory, tasks, lint, core or literal, not "nope"`)
+	require.EqualError(t, svc.SetUserBundles(ctx, "cli:user", "ada", []string{"ghost"}), `capsa: bundle not found: ghost`)
+	require.EqualError(t, svc.SetUserBundles(ctx, "cli:user", "nobody", []string{"ops"}), `get user by login: capsa: not found`)
+	_, err = svc.UserGrants(ctx, "bad login!")
+	require.EqualError(t, err, `capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
+	_, err = svc.UserGrants(ctx, "nobody")
+	require.EqualError(t, err, `get user by login: capsa: not found`)
+	_, err = svc.SetUserPassword(ctx, "cli:user", "amy", "short", false)
+	require.EqualError(t, err, `capsa: a password is 8 to 1024 bytes`)
+	_, err = svc.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
+	require.EqualError(t, err, `get user by login: capsa: not found`)
+	_, err = svc.SetUserDisabled(ctx, "cli:user", "nobody", true)
+	require.EqualError(t, err, `get user by login: capsa: not found`)
+}
+
+// The rows of a user, key by key: a user as it was made — the login as it is stored, the role, the bases each
+// with its level and its tool groups, in slug order —, a role set, the bases set, and the row the start's
+// assertion writes: identifiers alone, never a password or a hash.
+func TestAUsersRowsCarryTheirDetailKeyByKey(t *testing.T) {
+	lastOf := func(repo store.Store, action string) map[string]any {
+		for _, row := range recentRows(t, repo, 50) {
+			if row.Action != action {
+				continue
+			}
+			var detail map[string]any
+			require.NoError(t, json.Unmarshal(row.Detail, &detail))
+			return detail
+		}
+		require.FailNow(t, "no row of "+action)
+		return nil
+	}
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	for _, slug := range []string{"docs", "ops"} {
+		_, err := svc.CreateBundle(ctx, "admin", slug, "", "")
+		require.NoError(t, err)
+	}
+	_, err := svc.AddUserAs(ctx, "cli:user", " Amy ", testPassword, RoleUser, []string{"ops:write", "docs:read:tasks"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"login": "amy", "role": "user", "bundles": []any{"docs:read:tasks", "ops:write"}},
+		lastOf(repo, store.ActionUserAdd), "a user made")
+	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "amy", RoleAdmin))
+	assert.Equal(t, map[string]any{"login": "amy", "role": "admin"}, lastOf(repo, store.ActionUserRole), "a role set")
+	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "amy", []string{"docs"}))
+	assert.Equal(t, map[string]any{"login": "amy", "bundles": []any{"docs:write"}}, lastOf(repo, store.ActionUserBundles), "the bases set")
+
+	fresh, freshRepo := newService(t, nil)
+	require.NoError(t, fresh.AssertEnvAdmin(ctx, "root", testPassword))
+	assert.Equal(t, map[string]any{"login": "root", "role": "admin", "bundles": []any{}}, lastOf(freshRepo, store.ActionUserAdd),
+		"the administrator the environment names")
+}
+
+// A user is answered without its hash at the three doors that answer one: as it is made, in the list, and as
+// the document a session reads of itself.
+func TestAUserIsAnsweredWithoutItsHash(t *testing.T) {
+	svc, _ := newService(t, nil)
+	ctx := t.Context()
+	made, err := svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleAdmin, nil)
+	require.NoError(t, err)
+	assert.Empty(t, made.PasswordHash, "as it is made")
+	users, err := svc.ListUsers(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, users)
+	for _, u := range users {
+		assert.Empty(t, u.PasswordHash, u.Login)
+	}
+	token, _, err := svc.Login(ctx, "amy", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	me, err := svc.UserOfSession(ctx, token)
+	require.NoError(t, err)
+	assert.Equal(t, "amy", me.Login)
+	assert.Empty(t, me.PasswordHash, "the document a session reads of itself")
 }

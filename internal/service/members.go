@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -90,16 +89,9 @@ func (s *Service) SetMemberGrant(ctx context.Context, actor, slug, login, level 
 	if err != nil {
 		return nil, err
 	}
-	u, err := s.userByLogin(ctx, login)
+	u, b, err := s.memberAndBase(ctx, slug, login)
 	if err != nil {
 		return nil, err
-	}
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
-		return nil, err
-	}
-	if u.Role == store.RoleAdmin {
-		return nil, fmt.Errorf("%w: %s", ErrMemberIsAdmin, u.Login)
 	}
 	if by == Owner {
 		if level == LevelOwner {
@@ -111,7 +103,7 @@ func (s *Service) SetMemberGrant(ctx context.Context, actor, slug, login, level 
 	}
 	g := Grant{Slug: slug, Level: level, Groups: own}
 	err = s.repo.SetUserBundleGrant(ctx, u.ID, store.Grant{ID: b.ID, Level: level, Groups: own}, handOf(by),
-		&store.AuditRow{Actor: actor, Action: "member.set", Extra: map[string]any{"slug": slug, "login": u.Login, auditKeyBundles: []string{g.String()}}})
+		&store.AuditRow{Actor: actor, Action: store.ActionMemberSet, Extra: map[string]any{auditKeySlug: slug, auditKeyLogin: u.Login, auditKeyBundles: []string{g.String()}}})
 	if err != nil {
 		return nil, wrapGrant("set the grant of "+u.Login+" on "+slug, err)
 	}
@@ -127,23 +119,33 @@ func (s *Service) RemoveMember(ctx context.Context, actor, slug, login string, b
 	if by == BelowOwner {
 		return ErrBelowOwner
 	}
-	u, err := s.userByLogin(ctx, login)
+	u, b, err := s.memberAndBase(ctx, slug, login)
 	if err != nil {
 		return err
-	}
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
-		return err
-	}
-	if u.Role == store.RoleAdmin {
-		return fmt.Errorf("%w: %s", ErrMemberIsAdmin, u.Login)
 	}
 	err = s.repo.RemoveUserBundle(ctx, u.ID, b.ID, handOf(by),
-		&store.AuditRow{Actor: actor, Action: "member.remove", Extra: map[string]any{"slug": slug, "login": u.Login}})
+		&store.AuditRow{Actor: actor, Action: store.ActionMemberRemove, Extra: map[string]any{auditKeySlug: slug, auditKeyLogin: u.Login}})
 	if err != nil {
 		return wrapGrant("remove "+u.Login+" from "+slug, err)
 	}
 	return nil
+}
+
+// memberAndBase reads what a grant's write stands on: the user by its login, then the base by its slug — and
+// refuses an administrator's account, which has every base and whose grants are the administrator's to set.
+func (s *Service) memberAndBase(ctx context.Context, slug, login string) (*store.User, *store.Bundle, error) {
+	u, err := s.userByLogin(ctx, login)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	if u.Role == store.RoleAdmin {
+		return nil, nil, fmt.Errorf("%w: %s", ErrMemberIsAdmin, u.Login)
+	}
+	return u, b, nil
 }
 
 // handOf is the store's hand of a standing: an administrator's moves a grant at owner, an owner's does not.
@@ -164,7 +166,7 @@ func wrapGrant(op string, err error) error {
 	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUserNoBundle) {
 		return err
 	}
-	return fmt.Errorf("%s: %w", op, err)
+	return wrap(op, err)
 }
 
 // BundleTokens answers the live tokens restricted to one base alone — a token whose list of bases is this base and
@@ -180,7 +182,7 @@ func (s *Service) BundleTokens(ctx context.Context, slug string) ([]store.Token,
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	now := s.now()
 	tokens = slices.DeleteFunc(tokens, func(t store.Token) bool {
 		return t.RevokedAt != nil || t.ExpiresAt != nil && !t.ExpiresAt.After(now) || t.AllBundles ||
 			len(t.BundleIDs) != 1 || t.BundleIDs[0] != b.ID

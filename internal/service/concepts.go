@@ -31,6 +31,10 @@ type ConceptView struct {
 	Version      int              `json:"version"`
 	Content      string           `json:"content"`
 	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
+	// Source is the concept's when it is a Document with a source (DocumentSource): the hash and the reader
+	// as the server parsed the frontmatter. Absent on any other concept and on a version's answer, and
+	// never null.
+	Source *ConceptSource `json:"source,omitempty"`
 	// Reads is the concept's counts of use, on a direct read at a door alone (OpenConcept, Opened);
 	// absent on the reads the server makes on its own, which count nothing.
 	Reads *Reads `json:"reads,omitempty"`
@@ -62,7 +66,8 @@ func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (
 	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
 	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: c.Description,
 		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
-		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb, id: c.ID, base: repo}, nil
+		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb,
+		Source: sourceAnswered(c), id: c.ID, base: repo}, nil
 }
 
 // GetConcept returns a concept.

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -37,7 +38,34 @@ func TestLowConfidenceIsReadFromCosinesAlone(t *testing.T) {
 			hits: []store.Hit{chunk(1, 30), chunk(2, 30)}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.st.order("", 8)
 			assert.Equal(t, tc.low, lowConfidenceOf(&tc.st))
+		})
+	}
+}
+
+// A literal match changes the order. Confidence uses the raw cosines of the hits that made the page.
+func TestVectorConfidenceBeforeBoost(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second float32
+		limit         int
+		low           bool
+	}{
+		{"weak match crosses the threshold", 0.29, 0.26, 2, true},
+		{"boost hides a tie", 0.6, 0.595, 2, true},
+		{"boost makes a tie", 0.58, 0.6, 2, false},
+		{"only the boosted hit survives", 0.29, 0.305, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := searchState{mode: ModeVector, hits: []store.Hit{
+				{ConceptID: 1, Score: tc.first, Text: "harbor"},
+				{ConceptID: 2, Score: tc.second},
+			}}
+			st.order("harbor", tc.limit)
+			require.Len(t, st.hits, tc.limit)
+			assert.InDelta(t, tc.first+0.02, st.hits[0].Score, 1e-6)
+			assert.Equal(t, tc.low, lowConfidenceOf(&st))
 		})
 	}
 }

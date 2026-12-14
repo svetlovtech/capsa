@@ -1,8 +1,10 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -197,4 +199,63 @@ func TestWhoRevokesAToken(t *testing.T) {
 	require.NoError(t, svc.RevokeTokenAs(ctx, sess(root), "admin:user:root", bobs), "an administrator revokes another's")
 	require.NoError(t, svc.RevokeToken(ctx, "cli:token", installation), "the command line is an administrator's")
 	require.ErrorIs(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", "no-such-id"), store.ErrNotFound)
+}
+
+// The row of a mint, key by key: the scopes, the bases, the prefix, the tool groups and the moment — identifiers
+// and a moment, never the value — as the installation's create writes it; a token made for an account adds the
+// account's id, and one made by another account who made it.
+func TestAMintsRowCarriesItsIdentifiersKeyByKey(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	ops, err := svc.CreateBundle(ctx, "admin", "ops", "", "")
+	require.NoError(t, err)
+	ada, err := repo.CreateUserAs(ctx, "ada", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelWrite, Groups: []string{"tasks", "lint"}}}, nil)
+	require.NoError(t, err)
+	bob, err := repo.CreateUserAs(ctx, "bob", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelRead}}, nil)
+	require.NoError(t, err)
+	oli, err := repo.CreateUserAs(ctx, "oli", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelOwner, Groups: []string{"tasks"}}}, nil)
+	require.NoError(t, err)
+	root, err := repo.CreateUserAs(ctx, "root", "held", store.RoleAdmin, nil, nil)
+	require.NoError(t, err)
+	sess := func(u *store.User) *store.Session {
+		return &store.Session{UserID: u.ID, UserLogin: u.Login, Role: u.Role, Grants: u.Bundles}
+	}
+	rowOf := func(plain string) map[string]any {
+		entries, err := svc.repo.RecentAudit(ctx, 10)
+		require.NoError(t, err)
+		for _, e := range entries {
+			if e.Action != store.ActionTokenCreate {
+				continue
+			}
+			var detail map[string]any
+			require.NoError(t, json.Unmarshal(e.Detail, &detail))
+			if detail["prefix"] == plain[:mintPrefixLen] {
+				return detail
+			}
+		}
+		require.FailNow(t, "the mint wrote no row")
+		return nil
+	}
+	readWrite := []string{store.ScopeRead, store.ScopeWrite}
+	at := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
+
+	plain, _, err := svc.CreateTokenWithExpiry(ctx, "admin", "brief", []string{store.ScopeWrite, store.ScopeRead}, []string{"ops"}, []string{"tasks", "lint"}, &at)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"scopes": []any{"read", "write"}, "bundles": []any{ops.ID}, "prefix": plain[:mintPrefixLen],
+		"tools": []any{"lint", "tasks"}, "expires_at": at.Format(time.RFC3339),
+	}, rowOf(plain), "the installation's token")
+
+	plain, _, err = svc.MintToken(ctx, sess(root), "root", &MintRequest{For: bob.Login, Name: "for-bob", Scopes: []string{store.ScopeRead}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"scopes": []any{"read"}, "bundles": []any{}, "prefix": plain[:mintPrefixLen], "user_id": bob.ID, "by": root.ID,
+	}, rowOf(plain), "an administrator's token for a member")
+
+	plain, _, err = svc.MintToken(ctx, sess(oli), "oli", &MintRequest{For: ada.Login, Name: "for-ada", Bundles: []string{"ops"}, Scopes: readWrite, Tools: []string{"tasks"}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"scopes": []any{"read", "write"}, "bundles": []any{ops.ID}, "prefix": plain[:mintPrefixLen],
+		"user_id": ada.ID, "by": oli.ID, "tools": []any{"tasks"},
+	}, rowOf(plain), "an owner's token for a member")
 }

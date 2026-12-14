@@ -62,6 +62,7 @@ func (st *searchState) order(text string, limit int) {
 	case strings.HasSuffix(st.mode, rerankSuffix):
 		return
 	case st.mode == ModeVector:
+		st.vecScore = vectorScores(st.hits)
 		st.hits = lexRerank(st.hits, Terms(text), limit)
 	default:
 		// BM25 is a ranking by the words themselves: the key-term boost is a vector-mode correction on a
@@ -159,32 +160,20 @@ func lowConfidence(scores []float32) bool {
 	}
 }
 
-// lowConfidenceOf reads the answer's advisory signal where the cosines are: the vector mode's
-// order is their order (a reranked answer carries the reranker's scores, and is not low); the
-// hybrid reads them from the vector leg of the hits kept, best first —
-// a hit the vectors did not return is not low by itself. A word answer has no cosine to read.
+// lowConfidenceOf compares the original cosines of the hits that reached the page.
+// Their displayed order may differ after the lexical boost, fusion or a hybrid rerank.
+// A reranked vector answer and a word answer have no confidence signal.
 func lowConfidenceOf(st *searchState) bool {
-	var cosines []float32
-	switch strings.TrimSuffix(st.mode, rerankSuffix) {
-	case ModeVector:
-		if strings.HasSuffix(st.mode, rerankSuffix) {
-			// The reranker's scores stand where the cosines were: nothing is read from them.
-			return false
-		}
-		cosines = make([]float32, len(st.hits))
-		for i := range st.hits {
-			cosines[i] = st.hits[i].Score
-		}
-	case ModeHybrid:
-		for i := range st.hits {
-			if sc, byVector := st.vecScore[keyOf(&st.hits[i])]; byVector {
-				cosines = append(cosines, sc)
-			}
-		}
-		slices.SortFunc(cosines, func(a, b float32) int { return cmp.Compare(b, a) })
-	default:
+	if st.mode != ModeVector && strings.TrimSuffix(st.mode, rerankSuffix) != ModeHybrid {
 		return false
 	}
+	cosines := make([]float32, 0, len(st.hits))
+	for i := range st.hits {
+		if sc, ok := st.vecScore[keyOf(&st.hits[i])]; ok {
+			cosines = append(cosines, sc)
+		}
+	}
+	slices.SortFunc(cosines, func(a, b float32) int { return cmp.Compare(b, a) })
 	return lowConfidence(cosines)
 }
 

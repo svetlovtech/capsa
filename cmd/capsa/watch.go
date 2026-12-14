@@ -97,6 +97,10 @@ type watchState struct {
 	// for it, or what an export gave. In the Obsidian way a note is never the store's bytes, so this alone
 	// says whether the store changed a concept or holds the watch's own send.
 	Remote map[string]string `json:"remote,omitempty"`
+	// Refused is, for a source's path, the SHA-256 the file's door refused by name — over the server's
+	// bound, a format no reader takes, a reader that failed, a name the door refuses. It is said once and
+	// sent again when the bytes change; a source of another hash is sent as any other.
+	Refused map[string]string `json:"refused,omitempty"`
 }
 
 // loadWatchState reads the state file; none, or one that is not the state's, is an empty state — and is
@@ -117,6 +121,12 @@ func loadWatchState(path string) (watchState, bool, error) {
 	}
 	if read.Remote == nil {
 		read.Remote = map[string]string{}
+	}
+	if read.Gone == nil {
+		read.Gone = map[string]string{}
+	}
+	if read.Refused == nil {
+		read.Refused = map[string]string{}
 	}
 	return read, true, nil
 }
@@ -162,12 +172,22 @@ type snapshot struct {
 	sums   map[string]string
 	sizes  map[string]int64
 	unread []string
+	// sources are the Documents' sources the folder holds — files/<sha256>, as an export writes one — by
+	// name, with the count of bytes the walk saw. A source is no concept's file: it is not compared with
+	// the state, counted or pruned, and goes with the archive the Markdown is packed into. Its name is
+	// the hash its bytes must have, read at the pack and nowhere else.
+	sources map[string]int64
+	// srcs are the folder's own sources — files of a format a reader takes — by path, with the hash of
+	// their bytes and its count: sent by the file's door and held by the state as a Markdown file is.
+	srcs map[string]sourceFile
+	// cache is the run's memory of what hashing a source saw; nil, every walk hashes anew.
+	cache *sourceCache
 }
 
 // movedUnder walks the folder again and names a file of the snapshot that is gone or holds other bytes
 // now; "" when each stands as it was hashed. A file new since the walk is nobody's: the next pass sends it.
 func (s snapshot) movedUnder(dir string) string {
-	now, err := walkFolder(dir)
+	now, err := walkFolder(dir, s.cache)
 	if err != nil {
 		return "" // the pack's own walk says why
 	}
@@ -186,13 +206,37 @@ func watchTakes(rel string, d fs.DirEntry) bool {
 	return d.Type().IsRegular() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") && !strings.HasSuffix(rel, watchConflict)
 }
 
+// sourceSize is whether a file of the folder is a Document's source the archive may carry — a regular
+// file named files/<sha256>, no larger than the door takes — and how many bytes the walk saw in it. The
+// bytes are said at the pack to be the name's or the file is left out.
+func sourceSize(rel string, d fs.DirEntry) (int64, bool) {
+	if !d.Type().IsRegular() {
+		return 0, false
+	}
+	if _, ok := service.SourceOf(rel); !ok {
+		return 0, false
+	}
+	info, err := d.Info()
+	if err != nil || info.Size() > maxSource {
+		return 0, false
+	}
+	return info.Size(), true
+}
+
 // walkFolder reads the folder as the import's scan reads it and hashes every Markdown file. A file that
 // cannot be read is counted by its path and sent never: one vanishing under an atomic save is read by the
 // next walk.
-func walkFolder(dir string) (snapshot, error) {
-	s := snapshot{sums: map[string]string{}, sizes: map[string]int64{}}
+func walkFolder(dir string, cache *sourceCache) (snapshot, error) {
+	s := snapshot{sums: map[string]string{}, sizes: map[string]int64{}, sources: map[string]int64{}, srcs: map[string]sourceFile{}, cache: cache}
 	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
+		if watchTakesSource(rel, d) {
+			s.sumSource(rt, rel, d)
+			return nil
+		}
 		if !watchTakes(rel, d) {
+			if size, ok := sourceSize(rel, d); ok {
+				s.sources[rel] = size
+			}
 			return nil
 		}
 		sum, size, ok := sumOf(rt, rel)
@@ -231,6 +275,10 @@ type watchCounts struct {
 	unread                        []string
 	// note is the door's own account of what it left, by counts, when it left something.
 	note string
+	// refused counts, among the sent, the sources the file's door refused by name; said is each one's
+	// line — the path and the status — printed once, in the pass that asked.
+	refused int
+	said    []string
 	// skipped is, in the Obsidian way, the paths of the notes the adapter could not convert: they are
 	// left out of the archive, and each is one of failed.
 	skipped []string
@@ -250,6 +298,9 @@ func (n *watchCounts) line(slug string) string {
 	if len(n.unread) > 0 {
 		line += fmt.Sprintf(", %d not read", len(n.unread))
 	}
+	if n.refused > 0 {
+		line += fmt.Sprintf(", %d refused", n.refused)
+	}
 	return line + fmt.Sprintf(", %d ms", n.took.Milliseconds())
 }
 
@@ -265,7 +316,8 @@ func compare(sent map[string]string, now snapshot) watchCounts {
 		}
 	}
 	for p := range sent {
-		if _, ok := now.sums[p]; !ok {
+		// A source is counted by countSources: its path names a format a reader takes.
+		if _, ok := now.sums[p]; !ok && !sourcePath(p) {
 			n.gone++
 		}
 	}
@@ -292,6 +344,8 @@ type watch struct {
 	passed chan struct{}
 	// fresh says no state stood at the start: the store's side is taken whole, since the beginning.
 	fresh bool
+	// cache is the run's: what the walk saw when it last hashed a source.
+	cache sourceCache
 }
 
 func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, from string) (*watch, error) {
@@ -304,7 +358,7 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 	if err != nil {
 		return nil, fmt.Errorf("watch: the state of %s: %w", slug, err)
 	}
-	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, from: from, path: path, state: state, fresh: !stood}, nil
+	return &watch{dir: dir, slug: slug, cl: cl, prune: prune, interval: interval, from: from, path: path, state: state, fresh: !stood, cache: sourceCache{seen: map[string]sourceStamp{}}}, nil
 }
 
 // pass walks the folder, sends it as one archive when it differs from the state, and answers its counts.
@@ -315,11 +369,13 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 // --prune asked the door to take it.
 func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	started := time.Now()
-	now, err := walkFolder(w.dir)
+	now, err := walkFolder(w.dir, &w.cache)
 	if err != nil {
 		return watchCounts{}, fmt.Errorf("watch %s: %w", w.slug, err)
 	}
 	n := compare(w.state.Files, now)
+	refused := maps.Clone(w.state.Refused)
+	n.countSources(w.state.Files, refused, nil, now)
 	n.took, n.unread = time.Since(started), now.unread
 	if dry {
 		return n, nil
@@ -332,18 +388,31 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	// pull counts what it left and the folder's change still goes.
 	synced := maps.Clone(w.state.Files)
 	c, err := w.pull(ctx, &now, synced)
+	c.refusedStood = refused
 	if err == nil {
 		err = w.send(ctx, &c, &now)
 	}
+	sent := 0
+	if err == nil {
+		// The sources go before the archive of Markdown: the text the door reads from a source is
+		// the concept's until X.md beside it is stored over it.
+		sent, err = w.sendSources(ctx, &n, &c, &now, synced)
+	}
+	refusedSoFar, said := n.refused, n.said
 	if err != nil {
 		n.took = time.Since(started)
 		return n, err
 	}
 	n, n.store = compare(synced, now), c
-	if n.sent == 0 && n.gone == 0 {
+	n.refused, n.said = refusedSoFar, said
+	// quiet is the Markdown's own: nothing of it to send and nothing gone. A source alone sends by the
+	// file's door and never brings the archive to the import's door.
+	quiet := n.sent == 0 && n.gone == 0
+	n.countSources(w.state.Files, refused, c.brought, now)
+	if quiet {
 		// Nothing to send.
-		w.follow(synced, now.sums)
-		if len(n.unread) == 0 && !n.store.asked {
+		w.follow(synced, w.stood(now))
+		if len(n.unread) == 0 && !n.store.asked && sent == 0 {
 			return n, errNothingToSend
 		}
 		return n, w.save()
@@ -352,7 +421,7 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		// A file gone alone deprecates nothing: it is dropped from the state, and with --prune the door
 		// is asked to take it from the store by the next pass that sends. In the Obsidian way it is a
 		// change like another — a link to the note is left as written now — and the folder goes again.
-		w.follow(w.state.Files, now.sums)
+		w.follow(w.state.Files, w.stood(now))
 		if n.gone == 0 && len(n.unread) == 0 {
 			return n, errNothingToSend
 		}
@@ -379,13 +448,13 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 		n.note = strings.TrimSpace(n.note + " " + fmt.Sprintf("the prune took nothing: %d would go, more than a tenth of "+
 			"what an import gave", st.Prune.WouldDelete))
 	}
-	w.follow(synced, now.sums)
 	// What the archive carried is what the store holds for it: a note the person lets go is not brought
 	// back by the store's own copy.
 	if w.state.Remote == nil {
 		w.state.Remote = map[string]string{}
 	}
 	maps.Copy(w.state.Remote, pack.sent)
+	w.follow(synced, w.stood(now))
 	return n, w.save()
 }
 
@@ -516,16 +585,20 @@ func (w *watch) post(ctx context.Context, now snapshot) (service.ImportStats, pa
 }
 
 // packMarkdown writes the folder's Markdown as the route's archive to w — one regular file an entry under
-// its name relative to the root, `/` between its parts, in the walk's order — and closes w with the walk's
-// error when there is one. Each entry is the bytes the walk hashed, and no others: a file the walk did not
-// see is left to the next pass, and one gone or changed since is errFolderMoved — the archive ends cut,
-// so the door stores nothing of it and --prune takes nothing for an absence the walk did not see.
+// its name relative to the root, `/` between its parts, in the walk's order — and the Documents' sources
+// under files/<sha256> — and closes w with the walk's error when there is one. Each entry is the bytes the
+// walk hashed, and no others: a file the walk did not see is left to the next pass, and one gone or changed
+// since is errFolderMoved — the archive ends cut, so the door stores nothing of it and --prune takes
+// nothing for an absence the walk did not see.
 func packMarkdown(w *io.PipeWriter, dir string, now snapshot) error {
 	zw := gzip.NewWriter(w)
 	tw := tar.NewWriter(zw)
 	packed := make(map[string]bool, len(now.sums))
 	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
 		if !watchTakes(rel, d) {
+			if size, seen := now.sources[rel]; seen {
+				return putSource(tw, rt, rel, size)
+			}
 			return nil
 		}
 		sum, seen := now.sums[rel]
@@ -561,6 +634,19 @@ func packMarkdown(w *io.PipeWriter, dir string, now snapshot) error {
 	return nil
 }
 
+// putSource is a Document's source of the folder in the archive. Its name is the hash its bytes must
+// have: read once, they are — and the file goes in as putHashed writes one, against the walk's count;
+// are not, and it is left out — a person's file under a source's name, which the door would refuse. A
+// source the walk did not see waits for the next pass, as a Markdown file new does.
+func putSource(tw *tar.Writer, rt *os.Root, rel string, size int64) error {
+	sum, _ := service.SourceOf(rel)
+	got, _, ok := sumOf(rt, rel)
+	if !ok || got != sum {
+		return nil
+	}
+	return putHashed(tw, rt, rel, sum, size)
+}
+
 // putHashed is one file of the archive as the walk hashed it: the count the walk saw in the header, the
 // bytes read through the root and hashed as they are copied. A file the root cannot open, one that reads
 // to another count or to another hash, is errFolderMoved under its path.
@@ -589,7 +675,7 @@ func putHashed(tw *tar.Writer, rt *os.Root, rel, sum string, size int64) error {
 // A file that moved under the pass is said alone: nothing was sent, and there are no counts to print.
 func (w *watch) once(ctx context.Context, out io.Writer, dry bool) error {
 	n, err := w.pass(ctx, dry)
-	if errors.Is(err, errFolderMoved) {
+	if errors.Is(err, errFolderMoved) || errors.Is(err, errSourceMoved) {
 		_, _ = fmt.Fprintf(out, "watch %s: %v\n", w.slug, err)
 		return err
 	}
@@ -612,6 +698,9 @@ func (w *watch) report(out io.Writer, n *watchCounts) {
 	}
 	for _, p := range n.unread {
 		_, _ = fmt.Fprintf(out, "watch %s: %s was not read\n", w.slug, p)
+	}
+	for _, line := range n.said {
+		_, _ = fmt.Fprintf(out, "watch %s: %s\n", w.slug, line)
 	}
 	for _, p := range n.skipped {
 		_, _ = fmt.Fprintf(out, "watch %s: %s was not converted\n", w.slug, p)
@@ -655,7 +744,7 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 		case err == nil:
 			w.report(out, &n)
 			backoff = watchBackoff
-		case errors.Is(err, errFolderMoved):
+		case errors.Is(err, errFolderMoved), errors.Is(err, errSourceMoved):
 			// A save in flight: nothing reached the door whole and the state stands. The folder's own event
 			// wakes the next pass, or the interval does.
 			_, _ = fmt.Fprintf(out, "watch %s: %v\n", w.slug, err)
@@ -733,8 +822,20 @@ pass, and at least every --interval a pass walks what is there: a file's SHA-256
 An event is a wake-up alone — a doubled or a dropped one costs nothing.
 
 Not concepts: .obsidian/, .trash/, a dot-file, a symbolic link, anything but Markdown, and
-name.conflict.md. A file removed from the folder deprecates nothing by itself: it is counted (gone) and
+name.conflict.md. A Document's source under files/<sha256> — as an export writes one — goes with the
+archive as the export carries it and is counted as no file: the door stores it by its hash. A file
+removed from the folder deprecates nothing by itself: it is counted (gone) and
 taken from the store only with --prune, as the import's own flag is opt-in.
+
+A file of a format a reader takes — a PDF, a picture, a DOCX, an XLSX, a text, an
+HTML page — is a Document's source: it goes to the store by the file's door, one
+request a file, the bytes as they stand, and its text comes back beside it as
+X.md. A Document is two files in the folder, X.md and X.<ext>, under one name.
+A source is hashed again only when its size or its time of modification moved.
+The door's refusal by name — over the server's bound (413), a format no reader
+takes (415), a reader that failed (422), a name it refuses (400) — is said once
+with the path and the status, and the file is sent again when its bytes change; a
+send that fails is taken again by the next pass.
 
 The state — the hash of what was sent for a path — stands in capsa's home, in watch/<slug>.json, never
 in the folder. A lost state file is a first pass again.
@@ -751,9 +852,14 @@ sends nothing, and the folder is walked again.
 The other direction, the store → the folder, is the feed first: at each pass the change feed is read
 since the cursor the state keeps, and when it names the watched base one export since the cursor is
 unpacked a file at a time — a file whose bytes differ is written as an editor saves, atomically; the
-same bytes are nothing. A concept deleted in the store keeps its file, and with --prune takes it to
-.trash/ — made when absent, never erased. With no state file the first pass is a whole export,
-compared file by file — and so is a pass after the base moved into a database of its own: the export's
+same bytes are nothing. A Document comes as its text and, under the Document's own name, its source:
+X.<ext>, the extension by the bytes. A file of yours under that name is never written over — it is
+left, counted, and goes to the store by the file's door — and a source you let go is not brought back. A
+files/<sha256> the folder holds, as an export writes one, is the source itself: nothing is written beside
+it. A concept deleted in the store keeps its file, and with --prune takes it to
+.trash/ — made when absent, never erased; its source stays, it is your file. With no state file the first
+pass is a whole export, compared file by file, and brings every Document as its text beside its source —
+and so is a pass after the base moved into a database of its own: the export's
 door refuses every cursor below the move, and the watch asks the export whole.
 
 A conflict is a file changed on both sides — in the folder since the last pass, and in the store since

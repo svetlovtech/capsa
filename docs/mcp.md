@@ -68,7 +68,7 @@ expose ∩ what the token's scopes allow, in a fixed order (`registerTools` in
 | `readOnlyHint` | On the reads and only those, so a host can auto-approve them. `okf_lint` is not marked read-only: `fix: apply` writes. |
 | `destructiveHint` | `true` on `memory_deprecate` alone. `false` means a write that loses nothing: every change is a new version. No tool restores a version, by choice: `memory_get` reads one and a write stores what was read. |
 | `idempotentHint` | `false` where a repeated call has an effect: `memory_edit`, the four task writes and `okf_lint`. `true` elsewhere. |
-| `openWorldHint` | `false` on every tool; the specification's default is `true`. |
+| `openWorldHint` | `true` on `memory_attach` alone: the file comes from outside. `false` elsewhere; the specification's default is `true`. |
 | Cache | `ttlMs: 60000`, `cacheScope: "private"` on `server/discover` and `tools/list`: the list depends on the token, never on the data. |
 | The default set | A group leaves it, or two tools merge, only by measurement: a wrong call in at least 2 of 6 runs, and at least 3 % of the profile's tokens saved. |
 
@@ -85,23 +85,23 @@ this table to the file:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
 | `all` | `read` | 8 | 19 478 | 19 478 |
-| `all` | `write` | 15 | 31 099 | 31 099 |
-| `all` | `all` | 15 | 31 099 | 31 099 |
+| `all` | `write` | 16 | 32 559 | 32 559 |
+| `all` | `all` | 16 | 32 559 | 32 559 |
 | `memory` | `read` | 5 | 12 166 | 12 166 |
-| `memory` | `write` | 8 | 17 497 | 17 497 |
-| `memory` | `all` | 8 | 17 497 | 17 497 |
+| `memory` | `write` | 9 | 18 957 | 18 957 |
+| `memory` | `all` | 9 | 18 957 | 18 957 |
 | `memory+lint` | `read` | 7 | 17 889 | 17 889 |
-| `memory+lint` | `write` | 10 | 23 220 | 23 220 |
-| `memory+lint` | `all` | 10 | 23 220 | 23 220 |
+| `memory+lint` | `write` | 11 | 24 680 | 24 680 |
+| `memory+lint` | `all` | 11 | 24 680 | 24 680 |
 | `memory+tasks` | `read` | 6 | 13 755 | 13 755 |
-| `memory+tasks` | `write` | 13 | 25 376 | 25 376 |
-| `memory+tasks` | `all` | 13 | 25 376 | 25 376 |
+| `memory+tasks` | `write` | 14 | 26 836 | 26 836 |
+| `memory+tasks` | `all` | 14 | 26 836 | 26 836 |
 | `core` | `read` | 3 | 7 471 | 7 471 |
 | `core` | `write` | 5 | 11 954 | 11 954 |
 | `core` | `all` | 5 | 11 954 | 11 954 |
-| — | `instructions` | — | 1 208 |
-| — | `instructions, four rules` | — | 952 |
-| — | `instructions, three rules` | — | 666 |
+| — | `instructions` | — | 1 208 | 
+| — | `instructions, four rules` | — | 952 | 
+| — | `instructions, three rules` | — | 666 | 
 
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
@@ -198,6 +198,7 @@ filter is the scan's end.
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `where` (an object of strings, as `memory_search` takes it, with the same bounds), `fields[]` (the row's keys), `sort` (`path`, the default; `use`; `opened`; `shown`, the two legs together; `last_read`, the later of the two stamps), `order` (`asc`, `desc`; the default: `asc` for `path` and `last_read`, `desc` for the other three), `unopened` (never opened directly), `unshown` (never in a search's answer) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`, with `reads` on a list by reads and wherever `fields` names it. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. The cursor carries the four inputs with the listing's other filters: one sent with another of them is refused. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`; or `items` (1–16 of `{path, content, expected_version}`) — a call gives one shape or the other | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`; a list answers `{bundle, stored[…], truncated?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). `items` stores up to 16 concepts in ONE request, all or nothing: each item under its own `expected_version` as the single write is, a path named twice refused, and one refused item — a version conflict, a lease another token holds on a Task, an invalid path, a file that is not OKF, a base the token may not write — stores none of them. `stored` holds an item's answer as the single write gives it; one whose content is unchanged says `changed: false`, whatever its neighbours did. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
+| `memory_attach` | write | `bundle` (required), `url` or `path` — exactly one —, `title` | `{bundle, file: {path, version, sha256, bytes, text: {characters, reader, ms}, chunks}}`. A file by its URL (`http` or `https`; every address that is not on the public Internet is refused unless `CAPSA_FETCH_ALLOW` names it, the connection goes to the address that was checked, at most three redirects, thirty seconds the whole) or by its absolute path under a root of `CAPSA_FILE_ROOTS`, every link walked under the root. The bytes are stored as written under their SHA-256 and their text — read by a reader, never by a model — becomes a `type: Document` concept, by the same write as `PUT …/files/{path…}` ([docs/api.md](api.md)): no second way to make a Document. The call carries no bytes and nothing is summarised. `title` absent or empty: the file's name; the concept's path is the file's name without its extension — by a path, its path under the root. A write under the same source is no change — unless the store did not hold the source: the write is then a version its row names. |
 | `memory_whoami` | any | — | `{name, scopes, bundles, all_bundles, expires_at, version, catalog_hash}` — `expires_at` is there when the token has a life, and absent when it lives until it is revoked; `catalog_hash` covers the server's version and instructions, its tool groups and the token's own. |
 | `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; absent: a baseline at the head) or `since_time` (RFC 3339 with an offset: the feed opens at its first change at or after it; both given is refused) or `cursor` (a page over several logs: the last page's `next_cursor`; beside `since` or `since_time` it is refused — on every branch, a `path`'s too —, beside a `path` it is refused, and one this server did not issue is refused as not issued), `limit` (1–500, default 100), `bundle`, `path` (with `bundle`: that concept's rows alone, oldest first — `memory_changes(bundle: "ops", path: "runbooks/restore", since: 0)`; a path the bundle does not hold is an empty page; an import's or a deletion's row names no path and is not among them) | `{changes[{cursor, at, kind, actor?, token_id?, bundle, path?, version?, log?}], next_cursor, has_more}`, oldest first. The kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `bundle.import`, `bundle.delete`, `bundle.migrate`. Identifiers and versions only, never content; never assume an order within one write. `bundle.migrate` is a base's move out of the home into a database of its own: one row in the home's log and one in the base's database, under the same number. The row of an import is a change like any other: a run that changed nothing writes none. `actor` is the token's name and `token_id` its id, so two tokens of one name are told apart (a row written before carries none). A feed that names a base reads that base's log wherever it lives — the home's, or the database of its own —, and its cursor is that log's: a base in a database of its own answers its own rows, and a database that cannot be opened is an error, never a page without them. A call that names no base spans every log the token may read — the home's and every database with a base of the token's —, or the home's alone when every base of the token's lives there. Over several logs `since` is `0` or absent alone — any other number says not which log it is of and is refused, naming `cursor` — and the page answers its position in `next_cursor`, a text: one number a log, the number after the last row of that log the page showed, in the house style of `memory_list`'s cursor and not signed. The logs' pages are merged by their stamps and cut once: no row is missed between two pages and none repeated — in one log only a prefix of its rows is shown, so a clock that steps back loses nothing; a log the position does not know is read from its beginning; a database that cannot be opened is left out — the server's log names it — and keeps `has_more` true until it opens. A position past 8 KiB — about a hundred and fifty logs — is refused, naming the bound and the count: the feed is narrowed to a bundle. A base named with a position that holds several logs is read after its own log's entry — absent from the position, from its beginning — and answers the position again, that entry moved and the others as they were; over the home's log alone the answer is the number. A page cut by the byte budget carries, in `next_cursor`, the position advanced through the rows it kept. Over several logs a row carries its log in `log` — the database's name, absent for the home's — beside `cursor`, which is its own log's number: two logs can number a row alike, and the position is the way to resume, never a number. `next_cursor` tells the two apart: a number over one log, a text over several ([postgresql.md](postgresql.md) §4). Of such a base the home's audit log (`GET /api/admin/audit`) holds the making, which is never a row of the feed, and the feed holds one `bundle.delete` row, answered to a call that names no `bundle`; a call naming the deleted base answers that it is unknown. |
 | `memory_grep` | read | `bundle`, `needle` (required: 1–256 characters on one line, a literal), `ignore_case` (default true), `context` (0–5 lines, default 2), `limit` (1–100 lines, default 20), `cursor`, `path_prefix`, `stale`, `created_after`, `created_before` (all as `memory_search` takes them) | `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?, filtered?}`. Reads every concept's stored source, the frontmatter and the body alike, never the chunks' text. The `literal` group, off by default: `CAPSA_TOOLS=memory,literal`. |
@@ -321,6 +322,10 @@ one, so no path of another bundle is named.
 | `memory_store` with `expected_version` of a path the bundle does not hold | `Error: memory_store: <path> does not exist; expected version 3 — put without expected_version, or 0, to create it`; a path of the bundle near it: `Error: memory_store: not found: <bundle>/<path>; nearest: <path> (0.93) — put without expected_version, or 0, to create it` |
 | a version conflict | `Error: memory_store: <path> is at version 4, not 3; memory_get it, then write with expected_version 4` |
 | `memory_store` with `items`, an item refused | `Error: memory_store: item 2 of 3 (<path>): <the reason the single write gives>`; a reason that begins with the path is not named twice: `Error: memory_store: item 2 of 3: <path> is at version 4, not 3; memory_get it, then write with expected_version 4`. Nothing of the list is stored. |
+| `memory_attach` with `url` and `path`, or with neither | `Error: memory_attach: url and path together: a file comes in by one of the two`; `Error: memory_attach: neither url nor path: a file comes in by one of the two`. Nothing is fetched, no path is resolved |
+| `memory_attach` on an address that is not on the public Internet | `Error: memory_attach: the file by its URL: <host> is <address>, which is <loopback, in a private range, link-local …> and refused; CAPSA_FETCH_ALLOW names the ranges and addresses the refusal lifts for` |
+| `memory_attach` by a path with no root named, or outside every root | `Error: memory_attach: the file by its path: capsa: no root is named — CAPSA_FILE_ROOTS names the paths a file may be read from`; `Error: memory_attach: the file by its path: capsa: the path is not a file under a root: <path> — a traversal or a link out` |
+| `memory_attach` on a file over the bound, or of a format no reader takes | `Error: memory_attach: the file by its URL: capsa: the file is over the bound: <size> bytes, and the bound is <max>; CAPSA_FILE_MAX_MB is the bound — a smaller file, or the administrator raises it`; `Error: memory_attach: capsa: no reader takes the file's format: no reader takes the format "<format>": taken are <the readers>`. Nothing is stored |
 | a token without the scope | `Error: this token (<name>) has no "<scope>" scope` |
 | any tool that writes, into a bundle whose manifest says `x-capsa-write: read_only` | `Error: <tool>: capsa: bundle <bundle> is read-only (x-capsa-write: read_only in its manifest): only capsa import writes it; change the bundle's files and import them`. Refused before any read: no row, no version, no lease. |
 
@@ -356,7 +361,7 @@ content.
 | Method | Where | The call | The answer |
 | --- | --- | --- | --- |
 | `events/list` | `/mcp`, stdio | Nothing, or a page's `cursor` | `{resultType: "complete", events[{name, description, delivery: ["poll", "push"], inputSchema, payloadSchema}]}`, on one page. |
-| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: the head); `maxEvents` (1 to 1 000 rows; 100 without one) | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
+| `events/poll` | `/mcp`, stdio | `name`; `arguments.bundle` (a slug: that bundle alone); `cursor` (null or absent: a baseline at every head; over one log the log's number, `0` its beginning; over several logs the position the page answered, §6); `maxEvents` (1 to 1 000 rows; 100 without one) | `{resultType, events[{eventId, name, timestamp, data}], cursor, truncated, hasMore, nextPollMs}`, oldest first. The page is cut to the byte budget (§4) as any list is. `maxAgeMs` is accepted and not applied: the feed keeps every row, so `truncated` is false. |
 | `events/stream` | `/mcp` alone | As the poll's, and `heartbeatMs` | The stream, below. |
 
 An unknown event name is refused with `NotFound` (-32023), a token without the
@@ -366,6 +371,23 @@ read, is `Forbidden`. Over HTTP a POST names its method in `Mcp-Method` and its
 event in one `Mcp-Name` header; a header that does not match the body is HTTP
 400 with `HeaderMismatch` (-32020). A stream refused before it opens is answered as its
 `events/poll` call would be: the same error, the same HTTP status.
+
+**Over several logs.** A call that names no `bundle` spans every log the token
+may read, as `memory_changes` does (§6): the page merges them by their stamps,
+and its `cursor` is the position the page answered, sent back as it came. Over
+one log — a token whose every base lives in the home, or a `bundle` named — the
+cursor is the log's number, as it always was. `eventId` over several logs is the
+log's name, a colon and the row's number in it: `:13` for a row of the
+home's, whose log has no name — as in `log` —, `b_ops_9f1c2e3:8` for a row of
+a base's database. One number stands in several logs, and two rows under one
+number are two events: the id is unique within a subscription, so a client
+discards duplicates by it alone. Over one log it is the number alone, as it
+always was. A stream's frames carry that position after each row and its
+heartbeat the position the reader checked it up to. A stream that names a
+`bundle` is that base's one log from its first frame on — in a database of
+its own too: its frames, its heartbeats and its event ids carry the base's
+own numbers, and a position sent with the bundle named is read at the
+base's entry in it, once.
 
 **The stream.** A POST to `/mcp` for `events/stream` — a request with an
 `id` — is answered with `text/event-stream`. Every message is one frame,
@@ -387,10 +409,26 @@ ends a stream by aborting the request; no final message follows.
 | After a break | A client that lost its stream — a restart, a closed connection — sends the cursor of the last message it took, and the rule above applies. Nothing is kept for it: the feed is the record. |
 | A frame that cannot be written | A frame has ten seconds. A stream that cannot take it is closed, and the client returns with its cursor. |
 | The token | Before every delivery and before every heartbeat the token is looked up again. A revoked one ends the stream with `terminated`; one whose bundles changed is answered under the new restriction. A frame carries nothing of a bundle the token may not read. |
-| Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count. |
+| Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count — from the least position of the group, each stream taking the rows past its own. |
+| The wake | A write of the same process reaches its streams at once, in the home and in a base's own database alike: the signal is set on every store the process opens. |
 | A second capsa process | A write on another process over the same database reaches the streams at their next heartbeat. |
 | In front of capsa | A proxy holds a stream open longer than the heartbeat and buffers nothing of it. |
 | OpenCode's watch | The client's: an automation made by a hook at each session's start, or a session kept for it. capsa takes neither as its own. |
+
+One stream across two bases — one in the home, one in a database of its own.
+The cursor sent is the position a page answered; every position below is
+written as what it decodes to, in the order of §6:
+
+```json
+{"jsonrpc":"2.0","method":"notifications/events/active","params":{"cursor":"<the home after 12, b_ops_9f1c2e3 after 7>","truncated":false,"heartbeatMs":30000,"_meta":{…}}}
+{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":":13","name":"memory.changed","timestamp":"…","data":{"cursor":13,"at":"…","kind":"concept.put","actor":"writer","bundle":"home-base","path":"notes/one","version":1},"cursor":"<the home after 13, b_ops_9f1c2e3 after 7>","_meta":{…}}}
+{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"b_ops_9f1c2e3:8","name":"memory.changed","timestamp":"…","data":{"cursor":8,"at":"…","kind":"concept.put","actor":"writer","bundle":"ops","path":"hosts/four","version":1,"log":"b_ops_9f1c2e3"},"cursor":"<the home after 13, b_ops_9f1c2e3 after 8>","_meta":{…}}}
+{"jsonrpc":"2.0","method":"notifications/events/heartbeat","params":{"cursor":"<the home after 13, b_ops_9f1c2e3 after 8>","_meta":{…}}}
+```
+
+The rows are merged by their stamps: the home's 13 stands before the base's 8
+when it was written first. The last frame's cursor is what a client sends after
+a break, and the page after it shows what was written since — in either log.
 
 ## 6b. A draft: what has no place yet
 

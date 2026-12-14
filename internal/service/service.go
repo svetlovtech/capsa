@@ -25,8 +25,10 @@ var (
 	ErrInvalidScope   = errors.New("capsa: unknown scope")
 	ErrInvalidPath    = errors.New("capsa: invalid concept path")
 	// ErrExists marks a thing another already holds — a bundle's slug, a concept at a task's path, or a
-	// token's name; the maker's tail says which of the three it was.
-	ErrExists = errors.New("capsa: already exists")
+	// token's name; the maker's tail says which of the three it was. It is the store's sentinel, the one for
+	// the refusal: a slug the store refuses — another request's write landed first — is answered as the
+	// refusal that came before the write.
+	ErrExists = store.ErrExists
 	// ErrNoEmbeddings is returned by IndexPending when no provider is configured.
 	ErrNoEmbeddings = errors.New("capsa: no embedding provider configured")
 )
@@ -82,6 +84,11 @@ type Config struct {
 	// HomeURL is the home's connection string. MigrateBases hands it to the store's move of a base, which reads it
 	// when a missing template is stood and keeps it nowhere else; empty, a template that does not stand is not stood.
 	HomeURL string
+	// StandTemplate stands the template database a base's own is made from when a making finds it missing: the root
+	// package sets it where it builds the service, and it is the work of a start — made from template0 with both
+	// extensions, brought to the head. Nil — a service built by hand — a missing template is refused, as it always
+	// was. The service reads no connection string of its own for it: the error of the door is the refusal's cause.
+	StandTemplate func(ctx context.Context) error
 	// EnvAdmin is the login of the administrator the environment names, while CAPSA_ADMIN_PASSWORD is
 	// set: every hand's change to that account is refused with ErrEnvAdmin. Empty — the password
 	// unset — no account is named, and none is protected. The protection is read from this field at

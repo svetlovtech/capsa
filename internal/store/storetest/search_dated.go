@@ -22,8 +22,8 @@ import (
 // the test's own write on the store's server, where the store reads the clock at a write and nothing else sets it.
 type Dater func(tb testing.TB, st store.Store, key string, at time.Time)
 
-// Dated gives a test an empty store and the way a created time is written on it.
-type Dated func(tb testing.TB) (store.Store, Dater)
+// DatedStore gives a test an empty store and the way a created time is written on it.
+type DatedStore func(tb testing.TB) (store.Store, Dater)
 
 // datedBase is where a dated litter's year starts.
 var datedBase = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -68,6 +68,7 @@ func datedChunk(i int) string { return "строка номер " + datedPath(i)
 // "m", and writes when each was first written — the dater's write.
 func seedDated(t *testing.T, r store.Store, date Dater, b *store.Bundle, n int) {
 	t.Helper()
+	require.NotZero(t, n%7, "the fixture: 7 shares no factor with the litter's size")
 	for i := range n {
 		c := seedConcept(t, r, b, &concept{path: datedPath(i), typ: typeNote, chunks: []store.ChunkInput{{Text: datedChunk(i)}}})
 		seedVectors(t, r, c, "m", datedVec(i, n))
@@ -81,13 +82,14 @@ func rangeOf(n, to int) (after, before time.Time) {
 	return datedBase.Add(datedShare(0, n)), datedBase.Add(datedShare(to, n) - time.Millisecond)
 }
 
-// keptBy reports whether the filter's created range keeps concept i of a litter of n.
-func keptBy(i, n int, f *store.Filter) bool {
+// keptBy reports whether the range on f keeps concept i of a litter of n.
+func (b rangeBounds) keptBy(i, n int, f *store.Filter) bool {
 	at := datedAt(i, n)
-	if !f.CreatedAfter.IsZero() && at.Before(f.CreatedAfter) {
+	after, before := b.get(f)
+	if !after.IsZero() && at.Before(after) {
 		return false
 	}
-	if !f.CreatedBefore.IsZero() && at.After(f.CreatedBefore) {
+	if !before.IsZero() && at.After(before) {
 		return false
 	}
 	return true
@@ -121,8 +123,8 @@ type rangeBounds struct {
 	sinceLabel string
 	// set writes the suite's two bounds on a filter.
 	set func(f *store.Filter, after, before time.Time)
-	// keeps reports whether the range keeps concept i of a litter of n.
-	keeps func(i, n int, f *store.Filter) bool
+	// get reads the suite's two bounds off a filter.
+	get func(f *store.Filter) (after, before time.Time)
 	// ordered pins, as the created suite does, that both modes rank the litter
 	// in the order of its paths, a path's two bundles the older concept first,
 	// and that a concept on a bound's own instant is kept.
@@ -130,7 +132,7 @@ type rangeBounds struct {
 }
 
 // runRangeSuite is the range suite's body, written once.
-func runRangeSuite(t *testing.T, open Dated, b rangeBounds) {
+func runRangeSuite(t *testing.T, open DatedStore, b rangeBounds) {
 	t.Helper()
 
 	// A range that keeps every concept leaves the answer as it was: in both
@@ -203,7 +205,7 @@ func runRangeSuite(t *testing.T, open Dated, b rangeBounds) {
 				// path's two bundles by the older concept first.
 				var want []string
 				for i := range concepts {
-					if b.keeps(i, concepts, &rng.f) {
+					if b.keptBy(i, concepts, &rng.f) {
 						want = append(want, datedPath(i), datedPath(i))
 					}
 				}
@@ -218,14 +220,14 @@ func runRangeSuite(t *testing.T, open Dated, b rangeBounds) {
 				require.NoError(t, err, "%s: %s", m.name, rng.name)
 				require.Len(t, narrowed, 1, "%s: %s: the limit", m.name, rng.name)
 				assert.Contains(t, want, narrowed[0].Path, "%s: %s: the limit spends itself on a kept concept", m.name, rng.name)
-				restricted := &store.Filter{BundleIDs: []string{ops.ID}}
-				b.set(restricted, after, before)
-				inRange, err := m.run(restricted, 50)
-				require.NoError(t, err, "%s: the restriction inside the range", m.name)
-				require.Len(t, inRange, concepts/10, "%s: the restriction holds inside the range", m.name)
-				for i := range inRange {
-					assert.Equal(t, slugOps, inRange[i].BundleSlug, "%s: the restriction holds inside the range", m.name)
-				}
+			}
+			restricted := &store.Filter{BundleIDs: []string{ops.ID}}
+			b.set(restricted, after, before)
+			inRange, err := m.run(restricted, 50)
+			require.NoError(t, err, "%s: the restriction inside the range", m.name)
+			require.Len(t, inRange, concepts/10, "%s: the restriction holds inside the range", m.name)
+			for i := range inRange {
+				assert.Equal(t, slugOps, inRange[i].BundleSlug, "%s: the restriction holds inside the range", m.name)
 			}
 			none := &store.Filter{}
 			b.set(none, noneAfter, time.Time{})
@@ -267,7 +269,7 @@ func runRangeSuite(t *testing.T, open Dated, b rangeBounds) {
 				require.NotEmpty(t, hits, "%s: %s", m.name, n.name)
 				kept := 0
 				for i := range concepts {
-					if b.keeps(i, concepts, &in) {
+					if b.keptBy(i, concepts, &in) {
 						kept++
 					}
 				}

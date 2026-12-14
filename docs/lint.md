@@ -144,8 +144,10 @@ every link resolved; the text format names the first five.
 ### Directory or stored bundle
 
 A stored bundle keeps concepts alone: `index.md`, `log.md`, assets and plain
-`.md` files are not stored. The report says which it is: `"source":
-"directory"` or `"stored"`.
+`.md` files are not stored. A file is in the store only as the source of a
+`type: Document` concept, put there by the door of files and read back by its
+hash — never by an import ([docs/files.md](files.md)). The report says which
+it is: `"source": "directory"` or `"stored"`.
 
 | Over a stored bundle | |
 | --- | --- |
