@@ -29,6 +29,7 @@ const HOLLOW = 1 // iFlag: a deprecated star, its middle the ground's
 const TRUST = 2 // iFlag: the thin ring of a human-reviewed or verified star
 const SELECTED = 4 // iFlag: the accent ring of the selected star
 const PULSE_MS = 2400
+const STAR = 1.2 // a star's radius on the canvas, as a multiple of the flat Map's
 const INK_ALPHA = 0.28 // a link, in the page's ink
 const NEAR_ALPHA = 0.5 // a near edge, in the ice colour
 const LIT_ALPHA = 0.9 // a line of the neighbourhood lit
@@ -95,6 +96,8 @@ export function linear(l, c, h) {
 // paint reads the canvas's tokens once, into a plain record: a token of the
 // page's is any CSS colour, so it is read through a pixel — the browser's
 // own parser — and the star's are OKLCH's parts, as the flat Map reads them.
+// The accent and the ring are the canvas's own overrides, as the flat map's
+// dark canvas had them; the ice colour is the near edges'.
 function paint(canvas) {
   const css = getComputedStyle(canvas)
   const token = (name) => css.getPropertyValue(name).trim()
@@ -114,7 +117,7 @@ function paint(canvas) {
     chroma: num('--star-chroma', 0.11),
     light: { stable: num('--star-stable-l', 0.6), draft: num('--star-draft-l', 0.8), gone: num('--star-gone-l', 0.66) },
     accent: srgb('--color-accent'),
-    ink: srgb('--color-fg'),
+    ink: srgb('--poster-ink'), // the stage is dark in both themes: its lines take the poster's ink
     ice: srgb('--graph-ice'),
     stage: srgb('--poster'),
     body: token('--font-body'),
@@ -349,8 +352,17 @@ export function createGraph(canvas, layer, options) {
     composer.render()
     if (head < posts.length || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
   }
+  // sizeStars gives every star its world radius from the canvas's height and
+  // the fitted distance, so a star covers on the canvas what its chunks say:
+  // a sixth more than on the flat Map, and less in a large graph. It is read
+  // again when the graph is at rest, whose extent the seed's did not know.
+  const sizeStars = () => {
+    const shrink = Math.min(1, (300 / n) ** 0.25)
+    for (let i = 0; i < n; i++) radii[i] = (radiusOf(nodes[i]) * STAR * shrink * fit) / scaleOf(height)
+    stars.attributes.iSize.needsUpdate = true
+  }
   // apply takes a post of the worker's: the stars move to its positions, and
-  // at rest the graph is fitted and named.
+  // at rest the graph is fitted, sized and named.
   const apply = (k) => {
     const post = posts[k]
     positions.set(post.positions)
@@ -359,7 +371,9 @@ export function createGraph(canvas, layer, options) {
       atRest = true
       posts = []
       head = 0
-      if (!moved) out.fit()
+      if (moved) refit(true)
+      else out.fit()
+      sizeStars()
       relight()
       layer.classList.remove('is-moving')
       relabel()
@@ -404,7 +418,8 @@ export function createGraph(canvas, layer, options) {
     fit = fitDistance(6 * Math.sqrt(n), width / height)
     const shrink = Math.min(1, (300 / n) ** 0.25)
     radii = new Float32Array(n)
-    for (let i = 0; i < n; i++) radii[i] = (radiusOf(nodes[i]) * 0.8 * shrink * fit) / scaleOf(height)
+    const size = (radiusOf(nodes[0]) * STAR * shrink * fit) / scaleOf(height)
+    radii.fill(size)
     positions = new Float32Array(n * 3)
     const colours = new Float32Array(n * 3)
     for (let i = 0; i < n; i++) {
