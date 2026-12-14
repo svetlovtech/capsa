@@ -240,7 +240,7 @@ export function createGraph(canvas, layer, options) {
     const title = (i) => nodes[i].title || nodes[i].path
     const body = `600 13px ${tokens.body}`
     const mono = `12px ${tokens.mono}`
-    let used = 0
+    let used = 1 // the card's place is the first; the labels follow it
     let card = null
     if (hovered >= 0) {
       const w = Math.max(CARD_MIN_WIDTH, Math.min(measure(title(hovered), body), measure(nodes[hovered].path, mono)) + 20, width - 36)
@@ -264,8 +264,7 @@ export function createGraph(canvas, layer, options) {
       where.textContent = nodes[hovered].path
       facts.textContent = options.facts(hovered)
       place(spans[0], box)
-      used = 1
-    }
+    } else hide(0)
     for (const l of labels) {
       const s = span(used++, 'graph-label' + (l.kind === 'kin' ? ' is-kin' : ''))
       place(s, l, title(l.i))
