@@ -222,3 +222,14 @@ test('a card of the gallery is asked for when the session is given its base whil
   assert.equal(jsx.slice(from, jsx.indexOf(']', from) + 1), '[card.slug, index, failed, card.given]', 'a grant that moves watches the canvas again, and the observer tells at once whether the card is in view')
   assert.match(jsx, /const card = cards\[index\]\n\s+if \(!card \|\| card\.slug !== slug \|\| !card\.given\) return\n\s+setSt/, 'and nothing is asked of a base the session is not given')
 })
+
+test('a card of the gallery keeps its slug on one line — cut with an ellipsis, never broken — and its title, its line and what capsa answered wrap', () => {
+  const css = source('map.css')
+  const slug = rule(css, '.gallery-slug')
+  assert.match(slug, /white-space: nowrap/)
+  assert.match(slug, /overflow: hidden/)
+  assert.match(slug, /text-overflow: ellipsis/)
+  assert.doesNotMatch(slug, /overflow-wrap/)
+  assert.match(css, /\.gallery-title,\n\.gallery-line,\n\.gallery-why \{\n  margin: 0 var\(--space-3\);\n  overflow-wrap: anywhere;\n\}/)
+  assert.doesNotMatch(css, /\.gallery-slug,\n/, 'the slug stands in no rule that wraps')
+})
