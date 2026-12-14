@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Fixed
+
+- **search** — `stale: only` and `stale: exclude` use the same bounded candidate pool for small pages as for the largest page. A run of filtered chunks can no longer hide matches that were visible only at a larger limit in the same pool.
+- **postgres** — search results carry the matching chunk and its concept header. The database omits the complete source and body that used to travel with every chunk.
+
 ## [0.7.0] - 2026-12-14
 
 A minor release on 0.6.0: a document and its source are stored as written and read without a model — by `memory_attach`, by the door of a file and by `capsa watch`, which keeps a folder or an Obsidian vault in step with a server both ways — a base made from now on lives in a database of its own, `CAPSA_DATABASE_PER_BASE` on by default (the step an older installation takes is the last line under `Changed`), the change feed and the Events span every log of an installation, the console compares a concept's versions by a line diff and shows a review and the searches by day, the queries that found nothing are answered on both doors, and `capsa serve start | stop` runs the server of a home.
