@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FRAMED, VIEW_ELEVATION, ballOf, extent, fitDistance, framedDistance, limitsOf, moveOf, project, scaleOf, starAt } from '../../src/graph3d/view.js'
+import { ASSEMBLY_MS, FRAMED, VIEW_ELEVATION, ballOf, dueThrough, extent, fitDistance, framedDistance, limitsOf, moveOf, newCurtain, project, scaleOf, starAt } from '../../src/graph3d/view.js'
 
 // A camera on the z axis looking at the centre: the matrix three would give
 // it — column-major, for the field of view.js and the canvas's aspect — with
@@ -121,4 +121,80 @@ test('an arrow is a drag in its way — a drag orbits, with Shift it pans — an
   assert.deepEqual(moveOf('_'), { zoom: 0.8 })
   assert.deepEqual(moveOf('Home'), { fit: true })
   for (const key of ['a', 'Enter', 'Escape', 'Tab', 'Shift']) assert.equal(moveOf(key), null)
+})
+
+// The worker's posts of a layout of four hundred ticks: one every four while
+// it steps, and the one at rest at the last — a hundred together.
+function postsOfLayout() {
+  const posts = []
+  for (let tick = 4; tick <= 400; tick += 4) posts.push({ tick, ticks: 400 })
+  posts[posts.length - 1].rest = true
+  return posts
+}
+
+test('the graph is seen assembling itself one post a frame where frames are quick', () => {
+  const posts = postsOfLayout()
+  let head = 0
+  let frames = 0
+  for (let t = 0; head < posts.length; t += 1000 / 60, frames++) {
+    const through = dueThrough(posts, head, t)
+    assert.equal(through, head, `frame ${frames}: one post, not ${through - head + 1}`)
+    if (head < posts.length - 1) assert.equal(posts[through].rest, undefined, `frame ${frames}: not at rest yet`)
+    head = through + 1
+  }
+  // The hundredth frame applies the one at rest, within the span.
+  assert.equal(head, 100)
+  assert.equal(frames, 100)
+  assert.ok((frames * 1000) / 60 <= ASSEMBLY_MS)
+})
+
+test('a frame that takes long applies every post that fell due in it, and the graph comes to rest in about the span', () => {
+  const posts = postsOfLayout()
+  const applied = []
+  let head = 0
+  let frames = 0
+  // A frame of 450 ms, as a browser drawing WebGL through software takes.
+  for (let t = 0; head < posts.length; t += 450, frames++) {
+    const through = dueThrough(posts, head, t)
+    applied.push(through - head + 1)
+    head = through + 1
+  }
+  assert.equal(head, 100)
+  assert.deepEqual(applied, [1, 25, 27, 26, 21])
+  assert.ok(frames * 450 < 2 * ASSEMBLY_MS, `${frames} frames of 450 ms`)
+  // Two seconds away — the tab hidden — and every post standing is due at once.
+  assert.equal(dueThrough(postsOfLayout(), 0, 2000), 99)
+  // A post is due by the layout's last tick, never by the last that arrived:
+  // a layout still running posts a third of its posts and the clock is at 500 ms.
+  assert.equal(dueThrough(postsOfLayout().slice(0, 30), 0, 500), 28)
+  assert.equal(dueThrough(postsOfLayout().slice(0, 30), 0, 5000), 29)
+})
+
+test('under reduced motion the one post, at rest, is due at once', () => {
+  const once = [{ tick: 400, ticks: 400, rest: true }]
+  assert.equal(dueThrough(once, 0, 0), 0)
+  const none = []
+  assert.equal(dueThrough(none, 0, 0), -1)
+})
+
+test('the written layer is hidden while the graph assembles and while the camera is moved, and shown at rest', () => {
+  const c = newCurtain()
+  assert.equal(c.hidden, true)
+  assert.equal(c.assemble(), true)
+  // A drag that ends before the graph is at rest: still assembling, still hidden.
+  assert.equal(c.start(), true)
+  assert.equal(c.end(), true)
+  assert.equal(c.rest(), false)
+  assert.equal(c.hidden, false)
+  // A move at rest hides the layer; its end shows it.
+  assert.equal(c.start(), true)
+  assert.equal(c.end(), false)
+  // A drag that begins before the rest keeps the layer hidden until it ends.
+  const d = newCurtain()
+  d.assemble()
+  assert.equal(d.start(), true)
+  assert.equal(d.rest(), true)
+  assert.equal(d.end(), false)
+  // A graph laid out again hides the layer at once.
+  assert.equal(d.assemble(), true)
 })

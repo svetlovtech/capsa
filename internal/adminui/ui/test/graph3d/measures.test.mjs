@@ -100,8 +100,9 @@ test('the three graphs are the same on every run, in the shape they were given',
 // under 0.35 on the communities, purity over a half there and over a third on
 // the hubs, the islands over 1.2 times as far as the linked stars, and the
 // three spreads within one to two of one another. On the hubs the line ratio
-// is printed by the timed test alone: it stands over 0.35 under every force
-// tried, and the threshold is not the layout's to move.
+// is printed and never pinned: a line from a leaf to a hub is a radius long
+// in every layout, and purity is the figure that says whether a graph of hubs
+// reads as clusters.
 const HELD = {
   communities: { lineRatio: 0.35, purity: 0.5 },
   hubs: { purity: 0.35 },
