@@ -138,8 +138,10 @@ export function Card({ card, index, watch, onRetry, read, layout }) {
   const failed = read?.status === 'failed' || layout?.status === 'failed'
 
   // The canvas is watched again when the card stops being a link or becomes
-  // one again: its element is made anew.
-  useEffect(() => watch(canvas.current, card.slug, index), [card.slug, index, failed])
+  // one again — its element is made anew — and when the session is given the
+  // base or loses it: a card in view is asked for at once then, not the next
+  // time it comes into view. The grant is read before every read, in `seen`.
+  useEffect(() => watch(canvas.current, card.slug, index), [card.slug, index, failed, card.given])
   useEffect(
     () => () => {
       if (raf.current) cancelAnimationFrame(raf.current)

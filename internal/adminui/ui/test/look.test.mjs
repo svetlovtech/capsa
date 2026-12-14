@@ -212,3 +212,13 @@ test('a candidate’s path in the review breaks between its segments alone: a se
   assert.match(rule(css, '.rev-seg'), /white-space: nowrap/)
   assert.match(rule(css, '.rev-seg'), /overflow-x: auto/)
 })
+
+test('a card of the gallery is asked for when the session is given its base while the card is in view: the grant is in what re-runs the watch, and it is read before every read', () => {
+  const jsx = source('gallery.jsx')
+  const head = 'useEffect(() => watch(canvas.current, card.slug, index), '
+  const at = jsx.indexOf(head)
+  assert.ok(at >= 0, 'the canvas is watched by an effect')
+  const from = at + head.length
+  assert.equal(jsx.slice(from, jsx.indexOf(']', from) + 1), '[card.slug, index, failed, card.given]', 'a grant that moves watches the canvas again, and the observer tells at once whether the card is in view')
+  assert.match(jsx, /const card = cards\[index\]\n\s+if \(!card \|\| card\.slug !== slug \|\| !card\.given\) return\n\s+setSt/, 'and nothing is asked of a base the session is not given')
+})
