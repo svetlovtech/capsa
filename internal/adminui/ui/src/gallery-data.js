@@ -185,3 +185,12 @@ export function whyOf(read) {
 export function cardsOf(bundles, me) {
   return (bundles || []).map((b) => ({ slug: b.slug, title: b.title || b.slug, given: levelOn(me, b.slug) !== null }))
 }
+
+// mayAsk is the grant, read before every read — when a card comes into view
+// and when its retry is pressed: the card is found by its slug, for the list
+// may have moved under its index, and a base the session is not given is not
+// asked for.
+export function mayAsk(cards, slug, index) {
+  const card = cards[index]
+  return Boolean(card && card.slug === slug && card.given)
+}

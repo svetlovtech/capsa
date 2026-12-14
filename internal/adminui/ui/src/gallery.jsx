@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
-import { STILL_STARS, cardsOf, countsOf, endsOf, islandsOf, lineOf, newLine, newQueue, whyOf } from './gallery-data.js'
+import { STILL_STARS, cardsOf, countsOf, endsOf, islandsOf, lineOf, mayAsk, newLine, newQueue, whyOf } from './gallery-data.js'
 import { REST, angleOf, frameOf, paintStill, sizesOf, stillOf } from './graph3d/still.js'
 
 const enc = encodeURIComponent
@@ -67,15 +67,17 @@ export function Gallery({ bundles, me }) {
     })
 
   // seen is a card come into view: its graph is asked for — again the same
-  // answer when it was read — and a base the route would refuse is not.
+  // answer when it was read — and a base the route would refuse is not. The
+  // grant is read before the read, as it is before a retry: a retry of a card
+  // the session is not given asks for nothing.
   const seenRef = useRef(null)
   seenRef.current = (slug, index) => {
-    const card = cards[index]
-    if (!card || card.slug !== slug || !card.given) return
+    if (!mayAsk(cards, slug, index)) return
     setSt((s) => (s.reads.has(slug) ? s : withRead(s, slug, { status: 'reading' })))
     take(slug, index, queue.current.ask(slug, index))
   }
   const retry = (slug, index) => {
+    if (!mayAsk(cards, slug, index)) return
     laid.current.delete(slug)
     setSt((s) => ({ reads: gone(s.reads, slug), layouts: gone(s.layouts, slug) }))
     setSt((s) => withRead(s, slug, { status: 'reading' }))
@@ -135,12 +137,15 @@ export function Card({ card, index, watch, onRetry, read, layout }) {
   const ends = useMemo(() => endsOf(nodes, data?.links), [data])
   const positions = layout?.status === 'ready' && layout.positions.length === nodes.length * 3 ? layout.positions : null
   const has = Boolean(positions) && nodes.length > 0
-  const failed = read?.status === 'failed' || layout?.status === 'failed'
+  // A card the session is not given is never a failed one, whatever its last
+  // read did: it holds no retry — a retry would ask for the base — and is the
+  // way into it, as every card not given.
+  const failed = card.given && (read?.status === 'failed' || layout?.status === 'failed')
 
   // The canvas is watched again when the card stops being a link or becomes
   // one again — its element is made anew — and when the session is given the
   // base or loses it: a card in view is asked for at once then, not the next
-  // time it comes into view. The grant is read before every read, in `seen`.
+  // time it comes into view. The grant is read before every read, in `mayAsk`.
   useEffect(() => watch(canvas.current, card.slug, index), [card.slug, index, failed, card.given])
   useEffect(
     () => () => {
@@ -246,8 +251,9 @@ export function Card({ card, index, watch, onRetry, read, layout }) {
           : lineOf(read)
   const busy = said === 'Reading the graph…' || said === 'Laying out the stars…'
   // What capsa answered when the graph was not read — a layout that failed
-  // says «Not drawn» alone: a worker's message is not shown.
-  const why = whyOf(read)
+  // says «Not drawn» alone: a worker's message is not shown. A card the
+  // session is not given says nothing of its last read.
+  const why = card.given ? whyOf(read) : ''
   const body = (
     <>
       <span className="gallery-still">

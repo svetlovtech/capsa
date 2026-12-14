@@ -2,7 +2,7 @@
 // layouts, what a card says and the order of the cards.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cardsOf, countsOf, endsOf, islandsOf, lineOf, newLine, newQueue, whyOf } from '../src/gallery-data.js'
+import { cardsOf, countsOf, endsOf, islandsOf, lineOf, mayAsk, newLine, newQueue, whyOf } from '../src/gallery-data.js'
 
 const tick = () => new Promise((yes) => setImmediate(yes))
 
@@ -202,6 +202,17 @@ test('the cards are the list’s, each named by its title or its slug, and a bas
   assert.ok(cardsOf(bundles, { login: 'ada', role: 'admin' }).every((c) => c.given))
   assert.deepEqual(cardsOf([], me), [])
   assert.deepEqual(cardsOf(null, me), [])
+})
+
+test('the grant is read before every read — a card that comes into view and a retry — and a base the session is not given is not asked for', () => {
+  const me = { login: 'mia', role: 'user', bases: [{ slug: 'notes', level: 'read' }] }
+  const cards = cardsOf([{ slug: 'zeta', title: '' }, { slug: 'notes', title: 'The notes' }], me)
+  assert.equal(mayAsk(cards, 'notes', 1), true)
+  assert.equal(mayAsk(cards, 'zeta', 0), false, 'not given')
+  assert.equal(mayAsk(cards, 'notes', 0), false, 'the list moved under the index: the card there is another base')
+  assert.equal(mayAsk(cards, 'notes', 2), false, 'no card at the index')
+  assert.equal(mayAsk(cards, 'notes', -1), false)
+  assert.equal(mayAsk([], 'notes', 0), false)
 })
 
 test('the lines of a still are those between two stars drawn, and an island is a star with none', () => {

@@ -220,7 +220,13 @@ test('a card of the gallery is asked for when the session is given its base whil
   assert.ok(at >= 0, 'the canvas is watched by an effect')
   const from = at + head.length
   assert.equal(jsx.slice(from, jsx.indexOf(']', from) + 1), '[card.slug, index, failed, card.given]', 'a grant that moves watches the canvas again, and the observer tells at once whether the card is in view')
-  assert.match(jsx, /const card = cards\[index\]\n\s+if \(!card \|\| card\.slug !== slug \|\| !card\.given\) return\n\s+setSt/, 'and nothing is asked of a base the session is not given')
+  // And nothing is asked of a base the session is not given — by a card that
+  // comes into view or by a retry: both read the grant through the one function.
+  assert.match(jsx, /seenRef\.current = \(slug, index\) => \{\n\s+if \(!mayAsk\(cards, slug, index\)\) return\n\s+setSt/)
+  assert.match(jsx, /const retry = \(slug, index\) => \{\n\s+if \(!mayAsk\(cards, slug, index\)\) return\n\s+laid\.current\.delete\(slug\)/, 'a retry reads the grant before it clears the card and asks')
+  // A card not given is never a failed one, whatever its last read did: no retry is offered where it could only ask for the base.
+  assert.match(jsx, /const failed = card\.given && \(read\?\.status === 'failed' \|\| layout\?\.status === 'failed'\)/)
+  assert.match(jsx, /\{failed && \(\s*<button type="button" className="btn btn-quiet gallery-retry"/)
 })
 
 test('a card of the gallery keeps its slug on one line — cut with an ellipsis, never broken — and its title, its line and what capsa answered wrap', () => {

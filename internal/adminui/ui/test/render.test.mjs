@@ -56,9 +56,9 @@ export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
 }
 // A card of the gallery with the read and the layout the test gives it; no effect runs.
-export function galleryCard(read, layout) {
+export function galleryCard(read, layout, given = true) {
   return renderToString(
-    createElement(GalleryCard, { card: { slug: 'notes', title: 'The notes', given: true }, index: 0, watch: () => () => {}, onRetry() {}, read, layout }),
+    createElement(GalleryCard, { card: { slug: 'notes', title: 'The notes', given }, index: 0, watch: () => () => {}, onRetry() {}, read, layout }),
   ).replaceAll('<!-- -->', '')
 }
 export function source(answer) {
@@ -181,6 +181,21 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(notDrawn, /<span class="gallery-line">Not drawn<\/span>/)
   assert.doesNotMatch(notDrawn, /gallery-why|the worker said/)
   assert.doesNotMatch(bundle.galleryCard({ status: 'reading' }), /gallery-why/)
+  // The grant gone after a read that failed, or a layout: the card is not a
+  // failed one — no retry, for a retry would ask for the base — and is the way
+  // into it, as every card not given, saying «Not given to you» and nothing of
+  // the read.
+  const refused = { status: 'failed', error: { status: 404, detail: 'no bundle of this name' } }
+  const notGiven = bundle.galleryCard(refused, undefined, false)
+  assert.match(notGiven, /^<a href="\/admin\/map\/notes" class="gallery-card" aria-label="The notes">/)
+  assert.match(notGiven, /<span class="gallery-line">Not given to you<\/span>/)
+  assert.doesNotMatch(notGiven, /gallery-retry|gallery-why|is-failed|Not read|no bundle of this name/)
+  assert.doesNotMatch(
+    bundle.galleryCard({ status: 'ready', data: { nodes: [{ path: 'notes/a' }], links: [] } }, { status: 'failed', error: new Error('the worker said what it said') }, false),
+    /gallery-retry|is-failed|Not drawn/,
+  )
+  // Given again, the failure is the card's as it was: what capsa answered and the retry.
+  assert.match(bundle.galleryCard(refused, undefined), /capsa answered 404 — no bundle of this name<\/span><button type="button" class="btn btn-quiet gallery-retry">Retry<\/button>/)
   // The canvas of the 3D view, after the switch: asked once, and never again.
   let asked = 0
   const spent = { width: 1200, height: 800, getContext: () => { asked++; return null } }

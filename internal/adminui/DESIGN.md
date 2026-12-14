@@ -826,7 +826,10 @@ A read that fails leaves the card its name, says «Not read» and under it what
 capsa answered — the API's status and its detail — with a retry, and the card
 is not a link until then: no button stands inside one. A layout that fails
 says «Not drawn» alone: a worker's message is not shown. A base the session is
-not given is not asked for; given while its card is in view, it is asked for
+not given is not asked for — by a card that comes into view or by a retry —
+and its card is never a failed one, whatever its last read did: no retry is
+offered for it, it says «Not given to you» alone and is the way into it, as
+every card not given; given while its card is in view, it is asked for
 at once.
 
 **The graph in 3D** (`/map/<slug>`) is what the route opens. The bundle's
