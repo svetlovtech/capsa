@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
 
@@ -224,6 +225,13 @@ func TestInitDatabaseViewCarriesNoAddress(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"status":"restart","role":"capsa","database":"capsa","version":"17.6","preload_value":"pg_textsearch"}`, string(raw))
 	require.NotContains(t, string(raw), "postgres://")
+
+	// A role that stands without the right to make a database: the document carries the grant, and no address.
+	v = initDatabaseView{Status: initDatabaseKept, Role: initDatabaseRole, Grant: "ALTER ROLE " + initDatabaseRole + " CREATEDB"}
+	raw, err = json.Marshal(v)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"status":"kept","role":"capsa","grant":"ALTER ROLE capsa CREATEDB"}`, string(raw))
+	require.NotContains(t, string(raw), "postgres://")
 }
 
 func TestInitDatabaseViewNoteNamesWhatAPersonDoesNext(t *testing.T) {
@@ -242,6 +250,14 @@ func TestInitDatabaseViewNoteNamesWhatAPersonDoesNext(t *testing.T) {
 	v = initDatabaseView{Status: initDatabaseLine, PreloadValue: "pg_stat_statements, pg_textsearch"}
 	v.note(&b)
 	require.Contains(t, b.String(), "on its command line")
+
+	// A role that stands without the right: one line, naming the grant, the init that stands the template after it, and the
+	// three statements for an administrator who runs them by hand.
+	b.Reset()
+	v = initDatabaseView{Status: initDatabaseKept, Role: initDatabaseRole, Grant: "ALTER ROLE " + initDatabaseRole + " CREATEDB"}
+	v.note(&b)
+	require.Equal(t, "database: the role capsa may not make a database, which a base of its own needs (CAPSA_DATABASE_PER_BASE, on by default); an administrator runs: ALTER ROLE capsa CREATEDB, then capsa init again with the same address — with the setting on it stands the template capsa_template; by hand: CREATE DATABASE capsa_template TEMPLATE template0; CREATE EXTENSION vector; CREATE EXTENSION pg_textsearch; ("+store.TemplateOwnership+")\n",
+		b.String())
 
 	for _, status := range []string{initDatabaseReady, initDatabaseMade, initDatabaseKept, ""} {
 		b.Reset()

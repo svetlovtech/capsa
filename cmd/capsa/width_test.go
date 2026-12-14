@@ -99,6 +99,8 @@ func searchWidth(t *testing.T, mode string) (paths []string, fallback string) {
 // width.
 func TestAChangeOfTheWidthUnderOneModelIsAModelSwitch(t *testing.T) {
 	clearSettings(t)
+	// The home alone: the vectors are counted in the home's tables, where the base lives with the setting off.
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
 	_, db, dsn := teststore.StoreOnDB(t)
 	t.Setenv(envDatabaseURL, dsn)
 	widthProvider(t)

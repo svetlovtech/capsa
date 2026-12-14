@@ -155,7 +155,7 @@ type Config struct {
 	// them; nil when none is named.
 	Databases []Database
 	// DatabasePerBase is whether a base made from now on lives in a database of its own in the instance of the home
-	// (CAPSA_DATABASE_PER_BASE, off by default). The home — the database CAPSA_DATABASE_URL names — keeps the
+	// (CAPSA_DATABASE_PER_BASE, on by default). The home — the database CAPSA_DATABASE_URL names — keeps the
 	// installation: the accounts, the tokens and the registry of bases, whose row names the base's database. Off,
 	// nothing changes on any path: a base lives in the home, as every base did before the setting stood.
 	DatabasePerBase bool
@@ -749,15 +749,15 @@ func (c *Config) readTrustedProxies() error {
 	return nil
 }
 
-// envDatabasePerBase names the switch of a base's database of its own: on or off, off by default.
+// envDatabasePerBase names the switch of a base's database of its own: on or off, on by default.
 const envDatabasePerBase = "CAPSA_DATABASE_PER_BASE"
 
 // readDatabases reads the table of named databases — name=address, apart by commas — and whether a base made from
-// now on lives in a database of its own. Unset or empty: no other database, and every base in the home. A refusal
+// now on lives in a database of its own. Unset or empty: no other database, and every base in a database of its own. A refusal
 // names the setting and the name, never an address: one may carry a password.
 func (c *Config) readDatabases() error {
 	c.Databases = nil
-	perBase, err := switchEnv(envDatabasePerBase, false)
+	perBase, err := switchEnv(envDatabasePerBase, true)
 	if err != nil {
 		return err
 	}
@@ -1222,30 +1222,35 @@ var errTemplateRefused = errors.New("the role may not make a database")
 
 // EnsureTemplate stands the template database — the one a base's own is made from — at the head of the migrations when
 // a base may live in a database of its own (CAPSA_DATABASE_PER_BASE); with the setting off nothing is asked. Missing, it is
-// made from template0 with both extensions, as capsa init makes them, by a role that may; one that may not — NOCREATEDB, as
-// capsa init makes it — leaves it missing, and the making of a base is refused then with store.TemplateStatements: a
-// command of the CLI that makes a base stands the template first through the door NewService gives the service
-// (templateDoor), the same work on the store it serves from. Whatever stands is opened once, as every database of an
-// installation is, and closed at once: the server refuses a copy from a template another session holds. Nothing here
-// fails a start: what could not be done is one line with no address, and a template made half-way is dropped.
+// made from template0 with both extensions, by the role capsa serves as when that role may — one that may not, a role capsa
+// init made before it gave CREATEDB or one an administrator withheld the right from, leaves it missing, and the making of a
+// base is refused then with store.TemplateStatements. A command of the CLI that makes a base stands the template first
+// through the door NewService gives the service (templateDoor), the same work on the store it serves from. Whatever stands
+// is opened once, as every database of an installation is, and closed at once: the server refuses a copy from a template
+// another session holds. Nothing here fails a start: what could not be done is one line with no address, and a template
+// made half-way is dropped.
 func (c *Config) EnsureTemplate(ctx context.Context, home store.Store, logger *slog.Logger) {
 	if !c.DatabasePerBase {
 		return
 	}
-	if err := c.standTemplate(ctx, home); err != nil {
+	if err := c.StandTemplate(ctx, home, ""); err != nil {
 		logger.Warn("capsa: the template database stands not at the head of the migrations; a base is refused its making until it does",
 			"template", store.TemplateDatabase, "error", err)
 	}
 }
 
-// standTemplate is EnsureTemplate's work: its error says what stood in the way and never an address.
-func (c *Config) standTemplate(ctx context.Context, home store.Store) error {
+// StandTemplate is the one standing of the template for the three that stand it — a start (EnsureTemplate), the making
+// of a base (templateDoor) and capsa init — and EnsureTemplate's work: its error says what stood in the way and never an
+// address. admin is the address of a superuser, given by capsa init alone and empty elsewhere: a template made here takes
+// its two extensions there, for a role that may make a database is refused them where neither is trusted; with nothing
+// given they are the role's, as they are in every database of an installation.
+func (c *Config) StandTemplate(ctx context.Context, home store.Store, admin string) error {
 	stands, err := home.HasDatabase(ctx, store.TemplateDatabase)
 	if err != nil {
 		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
 	}
 	if !stands {
-		if err := c.makeTemplate(ctx, home); err != nil {
+		if err := c.makeTemplate(ctx, home, admin); err != nil {
 			return err
 		}
 	}
@@ -1271,7 +1276,7 @@ const (
 )
 
 // templateDoor is the door of the template's standing that NewService gives the service: a making of a base that finds
-// the template missing stands it as a start does — standTemplate, on the store the service serves from. With the
+// the template missing stands it as a start does — StandTemplate, on the store the service serves from. With the
 // setting off it is nil, and nothing asks for a template. A second process that finds the template made meanwhile —
 // another making's, a start's — goes on: after an error the name is read again, and a template that stands is stood
 // once more, which opens it and brings it to the head; one its maker has not finished is waited for, briefly. A
@@ -1282,7 +1287,7 @@ func (c *Config) templateDoor(home store.Store) func(context.Context) error {
 		return nil
 	}
 	return func(ctx context.Context) error {
-		err := c.standTemplate(ctx, home)
+		err := c.StandTemplate(ctx, home, "")
 		for waits := 0; err != nil && waits < templateWaits; waits++ {
 			stands, askErr := home.HasDatabase(ctx, store.TemplateDatabase)
 			if askErr != nil || !stands {
@@ -1295,15 +1300,16 @@ func (c *Config) templateDoor(home store.Store) func(context.Context) error {
 				case <-time.After(templateWait):
 				}
 			}
-			err = c.standTemplate(ctx, home)
+			err = c.StandTemplate(ctx, home, "")
 		}
 		return err
 	}
 }
 
-// makeTemplate makes the template from template0, with both extensions. What was made when the extensions failed is
-// dropped, best-effort, and both are named.
-func (c *Config) makeTemplate(ctx context.Context, home store.Store) error {
+// makeTemplate makes the template from template0, as the role, which owns it then and copies it when a base is made, and
+// with both extensions: at admin's address when a superuser's is given, else the role's. What was made when the extensions
+// failed is dropped, best-effort, and both are named.
+func (c *Config) makeTemplate(ctx context.Context, home store.Store, admin string) error {
 	role, may, err := home.CreateDatabaseRight(ctx)
 	if err != nil {
 		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
@@ -1314,7 +1320,11 @@ func (c *Config) makeTemplate(ctx context.Context, home store.Store) error {
 	if err := home.CreateDatabase(ctx, store.TemplateDatabase, "template0"); err != nil {
 		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
 	}
-	dsn, err := postgres.InDatabase(c.DatabaseURL, store.TemplateDatabase)
+	at := c.DatabaseURL
+	if admin != "" {
+		at = admin
+	}
+	dsn, err := postgres.InDatabase(at, store.TemplateDatabase)
 	if err == nil {
 		err = postgres.CreateExtensions(ctx, dsn)
 	}

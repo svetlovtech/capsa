@@ -14,8 +14,9 @@ const migrateActor = "cli:migrate-bases"
 // A server still running with the setting off reads the home, where a moved base's rows no longer stand.
 const moveReminder = "the server must run with CAPSA_DATABASE_PER_BASE=on before a base moves: restart capsa serve with the setting on first"
 
-// newMigrateBasesCmd is capsa migrate-bases: the home's bases move into a database each. An installation that turns
-// CAPSA_DATABASE_PER_BASE on runs it once — a base made from then on takes a database of its own by its first write.
+// newMigrateBasesCmd is capsa migrate-bases: the home's bases move into a database each. An installation whose bases
+// were made before CAPSA_DATABASE_PER_BASE stood on for it runs it once — a base made with the setting on takes a
+// database of its own by its first write, and one made before stands in the home until it is moved.
 // Without --yes it is a dry run (AGENTS.md rule 4): what would move is answered and nothing is written.
 func newMigrateBasesCmd(c *cli) *cobra.Command {
 	var slugs string
@@ -25,15 +26,16 @@ func newMigrateBasesCmd(c *cli) *cobra.Command {
 		Short: "Move the home's bases into a database of their own, one at a time",
 		Long: `Move the bases of the home database into a database of their own, one at a time, in the registry's order.
 
-An installation that turns CAPSA_DATABASE_PER_BASE on runs this once: a base made from then on takes a database
-of its own by its first write, and a base made before stands in the home until it is moved. The bases' rows —
+CAPSA_DATABASE_PER_BASE is on by default: a base made with it on takes a database of its own by its first write. A
+base made before an installation had it on stands in the home until this command moves it — an installation that
+upgrades runs it once. The bases' rows —
 the concepts, the chunks with their vectors, the versions, the links, the notes, the leases and the audit rows —
 are read in the home under a lock no write passes, written into the new database, verified there by their counts,
 and only then forgotten by the home. A move's audit row stands in both logs under one number, so a change feed's
 cursor held before the move resumes right after it. A base that already has a database is named and left.
 
-Turn CAPSA_DATABASE_PER_BASE on for every capsa serve and restart them before a base moves: a server still
-running with the setting off reads the home, where the moved base's rows no longer stand. A dry run and an
+Keep CAPSA_DATABASE_PER_BASE on for every capsa serve, and have each running this version before a base moves: a
+server still running with the setting off reads the home, where the moved base's rows no longer stand. A dry run and an
 applied run print one line that says so, before their document.
 
 Without --yes nothing is written: the command answers what would move — a base, its rows by table, the database
