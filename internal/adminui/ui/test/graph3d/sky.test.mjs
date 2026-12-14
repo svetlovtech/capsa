@@ -98,6 +98,22 @@ test('the paint covers the canvas with the poster whole, then two soft gradients
   assert.equal(empty.calls.length, 0)
 })
 
+test("on a light page a nebula is drawn at the page's lightness, in the sky's hue and alpha; at 0 it keeps its own", () => {
+  const stopsOf = (light) => {
+    const { ctx, calls } = counting()
+    skyPaint(ctx, 640, 360, skyOf('ops'), 'transparent', light)
+    return calls.filter((c) => c[0] === 'addColorStop').map((c) => c[2].match(/^oklch\(([\d.]+) ([\d.]+) ([\d.]+) \/ ([\d.]+)\)$/).slice(1).map(Number))
+  }
+  const page = stopsOf(0.955)
+  const own = stopsOf(0)
+  assert.equal(page.length, own.length, 'as many stops, as many gradients')
+  page.forEach((stop, k) => {
+    assert.equal(stop[0], 0.955, "the page's lightness")
+    assert.deepEqual(stop.slice(1), own[k].slice(1), 'the hue, the chroma and the alpha stay the sky\'s own')
+    assert.notEqual(own[k][0], 0.955)
+  })
+})
+
 // The skies of the twenty names, printed only when asked for: the hue of each
 // and the smallest distance between two of them — how far apart the nearest
 // two bases' skies stand. CAPSA_LAYOUT_TIME=1 npm test.

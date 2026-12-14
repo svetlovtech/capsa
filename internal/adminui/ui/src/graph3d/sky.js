@@ -86,7 +86,10 @@ const haze = (n, k = 1) => `oklch(${n.light} ${n.chroma} ${n.hue} / ${(n.alpha *
 // nothing at its radius, which falls by half at the middle of the way. It
 // makes nothing else: two gradients and three fills, and nothing in a frame's
 // path — the engine paints it once into a texture, the flat Map at a paint.
-export function skyPaint(ctx, width, height, sky, poster) {
+// light is the lightness both nebulae are drawn at — a page's own, read from
+// its tokens: on a light page a faint tint just off the page's colour; at 0
+// each nebula keeps its own, the 3D stage's.
+export function skyPaint(ctx, width, height, sky, poster, light = 0) {
   if (!(width > 0) || !(height > 0)) return
   ctx.fillStyle = poster
   ctx.fillRect(0, 0, width, height)
@@ -96,9 +99,10 @@ export function skyPaint(ctx, width, height, sky, poster) {
     const cy = n.y * height
     const r = Math.max(1, n.r * small)
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r)
-    g.addColorStop(0, haze(n))
-    g.addColorStop(0.5, haze(n, 0.5))
-    g.addColorStop(1, haze(n, 0))
+    const own = light > 0 ? { ...n, light } : n
+    g.addColorStop(0, haze(own))
+    g.addColorStop(0.5, haze(own, 0.5))
+    g.addColorStop(1, haze(own, 0))
     ctx.fillStyle = g
     ctx.fillRect(0, 0, width, height)
   }

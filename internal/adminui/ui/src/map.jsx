@@ -25,6 +25,7 @@ import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
+const CONSTELLATION_IN_LEGEND = 3 // the names the legend carries: the three biggest; the rest are counted
 import { communitiesOf } from './graph3d/communities.js'
 import * as walker from './walker.js'
 import './map.css'
@@ -44,7 +45,9 @@ const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go
 // edges, in the muted ink, thinner than a link, and none leaves the canvas.
 // The base's sky is painted first at every paint, over no ground of its own:
 // the page's surface shows through it, so the flat Map stays light or dark
-// with the theme and prints as it did. The paint asks whether the canvas's
+// with the theme and prints as it did. A nebula is drawn at the page's own
+// lightness, read from the canvas's token with the stars': on a light page a
+// faint tint just off the page's colour, on a dark page as the 3D stage's. The paint asks whether the canvas's
 // context stands before anything is touched: a canvas gives one kind of
 // context, and the one the 3D view drew on gives no other — the flat Map is
 // painted on a canvas of its own.
@@ -65,7 +68,7 @@ export function drawMap(canvas, m) {
   const sy = (i) => pos.y[i] * view.k + view.ty
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
-  if (sky) skyPaint(ctx, w, h, sky, 'transparent')
+  if (sky) skyPaint(ctx, w, h, sky, 'transparent', parseFloat(tokenOf(canvas, '--sky-light-l')) || 0)
 
   // The lines: dimmed ones first, then those between two lit stars.
   const pairs = near ? nearLines : ends
@@ -894,9 +897,9 @@ function StarMap({ slug }) {
             )}
             {three && constellations.length > 0 && (
               <li className="map-constellations">
-                <span className="map-key map-key-haze" style={{ '--haze-hue': sky.hue }} aria-hidden="true" /> {constellations.length} constellations
-                {constellations.length === 1 ? '' : 's'}: {constellations.slice(0, 6).map((g) => `${constellationNames[g.id]} · ${g.size}`).join('; ')}
-                {constellations.length > 6 ? '; …' : ''}
+                <span className="map-key map-key-haze" style={{ '--haze-hue': sky.hue }} aria-hidden="true" /> {constellations.length} constellation
+                {constellations.length === 1 ? '' : 's'}: {constellations.slice(0, CONSTELLATION_IN_LEGEND).map((g) => `${constellationNames[g.id]} · ${g.size}`).join('; ')}
+                {constellations.length > CONSTELLATION_IN_LEGEND ? `; … and ${constellations.length - CONSTELLATION_IN_LEGEND} more` : ''}
               </li>
             )}
             {types.map(([type, count]) => (
