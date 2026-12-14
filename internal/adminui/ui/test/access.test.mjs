@@ -28,7 +28,7 @@ const sections = [
   { path: '/browse', label: 'Memory', screens: [{ path: '/browse' }, { path: '/map' }, { path: '/hygiene' }] },
   { path: '/board', label: 'Tasks', plugin: 'tasks' },
   { path: '/logs', label: 'Activity', screens: [{ path: '/logs' }, { path: '/pulse' }, { path: '/replay' }, { path: '/journal' }] },
-  { path: '/state', label: 'System', screens: [{ path: '/state' }, { path: '/tokens' }] },
+  { path: '/state', label: 'System', screens: [{ path: '/state' }, { path: '/tokens' }, { path: '/users' }, { path: '/plugins' }] },
   { path: '/api', label: 'API' },
 ]
 const groups = [
@@ -81,11 +81,22 @@ test('the first screen is the first of the rail: Today for every role', () => {
 })
 
 test('a route of the Administration is taken to a user’s first screen, and stays an administrator’s', () => {
-  const administration = ['/state', '/tokens', '/api']
+  const administration = ['/state', '/tokens', '/users', '/plugins', '/api']
   for (const route of administration) {
     assert.equal(landsOn(route, admin, sections, groups), route)
     assert.equal(landsOn(route, owner, sections, groups), '/')
     assert.equal(landsOn(route, reader, sections, groups), '/')
+  }
+})
+
+test('the Plugins screen is an administrator’s whatever is on: it stays in the rail with no plugin, and a user never lands on it', () => {
+  const none = { ...admin, plugins: [] }
+  assert.equal(landsOn('/plugins', none, sections, groups), '/plugins')
+  assert.equal(within('/plugins', sectionsFor(none, sections, groups)), true)
+  // A user's rail holds every screen of the Administration's sections for none of them.
+  for (const me of [owner, { ...owner, plugins: [] }]) {
+    assert.equal(landsOn('/plugins', me, sections, groups), '/')
+    assert.equal(within('/plugins', sectionsFor(me, sections, groups)), false)
   }
 })
 
