@@ -17,7 +17,7 @@ import { build } from 'vite'
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Every login and slug below is invented for the test.
-const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/board', '/board/notes', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/api', '/nope']
+const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/board', '/board/notes', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
 const SESSIONS = [
   ['an administrator', { login: 'ada', role: 'admin' }],
   ['an owner', { login: 'mia', role: 'user', bases: [{ slug: 'notes', level: 'owner' }] }],
@@ -43,6 +43,7 @@ import { Shell } from '../../src/shell.jsx'
 import { MissList } from '../../src/misses.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
+export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
 }
@@ -96,6 +97,28 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // What the agents asked and did not find: the three states of the list, as
   // Today's card and Search's block draw them. The words below are invented.
   const bundle = await import(pathToFileURL(path.join(out, file)).href)
+
+  // The rail after a turn on the Plugins screen. The shell's read of the
+  // session (app.jsx, `reread`) is asked by api.js with what brought it: a
+  // page's own ask — sessionChanged, after a write that can move the session —
+  // is read at once, however recent the last read was; a refusal's response
+  // keeps the window of five seconds.
+  assert.equal(bundle.REREAD_MS, 5000)
+  const now = 1_800_000_000_000
+  for (const ago of [0, 1, 4_999]) {
+    assert.equal(bundle.sessionDue(now - ago, now, true), true, `a forced ask reads the session: the last read was ${ago} ms ago`)
+    assert.equal(bundle.sessionDue(now - ago, now, false), false, `an unforced ask keeps the rule: the last read was ${ago} ms ago`)
+  }
+  for (const ago of [5_000, 60_000]) {
+    assert.equal(bundle.sessionDue(now - ago, now, false), true, `the window has passed: ${ago} ms ago`)
+  }
+  // The shell tells them apart as api.js hands them over: null is a page's
+  // own ask, a refusal's response anything else; the tab shown again keeps
+  // the window.
+  const app = readFileSync(path.join(ui, 'src', 'app.jsx'), 'utf8')
+  assert.match(app, /sessionDue\(read\.current, Date\.now\(\), asked === null\)/)
+  assert.match(app, /onForbidden\(reread\)/)
+  assert.match(app, /visibilityState === 'visible'\) reread\(true\)/)
 
   // The switch from the 3D view back to the flat Map. A browser that gives no
   // WebGL 2 is told so in a line, and the flat Map is painted on a canvas of
