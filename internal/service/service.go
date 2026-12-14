@@ -53,6 +53,9 @@ type Config struct {
 	// Tools is the installation's tool groups as CAPSA_TOOLS leaves them (mcp.ParseGroups); empty: the
 	// three on by default. A token's own groups narrow its catalog and are not among them (ToolGroups).
 	Tools []string
+	// Plugins is the list CAPSA_PLUGINS names, as LoadConfig read it: nil — unset — and the console's rows
+	// decide each plugin's state; set, and a plugin is on if and only if the list names it (plugins.go).
+	Plugins []string
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
 	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
@@ -137,6 +140,8 @@ type Service struct {
 	tokenUse tokenUse
 	// lints are the bundles' lints between two of their writes (lintcache.go).
 	lints lintCache
+	// pluginSet is the plugins' state as it was last read (plugins.go); nil until the first ask.
+	pluginSet atomic.Pointer[pluginSet]
 	// files reads a stored file's text (PutFile); nil: one of the configuration's, made at the first read.
 	files *filetext.Reader
 }
