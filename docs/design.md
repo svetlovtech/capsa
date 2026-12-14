@@ -527,3 +527,19 @@ tokens stand alone. The meter holds its deltas in memory and grows the rows in
 one request, unawaited, ten seconds after its last flush, and once more before
 a process ends: contention is the price of a counter, and one request a call
 would pay it for nothing. `GET /api/admin/usage` answers the rows.
+
+## 12. Plugins
+
+A plugin is compiled in and keyed by its tool group. Nothing is loaded at run
+time: the code stays in its packages, and the registry (`internal/plugin`, a
+leaf) is the index — an id, a tool group, a console section and a default. The
+group is the key because every door already reads one: the catalog is built from
+the groups a token holds, a route is its group's (`.of`) and the worker and the
+hook ask one question, `PluginOn`. Off, the door that closes on a group
+`CAPSA_TOOLS` leaves out closes on the plugin's group: an unknown tool, a 404, a
+section out of the rail. The data stays where it is — a task is a concept still,
+and the lease rules and the search's exclusion of tasks are the core's. The state
+has two sources and one rule (`plugin.Resolve`): the setting is the whole truth
+when it is set, the console's row decides when it is not; a process holds the
+answer in memory and reads the table at its first ask and once a tick, never on a
+request.

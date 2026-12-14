@@ -286,6 +286,10 @@ A **task** is a concept of `type: Task`: its lifecycle is in the OKF `status` fi
 
 **capsa is the store.** An agent writes a concept, a task and a task's note into it with its tools while the session lives, and never a file to import later; `capsa import` is a way in once and `capsa export` a way out. What has no place yet is a concept with `status: draft`, found from its write and tidied later. The procedure is the skill [skills/capsa-checkpoint/SKILL.md](skills/capsa-checkpoint/SKILL.md).
 
+## Plugins
+
+A **plugin** is a feature the process can run without — compiled in, and on or off by `CAPSA_PLUGINS` or by the admin API (`PUT /api/admin/plugins/{id}`, an administrator's). Off, it is gone: its tools are unknown tools, its routes answer 404, its screen leaves the rail and the worker's passes of it stand still. Its data stays. The first is **Tasks** — the `task_*` tools, the routes of the tasks and the Board ([docs/plugins.md](docs/plugins.md)).
+
 ## MCP tools
 
 Sixteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget. `memory_search` asks its search by `mode`: `hybrid`, the default, runs the vector and the word search at once and fuses them by reciprocal rank (k = 60); `vector` and `word` ask one leg.
