@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Added
+
+- **adminui** — the Replay plays on the galaxy's own stage: `/replay/<slug>` draws on the engine the Graph draws on — the bloom, the depth, the base's sky, the camera free — and its events are the engine's: comets that arc toward the camera and glow, stars that flare with a ring, a pulse and a ray for a search; until the engine is at rest, and wherever WebGL 2 is refused or lost, the still's field is drawn and one line says why; the figures, the scrubber and the canvas's name follow the step that moves the frame, never a render a busy thread can defer.
+
+
 ## [0.7.1] - 2026-12-15
 
 A release on 0.7.0: the console's knowledge graph is drawn in 3D — a force layout in a worker, drawn on the GPU, read as linked clusters — and explored: a star opened is flown to, `Find`, `Back` and `Forward` walk the stars opened in turn, a base's galaxy has its own sky and its constellations, `/map` is a gallery of stills, a galaxy turns at rest and flies through its constellations, its legend filters it by kind and lists its constellations and its eight most linked stars, and the Replay plays over the base's galaxy; a plugin is a feature the process runs without — `CAPSA_PLUGINS`, the Plugins screen, `capsa plugin list | on | off` — and Tasks is the first; the eval judges a hit by the passage a reviewed example names and keeps a reviewed miss as a regression case of its base; the review gains a seventh reason, `source_changed` — a note whose source was written after the note's last write is a candidate; `GET /bundles`, Edges in Today's summary, the misses by attempt and `GET /bundles/{slug}/succession/{path}` answer on both doors, and the Board has a table view; and the all-in-one image carries the root certificates, so every HTTPS call verifies.

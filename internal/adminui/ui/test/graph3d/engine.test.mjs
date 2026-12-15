@@ -1,0 +1,141 @@
+// The engine's state per star — what a page's frame says of each star — and
+// the scene with and without it. Run by `npm test`.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import * as THREE from 'three'
+import { paint, starState, unpixel } from '../../src/graph3d/engine.js'
+import { mountEffects, newEffects, stepEffects } from '../../src/graph3d/effects.js'
+
+const engine = readFileSync(new URL('../../src/graph3d/engine.js', import.meta.url), 'utf8')
+
+// The draw's own arrays, as out.nodes makes them: every star at rest.
+const rest = (n) => ({ seen: new Float32Array(n).fill(1), grow: new Float32Array(n).fill(1), glow: new Float32Array(n).fill(1), warm: new Float32Array(n) })
+
+test('a frame reaches the draw: a star not yet born is unseen, a deleted one hollow by its flag, a change grows it, a write glows and warms it; an array absent is at rest', () => {
+  const draw = rest(4)
+  const seen = starState({ seen: new Uint8Array([1, 0, 1, 1]), grow: new Float32Array([1, 1, 0.5, 1.5]), glow: new Float32Array([3, 1, 1, 2.5]), warm: new Float32Array([1, 0, 0, 0.75]) }, draw)
+  assert.deepEqual([...draw.seen], [1, 0, 1, 1])
+  assert.deepEqual([...draw.grow], [1, 1, 0.5, 1.5])
+  assert.deepEqual([...draw.glow], [3, 1, 1, 2.5])
+  assert.deepEqual([...draw.warm], [1, 0, 0, 0.75])
+  assert.equal(seen, true, 'a star left the view: what is named follows')
+  // A change alone, a glow alone: the rest of the frame stands as it was, and an absent array is the rest.
+  starState({ glow: new Float32Array([1, 1, 1, 1]) }, draw)
+  assert.deepEqual([...draw.seen], [1, 1, 1, 1], 'seen at rest is every star seen')
+  assert.deepEqual([...draw.grow], [1, 1, 1, 1])
+  assert.deepEqual([...draw.glow], [1, 1, 1, 1])
+  assert.deepEqual([...draw.warm], [0, 0, 0, 0])
+  // No state is the rest: what was written is taken back, and the change is told.
+  assert.equal(starState({ seen: new Uint8Array([0, 0, 0, 0]) }, draw), true)
+  assert.deepEqual([...draw.seen], [0, 0, 0, 0])
+  assert.equal(starState(null, draw), true, 'the stars come back')
+  assert.deepEqual([...draw.seen], [1, 1, 1, 1])
+  assert.equal(starState(null, draw), false, 'at rest nothing changed')
+})
+
+test('with no state the draw is at rest, and the shaders read the state as factors of rest', () => {
+  const draw = rest(228)
+  for (const a of Object.values(draw)) assert.ok(a.buffer instanceof ArrayBuffer && a.length === 228)
+  assert.deepEqual([...draw.seen].slice(0, 3), [1, 1, 1])
+  // The radius is multiplied by the change and the seen flag, the halo by the glow, and the colour is mixed with a warm white by `warm`: at one and at zero each is an identity.
+  assert.match(engine, /mv\.xy \+= position\.xy \* iSize \* \$\{QUAD\} \* size \* iGrow;/)
+  assert.match(engine, /if \(iSeen < 0\.5\) gl_Position = vec4\(0\.0, 0\.0, 2\.0, 1\.0\);/)
+  assert.match(engine, /vec3 own = mix\(vColor, vec3\(1\.0, 0\.93, 0\.82\), vWarm\);/)
+  assert.match(engine, /\) \* vGlow;/)
+  assert.match(engine, /draw = \{ seen: new Float32Array\(n\)\.fill\(1\), grow: new Float32Array\(n\)\.fill\(1\), glow: new Float32Array\(n\)\.fill\(1\), warm: new Float32Array\(n\) \}/)
+  // A hollow of the page's frame stands beside the node's own status, in the one place the flags are written.
+  assert.match(engine, /flags\[i\] = \(nodes\[i\]\.status === 'deprecated' \|\| \(frameState && frameState\.hollow && frameState\.hollow\[i\]\) \? HOLLOW : 0\)/)
+  assert.equal((engine.match(/\? HOLLOW : 0\)/g) || []).length, 1, 'the flags are written in one place alone')
+  // A star the frame has not seen is under no pointer, and named by no label.
+  assert.match(engine, /const pickMask = \(\) => \(frameState && frameState\.seen \? frameState\.seen : match\)/)
+  assert.equal((engine.match(/starAt\(screen, [^\n]*?, pickMask\(\)\)/g) || []).length, 3, 'every ask of the pointer reads it')
+  assert.match(engine, /dim\[i\] = lit\[i\] < 0\.5 \|\| \(frameState && frameState\.seen && !frameState\.seen\[i\]\) \? 1 : 0/)
+})
+
+test('the effects add five objects to the scene, each out of the drawing until something stands in it, over the arrays made once', () => {
+  const scene = new THREE.Scene()
+  scene.add(new THREE.Object3D()) // what the scene drew before
+  const before = scene.children.length
+  const fx = newEffects(228)
+  const shared = { iPos: new THREE.InstancedBufferAttribute(new Float32Array(228 * 3), 3), iColor: new THREE.InstancedBufferAttribute(new Float32Array(228 * 3), 3), iSize: new THREE.InstancedBufferAttribute(new Float32Array(228), 1) }
+  const shown = mountEffects(fx, scene, shared, [0.9, 0.9, 0.9])
+  assert.equal(scene.children.length, before + 5)
+  shown.show()
+  assert.equal(scene.children.filter((o) => o.visible).length, 1, 'with nothing written the scene draws what it drew')
+  assert.equal(scene.children.filter((o) => o.visible)[0].type, 'Object3D')
+  // A tail is drawn from the arrays it was written into: the same buffer, never a copy.
+  assert.equal(shown.tail.geometry.attributes.position.array, fx.tail.place)
+  assert.equal(shown.tail.geometry.attributes.color.array, fx.tail.colour)
+  assert.equal(shown.ray.geometry.attributes.iAlpha.array, fx.ray.alpha)
+  assert.equal(shown.ray.geometry.attributes.iPos, shown.ring.geometry.attributes.iPos, 'a ray and a ring stand where their star stands')
+  assert.equal(shown.ring.geometry.attributes.iScale.array, fx.ring.scale)
+  assert.equal(shown.ring.geometry.attributes.iPos.itemSize, 3, 'a ring stands where its star stands')
+  assert.equal(shown.ring.geometry.attributes.iColor.itemSize, 3, 'in its colour')
+  assert.equal(shown.ring.geometry.attributes.iSize.itemSize, 1, 'at its size')
+  assert.equal(shown.tail.geometry.drawRange.count, 96 * 12 * 2)
+  assert.equal(shown.ray.geometry.instanceCount, 228)
+  for (const o of [shown.tail, shown.ray, shown.head, shown.ring, shown.pulse]) assert.equal(o.frustumCulled, false)
+  fx.on.tail = true
+  fx.on.pulse = true
+  shown.show()
+  assert.equal(scene.children.filter((o) => o.visible).length, 3)
+  assert.equal(shown.tail.visible, true)
+  assert.equal(shown.head.visible, false)
+  assert.equal(shown.pulse.visible, true)
+  shown.dispose()
+  assert.equal(scene.children.length, before, 'taken out whole')
+})
+
+test('a pixel of the canvas is read back into the scene at the depth it is asked for, through the camera read the other way', () => {
+  const camera = new THREE.PerspectiveCamera(50, 2, 0.1, 100)
+  camera.position.set(0, 0, 10)
+  camera.lookAt(0, 0, 0)
+  camera.updateMatrixWorld()
+  const e = camera.matrixWorld.elements
+  const out = new Float32Array(3)
+  const at = (cx, cy, d) => [...unpixel(e, cx, cy, d, out)]
+  assert.deepEqual(at(0, 0, 10).map((v) => Math.abs(v).toFixed(9)), ['0.000000000', '0.000000000', '0.000000000'], 'the target: ten before the camera')
+  assert.deepEqual(at(0, 0, 4).map((v) => v.toFixed(9)), ['0.000000000', '0.000000000', '6.000000000'], 'a point in front of the camera is nearer by its depth')
+  assert.deepEqual(at(1.5, -0.25, 4).map((v) => v.toFixed(9)), ['1.500000000', '-0.250000000', '6.000000000'])
+  assert.equal(unpixel(e, 1, 1, 1, out), out)
+})
+
+test('a page\'s clock is stepped into the effects before every frame that is drawn, and only while one stands', () => {
+  assert.match(engine, /replay\(\) \{\},/, 'a page without WebGL 2 calls it unharmed')
+  assert.match(engine, /out\.replay = \(st\) => \{\n    clockState = st\n    need\(\)\n  \}/)
+  assert.equal((engine.match(/stepReplay\(\)\n\s+composer\.render\(\)/g) || []).length, 2, 'every drawing of a frame steps it first')
+  assert.match(engine, /if \(!clockState \|\| !fx \|\| !n\) return\n/)
+  assert.match(engine, /clockState = null \/\/ and no clock of a page's/)
+  // The scene a step is given: the engine's own knowledge, and nothing made in it but a record of actors once.
+  assert.match(engine, /if \(st\.actors && st\.actors !== actors\) \{/)
+  assert.match(engine, /headSize: HEAD \/ scaleOf\(height\),/)
+})
+
+test('a quiet hover names no card and dims nothing: the option is read wherever the hover names, lights or inks', () => {
+  assert.equal((engine.match(/const over = quiet\(\) \? -1 : hovered/g) || []).length, 3, 'the layer, the light and the lines')
+  assert.match(engine, /const quiet = \(\) => Boolean\(options\.quiet\)/)
+  assert.match(engine, /placeLabels\(\{ screen, hubs, hovered: over,/)
+  assert.match(engine, /if \(over >= 0\) \{\n      const w = Math\.min\(width - 36,/)
+  assert.match(engine, /const byChoice = over >= 0 \? \(nbr\[i\] \? 1 : 0\.1\)/)
+  assert.match(engine, /\* \(over >= 0 \|\| hood\(\) \|\| picked\(\) \? 0\.1 : 1\)/)
+})
+
+test('the sky is painted over the canvas\'s poster: the tokens carry it as a 2D context takes it, and the sky is asked for it', () => {
+  const had = { cs: globalThis.getComputedStyle, doc: globalThis.document }
+  // A 1-pixel context that answers the poster's bytes, and a canvas that gives it.
+  const px = { clearRect() {}, fillRect() {}, getImageData: () => ({ data: [20, 22, 29, 255] }) }
+  globalThis.getComputedStyle = () => ({ getPropertyValue: (name) => (name === '--poster' ? ' #14161d' : '') })
+  globalThis.document = { createElement: () => ({ getContext: () => px }) }
+  try {
+    const tokens = paint({})
+    assert.equal(tokens.poster, '#14161d')
+    assert.equal(tokens.stage.getHex(), 0x14161d)
+  } finally {
+    for (const [key, was] of [['getComputedStyle', had.cs], ['document', had.doc]]) {
+      if (was === undefined) delete globalThis[key]
+      else globalThis[key] = was
+    }
+  }
+  assert.match(engine, /skyPaint\(ctx, canvas\.width, canvas\.height, skyOf\(slug\), tokens\.poster\)/)
+})

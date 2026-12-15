@@ -3,7 +3,7 @@
 // and the hit test on the places the still projected. Run by `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BIRTH, COOL, DELETE, FLARE, OPEN, PULSE_FROM, PULSE_TO, RING_ALPHA, TAIL, TURN_MS, WARM, WRITE, flareOf, glowOf, hitAt, pulseOf, ringOf, tailOf, turnOf, warmthOf } from '../src/replay-field.js'
+import { BIRTH, CHANGE_MS, COOL, COMETS, DELETE, FLARE, FLIGHT_MS, NEVER, OPEN, PULSE_FROM, PULSE_TO, RING_ALPHA, TAIL, TURN_MS, WARM, WRITE, flareOf, glowOf, hitAt, newEvents, pulseOf, ringOf, tailOf, turnOf, warmthOf } from '../src/replay-field.js'
 import { VIEW_ELEVATION } from '../src/graph3d/view.js'
 import { REST } from '../src/graph3d/still.js'
 import { applyEvent, newFrame, resetFrame } from '../src/replay-data.js'
@@ -132,4 +132,26 @@ test('the star under a point is the nearest within its radius and the pad; a sta
   assert.equal(hitAt(screen, 26, 26, seen), -1, 'a hair outside the reach')
   assert.equal(hitAt(screen, 26, 26, seen, 1), 1, 'one pixel more, as a click is given')
   assert.equal(hitAt(screen, 181, 181, null), 4, 'with nothing unseen every star is asked')
+})
+
+test('the pace is one for the still and the engine, and the clock keeps its events in arrays made once, in the shape the engine reads', () => {
+  assert.equal(FLIGHT_MS, 440)
+  assert.equal(CHANGE_MS, 520)
+  assert.equal(COMETS, 96)
+  const e = newEvents(4)
+  assert.equal(e.comets.live.length, COMETS)
+  assert.equal(e.comets.mark.length, COMETS * 2)
+  assert.ok(e.flare.at.every((v) => v === NEVER) && e.hit.at.every((v) => v === NEVER) && e.centre === NEVER, 'nothing was ever at')
+  assert.deepEqual(Object.keys(e.stars), ['seen', 'hollow', 'grow', 'glow', 'warm'], 'what a frame says of each star, as the still draws it')
+  // A comet's slot is written in place: the clock makes nothing while it runs.
+  const c = e.comets
+  const before = [c.live, c.mark, c.start]
+  c.live[7] = 1
+  c.star[7] = 2
+  c.mark[14] = 40
+  c.mark[15] = 28
+  c.actor[7] = 1
+  c.start[7] = 900
+  c.end[7] = 900 + FLIGHT_MS
+  assert.deepEqual([c.live, c.mark, c.start], before)
 })
