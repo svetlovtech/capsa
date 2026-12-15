@@ -43,16 +43,16 @@ func seedWithOptions(t *testing.T, r store.Store, b *store.Bundle, o *store.Writ
 // writeNote stores a note of the base through the one write, with a body of its own: a path written again is a
 // new version. links are the note's edges as it names them; none drops the ones it had. The body is returned
 // beside the result: a version's content is compared with it.
-func writeNote(t *testing.T, r store.Store, b *store.Bundle, path string, links ...store.LinkInput) (store.UpsertConceptResult, string) {
+func writeNote(t *testing.T, r store.Store, b *store.Bundle, path string, links ...store.LinkInput) (res store.UpsertConceptResult, body string) {
 	t.Helper()
 	return writeNoteAs(t, r, b, &store.WriteOptions{}, path, links...)
 }
 
 // writeNoteAs is writeNote under write options of the caller's.
-func writeNoteAs(t *testing.T, r store.Store, b *store.Bundle, o *store.WriteOptions, path string, links ...store.LinkInput) (store.UpsertConceptResult, string) {
+func writeNoteAs(t *testing.T, r store.Store, b *store.Bundle, o *store.WriteOptions, path string, links ...store.LinkInput) (res store.UpsertConceptResult, body string) {
 	t.Helper()
 	reviewWrites++
-	body := fmt.Sprintf("%s, write %d", path, reviewWrites)
+	body = fmt.Sprintf("%s, write %d", path, reviewWrites)
 	return seedWithOptions(t, r, b, o, &concept{path: path, typ: typeNote, status: okf.StatusStable, title: path, content: body, links: links}), body
 }
 
@@ -60,7 +60,7 @@ func writeNoteAs(t *testing.T, r store.Store, b *store.Bundle, o *store.WriteOpt
 func theLink(path string) store.LinkInput { return store.LinkInput{Kind: okf.EdgeLink, Path: path} }
 
 // changeCandidates answers the candidates of source_changed of the base behind a path, and their count.
-func changeCandidates(t *testing.T, r store.Store, b *store.Bundle, after string, limit int) ([]store.ReviewSourceChange, int) {
+func changeCandidates(t *testing.T, r store.Store, b *store.Bundle, after string, limit int) (page []store.ReviewSourceChange, total int) {
 	t.Helper()
 	page, counts, err := r.ReviewSourceChanged(t.Context(), b.ID, after, limit)
 	require.NoError(t, err)
@@ -70,8 +70,8 @@ func changeCandidates(t *testing.T, r store.Store, b *store.Bundle, after string
 // theirPaths is the candidates' paths, in the page's order.
 func theirPaths(page []store.ReviewSourceChange) []string {
 	out := make([]string, 0, len(page))
-	for _, c := range page {
-		out = append(out, c.Path)
+	for i := range page {
+		out = append(out, page[i].Path)
 	}
 	return out
 }
@@ -115,7 +115,7 @@ func Review(t *testing.T, newStore Factory) {
 		require.Len(t, page, 1, "one candidate: the note of the source that changed")
 		assert.Equal(t, 1, total)
 		assert.Equal(t, store.ReviewSourceChange{Path: "notes/refunds", Type: typeNote, Status: okf.StatusStable, Version: 1,
-			Sources:   []store.ReviewSource{{Path: "policy/refunds", Version: int(refunds.Version)}},
+			Sources:   []store.ReviewSource{{Path: "policy/refunds", Version: refunds.Version}},
 			UpdatedAt: page[0].UpdatedAt, OldestChangeAt: page[0].OldestChangeAt}, page[0],
 			"identifiers, versions and figures alone")
 		assert.True(t, page[0].OldestChangeAt.After(page[0].UpdatedAt), "the oldest change is after the note's last write")
@@ -127,7 +127,7 @@ func Review(t *testing.T, newStore Factory) {
 		page, total = changeCandidates(t, r, b, "", 50)
 		require.Len(t, page, 1, "still one candidate, with its second source")
 		assert.Equal(t, 1, total)
-		assert.Equal(t, []store.ReviewSource{{Path: "policy/expenses", Version: int(expenses.Version)}, {Path: "policy/refunds", Version: int(refunds.Version)}}, page[0].Sources,
+		assert.Equal(t, []store.ReviewSource{{Path: "policy/expenses", Version: expenses.Version}, {Path: "policy/refunds", Version: refunds.Version}}, page[0].Sources,
 			"the sources that changed, by path, each as it stands")
 	})
 
@@ -186,9 +186,9 @@ func Review(t *testing.T, newStore Factory) {
 
 		page, _ := changeCandidates(t, r, b, "", 50)
 		require.Len(t, page, 1)
-		assert.Equal(t, int(first.Version), page[0].PriorVersion, "the newest version below the one that stands, an import's left out")
+		assert.Equal(t, first.Version, page[0].PriorVersion, "the newest version below the one that stands, an import's left out")
 		assert.Equal(t, firstBody, page[0].PriorContent, "its content as stored")
-		assert.Equal(t, int(second.Version), page[0].Version)
+		assert.Equal(t, second.Version, page[0].Version)
 	})
 
 	t.Run("a note of imports alone has no version below the one that stands", func(t *testing.T) {
@@ -227,9 +227,9 @@ func Review(t *testing.T, newStore Factory) {
 			}
 			require.Equal(t, 1000, total, "the count is the base's on every page")
 			require.LessOrEqual(t, len(page), 100, "a page is never more than its limit")
-			for _, c := range page {
-				require.Greater(t, c.Path, after, "by path, behind the page before")
-				after = c.Path
+			for i := range page {
+				require.Greater(t, page[i].Path, after, "by path, behind the page before")
+				after = page[i].Path
 			}
 			seen += len(page)
 		}
@@ -244,18 +244,18 @@ func Review(t *testing.T, newStore Factory) {
 		writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
 		time.Sleep(aMillisecond)
 		rule, _ := writeNote(t, r, b, "policy/rule")
-		page, total := changeCandidates(t, r, b, "", 50)
+		page, _ := changeCandidates(t, r, b, "", 50)
 		require.Len(t, page, 1)
-		require.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: int(rule.Version)}}, page[0].Sources)
+		require.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: rule.Version}}, page[0].Sources)
 
-		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, []store.ReviewSource{{Path: "policy/rule", Version: int(rule.Version)}}))
+		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, []store.ReviewSource{{Path: "policy/rule", Version: rule.Version}}))
 		entries := reviewAuditRows(t, r)
 		require.Len(t, entries, 1, "the seeder's writes leave no row; the mark writes one")
 		assert.Equal(t, store.ActionReviewSeen, entries[0].Action)
 		assert.Equal(t, "admin:ada", entries[0].Actor)
 		assert.Equal(t, "notes/summary", entries[0].Path)
 		assert.JSONEq(t, `{"version":1,"mark":"confirmed","sources":1}`, string(entries[0].Detail), "identifiers alone")
-		page, total = changeCandidates(t, r, b, "", 50)
+		page, total := changeCandidates(t, r, b, "", 50)
 		assert.Empty(t, page, "the same revisions keep the mark")
 		assert.Equal(t, 0, total)
 
@@ -266,7 +266,7 @@ func Review(t *testing.T, newStore Factory) {
 		require.Len(t, page, 1, "a later write of the source stands the candidate again")
 		assert.Equal(t, 1, total)
 		require.Len(t, page[0].Sources, 1)
-		assert.Equal(t, int(rule.Version)+1, page[0].Sources[0].Version, "with the source as it stands")
+		assert.Equal(t, rule.Version+1, page[0].Sources[0].Version, "with the source as it stands")
 
 		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, page[0].Sources))
 		page, _ = changeCandidates(t, r, b, "", 50)

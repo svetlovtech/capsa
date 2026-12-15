@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -75,10 +76,10 @@ func reviewSourceChangedSQL(list string) string {
 	ORDER BY page.path`
 }
 
-// reviewSourceChanged is the read of one list of the reason: a page behind a path, and the base's two counts. The
+// reviewSourceList is the read of one list of the reason: a page behind a path, and the base's two counts. The
 // counts stand on every row of a page; an empty page has none to read them from, and they are then read behind
 // no path from either list — the asked one first — and are zero when neither holds a row.
-func (s *Store) reviewSourceChanged(ctx context.Context, list, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
+func (s *Store) reviewSourceList(ctx context.Context, list, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
 	if limit < 1 {
 		return []store.ReviewSourceChange{}, store.ReviewCounts{}, nil
 	}
@@ -146,7 +147,7 @@ func (s *Store) queryReview(ctx context.Context, list, bundleID, after string, l
 // ReviewSourceChanged answers the candidates of the reason source_changed of one base by path behind after, at
 // most limit, and the base's counts: a candidate marked for the revisions it stands in is none of the page's.
 func (s *Store) ReviewSourceChanged(ctx context.Context, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
-	return s.reviewSourceChanged(ctx, "open", bundleID, after, limit)
+	return s.reviewSourceList(ctx, "open", bundleID, after, limit)
 }
 
 // ReviewMarkedStanding answers the marks of one base that still stand for the revisions their notes are in, by
@@ -155,7 +156,7 @@ func (s *Store) ReviewSourceChanged(ctx context.Context, bundleID, after string,
 // leaves out; a note or a source written since takes the mark's row out of this list, and stands the candidate
 // in the open one.
 func (s *Store) ReviewMarkedStanding(ctx context.Context, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
-	return s.reviewSourceChanged(ctx, "standing", bundleID, after, limit)
+	return s.reviewSourceList(ctx, "standing", bundleID, after, limit)
 }
 
 // setReviewMarkSQL writes a mark's row where it stands and brings it in where it does not.
@@ -167,9 +168,9 @@ const setReviewMarkSQL = `INSERT INTO review_marks (bundle_id, path, note_versio
 // reviewMarkDetail is an audit row's detail of a mark: the caller's identifiers, then the note's version, the
 // mark and how many sources it was left with.
 func reviewMarkDetail(extra map[string]any, version int, mark string, sources int) map[string]any {
-	detail := map[string]any{}
-	for k, v := range extra {
-		detail[k] = v
+	detail := maps.Clone(extra)
+	if detail == nil {
+		detail = map[string]any{}
 	}
 	detail["version"], detail["mark"], detail["sources"] = version, mark, sources
 	return detail
