@@ -342,10 +342,12 @@ seen alone — the note's revision and a digest of its sources' (`digest` on the
 candidate: the list is shown to be read, the digest alone is sent), compared
 again at the write: a revision that moved since is refused (409), the dialog
 closes and the candidate is read again — and the marked notes are a list of
-their own (`?list=reviewed`), apart from the open candidates, until the note
-or a source is written or a source is deleted: a write stands the candidate
-again, and a deleted source ends the mark — the note stands a candidate again
-while other changed sources remain and leaves the review when none remains. No
+their own (`?list=reviewed`), apart from the open candidates, until a source
+is written after the note or a changed source is deleted: a source written
+stands the candidate again, and a changed source deleted ends the mark — the
+note stands a candidate while other changed sources remain and leaves the
+review when none remains. The note written leaves the review too — no source
+of it is newer than it — until one is written after it. No
 note is rewritten or deprecated by the review: it suggests, a person decides.
 Nothing is edited here; the line edits
 and the safe fixes stay on Hygiene, and the screen says so. The answer of
