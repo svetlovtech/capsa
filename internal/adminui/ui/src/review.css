@@ -1,5 +1,6 @@
-/* Memory, Review: the six reasons as figures that filter the page, the candidates under them and
-   the two ways by the cursor. The list of bundles is a table that is a card on a phone — the rule
+/* Memory, Review: the reasons as figures that filter the page, the candidates under them and
+   the two ways by the cursor; the seventh reason's sources, its mark and the list of the
+   reviewed. The list of bundles is a table that is a card on a phone — the rule
    of hygiene.css (`hyg-cards`). */
 
 .rev-back {
@@ -174,4 +175,85 @@
   display: flex;
   gap: var(--space-2);
   margin: var(--space-3) 0 0;
+}
+
+/* The sources a candidate of source_changed names: the paths that changed, each a way to its
+   concept and the version that stands, small and under the line of the reason. A path is the
+   code's font and breaks anywhere — the list is never wider than the page. */
+.rev-sources {
+  margin: var(--space-1) 0 0;
+  padding: 0 0 0 var(--space-4);
+  font-size: var(--type-data);
+  color: var(--color-muted);
+  list-style: none;
+}
+
+.rev-sources li {
+  overflow-wrap: anywhere;
+}
+
+.rev-sources a {
+  font-family: var(--font-mono);
+  color: var(--color-fg);
+}
+
+.rev-source-version {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A mark is a chip beside the candidate's facts — the accent's ground, as a source's chip
+   (styles.css, `.chip-source`) — and a line under the reasons: who left it and when. The word is
+   the chip's text: the meaning is never the colour alone. */
+.rev-mark-chip {
+  margin-left: var(--space-2);
+  background: var(--color-accent-soft);
+  text-transform: capitalize;
+}
+
+.rev-mark {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-note);
+  color: var(--color-muted);
+}
+
+/* What the page offers on a candidate — Reviewed, or the clearing of a mark and its question —
+   is a row of buttons under the reasons. */
+.rev-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+
+/* The list of source_changed — Open, the candidates; Reviewed, the marks that stand — is a
+   segmented control of two in the page's toolbar: the one chosen is pressed, the accent's ground
+   and a rule under it (the Board's control on a phone, board.css). Each is 36px at least. */
+.rev-seg {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.rev-seg-item {
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rev-seg-item + .rev-seg-item {
+  border-left: 1px solid var(--color-border);
+}
+
+.rev-seg-item[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-fg);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--color-accent);
 }

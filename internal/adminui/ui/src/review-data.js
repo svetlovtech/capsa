@@ -57,3 +57,64 @@ export function slugOf(part) {
     return ''
   }
 }
+
+// SOURCE_CHANGED is the review's seventh reason — a note whose source of the same base was written
+// after the note's last write — the key the route answers it by; REVIEWED, the list that asks for
+// its marked candidates in place of its open ones.
+export const SOURCE_CHANGED = 'source_changed'
+export const REVIEWED = 'reviewed'
+
+// The words of a mark, as the route takes them; CONFIRMED is the one a dialog opens on — the
+// route's own default.
+export const CONFIRMED = 'confirmed'
+export const DISMISSED = 'dismissed'
+
+// walkKey is what the pages of a reason are kept under: the reason alone, or with the list when
+// the address names one — the open candidates and the reviewed of source_changed are two walks.
+export function walkKey(reason, list) {
+  return list && reason === SOURCE_CHANGED ? `${reason}/${list}` : reason
+}
+
+// listQuery reads the route's query for the list: REVIEWED when the address names it under the
+// reason it is of; '' otherwise, so a list the route would refuse is never asked.
+export function listQuery(search, reason) {
+  const asked = new URLSearchParams(search).get('list')
+  return reason === SOURCE_CHANGED && asked === REVIEWED ? REVIEWED : ''
+}
+
+// sourceLine is a candidate's line of the reason source_changed, from its figures: how many of the
+// note's sources changed, the days since the oldest of those writes (from one day on) and whether
+// the link history is certain — the note's version before the one that stands already carried the
+// link — or incomplete. The words are figures: a link alone does not prove the note incorrect.
+export function sourceLine(f) {
+  const n = f?.sources_changed
+  const parts = [Number.isInteger(n) ? `${count(n)} ${n === 1 ? 'source' : 'sources'} changed` : 'sources changed']
+  const days = f?.oldest_change_days
+  if (Number.isInteger(days) && days > 0) parts.push(`oldest change ${count(days)} ${days === 1 ? 'day' : 'days'} ago`)
+  parts.push(f?.certain === false ? 'link history incomplete' : 'link history certain')
+  return parts.join(' · ')
+}
+
+// markBody is what POST …/review/seen takes: the note's path and version, each source's path and
+// version as it stands — the revisions the mark is for — and the word. A candidate of another
+// reason, or one with no source, answers null: there is nothing to mark.
+export function markBody(c, word = CONFIRMED) {
+  const f = (Array.isArray(c?.reasons) ? c.reasons : []).find((r) => r.rule === SOURCE_CHANGED)?.figures
+  if (!c?.path || !(c.version > 0) || !Array.isArray(f?.sources) || f.sources.length === 0) return null
+  return {
+    path: c.path,
+    version: c.version,
+    mark: word === DISMISSED ? DISMISSED : CONFIRMED,
+    sources: f.sources.map(({ path, version }) => ({ path, version })),
+  }
+}
+
+// markedUrl is the address the mark on a note is cleared at: the note's path as the query's.
+export function markedUrl(slug, path) {
+  return `/api/admin/bundles/${encodeURIComponent(slug)}/review/seen?path=${encodeURIComponent(path)}`
+}
+
+// count is a figure as the console writes it everywhere: a thousands separator, a dash for none.
+function count(n) {
+  return typeof n === 'number' ? n.toLocaleString('en-US') : '—'
+}
