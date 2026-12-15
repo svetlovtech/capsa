@@ -23,7 +23,10 @@ const opReview = "review"
 var reviewEdgeKinds = []string{okf.EdgeLink, okf.EdgeSource, okf.EdgeResource}
 
 // reviewJoinSQL is one row a (note, changed source): a base's current notes joined to the sources of the same
-// base that were written after the note's last write. The targets are one set before the aggregation: a note
+// base that were written after the note's last write. Newer is by the stamp of a write — now(), the start of
+// its transaction — and not by the order two commits stand in: a source whose transaction began after the
+// note's and ended before it is the newer here, and the note stands a candidate until it is written again.
+// The targets are one set before the aggregation: a note
 // that links a concept as a link and names it as a resource has that source once. A self-link is none; a link to
 // a concept that is gone stands in no row of concepts. The join is one step deep, so a cycle ends by construction.
 const reviewJoinSQL = `FROM concepts n

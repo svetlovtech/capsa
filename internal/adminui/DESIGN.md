@@ -347,7 +347,11 @@ is written after the note or a changed source is deleted: a source written
 stands the candidate again, and a changed source deleted ends the mark — the
 note stands a candidate while other changed sources remain and leaves the
 review when none remains. The note written leaves the review too — no source
-of it is newer than it — until one is written after it. No
+of it is newer than it — until one is written after it. Newer is by the stamp
+of a write, the start of its transaction, and not by the order two commits
+stand in: a source whose transaction began after the note's and ended before
+it is stamped later, and the note stands a candidate until it is written
+again. No
 note is rewritten or deprecated by the review: it suggests, a person decides.
 Nothing is edited here; the line edits
 and the safe fixes stay on Hygiene, and the screen says so. The answer of
