@@ -131,7 +131,7 @@ cookie is answered on the admin API:
 
 | Class | The sessions | The routes |
 |---|---|---|
-| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the query log, the audit log, the journal, the users' six routes, the plugins' two routes |
+| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the query log, the audit log, the journal, the users' six routes, the plugins' two routes, the reviewed set's three routes |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base |
 | A base, at read | every member given the base; a base not given is 404 | the concepts, the versions, the chunks, the succession of a concept, the lint report, the hygiene, the review, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a file stored as written (`PUT …/files/{path}`), a stored file by its hash (`GET …/files/{sha256}`), a task's writes, the lint's fixes, the notes, an import of a base; the console's: the move, the edit and the reorder of a task |

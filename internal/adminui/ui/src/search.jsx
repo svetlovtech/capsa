@@ -368,6 +368,7 @@ export default function SearchScreen({ me }) {
         heading="What they asked and did not find"
         id="search-misses"
         onAsk={askRow}
+        admin={admin}
         head={
           <div className="miss-window" role="group" aria-label="The window of the list">
             {MISS_DAYS.map((d) => (

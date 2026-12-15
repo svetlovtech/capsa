@@ -257,9 +257,45 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		var keys map[string]any
 		require.NoError(t, json.Unmarshal(raw, &keys))
-		assert.ElementsMatch(t, []string{"query", "bundle", "tool", "mode", "times", "results", "top_score", "low_confidence", "first_at", "last_at"}, keysOf(keys))
+		assert.ElementsMatch(t, []string{"query", "bundle", "tool", "mode", "times", "results", "top_score", "low_confidence", "first_at", "last_at", "entry"}, keysOf(keys))
 		assert.NotContains(t, string(raw), "latency")
 		assert.NotContains(t, string(raw), "hits")
+	})
+
+	t.Run("a row carries the id of its newest ask", func(t *testing.T) {
+		// Two asks of one key are two rows of the log and one line; the line's entry is the newer row's — what
+		// a keep of the reviewed set sends, and where the service reads the question, the base, the tool and
+		// the mode from. The same words asked of another base are another line, with the id of its own ask.
+		r := newStore(t)
+		ask(t, r, "deploys", "a", 0, new(false))
+		time.Sleep(2 * time.Millisecond)
+		ask(t, r, "deploys", "a", 0, new(false))
+		ask(t, r, "deploys", "b", 0, new(false))
+		queries, err := r.RecentQueries(t.Context(), 10)
+		require.NoError(t, err)
+		require.Len(t, queries, 3)
+		out, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
+		require.NoError(t, err)
+		require.Len(t, out.Rows, 2)
+		for i := range out.Rows {
+			row := &out.Rows[i]
+			var newest int64
+			for j := range queries {
+				if queries[j].Query == row.Query && queries[j].Bundle == row.BundleID {
+					newest = queries[j].ID
+					break
+				}
+			}
+			assert.Equal(t, newest, row.Entry, "the newest ask of the line %q of %q", row.Query, row.BundleID)
+			kept, err := r.QueryByID(t.Context(), row.Entry)
+			require.NoError(t, err)
+			assert.Equal(t, store.QueryLogEntry{Query: row.Query, Tool: row.Tool, Mode: row.Mode, Bundle: row.BundleID},
+				store.QueryLogEntry{Query: kept.Query, Tool: kept.Tool, Mode: kept.Mode, Bundle: kept.Bundle}, "the keep reads the line's own ask")
+		}
+		oldest := queries[len(queries)-1].ID
+		for i := range out.Rows {
+			assert.NotEqual(t, oldest, out.Rows[i].Entry, "an ask a newer one of its key has outlived is no line's entry")
+		}
 	})
 
 	t.Run("the counts by attempt over a sequence of one key", func(t *testing.T) {

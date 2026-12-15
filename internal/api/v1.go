@@ -303,6 +303,12 @@ func (h *Handler) routes() []route {
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another window is refused, and it lives a day"},
 				{keyBundle, typeString, "one bundle by its slug; absent is every base the caller may read"}},
 			refuses: "a days outside 1 to 31, a cursor this route did not make, one of another window or one older than a day"}).namesBundle(),
+		// The reviewed set: a base's regression cases, kept from a logged search and dropped — of the whole
+		// installation, behind the admin scope (eval_cases.go). A question's text is never sent: the keep
+		// names the logged search by its id.
+		adminOnly("GET", "/eval/cases", h.listEvalCases),
+		adminOnly("POST", "/eval/cases", h.keepEvalCase),
+		adminOnly("DELETE", "/eval/cases/{id}", h.dropEvalCase),
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", typeInteger, "the cursor over one log; absent is a baseline at the head, 0 the beginning"}, {"cursor", typeString, "the last page's next_cursor when it is a text: a feed over several logs; not with since"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}).namesBundle(),
 		adminOnly("GET", "/audit", h.audit),

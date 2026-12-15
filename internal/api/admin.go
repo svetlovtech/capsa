@@ -359,7 +359,8 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrFeedRefusal), // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
 		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug),
-		errors.Is(err, service.ErrUnknownPlugin): // a plugin named by an id no plugin has
+		errors.Is(err, service.ErrUnknownPlugin),  // a plugin named by an id no plugin has
+		errors.Is(err, service.ErrEvalCaseNoBase): // a keep from a logged search that asked every base
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),

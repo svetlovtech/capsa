@@ -1597,6 +1597,52 @@ table of the public schema.
 - **The store knows no registry.** An id no plugin has is the service's to
   refuse before the store is asked.
 
+### The reviewed set
+
+A case of the reviewed set is a search miss an editor kept as a regression
+case of its base, asked again by `capsa eval run --cases <base>` before an
+index or a ranking change. The table `eval_cases` (`0021_eval_cases.sql`)
+holds one row for each: the base, the question as the logged search asked
+it, the tool and the mode, the intended file and its section (empty when
+the whole file is the answer), the id of the logged search the case was
+kept from, who kept it and when, and the last run's result with its time
+and whether the case regressed there. The question is the log's: a keep
+sends the entry's id, the file and the section alone, and the service
+reads the rest off that row. `from_entry` is a reference by number alone —
+the log prunes its rows and the case stands. The database keeps a case as it
+keeps every table, and a dump of the database carries the cases with their
+questions: the dump is its owner's to keep ([hardening.md](hardening.md)).
+
+One row is one case. The unique index `eval_cases_one` is the base, the
+tool, the mode, the file, `md5(section)` and `md5(query)`
+(`0022_eval_cases_keys.sql`): the question's and the section's digests are
+the index's key, so a question and a heading of any length are within the
+index's bound on a row — the row keeps the section as the file writes it.
+A second save of the same case answers the row that stands and writes
+nothing — no audit row either. A case stands under a foreign key to its
+base, `ON DELETE CASCADE`: a base deleted takes its cases with it.
+
+| Call (`internal/store/eval_cases.go`) | Input | Output |
+| --- | --- | --- |
+| `EvalCases(ctx, bundleIDs)` | The bases; none given, every base's. | The cases, oldest first; never a nil list. |
+| `EvalCase(ctx, bundleIDs, id)` | The bases and the id. | The case; `ErrNotFound` outside them, as for an id no case has. |
+| `KeepEvalCase(ctx, c, audit)` | The case and its audit row. | The case standing, and whether it was created. |
+| `DropEvalCase(ctx, c, audit)` | The case as it was read, and its audit row. | — |
+| `SetEvalCaseResults(ctx, bundleID, results, at)` | One run's result on each case of the base. | The ids of the cases that regressed at that run. |
+
+- **One write, one transaction.** A keep writes the row first and its audit
+  row last, by `auditRow`: its path is the case's file, its action is
+  `eval.case.keep`, and its detail is the case's id, the entry's id and the
+  section — `{"case": <id>, "entry": <id>, "section": "<heading or empty>"}`
+  — never a question. A drop deletes the case as it was read and writes
+  `eval.case.drop` the same way; a case gone meanwhile is `ErrNotFound` and
+  writes no row. A row that cannot be written takes the case back with it.
+- **A result is a count of use.** A run over the reviewed set writes each
+  case's result on its row in one transaction — `solved`, `not_solved` or
+  `target_missing` — without an audit row and in no change feed: it says
+  how the last run found the base, not what a hand changed. A case of
+  another base, or one standing in no row, is left out.
+
 ### The doctor
 
 `capsa doctor` and `capsa config check` examine a PostgreSQL database through

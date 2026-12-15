@@ -3066,6 +3066,8 @@ paths:
                           type: string
                         last_at:
                           type: string
+                        entry:
+                          type: integer
                   next_cursor:
                     type: string
         default:

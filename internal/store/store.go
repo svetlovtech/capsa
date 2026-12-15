@@ -260,6 +260,23 @@ type Store interface {
 	// last, and a row that cannot be written takes the state back with it. The store knows no registry: an id is
 	// the service's to check.
 	SetPluginState(ctx context.Context, state PluginState, audit AuditRow) error
+	// EvalCases answers the cases of the given bases — none given, every base's — oldest first. The answer is
+	// never a nil list.
+	EvalCases(ctx context.Context, bundleIDs []string) ([]EvalCase, error)
+	// EvalCase answers one case by its id, among the given bases; ErrNotFound for one outside them, as for an
+	// id no case has.
+	EvalCase(ctx context.Context, bundleIDs []string, id int64) (*EvalCase, error)
+	// KeepEvalCase writes a case and its audit row in one transaction: the row first, the audit row last. A
+	// repeated save is one case: the same base, question, tool, mode, file and section already standing answers
+	// that case, created false, and writes nothing — no audit row.
+	KeepEvalCase(ctx context.Context, c *EvalCase, audit AuditRow) (standing *EvalCase, created bool, err error)
+	// DropEvalCase deletes the case as it was read and writes its audit row in the same transaction; a case
+	// gone meanwhile is ErrNotFound and writes no row.
+	DropEvalCase(ctx context.Context, c *EvalCase, audit AuditRow) error
+	// SetEvalCaseResults writes one run's result on each case of the base it names, in one transaction, and
+	// answers the cases that regressed there: solved at the run before, not solved at this one. A case that
+	// stands in no row, or in another base, is left out. The result is a count of use: no audit row.
+	SetEvalCaseResults(ctx context.Context, bundleID string, results []EvalCaseResultWrite, at time.Time) (regressed []int64, err error)
 	// SetUserPassword replaces a user's password and ends the user's sessions — in one transaction, under
 	// one audit row — unless keepSessions is set. It answers how many sessions ended.
 	SetUserPassword(ctx context.Context, id, passwordHash string, keepSessions bool, audit *AuditRow) (int, error)

@@ -86,3 +86,126 @@ export function takeAsk() {
   waiting = null
   return ask
 }
+
+// The reviewed set: the cases an editor kept from the misses of a base, asked again by
+// `capsa eval run --cases <slug>` before a retrieval change. A case is kept from a logged
+// search — the service reads the question, the base, the tool and the mode from the log — so
+// a keep sends the entry's id, the intended file and, when one is chosen, its section alone.
+
+// casesUrl is the reviewed set's one read: the cases of the base, oldest first.
+export function casesUrl(slug) {
+  return `/api/admin/eval/cases?bundle=${encodeURIComponent(slug)}`
+}
+
+// caseKeep is what a save sends. The question's text is never in it.
+export function caseKeep(entry, path, section) {
+  const body = { entry, path }
+  if (section) body.section = section
+  return body
+}
+
+// canKeep says whether a row of the misses offers the way: the session holds the admin scope, and the
+// search was of one base that stands — a search of every base keeps no case, and neither does one of a
+// base that is gone.
+export function canKeep(row, admin) {
+  return !!admin && !!row.bundle && !row.bundle_gone
+}
+
+// previewOf is what the dialog shows before Save — exactly what will be kept: the question, the base,
+// the tool, the mode, the file and, when one is chosen, the section. A part is a label and a text: the
+// words of the log are drawn as text nodes, never as markup.
+export function previewOf(row, path, section) {
+  const parts = [
+    { label: 'Question', value: row.query },
+    { label: 'Base', value: row.bundle },
+    { label: 'Tool', value: row.tool },
+    { label: 'Mode', value: row.mode },
+    { label: 'File', value: path },
+  ]
+  if (section) parts.push({ label: 'Section', value: section })
+  return parts
+}
+
+// The keep's reads, the identifiers alone in every address: the base's concepts (the listing route that
+// stands), one concept's file — its headings are read of its body — and a case by its id. A miss's row
+// carries `entry`, the id of its newest ask: the dialog sends it to the keep and reads no page of the log.
+// The question's text is never in an address.
+export function conceptsUrl(slug) {
+  return `/api/admin/bundles/${encodeURIComponent(slug)}/concepts`
+}
+
+export function conceptUrl(slug, path) {
+  return `${conceptsUrl(slug)}/${String(path).split('/').map(encodeURIComponent).join('/')}`
+}
+
+export function caseUrl(id) {
+  return `/api/admin/eval/cases/${id}`
+}
+
+// ATX is a heading line as the file writes it: one to six hashes, a space or a tab, then the title.
+const ATX = /^(#{1,6})([ \t].*)$/
+const CLOSING = /[ \t]+#+$/
+
+// headingsOf is a file's ATX headings, in order, as a keep accepts a section: the leading frontmatter is left
+// out — the service judges the body alone —, a code fence keeps its `#` lines and is closed by its own marker
+// alone, as the service reads it, and a closing run of hashes is not the title's.
+export function headingsOf(content) {
+  const lines = String(content || '').split(/\r\n|\n|\r/)
+  const out = []
+  let fence = ''
+  // A file that opens with a delimiter carries frontmatter: it ends at the next delimiter line, and the
+  // headings are read after it.
+  let frontmatter = lines[0] === '---'
+  for (const [i, line] of lines.entries()) {
+    if (frontmatter) {
+      if (i > 0 && line === '---') frontmatter = false
+      continue
+    }
+    const trimmed = line.replace(/^[ ]+/, '')
+    if (/^(```|~~~)/.test(trimmed)) {
+      if (!fence) fence = trimmed.slice(0, 3)
+      else if (trimmed.startsWith(fence)) fence = ''
+      continue
+    }
+    const m = !fence && ATX.exec(line)
+    if (!m) continue
+    const title = line.slice(m[1].length).trim().replace(CLOSING, '').trim()
+    if (title) out.push(title)
+  }
+  return out
+}
+
+// FILES_SHOWN bounds the picker's list: the base's concepts are many, and the words narrow them.
+export const FILES_SHOWN = 50
+
+// filesOf is the picker's list: the base's concepts whose path or title carries the words — in any case —
+// and, with none, the first of them.
+export function filesOf(concepts, words) {
+  const w = String(words || '').trim().toLowerCase()
+  const all = (concepts || []).filter((c) => c && c.path)
+  const hit = w ? all.filter((c) => c.path.toLowerCase().includes(w) || String(c.title || '').toLowerCase().includes(w)) : all
+  return hit.slice(0, FILES_SHOWN)
+}
+
+// fileLine is a concept as the picker writes it: its path, and the title after it when the file has one
+// of its own.
+export function fileLine(c) {
+  return c.title && c.title !== c.path ? `${c.path} — ${c.title}` : c.path
+}
+
+// RESULT_WORDS is how the last run found a case, by its result as the route writes it; a case no run
+// answered has the empty result.
+const RESULT_WORDS = {
+  '': 'Not run yet',
+  solved: 'Solved at the last run',
+  not_solved: 'Not solved at the last run',
+  target_missing: 'Target missing from the base',
+}
+
+// caseLine is how a case stands after the last run over the reviewed set: a case that regressed — solved
+// at the run before and not now — says so before anything else; a target gone from the base is named
+// apart from a miss.
+export function caseLine(c) {
+  if (c.regressed) return 'Regressed at the last run'
+  return RESULT_WORDS[c.result] ?? RESULT_WORDS['']
+}
