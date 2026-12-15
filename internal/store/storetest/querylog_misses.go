@@ -277,11 +277,12 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		out, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
 		require.NoError(t, err)
 		require.Len(t, out.Rows, 2)
-		for _, row := range out.Rows {
+		for i := range out.Rows {
+			row := &out.Rows[i]
 			var newest int64
-			for _, q := range queries {
-				if q.Query == row.Query && q.Bundle == row.BundleID {
-					newest = q.ID
+			for j := range queries {
+				if queries[j].Query == row.Query && queries[j].Bundle == row.BundleID {
+					newest = queries[j].ID
 					break
 				}
 			}
@@ -292,8 +293,8 @@ func QueryMisses(t *testing.T, newStore Factory) {
 				store.QueryLogEntry{Query: kept.Query, Tool: kept.Tool, Mode: kept.Mode, Bundle: kept.Bundle}, "the keep reads the line's own ask")
 		}
 		oldest := queries[len(queries)-1].ID
-		for _, row := range out.Rows {
-			assert.NotEqual(t, oldest, row.Entry, "an ask a newer one of its key has outlived is no line's entry")
+		for i := range out.Rows {
+			assert.NotEqual(t, oldest, out.Rows[i].Entry, "an ask a newer one of its key has outlived is no line's entry")
 		}
 	})
 
