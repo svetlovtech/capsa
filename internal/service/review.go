@@ -415,7 +415,7 @@ func (s *Service) ReviewPage(ctx context.Context, tok *store.Token, slug, review
 		page = page[:min(len(page), limit)]
 	}
 	for i := range page {
-		rev.Candidates = append(rev.Candidates, sourceChangedCandidate(b, &page[i], now))
+		rev.Candidates = append(rev.Candidates, sourceChangedCandidate(&page[i], now))
 	}
 	return rev, next, nil
 }
@@ -440,7 +440,7 @@ func pageOfSix(rev *Review, at *ReviewAfter, limit int) ([]ReviewCandidate, bool
 
 // sourceChangedCandidate is one candidate of the reason source_changed as the review answers it: the note as it
 // stands, its sources that changed and their figures, and its mark where the row is of the reviewed.
-func sourceChangedCandidate(b *store.Bundle, c *store.ReviewSourceChange, now time.Time) ReviewPageCandidate {
+func sourceChangedCandidate(c *store.ReviewSourceChange, now time.Time) ReviewPageCandidate {
 	certain := priorLinked(c)
 	cand := ReviewPageCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version,
 		Reasons: []ReviewPageFinding{{Rule: string(ReviewSourceChanged), Figures: ReviewPageFigure{
