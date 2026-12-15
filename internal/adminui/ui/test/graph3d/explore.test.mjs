@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MATCHES, alightOf, hazeOf, keptPlace, lightAt, lightOf, matchesOf, newTrail, placeSearch, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
+import { MATCHES, alightOf, hazeOf, keptPlace, lightAt, lightOf, matchesOf, newTrail, placeSearch, prunedPlace, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
 
 const star = (path, title, links = 0, type = 'Concept') => ({ path, title, type, links_in: links, links_out: 0 })
 // Twelve stars: three whose title or path holds «deploy», two of them linked alike.
@@ -60,19 +60,33 @@ test('the trail is walked back and forward, a branch drops what stood after it, 
 })
 
 test('the address carries the star, Near and the hops — read, written and dropped', () => {
-  assert.deepEqual(readPlace('?star=ops%2Fdeploy&near=1&hop=1'), { star: 'ops/deploy', near: true, hop: 1 })
-  assert.deepEqual(readPlace('?star=a%20b&hop=2'), { star: 'a b', near: false, hop: 2 })
-  assert.deepEqual(readPlace('?hop=3'), { star: '', near: false, hop: 0 }, 'a hop out of its bounds is 0')
-  assert.deepEqual(readPlace('?hop=0&near=0'), { star: '', near: false, hop: 0 })
-  assert.deepEqual(readPlace(''), { star: '', near: false, hop: 0 })
+  // The kinds the legend keeps pressed are the same place's (legend.test.mjs).
+  assert.deepEqual(readPlace('?star=ops%2Fdeploy&near=1&hop=1'), { star: 'ops/deploy', near: true, hop: 1, kinds: [] })
+  assert.deepEqual(readPlace('?star=a%20b&hop=2'), { star: 'a b', near: false, hop: 2, kinds: [] })
+  assert.deepEqual(readPlace('?hop=3'), { star: '', near: false, hop: 0, kinds: [] }, 'a hop out of its bounds is 0')
+  assert.deepEqual(readPlace('?hop=0&near=0'), { star: '', near: false, hop: 0, kinds: [] })
+  assert.deepEqual(readPlace(''), { star: '', near: false, hop: 0, kinds: [] })
   assert.equal(placeSearch({ star: 'ops/deploy', near: true, hop: 1 }), 'star=ops%2Fdeploy&near=1&hop=1')
   assert.equal(placeSearch({ star: 'a b', near: false, hop: 2 }), 'star=a+b&hop=2')
   assert.equal(placeSearch({ star: '', near: false, hop: 0 }), '', 'a default place writes nothing')
   assert.equal(placeSearch({ star: '', near: false, hop: 3 }), '', 'a hop out of its bounds writes nothing')
-  assert.deepEqual(readPlace(placeSearch({ star: 'a/b', near: true, hop: 2 })), { star: 'a/b', near: true, hop: 2 }, 'what is written is read back')
+  assert.deepEqual(readPlace(placeSearch({ star: 'a/b', near: true, hop: 2 })), { star: 'a/b', near: true, hop: 2, kinds: [] }, 'what is written is read back')
   const paths = nodes.map((n) => n.path)
   assert.equal(keptPlace(readPlace('?star=ops%2Fdeploy'), paths).star, 'ops/deploy')
-  assert.deepEqual(keptPlace(readPlace('?star=gone&hop=1'), paths), { star: '', near: false, hop: 1 }, 'a star the base lacks is dropped, the rest stands')
+  assert.deepEqual(keptPlace(readPlace('?star=gone&hop=1'), paths), { star: '', near: false, hop: 1, kinds: [] }, 'a star the base lacks is dropped, the rest stands')
+})
+
+test('a star the base does not draw and a kind it lacks are dropped from the address together, in one place', () => {
+  const base = [{ path: 'a', type: 'Note' }, { path: 'b', type: 'Decision' }]
+  const gone = readPlace('?star=gone&kind=Task')
+  assert.deepEqual(prunedPlace(gone, base), { ...gone, star: '', kinds: [] }, 'the star dropped, the kind is dropped too')
+  const one = readPlace('?star=gone&kind=Note&hop=1')
+  assert.deepEqual(prunedPlace(one, base), { ...one, star: '' }, 'a kind the base has stands')
+  const kind = readPlace('?kind=Task,Note')
+  assert.deepEqual(prunedPlace(kind, base), { ...kind, kinds: ['Note'] }, 'a kind the base lacks is dropped, a kind it has stands')
+  const whole = readPlace('?star=a&kind=Note,Decision&near=1')
+  assert.equal(prunedPlace(whole, base), whole, 'a place the base keeps is itself')
+  assert.deepEqual(prunedPlace(readPlace('?kind=Task'), []), { ...readPlace('?kind=Task'), kinds: [] }, 'with no star drawn every kind is dropped')
 })
 
 test('a flight frames a star and its one-hop neighbours; an opened star lights its neighbourhood at one hop and at two', () => {

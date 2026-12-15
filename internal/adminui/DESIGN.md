@@ -935,8 +935,14 @@ away from it, as an atlas writes its figures at the rim: the core is the
 hubs', and a name at a centre is a name over a hub's label. A constellation is
 named only while its radius on the canvas is forty pixels or more, and its
 name keeps clear of every label, of the card and of the edge, or is dropped.
-The legend carries their number and the three biggest names on a row of its
-own — «… and N more» for the rest — so it keeps its height. The figures are pinned on the three
+The legend carries a haze's swatch; its constellations are a list under the
+legend — every constellation of the base, ten at the most, the biggest first —
+one row, «Constellations · 10», until its summary opens it into a row of
+buttons that wraps, never a scroll of its own on a page that scrolls. Beside
+it stand the hubs: the eight most linked stars of the base, a title and its
+count of links, «Northern Vessel note 093 · 12», each opening its star and
+flying to it, as a match of the finder does; a base with fewer shows what it
+has, and one with no linked star shows no list and says nothing. The figures are pinned on the three
 graphs: purity over 0.9 on the communities, with twenty to twenty-eight
 communities of twenty stars and more, and over 0.95 on the chains, with one
 community to a chain.
@@ -984,12 +990,29 @@ when there is nowhere to go. The place is in the address —
 `/map/<slug>?star=<path>&near=1&hop=1` — written in place as the Board's table
 writes its queries, read on load and on popstate: on load the reader opens at
 once and the flight waits for the graph's rest, and a star the base no longer
-draws is dropped. A constellation in the legend is a button — the three the
-legend names: it frames the constellation and lights its stars, the rest
-dimmed, its own name left to the legend alone, until `All` or Esc. `/` focuses
+draws is dropped. A constellation of the legend's list is a button: it frames
+the constellation and lights its stars, the rest dimmed, until `All` or Esc.
+`/` focuses
 the finder when no field has the focus; Esc clears a constellation, then the
-hops, then the query. No request is made by any of it: the finder, the trail
+hops, then the query, then the kinds. No request is made by any of it: the finder, the trail
 and the constellations read what the page holds.
+**A kind in the legend is a filter.** Each kind's swatch is a button, and a
+pressed one — `All kinds` when no kind is — sits on the accent wash in the
+accent's colour, as a pressed segment of the controls beside the legend, its
+dot keeping its own: pressed,
+the stars of the other kinds are dimmed to a tenth, as a search leaves them,
+and the lines among the stars kept stay as they were; several kinds stand
+pressed at once, and `All kinds`, Esc — when nothing else holds it — or the
+last kind pressed again let them go. The search's mask and the kinds' are one
+mask by the time the scene and the flat Map take it: a hover, an opened star's
+hops and a constellation chosen keep their rule over it as over a search — the
+lit set is what all of them keep, and the choice's own is never dimmed. The
+set is in the address, `kind=Note,Decision`, read on load and on popstate, a
+kind the base lacks dropped; the flat Map takes the same mask and its view
+does not move; the list under the canvas follows the filter, its caption says
+which kinds stand pressed, and so does the canvas's accessible name. The
+finder lists what the query finds whatever the kinds pressed, and a star
+opened from it is lit as an opened star is.
 **A galaxy shows itself around.** At rest, with nothing opened — no star, no
 constellation, no search — and the pointer off the canvas, the galaxy turns
 about the centre of its linked stars, one turn in four minutes, until the
