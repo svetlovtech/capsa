@@ -565,6 +565,8 @@ function ReviewBundle({ slug, reason, list, onPick, onList, canMark }) {
   // source was written since the page was read does the same, saying so over the list.
   const marked = () => {
     setMarking(null)
+    // A mark saved after a refused one: the conflict the page showed is of nothing that stands.
+    setMarkError(null)
     refresh()
   }
   const stale = () => {
