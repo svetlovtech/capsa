@@ -1090,17 +1090,43 @@ changed nothing, a kind the feed does not carry, an import's concepts (an import
 is one `bundle.import` row), and a lone hour of searches, which draws no line.
 
 **The replay** (`/replay`, `/replay/<slug>`). Activity's third screen: `/admin/replay`
-lists the bundles, and `/admin/replay/<slug>` plays one. It answers «how does the
-memory work» by playing a bundle's logs as events over the map's stars.
+is the gallery — every base a card with a still of its own galaxy, the whole card
+the way into its replay, the bases as a list under it — and `/admin/replay/<slug>`
+plays one. It answers «how does the memory work» by playing a bundle's logs as
+events over the base's galaxy.
+
+The field is the still's, as the gallery's card and the 3D view show it: the
+link graph's stars — and a ghost for each concept written in the window and gone
+since — laid out by the house's own layout in the module worker, projected at the
+rest view, the linked stars' ball framed as the 3D view frames it. The stars are
+the still's, each with one soft halo; the lines are the poster's ink, a pixel wide,
+in two bands by depth. The stage is the poster's in both schemes, and the base's
+own sky is on it, its nebulae at their own lightness; the ground is made once for
+a size and a scheme, and a frame draws it as it is. Nothing is laid out in the
+page's thread and nothing is painted at rest.
 
 | what | where it comes from | what is drawn |
 |---|---|---|
-| a star, its lines | the bundle's link graph, as the map draws it | the field at rest before the first event |
-| a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | an orb from the actor's mark to the star; the star is born at its first write |
-| a delete | the change feed: `concept.delete` | the star fades to a hollow ring that stays |
-| a search | the query log: `created_at`, `hits`, `results` | an orb from the asking token's mark to the centre; there the concepts its row kept light up in their order, the first brightest and the longest |
+| a star, its lines | the bundle's link graph | the field at rest, seen from the rest view |
+| a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | a comet from the actor's mark to the star: a head in the actor's colour, a tail fading behind it; the star flares as the comet lands — it swells and a ring leaves it — and is born at its first write, growing from nothing |
+| a delete | the change feed: `concept.delete` | a comet, then the star shrinks to nothing and leaves its hollow ring |
+| a search | the query log: `created_at`, `hits`, `results` | a comet from the asking token's mark to the centre — where the rest view's camera looks; a pulse leaves it, and there the concepts its row kept light up in their order, the first brightest and the longest, each with its ray and its ring |
 | a task's row, an import | the change feed | the list alone |
 
+- An event is drawn to be seen over the galaxy: a comet's head is three and a
+  half pixels, a flare's ring travels from the star to five radii and ten pixels
+  beyond it, and a star the frame has written keeps its halo at three times its
+  alpha, cooling to one over the eight events after — where the memory was written
+  lately reads warm. The glow is the frame's, not the clock's: a step back or a
+  jump shows what the frame says.
+- The screen opens on the frame before the first event: the counters at zero and
+  the scrubber at its left end. Play plays from the first event.
+- While the page stands and nothing moves, the field turns about the linked
+  stars' centre, one turn in four minutes, until the first input — the pointer
+  over the canvas, a key of it or a control — and then it stays still; «Turn»
+  starts it again. The pointer does not turn the field: a star under it stands
+  still to be read and clicked. Under reduced motion it never turns, and the
+  button is not there.
 - The clock walks the events, not the hours: the frame is «the memory after event
   k», and the date beside the scrubber is that event's.
 - No model is called and no embeddings are read. A query's text is never kept by

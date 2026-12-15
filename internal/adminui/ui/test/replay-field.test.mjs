@@ -1,0 +1,135 @@
+// The Replay's field, pure: the glow of a star by its frame, the frame the
+// screen opens on, the turn's angle, a comet's tail, the pulse at the centre
+// and the hit test on the places the still projected. Run by `npm test`.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { BIRTH, COOL, DELETE, FLARE, OPEN, PULSE_FROM, PULSE_TO, RING_ALPHA, TAIL, TURN_MS, WARM, WRITE, flareOf, glowOf, hitAt, pulseOf, ringOf, tailOf, turnOf, warmthOf } from '../src/replay-field.js'
+import { VIEW_ELEVATION } from '../src/graph3d/view.js'
+import { REST } from '../src/graph3d/still.js'
+import { applyEvent, newFrame, resetFrame } from '../src/replay-data.js'
+
+const near = (a, b, what = '') => assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)), `${what}${a} is not ${b}`)
+
+// A bundle of four stars: two written in the window, one deleted after its
+// write, one the log has no row for; a search among the writes.
+const star = (path) => ({ path, type: 'Note', title: '', status: 'stable', chunks: 1, version: 1 })
+function model() {
+  const nodes = [star('a'), star('b'), star('c'), star('d')]
+  const events = [
+    { kind: 'write', star: 0, version: 2 },
+    { kind: 'write', star: 1, version: 2 },
+    { kind: 'write', star: 2, version: 3 },
+    { kind: 'delete', star: 2 },
+    { kind: 'row', path: '', feed: 'bundle.import' },
+    { kind: 'search', results: 3, hits: [0, 3] },
+    { kind: 'write', star: 1, version: 3 },
+    { kind: 'row', path: '', feed: 'task.claim' },
+    { kind: 'row', path: '', feed: 'task.renew' },
+  ]
+  return { nodes, events, born: new Int32Array([0, 1, 2, -1]) }
+}
+const frameAfter = (m, k) => resetFrame(m, newFrame(m), k)
+
+test('the glow of a star is its frame\'s: none before its first write, three at its last write, cooling by eighths over the eight events after, one beyond', () => {
+  assert.equal(glowOf(-1, 0), 1)
+  assert.equal(glowOf(-1, 50), 1)
+  assert.equal(glowOf(3, 3), WARM, 'at its last write')
+  for (let since = 0; since <= COOL; since++) near(glowOf(10, 10 + since), WARM - (WARM - 1) * (since / COOL), `after ${since} events: `)
+  near(glowOf(10, 10 + 1), 2.75, 'an eighth of the way cool after one event')
+  assert.equal(glowOf(10, 10 + COOL + 1), 1)
+  assert.equal(glowOf(10, 10 + 500), 1)
+  // Over a bundle: the stars glow as the frame says, whatever way the clock came there.
+  const m = model()
+  const out = new Float32Array(4)
+  const at = (k) => [...warmthOf(frameAfter(m, k), out)]
+  assert.deepEqual(at(OPEN), [1, 1, 1, 1], 'nothing written yet')
+  assert.deepEqual(at(0), [WARM, 1, 1, 1], 'a written; b, c not yet born; d before the log')
+  assert.deepEqual(at(1), [WARM - 0.25, WARM, 1, 1])
+  assert.deepEqual(at(3), [WARM - 0.75, WARM - 0.5, 1, 1], 'c is deleted: its hollow ring does not glow')
+  assert.deepEqual(at(6), [WARM - 1.5, WARM, 1, 1], 'b written again: warm again')
+  assert.deepEqual(at(7), [WARM - 1.75, WARM - 0.25, 1, 1], 'seven events after the first write, one after the second')
+  assert.deepEqual(at(8), [WARM - 2, WARM - 0.5, 1, 1], 'eight events after: cool')
+  assert.deepEqual(at(OPEN), [1, 1, 1, 1], 'a step back is the frame\'s')
+  assert.equal(out.length, 4, 'written into the array it is given')
+})
+
+test('the screen opens on the frame before the first event: its counters at zero and the stars the log has no row for', () => {
+  const m = model()
+  const frame = frameAfter(m, OPEN)
+  assert.equal(OPEN, -1)
+  assert.deepEqual(frame.counts, { writes: 0, searches: 0, empty: 0 })
+  assert.equal(frame.k, -1, 'no event is stepped')
+  assert.deepEqual([...frame.visible], [0, 0, 0, 1])
+  // And play from there steps the first event.
+  applyEvent(m, frame, m.events[0])
+  assert.equal(frame.counts.writes, 1)
+  assert.equal(frame.visible[0], 1)
+})
+
+test('the field turns once in four minutes, about the rest view, and the function is pure', () => {
+  assert.equal(TURN_MS, 240000)
+  assert.deepEqual(turnOf(0), REST)
+  assert.deepEqual(turnOf(TURN_MS), REST, 'a whole turn is the rest view')
+  assert.deepEqual(turnOf(-5), REST, 'and so is a time before the turn began')
+  const quarter = turnOf(TURN_MS / 4)
+  near(quarter[0], Math.PI / 2)
+  near(quarter[1], VIEW_ELEVATION)
+  const half = turnOf(TURN_MS / 2)
+  near(half[0], Math.PI, 1e-9)
+  assert.deepEqual(turnOf(TURN_MS / 4), quarter, 'asked again, the same angle')
+  assert.notEqual(turnOf(TURN_MS / 4), quarter, 'and a new array each time')
+})
+
+test('a comet\'s tail begins a quarter of the way behind its head, and at the start while the head has not gone that far', () => {
+  assert.equal(TAIL, 0.25)
+  assert.deepEqual(tailOf(1, 0, 0, 10, 20), [7.5, 15])
+  assert.deepEqual(tailOf(0.5, 0, 0, 10, 20), [2.5, 5])
+  assert.deepEqual(tailOf(0.1, 0, 0, 10, 20), [0, 0])
+  assert.deepEqual(tailOf(0, 4, 6, 10, 20), [4, 6])
+  assert.deepEqual(tailOf(2, 0, 0, 10, 20), [7.5, 15], 'past the end is the end')
+})
+
+test('a star swells and returns over a write, grows from nothing at a birth and shrinks to nothing at a delete; its ring travels out and fades', () => {
+  assert.equal(FLARE, 0.4)
+  assert.equal(flareOf(WRITE, 0), 1)
+  near(flareOf(WRITE, 0.5), 1.4, 'a write swells to 1.4 radii')
+  assert.equal(flareOf(WRITE, 1), 1)
+  assert.equal(flareOf(BIRTH, 0), 0)
+  assert.equal(flareOf(BIRTH, 1), 1)
+  assert.ok(flareOf(BIRTH, 0.5) > 0.5, 'a birth grows the sooner for it')
+  assert.equal(flareOf(DELETE, 0), 1)
+  assert.equal(flareOf(DELETE, 1), 0)
+  assert.equal(flareOf(0, 0.3), 1, 'no change is no multiplier')
+  assert.equal(RING_ALPHA, 0.8)
+  assert.deepEqual(ringOf(3, 0), { r: 3, alpha: RING_ALPHA })
+  near(ringOf(3, 1).r, 3 + 5 * 3 + 10, 'to five radii and ten pixels beyond')
+  assert.equal(ringOf(3, 1).alpha, 0)
+  near(ringOf(12, 0.5).r, 12 + (5 * 12 + 10) / 2)
+})
+
+test('the pulse at the centre reaches from four pixels to twenty-four in 500 ms', () => {
+  assert.equal(PULSE_FROM, 4)
+  assert.equal(PULSE_TO, 24)
+  assert.equal(pulseOf(0), 4)
+  assert.equal(pulseOf(250), 14)
+  assert.equal(pulseOf(500), 24)
+  assert.equal(pulseOf(900), 24, 'and stays at its reach')
+})
+
+test('the star under a point is the nearest within its radius and the pad; a star not drawn, or behind the camera, is not found', () => {
+  // x, y, the radius and the distance from the camera, a star.
+  const screen = new Float32Array([10, 10, 2, 50, 20, 20, 5, 50, 100, 100, 3, 50, 140, 140, 8, -1, 180, 180, 3, 50])
+  const seen = new Uint8Array([1, 1, 1, 1, 0])
+  assert.equal(hitAt(screen, 11, 11, seen), 0)
+  assert.equal(hitAt(screen, 23, 23, seen), 1)
+  assert.equal(hitAt(screen, 15, 15, seen), 0, 'two as near: the lower index')
+  assert.equal(hitAt(screen, 18, 18, seen), 1, 'the nearer of two, one alone within reach')
+  assert.equal(hitAt(screen, 101, 101, seen), 2)
+  assert.equal(hitAt(screen, 50, 50, seen), -1, 'empty space')
+  assert.equal(hitAt(screen, 141, 141, seen), -1, 'behind the camera is nowhere')
+  assert.equal(hitAt(screen, 181, 181, seen), -1, 'not seen is not under the pointer')
+  assert.equal(hitAt(screen, 28, 28, seen), -1, 'outside the radius, the floor and the pad')
+  assert.equal(hitAt(screen, 26, 26, seen), -1, 'a hair outside the reach')
+  assert.equal(hitAt(screen, 26, 26, seen, 1), 1, 'one pixel more, as a click is given')
+  assert.equal(hitAt(screen, 181, 181, null), 4, 'with nothing unseen every star is asked')
+})
