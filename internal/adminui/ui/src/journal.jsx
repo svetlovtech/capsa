@@ -7,14 +7,17 @@
 // from the head while the tab is shown; off, nothing is asked. The route
 // stores no argument, no query's text and no body, and the screen asks for
 // none: what a row holds is identifiers, and what the accounts changed is
-// the feed's audit rows.
+// the feed's audit rows. The one concept a call read is a row's key
+// (`target`, `slug/path`): its path is shown in the column of the call, a
+// way to the concept — an identifier, never an argument.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
+import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, windowSince } from './journal-data.js'
+import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, targetOf, windowSince } from './journal-data.js'
 import './journal.css'
 
 const POLL_MS = 5000
@@ -71,7 +74,13 @@ function OutcomeCell({ status }) {
   )
 }
 
-function Row({ row }) {
+// Row is one call. In the column of the call, under the tool's name or the
+// route's pattern, the path of the concept the call read — where the row
+// keeps one — is a link to the concept: the bundle and each segment of the
+// path encoded on its own, the path a text node. A row that read none shows
+// the name alone, and a key that is not one links nothing.
+export function Row({ row }) {
+  const read = targetOf(row.target)
   return (
     <tr>
       <td className="nowrap">
@@ -80,7 +89,10 @@ function Row({ row }) {
       <td>
         <span className="chip">{row.kind}</span>
       </td>
-      <td className="mono">{row.name || '—'}</td>
+      <td className="mono journal-name">
+        {row.name || '—'}
+        {read && <Link className="journal-target" to={browseTo(read.slug, read.path)}>{read.path}</Link>}
+      </td>
       <td className="mono">{row.actor || '—'}</td>
       <td className="mono">
         {row.bundle ? <Link to={`/browse/${encodeURIComponent(row.bundle)}`}>{row.bundle}</Link> : '—'}

@@ -49,11 +49,16 @@ import BoardTable, { ViewControl } from '../../src/board-table.jsx'
 import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
+import { Row as JournalRow } from '../../src/journal.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
+}
+// A row of the Journal, as the screen draws it; no effect runs.
+export function journalRow(row) {
+  return renderToString(createElement(JournalRow, { row })).replaceAll('<!-- -->', '')
 }
 // A card of the gallery with the read and the layout the test gives it; no effect runs.
 export function galleryCard(read, layout, given = true) {
@@ -169,6 +174,37 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(bundle.fallback('lost'), /The graphics context was lost; the flat map is drawn instead\./)
   assert.match(bundle.fallback('chunk'), /The graph could not be loaded; the flat map is drawn instead\./)
   assert.equal(bundle.fallback(null), '')
+  // A row of the Journal: a call that read one concept shows the path of the concept in the
+  // column of the call, a way to the concept — the bundle and each segment of the path encoded
+  // on its own — under the call's name. The names, the paths and the actors below are invented.
+  const oneCall = (extra) => ({ seq: 7, at: '2026-12-15T19:00:00Z', kind: 'tool', name: 'memory_get', actor: 'agent', bundle: 'notes', status: 'answered', ms: 12, ...extra })
+  const withTarget = bundle.journalRow(oneCall({ target: 'notes/dir/one' }))
+  assert.match(withTarget, /<td class="mono journal-name">memory_get<a href="\/admin\/browse\/notes\/dir\/one" class="journal-target">dir\/one<\/a><\/td>/)
+  // A route's call is the same, for a concept that is not stored too — its 404 is a request — and
+  // a path with a space and a letter outside ASCII reaches the concept as each segment's own.
+  const byRoute = bundle.journalRow(oneCall({ kind: 'api', name: 'GET /api/v1/bundles/{slug}/concepts/{path}', status: '404', target: 'notes/a b/два' }))
+  assert.match(byRoute, /<td class="mono journal-name">GET \/api\/v1\/bundles\/\{slug\}\/concepts\/\{path\}<a href="\/admin\/browse\/notes\/a%20b\/%D0%B4%D0%B2%D0%B0" class="journal-target">a b\/два<\/a><\/td>/)
+  // The path is a text node: markup in what came is escaped, never an element.
+  assert.match(bundle.journalRow(oneCall({ target: 'notes/<b>one</b>' })), /class="journal-target">&lt;b&gt;one&lt;\/b&gt;<\/a>/)
+  // A call that read none — a search, a write — and a key that is not one show the name alone:
+  // nothing of a target is in the cell. The bundle's own way is the Base column's still.
+  for (const [name, extra] of [
+    ['memory_search', {}],
+    ['memory_put', { status: 'refused' }],
+    ['memory_get', { target: '' }],
+    ['memory_get', { target: 'notes' }],
+  ]) {
+    const without = bundle.journalRow(oneCall({ name, ...extra }))
+    assert.match(without, new RegExp(`<td class="mono journal-name">${name}</td>`), `${name}: the name alone`)
+    assert.doesNotMatch(without, /journal-target/)
+    assert.match(without, /<td class="mono"><a href="\/admin\/browse\/notes">notes<\/a><\/td>/)
+  }
+  // The target is a line of its own under the name, as wide as its text: the rest of the cell is
+  // not the link's.
+  const journalCss = readFileSync(path.join(ui, 'src', 'journal.css'), 'utf8')
+  assert.match(journalCss, /\.journal-target \{\n  display: block;\n  width: fit-content;\n  max-width: 100%;\n/)
+  // Nothing of it is an inline style: the policy has no unsafe-inline.
+  for (const html of [withTarget, byRoute]) assert.doesNotMatch(html, /\sstyle=/)
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A
   // layout that failed says «Not drawn» alone: a worker's message is not shown.

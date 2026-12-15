@@ -73,3 +73,17 @@
 .journal-section > .filters {
   margin-bottom: var(--space-3);
 }
+
+/* The path of the concept a call read, under the call's name in the column of
+   the call: a target on its own line — as wide as its text and no wider, so
+   the rest of the cell is not the link's — at least 24px high, the padding
+   taken back by the margin so the line's place is the text's. A long path
+   breaks where it must inside the cell. */
+.journal-target {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: calc(-1 * var(--space-1)) 0;
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
