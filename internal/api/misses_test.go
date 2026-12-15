@@ -25,6 +25,17 @@ type missWord struct {
 	Times      int    `json:"times"`
 }
 
+// attempts is the counts by attempt of the answer, as the route names them.
+type attempts struct {
+	Searches  int     `json:"searches"`
+	Empty     int     `json:"empty"`
+	Weak      int     `json:"weak"`
+	EmptyRate float64 `json:"empty_rate"`
+	WeakRate  float64 `json:"weak_rate"`
+	Recovered int     `json:"recovered"`
+	WeakBy    string  `json:"weak_by"`
+}
+
 // misses is the list's answer, as the route names it.
 type misses struct {
 	Days       int        `json:"days"`
@@ -35,6 +46,7 @@ type misses struct {
 	Empty      int        `json:"empty"`
 	Weak       int        `json:"weak"`
 	Words      int        `json:"words"`
+	Attempts   attempts   `json:"attempts"`
 	Rows       []missWord `json:"rows"`
 	NextCursor string     `json:"next_cursor"`
 }
@@ -74,6 +86,9 @@ func TestQueryMissesAnswersTheList(t *testing.T) {
 	assert.Equal(t, 5, out.Empty, "the searches behind the empty lines, not the lines")
 	assert.Equal(t, 1, out.Weak)
 	assert.Equal(t, 3, out.Words, "the lines of the list in the window")
+	// Every ask is a search of its own: the five empty asks and the weak one, their shares at three decimals
+	// of the six searches; nothing was asked again with hits after an empty ask.
+	assert.Equal(t, attempts{Searches: 6, Empty: 5, Weak: 1, EmptyRate: 0.833, WeakRate: 0.167, WeakBy: "low_confidence"}, out.Attempts)
 	assert.Equal(t, []missWord{
 		{Query: "rollback", Bundle: "alpha", Mode: "fts", Tool: "memory_search", Times: 3},
 		{Query: "deploys", Bundle: "alpha", Mode: "fts", Tool: "memory_search", Times: 2},
@@ -87,6 +102,11 @@ func TestQueryMissesAnswersTheList(t *testing.T) {
 	for _, kept := range []string{"token_id", "latency", "hits"} {
 		assert.NotContains(t, raw, kept)
 	}
+	var object struct {
+		Attempts map[string]json.RawMessage `json:"attempts"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &object))
+	assert.ElementsMatch(t, []string{"searches", "empty", "weak", "empty_rate", "weak_rate", "recovered", "weak_by"}, keysOfMap(object.Attempts))
 }
 
 // TestQueryMissesOfAnEmptyWindow: no search in the window is no row, no count and no since.
@@ -118,6 +138,7 @@ func TestQueryMissesReach(t *testing.T) {
 
 	out := missesOf(t, call(t, h, http.MethodGet, "/api/v1/queries/misses", reader, ""))
 	assert.Equal(t, 1, out.Searches, "a search of every base may have asked one outside the list: nobody's here")
+	assert.Equal(t, attempts{Searches: 1, Empty: 1, EmptyRate: 1, WeakBy: "low_confidence"}, out.Attempts, "the counts by attempt are of the caller's reach alone")
 	assert.Equal(t, []missWord{{Query: "in-alpha", Bundle: "alpha", Mode: "fts", Tool: "memory_search", Times: 1}}, out.Rows)
 	assert.Equal(t, http.StatusNotFound, call(t, h, http.MethodGet, "/api/v1/queries/misses?bundle=beta", reader, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, http.MethodGet, "/api/v1/queries/misses?bundle=none", reader, "").status)
@@ -136,6 +157,11 @@ func TestQueryMissesRefusals(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, call(t, h, http.MethodGet, "/api/admin/queries/misses"+path, admin, "").status, path)
 	}
 	assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/queries/misses?days=1&limit=500", admin, "").status, "a bound outside its limits is the nearest one")
+	// The object stands behind the scope the route needed before it: read alone lets a token read it.
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	empty := missesOf(t, call(t, h, http.MethodGet, "/api/v1/queries/misses", reader, ""))
+	assert.Equal(t, attempts{WeakBy: "low_confidence"}, empty.Attempts, "no search in the window: every count and every share zero")
 	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/v1/queries/misses", writer, "").status)
@@ -354,6 +380,15 @@ func TestQueryMissesRefusesACursorOutsideItsWindow(t *testing.T) {
 	assert.Equal(t, anHourAgo, out.Until)
 	assert.Empty(t, out.Rows)
 	assert.Empty(t, out.NextCursor)
+}
+
+// keysOfMap is the names of an object's keys.
+func keysOfMap(m map[string]json.RawMessage) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 // missWords is a page as the words of its rows.

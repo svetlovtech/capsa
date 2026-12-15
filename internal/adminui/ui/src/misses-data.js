@@ -45,6 +45,34 @@ export function joined(pages) {
   return { ...first, next_cursor: pages[pages.length - 1].next_cursor, rows: pages.flatMap((p) => p.rows) }
 }
 
+// attemptLine is the counts by attempt of the answer — its `attempts` — as one line: how many of the
+// window's searches found nothing and how many weakly, their shares of the searches, and the recoveries, a
+// search with hits after an empty ask of the same words, base, tool and mode. Each ask is a search of its
+// own, whatever line its words are a word of: the list's own counts are of the lines. It comes back as
+// parts, a figure and the words after it, so the screen draws each figure as a number and every word of the
+// API as text. A window without a search — and an answer without the counts — has no line.
+export function attemptLine(attempts, days) {
+  if (!attempts || attempts.searches === 0) return []
+  const figure = (n) => n.toLocaleString()
+  const share = (rate) => `${(rate * 100).toFixed(1)} %`
+  const window = attempts.searches === 1 ? ` search in the last ${days} days · ` : ` searches in the last ${days} days · `
+  return [
+    { figure: figure(attempts.searches), words: window },
+    { figure: figure(attempts.empty), words: ` found nothing (${share(attempts.empty_rate)}) · ` },
+    { figure: figure(attempts.weak), words: ` answered weakly (${share(attempts.weak_rate)}) · ` },
+    { figure: figure(attempts.recovered), words: ' answered again with hits after an empty ask' },
+  ]
+}
+
+// sentence is a line of parts as one reads it.
+export function sentence(parts) {
+  return parts.map((part) => part.figure + part.words).join('')
+}
+
+// MISS_CAVEAT is what a recovery does not prove: the sentence the screen carries under the counts when
+// they hold one.
+export const MISS_CAVEAT = 'A later result can reflect changed filters and does not prove relevance.'
+
 // The way from Today's card to Search: the words wait in the page's memory
 // until the screen mounts and takes them.
 let waiting = null

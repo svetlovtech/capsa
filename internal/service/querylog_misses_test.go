@@ -85,6 +85,34 @@ func TestMissEndIsTheReadsInstantRoundedUp(t *testing.T) {
 	assert.Zero(t, end.Nanosecond()%int(millisecond), "an instant on the log's millisecond")
 }
 
+// TestAttemptsOf: the counts by attempt with their shares — at three decimals, and zero over a denominator of
+// zero — and the signal named as what weak is. The counts come from the store: here a sequence of one key is
+// what the store answers for it.
+func TestAttemptsOf(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   store.QueryAttempts
+		want QueryAttempts
+	}{
+		{name: "empty, then hits: one empty ask, one recovery", in: store.QueryAttempts{Searches: 2, Empty: 1, Recovered: 1},
+			want: QueryAttempts{Searches: 2, Empty: 1, EmptyRate: 0.5, Recovered: 1, WeakBy: weakBySignal}},
+		{name: "hits, then empty: the same empty ask, no recovery", in: store.QueryAttempts{Searches: 2, Empty: 1},
+			want: QueryAttempts{Searches: 2, Empty: 1, EmptyRate: 0.5, WeakBy: weakBySignal}},
+		{name: "empty twice", in: store.QueryAttempts{Searches: 2, Empty: 2},
+			want: QueryAttempts{Searches: 2, Empty: 2, EmptyRate: 1, WeakBy: weakBySignal}},
+		{name: "hits twice", in: store.QueryAttempts{Searches: 2}, want: QueryAttempts{Searches: 2, WeakBy: weakBySignal}},
+		{name: "a weak ask: the share is rounded to three decimals", in: store.QueryAttempts{Searches: 6, Empty: 5, Weak: 1},
+			want: QueryAttempts{Searches: 6, Empty: 5, Weak: 1, EmptyRate: 0.833, WeakRate: 0.167, WeakBy: weakBySignal}},
+		{name: "an empty window: every count and every share zero", in: store.QueryAttempts{}, want: QueryAttempts{WeakBy: weakBySignal}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, attemptsOf(tc.in))
+		})
+	}
+	assert.Zero(t, shareOf(3, 0), "no denominator is no share, never a division")
+	assert.Equal(t, 0.333, shareOf(1, 3))
+}
+
 // theReviewsOwn is the cursor the review of the route made by hand: a window that begins in 2000 and has no
 // end, with a row no line stands after.
 const theReviewsOwn = "eyJkYXlzIjo3LCJmcm9tIjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJhZnRlciI6eyJlbXB0eSI6dHJ1ZSwidGltZXMiOjIxNDc0ODM2NDd9fQ"

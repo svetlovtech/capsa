@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -46,12 +47,32 @@ type QueryMissView struct {
 	LastAt        time.Time `json:"last_at"`
 }
 
+// QueryAttempts is the counts by attempt as the routes answer them: every search of the window and of the
+// caller's reach, each ask of its own — the figure Searches of the list already counts — whatever line its
+// words are a word of. Searches is the denominator. Empty is the asks that answered no hit; Weak is the asks
+// that found something and that the search's own signal marks. EmptyRate and WeakRate are their shares of the
+// denominator, at three decimals, and zero when the denominator is. Recovered is the searches with hits whose
+// previous attempt in the window — the same words, base, tool and mode, by time — was empty, once a search: a
+// later result can reflect changed filters and does not prove relevance. WeakBy names the row's signal that
+// marks an ask weak — the log's low_confidence, never a threshold of this read's; a row logged before the
+// signal was kept is weak by no signal and is not counted weak.
+type QueryAttempts struct {
+	Searches  int     `json:"searches"`
+	Empty     int     `json:"empty"`
+	Weak      int     `json:"weak"`
+	EmptyRate float64 `json:"empty_rate"`
+	WeakRate  float64 `json:"weak_rate"`
+	Recovered int     `json:"recovered"`
+	WeakBy    string  `json:"weak_by"`
+}
+
 // QueryMisses is one read of the list. Days is the window read, and From and Until are its ends, [From, Until):
 // the first page's read takes Until once and fixes it there, and every page after is read in the same window.
 // Since is the oldest row the window holds — nil when it holds none — and says when a retention shorter than the
 // window cut it. Searches is every logged search of the window and of the caller's reach; Empty and Weak are
 // the searches behind the lines of the list, how often each was asked; Words is the count of the list's lines in
-// the window — a page is some of them. NextCursor continues the page; empty at the end.
+// the window — a page is some of them. Attempts is the same window counted by ask, beside the list and its
+// lines. NextCursor continues the page; empty at the end.
 type QueryMisses struct {
 	Days       int             `json:"days"`
 	From       time.Time       `json:"from"`
@@ -61,9 +82,13 @@ type QueryMisses struct {
 	Empty      int             `json:"empty"`
 	Weak       int             `json:"weak"`
 	Words      int             `json:"words"`
+	Attempts   QueryAttempts   `json:"attempts"`
 	Rows       []QueryMissView `json:"rows"`
 	NextCursor string          `json:"next_cursor"`
 }
+
+// weakBySignal is what WeakBy names: the logged search's own signal, kept on the row.
+const weakBySignal = "low_confidence"
 
 // missCursorLife is how long a cursor is read: a page is asked for again within the day, and a cursor older
 // than that is one of a window that has moved on.
@@ -130,7 +155,7 @@ func (s *Service) QueryMisses(ctx context.Context, tok *store.Token, days int, b
 		return nil, fmt.Errorf("query misses: %w", err)
 	}
 	out := &QueryMisses{Days: days, From: window.From, Until: window.Until, Since: asked.Since, Searches: asked.Searches, Empty: asked.Empty, Weak: asked.Weak, Words: asked.Words,
-		Rows: make([]QueryMissView, 0, len(asked.Rows))}
+		Attempts: attemptsOf(asked.Attempts), Rows: make([]QueryMissView, 0, len(asked.Rows))}
 	names, err := s.missNames(ctx, asked.Rows)
 	if err != nil {
 		return nil, err
@@ -164,6 +189,23 @@ func (s *Service) missNames(ctx context.Context, rows []store.QueryMiss) (map[st
 	}
 	names, err := s.repo.BundleSlugs(ctx, ids)
 	return names, wrap("the names of the bases", err)
+}
+
+// attemptsOf is the counts by attempt with their shares of the searches: at three decimals, and zero over a
+// denominator of zero — an empty window.
+func attemptsOf(a store.QueryAttempts) QueryAttempts {
+	return QueryAttempts{
+		Searches: a.Searches, Empty: a.Empty, Weak: a.Weak, Recovered: a.Recovered,
+		EmptyRate: shareOf(a.Empty, a.Searches), WeakRate: shareOf(a.Weak, a.Searches), WeakBy: weakBySignal,
+	}
+}
+
+// shareOf is a count's share of the denominator, rounded to three decimals.
+func shareOf(part, whole int) float64 {
+	if whole == 0 {
+		return 0
+	}
+	return math.Round(1000*float64(part)/float64(whole)) / 1000
 }
 
 // missesDays is the window asked for: 0 the default, anything outside its bounds refused.
