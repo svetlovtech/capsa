@@ -25,7 +25,7 @@ import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
-import { HOPS, alightOf, lightOf, matchesOf, newTrail, placeSearch, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
+import { HOPS, alightOf, lightOf, matchesOf, newTrail, placeSearch, prunedPlace, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { communitiesOf } from './graph3d/communities.js'
 import { captionOf, hubsOf, listOf, maskOf, matchOf, saidOf, sentences } from './graph3d/legend.js' // the kinds the legend keeps pressed, the hubs and the constellations it lists
@@ -492,6 +492,11 @@ function StarMap({ slug }) {
   const pendingClick = useRef(null)
   const bump = () => setStamp((n) => n + 1)
   const placeRef = useRef(place)
+  // pruned is a place as the base keeps it once its graph is there — a star
+  // it does not draw and a kind it lacks are dropped, the two together; a
+  // ref, for the popstate reader, which must ask of the graph as it stands.
+  const pruned = useRef((place) => place)
+  pruned.current = (place) => (g ? prunedPlace(place, nodes) : place)
   const trailRef = useRef(trail)
   const constellationRef = useRef(constellation)
   const queryRef = useRef(query)
@@ -737,12 +742,17 @@ function StarMap({ slug }) {
     }
   })
   // The address is read again on popstate, and the star it names is flown to.
+  // The graph does not change there, so a star the base does not draw and a
+  // kind it lacks are dropped as the address is read.
   useEffect(() => {
     const onPop = () => {
       const before = placeRef.current.star
-      const next = readPlace(window.location.search)
-      placeRef.current = next
-      setPlace(next)
+      const read = readPlace(window.location.search)
+      const next = pruned.current(read)
+      if (next === read) {
+        placeRef.current = next
+        setPlace(next)
+      } else writePlace(next)
       if (next.star && next.star !== before) flyTo(next.star)
     }
     window.addEventListener('popstate', onPop)
@@ -754,18 +764,13 @@ function StarMap({ slug }) {
     if (kind === 'near' && g && !near) readNear()
   }, [kind, g, near])
   // A star the base no longer draws, and a kind it lacks, are dropped from
-  // the address.
+  // the address when the graph comes or changes — the two together, in one
+  // write: dropping one alone would leave the other until the graph changed.
   useEffect(() => {
-    const here = placeRef.current
     if (!g) return
-    const star = here.star
-    const pressed = here.kinds ?? []
-    if (star && !nodes.some((n) => n.path === star)) {
-      writePlace({ star: '' })
-      return
-    }
-    const kept = pressed.filter((k) => nodes.some((n) => n.type === k))
-    if (kept.length !== pressed.length) writePlace({ kinds: kept })
+    const here = placeRef.current
+    const next = prunedPlace(here, nodes)
+    if (next !== here) writePlace(next)
   }, [g, nodes])
   // `/` focuses the finder when no field has the focus; Esc clears the choice
   // — a constellation, then the hops — then the query, then the kinds. The
