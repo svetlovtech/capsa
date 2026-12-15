@@ -118,6 +118,7 @@ attribute vec3 iColor;
 attribute float iSize;
 attribute float iLit;
 uniform float uFit;
+uniform mat4 uRest; // the camera's view at the rest view
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vLit;
@@ -129,14 +130,16 @@ void main() {
   vUv = position.xy;
   vColor = iColor;
   vLit = iLit;
-  vDim = clamp(1.3 - 0.5 * (-mv.z) / uFit, 0.35, 1.0);
-  // A haze stays a faint nebula of the ground at every distance: its quad
-  // covers the stage inversely as the square of the camera's distance, so
-  // within half the fitted distance its light falls as the square — whole
-  // where the rest view's hazes stand, a whisper near at hand, never the
-  // ground itself.
-  float atHand = clamp((-mv.z) / (0.5 * uFit), 0.0, 1.0);
-  vDim *= atHand * atHand;
+  // A haze keeps at most the light it has at the rest view, wherever the
+  // camera stands: at that view whole beyond half the fitted distance and as
+  // the square of its depth nearer (view.js' hazeLight says it); and nearer
+  // than its rest place the quad covers more of the stage, so its light is
+  // spread over it as the square of the depths — a faint nebula of the ground
+  // at every distance and under every state, never the ground itself.
+  float rest = -(uRest * vec4(iPos, 1.0)).z;
+  float atHand = clamp(rest / (0.5 * uFit), 0.0, 1.0);
+  float nearer = clamp((-mv.z) / max(rest, 1e-6), 0.0, 1.0);
+  vDim = clamp(1.3 - 0.5 * rest / uFit, 0.35, 1.0) * atHand * atHand * nearer * nearer;
 }`
 const HAZE_FRAGMENT = /* glsl */ `
 varying vec2 vUv;
@@ -284,7 +287,7 @@ export function createGraph(canvas, layer, options) {
   composer.addPass(new RenderPass(scene, camera))
   composer.addPass(bloom)
   composer.addPass(new OutputPass())
-  const uniform = { uFit: { value: 1 }, uAccent: { value: tokens.accent }, uPulse: { value: 0 } }
+  const uniform = { uFit: { value: 1 }, uRest: { value: new THREE.Matrix4() }, uAccent: { value: tokens.accent }, uPulse: { value: 0 } }
   const stars = new THREE.InstancedBufferGeometry()
   stars.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
   stars.setIndex([0, 1, 2, 0, 2, 3])
@@ -410,6 +413,24 @@ export function createGraph(canvas, layer, options) {
   // selected one.
   const focusOf = () => (hovered >= 0 ? hovered : selected)
 
+  // The pointer: a hover is the star under it, a click without a drag opens it.
+  // Its last place on the canvas is kept: a camera moved by the engine — a
+  // glide, a fit — moves the stars under a pointer that did not move, and the
+  // hover is read again there (rehover), so no star stays hovered that is not
+  // under the pointer and the hubs are named again when none is.
+  let pointer = null
+  let down = null
+  const hoverAt = (i) => {
+    if (i === hovered) return
+    hovered = i
+    relight()
+    relabel()
+    options.onHover(i)
+  }
+  const rehover = () => {
+    if (!pointer || !atRest || !n) return
+    hoverAt(starAt(screen, pointer.x, pointer.y, match))
+  }
   // projectAll writes the screen's places and the lines' ends from where the
   // camera stands.
   const projectAll = () => {
@@ -568,6 +589,8 @@ export function createGraph(canvas, layer, options) {
         glide = null
         curtain.end()
         showLayer()
+        projectAll() // the labels are placed by the view the glide ends in
+        rehover()
         relabel()
       }
     } else if (selected >= 0 && motionOn) pulse = 0.5 - 0.5 * Math.cos((t * 2 * Math.PI) / PULSE_MS)
@@ -657,6 +680,10 @@ export function createGraph(canvas, layer, options) {
       offset.setLength(fit)
       camera.position.copy(controls.target).add(offset)
       controls.update()
+      // The rest view is where the camera stands now: a haze keeps the light
+      // it has from here wherever the camera is flown.
+      camera.updateMatrixWorld()
+      uniform.uRest.value.copy(camera.matrixWorldInverse)
     }
   }
 
@@ -867,6 +894,7 @@ export function createGraph(canvas, layer, options) {
     if (!atRest) controls.target.set(0, 0, 0)
     refit(false, ball())
     projectAll()
+    rehover()
     relabel()
     need()
   }
@@ -953,7 +981,6 @@ export function createGraph(canvas, layer, options) {
     need()
   })
   // The pointer: a hover is the star under it, a click without a drag opens it.
-  let down = null
   canvas.addEventListener('pointerdown', (e) => {
     // Shift makes the left button pan, as the right one does.
     controls.mouseButtons.LEFT = e.shiftKey ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
@@ -962,14 +989,9 @@ export function createGraph(canvas, layer, options) {
   canvas.addEventListener('pointermove', (e) => {
     if (down || e.pointerType === 'touch' || !atRest) return
     const rect = canvas.getBoundingClientRect()
-    const i = starAt(screen, e.clientX - rect.left, e.clientY - rect.top, match)
-    if (i !== hovered) {
-      hovered = i
-      relight()
-      relabel()
-      options.onHover(i)
-      need()
-    }
+    pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+    hoverAt(starAt(screen, pointer.x, pointer.y, match))
+    need()
   })
   canvas.addEventListener('pointerup', (e) => {
     if (!down || e.button !== 0) return
@@ -981,6 +1003,7 @@ export function createGraph(canvas, layer, options) {
     options.onOpen(i)
   })
   canvas.addEventListener('pointerleave', () => {
+    pointer = null
     if (hovered >= 0 && !down) {
       hovered = -1
       relight()

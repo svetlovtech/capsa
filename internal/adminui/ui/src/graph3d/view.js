@@ -162,6 +162,19 @@ export function framedDistance(radius, width, height, fov = FOV, framed = FRAMED
   return (Math.max(radius, 1) * (height / Math.max(1, Math.min(width, height)))) / (half * framed)
 }
 
+// hazeLight is what a haze is drawn at, as its vertex shader says: the light
+// it has at the rest view — the depth it stands at from the camera's place
+// there — whole beyond half the fitted distance and as the square nearer; and
+// nearer than its rest place, the share of it by the square of the depths:
+// the quad covers more of the stage, and its light is spread over it, never
+// grown. At the rest view the two depths are one and the light is as it was.
+export function hazeLight(depth, rest, fit) {
+  const atRest = Math.min(1, Math.max(0.35, 1.3 - (0.5 * rest) / fit))
+  const atHand = Math.min(1, Math.max(0, rest / (0.5 * fit)))
+  const nearer = Math.min(1, Math.max(0, depth / Math.max(rest, 1e-6)))
+  return atRest * atHand * atHand * nearer * nearer
+}
+
 // limitsOf are the camera's near and far planes, and the nearest and the
 // farthest the controls bring it, about the fitted distance.
 export const limitsOf = (fit) => ({

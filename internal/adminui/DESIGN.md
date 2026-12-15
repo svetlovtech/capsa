@@ -885,10 +885,13 @@ quad at the centre of its stars, a third beyond the farthest, tinted at the
 sky's hue turned by the golden angle a rank — drawn under the lines and the
 stars, under the bloom's threshold: whole, under a search at the share of its
 stars that match, out under an opened star's hops and, under a constellation
-chosen, its own alone. A haze stays a faint nebula of the ground at every
-distance, never the ground itself: its quad covers the stage inversely as the
-square of the camera's distance, so within half the fitted distance its light
-falls as the square — whole where the rest view's hazes stand. At rest, after the hubs, the six biggest are named by their hub —
+chosen, its own alone. A haze keeps at most the light it has at the rest view,
+wherever the camera stands and under every state of the hops: whole where the
+rest view's hazes stand and as the square of its depth nearer; flown nearer
+than its rest place, its quad covers more of the stage and its light is spread
+over it as the square of the depths — a faint nebula of the ground, never the
+ground itself. A hover is read again when the engine moves the camera under a
+pointer that did not move. At rest, after the hubs, the six biggest are named by their hub —
 its title and its count of stars, «Deploy · 12» — beside the outermost of
 their stars, the one farthest from the centre of the linked stars, on the side
 away from it, as an atlas writes its figures at the rim: the core is the
