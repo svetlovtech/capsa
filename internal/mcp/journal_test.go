@@ -155,6 +155,32 @@ func TestJournalKeepsTheKeyOfTheConceptAGetFound(t *testing.T) {
 	}
 }
 
+// journalTokenShaped is a concept's name with a token's shape — the prefix and the 32 URL-safe characters of
+// a value — and is no token.
+const journalTokenShaped = "sk-capsa-" + "aB3-aB3-aB3-aB3-aB3-aB3-aB3-aB3"
+
+// TestAConceptStoredUnderANameThatSpellsATokenKeepsThatKey: no rule of a key judges a name by what it spells,
+// so a concept can be stored under a name with a token's shape, and memory_get's row keeps that key as it
+// keeps any found concept's — the concept's own name, as the store holds it and as the read's answer gives
+// it. The journal reads no token but its id and name: the value that made the call is in no column, and a
+// token's value sent as the path of a concept that is not stored is kept nowhere (above).
+func TestAConceptStoredUnderANameThatSpellsATokenKeepsThatKey(t *testing.T) {
+	f := newFixture(t)
+	writer := f.endpoint(t, f.plain[tokenWriter])
+	reader := f.endpoint(t, f.plain[tokenReader])
+	writer.must(putTool.Name, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":"---\ntype: Note\n---\nbody\n"}`, journalTokenShaped+".md"))
+	got := reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalTokenShaped))
+	assert.Equal(t, journalTokenShaped, got[keyPath], "the read's answer names the concept by its key")
+
+	zero := int64(0)
+	page, err := f.svc.JournalPage(t.Context(), &zero, "", "", "", 10)
+	require.NoError(t, err)
+	require.Len(t, page.Journal, 2, "the write and the read")
+	assert.Empty(t, page.Journal[0].Target, "a write keeps no key: the change feed's")
+	assert.Equal(t, store.JournalAnswered, page.Journal[1].Status)
+	assert.Equal(t, journalBundle+"/"+journalTokenShaped, page.Journal[1].Target, "the key is the concept's own name, as the store holds it")
+}
+
 // touchCounter counts the writes of a token's last use the store is asked for.
 type touchCounter struct {
 	store.Store

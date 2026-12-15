@@ -160,6 +160,38 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/journal?since=0", restricted, "").status)
 }
 
+// journalTokenShaped is a concept's name with a token's shape — the prefix and the 32 URL-safe characters of
+// a value — and is no token.
+const journalTokenShaped = "sk-capsa-" + "aB3-aB3-aB3-aB3-aB3-aB3-aB3-aB3"
+
+// TestAConceptStoredUnderANameThatSpellsATokenKeepsThatKey: no rule of a key judges a name by what it spells,
+// so a concept can be stored under a name with a token's shape, and the GET of its file on either door keeps
+// that key as it keeps any found concept's — the concept's own name, as the store holds it. The journal reads
+// no token but its id and name: the value that made the call is in no column, and a token's value sent as
+// the path of a concept that is not stored is kept nowhere (above).
+func TestAConceptStoredUnderANameThatSpellsATokenKeepsThatKey(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	admin, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
+	file := "/concepts/" + journalTokenShaped + ".md"
+	assert.Equal(t, http.StatusCreated, call(t, h, http.MethodPut, "/api/v1/bundles/"+slugOps+file, admin, `{"content":"---\ntype: Note\n---\nbody\n"}`).status)
+	for _, door := range []string{"/api/v1", "/api/admin"} {
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, door+"/bundles/"+slugOps+file, admin, "").status, door)
+	}
+	var page journalView
+	rows := call(t, h, http.MethodGet, "/api/admin/journal?since=0&limit=100", admin, "")
+	require.NoError(t, json.Unmarshal([]byte(rows.raw), &page))
+	require.Len(t, page.Journal, 4, "the bundle, the write and the two reads; the journal's own read is no row")
+	for i := range 2 {
+		assert.Empty(t, page.Journal[i].Target, "row %d: a write keeps no key", i)
+	}
+	for i := 2; i < 4; i++ {
+		assert.Equal(t, "200", page.Journal[i].Status)
+		assert.Equal(t, slugOps+"/"+journalTokenShaped, page.Journal[i].Target, "read %d: the key is the concept's own name, as the store holds it", i)
+	}
+}
+
 // cutResponse is a response whose client went away while the answer was being written: every write fails.
 type cutResponse struct {
 	header http.Header

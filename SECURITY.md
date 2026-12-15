@@ -357,12 +357,18 @@ the name. Every sentence of this section is held by a test, in
   found alone, spelled as the bundle's slug and the concept's path are stored
   — never as the client sent them. A concept that is not stored, a refused
   path and a bundle the token may not read write no key: no text a client
-  sends can reach a row, a token's value sent as a path among them. Never a
-  query, a body, another argument or a token's value; a concept's key stands
-  in `target` alone. It is read at `GET /api/admin/journal` by a bearer
-  through the `admin` scope alone, and by a session the rows it may read —
-  its own calls, and every row of a base it owns, the key among them — and
-  kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
+  sends can reach a key, a token's value sent as a path among them. A key is
+  a concept's name as the store holds it — an identifier, as a slug is and
+  as the audit log's paths and the query log's hit keys are — and no rule of
+  a key judges a name by what it spells: a concept stored under a name that
+  spells a token carries it in that name, in the `path` of its read's
+  answer, and a row keeps the key as the answer gave it. Never a query, a
+  body or another argument; and the journal reads no token but its id and
+  name, so the value that authenticated a call is in no column. A concept's
+  key stands in `target` alone. It is read at `GET /api/admin/journal` by a
+  bearer through the `admin` scope alone, and by a session the rows it may
+  read — its own calls, and every row of a base it owns, the key among them —
+  and kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
 - **The audit log records a sign-in by identifiers.** `session.login` names the
   user as `user:<login>` when it opens, and a write made from the console is
   audited as `admin:user:<login>`: the session carries the login of its user.

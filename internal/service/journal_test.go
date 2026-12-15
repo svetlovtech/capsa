@@ -10,6 +10,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// journalTokenShaped is a concept's name with a token's shape — the prefix and the 32 URL-safe characters of
+// a value — and is no token: nothing judges a name by what it spells, and a concept stored under it has it
+// for a key.
+const journalTokenShaped = "sk-capsa-" + "aB3-aB3-aB3-aB3-aB3-aB3-aB3-aB3"
+
 // TestJournalTargetIsTheStoredKeyOrEmpty: the key of the concept a read found is the store's own — the view's
 // bundle and path, as the read answered them — and a read that answered no concept keeps none.
 func TestJournalTargetIsTheStoredKeyOrEmpty(t *testing.T) {
@@ -20,6 +25,7 @@ func TestJournalTargetIsTheStoredKeyOrEmpty(t *testing.T) {
 	}{
 		{"a concept found", &ConceptView{Bundle: "notes", Path: "dir/one"}, "notes/dir/one"},
 		{"a concept stored under a path ending in .md", &ConceptView{Bundle: "notes", Path: "dir/one.md"}, "notes/dir/one.md"},
+		{"a concept stored under a name that spells a token", &ConceptView{Bundle: "notes", Path: journalTokenShaped}, "notes/" + journalTokenShaped},
 		{"a deep path", &ConceptView{Bundle: "ops", Path: "a/b/c/d"}, "ops/a/b/c/d"},
 		{"no concept answered", nil, ""},
 		{"a view with no path", &ConceptView{Bundle: "notes"}, ""},

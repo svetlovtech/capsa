@@ -1310,21 +1310,24 @@ a tool's name, or the method and the route's pattern with a space between;
 it reads none; `status` — a tool's `answered`, `is_error` or `refused`, a
 route's three digits; and `ms`. It records use, not knowledge: no counter
 grows, no audit row is written and no feed carries it. No column can hold what
-a call carried — an argument, a query, a body or a token's value: the recorder
-of each door makes a row of identifiers it names itself, and keeps what a call
-gave only when it is one. The `bundle` is read from one argument — of a tool
-whose schema defines it, of a route that reads it from its query — and kept
-only when it is a slug by the one grammar; a value that is not one is a
-client's text, and the path's `{slug}` is read the same way. The `target` is
-kept by the two calls that read one concept alone — `memory_get`, and the GET
-of one concept's file on either door of the API — and is an identifier, as the
-query log's hit keys are: `slug/path`, the bundle's slug and the concept's
-path as they are stored. It is written for a concept the read found alone: a
-concept that is not stored, a path that is refused and a bundle the token may
-not read leave the column empty, whatever the client sent — never an argument's
-text is read for it, and never a request's raw path. Every other call keeps
-none — a search is the query log's, a write the change feed's. No index is the
-column's: no read filters or orders by it.
+a call carried — an argument, a query, a body or the value of the token that
+made it: the recorder of each door makes a row of identifiers it names itself,
+and keeps what a call gave only when it is one. The `bundle` is read from one
+argument — of a tool whose schema defines it, of a route that reads it from
+its query — and kept only when it is a slug by the one grammar; a value that
+is not one is a client's text, and the path's `{slug}` is read the same way.
+The `target` is kept by the two calls that read one concept alone —
+`memory_get`, and the GET of one concept's file on either door of the API —
+and is an identifier, as the query log's hit keys are: `slug/path`, the
+bundle's slug and the concept's path as they are stored. It is written for a
+concept the read found alone: a concept that is not stored, a path that is
+refused and a bundle the token may not read leave the column empty, whatever
+the client sent — never an argument's text is read for it, and never a
+request's raw path. The key is the concept's name as the store holds it, and
+no rule of a key judges a name by what it spells: a concept stored under a
+name that spells a token is found under it, and the column keeps that key as
+any other. Every other call keeps none — a search is the query log's, a write
+the change feed's. No index is the column's: no read filters or orders by it.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
