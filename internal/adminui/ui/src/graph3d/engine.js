@@ -1150,6 +1150,7 @@ export function createGraph(canvas, layer, options) {
     if (e.button === 0) down = { x: e.clientX, y: e.clientY }
   })
   canvas.addEventListener('pointermove', (e) => {
+    if (tour) byInput() // a pointer on the canvas ends a tour
     if (down || e.pointerType === 'touch' || !atRest) return
     const rect = canvas.getBoundingClientRect()
     pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top }
