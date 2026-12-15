@@ -1,7 +1,9 @@
-/* The Replay (/replay): a bundle's stars played over its logs. The stars'
-   tokens are the Map's — map.css names them for this canvas too — and what
-   the canvas draws reads the console's inks. The list under the canvas
-   is the console's table. */
+/* The Replay (/replay): a bundle's galaxy played over its logs. The stage is
+   the poster's in both schemes, as the 3D stage's and a card's are, and the
+   base's sky is painted on it; the stars' tokens are the still's, so the
+   field reads as the Graph opens it. The stars, their lines and the actors'
+   ring take the poster's ink; the list under the canvas is the console's
+   table. */
 
 .replay-bundles {
   margin: 0;
@@ -89,7 +91,8 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
-  background: var(--color-bg);
+  background: var(--poster);
+  color-scheme: dark;
 }
 
 .replay-canvas {
@@ -98,16 +101,28 @@
   height: clamp(360px, 64vh, 760px);
 }
 
+/* The canvas's tokens: the still's lightnesses (a still reads as the 3D view
+   does), the poster under a deleted star's ring, and the sky at its own
+   lightness in both schemes — map.css names the flat Map's for this canvas
+   too, so this rule stands above it. Nothing here is inline: the CSP's. */
+.replay-stage .replay-canvas {
+  --star-stable-l: 0.83;
+  --star-draft-l: 0.64;
+  --color-raised: var(--poster);
+  --color-accent: var(--signal-soft);
+  --sky-light-l: 0;
+}
+
 .replay-progress {
   position: absolute;
   bottom: var(--space-3);
   left: var(--space-3);
   margin: 0;
   padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--poster-track);
   border-radius: var(--radius-sm);
-  background: var(--color-raised);
-  color: var(--color-muted);
+  background: var(--poster);
+  color: var(--poster-ink);
   font-size: var(--type-data);
 }
 

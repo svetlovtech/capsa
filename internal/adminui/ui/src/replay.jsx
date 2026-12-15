@@ -1,6 +1,8 @@
-// The Replay: a bundle's concepts as the Map draws them, played over the
-// change feed and the query log. Routes: /replay (the bundles) and
-// /replay/<slug>.
+// The Replay: a bundle's galaxy as the still shows it — the link graph's
+// stars and a ghost for each concept written in the window and gone since,
+// laid out by the house's own layout in the module worker, projected at the
+// rest view under the base's own sky — played over the change feed and the
+// query log. Routes: /replay (the bases as a gallery) and /replay/<slug>.
 //
 // A frame is «the memory after event k». A memory's time is bursts and quiet
 // weeks, so the clock walks the events: the scrubber is their order and the
@@ -16,22 +18,26 @@ import { StarReader } from './map.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { TAU, clamp, drawStar, fit, fitLayout, hueOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
-import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { TAU, clamp, fit, hueOf, starPaint } from './stars.js'
+import { FLOOR, REST, frameOf, paintStill, sizesOf, stillOf } from './graph3d/still.js'
+import { skyOf, skyPaint } from './graph3d/sky.js'
+import { Gallery } from './gallery.jsx'
+import { islandsOf, newLine } from './gallery-data.js'
+import { BIRTH, DELETE, OPEN, TAIL_ALPHA, WARM, WRITE, flareOf, hitAt, pulseOf, ringOf as flareRing, tailOf, turnOf, warmthOf } from './replay-field.js'
 import { HIT, applyEvent, hitAlpha, hitLife, hitStagger, loadReplay, newFrame, resetFrame } from './replay-data.js'
+import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import './replay.css'
 
 const enc = encodeURIComponent
 const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name).trim()
 // The canvas's band, in the page's pixels: the actors' ring above the field.
 const TOP = 56
-const INSET = { top: TOP }
 // The list under the canvas holds this many events of the frame.
 const LISTED = 20
 // The clock's speeds, in events a second.
 const SPEEDS = [2, 8, 32]
-// An orb's flight, and how long a change is drawn: a birth growing, a
-// write's light, a delete's fade.
+// A comet's flight, and how long a change is drawn: a birth growing, a
+// write's flare, a delete's shrink.
 const FLIGHT = 440
 const EFFECT = 520
 // What a search leaves on the centre: a count beside it, a hollow ring that
@@ -39,15 +45,16 @@ const EFFECT = 520
 // lights it.
 const CENTRE = 700
 const RAY = 260
-// The orbs in flight at once; an event that finds none free lands at once.
+// A comet: its head, and its tail in this many strokes, each fainter.
+const HEAD = 3.5
+const STROKES = 4
+// The comets in flight at once; an event that finds none free lands at once.
 const ORBS = 96
+// At most thirty paints a second while something moves; nothing at rest.
+const GAP = 1000 / 30
 const NEVER = -1e12
 // The model before the logs are read: nothing to draw, nothing to step.
 const NOTHING = Object.freeze({ nodes: [], events: [], born: [] })
-// A star's change after an event lands: its birth, a write, a delete.
-const BIRTH = 1
-const WRITE = 2
-const DELETE = 3
 // A search's light on the centre: its count, or a hollow ring for an empty
 // answer.
 const COUNT = 1
@@ -118,62 +125,66 @@ function ringOf(w, n) {
   return { R, cy, span, xy }
 }
 
-// drawReplay paints a frame: the actors' ring, the lines between the stars
-// that are drawn, the stars (a deleted one a hollow ring), the centre a
-// search travels to and what it leaves there. Everything is passed in; it
-// asks nothing, and nothing is made while it paints.
-function drawReplay(canvas, r) {
+// makeGround paints the stage once for a size and a scheme into a canvas of
+// its own: the poster, then the base's two nebulae. A frame draws it as it
+// is — no gradient is made in a frame's path.
+function makeGround(w, h, slug, poster, light) {
+  const ground = document.createElement('canvas')
+  ground.width = Math.max(1, Math.round(w))
+  ground.height = Math.max(1, Math.round(h))
+  const ctx = ground.getContext('2d')
+  if (ctx) skyPaint(ctx, w, h, skyOf(slug), poster, light)
+  return ground
+}
+
+// drawEvents paints what moves over the still: the actors' ring, the centre
+// a search travels to and what it leaves there, the rings a change leaves on
+// a star, a search's rays and lights, the comets in flight. The stars and
+// their lines are the still's own. Everything is passed in; it asks nothing,
+// and nothing is made while it paints.
+function drawEvents(canvas, r) {
   const dpr = window.devicePixelRatio || 1
   const w = canvas.width / dpr
   const h = canvas.height / dpr
   if (w < 1 || h < 1) return
   const ctx = canvas.getContext('2d')
-  const paint = r.paint || starPaint(ctx)
-  const fg = tokenOf(canvas, '--color-fg')
-  const muted = tokenOf(canvas, '--color-muted')
-  const body = tokenOf(canvas, '--font-body')
-  const { nodes, ends, pos, view, frame, actors, ring, lit, under, selected, fx, flights, hitAt, hitRank, hitOf, centre, now } = r
+  if (!ctx) return
+  const { screen, frame, ring, actors, under, selected, fx, flights, hitAt: hitTime, hitRank, hitOf, centre, now, lit } = r
   const { visible, hollow } = frame
-  const halo = (X, Y, r, p, hue) => {
-    ctx.globalAlpha = 0.7 * (1 - p)
-    ctx.strokeStyle = paint.colour(paint.light.stable, paint.chroma, hue)
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.arc(X, Y, r + 2 + 6 * p, 0, TAU)
-    ctx.stroke()
-  }
-  const sx = (i) => pos.x[i] * view.k + view.tx
-  const sy = (i) => pos.y[i] * view.k + view.ty
-  ctx.clearRect(0, 0, w, h)
-
-  // The lines: between two stars of the frame.
-  ctx.lineWidth = 1
-  ctx.strokeStyle = fg
-  ctx.globalAlpha = 0.1
-  ctx.beginPath()
-  for (const [a, b] of ends) {
-    if (!visible[a] || !visible[b]) continue
-    ctx.moveTo(sx(a), sy(a))
-    ctx.lineTo(sx(b), sy(b))
-  }
-  ctx.stroke()
+  const { ink, muted, body, paint } = r.tokens
+  const X = (i) => screen[i * 4]
+  const Y = (i) => screen[i * 4 + 1]
+  const rOf = (i) => Math.max(FLOOR, screen[i * 4 + 2])
+  const before = (i) => screen[i * 4 + 3] > 0
+  const cx = w / 2
+  const cy = h / 2
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
   // The centre, where a search arrives, and what the last one left there:
-  // its count when no star of its row is in the frame, a hollow ring that
-  // fades when nothing was found. Still, it is the next event that clears it.
-  const cx = w / 2
-  const cy = (TOP + h) / 2
+  // its pulse as it lands, its count when no star of its row is in the
+  // frame, a hollow ring that fades when nothing was found. The next event
+  // clears it.
   ctx.globalAlpha = 0.6
   ctx.strokeStyle = muted
+  ctx.lineWidth = 1
   ctx.beginPath()
   ctx.arc(cx, cy, 3.5, 0, TAU)
   ctx.stroke()
-  if (centre.kind) {
-    const p = centre.at > NEVER ? clamp((now - centre.at) / CENTRE, 0, 1) : 0
-    if (p < 1) {
+  if (centre.kind && centre.at > NEVER) {
+    const t = now - centre.at
+    if (t < 500) {
+      ctx.globalAlpha = 1 - t / 500
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.arc(cx, cy, pulseOf(t), 0, TAU)
+      ctx.stroke()
+    }
+    const p = clamp(t / CENTRE, 0, 1)
+    if (p < 1 && centre.kind !== 0) {
       ctx.globalAlpha = 1 - p
-      ctx.strokeStyle = fg
-      ctx.fillStyle = fg
+      ctx.strokeStyle = ink
+      ctx.fillStyle = ink
       ctx.lineWidth = 1.5
       if (centre.kind === EMPTY) {
         ctx.beginPath()
@@ -187,12 +198,76 @@ function drawReplay(canvas, r) {
         ctx.font = `11px ${body}`
         ctx.fillText(`${centre.count} answered`, cx + 14, cy + 4)
       }
-      ctx.globalAlpha = 1
     }
   }
 
-  // The actors' ring and its marks.
+  // The stars' changes: a ring leaves a star a comet reached, travelling out
+  // as the star swells, grows or shrinks under it.
+  ctx.lineWidth = 1.5
+  for (let i = 0; i < visible.length; i++) {
+    if (!fx.fxKind[i] || !before(i)) continue
+    const p = clamp((now - fx.fxAt[i]) / EFFECT, 0, 1)
+    if (p >= 1) continue
+    const ringOut = flareRing(rOf(i), p)
+    ctx.globalAlpha = ringOut.alpha
+    ctx.strokeStyle = paint.colour(paint.light.stable, paint.chroma, hueOf(r.nodes[i].type))
+    ctx.beginPath()
+    ctx.arc(X(i), Y(i), ringOut.r, 0, TAU)
+    ctx.stroke()
+  }
+
+  // A search's light on a star its row kept: a ray from the centre as it
+  // lights, then a ring that fades — the first of a row the brightest and
+  // the longest. Under reduced motion a star the event reached keeps a light.
+  ctx.lineWidth = 2
+  for (let i = 0; i < visible.length; i++) {
+    if (!before(i) || !visible[i]) continue
+    if (hitTime[i] > NEVER && now - hitTime[i] < HIT) {
+      const size = hitOf[i]
+      const t = now - hitTime[i]
+      const life = hitLife(hitRank[i], size)
+      if (t >= 0 && t < life) {
+        const colour = paint.colour(paint.light.stable, paint.chroma, hueOf(r.nodes[i].type))
+        const q = t / life
+        if (t < RAY) {
+          ctx.globalAlpha = 0.5 * (1 - t / RAY)
+          ctx.strokeStyle = colour
+          ctx.lineWidth = 1
+          ctx.beginPath()
+          ctx.moveTo(cx, cy)
+          ctx.lineTo(X(i), Y(i))
+          ctx.stroke()
+          ctx.lineWidth = 2
+        }
+        ctx.globalAlpha = hitAlpha(hitRank[i], size) * (1 - q)
+        ctx.strokeStyle = colour
+        ctx.beginPath()
+        ctx.arc(X(i), Y(i), Math.max(7, rOf(i) + 3 + 5 * q), 0, TAU)
+        ctx.stroke()
+      }
+    }
+    if (lit && lit[i]) {
+      ctx.globalAlpha = 1
+      ctx.strokeStyle = paint.colour(paint.light.stable, paint.chroma, hueOf(r.nodes[i].type))
+      ctx.beginPath()
+      ctx.arc(X(i), Y(i), Math.max(7, rOf(i) + 3), 0, TAU)
+      ctx.stroke()
+    }
+    if ((under && under.kind === 'star' && under.i === i) || i === selected) {
+      ctx.globalAlpha = 1
+      ctx.lineWidth = i === selected ? 2 : 1.5
+      ctx.strokeStyle = ink
+      ctx.beginPath()
+      ctx.arc(X(i), Y(i), rOf(i) + 3, 0, TAU)
+      ctx.stroke()
+      ctx.lineWidth = 2
+    }
+  }
+
+  // The actors' ring and its marks, in the poster's ink.
   ctx.globalAlpha = 0.3
+  ctx.strokeStyle = ink
+  ctx.lineWidth = 1
   ctx.beginPath()
   ctx.arc(cx, ring.cy, ring.R, Math.PI / 2 - ring.span, Math.PI / 2 + ring.span)
   ctx.stroke()
@@ -201,19 +276,19 @@ function drawReplay(canvas, r) {
   ctx.font = `11px ${body}`
   const slot = (w - 28) / Math.max(actors.length, 1)
   for (let j = 0; j < actors.length; j++) {
-    const X = ring.xy[2 * j]
-    const Y = ring.xy[2 * j + 1]
+    const Xj = ring.xy[2 * j]
+    const Yj = ring.xy[2 * j + 1]
     const here = under && under.kind === 'actor' && under.i === j
     ctx.globalAlpha = 1
     ctx.fillStyle = paint.colour(paint.light.stable, paint.chroma, actors[j].hue)
     ctx.beginPath()
-    ctx.arc(X, Y, 4.5, 0, TAU)
+    ctx.arc(Xj, Yj, 4.5, 0, TAU)
     ctx.fill()
     if (here) {
-      ctx.strokeStyle = fg
+      ctx.strokeStyle = ink
       ctx.lineWidth = 1.5
       ctx.beginPath()
-      ctx.arc(X, Y, 8, 0, TAU)
+      ctx.arc(Xj, Yj, 8, 0, TAU)
       ctx.stroke()
     }
     if (slot >= 44) {
@@ -221,102 +296,44 @@ function drawReplay(canvas, r) {
       const name = fit(ctx, actors[j].name, slot - 8)
       const half = ctx.measureText(name).width / 2
       // The ends of the ring are near the canvas's edges: their names turn inward.
-      ctx.textAlign = X - half < 8 ? 'left' : X + half > w - 8 ? 'right' : 'center'
-      ctx.fillText(name, X, Y + 17)
+      ctx.textAlign = Xj - half < 8 ? 'left' : Xj + half > w - 8 ? 'right' : 'center'
+      ctx.fillText(name, Xj, Yj + 17)
       ctx.textAlign = 'center'
     }
   }
 
-  // The stars, each as its last change left it: a birth grows from nothing,
-  // a write swells and keeps a light, a delete fades into the hollow ring.
-  ctx.globalAlpha = 1
-  for (let i = 0; i < nodes.length; i++) {
-    if (!visible[i]) continue
-    const n = nodes[i]
-    const r0 = radiusOf(n)
-    const X = sx(i)
-    const Y = sy(i)
-    const kind = fx.fxKind[i]
-    const p = kind ? clamp((now - fx.fxAt[i]) / EFFECT, 0, 1) : 1
-    if (kind === BIRTH) {
-      drawStar(ctx, n, X, Y, r0 * ease(p), paint)
-      halo(X, Y, r0, p, hueOf(n.type))
-    } else if (kind === WRITE && p < 1) {
-      drawStar(ctx, n, X, Y, r0 * (1 + 0.3 * (1 - p)), paint)
-      halo(X, Y, r0, p, hueOf(n.type))
-    } else if (kind === DELETE && p < 1) {
-      ctx.globalAlpha = 1 - p
-      drawStar(ctx, n, X, Y, r0, paint)
-      ctx.globalAlpha = p
-      drawStar(ctx, n, X, Y, r0, paint, true)
-      ctx.globalAlpha = 1
-    } else drawStar(ctx, n, X, Y, r0, paint, Boolean(hollow[i]))
-    // A search's light on a star its row kept: a ray from the centre as it
-    // lights, then a glow that fades — the first of a row the brightest and
-    // the longest.
-    if (hitAt[i] > NEVER && now - hitAt[i] < HIT) {
-      const size = hitOf[i]
-      const t = now - hitAt[i]
-      const life = hitLife(hitRank[i], size)
-      if (t >= 0 && t < life) {
-        const colour = paint.colour(paint.light.stable, paint.chroma, hueOf(nodes[i].type))
-        const q = t / life
-        if (t < RAY) {
-          ctx.globalAlpha = 0.5 * (1 - t / RAY)
-          ctx.strokeStyle = colour
-          ctx.lineWidth = 1
-          ctx.beginPath()
-          ctx.moveTo(cx, cy)
-          ctx.lineTo(X, Y)
-          ctx.stroke()
-        }
-        ctx.globalAlpha = hitAlpha(hitRank[i], size) * (1 - q)
-        ctx.strokeStyle = colour
-        ctx.lineWidth = 2
-        ctx.beginPath()
-        ctx.arc(X, Y, r0 + 3 + 5 * q, 0, TAU)
-        ctx.stroke()
-        ctx.globalAlpha = 1
-      }
-    }
-    // Under reduced motion a star the event reached keeps a light.
-    if (lit && lit[i]) {
-      ctx.strokeStyle = paint.colour(paint.light.stable, paint.chroma, hueOf(n.type))
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      ctx.arc(X, Y, r0 + 3, 0, TAU)
-      ctx.stroke()
-    }
-    if ((under && under.kind === 'star' && under.i === i) || i === selected) {
-      ctx.lineWidth = i === selected ? 2 : 1.5
-      ctx.strokeStyle = fg
-      ctx.beginPath()
-      ctx.arc(X, Y, r0 + 3, 0, TAU)
-      ctx.stroke()
-    }
-  }
-
-  // The orbs in flight: an event on its way from an actor to a star.
+  // The comets in flight: an event on its way from an actor to a star, or to
+  // the centre — a head in the actor's colour and a tail behind it. A comet's
+  // end is its star's place read now, so a turn never misses.
+  ctx.lineWidth = 1.5
+  ctx.lineCap = 'round'
   for (let j = 0; j < flights.length; j++) {
     const f = flights[j]
     if (!f.live) continue
+    const to = f.search ? [cx, cy] : before(f.star) ? [X(f.star), Y(f.star)] : null
+    if (!to) continue
     const p = ease(clamp((now - f.start) / (f.end - f.start), 0, 1))
-    const x = f.x0 + (f.x1 - f.x0) * p
-    const y = f.y0 + (f.y1 - f.y0) * p
-    ctx.globalAlpha = 0.35
+    const x = f.x0 + (to[0] - f.x0) * p
+    const y = f.y0 + (to[1] - f.y0) * p
+    const [tx, ty] = tailOf(p, f.x0, f.y0, to[0], to[1])
     ctx.strokeStyle = f.colour
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.moveTo(f.x0 + (f.x1 - f.x0) * Math.max(0, p - 0.18), f.y0 + (f.y1 - f.y0) * Math.max(0, p - 0.18))
-    ctx.lineTo(x, y)
-    ctx.stroke()
+    for (let s = 0; s < STROKES; s++) {
+      const a = s / STROKES
+      const b = (s + 1) / STROKES
+      ctx.globalAlpha = TAIL_ALPHA * (1 - (s + 0.5) / STROKES)
+      ctx.beginPath()
+      ctx.moveTo(tx + (x - tx) * a, ty + (y - ty) * a)
+      ctx.lineTo(tx + (x - tx) * b, ty + (y - ty) * b)
+      ctx.stroke()
+    }
     ctx.globalAlpha = 1
     ctx.fillStyle = f.colour
     ctx.beginPath()
-    ctx.arc(x, y, 3.2, 0, TAU)
+    ctx.arc(x, y, HEAD, 0, TAU)
     ctx.fill()
   }
   ctx.globalAlpha = 1
+  ctx.lineCap = 'butt'
 }
 
 // Hover says what is under the pointer, as text under the canvas.
@@ -405,12 +422,15 @@ function EventRow({ slug, e, model }) {
   )
 }
 
-// ReplayHead is /replay: the bundles, a replay each.
-function ReplayHead({ admin }) {
+// ReplayHead is /replay: the gallery — every base a card with a still of its
+// own galaxy, the whole card the way into its replay — and, under it, the
+// list of the bases as text.
+function ReplayHead({ me }) {
   const bundles = useBundles()
+  const admin = isAdmin(me)
   return (
     <View title="Replay">
-      <p className="lede">Choose a bundle to replay its edits and searches in order.</p>
+      <p className="lede">Choose a base to replay its edits and searches in order.</p>
       <ScreenSwitch screens={ACTIVITY_SCREENS} />
       <p className="help">Nothing is asked of a model here: the picture is drawn from what the log already holds.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
@@ -426,18 +446,22 @@ function ReplayHead({ admin }) {
         </p>
       )}
       {Array.isArray(bundles.data) && bundles.data.length > 0 && (
-        <ul className="replay-bundles">
-          {bundles.data.map((b) => (
-            <li key={b.slug}>
-              <Link to={`/replay/${enc(b.slug)}`} className="mono">
-                {b.slug}
-              </Link>
-              <span>
-                {b.title || '—'} · {b.concepts} concepts
-              </span>
-            </li>
-          ))}
-        </ul>
+        <>
+          <Gallery bundles={bundles.data} me={me} into={(slug) => `/replay/${enc(slug)}`} />
+          <h2 className="gallery-list-title">The bases as a list</h2>
+          <ul className="replay-bundles">
+            {bundles.data.map((b) => (
+              <li key={b.slug}>
+                <Link to={`/replay/${enc(b.slug)}`} className="mono">
+                  {b.slug}
+                </Link>
+                <span>
+                  {b.title || '—'} · {b.concepts} concepts
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {!bundles.data && !bundles.error && <Loading what="the bundles" />}
     </View>
@@ -446,26 +470,32 @@ function ReplayHead({ admin }) {
 
 // useClock is the Replay's clock. A frame is the memory after an event; the
 // clock moves it one event at a time while it plays, and again to any event
-// when the scrubber or the buttons ask. An event starts when its orb leaves
-// and lands when the orb arrives: the frame is stepped at the landing, so a
-// star is born when the light reaches it. Nothing is made while the clock
-// runs: the frame's arrays, the orbs and the stars' changes are made once
-// per model. paint(now) is called after every step.
+// when the scrubber or the buttons ask. An event starts when its comet leaves
+// and lands when the comet arrives: the frame is stepped at the landing, so a
+// star is born when the light reaches it. The screen opens on the frame
+// before the first event. Nothing is made while the clock runs: the frame's
+// arrays, the comets and the stars' changes are made once per model.
+// paint(now) is called after every step, at most thirty times a second while
+// something moves, and once after a render.
 //
-// Under reduced motion nothing flies and nothing fades: an event lands at
-// once, and the star it reached keeps a light until the next event.
+// The field turns while the page stands — one turn in four minutes about the
+// rest view — until an input stills it: the pointer over the canvas, a key of
+// it, a control. «Turn» starts it again. Under reduced motion nothing flies,
+// nothing fades and nothing turns: an event lands at once, and the star it
+// reached keeps a light until the next event.
 function useClock(model, reduced, paintRef, places) {
   const [, setStamp] = useState(0)
   const ref = useRef(null)
   if (!ref.current || ref.current.model !== model) {
     ref.current = {
       model,
-      frame: resetFrame(model, newFrame(model), model.events.length - 1),
-      k: model.events.length - 1,
+      frame: resetFrame(model, newFrame(model), OPEN),
+      k: OPEN,
       playing: false,
       speed: SPEEDS[1],
       next: null,
       raf: 0,
+      last: 0,
       flights: Array.from({ length: ORBS }, () => ({ live: false })),
       fxAt: new Float64Array(model.nodes.length).fill(NEVER),
       fxKind: new Uint8Array(model.nodes.length),
@@ -476,6 +506,11 @@ function useClock(model, reduced, paintRef, places) {
       hitRank: new Uint16Array(model.nodes.length),
       hitOf: new Uint16Array(model.nodes.length),
       centre: { at: NEVER, kind: 0, count: 0 },
+      // The turn: the azimuth the field stands at, when the turn began, and
+      // whether it runs.
+      azimuth: REST[0],
+      turnAt: 0,
+      turning: false,
       shown: null,
     }
   }
@@ -483,7 +518,7 @@ function useClock(model, reduced, paintRef, places) {
   const { events } = model
 
   const announce = () => {
-    const now = `${C.k}·${C.frame.k}·${C.playing}·${C.speed}`
+    const now = `${C.k}·${C.frame.k}·${C.playing}·${C.speed}·${C.turning}`
     if (C.shown !== now) {
       C.shown = now
       setStamp((n) => n + 1)
@@ -532,8 +567,8 @@ function useClock(model, reduced, paintRef, places) {
     applyEvent(model, C.frame, e)
     if (reduced) light(e)
   }
-  // land ends an orb: the event steps when the orb carried it, and the star
-  // it reached is lit — a birth grows, a write swells.
+  // land ends a comet: the event steps when the comet carried it, and the
+  // star it reached is lit — a birth grows, a write swells.
   const land = (f, now) => {
     f.live = false
     const e = events[f.i]
@@ -543,23 +578,24 @@ function useClock(model, reduced, paintRef, places) {
     C.fxAt[f.star] = now
     C.fxKind[f.star] = e.kind === 'delete' ? DELETE : model.born[f.star] === f.i ? BIRTH : WRITE
   }
-  // launch starts one orb of event i between two places. apply says the
-  // event waits for this orb; an orb that reaches a star lights it; an orb
-  // that reaches the centre carries a search.
-  const launch = (i, now, from, to, apply, star, search = false) => {
+  // launch starts one comet of event i between two places. apply says the
+  // event waits for this comet; a comet that reaches a star lights it; one
+  // that reaches the centre carries a search. The places are read at every
+  // paint, so only where it leaves is kept.
+  const launch = (i, now, from, star, apply, search = false) => {
     const f = C.flights.find((o) => !o.live)
-    if (!f || !from || !to) return false
-    Object.assign(f, { live: true, i, apply, star, search, start: now, end: now + FLIGHT, x0: from[0], y0: from[1], x1: to[0], y1: to[1], colour: from[2] })
+    if (!f || !from) return false
+    Object.assign(f, { live: true, i, apply, star, search, start: now, end: now + FLIGHT, x0: from[0], y0: from[1], colour: from[2] })
     return true
   }
-  // begin starts an event: its orb leaves, or the event lands at once —
-  // under reduced motion, when no orb is free, or when it has nowhere to go.
+  // begin starts an event: its comet leaves, or the event lands at once —
+  // under reduced motion, when no comet is free, or when it has nowhere to go.
   const begin = (i, now) => {
     const e = events[i]
-    // A search's orb reaches the centre, and what it answered lights then.
+    // A search's comet reaches the centre, and what it answered lights then.
     if (e.kind === 'search') {
       if (reduced) return apply(e)
-      if (!launch(i, now, places.current.from(e), places.current.centre(e), true, -1, true)) {
+      if (!launch(i, now, places.current.from(e), -1, true, true)) {
         apply(e)
         reach(e, now)
       }
@@ -569,7 +605,7 @@ function useClock(model, reduced, paintRef, places) {
       apply(e)
       return
     }
-    if (!launch(i, now, places.current.from(e), places.current.star(e.star), true, false)) apply(e)
+    if (!places.current.star(e.star) || !launch(i, now, places.current.from(e), e.star, true)) apply(e)
   }
   const step = (now) => {
     if (C.playing && C.next === null) C.next = now
@@ -581,30 +617,52 @@ function useClock(model, reduced, paintRef, places) {
       }
     }
     for (const f of C.flights) if (f.live && now >= f.end) land(f, now)
-    // The end of the events pauses, once the last orb has landed.
+    // The end of the events pauses, once the last comet has landed.
     if (C.playing && C.k + 1 >= events.length && !C.flights.some((f) => f.live)) C.playing = false
     announce()
   }
+  const busy = (now) => C.playing || C.turning || C.flights.some((f) => f.live) || moving(now)
   const loop = (now) => {
     C.raf = 0
     step(now)
-    paintRef.current(now)
-    if (C.playing || C.flights.some((f) => f.live) || moving(now)) C.raf = requestAnimationFrame(loop)
+    if (now - C.last >= GAP) {
+      C.last = now
+      paintRef.current(now)
+    }
+    if (busy(now)) C.raf = requestAnimationFrame(loop)
   }
   const wake = () => {
-    if (!C.raf) C.raf = requestAnimationFrame(loop)
+    if (C.raf) return
+    C.last = performance.now() - GAP
+    C.raf = requestAnimationFrame(loop)
   }
-  // drop puts the frame after event k: the orbs in flight are forgotten.
+  // angle is the camera's now: the rest view, turned by the azimuth that
+  // stands.
+  const angle = (now) => [C.azimuth + (C.turning ? turnOf(now - C.turnAt)[0] : 0), REST[1]]
+  const turn = () => {
+    if (reduced) return
+    C.azimuth = angle(performance.now())[0] % TAU
+    C.turnAt = performance.now()
+    C.turning = true
+    wake()
+  }
+  // still ends the turn where it stands: the first input does, and the next.
+  const still = () => {
+    if (!C.turning) return
+    C.azimuth = angle(performance.now())[0] % TAU
+    C.turning = false
+    wake()
+  }
+  // drop puts the frame after event k: the comets in flight are forgotten.
   const drop = (k) => {
     for (const f of C.flights) f.live = false
     C.fxKind.fill(0)
     C.hitAt.fill(NEVER)
-    C.centre.kind = 0
     resetFrame(model, C.frame, k)
     C.k = k
+    C.centre.kind = 0
     // The frame is already after event k: under reduced motion only its
     // light is marked, and the event is not stepped a second time.
-    C.centre.kind = 0
     if (reduced && k >= 0) light(events[k])
     wake()
   }
@@ -613,8 +671,10 @@ function useClock(model, reduced, paintRef, places) {
   }
 
   const toggle = () => {
+    if (!events.length) return
+    still()
     // A play at the end starts over.
-    if (!C.playing && C.k + 1 >= events.length) drop(-1)
+    if (!C.playing && C.k + 1 >= events.length) drop(OPEN)
     C.playing = !C.playing
     if (C.playing) {
       C.next = null
@@ -622,12 +682,14 @@ function useClock(model, reduced, paintRef, places) {
     } else announce()
   }
   const goTo = (k) => {
+    still()
     C.playing = false
     drop(clamp(k, -1, events.length - 1))
     announce()
   }
   const next = () => {
     if (C.k + 1 >= events.length) return
+    still()
     landAll(performance.now())
     C.playing = false
     C.k++
@@ -636,9 +698,33 @@ function useClock(model, reduced, paintRef, places) {
   }
   const prev = () => goTo(C.k - 1)
   const setSpeed = (speed) => {
+    still()
     C.speed = speed
     if (C.playing && C.next !== null) C.next = Math.min(C.next, performance.now() + 1000 / speed)
     announce()
+  }
+  // state writes what the still draws of a frame into the arrays kept with
+  // its places: seen, hollow, grown and glowing by the frame, the clock and
+  // the search lights.
+  const state = (now, out) => {
+    const { frame } = C
+    warmthOf(frame, out.glow)
+    for (let i = 0; i < frame.visible.length; i++) {
+      out.seen[i] = frame.visible[i]
+      const kind = C.fxKind[i]
+      const p = kind ? clamp((now - C.fxAt[i]) / EFFECT, 0, 1) : 1
+      out.hollow[i] = frame.hollow[i] && !(kind === DELETE && p < 1)
+      out.grow[i] = kind && p < 1 ? flareOf(kind, p) : 1
+      // A search's light: the halo glows while the star lights, the first of
+      // a row the most; under reduced motion a star the event reached keeps
+      // its light.
+      if (C.hitAt[i] > NEVER && now - C.hitAt[i] < HIT) {
+        const t = now - C.hitAt[i]
+        const life = hitLife(C.hitRank[i], C.hitOf[i])
+        if (t >= 0 && t < life) out.glow[i] = Math.max(out.glow[i], 1 + (WARM - 1) * hitAlpha(C.hitRank[i], C.hitOf[i]) * (1 - t / life))
+      }
+      if (C.lit[i]) out.glow[i] = WARM
+    }
   }
 
   // A hidden tab stops the clock: nothing advances while nobody sees it.
@@ -654,6 +740,8 @@ function useClock(model, reduced, paintRef, places) {
       document.removeEventListener('visibilitychange', hidden)
     }
   }, [C])
+  // Under reduced motion the field never turns.
+  useEffect(() => still(), [reduced, C])
   useEffect(() => () => {
     if (C.raf) cancelAnimationFrame(C.raf)
     C.raf = 0
@@ -665,6 +753,7 @@ function useClock(model, reduced, paintRef, places) {
     k: C.k,
     applied: C.frame.k,
     playing: C.playing,
+    turning: C.turning,
     speed: C.speed,
     fx: { fxAt: C.fxAt, fxKind: C.fxKind },
     lit: C.lit,
@@ -673,18 +762,23 @@ function useClock(model, reduced, paintRef, places) {
     hitRank: C.hitRank,
     hitOf: C.hitOf,
     centre: C.centre,
+    angle,
+    state,
     toggle,
     goTo,
     next,
     prev,
+    turn,
+    still,
     setSpeed,
     wake,
   }
 }
 
 // Controls is the clock's: Play or Pause, the speed, the scrubber across the
-// events, Previous and Next.
-function Controls({ slug, clock, events, at }) {
+// events, Previous and Next — and Turn, which starts the slow turn of the
+// field at rest again.
+function Controls({ slug, clock, events, at, reduced }) {
   const n = events.length
   return (
     <div className="replay-controls">
@@ -698,6 +792,11 @@ function Controls({ slug, clock, events, at }) {
         <button type="button" onClick={clock.next} disabled={clock.k + 1 >= n}>
           Next
         </button>
+        {!reduced && (
+          <button type="button" onClick={clock.turn} aria-pressed={clock.turning}>
+            Turn
+          </button>
+        )}
       </div>
       <fieldset className="replay-speed">
         <legend>Speed</legend>
@@ -720,14 +819,14 @@ function Replay({ slug, admin }) {
   const [days, setDays] = useState(30)
   const q = useReplay(slug, days, admin)
   const model = q.data
-  const [layout, setLayout] = useState(null) // {x, y}: the stars at rest
-  const field = useRef(null) // the same arrays, for a canvas that changes its width
+  const [layout, setLayout] = useState(null) // { positions }: the stars at rest, or { failed }
+  const [layTick, setLayTick] = useState(0)
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [under, setUnder] = useState(null)
   const [selected, setSelected] = useState(null)
   const canvasRef = useRef(null)
-  const progressRef = useRef(null)
-  const view = useRef({ k: 1, tx: 0, ty: 0 })
+  const line = useRef(null) // the worker's line of layouts
+  const field = useRef(null) // what a paint keeps between two frames
   const reduced = useReducedMotion()
 
   const nodes = model ? model.nodes : []
@@ -738,26 +837,69 @@ function Replay({ slug, admin }) {
   const selectedIndex = selected ? nodes.findIndex((n) => n.path === selected) : -1
   const star = selectedIndex >= 0 ? nodes[selectedIndex] : null
 
-  // The painter and the orbs' places read the render through refs: the
+  // The painter and the comets' places read the render through refs: the
   // clock's loop outlives a render, and what it reads is the latest.
   const paintRef = useRef(() => {})
   paintRef.current = (now) => {
     const canvas = canvasRef.current
-    if (!canvas || !layout || !box.w) return
-    if (!paintOf.current) paintOf.current = starPaint(canvas.getContext('2d'))
-    drawReplay(canvas, { nodes, ends, pos: layout, view: view.current, frame: clock0.frame, actors, ring, lit: clock0.lit, under, selected: selectedIndex, fx: clock0.fx, flights: clock0.flights, hitAt: clock0.hitAt, hitRank: clock0.hitRank, hitOf: clock0.hitOf, centre: clock0.centre, now, paint: paintOf.current })
+    const ctx = canvas && canvas.getContext('2d')
+    if (!ctx || !layout || !layout.positions || !box.w) return
+    const dpr = window.devicePixelRatio || 1
+    const width = canvas.width / dpr
+    const height = canvas.height / dpr
+    if (width < 1 || height < 1) return
+    const positions = layout.positions
+    // What a paint keeps: the sizes, the frame's bounds and the screen's
+    // buffer — made once a size, a layout or a graph — and the state the
+    // still reads, made once with them and written into.
+    if (!field.current || field.current.width !== width || field.current.height !== height || field.current.positions !== positions || field.current.ends !== ends) {
+      const islands = islandsOf(nodes.length, ends)
+      field.current = {
+        width,
+        height,
+        positions,
+        ends,
+        islands,
+        radii: sizesOf(nodes, positions, islands, width, height),
+        fit: frameOf(positions, islands, width, height).fit,
+        screen: new Float32Array(nodes.length * 4),
+        seen: new Uint8Array(nodes.length),
+        hollow: new Uint8Array(nodes.length),
+        grow: new Float32Array(nodes.length).fill(1),
+        glow: new Float32Array(nodes.length).fill(1),
+        ground: null,
+        poster: null,
+      }
+    }
+    const F = field.current
+    // The ground — the poster and the two nebulae — is made once for a size
+    // and a scheme: the poster's colour names the scheme, and the canvas's
+    // tokens are read again when the scheme changes.
+    const poster = tokenOf(canvas, '--poster')
+    if (F.poster !== poster) {
+      F.poster = poster
+      F.ground = makeGround(width, height, slug, poster, parseFloat(tokenOf(canvas, '--sky-light-l')) || 0)
+    }
+    stillOf(positions, F.islands, F.radii, width, height, clock0.angle(now), F.screen)
+    clock0.state(now, F)
+    paintStill(ctx, { nodes, ends, screen: F.screen, fit: F.fit, width, height, dpr, ground: F.ground, seen: F.seen, hollow: F.hollow, grow: F.grow, glow: F.glow })
+    if (!paintOf.current) paintOf.current = starPaint(ctx)
+    drawEvents(canvas, { screen: F.screen, frame: clock0.frame, ring, actors, under, selected: selectedIndex, fx: clock0.fx, flights: clock0.flights, hitAt: clock0.hitAt, hitRank: clock0.hitRank, hitOf: clock0.hitOf, centre: clock0.centre, now, lit: clock0.lit, nodes, tokens: { ink: tokenOf(canvas, '--poster-ink'), muted: tokenOf(canvas, '--poster-muted'), body: tokenOf(canvas, '--font-body'), paint: paintOf.current } })
   }
   const paintOf = useRef(null)
-  // An orb leaves the actor's mark and reaches a star, or the centre.
-  const placeOf = (i) => (layout ? [layout.x[i] * view.current.k + view.current.tx, layout.y[i] * view.current.k + view.current.ty] : null)
+  // A comet leaves the actor's mark and reaches a star, or the centre: the
+  // place of its end is read at every paint, from the places the still
+  // projected.
   const places = useRef({ from: () => null, star: () => null, centre: () => null })
   places.current = {
-    star: placeOf,
-    // The centre of the field, where a search's orb arrives.
-    centre: () => (box.w ? [box.w / 2, (TOP + box.h) / 2] : null),
+    star: (i) => {
+      const s = field.current && field.current.screen
+      return s && s[i * 4 + 3] > 0 ? [s[i * 4], s[i * 4 + 1]] : null
+    },
+    centre: () => (box.w ? [box.w / 2, box.h / 2] : null),
     from: (e) => {
       const j = e.actor
-      if (j < 0 || !paintOf.current) return [box.w / 2, TOP + 12, paintOf.current.accent]
+      if (j < 0) return [box.w / 2, TOP + 12, paintOf.current?.accent]
       return [ring.xy[2 * j], ring.xy[2 * j + 1], paintOf.current.colour(paintOf.current.light.stable, paintOf.current.chroma, actors[j].hue)]
     },
   }
@@ -766,7 +908,8 @@ function Replay({ slug, admin }) {
   const clock0 = useClock(model || NOTHING, reduced, paintRef, places)
   const clock = model ? clock0 : null
 
-  // The size of the canvas follows its box; a change repaints.
+  // The size of the canvas follows its box; a change repaints. The dark
+  // scheme repaints too, under a ground made again.
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return undefined
@@ -775,11 +918,7 @@ function Replay({ slug, admin }) {
       canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr))
       canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr))
       setBox({ w: canvas.width / dpr, h: canvas.height / dpr })
-      // A reader opened beside the field narrows the canvas: the field is fitted again.
-      if (field.current) {
-        const v = fitLayout(canvas, field.current.x, field.current.y, INSET)
-        if (v) view.current = v
-      }
+      clock0.wake()
     }
     size()
     const ro = new ResizeObserver(size)
@@ -787,6 +926,7 @@ function Replay({ slug, admin }) {
     const dark = window.matchMedia('(prefers-color-scheme: dark)')
     const changed = () => {
       paintOf.current = null
+      if (field.current) field.current.poster = null
       clock0.wake()
     }
     dark.addEventListener('change', changed)
@@ -796,7 +936,12 @@ function Replay({ slug, admin }) {
     }
   }, [Boolean(model)])
 
-  // The layout: computed once, in idle slices, as the Map's.
+  // The layout: the house's own, in the module worker — the positions at
+  // rest alone, posted once. Nothing is laid out in the page's thread.
+  useEffect(() => {
+    if (!line.current) line.current = newLine({ make: () => new Worker(new URL('./graph3d/layout-worker.js', import.meta.url), { type: 'module' }) })
+    return () => line.current?.stop()
+  }, [])
   useEffect(() => {
     setLayout(null)
     setSelected(null)
@@ -806,35 +951,19 @@ function Replay({ slug, admin }) {
       pairs[i * 2] = a
       pairs[i * 2 + 1] = b
     })
-    const L = newLayout(nodes.length, pairs)
     let live = true
-    let idle = 0
-    const hasIdle = 'requestIdleCallback' in window
-    const schedule = () => {
-      idle = hasIdle ? window.requestIdleCallback(run, { timeout: 400 }) : window.setTimeout(run, 16)
-    }
-    const run = () => {
-      if (!live) return
-      const until = performance.now() + 9
-      let rest = false
-      while (!rest && performance.now() < until) rest = tick(L)
-      if (progressRef.current) progressRef.current.textContent = `${Math.min(99, Math.round((100 * L.tick) / L.ticks))} %`
-      if (!rest) {
-        schedule()
-        return
-      }
-      field.current = { x: L.x, y: L.y }
-      const v = fitLayout(canvasRef.current, L.x, L.y, INSET)
-      if (v) view.current = v
-      setLayout(field.current)
-    }
-    schedule()
+    line.current.lay(0, nodes.length, pairs).then(
+      (positions) => live && setLayout({ positions }),
+      () => live && setLayout({ failed: true }),
+    )
     return () => {
       live = false
-      if (hasIdle) window.cancelIdleCallback(idle)
-      else window.clearTimeout(idle)
     }
-  }, [nodes, ends])
+  }, [nodes, ends, layTick])
+  // The field turns from the first moment it stands at rest.
+  useEffect(() => {
+    if (layout && !layout.failed) clock0.turn()
+  }, [layout])
 
   // Paint after every render.
   useEffect(() => clock0.wake())
@@ -850,17 +979,20 @@ function Replay({ slug, admin }) {
     for (let j = 0; j < actors.length; j++) {
       if (Math.hypot(ring.xy[2 * j] - px, ring.xy[2 * j + 1] - py) <= 9 + pad) return { kind: 'actor', i: j }
     }
-    if (!layout) return null
-    const i = starAt(nodes, layout, view.current, px, py, clock.frame.visible, pad)
+    const F = field.current
+    if (!F || !clock) return null
+    const i = hitAt(F.screen, px, py, clock.frame.visible, pad)
     return i >= 0 ? { kind: 'star', i } : null
   }
   const move = (e) => {
     if (!clock) return
+    clock.still()
     const [px, py] = pointOf(e)
     setUnder(hit(px, py))
   }
   const click = (e) => {
     if (!clock) return
+    clock.still()
     const [px, py] = pointOf(e)
     const u = hit(px, py, 1)
     // A deleted concept has nothing to read; a click on empty space closes
@@ -872,6 +1004,7 @@ function Replay({ slug, admin }) {
     if (canvasRef.current) canvasRef.current.focus()
   }
   const key = (e) => {
+    if (!clock) return
     if (e.key === ' ' || e.key === 'Spacebar') {
       e.preventDefault()
       clock.toggle()
@@ -881,13 +1014,14 @@ function Replay({ slug, admin }) {
     } else if (e.key === 'ArrowRight') {
       e.preventDefault()
       clock.next()
-    }
+    } else clock.still()
   }
 
   const frame = clock ? clock.frame : null
   const at = clock && clock.applied >= 0 ? events[clock.applied].at : null
   const listed = clock ? events.slice(Math.max(0, clock.applied - LISTED + 1), clock.applied + 1) : []
   const drawn = nodes.length > 0
+  const laid = Boolean(layout && layout.positions && layout.positions.length === nodes.length * 3)
   return (
     <View title={`Replay · ${slug}`}>
       <p className="lede">Step through changes and search results for this bundle.</p>
@@ -929,7 +1063,15 @@ function Replay({ slug, admin }) {
               {model.tasks > 0 ? ` — its ${model.tasks} tasks are on the Board` : ''}.
             </p>
           )}
-          {drawn && (
+          {drawn && layout && layout.failed && (
+            <p className="state" role="status">
+              The stars were not laid out.{' '}
+              <button type="button" className="btn btn-quiet" onClick={() => setLayTick((t) => t + 1)}>
+                Retry
+              </button>
+            </p>
+          )}
+          {drawn && !layout?.failed && (
             <>
               <div className="replay-bar">
                 <Clock at={at} />
@@ -939,7 +1081,7 @@ function Replay({ slug, admin }) {
                   <Figure term="Empty answers" value={frame.counts.empty} />
                 </dl>
               </div>
-              <Controls slug={slug} clock={clock} events={events} at={at} />
+              <Controls slug={slug} clock={clock} events={events} at={at} reduced={reduced} />
               <div className={`map-split${star ? ' has-reader' : ''}`}>
                 <div className="replay-stage">
                   <canvas
@@ -953,9 +1095,9 @@ function Replay({ slug, admin }) {
                     onClick={click}
                     onKeyDown={key}
                   />
-                  {!layout && (
+                  {!laid && (
                     <p className="replay-progress" role="status">
-                      Laying out <span className="num">{nodes.length}</span> stars… <span ref={progressRef}>0 %</span>
+                      Laying out <span className="num">{nodes.length}</span> stars…
                     </p>
                   )}
                 </div>
@@ -963,7 +1105,8 @@ function Replay({ slug, admin }) {
               </div>
               <Hover model={model} frame={frame} under={under} />
               <p className="help">
-                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor. A search is an orb to the centre: the stars its row kept light up in their order, the first brightest and the longest; a hollow ring at the centre is an empty answer.
+                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor: a comet carries its event to a star, or to the centre for a search — there the concepts its row kept light up in their order, the first brightest and the longest, and a hollow ring is an empty answer. A star glows warm where the memory was written lately. The field turns slowly until the canvas is touched;{' '}
+                {reduced ? 'under reduced motion it never turns' : 'Turn starts it again'}.
                 {model.tasks > 0 ? ` The ${model.tasks} tasks of the bundle are on the Board, and their rows are in the list alone.` : ''}
               </p>
               <div className="table-wrap">
@@ -992,7 +1135,7 @@ function Replay({ slug, admin }) {
   )
 }
 
-// ReplayScreen is the section's screen: /replay (the bundles) or /replay/<slug>.
+// ReplayScreen is the section's screen: /replay (the bases) or /replay/<slug>.
 export default function ReplayScreen({ route, me }) {
   const part = route.split('/')[2]
   let slug = ''
@@ -1013,5 +1156,5 @@ export default function ReplayScreen({ route, me }) {
         </p>
       </View>
     )
-  return slug ? <Replay key={slug} slug={slug} admin={admin} /> : <ReplayHead admin={admin} />
+  return slug ? <Replay key={slug} slug={slug} admin={admin} /> : <ReplayHead me={me} />
 }

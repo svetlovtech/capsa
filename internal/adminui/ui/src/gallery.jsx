@@ -14,13 +14,15 @@ import { REST, angleOf, frameOf, paintStill, sizesOf, stillOf } from './graph3d/
 
 const enc = encodeURIComponent
 const GAP = 1000 / 30 // the least time between two paints of a turn
+const toMap = (slug) => `/map/${enc(slug)}` // a card's way into its base: the Map's, unless the gallery is given another
 
 const withRead = (s, slug, value) => ({ ...s, reads: new Map(s.reads).set(slug, value) })
 const withLayout = (s, slug, value) => ({ ...s, layouts: new Map(s.layouts).set(slug, value) })
 const gone = (map, slug) => new Map([...map].filter(([key]) => key !== slug))
 
-// Gallery is the grid of cards, in the order the list answers.
-export function Gallery({ bundles, me }) {
+// Gallery is the grid of cards, in the order the list answers. into is the
+// way into a base — a function of its slug; the Map's by default.
+export function Gallery({ bundles, me, into = toMap }) {
   const cards = useMemo(() => cardsOf(bundles, me), [bundles, me])
   const [st, setSt] = useState({ reads: new Map(), layouts: new Map() })
   const queue = useRef(null)
@@ -121,7 +123,7 @@ export function Gallery({ bundles, me }) {
     <ul className="gallery" aria-label="Bases">
       {cards.map((card, index) => (
         <li key={card.slug}>
-          <Card card={card} index={index} watch={watch} onRetry={retry} read={st.reads.get(card.slug)} layout={st.layouts.get(card.slug)} />
+          <Card card={card} index={index} watch={watch} onRetry={retry} read={st.reads.get(card.slug)} layout={st.layouts.get(card.slug)} into={into} />
         </li>
       ))}
     </ul>
@@ -131,7 +133,7 @@ export function Gallery({ bundles, me }) {
 // Card is one base: the still, its name, its slug and its line. The whole
 // card is the way into the base — and a failed card is not a link, for a
 // button never stands inside one.
-export function Card({ card, index, watch, onRetry, read, layout }) {
+export function Card({ card, index, watch, onRetry, read, layout, into = toMap }) {
   const canvas = useRef(null)
   const angle = useRef(REST)
   const raf = useRef(0)
@@ -282,7 +284,7 @@ export function Card({ card, index, watch, onRetry, read, layout }) {
   return failed ? (
     <div className="gallery-card is-failed">{body}</div>
   ) : (
-    <Link to={`/map/${enc(card.slug)}`} className="gallery-card" aria-label={card.title} onPointerMove={over}>
+    <Link to={into(card.slug)} className="gallery-card" aria-label={card.title} onPointerMove={over}>
       {body}
     </Link>
   )
