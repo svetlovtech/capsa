@@ -15,7 +15,7 @@ import (
 
 // fakeNode is a concept of the fake with what the versions below its current one named, the newest first.
 type fakeNode struct {
-	successionNode
+	node    *successionNode
 	history []successionNaming
 }
 
@@ -36,7 +36,7 @@ func (f *successionFake) node(_ context.Context, p string) (*successionNode, err
 	case f.nodes[p] == nil:
 		return nil, store.ErrNotFound
 	}
-	return &f.nodes[p].successionNode, nil
+	return f.nodes[p].node, nil
 }
 
 func (f *successionFake) namings(_ context.Context, n *successionNode, before, limit int, reads *int) ([]successionNaming, error) {
@@ -60,16 +60,16 @@ func (f *successionFake) namings(_ context.Context, n *successionNode, before, l
 // deprecated makes a deprecated concept at p whose current version names by, and below it a deprecated version
 // for each of older — the first of them the newest — naming it. The concept stands at the version above them.
 func deprecated(p, by string, older ...string) *fakeNode {
-	n := &fakeNode{successionNode: successionNode{path: p, status: okf.StatusDeprecated, version: len(older) + 1, by: by}}
+	n := &fakeNode{node: &successionNode{path: p, status: okf.StatusDeprecated, version: len(older) + 1, by: by}}
 	for i, b := range older {
-		n.history = append(n.history, successionNaming{version: n.version - 1 - i, by: b, status: okf.StatusDeprecated})
+		n.history = append(n.history, successionNaming{version: n.node.version - 1 - i, by: b, status: okf.StatusDeprecated})
 	}
 	return n
 }
 
 // current makes a concept at p that replaces what names it.
 func current(p string) *fakeNode {
-	return &fakeNode{successionNode: successionNode{path: p, status: okf.StatusStable, version: 3, current: true}}
+	return &fakeNode{node: &successionNode{path: p, status: okf.StatusStable, version: 3, current: true}}
 }
 
 // line makes a chain of n deprecated concepts, c0 naming c1 and so on, ending in the current concept "rule".
@@ -92,7 +92,7 @@ func repeated(by string, count int) []string {
 
 func TestSuccessionWalk(t *testing.T) {
 	relative := deprecated("old/name", "renamed.md")
-	relative.dir = "old"
+	relative.node.dir = "old"
 	competing := map[string]*fakeNode{
 		"old": deprecated("old", "/c.md", "/b.md"), "b": current("b"), "c": current("c"),
 	}
@@ -321,8 +321,8 @@ func TestSuccessionNamingCountsFromADeprecatedVersion(t *testing.T) {
 // TestSuccessionEndIsCurrentKnowledge: the end of a chain is a successor only where its status is one of current
 // knowledge; a concept of another status that the base still holds is a stop naming no successor.
 func TestSuccessionEndIsCurrentKnowledge(t *testing.T) {
-	draft := &fakeNode{successionNode: successionNode{path: "draft", status: okf.StatusDraft, version: 1, current: true}}
-	archived := &fakeNode{successionNode: successionNode{path: "archived", status: "Archived", version: 1}}
+	draft := &fakeNode{node: &successionNode{path: "draft", status: okf.StatusDraft, version: 1, current: true}}
+	archived := &fakeNode{node: &successionNode{path: "archived", status: "Archived", version: 1}}
 	for _, tc := range []struct {
 		name string
 		end  *fakeNode
@@ -336,7 +336,7 @@ func TestSuccessionEndIsCurrentKnowledge(t *testing.T) {
 		}, Stop: SuccessionStopNotCurrent}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			nodes := map[string]*fakeNode{"a": deprecated("a", "/"+tc.end.path+".md"), tc.end.path: tc.end}
+			nodes := map[string]*fakeNode{"a": deprecated("a", "/"+tc.end.node.path+".md"), tc.end.node.path: tc.end}
 			src := &successionFake{nodes: nodes}
 			got, err := walkSuccession(context.Background(), src, "a")
 			require.NoError(t, err)
