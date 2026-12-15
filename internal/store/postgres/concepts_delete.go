@@ -152,6 +152,10 @@ func (s *Store) pruneOne(ctx context.Context, bundleID, slug string, c pruneCand
 			}
 			return nil
 		}
+		// The deleted concept's marks go with it, in the same transaction.
+		if err := clearReviewMarksOf(ctx, tx, bundleID, c.path); err != nil {
+			return err
+		}
 		if audit == nil {
 			deleted = 1
 			return nil

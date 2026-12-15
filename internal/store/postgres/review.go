@@ -205,6 +205,21 @@ func (s *Store) SetReviewMark(ctx context.Context, m *store.ReviewMark, audit st
 	})
 }
 
+// clearReviewMarksSQL deletes every mark of the base whose note or whose sources name the path.
+const clearReviewMarksSQL = `DELETE FROM review_marks m
+	WHERE m.bundle_id = $1 AND (m.path = $2 OR EXISTS (SELECT 1 FROM jsonb_array_elements(m.sources) s WHERE s->>'path' = $2))`
+
+// clearReviewMarksOf deletes, in the caller's transaction, the marks a deleted concept takes with it: the mark
+// whose note it was, and the marks whose sources named it. A concept that returns under the same path is another
+// one, and its versions begin again: without this, a source recreated at the version an old mark kept would
+// stand as reviewed on the strength of that mark.
+func clearReviewMarksOf(ctx context.Context, tx *sql.Tx, bundleID, path string) error {
+	if _, err := tx.ExecContext(ctx, clearReviewMarksSQL, bundleID, path); err != nil {
+		return fmt.Errorf("%s: the marks of a deleted concept: %w", opReview, mapErr(err))
+	}
+	return nil
+}
+
 // ClearReviewMark deletes the mark of the note's path in the base and writes its audit row in the same
 // transaction. A mark gone meanwhile is ErrNotFound and writes no row.
 func (s *Store) ClearReviewMark(ctx context.Context, bundleID, path string, audit store.AuditRow) error {

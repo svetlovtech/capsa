@@ -336,6 +336,53 @@ func Review(t *testing.T, newStore Factory) {
 		assert.Equal(t, 1, open, "and the candidate is open again")
 	})
 
+	t.Run("a deleted concept takes the marks that name it, and its own", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		imported := &store.WriteOptions{Imported: true}
+		b := seedBundle(t, r, "kb")
+		writeNoteAs(t, r, b, imported, "policy/rule")
+		writeNoteAs(t, r, b, imported, "notes/summary", theLink("policy/rule"))
+		time.Sleep(aMillisecond)
+		rule, _ := writeNoteAs(t, r, b, imported, "policy/rule")
+		page, _ := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1)
+		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, page[0].Sources))
+
+		// The source is pruned: its mark goes with it, and the source returning under the same path and the same
+		// version — written twice — is not reviewed on the strength of the old mark.
+		gone, _, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"notes/summary"}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), gone)
+		unseen := store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewUnseen}
+		require.ErrorIs(t, r.ClearReviewMark(ctx, b.ID, "notes/summary", unseen), store.ErrNotFound, "the mark of a source that was deleted is gone")
+		for range rule.Version {
+			writeNote(t, r, b, "policy/rule")
+		}
+		// A write of a concept relinks the notes that name it, as the service does after its own: the pass is
+		// asked for the sources that name the recreated path.
+		edges, err := r.RelinkBundle(ctx, "kb", "policy/rule", func(store.RelinkSource) ([]store.LinkInput, error) {
+			return []store.LinkInput{theLink("policy/rule")}, nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, 1, edges, "the note is linked to the recreated source again")
+		page, total := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1, "a source recreated at the version the mark kept is a change again")
+		assert.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: rule.Version}}, page[0].Sources)
+		assert.Equal(t, 1, total)
+		rows, counts, err := r.ReviewMarkedStanding(ctx, b.ID, "", 50)
+		require.NoError(t, err)
+		assert.Empty(t, rows)
+		assert.Equal(t, 0, counts.Standing)
+
+		// A note that is deleted takes its own mark.
+		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, page[0].Sources))
+		gone, _, err = r.DeleteConceptsNotIn(ctx, b.ID, []string{"policy/rule"}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), gone)
+		require.ErrorIs(t, r.ClearReviewMark(ctx, b.ID, "notes/summary", unseen), store.ErrNotFound, "the note's mark went with it")
+	})
+
 	t.Run("a mark is written over, cleared with its row, and refused for a path that is not the base's", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
