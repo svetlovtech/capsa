@@ -29,6 +29,7 @@ import {
   travelOf,
   arrivalStep,
 } from '../../src/graph3d/arrival.js'
+import { SKY_TURN_MAX_MS, SKY_TURN_MS, skyOffset, skyTurn } from '../../src/graph3d/sky.js'
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} ≠ ${b}`)
 // Six places on two axes and the centre: x of −3, −1, 1, 3 and y of ±2 — their distances 3, 1, 1, 3, 2, 2.
@@ -193,4 +194,22 @@ test('the named stars breathe: a tenth over four seconds, each in the phase of i
   const into = new Float32Array(18)
   arrivalStep(300, start, places, lag, into, false)
   assert.deepEqual([...into], [...places], 'the first frame is the rest\'s')
+})
+
+test('the sky\'s dome turns by a degree a minute while frames are drawn, by the time between two of them, and never under reduced motion', () => {
+  near(skyTurn(0, 1000), 1 / 600, 1e-12, 'a second after a pause counts as a tenth of it: the bound')
+  near(skyTurn(0, 1000 / 60), 1 / 3600, 1e-15, 'a frame a sixtieth: a sixtieth of a degree')
+  assert.ok(SKY_TURN_MS / 60000 === 1 && SKY_TURN_MAX_MS < SKY_TURN_MS, 'a degree a minute, and a bound under it')
+  assert.equal(skyTurn(12.5, 0), 12.5, 'two frames at once turn nothing')
+  assert.equal(skyTurn(0, 60000 * 60 * 3), SKY_TURN_MAX_MS / SKY_TURN_MS, 'two frames far apart count as the most: a pause is no turn')
+  assert.equal(skyTurn(7, 1000, false), 7, 'under reduced motion the dome never turns')
+  // Drawn every sixtieth of a second, a minute of frames turns the dome by a degree.
+  let deg = 0
+  for (let f = 0; f < 3600; f++) deg = skyTurn(deg, 1000 / 60)
+  near(deg, 1, 1e-9)
+  assert.equal(skyOffset(0), 0)
+  assert.equal(skyOffset(180), 1, 'half a turn: the texture\'s mirror')
+  assert.equal(skyOffset(360), 0, 'a whole turn is where it began')
+  near(skyOffset(-90), 1.5, 1e-9, 'never under zero')
+  near(skyOffset(720 + 45), skyOffset(45), 1e-9, 'whole every two widths')
 })
