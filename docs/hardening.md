@@ -318,7 +318,7 @@ as the home's is; the next run makes it from the template again.
 `pg_dump` is the engine's own way, and stays beside the two commands. It makes a consistent
 dump while capsa serves: nothing stops, nothing blocks, nothing is lost (read on 2026-12-10).
 What a dump carries is the whole store — the concepts, the
-users, the tokens' hashes and the two logs — as sensitive as the database itself. The plain
+users, the tokens' hashes, the two logs and the reviewed set's cases — as sensitive as the database itself. The plain
 format is SQL text; the custom and directory formats are compressed, and compression is not
 encryption. A dump is kept encrypted, like the database's own disk.
 
