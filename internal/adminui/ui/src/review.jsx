@@ -405,7 +405,8 @@ function Candidates({ slug, data, last, reason, list, onPick, onList, mine, onTu
 }
 
 // MarkDialog leaves a reviewer's mark on one candidate of the reason source_changed: the note and
-// each source as they stand — the revisions the mark is for — and the word, confirmed or dismissed.
+// the digest of its sources as they stand — the revisions the mark is for — and the word, confirmed or
+// dismissed. The sources are listed from the page, to be read; only their digest is sent.
 // While the save is in flight the dialog stays, locked — Escape and the backdrop do nothing — and a
 // Cancel before it marks nothing. A refusal stays in the dialog with its buttons back. The route is
 // an administrator's alone; the way to it is drawn for an administrator alone.
@@ -414,7 +415,8 @@ function MarkDialog({ slug, c, onClose, onMarked, onStale }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const body = markBody(c, word)
-  const sources = body?.sources || []
+  const f = (Array.isArray(c?.reasons) ? c.reasons : []).find((r) => r.rule === SOURCE_CHANGED)?.figures
+  const sources = Array.isArray(f?.sources) ? f.sources : []
   const save = () => {
     setBusy(true)
     setError(null)

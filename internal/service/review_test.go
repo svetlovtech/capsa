@@ -346,11 +346,11 @@ func TestReviewPageReadsSourceChanged(t *testing.T) {
 	old := rev.Candidates[0]
 	rule, sources := string(ReviewSourceChanged), []store.ReviewSource{{Path: "policy/refunds", Version: 2}}
 	assert.Equal(t, ReviewPageCandidate{Path: "notes/old", Type: "Note", Status: "stable", Version: 2, Reasons: []ReviewPageFinding{{Rule: rule,
-		Figures: ReviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(true), Sources: sources}}}}, old,
+		Figures: ReviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(true), Sources: sources, Digest: store.ReviewDigest(sources)}}}}, old,
 		"the version below the one that stands carried the link: certain")
 	young := rev.Candidates[1]
 	require.Len(t, young.Reasons, 1)
-	assert.Equal(t, ReviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(false), Sources: sources}, young.Reasons[0].Figures,
+	assert.Equal(t, ReviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(false), Sources: sources, Digest: store.ReviewDigest(sources)}, young.Reasons[0].Figures,
 		"the link is younger than the version below: link history incomplete")
 	assert.Equal(t, 2, young.Version)
 	for _, secret := range []string{"Refund quietly", "The old rule", "A summary", "What the rule says", "Fourteen days", "the rule"} {
@@ -456,7 +456,21 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 		require.NoError(t, err)
 		return rev
 	}
-	mark := ReviewMarkRequest{Path: "notes/old", Version: 2, Sources: []store.ReviewSource{{Path: "policy/refunds", Version: 2}}}
+	// digestOf is the digest the open page carries for the note: what the console sends back as the mark's.
+	digestOf := func(t *testing.T, notePath string) string {
+		t.Helper()
+		for _, c := range open(t).Candidates {
+			if c.Path == notePath {
+				require.Len(t, c.Reasons, 1)
+				return c.Reasons[0].Figures.Digest
+			}
+		}
+		require.FailNow(t, "no open candidate", notePath)
+		return ""
+	}
+	assert.Len(t, digestOf(t, "notes/old"), 64, "the page carries the digest of its sources")
+	assert.Equal(t, store.ReviewDigest([]store.ReviewSource{{Path: "policy/refunds", Version: 2}}), digestOf(t, "notes/old"))
+	mark := ReviewMarkRequest{Path: "notes/old", Version: 2, Digest: digestOf(t, "notes/old")}
 
 	err := svc.MarkReview(t.Context(), reader, "kb", mark)
 	require.ErrorIs(t, err, ErrForbidden, "the read scope leaves no mark")
@@ -494,7 +508,10 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 
 	// Marked for these revisions, a note written since is no candidate while its source stands; a source written
 	// after the note stands it again at the note's new version — the one the mark was not left on.
-	mark.Sources[0].Version = 3
+	// The digest of the candidate as it stands again — the source at its new version.
+	stale := mark
+	mark.Digest = digestOf(t, "notes/old")
+	require.NotEqual(t, stale.Digest, mark.Digest, "another version of a source digests differently")
 	require.NoError(t, svc.MarkReview(t.Context(), admin, "kb", mark))
 	assert.Equal(t, []string{"notes/young"}, theirPaths(open(t)))
 	_, _, err = svc.PutConcept(t.Context(), admin, "kb", "notes/old", reviewNote("../policy/refunds.md")+"A third write.\n")
@@ -517,13 +534,17 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 	require.ErrorIs(t, svc.UnmarkReview(t.Context(), reader, "kb", "notes/young"), ErrForbidden)
 
 	// What is not a mark, and what is not this base's.
-	mark.Sources[0].Version = 4
+	mark.Digest = digestOf(t, "notes/old")
+	// A digest that is not the candidate's — the one of a source's version before — is the 409 of a moved
+	// revision; the mark that stood is left as it was.
+	require.ErrorIs(t, svc.MarkReview(t.Context(), admin, "kb", stale), store.ErrVersionConflict, "a digest of another set of sources")
 	for _, bad := range []ReviewMarkRequest{
-		{Path: "notes/old", Version: 0, Sources: mark.Sources},
-		{Path: "/notes/old.md", Version: 3, Sources: mark.Sources},
-		{Path: "notes/old", Version: 3, Mark: "maybe", Sources: mark.Sources},
-		{Path: "notes/old", Version: 3, Sources: nil},
-		{Path: "notes/old", Version: 3, Sources: []store.ReviewSource{{Path: "policy/refunds"}}},
+		{Path: "notes/old", Version: 0, Digest: mark.Digest},
+		{Path: "/notes/old.md", Version: 3, Digest: mark.Digest},
+		{Path: "notes/old", Version: 3, Mark: "maybe", Digest: mark.Digest},
+		{Path: "notes/old", Version: 3, Digest: ""},
+		{Path: "notes/old", Version: 3, Digest: "abc"},
+		{Path: "notes/old", Version: 3, Digest: mark.Digest[:63] + "g"},
 	} {
 		assert.ErrorIs(t, svc.MarkReview(t.Context(), admin, "kb", bad), ErrInvalidReview, fmt.Sprintf("%+v", bad.Mark))
 	}

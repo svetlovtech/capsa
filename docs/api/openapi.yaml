@@ -1868,6 +1868,8 @@ paths:
                                           type: string
                                         version:
                                           type: integer
+                                  digest:
+                                    type: string
                         mark:
                           type: string
                         marked_by:

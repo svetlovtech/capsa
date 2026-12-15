@@ -95,17 +95,18 @@ export function sourceLine(f) {
   return parts.join(' · ')
 }
 
-// markBody is what POST …/review/seen takes: the note's path and version, each source's path and
-// version as it stands — the revisions the mark is for — and the word. A candidate of another
-// reason, or one with no source, answers null: there is nothing to mark.
+// markBody is what POST …/review/seen takes: the note's path and version, the digest of its changed
+// sources as the page carried them — the revisions the mark is for — and the word. The sources are not
+// sent: a note's links are bounded by nothing, and the server reads them again and compares the digest.
+// A candidate of another reason, or one with no digest, answers null: there is nothing to mark.
 export function markBody(c, word = CONFIRMED) {
   const f = (Array.isArray(c?.reasons) ? c.reasons : []).find((r) => r.rule === SOURCE_CHANGED)?.figures
-  if (!c?.path || !(c.version > 0) || !Array.isArray(f?.sources) || f.sources.length === 0) return null
+  if (!c?.path || !(c.version > 0) || typeof f?.digest !== 'string' || !/^[0-9a-f]{64}$/.test(f.digest)) return null
   return {
     path: c.path,
     version: c.version,
+    digest: f.digest,
     mark: word === DISMISSED ? DISMISSED : CONFIRMED,
-    sources: f.sources.map(({ path, version }) => ({ path, version })),
   }
 }
 

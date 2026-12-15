@@ -22,19 +22,28 @@ const opReview = "review"
 // task's, and a supersession a chain of its own: neither says a note cites a rule.
 var reviewEdgeKinds = []string{okf.EdgeLink, okf.EdgeSource, okf.EdgeResource}
 
-// reviewCandidatesSQL names, once, the candidates of a base: its current notes joined to the sources of the same
-// base that were written after the note's last write, one row a note with the sources that changed as a mark
-// keeps them. The targets are one set before the aggregation: a note that links a concept as a link and names it
-// as a resource has that source once. A self-link is none; a link to a concept that is gone stands in no row of
-// concepts. The join is one step deep, so a cycle ends by construction.
+// reviewJoinSQL is one row a (note, changed source): a base's current notes joined to the sources of the same
+// base that were written after the note's last write. The targets are one set before the aggregation: a note
+// that links a concept as a link and names it as a resource has that source once. A self-link is none; a link to
+// a concept that is gone stands in no row of concepts. The join is one step deep, so a cycle ends by construction.
+const reviewJoinSQL = `FROM concepts n
+	CROSS JOIN LATERAL (SELECT DISTINCT l.dst_id FROM links l WHERE l.src_id = n.id AND l.kind = ANY($1::text[])) t
+	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2
+	WHERE n.bundle_id = $3 AND n.status = ANY($4::text[]) AND n.type <> $2 AND n.id <> s.id`
+
+// reviewCandidatesSQL names, once, the candidates of a base: the join aggregated, one row a note with the
+// sources that changed as a mark keeps them.
 const reviewCandidatesSQL = `SELECT n.id, n.path, n.type, n.status, n.version, n.updated_at,
 		count(*) AS sources_changed, min(s.updated_at) AS oldest_change,
 		jsonb_agg(jsonb_build_object('path', s.path, 'version', s.version) ORDER BY s.path) AS sources
-	FROM concepts n
-	CROSS JOIN LATERAL (SELECT DISTINCT l.dst_id FROM links l WHERE l.src_id = n.id AND l.kind = ANY($1::text[])) t
-	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2
-	WHERE n.bundle_id = $3 AND n.status = ANY($4::text[]) AND n.type <> $2 AND n.id <> s.id
+	` + reviewJoinSQL + `
 	GROUP BY n.id`
+
+// reviewNoteSourcesSQL is the candidate's own query for one note, by its path: the sources that changed, as
+// they stand, their rows held FOR SHARE from here to the commit.
+const reviewNoteSourcesSQL = `SELECT s.path, s.version ` + reviewJoinSQL + ` AND n.path = $5
+	ORDER BY s.path
+	FOR SHARE OF s`
 
 // reviewOpenSQL is a candidate the base still asks about: no mark stands for the revisions it is in — the
 // mark's note version and sources being the candidate's own. reviewStandingSQL is the other list of the reason:
@@ -131,6 +140,7 @@ func (s *Store) queryReview(ctx context.Context, list, bundleID, after string, l
 			return nil, store.ReviewCounts{}, fmt.Errorf("%s: the sources of a candidate: %w", opReview, mapErr(err))
 		}
 		c.OldestChangeAt = oldest
+		c.Digest = store.ReviewDigest(c.Sources)
 		if prior.version.Valid {
 			c.PriorVersion, c.PriorContent = int(prior.version.Int64), prior.content.String
 		}
@@ -181,22 +191,20 @@ func reviewMarkDetail(extra map[string]any, version int, mark string, sources in
 // then the audit row by auditRow, last; a row that stands is written over. The store knows no reason: the mark's
 // word is the service's to check.
 func (s *Store) SetReviewMark(ctx context.Context, m *store.ReviewMark, audit store.AuditRow) error {
-	sources, err := json.Marshal(m.Sources) //nolint:errchkjson // paths and versions
-	if err != nil {
-		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
-	}
-	return s.transact(ctx, func(tx *sql.Tx) error { return reviewMarkTx(ctx, tx, m, sources, audit) })
+	return s.transact(ctx, func(tx *sql.Tx) error { return reviewMarkTx(ctx, tx, m, audit) })
 }
 
 // reviewMarkTx is the transaction of a mark, from its first statement to its last. The base's registry row is
 // held first (holdBase). The note's path is looked up in the base before anything is written: a path of another
 // base, or none, is ErrNotFound and writes no row. The revisions follow the house's rule of a write: the note's
-// version and every source's version the mark names are compared with what stands, and one that moved since is
+// version is compared with what stands, and the note's changed sources are read again by the candidate's own
+// query and digested (store.ReviewDigest); one that moved since the candidate was answered is
 // ErrVersionConflict — nothing is written; the same revisions, written again, succeed. The note's row and every
 // source's row are held FOR SHARE from their read to the commit: a delete or a write of one of them waits for
 // this transaction, and a mark that comes after either reads what stands — the source gone, or at another
 // version — and writes nothing. So no mark outlives a prune of its source, and no stale mark replaces a newer.
-func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, sources []byte, audit store.AuditRow) error {
+// The mark is written with the sources the store read, whole: never a truncated set.
+func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, audit store.AuditRow) error {
 	if err := holdBase(ctx, tx, m.BundleID); err != nil {
 		return fmt.Errorf("%s: %w", opReview, err)
 	}
@@ -212,28 +220,36 @@ func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, sources 
 	if err != nil {
 		return fmt.Errorf("%s: the note of a mark: %w", opReview, mapErr(err))
 	}
-	// The named sources that stand at the version the mark names, each held from here to the commit.
-	rows, err := tx.QueryContext(ctx, `SELECT c.version FROM jsonb_to_recordset($2::jsonb) AS s(path text, version int)
-		JOIN concepts c ON c.bundle_id = $1 AND c.path = s.path AND c.version = s.version
-		FOR SHARE OF c`, m.BundleID, string(sources))
-	if err != nil {
-		return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
-	}
-	defer func() { _ = rows.Close() }()
-	atRevisions := 0
-	for rows.Next() {
-		atRevisions++
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
-	}
-	if standing != m.Version || atRevisions != len(m.Sources) {
+	if standing != m.Version {
 		return store.ErrVersionConflict
 	}
-	if _, err := tx.ExecContext(ctx, setReviewMarkSQL, m.BundleID, m.Path, m.Version, m.Mark, sources, m.MarkedBy, m.MarkedAt); err != nil {
-		return fmt.Errorf("%s: the mark: %w", opReview, mapErr(err))
+	rows, err := tx.QueryContext(ctx, reviewNoteSourcesSQL, reviewEdgeKinds, okf.TaskType, m.BundleID, currentStatuses, m.Path)
+	if err != nil {
+		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
 	}
-	return auditRow(ctx, tx, audit, b, m.Path, reviewMarkDetail(audit.Extra, m.Version, m.Mark, len(m.Sources)))
+	defer func() { _ = rows.Close() }()
+	sources := []store.ReviewSource{}
+	for rows.Next() {
+		var src store.ReviewSource
+		if err := rows.Scan(&src.Path, &src.Version); err != nil {
+			return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
+		}
+		sources = append(sources, src)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
+	}
+	if len(sources) == 0 || store.ReviewDigest(sources) != m.Digest {
+		return store.ErrVersionConflict
+	}
+	raw, err := json.Marshal(sources) //nolint:errchkjson // paths and versions
+	if err != nil {
+		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
+	}
+	if _, err := tx.ExecContext(ctx, setReviewMarkSQL, m.BundleID, m.Path, m.Version, m.Mark, raw, m.MarkedBy, m.MarkedAt); err != nil {
+		return fmt.Errorf("%s: the mark: %w", opReview, err)
+	}
+	return auditRow(ctx, tx, audit, b, m.Path, reviewMarkDetail(audit.Extra, m.Version, m.Mark, len(sources)))
 }
 
 // clearReviewMarksSQL deletes every mark of the base whose note or whose sources name the path.

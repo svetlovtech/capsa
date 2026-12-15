@@ -1,7 +1,10 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -33,16 +36,36 @@ type ReviewSource struct {
 }
 
 // ReviewMark is a reviewer's mark on one candidate of a review: the note's path and the version reviewed, and
-// each source's path and version the note was reviewed with. It stands for these revisions alone: a write of
-// the note or of a source makes the candidate again. Sources are kept by path.
+// Digest — ReviewDigest of the sources the note was reviewed with, as the candidate's answer carried it. It
+// stands for these revisions alone: a write of the note or of a source makes the candidate again. The store
+// reads the note's changed sources again at the write and keeps them with the row, by path.
 type ReviewMark struct {
-	BundleID string         `json:"-"`
-	Path     string         `json:"path"`
-	Version  int            `json:"version"`
-	Mark     string         `json:"mark"`
-	Sources  []ReviewSource `json:"sources"`
-	MarkedBy string         `json:"marked_by"`
-	MarkedAt time.Time      `json:"marked_at"`
+	BundleID string    `json:"-"`
+	Path     string    `json:"path"`
+	Version  int       `json:"version"`
+	Mark     string    `json:"mark"`
+	Digest   string    `json:"digest"`
+	MarkedBy string    `json:"marked_by"`
+	MarkedAt time.Time `json:"marked_at"`
+}
+
+// ReviewDigest is what a candidate is marked against beside the note's version: SHA-256 over the sources by
+// path — each its path, a newline, its version in decimal, a newline — read as 64 hexadecimal characters in
+// lower case. One set digests alike whatever order it is read in; another version, or a source gone, digests
+// differently. The candidate's answer carries it as Digest, and the mark's request carries it back: the store
+// digests what stands at the write and compares, so a candidate is marked whole or refused. A hash's Write
+// never fails.
+func ReviewDigest(s []ReviewSource) string {
+	ordered := slices.Clone(s)
+	SortReviewSources(ordered)
+	h := sha256.New()
+	for _, src := range ordered {
+		_, _ = h.Write([]byte(src.Path))
+		_, _ = h.Write([]byte{'\n'})
+		_, _ = h.Write([]byte(strconv.Itoa(src.Version)))
+		_, _ = h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // ReviewSourceChange is one candidate of the reason source_changed of a base: a current note whose source of
@@ -67,6 +90,8 @@ type ReviewSourceChange struct {
 	Mark     string
 	MarkedBy string
 	MarkedAt time.Time
+	// Digest is ReviewDigest of Sources: what a mark of this candidate carries back.
+	Digest string
 }
 
 // SortReviewSources orders sources by path, as a mark keeps them and the read compares them.
@@ -89,7 +114,8 @@ func SortReviewSources(s []ReviewSource) {
 // path behind after, at most limit: the marks that still stand for the revisions their notes are in — the
 // candidates the open read leaves out — each with its mark, and the same counts. SetReviewMark writes a mark of one candidate and its audit row in one transaction:
 // the row first, the audit row last; a row that stands is written over, and the note's path must be the
-// base's (ErrNotFound for another). ClearReviewMark deletes the mark of the note's path in the base and
+// base's (ErrNotFound for another). The note's changed sources are read again in the transaction and digested
+// (ReviewDigest); a digest other than the mark's is ErrVersionConflict and writes nothing. ClearReviewMark deletes the mark of the note's path in the base and
 // writes its audit row in the same transaction; a mark that stands in no row is ErrNotFound and writes no
 // row.
 

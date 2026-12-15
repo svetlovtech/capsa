@@ -25,10 +25,10 @@ const (
 	// its reviewed.
 	reviewListQuery = "list"
 
-	// reviewMarkBodyMax bounds the body of a mark: the note's path and version, a word, and every source the
-	// candidate holds — never a truncated set, for standing is an exact match. A path is at most 500 bytes and a
-	// version ten digits, so a source is under 540 bytes of JSON: the bound takes near two thousand of them.
-	reviewMarkBodyMax = 1 << 20
+	// reviewMarkBodyMax bounds the body of a mark as any route's body is bounded: the note's path and version,
+	// the candidate's digest — 64 hexadecimal characters — and a word. The sources are not sent: the store
+	// reads the note's again at the write and compares their digest.
+	reviewMarkBodyMax = 4096
 )
 
 // reviewView is one page of a bundle's review, with the cursor behind its last candidate when more follow.
@@ -118,13 +118,14 @@ func reviewAfter(cursor, slug, reason, list string) (*service.ReviewAfter, error
 }
 
 // markReview leaves a reviewer's mark on one candidate of source_changed: the body is the note's path and
-// version, the sources' paths and versions it was reviewed with, and the word — confirmed, or dismissed.
+// version, the digest of its changed sources as the page carried it, and the word — confirmed, or dismissed. A
+// revision that moved since the page was read is 409 and nothing is written.
 func (h *Handler) markReview(w http.ResponseWriter, r *http.Request) {
 	var body service.ReviewMarkRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, reviewMarkBodyMax))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, `the body is {"path": <the note's path>, "version": <its version>, "mark": "confirmed" or "dismissed", "sources": [{"path": <a path of the base>, "version": <its version>}]}`)
+		httpx.WriteError(w, http.StatusBadRequest, `the body is {"path": <the note's path>, "version": <its version>, "digest": <the candidate's digest, 64 hexadecimal characters>, "mark": "confirmed" or "dismissed"}`)
 		return
 	}
 	slug := r.PathValue("slug")

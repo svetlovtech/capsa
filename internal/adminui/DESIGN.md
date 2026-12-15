@@ -338,7 +338,8 @@ link history is certain or incomplete («link history incomplete»). Nothing is
 inferred from a title or a body, and nothing of it is in `memory_health`. An
 administrator marks a candidate **Reviewed** — confirmed or dismissed — in a
 dialog that stays while its request is in flight; the mark is for the revisions
-seen alone — the note's version and every source's as they stand, compared
+seen alone — the note's revision and a digest of its sources' (`digest` on the
+candidate: the list is shown to be read, the digest alone is sent), compared
 again at the write: a revision that moved since is refused (409), the dialog
 closes and the candidate is read again — and the marked notes are a list of
 their own (`?list=reviewed`), apart from the open candidates, until the note

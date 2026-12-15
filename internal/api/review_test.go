@@ -16,6 +16,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// reviewChatDigest is store.ReviewDigest of one source, services/chat at version 1 — the candidate services/joy.
+var reviewChatDigest = store.ReviewDigest([]store.ReviewSource{{Path: "services/chat", Version: 1}})
+
 // reviewFiles is a bundle as a review reads it, the service's own fixture: every reason but a Task's.
 // What must never be in an answer is a title, a description or a line of a body.
 var reviewFiles = []struct{ path, content string }{
@@ -306,7 +309,7 @@ func TestReviewSourceChangedRoute(t *testing.T) {
 	assert.Equal(t, "source_changed", one["rule"])
 	figures, err := json.Marshal(one["figures"])
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"age_days":0,"sources_changed":1,"certain":false,"sources":[{"path":"services/chat","version":1}]}`, string(figures),
+	assert.JSONEq(t, `{"age_days":0,"sources_changed":1,"certain":false,"sources":[{"path":"services/chat","version":1}],"digest":"`+reviewChatDigest+`"}`, string(figures),
 		"a note of one version: link history incomplete; the oldest change is today, and 0 is not said")
 	assert.NotContains(t, joy, "mark")
 	for _, word := range reviewSecrets {
@@ -327,7 +330,9 @@ func TestReviewSourceChangedRoute(t *testing.T) {
 
 	// The mark: the admin API alone, behind the admin scope; the restriction holds; what is not a mark is 400.
 	const seen = admin + "/seen"
-	mark := `{"path":"services/joy","version":1,"sources":[{"path":"services/chat","version":1}]}`
+	// The digest is the candidate's, from the page's answer: the sources are not sent.
+	mark := `{"path":"services/joy","version":1,"digest":"` + reviewChatDigest + `"}`
+	const staleDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodPOST, v1+"/seen", f.admin, mark).status, "not on /api/v1")
 	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, methodPOST, seen, "", mark).status, "no credential")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodPOST, seen, f.full, mark).status, "a bearer without the admin scope")
@@ -336,11 +341,16 @@ func TestReviewSourceChangedRoute(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodPOST, "/api/admin/bundles/revu/review/seen", otherAdmin, mark).status, "a base the token is not given")
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, "DELETE", seen+"?path=services/joy", otherAdmin, "").status, "a base the token is not given")
-	for _, bad := range []string{`{}`, `{"path":"/notes/joy.md","version":1,"sources":[{"path":"services/chat","version":1}]}`,
-		`{"path":"services/joy","version":1,"sources":[]}`, `{"path":"services/joy","version":1,"mark":"maybe","sources":[{"path":"services/chat","version":1}]}`} {
+	for _, bad := range []string{`{}`, `{"path":"/notes/joy.md","version":1,"digest":"` + reviewChatDigest + `"}`,
+		`{"path":"services/joy","version":1,"digest":"abc"}`, `{"path":"services/joy","version":1,"mark":"maybe","digest":"` + reviewChatDigest + `"}`,
+		`{"path":"services/joy","version":1,"sources":[{"path":"services/chat","version":1}]}`} {
 		r := call(t, f.h, methodPOST, seen, f.admin, bad)
 		assert.Equal(t, http.StatusBadRequest, r.status, "%s: %s", bad, r.raw)
 	}
+	// A digest of another shape of sources — another candidate's, or a source's since written — is 409, and
+	// nothing is written.
+	assert.Equal(t, http.StatusConflict, call(t, f.h, methodPOST, seen, f.admin, `{"path":"services/joy","version":1,"digest":"`+staleDigest+`"}`).status, "a digest that is not the candidate's")
+	assert.Len(t, page(t, v1+"?reason=source_changed", f.reader)["candidates"], 2, "nothing was written")
 	r := call(t, f.h, methodPOST, seen, f.admin, mark)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.JSONEq(t, `{"path":"services/joy","version":1}`, r.raw)

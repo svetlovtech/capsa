@@ -138,8 +138,10 @@ type ReviewPageFigure struct {
 	// linked to a source that changed — the note was written against the old rule. False is a link history
 	// incomplete: no version below the one that stands, or a link newer than it. Nil for the six.
 	Certain *bool `json:"certain,omitempty"`
-	// Sources are the sources that changed, each its path and version as it stands.
+	// Sources are the sources that changed, each its path and version as it stands, and Digest is
+	// store.ReviewDigest of them: what the mark of this candidate carries back, in place of the list.
 	Sources []store.ReviewSource `json:"sources,omitempty"`
+	Digest  string               `json:"digest,omitempty"`
 }
 
 // ReviewPageFinding is one reason a candidate of a page carries: the rule, or the seventh's key, and its
@@ -438,7 +440,7 @@ func sourceChangedCandidate(b *store.Bundle, c *store.ReviewSourceChange, now ti
 	cand := ReviewPageCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version,
 		Reasons: []ReviewPageFinding{{Rule: string(ReviewSourceChanged), Figures: ReviewPageFigure{
 			ReviewFigure: ReviewFigure{AgeDays: ageDays(c.UpdatedAt, now)}, SourcesChanged: len(c.Sources), OldestChangeDays: ageDays(c.OldestChangeAt, now),
-			Certain: &certain, Sources: c.Sources,
+			Certain: &certain, Sources: c.Sources, Digest: c.Digest,
 		}}}}
 	if c.Mark != "" {
 		cand.Mark, cand.MarkedBy, cand.MarkedAt = c.Mark, c.MarkedBy, &c.MarkedAt
@@ -473,17 +475,21 @@ func priorLinked(b *store.Bundle, c *store.ReviewSourceChange) bool {
 // reviewEdgeKinds are the links the reason reads: the three edges the store joins a note's sources by.
 var reviewEdgeKinds = []string{okf.EdgeLink, okf.EdgeSource, okf.EdgeResource}
 
-// ReviewMarkRequest is a reviewer's mark as a route takes it: the note's path and version, each source's path
-// and version the note was reviewed with, and the word — confirmed, or dismissed; absent is confirmed.
+// ReviewMarkRequest is a reviewer's mark as a route takes it: the note's path and version, the digest of its
+// changed sources as the candidate's answer carried it, and the word — confirmed, or dismissed; absent is
+// confirmed. The sources are not sent: a note's links are bounded by nothing, and the store reads them again.
 type ReviewMarkRequest struct {
-	Path    string               `json:"path"`
-	Version int                  `json:"version"`
-	Mark    string               `json:"mark"`
-	Sources []store.ReviewSource `json:"sources"`
+	Path    string `json:"path"`
+	Version int    `json:"version"`
+	Mark    string `json:"mark"`
+	Digest  string `json:"digest"`
 }
 
+// reviewDigestLen is a digest's length in hexadecimal characters (store.ReviewDigest: SHA-256).
+const reviewDigestLen = 64
+
 // MarkReview leaves a reviewer's mark on one candidate of the reason source_changed of a stored bundle, for the
-// revisions the request names alone: the note's version and each source's path and version as it stands. The
+// revisions the request names alone: the note's version and the digest of its changed sources as it stands. The
 // same revisions keep the candidate out of the open list and in the reviewed; a write of the note or of a
 // source stands it again. No concept is written: a mark changes no knowledge, and its audit row is written
 // with it. The admin scope alone — a token without it is refused before anything is read — and a bundle the
@@ -513,21 +519,14 @@ func (s *Service) MarkReview(ctx context.Context, tok *store.Token, slug string,
 		return fmt.Errorf("%w: a mark names a concept's path and its version, 1 or more", ErrInvalidReview)
 	case word != store.ReviewMarkConfirmed && word != store.ReviewMarkDismissed:
 		return fmt.Errorf("%w: a mark is %s or %s", ErrInvalidReview, store.ReviewMarkConfirmed, store.ReviewMarkDismissed)
-	case len(in.Sources) == 0:
-		return fmt.Errorf("%w: a mark names at least one source", ErrInvalidReview)
-	}
-	for _, src := range in.Sources {
-		if ValidatePath(src.Path) != nil || src.Version < 1 {
-			return fmt.Errorf("%w: a source is a concept's path and its version, 1 or more", ErrInvalidReview)
-		}
+	case !validReviewDigest(in.Digest):
+		return fmt.Errorf("%w: a mark carries the candidate's digest, %d hexadecimal characters", ErrInvalidReview, reviewDigestLen)
 	}
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return err
 	}
-	sources := slices.Clone(in.Sources)
-	store.SortReviewSources(sources)
-	m := &store.ReviewMark{BundleID: b.ID, Path: in.Path, Version: in.Version, Mark: word, Sources: sources, MarkedBy: tok.Name, MarkedAt: s.now()}
+	m := &store.ReviewMark{BundleID: b.ID, Path: in.Path, Version: in.Version, Mark: word, Digest: in.Digest, MarkedBy: tok.Name, MarkedAt: s.now()}
 	audit := store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionReviewSeen}
 	leave := func(_ context.Context, repo store.Store) error {
 		return wrap("review mark", repo.SetReviewMark(ctx, m, audit))
@@ -580,6 +579,20 @@ func (s *Service) UnmarkReview(ctx context.Context, tok *store.Token, slug, conc
 		})
 	}
 	return err
+}
+
+// validReviewDigest tells whether s is a digest as the review answers one: reviewDigestLen hexadecimal
+// characters.
+func validReviewDigest(s string) bool {
+	if len(s) != reviewDigestLen {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // reviewAdmin is the review's mark: the admin scope alone.

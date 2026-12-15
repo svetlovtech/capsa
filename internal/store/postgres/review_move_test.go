@@ -22,7 +22,7 @@ func TestAMoveCarriesTheReviewMarks(t *testing.T) {
 	sources := []store.ReviewSource{{Path: "y", Version: 1}}
 	at := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
 	require.NoError(t, s.SetReviewMark(ctx, &store.ReviewMark{BundleID: b.ID, Path: "x", Version: 3, Mark: store.ReviewMarkDismissed,
-		Sources: sources, MarkedBy: "admin:ada", MarkedAt: at}, store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen}))
+		Digest: store.ReviewDigest(sources), MarkedBy: "admin:ada", MarkedAt: at}, store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen}))
 
 	moved, err := s.MigrateBase(ctx, b, dsn, open, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
 	require.NoError(t, err)

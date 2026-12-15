@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"database/sql"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -95,12 +94,10 @@ func timedOutLock(t *testing.T, err error) {
 func heldMark(t *testing.T, db *sql.DB, b *store.Bundle, source store.ReviewSource) *sql.Tx {
 	t.Helper()
 	m := &store.ReviewMark{BundleID: b.ID, Path: reviewNote, Version: 1, Mark: store.ReviewMarkConfirmed,
-		Sources: []store.ReviewSource{source}, MarkedBy: reviewActor, MarkedAt: reviewMarkedAt}
-	raw, err := json.Marshal(m.Sources) //nolint:errchkjson // a path and a version
-	require.NoError(t, err)
+		Digest: store.ReviewDigest([]store.ReviewSource{source}), MarkedBy: reviewActor, MarkedAt: reviewMarkedAt}
 	a, err := db.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	require.NoError(t, reviewMarkTx(t.Context(), a, m, raw, store.AuditRow{Actor: reviewActor, Action: store.ActionReviewSeen}))
+	require.NoError(t, reviewMarkTx(t.Context(), a, m, store.AuditRow{Actor: reviewActor, Action: store.ActionReviewSeen}))
 	return a
 }
 
@@ -166,7 +163,7 @@ func TestAWriteOfASourceWaitsForTheMarksTransaction(t *testing.T) {
 
 	// Marked for the version that stands, it stands; the mark of the version before is written over.
 	m := &store.ReviewMark{BundleID: b.ID, Path: reviewNote, Version: 1, Mark: store.ReviewMarkConfirmed,
-		Sources: []store.ReviewSource{next}, MarkedBy: reviewActor, MarkedAt: reviewMarkedAt}
+		Digest: store.ReviewDigest([]store.ReviewSource{next}), MarkedBy: reviewActor, MarkedAt: reviewMarkedAt}
 	require.NoError(t, s.SetReviewMark(ctx, m, store.AuditRow{Actor: reviewActor, Action: store.ActionReviewSeen}))
 	_, total = openCandidates(t, s, b)
 	assert.Zero(t, total)

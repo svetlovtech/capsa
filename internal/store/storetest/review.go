@@ -94,7 +94,7 @@ func Review(t *testing.T, newStore Factory) {
 	mark := func(t *testing.T, r store.Store, b *store.Bundle, path string, version int, sources []store.ReviewSource) error {
 		t.Helper()
 		return r.SetReviewMark(t.Context(), &store.ReviewMark{BundleID: b.ID, Path: path, Version: version, Mark: store.ReviewMarkConfirmed,
-			Sources: sources, MarkedBy: "admin:ada", MarkedAt: at}, store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen})
+			Digest: store.ReviewDigest(sources), MarkedBy: "admin:ada", MarkedAt: at}, store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen})
 	}
 
 	t.Run("a source written after the note is one candidate, however many of its sources changed", func(t *testing.T) {
@@ -311,7 +311,7 @@ func Review(t *testing.T, newStore Factory) {
 
 		at := time.Date(2026, 12, 15, 7, 0, 0, 0, time.UTC)
 		require.NoError(t, r.SetReviewMark(t.Context(), &store.ReviewMark{BundleID: b.ID, Path: "notes/summary", Version: page[0].Version,
-			Mark: store.ReviewMarkDismissed, Sources: page[0].Sources, MarkedBy: "admin:ada", MarkedAt: at},
+			Mark: store.ReviewMarkDismissed, Digest: page[0].Digest, MarkedBy: "admin:ada", MarkedAt: at},
 			store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen}))
 		rows, counts = standing(t, "", 50)
 		require.Len(t, rows, 1)
@@ -457,5 +457,44 @@ func Review(t *testing.T, newStore Factory) {
 		page, total := changeCandidates(t, r, b, "", 50)
 		assert.Empty(t, page)
 		assert.Equal(t, 0, total)
+	})
+
+	t.Run("a candidate's digest is of its sources whole, and a mark is written for it alone", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/rule")
+		writeNote(t, r, b, "policy/other")
+		writeNote(t, r, b, "notes/summary", theLink("policy/rule"), theLink("policy/other"))
+		time.Sleep(aMillisecond)
+		rule, _ := writeNote(t, r, b, "policy/rule")
+		other, _ := writeNote(t, r, b, "policy/other")
+		page, _ := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1)
+		c := page[0]
+		want := []store.ReviewSource{{Path: "policy/other", Version: other.Version}, {Path: "policy/rule", Version: rule.Version}}
+		require.Equal(t, want, c.Sources)
+		assert.Len(t, c.Digest, 64, "64 hexadecimal characters")
+		// One set digests alike whatever order it is read in; another version, or a source gone, digests differently.
+		assert.Equal(t, c.Digest, store.ReviewDigest([]store.ReviewSource{want[1], want[0]}), "the order of the sources is nothing")
+		assert.NotEqual(t, c.Digest, store.ReviewDigest(want[:1]), "a source gone")
+		assert.NotEqual(t, c.Digest, store.ReviewDigest([]store.ReviewSource{want[0], {Path: "policy/rule", Version: rule.Version + 1}}), "another version")
+
+		// The mark carries the digest; the store reads the note's sources again and digests them: a mismatch is
+		// the conflict and nothing is written — one source alone is refused too, for a candidate is marked whole.
+		leave := func(digest string) error {
+			return r.SetReviewMark(ctx, &store.ReviewMark{BundleID: b.ID, Path: "notes/summary", Version: c.Version, Mark: store.ReviewMarkConfirmed,
+				Digest: digest, MarkedBy: "admin:ada", MarkedAt: at}, store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen})
+		}
+		require.ErrorIs(t, leave(store.ReviewDigest(want[:1])), store.ErrVersionConflict, "a truncated set is never marked")
+		require.ErrorIs(t, leave(c.Digest[:63]+"0"), store.ErrVersionConflict, "a digest of another shape")
+		assert.Empty(t, reviewAuditRows(t, r), "a refused mark writes no row")
+		require.NoError(t, leave(c.Digest))
+		standing, counts, err := r.ReviewMarkedStanding(ctx, b.ID, "", 50)
+		require.NoError(t, err)
+		require.Len(t, standing, 1)
+		assert.Equal(t, want, standing[0].Sources, "the row keeps the sources the store read, whole")
+		assert.Equal(t, c.Digest, standing[0].Digest)
+		assert.Equal(t, store.ReviewCounts{Open: 0, Standing: 1}, counts)
 	})
 }

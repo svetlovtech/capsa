@@ -111,10 +111,14 @@ test('the walk of the reviewed is another walk: the pages are kept under the rea
 
 test('a mark names the revisions seen: the note, its sources as they stand and the word', () => {
   const c = changed({ sources_changed: 2, certain: true, sources: [{ path: 'rules/a.md', version: 7 }, { path: 'rules/b.md', version: 2 }] })
-  assert.deepEqual(markBody(c), { path: 'notes/policy.md', version: 3, mark: 'confirmed', sources: [{ path: 'rules/a.md', version: 7 }, { path: 'rules/b.md', version: 2 }] })
-  assert.equal(markBody(c, DISMISSED).mark, 'dismissed')
+  const digest = 'a'.repeat(64)
+  const carried = changed({ sources_changed: 2, certain: true, sources: [{ path: 'rules/a.md', version: 7 }, { path: 'rules/b.md', version: 2 }], digest })
+  assert.deepEqual(markBody(carried), { path: 'notes/policy.md', version: 3, digest, mark: 'confirmed' }, 'the digest is sent, never the list')
+  assert.equal(markBody({ ...carried, reasons: [{ rule: 'source_changed', figures: { sources: [{ path: 'rules/a.md', version: 7 }] } }] }), null, 'no digest: nothing to mark')
+  assert.equal(markBody({ ...carried, reasons: [{ rule: 'source_changed', figures: { digest: 'abc' } }] }), null, 'a digest of another shape: nothing to mark')
+  assert.equal(markBody(carried, DISMISSED).mark, 'dismissed')
   // A word that is neither is the default, never one the route refuses.
-  assert.equal(markBody(c, 'seen').mark, 'confirmed')
+  assert.equal(markBody(carried, 'seen').mark, 'confirmed')
   // A candidate of the six, or one without a source read, is nothing to mark.
   assert.equal(markBody({ path: 'a.md', version: 1, reasons: [{ rule: 'OKF-I005', figures: { age_days: 3 } }] }), null)
   assert.equal(markBody(changed({ sources_changed: 1, sources: [] })), null)
