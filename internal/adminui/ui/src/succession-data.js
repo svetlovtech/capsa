@@ -54,8 +54,12 @@ export function stopLine(answer) {
       return [{ text: 'The replacements form a cycle: ' }, ...joined(steps.map((step) => ({ path: step.to })))]
     case 'two_ways':
       return [{ text: 'Two concepts replace it, and neither is named the successor: ' }, ...joined((answer.ways || []).map((way) => ({ path: way.path })))]
+    case 'not_current':
+      return [{ text: 'The replacement ' }, { path: last.to }, { text: ' is not current knowledge, so no successor is named.' }]
     case 'unbounded':
-      return [{ text: `The chain is longer than the walk reads: ${steps.length} steps, and more.` }]
+      // The limit says that the walk could not tell a unique successor — never
+      // that the chain is longer than the steps it read.
+      return [{ text: 'The walk reached its limit and could not tell a unique successor.' }]
     default:
       return null
   }

@@ -286,7 +286,10 @@ facts of a deprecated concept carry a line of their own: the way into the
 successor the walk over `superseded_by` reached — a link, and the chain in one
 line when it is longer («via …», the three concepts nearest the one read) — or
 the sentence of a walk that stopped, saying which and why: a concept the
-session is not given, a replacement no longer in the base, a cycle, two ways.
+session is not given, a replacement no longer in the base, one outside current
+knowledge, a cycle, two ways, or the limit of the walk — which says that the
+walk could not tell a unique successor, never that the chain is longer than it
+read.
 Every string of the answer is a text node and every concept the line names is a
 link; a read that waits or fails is said in the line, at the cell's size, as
 the reader says any other. A current concept gains nothing.

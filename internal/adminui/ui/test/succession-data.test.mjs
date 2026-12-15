@@ -73,8 +73,17 @@ test('the sentence of each stop says which and why, and names nothing of a conce
     stopLine(walk([], { stop: 'two_ways', ways: [{ path: 'rules/c' }, { path: 'rules/b' }] })),
     [{ text: 'Two concepts replace it, and neither is named the successor: ' }, { path: 'rules/c' }, { text: ' → ' }, { path: 'rules/b' }],
   )
+  assert.deepEqual(stopLine(walk([{ path: 'rules/old', to: 'rules/archive' }], { stop: 'not_current' })), [
+    { text: 'The replacement ' },
+    { path: 'rules/archive' },
+    { text: ' is not current knowledge, so no successor is named.' },
+  ])
+  // The limit is said whatever the walk read: it claims nothing of a chain it did not see.
+  const limit = 'The walk reached its limit and could not tell a unique successor.'
   const eight = Array.from({ length: 8 }, (_, i) => ({ path: `c${i}`, to: `c${i + 1}` }))
-  assert.deepEqual(stopLine(walk(eight, { stop: 'unbounded' })), [{ text: 'The chain is longer than the walk reads: 8 steps, and more.' }])
+  assert.deepEqual(stopLine(walk(eight, { stop: 'unbounded' })), [{ text: limit }])
+  assert.deepEqual(stopLine(walk([], { stop: 'unbounded' })), [{ text: limit }])
+  assert.deepEqual(stopLine(walk([{ path: 'c3' }], { stop: 'unbounded' })), [{ text: limit }])
   // A stop the reader does not know is said by no sentence it could get wrong.
   assert.equal(stopLine(walk([], { stop: 'tomorrow' })), null)
   // No part carries a title or a line of a body: a path or a sentence of the reader's own.
