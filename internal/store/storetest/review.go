@@ -1,0 +1,318 @@
+package storetest
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// The notes and the sources below are invented for this suite.
+
+// aMillisecond is longer than the store's stamp of a write: a source is a change when its write stands in a
+// millisecond after the note's, and two writes of one test may land in one. A wait only delays a test; nothing
+// in it is measured.
+const aMillisecond = 2 * time.Millisecond
+
+var reviewWrites int
+
+// seedWithOptions stores a concept through the one write as seedConcept does, under write options of the
+// caller's — an import's, for one.
+func seedWithOptions(t *testing.T, r store.Store, b *store.Bundle, o *store.WriteOptions, c *concept) store.UpsertConceptResult {
+	t.Helper()
+	status := c.status
+	if status == "" {
+		status = okf.StatusStable
+	}
+	sum := sha256.Sum256([]byte(c.content))
+	in := &store.Concept{BundleID: b.ID, Path: c.path, Type: c.typ, Title: c.title, Description: c.description,
+		Tags: c.tags, Status: status, StaleMalformed: c.staleMalformed, Content: c.content,
+		ContentHash: hex.EncodeToString(sum[:])}
+	res, err := r.UpsertConceptIn(t.Context(), in, b, actorAnn, store.WriteOptions{Imported: o.Imported, Links: c.links})
+	require.NoError(t, err)
+	return res
+}
+
+// writeNote stores a note of the base through the one write, with a body of its own: a path written again is a
+// new version. links are the note's edges as it names them; none drops the ones it had. The body is returned
+// beside the result: a version's content is compared with it.
+func writeNote(t *testing.T, r store.Store, b *store.Bundle, path string, links ...store.LinkInput) (store.UpsertConceptResult, string) {
+	t.Helper()
+	return writeNoteAs(t, r, b, &store.WriteOptions{}, path, links...)
+}
+
+// writeNoteAs is writeNote under write options of the caller's.
+func writeNoteAs(t *testing.T, r store.Store, b *store.Bundle, o *store.WriteOptions, path string, links ...store.LinkInput) (store.UpsertConceptResult, string) {
+	t.Helper()
+	reviewWrites++
+	body := fmt.Sprintf("%s, write %d", path, reviewWrites)
+	return seedWithOptions(t, r, b, o, &concept{path: path, typ: typeNote, status: okf.StatusStable, title: path, content: body, links: links}), body
+}
+
+// theLink is a note's link to a path.
+func theLink(path string) store.LinkInput { return store.LinkInput{Kind: okf.EdgeLink, Path: path} }
+
+// changeCandidates answers the candidates of source_changed of the base behind a path, and their count.
+func changeCandidates(t *testing.T, r store.Store, b *store.Bundle, after string, limit int) ([]store.ReviewSourceChange, int) {
+	t.Helper()
+	page, total, err := r.ReviewSourceChanged(t.Context(), b.ID, after, limit)
+	require.NoError(t, err)
+	return page, total
+}
+
+// theirPaths is the candidates' paths, in the page's order.
+func theirPaths(page []store.ReviewSourceChange) []string {
+	out := make([]string, 0, len(page))
+	for _, c := range page {
+		out = append(out, c.Path)
+	}
+	return out
+}
+
+// reviewAuditRows is the audit log from its beginning, at most twenty rows.
+func reviewAuditRows(t *testing.T, r store.Store) []store.AuditEntry {
+	t.Helper()
+	entries, err := r.AuditAfter(t.Context(), 0, 20)
+	require.NoError(t, err)
+	return entries
+}
+
+// Review is the suite of the review's reason source_changed and of its marks through the store: a note whose
+// source was written after it is one candidate, however many of its sources changed; a self-link, a deleted
+// target and an unchanged source are none; the page is bounded behind a path; a mark keeps the candidate out
+// for the revisions it was left on alone, and is written and cleared with its audit row.
+func Review(t *testing.T, newStore Factory) {
+	t.Helper()
+	at := time.Date(2026, 12, 15, 6, 30, 0, 0, time.UTC)
+	mark := func(t *testing.T, r store.Store, b *store.Bundle, path string, version int, sources []store.ReviewSource) error {
+		t.Helper()
+		return r.SetReviewMark(t.Context(), &store.ReviewMark{BundleID: b.ID, Path: path, Version: version, Mark: store.ReviewMarkConfirmed,
+			Sources: sources, MarkedBy: "admin:ada", MarkedAt: at}, store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen})
+	}
+
+	t.Run("a source written after the note is one candidate, however many of its sources changed", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/refunds")
+		writeNote(t, r, b, "policy/expenses")
+		writeNote(t, r, b, "policy/travel")
+		writeNote(t, r, b, "notes/refunds", theLink("policy/refunds"), theLink("policy/expenses"))
+		writeNote(t, r, b, "notes/untouched", theLink("policy/travel"))
+		page, total := changeCandidates(t, r, b, "", 50)
+		assert.Empty(t, page, "a source the note was written after is no change")
+		assert.Equal(t, 0, total)
+
+		time.Sleep(aMillisecond)
+		refunds, _ := writeNote(t, r, b, "policy/refunds")
+		page, total = changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1, "one candidate: the note of the source that changed")
+		assert.Equal(t, 1, total)
+		assert.Equal(t, store.ReviewSourceChange{Path: "notes/refunds", Type: typeNote, Status: okf.StatusStable, Version: 1,
+			Sources:   []store.ReviewSource{{Path: "policy/refunds", Version: int(refunds.Version)}},
+			UpdatedAt: page[0].UpdatedAt, OldestChangeAt: page[0].OldestChangeAt}, page[0],
+			"identifiers, versions and figures alone")
+		assert.True(t, page[0].OldestChangeAt.After(page[0].UpdatedAt), "the oldest change is after the note's last write")
+		assert.Zero(t, page[0].PriorVersion, "a note of one version: the log holds no version below the one that stands")
+		assert.Empty(t, page[0].PriorContent)
+
+		time.Sleep(aMillisecond)
+		expenses, _ := writeNote(t, r, b, "policy/expenses")
+		page, total = changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1, "still one candidate, with its second source")
+		assert.Equal(t, 1, total)
+		assert.Equal(t, []store.ReviewSource{{Path: "policy/expenses", Version: int(expenses.Version)}, {Path: "policy/refunds", Version: int(refunds.Version)}}, page[0].Sources,
+			"the sources that changed, by path, each as it stands")
+	})
+
+	t.Run("a self-link and a deleted target are none", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "notes/self", theLink("notes/self"))
+		writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "policy/gone")
+		writeNote(t, r, b, "notes/dangling", theLink("policy/nowhere"))
+		writeNote(t, r, b, "notes/to-gone", theLink("policy/gone"))
+		page, _ := changeCandidates(t, r, b, "", 50)
+		assert.Empty(t, page, "a target the note was written after is no change")
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "notes/self", theLink("notes/self"))
+		writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "policy/gone")
+		page, _ = changeCandidates(t, r, b, "", 50)
+		require.Equal(t, []string{"notes/to-gone"}, theirPaths(page), "until its target is gone")
+		gone, _, err := r.DeleteConceptsNotIn(t.Context(), b.ID, []string{"notes/self", "notes/dangling", "notes/to-gone"}, nil)
+		require.NoError(t, err, "the target is gone, and its links with it")
+		assert.Equal(t, int64(1), gone)
+
+		page, total := changeCandidates(t, r, b, "", 50)
+		assert.Empty(t, page)
+		assert.Equal(t, 0, total)
+	})
+
+	t.Run("a page is bounded behind a path, and the count is the base's", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/one")
+		for _, p := range []string{"notes/c", "notes/a", "notes/b"} {
+			writeNote(t, r, b, p, theLink("policy/one"))
+		}
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "policy/one")
+
+		page, total := changeCandidates(t, r, b, "", 2)
+		assert.Equal(t, []string{"notes/a", "notes/b"}, theirPaths(page), "by path")
+		assert.Equal(t, 3, total, "the count is of the base, whatever the page holds")
+		page, total = changeCandidates(t, r, b, "notes/b", 2)
+		assert.Equal(t, []string{"notes/c"}, theirPaths(page))
+		assert.Equal(t, 3, total)
+		page, _ = changeCandidates(t, r, b, "", 0)
+		assert.Empty(t, page, "a limit under one is no page")
+	})
+
+	t.Run("the version below the one that stands is read, an import's left out", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/rule")
+		writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "notes/summary", theLink("policy/rule"))
+		first, firstBody := writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+		second, _ := writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "policy/rule")
+
+		page, _ := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1)
+		assert.Equal(t, int(first.Version), page[0].PriorVersion, "the newest version below the one that stands, an import's left out")
+		assert.Equal(t, firstBody, page[0].PriorContent, "its content as stored")
+		assert.Equal(t, int(second.Version), page[0].Version)
+	})
+
+	t.Run("a note of imports alone has no version below the one that stands", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/rule")
+		writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "notes/summary", theLink("policy/rule"))
+		writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "notes/summary", theLink("policy/rule"))
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "policy/rule")
+
+		page, _ := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1)
+		assert.Equal(t, 2, page[0].Version)
+		assert.Zero(t, page[0].PriorVersion, "an import's version is no author's write")
+		assert.Empty(t, page[0].PriorContent)
+	})
+
+	t.Run("a large fan-out is a thousand candidates over pages, the read bounded by each", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/one")
+		for i := range 1000 {
+			writeNote(t, r, b, fmt.Sprintf("notes/n%04d", i), theLink("policy/one"))
+		}
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "policy/one")
+		seen, after, slowest := 0, "", time.Duration(0)
+		for pages := 1; ; pages++ {
+			started := time.Now()
+			page, total := changeCandidates(t, r, b, after, 100)
+			slowest = max(slowest, time.Since(started))
+			if len(page) == 0 {
+				require.Equal(t, 11, pages, "ten pages of a hundred, and an empty one behind the last")
+				break
+			}
+			require.Equal(t, 1000, total, "the count is the base's on every page")
+			require.LessOrEqual(t, len(page), 100, "a page is never more than its limit")
+			for _, c := range page {
+				require.Greater(t, c.Path, after, "by path, behind the page before")
+				after = c.Path
+			}
+			seen += len(page)
+		}
+		assert.Equal(t, 1000, seen, "every candidate once")
+		t.Logf("the read of a page of a hundred among a thousand candidates: %s at the slowest", slowest)
+	})
+
+	t.Run("a mark keeps the candidate out for the revisions it was left on alone", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/rule")
+		writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+		time.Sleep(aMillisecond)
+		rule, _ := writeNote(t, r, b, "policy/rule")
+		page, total := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1)
+		require.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: int(rule.Version)}}, page[0].Sources)
+
+		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, []store.ReviewSource{{Path: "policy/rule", Version: int(rule.Version)}}))
+		entries := reviewAuditRows(t, r)
+		require.Len(t, entries, 1, "the seeder's writes leave no row; the mark writes one")
+		assert.Equal(t, store.ActionReviewSeen, entries[0].Action)
+		assert.Equal(t, "admin:ada", entries[0].Actor)
+		assert.Equal(t, "notes/summary", entries[0].Path)
+		assert.JSONEq(t, `{"version":1,"mark":"confirmed","sources":1}`, string(entries[0].Detail), "identifiers alone")
+		page, total = changeCandidates(t, r, b, "", 50)
+		assert.Empty(t, page, "the same revisions keep the mark")
+		assert.Equal(t, 0, total)
+
+		// A source written since stands the candidate again, with the source as it stands.
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "policy/rule")
+		page, total = changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1, "a later write of the source stands the candidate again")
+		assert.Equal(t, 1, total)
+		require.Len(t, page[0].Sources, 1)
+		assert.Equal(t, int(rule.Version)+1, page[0].Sources[0].Version, "with the source as it stands")
+
+		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, page[0].Sources))
+		page, _ = changeCandidates(t, r, b, "", 50)
+		assert.Empty(t, page, "marked again for these revisions")
+
+		// A note written since is no candidate while its source stands: the note was written against the rule as it
+		// is. The mark is the old version's: a source written after the new one stands the candidate again, and the
+		// mark hides none of it.
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+		page, total = changeCandidates(t, r, b, "", 50)
+		assert.Empty(t, page, "the note was written after its source's change")
+		assert.Equal(t, 0, total)
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "policy/rule")
+		page, total = changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1, "a later write of the note stands the candidate again at its new version")
+		assert.Equal(t, 1, total)
+		assert.Equal(t, 2, page[0].Version, "the note's version the mark was not left on")
+	})
+
+	t.Run("a mark is written over, cleared with its row, and refused for a path that is not the base's", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b := seedBundle(t, r, "kb")
+		other := seedBundle(t, r, "other")
+		writeNote(t, r, b, "notes/summary")
+		writeNote(t, r, other, "notes/foreign")
+		require.NoError(t, mark(t, r, b, "notes/summary", 1, []store.ReviewSource{{Path: "policy/rule", Version: 2}}))
+		assert.Len(t, reviewAuditRows(t, r), 1)
+		require.NoError(t, mark(t, r, b, "notes/summary", 1, []store.ReviewSource{{Path: "policy/rule", Version: 2}}), "a row that stands is written over")
+		assert.Len(t, reviewAuditRows(t, r), 2, "each write its row")
+
+		for _, path := range []string{"notes/foreign", "notes/nowhere"} {
+			require.ErrorIs(t, mark(t, r, b, path, 1, nil), store.ErrNotFound, "a path of another base, or none, is not this base's note")
+		}
+		assert.Len(t, reviewAuditRows(t, r), 2, "a refused mark writes no row")
+
+		unseen := store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewUnseen}
+		require.NoError(t, r.ClearReviewMark(ctx, b.ID, "notes/summary", unseen))
+		entries := reviewAuditRows(t, r)
+		require.Len(t, entries, 3)
+		assert.Equal(t, store.ActionReviewUnseen, entries[2].Action)
+		assert.Equal(t, "notes/summary", entries[2].Path)
+		assert.JSONEq(t, `{}`, string(entries[2].Detail))
+		require.ErrorIs(t, r.ClearReviewMark(ctx, b.ID, "notes/summary", unseen), store.ErrNotFound, "a mark gone meanwhile")
+		assert.Len(t, reviewAuditRows(t, r), 3, "and no row for it")
+	})
+}
