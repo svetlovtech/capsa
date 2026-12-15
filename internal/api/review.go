@@ -31,7 +31,7 @@ const (
 
 // reviewView is one page of a bundle's review, with the cursor behind its last candidate when more follow.
 type reviewView struct {
-	service.Review
+	service.ReviewPageOut
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
@@ -90,7 +90,7 @@ func (h *Handler) bundleReview(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	view := reviewView{Review: *rev}
+	view := reviewView{ReviewPageOut: *rev}
 	if next != nil {
 		raw, _ := json.Marshal(reviewCursor{Bundle: slug, Reason: reason, List: list, After: next.After, Place: next.Place})
 		view.NextCursor = base64.RawURLEncoding.EncodeToString(raw)

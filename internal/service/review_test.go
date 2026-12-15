@@ -269,26 +269,27 @@ func TestReviewSourceChangedStandsOutsideTheSix(t *testing.T) {
 const reviewPolicy = "---\ntype: Policy\ntitle: Refund quietly\ndescription: The old rule\n---\n# Refund\n\nFourteen days, no questions.\n"
 
 func reviewNote(links ...string) string {
-	body := "---\ntype: Note\ntitle: A summary\ndescription: What the rule says\n---\n# Summary\n\n"
+	var body strings.Builder
+	body.WriteString("---\ntype: Note\ntitle: A summary\ndescription: What the rule says\n---\n# Summary\n\n")
 	for _, l := range links {
-		body += "See [the rule](" + l + ").\n"
+		body.WriteString("See [the rule](" + l + ").\n")
 	}
-	return body
+	return body.String()
 }
 
 // aReviewBase seeds through the service a base of one changed source and returns it with its service: a source
 // written before four notes that link to it, and written again after them.
-func aReviewBase(t *testing.T) (*Service, *store.Token, *store.Token) {
+func aReviewBase(t *testing.T) (svc *Service, admin, reader *store.Token) {
 	t.Helper()
 	st := teststore.Store(t)
-	svc := New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc = New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	svc.now = func() time.Time { return time.Now().Add(time.Hour) } // an hour ahead of the clock: every age is 0 days
-	admin := token(t, svc, store.ScopeAdmin)
-	reader := token(t, svc, store.ScopeRead)
-	put := func(path, content string) {
+	admin = token(t, svc, store.ScopeAdmin)
+	reader = token(t, svc, store.ScopeRead)
+	put := func(at, content string) {
 		t.Helper()
-		_, _, err := svc.PutConcept(t.Context(), admin, "kb", path, content)
-		require.NoError(t, err, path)
+		_, _, err := svc.PutConcept(t.Context(), admin, "kb", at, content)
+		require.NoError(t, err, at)
 	}
 	for _, p := range []string{"policy/refunds", "policy/still"} {
 		put(p, reviewPolicy)
@@ -307,7 +308,16 @@ func aReviewBase(t *testing.T) (*Service, *store.Token, *store.Token) {
 	return svc, admin, reader
 }
 
-func theirPaths(rev *Review) []string {
+func theirPaths(rev *ReviewPageOut) []string {
+	out := make([]string, len(rev.Candidates))
+	for i, c := range rev.Candidates {
+		out[i] = c.Path
+	}
+	return out
+}
+
+// sixPaths is the paths of the six's candidates, as ReviewHygiene answers them, in their order.
+func sixPaths(rev *Review) []string {
 	out := make([]string, len(rev.Candidates))
 	for i, c := range rev.Candidates {
 		out[i] = c.Path
@@ -335,12 +345,12 @@ func TestReviewPageReadsSourceChanged(t *testing.T) {
 
 	old := rev.Candidates[0]
 	rule, sources := string(ReviewSourceChanged), []store.ReviewSource{{Path: "policy/refunds", Version: 2}}
-	assert.Equal(t, ReviewCandidate{Path: "notes/old", Type: "Note", Status: "stable", Version: 2, Reasons: []ReviewFinding{{Rule: rule,
-		Figures: ReviewFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: ptr(true), Sources: sources}}}}, old,
+	assert.Equal(t, ReviewPageCandidate{Path: "notes/old", Type: "Note", Status: "stable", Version: 2, Reasons: []ReviewPageFinding{{Rule: rule,
+		Figures: ReviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(true), Sources: sources}}}}, old,
 		"the version below the one that stands carried the link: certain")
 	young := rev.Candidates[1]
 	require.Len(t, young.Reasons, 1)
-	assert.Equal(t, ReviewFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: ptr(false), Sources: sources}, young.Reasons[0].Figures,
+	assert.Equal(t, ReviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(false), Sources: sources}, young.Reasons[0].Figures,
 		"the link is younger than the version below: link history incomplete")
 	assert.Equal(t, 2, young.Version)
 	for _, secret := range []string{"Refund quietly", "The old rule", "A summary", "What the rule says", "Fourteen days", "the rule"} {
@@ -363,7 +373,7 @@ func TestReviewPageReadsSourceChanged(t *testing.T) {
 	all, next, err := svc.ReviewPage(t.Context(), reader, "kb", ReviewAll, ReviewOpen, nil, 100)
 	require.NoError(t, err)
 	assert.Nil(t, next)
-	assert.Equal(t, theirPaths(six), theirPaths(all)[:len(six.Candidates)], "the six's page first")
+	assert.Equal(t, sixPaths(six), theirPaths(all)[:len(six.Candidates)], "the six's page first")
 	assert.Equal(t, []string{"notes/old", "notes/young"}, theirPaths(all)[len(six.Candidates):], "then the seventh's rows")
 	assert.Equal(t, six.Total+2, all.Total)
 	assert.Equal(t, 2, all.ByReason[ReviewSourceChanged])
@@ -427,9 +437,6 @@ func TestReviewPageFanOut(t *testing.T) {
 	t.Logf("a page of a hundred among a thousand and two candidates through the service: the first %s (the base's lint made there), the slowest of the rest %s", first, slowest)
 }
 
-// ptr is the address of v: a figure's optional bool.
-func ptr[T any](v T) *T { return &v }
-
 // The mark stands for the reviewed revisions alone: the same revisions keep the candidate out of the open list
 // and in the reviewed, a later write of the source or of the note stands it again, and each mark writes its
 // audit row. The admin scope alone leaves and clears it; the token's restriction answers a foreign base as an
@@ -437,13 +444,13 @@ func ptr[T any](v T) *T { return &v }
 func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 	svc, admin, reader := aReviewBase(t)
 	st := svc.repo
-	open := func(t *testing.T) *Review {
+	open := func(t *testing.T) *ReviewPageOut {
 		t.Helper()
 		rev, _, err := svc.ReviewPage(t.Context(), reader, "kb", string(ReviewSourceChanged), ReviewOpen, nil, 50)
 		require.NoError(t, err)
 		return rev
 	}
-	reviewed := func(t *testing.T, tok *store.Token) *Review {
+	reviewed := func(t *testing.T, tok *store.Token) *ReviewPageOut {
 		t.Helper()
 		rev, _, err := svc.ReviewPage(t.Context(), tok, "kb", string(ReviewSourceChanged), ReviewReviewed, nil, 50)
 		require.NoError(t, err)
@@ -466,7 +473,7 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 	assert.Equal(t, admin.Name, c.MarkedBy)
 	assert.False(t, c.MarkedAt.IsZero())
 	require.Len(t, c.Reasons, 1)
-	assert.Equal(t, ptr(true), c.Reasons[0].Figures.Certain, "the reviewed candidate keeps its figures")
+	assert.Equal(t, new(true), c.Reasons[0].Figures.Certain, "the reviewed candidate keeps its figures")
 
 	entries, err := st.AuditAfter(t.Context(), 0, 20)
 	require.NoError(t, err)
