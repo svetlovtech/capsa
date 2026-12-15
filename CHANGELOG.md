@@ -3,6 +3,7 @@
 ### Added
 
 - **adminui** — the Replay plays on the galaxy's own stage: `/replay/<slug>` draws on the engine the Graph draws on — the bloom, the depth, the base's sky, the camera free — and its events are the engine's: comets that arc toward the camera and glow, stars that flare with a ring, a pulse and a ray for a search; until the engine is at rest, and wherever WebGL 2 is refused or lost, the still's field is drawn and one line says why; the figures, the scrubber and the canvas's name follow the step that moves the frame, never a render a busy thread can defer.
+- **adminui** — the Replay takes a cinematic pace: the window plays in about a minute by default — the speeds are half the pace, the pace and four times it, each named by its events a second, with the window's length said in words —, each event is said in words over the stage, the end holds two seconds and says so, «Follow» frames each event's star with its neighbourhood on the engine and is not there under reduced motion, the hubs' labels hide while the events play, and a card of `/replay`'s gallery carries a cover: the base's sky under its stars and three comets over them.
 
 
 ## [0.7.1] - 2026-12-15
