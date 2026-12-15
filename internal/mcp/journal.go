@@ -41,6 +41,7 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			s.svc.Journal(ctx, store.JournalEntry{
 				At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalTool, Name: name,
 				Bundle: bundleArg(call.Params.Arguments, call.Params.Name, bounds), Ms: int(time.Since(start).Milliseconds()),
+				Target: targetArg(call.Params.Arguments, name),
 				Status: journalOutcome(call, res, err, skipped, bounds, *started),
 			})
 			return res, err
@@ -113,4 +114,24 @@ func bundleArg(args json.RawMessage, tool string, bounds argumentBounds) string 
 		return ""
 	}
 	return slug
+}
+
+// targetArg is the key of the concept a call reads: memory_get's alone — the `bundle` and the `path` its
+// arguments name, under the one rule of a key (service.JournalTarget) — and nothing for any other tool: a
+// search is the query log's, a write the change feed's. The arguments are read as they came, the two
+// properties alone; a path that is not one a concept may have leaves the key empty, whatever the client sent,
+// and a concept that is not stored keeps it.
+func targetArg(args json.RawMessage, tool string) string {
+	if tool != getTool.Name {
+		return ""
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(args, &object) != nil { //nolint:errchkjson // not an object: the SDK refuses the call
+		return ""
+	}
+	var slug, conceptPath string
+	if json.Unmarshal(object["bundle"], &slug) != nil || json.Unmarshal(object["path"], &conceptPath) != nil { //nolint:errchkjson // not a string, or absent: the SDK refuses the call
+		return ""
+	}
+	return service.JournalTarget(slug, conceptPath)
 }
