@@ -1034,7 +1034,7 @@ function Replay({ slug, admin }) {
     const h = Math.max(1, Math.round(box.h * dpr))
     if (canvas.width !== w) canvas.width = w
     if (canvas.height !== h) canvas.height = h
-    if (!ringPaint.current) ringPaint.current = starPaint(canvas)
+    if (!ringPaint.current) ringPaint.current = starPaint(canvas.getContext('2d'))
     drawRing(canvas, { ring, actors, under, ink: tokenOf(canvas, '--poster-ink'), muted: tokenOf(canvas, '--poster-muted'), body: tokenOf(canvas, '--font-body'), paint: ringPaint.current })
   })
 

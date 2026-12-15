@@ -169,6 +169,15 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(bundle.fallback('lost'), /The graphics context was lost; the flat map is drawn instead\./)
   assert.match(bundle.fallback('chunk'), /The graph could not be loaded; the flat map is drawn instead\./)
   assert.equal(bundle.fallback(null), '')
+  // The Replay's canvases read their tokens through a context: starPaint takes
+  // the context and reads its canvas. A canvas handed where a context is read
+  // threw in an effect at the route's load, and the page was blank on a stand
+  // while no test mounts a page.
+  const replay = readFileSync(path.join(ui, 'src', 'replay.jsx'), 'utf8')
+  const handed = [...replay.matchAll(/starPaint\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[1])
+  assert.ok(handed.length >= 2, 'the still and the ring make their paint')
+  // The still's painter has its context already; the ring's canvas is asked for one.
+  assert.deepEqual(handed, ['ctx', 'canvas.getContext(\'2d\')'], 'starPaint is given a context, never a canvas')
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A
   // layout that failed says «Not drawn» alone: a worker's message is not shown.
