@@ -16,8 +16,9 @@ import (
 // the token is known there, and a call the gate refuses (no credentials, a scope the token lacks) is no row.
 // After the answer a row carries the method and the route's pattern, never the raw path: a path holds a slug
 // or a concept's path, and the slug alone is kept — the route's own {slug}, and where the route has none, the
-// bundle its query names (the search, the change feed). The actor is the token's name as the audit log carries
-// it on this door.
+// bundle its query names (the search, the change feed). On the one route that reads a concept, the GET of its
+// file, the row keeps that concept's key too (target), under the one rule; no other route's does. The actor is
+// the token's name as the audit log carries it on this door.
 
 // journalMark is the mark of a request whose call is no row of the journal.
 type journalMark struct{}
@@ -51,9 +52,20 @@ func journaled(svc *service.Service, name string, bundleQuery bool, h http.Handl
 	}
 }
 
+// conceptRead is the route that reads one concept, the pattern as the table of routes names it on either door:
+// the GET of one concept's file. Its row alone keeps a target — the key of the concept it read, the slug, a
+// slash and the path as the request spelled it — and no other route's: a search is the query log's, a write
+// the change feed's.
+const conceptRead = "/bundles/{slug}/concepts/{path...}"
+
+// readsOneConcept says whether a row's name is the route that reads one concept, on one of the two doors.
+func readsOneConcept(name string) bool {
+	return name == "GET "+V1Prefix+conceptRead || name == "GET "+Prefix+conceptRead
+}
+
 // journalCall ends one recorded call: the token's use is noted, and the row — the slug the call names, kept
-// only when it is a slug by the one grammar, the status that went out and the wall time — is written unless
-// the call is the journal's own read.
+// only when it is a slug by the one grammar, the key of the concept it read on the route that reads one, the
+// status that went out and the wall time — is written unless the call is the journal's own read.
 func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, name string, bundleQuery bool, r *http.Request, sw *statusWriter, start time.Time) {
 	svc.TokenUsed(ctx, tok)
 	if r.Context().Value(journalMark{}) == true {
@@ -66,8 +78,12 @@ func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, na
 	if !service.ValidSlug(slug) {
 		slug = ""
 	}
+	target := ""
+	if readsOneConcept(name) {
+		target = service.JournalTarget(slug, r.PathValue("path"))
+	}
 	svc.Journal(ctx, store.JournalEntry{
-		At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug,
+		At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug, Target: target,
 		Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
 	})
 }

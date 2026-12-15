@@ -21,7 +21,9 @@ const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
 
 // TestJournalKeepsACallOfTheAPI: a call of /api/v1 and of /api/admin is a row with the method and the route's
 // pattern — never the raw path — the slug, the status and a wall time; the journal's own read is no row; and
-// the route is the administrator's alone.
+// the route is the administrator's alone. The GET of one concept keeps that concept's key on both doors — for
+// a bundle that is not there too, its status saying 404 —, and a refused path, a slug that is not one and any
+// other route keep none.
 func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	// /api/v1 takes each route's least scope: a token of the three scopes walks both doors.
@@ -43,6 +45,20 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	for i, c := range client {
 		clientCalls[i] = call(t, h, http.MethodGet, c.path, admin, "").status
 	}
+	// The concept's read on the other door, an unknown bundle's and a refused path; a write keeps no key, as no
+	// other route does (the PUT above is a row without one).
+	key := slugOps + "/" + journalMarked
+	reads := []struct{ path string }{
+		{"/api/v1/bundles/" + slugOps + concept},               // the other door: the key is kept
+		{"/api/v1/bundles/nope" + concept},                     // a bundle that is not there: the key is kept, the status says 404
+		{"/api/v1/bundles/" + slugOps + "/concepts/..%2Fx"},    // a path that comes to nothing a concept may have
+		{"/api/v1/bundles/" + slugOps + concept + "/versions"}, // the wildcard takes the rest: a concept is asked for under the concept's path, and its key is kept as spelled
+	}
+	readStatus := make([]int, len(reads))
+	readTarget := []string{key, "nope/" + journalMarked, "", slugOps + "/" + journalMarked + ".md/versions"}
+	for i, c := range reads {
+		readStatus[i] = call(t, h, http.MethodGet, c.path, admin, "").status
+	}
 
 	// The journal's own read writes no row: a console that pages it does not fill it.
 	require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/journal?since=0&limit=100", admin, "").status)
@@ -50,20 +66,21 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	require.Equal(t, http.StatusOK, second.status)
 	var page journalView
 	require.NoError(t, json.Unmarshal([]byte(second.raw), &page))
-	require.Len(t, page.Journal, 7, "seven calls, and the journal's own read among none")
+	require.Len(t, page.Journal, 11, "eleven calls, and the journal's own read among none")
 	want := []struct {
-		name, bundle, status, actor string
+		name, bundle, target, status, actor string
 	}{
-		{"POST /api/admin/bundles", "", "201", "admin:journal-writer"},
-		{"PUT /api/v1/bundles/{slug}/concepts/{path...}", "ops", "201", "api:journal-writer"},
-		{"GET /api/admin/bundles/{slug}/concepts/{path...}", "ops", "200", "admin:journal-writer"},
-		{"GET /api/v1/search", "ops", "200", "api:journal-writer"},
+		{"POST /api/admin/bundles", "", "", "201", "admin:journal-writer"},
+		{"PUT /api/v1/bundles/{slug}/concepts/{path...}", "ops", "", "201", "api:journal-writer"},
+		{"GET /api/admin/bundles/{slug}/concepts/{path...}", "ops", slugOps + "/" + journalMarked, "200", "admin:journal-writer"},
+		{"GET /api/v1/search", "ops", "", "200", "api:journal-writer"},
 	}
 	for i, w := range want {
 		row := page.Journal[i]
 		assert.Equal(t, w.name, row.Name, "row %d: the pattern as the table names it", i)
 		assert.Equal(t, w.bundle, row.Bundle, "row %d: the slug the call names", i)
 		assert.Equal(t, w.status, row.Status, "row %d", i)
+		assert.Equal(t, w.target, row.Target, "row %d: the key of the concept a read of one alone keeps", i)
 		assert.Equal(t, store.JournalAPI, row.Kind, "row %d", i)
 		assert.NotEmpty(t, row.TokenID, "row %d: the token of the call", i)
 		assert.Equal(t, w.actor, row.Actor, "row %d: the name the audit log gives the token on that door", i)
@@ -74,9 +91,24 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 		assert.Equal(t, c.name, row.Name, "row %d", i)
 		assert.Equal(t, "", row.Bundle, "row %d: no slug that is not one", i)
 		assert.Equal(t, strconv.Itoa(clientCalls[i]), row.Status, "row %d", i)
+		assert.Empty(t, row.Target, "row %d: no key of a call that is no read of one concept, or names no slug", i)
 	}
-	assert.NotContains(t, second.raw, journalMarked, "a concept's path and a query are in no column")
-	assert.NotContains(t, second.raw, "private", "a value that is not a slug is in no column")
+	assert.Equal(t, http.StatusOK, readStatus[0])
+	assert.Equal(t, http.StatusNotFound, readStatus[1], "a bundle that is not there answers 404")
+	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", page.Journal[len(want)+len(client)].Name, "the other door's row names its own pattern")
+	for i := range reads {
+		row := page.Journal[len(want)+len(client)+i]
+		assert.Equal(t, readTarget[i], row.Target, "read %d: %s", i, reads[i].path)
+		assert.Equal(t, strconv.Itoa(readStatus[i]), row.Status, "read %d", i)
+	}
+	// With the keys of the gets taken out, a concept's path and a query are in no column.
+	for i := range page.Journal {
+		page.Journal[i].Target = ""
+	}
+	raw, err := json.Marshal(page)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), journalMarked, "a concept's path and a query are in no column")
+	assert.NotContains(t, string(raw), "private", "a value that is not a slug is in no column")
 	assert.False(t, page.HasMore)
 	head := page.Next
 	require.Positive(t, head)
@@ -94,7 +126,7 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	// The filters, and a kind that is neither a tool's nor a route's.
 	narrow := call(t, h, http.MethodGet, "/api/admin/journal?since=0&kind=api&bundle=ops", admin, "")
 	require.NoError(t, json.Unmarshal([]byte(narrow.raw), &page))
-	assert.Len(t, page.Journal, 3)
+	assert.Len(t, page.Journal, 6, "every call that names the bundle, the reads of the concept among them")
 	assert.Equal(t, http.StatusBadRequest, call(t, h, http.MethodGet, "/api/admin/journal?kind=other", admin, "").status)
 
 	// 401 without credentials, 403 without the scope and to a restricted token.
