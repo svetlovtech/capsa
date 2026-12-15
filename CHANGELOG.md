@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **adminui** — a select and a button are targets of 24px or more whatever class rules them, and the label of a checkbox's or a radio's box stands at 24px while the box stays the browser's own: one base rule of `styles.css`, its number the token `--target-min`, pinned by a test of look. Before it the base picker of the regression cases and a window's choice stood at 22px and the words of a row in the list of what was not found at 20px (headless Chromium, 2026-12-15). A link in a sentence is exempt, at its line's height.
+
 ## [0.7.1] - 2026-12-15
 
 A release on 0.7.0: the console's knowledge graph is drawn in 3D — a force layout in a worker, drawn on the GPU, read as linked clusters — and explored: a star opened is flown to, `Find`, `Back` and `Forward` walk the stars opened in turn, a base's galaxy has its own sky and its constellations, `/map` is a gallery of stills, a galaxy turns at rest and flies through its constellations, its legend filters it by kind and lists its constellations and its eight most linked stars, and the Replay plays over the base's galaxy; a plugin is a feature the process runs without — `CAPSA_PLUGINS`, the Plugins screen, `capsa plugin list | on | off` — and Tasks is the first; the eval judges a hit by the passage a reviewed example names and keeps a reviewed miss as a regression case of its base; the review gains a seventh reason, `source_changed` — a note whose source was written after the note's last write is a candidate; `GET /bundles`, Edges in Today's summary, the misses by attempt and `GET /bundles/{slug}/succession/{path}` answer on both doors, and the Board has a table view; and the all-in-one image carries the root certificates, so every HTTPS call verifies.

@@ -1311,7 +1311,7 @@ Every drive checks:
 - dark mode;
 - the AA contrast over every text against its effective background in both modes,
   4.5:1 and 3:1 for large text;
-- one `h1`, no skipped heading, every button named, the targets 24px or more;
+- one `h1`, no skipped heading, every button named, the targets 24px or more — a select, a button whatever its class, and the label of a checkbox's or a radio's box stand at it by one base rule of `styles.css` (the token `--target-min`), and a link in a sentence is exempt at its line's height;
 - no storage holding anything sensitive;
 - no console error beyond the failures a check provokes;
 - that every check is an assertion, a failure saving a screenshot;
