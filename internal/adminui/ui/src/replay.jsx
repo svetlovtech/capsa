@@ -29,6 +29,7 @@ import { islandsOf, newLine } from './gallery-data.js'
 import { BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, NEVER, OPEN, TAIL_ALPHA, WARM, WRITE, flareOf, hitAt, newEvents, pulseOf, ringOf as flareRing, tailOf, turnOf, warmthOf } from './replay-field.js'
 import { HIT, applyEvent, hitAlpha, hitLife, hitStagger, loadReplay, newFrame, resetFrame } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { flushSync } from 'react-dom'
 import './replay.css'
 
 const enc = encodeURIComponent
@@ -547,6 +548,9 @@ function useClock(model, reduced, paintRef, places) {
       next: null,
       raf: 0,
       last: 0,
+      // A render stood in the loop's own pass: it paints with the step.
+      inside: false,
+      again: false,
       // What the last search left on the centre: a count, or a hollow ring.
       centreKind: 0,
       centreCount: 0,
@@ -562,12 +566,17 @@ function useClock(model, reduced, paintRef, places) {
   const E = C.ev
   const { events } = model
 
+  // The figures, the scrubber and the canvas's name are the frame's, and they
+  // stand in the page where the step stands: the render announce asks for is
+  // flushed at once. Asked for at the default lane, a render is React's to
+  // defer, and a busy thread — a slow renderer, a large galaxy — holds it
+  // back frame after frame: the stage, painted by the clock, ran ahead of the
+  // figures beside it.
   const announce = () => {
     const now = `${C.k}·${C.frame.k}·${C.playing}·${C.speed}·${C.turning}`
-    if (C.shown !== now) {
-      C.shown = now
-      setStamp((n) => n + 1)
-    }
+    if (C.shown === now) return
+    C.shown = now
+    flushSync(() => setStamp((n) => n + 1))
   }
   const moving = (now) => {
     const kind = E.flare.kind
@@ -683,14 +692,28 @@ function useClock(model, reduced, paintRef, places) {
   const busy = (now) => C.playing || C.turning || E.comets.live.indexOf(1) >= 0 || moving(now)
   const loop = (now) => {
     C.raf = 0
-    step(now)
-    if (now - C.last >= GAP) {
-      C.last = now
-      paintRef.current(now)
+    C.inside = true
+    try {
+      step(now)
+      // A render that stood in this pass — the announce is flushed where it
+      // is asked — paints with it, whatever the gap.
+      if (C.again || now - C.last >= GAP) {
+        C.again = false
+        C.last = now
+        paintRef.current(now)
+      }
+    } finally {
+      C.inside = false
     }
     if (busy(now)) C.raf = requestAnimationFrame(loop)
   }
   const wake = () => {
+    // Inside the loop a render's wake is the loop's own: it paints after the
+    // step, and no second loop begins beside the first.
+    if (C.inside) {
+      C.again = true
+      return
+    }
     if (C.raf) return
     C.last = performance.now() - GAP
     C.raf = requestAnimationFrame(loop)

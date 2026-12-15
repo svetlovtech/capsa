@@ -208,6 +208,12 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal((replay.match(/figuresOf\(frame\)/g) || []).length, 1)
   assert.match(replay, /\$\{figures\.writes\} writes, \$\{figures\.searches\} searches/)
   assert.match(replay, /<Figure term="Writes" value=\{figures\.writes\} \/>/)
+  // In a browser the figures follow the frame: the clock's announce flushes the render where the step stands. A
+  // render React may choose to defer stands behind a busy thread, and the stage — painted by the clock — ran ahead of
+  // the strip beside it. Inside the loop a render's wake is the loop's own: no second loop begins beside the first.
+  assert.match(replay, /flushSync\(\(\) => setStamp\(\(n\) => n \+ 1\)\)/)
+  assert.equal((replay.match(/setStamp\(/g) || []).length, 1, 'the stamp is asked for in announce alone')
+  assert.match(replay, /if \(C\.inside\) \{\s*C\.again = true\s*return\s*\}/)
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A
   // layout that failed says «Not drawn» alone: a worker's message is not shown.
