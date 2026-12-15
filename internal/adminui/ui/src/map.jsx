@@ -447,10 +447,11 @@ function StarMap({ slug }) {
   const [choice, setChoice] = useState(0)
   const [trail, setTrail] = useState(newTrail)
   const [constellation, setConstellation] = useState(null)
-  // The turn and the tour: whether «Turn» stands pressed, the stop the tour
-  // names — a caption over the canvas — and whether motion is reduced, under
-  // which neither button is shown.
-  const [turnPressed, setTurnPressed] = useState(false)
+  // The turn and the tour: how «Turn» stands — pressed, and pressable, which
+  // it is where the page lets the galaxy turn and under a tour —, the stop
+  // the tour names — a caption over the canvas — and whether motion is
+  // reduced, under which neither button is shown.
+  const [turn, setTurn] = useState({ pressed: false, can: false })
   const [stop, setStop] = useState(null)
   const touring = useRef(false)
   const [calm, setCalm] = useState(() => Boolean(window.matchMedia('(prefers-reduced-motion: reduce)').matches))
@@ -661,7 +662,7 @@ function StarMap({ slug }) {
             if (progressRef.current) progressRef.current.textContent = `${Math.min(99, Math.round(100 * f))} %`
           },
           onFallback: setFallback,
-          onTurn: setTurnPressed,
+          onTurn: (pressed, can) => setTurn((t) => (t.pressed === pressed && t.can === can ? t : { pressed, can })),
           // The tour's stop is its caption; null is the tour ended.
           onTour: (at) => {
             touring.current = Boolean(at)
@@ -696,7 +697,7 @@ function StarMap({ slug }) {
       scene.current = null
       touring.current = false
       setStop(null)
-      setTurnPressed(false)
+      setTurn({ pressed: false, can: false })
       focused.current = undefined
       flight.current = null
       phaseAt.current = null
@@ -1254,7 +1255,7 @@ function StarMap({ slug }) {
               {three && (
                 <div className="graph-controls">
                   {!calm && (
-                    <button type="button" aria-pressed={turnPressed} onClick={() => scene.current?.turn()}>
+                    <button type="button" aria-pressed={turn.pressed} disabled={!turn.can} onClick={() => scene.current?.turn()}>
                       Turn
                     </button>
                   )}

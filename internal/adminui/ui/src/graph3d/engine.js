@@ -473,6 +473,19 @@ export function createGraph(canvas, layer, options) {
   // free says whether the page lets the galaxy turn: at rest with its layout
   // shown, nothing opened, no search. The pointer is not the page's.
   const free = () => turnable({ rest: atRest, shown: head >= posts.length, selected, chosen, match })
+  // reportTurn tells the page how «Turn» stands — pressed, and pressable:
+  // where the page lets the galaxy turn, or under a tour, which a press ends.
+  // Where the galaxy would not turn the page disables the button, so it is
+  // never pressed for nothing. The page is told on a change alone: the page
+  // asks at every render.
+  let toldTurn = { pressed: null, can: null }
+  const reportTurn = () => {
+    const pressed = turn.pressed
+    const can = Boolean(tour) || free()
+    if (pressed === toldTurn.pressed && can === toldTurn.can) return
+    toldTurn = { pressed, can }
+    options.onTurn(pressed, can)
+  }
   const turning = () => !tour && turn.on && motionOn && free() && !pointer && hovered < 0
   // wake asks for a frame when the galaxy turns: the turn keeps the frames
   // coming while it lasts.
@@ -483,12 +496,12 @@ export function createGraph(canvas, layer, options) {
   // control of the page: it ends the turn, «Turn» left unpressed, and a tour
   // where the input took it.
   const byInput = () => {
-    if (turn.pressed) options.onTurn(false)
     const turned_ = turnedAt > 0 // the galaxy was turning: its names are placed once more where it stands
     turn.input()
     turnedAt = 0
     if (tour) endTour(false)
     else if (turned_) relabel()
+    reportTurn()
   }
   // projectAll writes the screen's places and the lines' ends from where the
   // camera stands.
@@ -718,6 +731,7 @@ export function createGraph(canvas, layer, options) {
       posts = []
       head = 0
       clock = 0
+      reportTurn() // the galaxy at rest: «Turn» is pressable where nothing is opened
       if (moved) refit(true, ball())
       else fitAll()
       sizeStars()
@@ -781,6 +795,7 @@ export function createGraph(canvas, layer, options) {
     moved = false
     hovered = -1
     selected = -1
+    reportTurn() // a new graph: nothing turns until it is at rest
     if (worker) worker.terminate()
     posts = []
     head = 0
@@ -908,6 +923,7 @@ export function createGraph(canvas, layer, options) {
     relabel()
     need()
     wake()
+    reportTurn()
   }
   out.select = (i) => {
     if (i !== selected) byInput()
@@ -916,6 +932,7 @@ export function createGraph(canvas, layer, options) {
     relabel()
     need()
     wake()
+    reportTurn()
   }
   // endGlide stops a glide where it stands: a drag or a control took the camera.
   const endGlide = () => {
@@ -1002,6 +1019,7 @@ export function createGraph(canvas, layer, options) {
     relight()
     relabel()
     need()
+    reportTurn()
   }
   // out.tour runs a tour — the stops tour.js answers — or ends the one under
   // way, whatever became of the stops the page holds: null, as Esc, the whole
@@ -1013,18 +1031,18 @@ export function createGraph(canvas, layer, options) {
     if (!stops || !stops.length || !n || !atRest || !motionOn) return
     tour = { stops, at: 0 }
     nextStop()
+    reportTurn() // under a tour «Turn» is pressable: it ends the tour
   }
   // out.turn is «Turn»: pressed, the galaxy turns again — the whole of it, as
   // Fit shows it, when the camera had been moved —; pressed again, it stands
   // still. A tour under way ends first. Where the page holds the galaxy —
-  // a search, an opened star, a constellation chosen — the button stays
-  // unpressed: pressed, it would stand over a galaxy that stands still. The
-  // page is told on a change alone.
+  // a search, an opened star, a constellation chosen — the page disables the
+  // button: pressed, it would stand over a galaxy that stands still.
   out.turn = () => {
     if (!motionOn || !n) return
     if (tour) endTour(false)
     const pressed = free() ? turn.press() : turn.input()
-    options.onTurn(pressed)
+    reportTurn()
     turnedAt = 0
     if (pressed && moved) fitAll()
     wake()
@@ -1060,6 +1078,7 @@ export function createGraph(canvas, layer, options) {
     relabel()
     need()
     wake()
+    reportTurn()
   }
   // fitAll is what Fit does: the whole galaxy again, as the rest view frames
   // it.

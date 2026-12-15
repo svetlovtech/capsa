@@ -997,9 +997,11 @@ first input: a pointer down, a wheel, a key on the canvas, a control or a
 button of the page ends it, and it stays still. `Turn`, among the graph's
 controls, starts it again where the page holds nothing — no search, no star
 opened, no constellation chosen; there it stands pressed, and pressed again the
-galaxy stands still. Under a search or with something opened the button stays
-unpressed, for the galaxy would not turn. Any input ends the turn with the
-button unpressed. While it turns at most thirty frames are rendered a second,
+galaxy stands still. Under a search or with something opened the button is
+disabled, for the galaxy would not turn — and before the galaxy is at rest,
+while it assembles; under a tour it stays pressable, for a press ends the tour.
+Any input ends the turn with the button unpressed. While it turns at most
+thirty frames are rendered a second,
 and the written layer is placed at most ten times a second — a placement makes
 what it writes, as a hover's does, so the turn's frames make nothing but the
 layer's places — and once more where an input stops it, so the names stay

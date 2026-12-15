@@ -265,3 +265,12 @@ test('the tour’s caption keeps its counts under a long title: the title is cut
   assert.match(title, /overflow: hidden/)
   assert.match(source('map.jsx'), /<p className="graph-caption" role="status">\s*<strong>\{stop\.title\}<\/strong> — \{stop\.line\}\s*<\/p>/, 'the counts follow the title as text of their own')
 })
+
+test('«Turn» is disabled where the galaxy would not turn, and disabled it takes no hover colour', () => {
+  const css = source('map.css')
+  const disabled = rule(css, '.graph-controls button:disabled')
+  assert.match(disabled, /opacity: 0\.55/, 'as a disabled .btn stands')
+  assert.match(disabled, /cursor: not-allowed/)
+  assert.match(css, /\.graph-controls button:not\(:disabled\):is\(:hover, :focus-visible\) \{/, 'the hover rule leaves a disabled button out')
+  assert.match(source('map.jsx'), /<button type="button" aria-pressed=\{turn\.pressed\} disabled=\{!turn\.can\} onClick=\{\(\) => scene\.current\?\.turn\(\)\}>/, 'the page disables the button where the engine says the galaxy would not turn')
+})

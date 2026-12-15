@@ -499,9 +499,16 @@
   cursor: pointer;
 }
 .graph-picker:is(:hover, :focus-visible),
-.graph-controls button:is(:hover, :focus-visible) {
+.graph-controls button:not(:disabled):is(:hover, :focus-visible) {
   border-color: var(--signal-soft);
   color: var(--signal-soft);
+}
+/* «Turn» where the galaxy would not turn — a search, a star opened, a
+   constellation chosen — as a disabled .btn stands: faded, its pointer
+   not-allowed, and no colour on hover. */
+.graph-controls button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .map-split:fullscreen {
   overflow: auto;
