@@ -18,6 +18,13 @@ func ask(t *testing.T, r store.Store, query, bundle string, results int, low *bo
 	require.NoError(t, r.QueryLog(t.Context(), "", toolMemorySearch, query, bundle, modeFTS, time.Millisecond, results, nil, nil, low))
 }
 
+// loggedAsk is one ask of a test's table: the words, what it answered and the search's signal when it had one.
+type loggedAsk struct {
+	query   string
+	results int
+	low     *bool
+}
+
 // missesWords is the list's page as the words of its rows.
 func missesWords(out *store.QueryMisses) []string {
 	words := make([]string, len(out.Rows))
@@ -291,31 +298,21 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		// the signal marks is empty alone: no hit is the signal's first case, and Empty already carries it.
 		for _, tc := range []struct {
 			name                             string
-			asks                             []func(*testing.T, store.Store)
+			asks                             []loggedAsk
 			searches, empty, weak, recovered int
 		}{
-			{name: "empty, then weak with hits", asks: []func(*testing.T, store.Store){
-				func(t *testing.T, r store.Store) { ask(t, r, "secrets", "a", 0, new(false)) },
-				func(t *testing.T, r store.Store) { ask(t, r, "secrets", "a", 2, new(true)) },
-			}, searches: 2, empty: 1, weak: 1, recovered: 1},
-			{name: "weak with hits, then empty", asks: []func(*testing.T, store.Store){
-				func(t *testing.T, r store.Store) { ask(t, r, "secrets", "a", 2, new(true)) },
-				func(t *testing.T, r store.Store) { ask(t, r, "secrets", "a", 0, new(false)) },
-			}, searches: 2, empty: 1, weak: 1},
-			{name: "found, logged before the signal was kept", asks: []func(*testing.T, store.Store){
-				func(t *testing.T, r store.Store) { ask(t, r, "olds", "a", 4, nil) },
-			}, searches: 1},
-			{name: "found, not weak by the signal", asks: []func(*testing.T, store.Store){
-				func(t *testing.T, r store.Store) { ask(t, r, "backups", "a", 4, new(false)) },
-			}, searches: 1},
-			{name: "empty, marked by the signal", asks: []func(*testing.T, store.Store){
-				func(t *testing.T, r store.Store) { ask(t, r, "vectors", "a", 0, new(true)) },
-			}, searches: 1, empty: 1},
+			{name: "empty, then weak with hits", asks: []loggedAsk{{"secrets", 0, new(false)}, {"secrets", 2, new(true)}},
+				searches: 2, empty: 1, weak: 1, recovered: 1},
+			{name: "weak with hits, then empty", asks: []loggedAsk{{"secrets", 2, new(true)}, {"secrets", 0, new(false)}},
+				searches: 2, empty: 1, weak: 1},
+			{name: "found, logged before the signal was kept", asks: []loggedAsk{{"olds", 4, nil}}, searches: 1},
+			{name: "found, not weak by the signal", asks: []loggedAsk{{"backups", 4, new(false)}}, searches: 1},
+			{name: "empty, marked by the signal", asks: []loggedAsk{{"vectors", 0, new(true)}}, searches: 1, empty: 1},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				r := newStore(t)
-				for _, log := range tc.asks {
-					log(t, r)
+				for _, one := range tc.asks {
+					ask(t, r, one.query, "a", one.results, one.low)
 					time.Sleep(2 * time.Millisecond)
 				}
 				out, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
