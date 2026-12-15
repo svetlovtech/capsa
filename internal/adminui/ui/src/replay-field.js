@@ -6,6 +6,7 @@
 // screen keeps the arrays and writes into them; a frame makes nothing.
 import { TAU, clamp } from './stars.js'
 import { VIEW_ELEVATION } from './graph3d/view.js'
+import { reach } from './graph3d/explore.js'
 
 export const OPEN = -1 // the frame the screen opens on: before the first event, the counters at zero
 export const TURN_MS = 240000 // a turn of the field at rest: four minutes
@@ -110,6 +111,18 @@ export function coreOf(ends, n) {
   const out = []
   for (let i = 0; i < n; i++) if (linked[i]) out.push(i)
   return out
+}
+
+// followOf is what a camera following the action frames: a write's or a
+// delete's star with its one-hop neighbours over the lines — as a star opened
+// is framed —, and a search's the linked stars' ball. An event of another
+// kind (an import's row, a task's), a star that is not in the graph (has says
+// of it) and a search with no linked stars frame nothing.
+export function followOf(e, ends, core, has) {
+  if (!e) return null
+  if ((e.kind === 'write' || e.kind === 'delete') && has(e.star)) return reach(ends, e.star)
+  if (e.kind === 'search' && core.length) return core
+  return null
 }
 
 // A star's change after an event lands on it.

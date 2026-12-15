@@ -31,11 +31,10 @@ import { Link } from './router.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { TAU, clamp, fit, hueOf, starPaint } from './stars.js'
 import { FLOOR, REST, frameOf, paintStill, sizesOf, stillOf } from './graph3d/still.js'
-import { reach } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
-import { BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, NEVER, OPEN, TAIL_ALPHA, WARM, WRITE, captionOf, coreOf, endOf, flareOf, hitAt, lengthOf, nameOf, newEvents, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, turnOf, warmthOf } from './replay-field.js'
+import { BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, NEVER, OPEN, TAIL_ALPHA, WARM, WRITE, captionOf, coreOf, endOf, flareOf, followOf, hitAt, lengthOf, nameOf, newEvents, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, turnOf, warmthOf } from './replay-field.js'
 import { HIT, applyEvent, hitAlpha, hitLife, hitStagger, loadReplay, newFrame, resetFrame } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
@@ -693,14 +692,15 @@ function useClock(model, reduced, paintRef, places) {
   }
   // followTo frames an event's star with its neighbourhood, as a star opened
   // is framed and without the reader; a search frames the centre — the
-  // linked stars' ball, which the rest view frames. The engine's alone: on
-  // the still's field nothing follows, and nothing follows under reduced
-  // motion, where «Follow» is not.
+  // linked stars' ball, which the rest view frames. What is framed is
+  // followOf's, pure: an event with no star of its own frames nothing. The
+  // engine's alone: on the still's field nothing follows, and nothing follows
+  // under reduced motion, where «Follow» is not.
   const followTo = (e) => {
     const engine = places.current.engine
     if (!engine || !C.follow || !e) return
-    if (e.kind === 'write' || e.kind === 'delete') engine.frame(reach(places.current.ends, e.star))
-    else if (e.kind === 'search' && places.current.core.length) engine.frame(places.current.core)
+    const frame = followOf(e, places.current.ends, places.current.core, places.current.star)
+    if (frame) engine.frame(frame)
   }
   // back returns the camera to the rest view: the whole galaxy again, eased
   // as the engine's glide — a straight fit where no star is linked.
