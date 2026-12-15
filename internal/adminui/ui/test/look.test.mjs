@@ -137,7 +137,7 @@ test('a fold of the diff keeps its node when it opens: its key is its number, an
   assert.match(line, /aria-hidden="true"/)
   // The versions are compared by the two routes that exist: no other is asked.
   const versions = jsx.slice(jsx.indexOf('function Versions('), jsx.indexOf('// Facts are'))
-  assert.match(versions, /\/versions\/\$\{encPath\(view\.path\)\}/)
+  assert.match(versions, /\/versions\/\$\{encKey\(view\.path\)\}/)
   assert.equal((versions.match(/\/version\/\$\{/g) || []).length, 2)
   assert.match(versions, /\{may && one\.data\.version !== view\.version && \(/)
 })

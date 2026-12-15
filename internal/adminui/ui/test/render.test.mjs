@@ -50,6 +50,8 @@ import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { Row as JournalRow } from '../../src/journal.jsx'
+import { browseTo } from '../../src/reader.jsx'
+import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
@@ -70,6 +72,9 @@ export function source(answer) {
   return renderToString(createElement(Source, { source: answer })).replaceAll('<!-- -->', '')
 }
 export const view = sourceView
+export const link = browseTo
+export const address = addressOf
+export const route = routeOf
 export function reader(body) {
   return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain' }))
 }
@@ -184,6 +189,18 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // as each segment's own.
   const byRoute = bundle.journalRow(oneCall({ kind: 'api', name: 'GET /api/v1/bundles/{slug}/concepts/{path}', status: '404', target: 'notes/a b/два' }))
   assert.match(byRoute, /<td class="mono journal-name">GET \/api\/v1\/bundles\/\{slug\}\/concepts\/\{path\}<a href="\/admin\/browse\/notes\/a%20b\/%D0%B4%D0%B2%D0%B0" class="journal-target"><span class="journal-seg">a b<\/span>\/<span class="journal-seg">два<\/span><\/a><\/td>/)
+  // A key ending in `.md` — a concept whose file is `one.md.md` — comes back as itself: the link names
+  // the file's address, the router's route stays the key, and a read names it so. An ordinary key's
+  // link and reads are as they stand.
+  assert.match(bundle.journalRow(oneCall({ target: 'notes/one.md' })), /href="\/admin\/browse\/notes\/one\.md\.md" class="journal-target"><span class="journal-seg">one\.md<\/span>/)
+  assert.equal(bundle.link('notes', 'one.md'), '/browse/notes/one.md.md')
+  assert.equal(bundle.link('notes', 'dir/one'), '/browse/notes/dir/one')
+  assert.equal(bundle.link('notes', 'a.md/one'), '/browse/notes/a.md/one')
+  assert.equal(bundle.route('/admin' + bundle.link('notes', 'one.md')), '/browse/notes/one.md')
+  assert.equal(bundle.route('/admin' + bundle.link('notes', 'dir/one')), '/browse/notes/dir/one')
+  assert.equal(bundle.address('one.md'), 'one.md.md')
+  assert.equal(bundle.address('dir/one'), 'dir/one')
+  assert.equal(`/api/admin/bundles/notes/concepts/${bundle.address('one.md')}`, '/api/admin/bundles/notes/concepts/one.md.md')
   // The path is text nodes, a segment a box: markup in what came is escaped, never an element.
   assert.match(bundle.journalRow(oneCall({ target: 'notes/<b>one' })), /class="journal-target"><span class="journal-seg">&lt;b&gt;one<\/span><\/a>/)
   // A call that read none — a search, a write — and a key that is not one show the name alone:

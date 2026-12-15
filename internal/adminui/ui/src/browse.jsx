@@ -11,7 +11,7 @@ import { Fragment, useContext, useEffect, useRef, useState, useSyncExternalStore
 import { icon } from './icons.jsx'
 import { api, ApiError } from './api.js'
 import { isAdmin, levelOn, mayUse, NO_BASE, notGiven, refused } from './access.js'
-import { Link, NavContext, setLeaveGuard } from './router.jsx'
+import { Link, NavContext, addressOf, setLeaveGuard } from './router.jsx'
 import { byStatus, byType, foldersOf } from './glance-data.js'
 import { asksSuccession, chainLine, stopLine, successionURL } from './succession-data.js'
 import { targetOf } from './logs.jsx'
@@ -25,6 +25,9 @@ import './walker.css'
 
 const enc = (s) => encodeURIComponent(s)
 const encPath = (p) => String(p || '').split('/').map(enc).join('/')
+// The reads of the concept at a route name its key as it reads back as that
+// key (addressOf): one ending in `.md` is asked for by its file's address.
+const encKey = (p) => encPath(addressOf(String(p || '')))
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
 const NEW_CONCEPT = '---\ntype: How-to\ntitle: \ndescription: \ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n'
 // A filter that lives in the address, as Pulse's ?day= does: read from the
@@ -310,7 +313,7 @@ function Editor({ slug, initial, onSaved, onClosed }) {
 // never the vector. #chunk-<ord> names one: a link that carries it scrolls
 // there and moves the focus.
 function Chunks({ slug, path }) {
-  const first = useFetch(`${apiBase(slug)}/chunks/${encPath(path)}`)
+  const first = useFetch(`${apiBase(slug)}/chunks/${encKey(path)}`)
   // The pages after the first, in the order they came.
   const [pages, setPages] = useState([])
   const tail = pages.length ? pages[pages.length - 1].next_after : first.data?.next_after
@@ -363,7 +366,7 @@ function Chunks({ slug, path }) {
           type="button"
           className="btn btn-quiet btn-sm"
           onClick={async () => {
-            const page = await api.get(`${apiBase(slug)}/chunks/${encPath(path)}?after=${enc(tail)}`)
+            const page = await api.get(`${apiBase(slug)}/chunks/${encKey(path)}?after=${enc(tail)}`)
             setPages((all) => [...all, page])
           }}
         >
@@ -510,7 +513,7 @@ function DiffLine({ kind, line, paired }) {
 }
 
 function Versions({ slug, view, onSaved, may }) {
-  const list = useFetch(`${apiBase(slug)}/versions/${encPath(view.path)}`)
+  const list = useFetch(`${apiBase(slug)}/versions/${encKey(view.path)}`)
   // picked is «from»; other is «to» — null, the current version.
   const [picked, setPicked] = useState(null)
   const [other, setOther] = useState(null)
@@ -891,11 +894,11 @@ function WalkerLine({ place, slug }) {
 // may is whether the session stores in the bundle (access.js): the editor, and
 // so the Edit button, are a writer's; a reader is told in a line who stores.
 function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSaved, notice, may, why }) {
-  const q = useFetch(`${apiBase(slug)}/concepts/${encPath(path)}`, refreshKey)
-  const lease = useFetch(q.data?.type === 'Task' ? `${apiBase(slug)}/lease/${encPath(path)}` : null)
+  const q = useFetch(`${apiBase(slug)}/concepts/${encKey(path)}`, refreshKey)
+  const lease = useFetch(q.data?.type === 'Task' ? `${apiBase(slug)}/lease/${encKey(path)}` : null)
   // A deprecated concept's facts read its succession: the walk to what
   // replaces it. A current concept asks for none — it gains nothing.
-  const succession = useFetch(q.data && asksSuccession(q.data) ? successionURL(slug, q.data.path) : null)
+  const succession = useFetch(q.data && asksSuccession(q.data) ? successionURL(slug, addressOf(q.data.path)) : null)
   const [mode, setMode] = useState('read')
   useEffect(() => setMode('read'), [path])
   // The list the concept was opened from is read on the first render, and

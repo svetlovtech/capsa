@@ -473,7 +473,10 @@ wall time. A row whose call read one concept — `memory_get`, or the GET of one
 concept's file — shows the key of the concept its read found under the call's
 name, a link to the concept: the path's segments a box each (text nodes, each
 segment encoded on its own), breaking between the segments alone and never
-inside one; a row whose call found none shows nothing there. No row carries a
+inside one. A key ending in `.md` — a concept whose file is `one.md.md` —
+opens that concept: the link names its file's address, the route that stays
+is the key, and the browser's reads name it the same way (`addressOf`); a row
+whose call found none shows nothing there. No row carries a
 query, an argument or a request's raw path.
 
 ```
