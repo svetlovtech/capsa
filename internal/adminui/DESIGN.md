@@ -995,7 +995,10 @@ constellation, no search — and the pointer off the canvas, the galaxy turns
 about the centre of its linked stars, one turn in four minutes, until the
 first input: a pointer down, a wheel, a key on the canvas, a control or a
 button of the page ends it, and it stays still. `Turn`, among the graph's
-controls, starts it again and stands pressed; any input ends it with the
+controls, starts it again where the page holds nothing — no search, no star
+opened, no constellation chosen; there it stands pressed, and pressed again the
+galaxy stands still. Under a search or with something opened the button stays
+unpressed, for the galaxy would not turn. Any input ends the turn with the
 button unpressed. While it turns at most thirty frames are rendered a second,
 and the written layer is placed at most ten times a second — a placement makes
 what it writes, as a hover's does, so the turn's frames make nothing but the
@@ -1009,10 +1012,13 @@ linked stars — each as a flight frames it, a glide of 700 ms and 2.6 s at rest
 with a caption over the canvas, a line under `role="status"`: «the hub's title
 — 12 stars · 40 lines within», «the title — 6 links» for a star. A
 constellation is lit as one chosen is and a star as an opened star's
-neighbourhood at one hop; nothing is opened — no reader, no address. At the
+neighbourhood at one hop — the page's own constellation keeps its choice, lit
+again when the tour ends; nothing is opened — no reader, no address. At the
 end the whole galaxy is shown again as Fit shows it. Any input — a pointer on
-the canvas, a wheel, a key, a control, the button pressed anew — ends the
-tour where the input took it; Esc ends it as its end does. The tour asks
+the canvas, a wheel, a key, a control, the button pressed anew, a search
+begun, reduced motion switched on — ends the tour where the input took it; Esc
+ends it as its end does, with the canvas focused as without it. The caption's
+title is cut on a row of its own and its counts stand under it. The tour asks
 nothing of the API, and under reduced motion neither the turn nor the tour is
 there and neither button is shown.
 **Three objects, and nothing made in a frame.** The stars are one instanced mesh
