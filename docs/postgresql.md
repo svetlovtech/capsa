@@ -1305,15 +1305,26 @@ one row of `journal` (`0013_journal.sql`): `seq` an identity — the page's
 cursor; `at`; `token_id`, the row's id and never a value; `actor`, the token's
 name as the audit log carries it; `kind`, `tool` or `api` under a check; `name`,
 a tool's name, or the method and the route's pattern with a space between;
-`bundle`, the slug the call names, NULL when it names none; `status` — a tool's
-`answered`, `is_error` or `refused`, a route's three digits; and `ms`. It
-records use, not knowledge: no counter grows, no audit row is written and no
-feed carries it. No column can hold what a call carried — an argument, a query,
-a body, a concept's path or a token's value: the recorder of each door makes a
-row of identifiers it names itself, and reads one argument, the `bundle` — of a
-tool whose schema defines it, of a route that reads it from its query — and
-keeps it only when it is a slug by the one grammar; a value that is not one is
-a client's text, and the path's `{slug}` is read the same way.
+`bundle`, the slug the call names, NULL when it names none; `target`
+(`0024_journal_target.sql`), the key of the one concept a call reads, NULL when
+it reads none; `status` — a tool's `answered`, `is_error` or `refused`, a
+route's three digits; and `ms`. It records use, not knowledge: no counter
+grows, no audit row is written and no feed carries it. No column can hold what
+a call carried — an argument, a query, a body or a token's value: the recorder
+of each door makes a row of identifiers it names itself, and keeps what a call
+gave only when it is one. The `bundle` is read from one argument — of a tool
+whose schema defines it, of a route that reads it from its query — and kept
+only when it is a slug by the one grammar; a value that is not one is a
+client's text, and the path's `{slug}` is read the same way. The `target` is
+kept by the two calls that read one concept alone — `memory_get`, and the GET
+of one concept's file on either door of the API — and is an identifier, as the
+query log's hit keys are: `slug/path`, the slug a slug and the path one a
+concept may have, spelled as the read asks for it. Never an argument's text and
+never a request's raw path: a path that is not one a concept may have leaves
+the column empty, whatever the client sent. A concept that is not stored keeps
+its key; the row's status says the answer. Every other call keeps none — a
+search is the query log's, a write the change feed's. No index is the column's:
+no read filters or orders by it.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
