@@ -982,8 +982,12 @@ first input: a pointer down, a wheel, a key on the canvas, a control or a
 button of the page ends it, and it stays still. `Turn`, among the graph's
 controls, starts it again and stands pressed; any input ends it with the
 button unpressed. While it turns at most thirty frames are rendered a second,
-and the written layer is placed again each as a hover places it, so the names
-stay beside their stars. `Show me around`, in the bar, visits the
+and the written layer is placed at most ten times a second — a placement makes
+what it writes, as a hover's does, so the turn's frames make nothing but the
+layer's places — and once more where an input stops it, so the names stay
+beside their stars. The finder hands every star when no query stands; the
+scene is given no search then, or it would read one and never turn. `Show me
+around`, in the bar, visits the
 constellations of three stars and more — the biggest first, ten at the most; a
 galaxy with fewer than three is shown by the neighbourhoods of its six most
 linked stars — each as a flight frames it, a glide of 700 ms and 2.6 s at rest
@@ -1038,7 +1042,8 @@ layer is hidden: nothing is placed until rest, and a drag that begins before
 the rest keeps it hidden until it ends.
 **Frames on demand.** A frame is rendered when a control changes, on a hover,
 on a layout post and for the pulse of a selected star — and while the galaxy
-turns at rest (thirty a second at the most) or a tour flies from stop to
+turns at rest (thirty a second at the most, its written layer placed at ten) or
+a tour flies from stop to
 stop — and never otherwise at rest, never while the tab is hidden or the
 canvas is out of view. Everything is
 disposed on unmount: the worker, the geometries, the materials, the composer,
