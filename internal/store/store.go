@@ -261,9 +261,13 @@ type Store interface {
 	// the service's to check.
 	SetPluginState(ctx context.Context, state PluginState, audit AuditRow) error
 	// ReviewSourceChanged answers the candidates of the reason source_changed of one base by path behind after ("" from
-	// the first), at most limit, and how many the base holds. A candidate marked for the revisions it stands in is none
-	// of them. The page is limit rows; the count is an aggregate.
-	ReviewSourceChanged(ctx context.Context, bundleID, after string, limit int) ([]ReviewSourceChange, int, error)
+	// the first), at most limit, and both counts of the base: Open — how many candidates it still asks about — and
+	// Standing — how many marks still stand. A candidate marked for the revisions it stands in is none of the page's.
+	ReviewSourceChanged(ctx context.Context, bundleID, after string, limit int) ([]ReviewSourceChange, ReviewCounts, error)
+	// ReviewMarkedStanding answers the marks of one base that still stand for the revisions their notes are in — the
+	// candidates the open read leaves out, each with its mark — by path behind after ("" from the first), at most
+	// limit, and the same counts.
+	ReviewMarkedStanding(ctx context.Context, bundleID, after string, limit int) ([]ReviewSourceChange, ReviewCounts, error)
 	// SetReviewMark writes a mark of one candidate and its audit row in one transaction: the row first, the audit row
 	// last. The note's path must be the base's: ErrNotFound for another.
 	SetReviewMark(ctx context.Context, m *ReviewMark, audit AuditRow) error

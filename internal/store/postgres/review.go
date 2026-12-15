@@ -35,41 +35,77 @@ const reviewCandidatesSQL = `SELECT n.id, n.path, n.type, n.status, n.version, n
 	GROUP BY n.id`
 
 // reviewOpenSQL is a candidate the base still asks about: no mark stands for the revisions it is in — the
-// mark's note version and sources being the candidate's own. The mark is looked up by the table's key.
+// mark's note version and sources being the candidate's own. reviewStandingSQL is the other list of the reason:
+// the marks that still stand for the revisions their notes are in — the candidates the open read leaves out, a
+// reviewer's reviewed — until a source or the note is written again. The mark is looked up by the table's key.
 const reviewOpenSQL = `SELECT c.* FROM candidates c
 	WHERE NOT EXISTS (SELECT 1 FROM review_marks m
 		WHERE m.bundle_id = $3 AND m.path = c.path AND m.note_version = c.version AND m.sources = c.sources)`
 
-// reviewSourceChangedSQL is one page of the open candidates behind a path, each with the version of the note the
-// log holds below the one that stands — the newest an import did not write, the one that stood before the change
-// — and how many open candidates the base holds. The lateral join is made for the page's rows alone: the limit
-// ends it. The count is read from the same walk, behind no path.
-const reviewSourceChangedSQL = `WITH candidates AS MATERIALIZED (` + reviewCandidatesSQL + `), open AS MATERIALIZED (` + reviewOpenSQL + `)
-	SELECT open.path, open.type, open.status, open.version, open.updated_at, open.sources, open.oldest_change,
-		(SELECT count(*) FROM open) AS total, prior.version, prior.data->>'content'
-	FROM open
+const reviewStandingSQL = `SELECT c.* FROM candidates c
+	WHERE EXISTS (SELECT 1 FROM review_marks m
+		WHERE m.bundle_id = $3 AND m.path = c.path AND m.note_version = c.version AND m.sources = c.sources)`
+
+// reviewSourceChangedSQL is one page of a list of the reason behind a path — open, the candidates the base still
+// asks about, or standing, the marks that still stand — each with the version of the note the log holds below
+// the one that stands — the newest an import did not write, the one that stood before the change — and both
+// counts of the base, of the same walk: how many candidates are open and how many marks stand. The page is cut
+// first, behind its path and by its limit, and the lateral join is made for its rows alone. The mark is joined
+// where it stands for the row's revisions: on every row of the standing list, on none of the open one. list is
+// one of the two CTEs, by name.
+func reviewSourceChangedSQL(list string) string {
+	return `WITH candidates AS MATERIALIZED (` + reviewCandidatesSQL + `),
+	open AS MATERIALIZED (` + reviewOpenSQL + `),
+	standing AS MATERIALIZED (` + reviewStandingSQL + `),
+	page AS MATERIALIZED (SELECT listed.* FROM ` + list + ` listed
+		WHERE ($5 = '' OR listed.path > $5)
+		ORDER BY listed.path
+		LIMIT $6)
+	SELECT page.path, page.type, page.status, page.version, page.updated_at, page.sources, page.oldest_change,
+		(SELECT count(*) FROM open) AS open_total, (SELECT count(*) FROM standing) AS standing_total,
+		prior.version, prior.data->>'content', m.mark, m.marked_by, m.marked_at
+	FROM page
+	LEFT JOIN review_marks m ON m.bundle_id = $3 AND m.path = page.path AND m.note_version = page.version
+		AND m.sources = page.sources
 	LEFT JOIN LATERAL (
 		SELECT v.version, v.data FROM versions v
-		WHERE v.concept_id = open.id AND v.version < open.version AND NOT v.imported
+		WHERE v.concept_id = page.id AND v.version < page.version AND NOT v.imported
 		ORDER BY v.version DESC LIMIT 1
 	) prior ON true
-	WHERE ($5 = '' OR open.path > $5)
-	ORDER BY open.path
-	LIMIT $6`
+	ORDER BY page.path`
+}
 
-// ReviewSourceChanged answers the candidates of the reason source_changed of one base by path behind after, at
-// most limit, and how many the base holds: a candidate marked for the revisions it stands in is none of them.
-func (s *Store) ReviewSourceChanged(ctx context.Context, bundleID, after string, limit int) ([]store.ReviewSourceChange, int, error) {
+// reviewSourceChanged is the read of one list of the reason: a page behind a path, and the base's two counts. The
+// counts stand on every row of a page; an empty page has none to read them from, and they are then read behind
+// no path from either list — the asked one first — and are zero when neither holds a row.
+func (s *Store) reviewSourceChanged(ctx context.Context, list, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
 	if limit < 1 {
-		return []store.ReviewSourceChange{}, 0, nil
+		return []store.ReviewSourceChange{}, store.ReviewCounts{}, nil
 	}
-	rows, err := s.db.QueryContext(ctx, reviewSourceChangedSQL, reviewEdgeKinds, okf.TaskType, bundleID, currentStatuses, after, limit)
+	page, counts, err := s.queryReview(ctx, list, bundleID, after, limit)
+	if err != nil || len(page) > 0 {
+		return page, counts, err
+	}
+	for _, l := range []string{list, reviewOtherList[list]} {
+		if page, counts, err = s.queryReview(ctx, l, bundleID, "", 1); err != nil || len(page) > 0 {
+			return []store.ReviewSourceChange{}, counts, err
+		}
+	}
+	return page, counts, nil
+}
+
+// reviewOtherList names the list beside a list of the reason.
+var reviewOtherList = map[string]string{"open": "standing", "standing": "open"}
+
+// queryReview reads a page of one list of the reason with the base's counts on each of its rows.
+func (s *Store) queryReview(ctx context.Context, list, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
+	rows, err := s.db.QueryContext(ctx, reviewSourceChangedSQL(list), reviewEdgeKinds, okf.TaskType, bundleID, currentStatuses, after, limit)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%s: the candidates of source_changed: %w", opReview, mapErr(err))
+		return nil, store.ReviewCounts{}, fmt.Errorf("%s: the candidates of source_changed: %w", opReview, mapErr(err))
 	}
 	defer func() { _ = rows.Close() }()
 	out := []store.ReviewSourceChange{}
-	total := 0
+	counts := store.ReviewCounts{}
 	for rows.Next() {
 		var (
 			c       store.ReviewSourceChange
@@ -79,24 +115,47 @@ func (s *Store) ReviewSourceChanged(ctx context.Context, bundleID, after string,
 				version sql.NullInt64
 				content sql.NullString
 			}
+			mark struct {
+				word sql.NullString // NULL on a row of the open list: no mark is joined there
+				by   sql.NullString
+				at   sql.NullTime
+			}
 		)
-		if err := rows.Scan(&c.Path, &c.Type, &c.Status, &c.Version, &c.UpdatedAt, &sources, &oldest, &total,
-			&prior.version, &prior.content); err != nil {
-			return nil, 0, fmt.Errorf("%s: the candidates of source_changed: %w", opReview, mapErr(err))
+		if err := rows.Scan(&c.Path, &c.Type, &c.Status, &c.Version, &c.UpdatedAt, &sources, &oldest, &counts.Open, &counts.Standing,
+			&prior.version, &prior.content, &mark.word, &mark.by, &mark.at); err != nil {
+			return nil, store.ReviewCounts{}, fmt.Errorf("%s: the candidates of source_changed: %w", opReview, mapErr(err))
 		}
 		if err := json.Unmarshal(sources, &c.Sources); err != nil {
-			return nil, 0, fmt.Errorf("%s: the sources of a candidate: %w", opReview, mapErr(err))
+			return nil, store.ReviewCounts{}, fmt.Errorf("%s: the sources of a candidate: %w", opReview, mapErr(err))
 		}
 		c.OldestChangeAt = oldest
 		if prior.version.Valid {
 			c.PriorVersion, c.PriorContent = int(prior.version.Int64), prior.content.String
 		}
+		if mark.at.Valid {
+			c.Mark, c.MarkedBy, c.MarkedAt = mark.word.String, mark.by.String, mark.at.Time
+		}
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("%s: the candidates of source_changed: %w", opReview, mapErr(err))
+		return nil, store.ReviewCounts{}, fmt.Errorf("%s: the candidates of source_changed: %w", opReview, mapErr(err))
 	}
-	return out, total, nil
+	return out, counts, nil
+}
+
+// ReviewSourceChanged answers the candidates of the reason source_changed of one base by path behind after, at
+// most limit, and the base's counts: a candidate marked for the revisions it stands in is none of the page's.
+func (s *Store) ReviewSourceChanged(ctx context.Context, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
+	return s.reviewSourceChanged(ctx, "open", bundleID, after, limit)
+}
+
+// ReviewMarkedStanding answers the marks of one base that still stand for the revisions their notes are in, by
+// path behind after, at most limit, and the base's counts: each row with its mark — the word, the hand and the
+// time. The note's path and sources being the ones they were left on, these are the candidates the open read
+// leaves out; a note or a source written since takes the mark's row out of this list, and stands the candidate
+// in the open one.
+func (s *Store) ReviewMarkedStanding(ctx context.Context, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
+	return s.reviewSourceChanged(ctx, "standing", bundleID, after, limit)
 }
 
 // setReviewMarkSQL writes a mark's row where it stands and brings it in where it does not.

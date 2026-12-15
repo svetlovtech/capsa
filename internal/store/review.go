@@ -18,6 +18,14 @@ const (
 	ReviewMarkDismissed = "dismissed"
 )
 
+// ReviewCounts are the counts of the reason source_changed of a base, read with a page of either of its lists:
+// Open is how many candidates the base still asks about, Standing how many marks still stand for the revisions
+// their notes are in — the reviewed.
+type ReviewCounts struct {
+	Open     int
+	Standing int
+}
+
 // ReviewSource is a source of a note as the review names it: the path and the version.
 type ReviewSource struct {
 	Path    string `json:"path"`
@@ -53,6 +61,12 @@ type ReviewSourceChange struct {
 	OldestChangeAt time.Time
 	PriorVersion   int
 	PriorContent   string
+	// Mark, MarkedBy and MarkedAt are the reviewer's mark where the row is of the marks that still stand for
+	// the revisions the note is in — the read ReviewMarkedStanding answers — and the zero values on a candidate
+	// the base still asks about.
+	Mark     string
+	MarkedBy string
+	MarkedAt time.Time
 }
 
 // SortReviewSources orders sources by path, as a mark keeps them and the read compares them.
@@ -69,10 +83,11 @@ func SortReviewSources(s []ReviewSource) {
 }
 
 // The review's reason source_changed and its marks are methods of Store: ReviewSourceChanged answers the
-// candidates of the reason of one base by path behind after ("" from the first), at most limit, and how many
-// the base holds — a candidate marked for the revisions it stands in, the mark's note version and sources
+// candidates of the reason of one base by path behind after ("" from the first), at most limit, and both counts of the base — a candidate marked for the revisions it stands in, the mark's note version and sources
 // being the candidate's, is none of them; the page is limit rows and the count an aggregate, over the base's
-// links by their indexes. SetReviewMark writes a mark of one candidate and its audit row in one transaction:
+// links by their indexes, and both counts of the base. ReviewMarkedStanding answers the other list of the reason by
+// path behind after, at most limit: the marks that still stand for the revisions their notes are in — the
+// candidates the open read leaves out — each with its mark, and the same counts. SetReviewMark writes a mark of one candidate and its audit row in one transaction:
 // the row first, the audit row last; a row that stands is written over, and the note's path must be the
 // base's (ErrNotFound for another). ClearReviewMark deletes the mark of the note's path in the base and
 // writes its audit row in the same transaction; a mark that stands in no row is ErrNotFound and writes no
@@ -80,6 +95,7 @@ func SortReviewSources(s []ReviewSource) {
 
 var (
 	_ = Store.ReviewSourceChanged
+	_ = Store.ReviewMarkedStanding
 	_ = Store.SetReviewMark
 	_ = Store.ClearReviewMark
 )

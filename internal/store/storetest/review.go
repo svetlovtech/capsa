@@ -62,9 +62,9 @@ func theLink(path string) store.LinkInput { return store.LinkInput{Kind: okf.Edg
 // changeCandidates answers the candidates of source_changed of the base behind a path, and their count.
 func changeCandidates(t *testing.T, r store.Store, b *store.Bundle, after string, limit int) ([]store.ReviewSourceChange, int) {
 	t.Helper()
-	page, total, err := r.ReviewSourceChanged(t.Context(), b.ID, after, limit)
+	page, counts, err := r.ReviewSourceChanged(t.Context(), b.ID, after, limit)
 	require.NoError(t, err)
-	return page, total
+	return page, counts.Open
 }
 
 // theirPaths is the candidates' paths, in the page's order.
@@ -286,6 +286,54 @@ func Review(t *testing.T, newStore Factory) {
 		require.Len(t, page, 1, "a later write of the note stands the candidate again at its new version")
 		assert.Equal(t, 1, total)
 		assert.Equal(t, 2, page[0].Version, "the note's version the mark was not left on")
+	})
+
+	t.Run("the marks that still stand are a list of their own, until a write", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/rule")
+		writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "policy/rule")
+		page, _ := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1)
+		assert.Empty(t, page[0].Mark, "an open candidate carries no mark")
+		standing := func(t *testing.T, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts) {
+			t.Helper()
+			rows, counts, err := r.ReviewMarkedStanding(t.Context(), b.ID, after, limit)
+			require.NoError(t, err)
+			return rows, counts
+		}
+		rows, counts := standing(t, "", 50)
+		assert.Empty(t, rows, "no mark, no reviewed")
+		assert.Equal(t, 0, counts.Standing)
+		assert.Equal(t, 1, counts.Open, "the open count is read with the reviewed page")
+
+		at := time.Date(2026, 12, 15, 7, 0, 0, 0, time.UTC)
+		require.NoError(t, r.SetReviewMark(t.Context(), &store.ReviewMark{BundleID: b.ID, Path: "notes/summary", Version: page[0].Version,
+			Mark: store.ReviewMarkDismissed, Sources: page[0].Sources, MarkedBy: "admin:ada", MarkedAt: at},
+			store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen}))
+		rows, counts = standing(t, "", 50)
+		require.Len(t, rows, 1)
+		assert.Equal(t, 1, counts.Standing)
+		assert.Equal(t, 0, counts.Open)
+		assert.Equal(t, "notes/summary", rows[0].Path)
+		assert.Equal(t, store.ReviewMarkDismissed, rows[0].Mark)
+		assert.Equal(t, "admin:ada", rows[0].MarkedBy)
+		assert.True(t, at.Equal(rows[0].MarkedAt), "the time the mark was left at: %s", rows[0].MarkedAt)
+		assert.Equal(t, page[0].Sources, rows[0].Sources, "the sources the mark was left with, as they still stand")
+		page, open := changeCandidates(t, r, b, "", 50)
+		assert.Empty(t, page, "the reviewed list is what the open read leaves out")
+		assert.Equal(t, 0, open)
+
+		time.Sleep(aMillisecond)
+		writeNote(t, r, b, "policy/rule")
+		rows, counts = standing(t, "", 50)
+		assert.Empty(t, rows, "a source written since: the mark stands no more")
+		assert.Equal(t, store.ReviewCounts{Open: 1, Standing: 0}, counts, "an empty page still answers both counts")
+		page, open = changeCandidates(t, r, b, "", 50)
+		assert.Len(t, page, 1)
+		assert.Equal(t, 1, open, "and the candidate is open again")
 	})
 
 	t.Run("a mark is written over, cleared with its row, and refused for a path that is not the base's", func(t *testing.T) {
