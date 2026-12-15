@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -154,6 +155,9 @@ type Report struct {
 	// Passage is the figures by passage — the excerpt judged at run time — over the examples that
 	// name one: nil when none does.
 	Passage *PassageFigures `json:"passage,omitempty"`
+	// Cases is the run over the reviewed set (Options.Cases): the counts and the ids of the cases
+	// that regressed — nil for a run over a question file.
+	Cases *CasesFigures `json:"cases,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -236,10 +240,37 @@ type Options struct {
 	// Shape, with a shape arm (arms_shape.go), counts what the arm did; the
 	// folder share is read for every arm with it or without. nil: none.
 	Shape *Shape
+	// Cases, when set, is the reviewed set of a base, by its slug: the questions are the base's
+	// stored cases, each asked in the mode it was kept in and judged by its target — the file, and
+	// its section when it names one — in place of Questions, and each case's result is written
+	// back after the arm. It goes with no question file, fusion, prior or baseline.
+	Cases string
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does not hold.
 var ErrNoBundle = errors.New("capsa eval: the bundle is not stored")
+
+// ErrNoCases is a run over the reviewed set and a base that keeps no case.
+var ErrNoCases = errors.New("capsa eval: the base keeps no case")
+
+// ErrCasesWithQuestions: the reviewed set and a question file in one run.
+var ErrCasesWithQuestions = errors.New("capsa eval: the reviewed set is asked in place of a question file")
+
+// ErrCasesOwnArm: the reviewed set measures the product's own arm — no fusion, prior or baseline.
+var ErrCasesOwnArm = errors.New("capsa eval: the reviewed set measures the product's own arm: it takes no arm, prior or baseline")
+
+// CasesFigures is a run over the reviewed set: how many cases the base keeps, how many this run
+// solved, did not solve and found with their target gone — the file or the section no longer in the
+// base, apart from a regression — and the ids of the cases that regressed: solved at the run
+// before and not at this one. Ids and counts alone: no question and no path.
+type CasesFigures struct {
+	Bundle        string  `json:"bundle"`
+	Cases         int     `json:"cases"`
+	Solved        int     `json:"solved"`
+	NotSolved     int     `json:"not_solved"`
+	TargetMissing int     `json:"target_missing"`
+	Regressed     []int64 `json:"regressed"`
+}
 
 // ErrRerankerOrderedNothing: a run named a reranker and no answer came in the
 // order it made. Its figures are not a measurement of what the run asked for.
@@ -252,6 +283,9 @@ var ErrRerankerOrderedNothing = errors.New("capsa eval: the reranker ordered no 
 func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, error) {
 	rep := newReport(opts)
 	if err := refuseArm(opts); err != nil {
+		return nil, err
+	}
+	if err := refuseCases(opts); err != nil {
 		return nil, err
 	}
 	// The gate is recorded before anything is asked of the store.
@@ -313,6 +347,22 @@ func refuseArm(opts *Options) error {
 	// So is a full-context arm with no window to fill.
 	if opts.Baseline == BaselineFull && opts.ContextTokens < 1 {
 		return ErrNoWindow
+	}
+	return nil
+}
+
+// refuseCases is a run over the reviewed set that would measure something else, refused before the
+// import costs anything: beside a question file, a fusion, a prior or a baseline. The reviewed set
+// measures the product's own arm, each case in the mode it was kept in.
+func refuseCases(opts *Options) error {
+	if opts.Cases == "" {
+		return nil
+	}
+	switch {
+	case len(opts.Questions) > 0:
+		return ErrCasesWithQuestions
+	case opts.Arm != nil || opts.Prior != nil || opts.Baseline != "":
+		return ErrCasesOwnArm
 	}
 	return nil
 }
@@ -399,7 +449,22 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 			return nil, err
 		}
 	}
-	a, err := askAll(ctx, svc, opts, rep, tok)
+	// A run over the reviewed set asks the base's cases in place of a question file: each in the
+	// mode it was kept in, and a case whose target is gone from the base is not asked.
+	var modes []string
+	var missing []int64
+	if opts.Cases != "" {
+		var err error
+		if modes, missing, err = reviewedQuestions(ctx, svc, opts, tok, rep); err != nil {
+			return nil, err
+		}
+	}
+	if opts.Cases != "" && len(opts.Questions) == 0 {
+		// Every case of the base lost its target: nothing is asked, each is written target missing, and the
+		// run answers the counts alone.
+		return rep, recordCases(ctx, svc, opts, rep, tok, nil, missing)
+	}
+	a, err := askAll(ctx, svc, opts, rep, tok, modes)
 	if err != nil {
 		return nil, err
 	}
@@ -420,6 +485,13 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 	if opts.Split != nil {
 		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
 		if err != nil {
+			return nil, err
+		}
+	}
+	// The results are written once everything the run needed of the answers stood: a split that names no
+	// case fails here and leaves the comparison as the run before wrote it.
+	if opts.Cases != "" {
+		if err := recordCases(ctx, svc, opts, rep, tok, s, missing); err != nil {
 			return nil, err
 		}
 	}
@@ -451,13 +523,18 @@ type asked struct {
 	bytes int
 }
 
-// askAll asks every question of the arm, a prior re-ranking each answer
-// before it is kept, and keeps the walls of the searches.
-func askAll(ctx context.Context, svc *service.Service, opts *Options, rep *Report, tok *store.Token) (asked, error) {
+// askAll asks every question of the arm, each in the mode given for its place — a case's own, nil
+// for a question file — a prior re-ranking each answer before it is kept, and keeps the walls of
+// the searches.
+func askAll(ctx context.Context, svc *service.Service, opts *Options, rep *Report, tok *store.Token, modes []string) (asked, error) {
 	a := asked{arm: make(map[string]Hits, len(opts.Questions)), walls: make([]float64, 0, len(opts.Questions))}
 	for i, q := range opts.Questions {
 		start := time.Now()
-		res, err := askOne(ctx, svc, tok, q, rep.Arm.Limit, opts)
+		mode := opts.Mode
+		if modes != nil {
+			mode = modes[i]
+		}
+		res, err := askOne(ctx, svc, tok, &q, rep.Arm.Limit, opts, serviceMode(caseMode(mode)))
 		a.walls = append(a.walls, float64(time.Since(start).Microseconds())/1e3)
 		if err != nil {
 			return a, hiddenQuestion(i, len(opts.Questions), q.Question, err)
@@ -474,15 +551,108 @@ func askAll(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 
 // askOne is one question's search by the arm it is asked of: the substring's,
 // the shape's or the search mode's own.
-func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, opts *Options) (*service.Result, error) {
+func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q *Question, limit int, opts *Options, mode string) (*service.Result, error) {
 	switch {
 	case opts.Arm != nil && IsSubstring(opts.Arm.Fusion):
 		return askSubstring(ctx, svc, tok, q.Question, limit, opts.Arm.Fusion, opts.Literal)
 	case opts.Arm != nil && IsShape(opts.Arm.Fusion):
-		return askShape(ctx, svc, tok, q, limit, opts)
+		return askShape(ctx, svc, tok, *q, limit, opts)
 	default:
-		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "", serviceMode(opts.Mode))
+		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "", mode)
 	}
+}
+
+// caseMode is a run's mode as the service reads it: a question file's as the options name it; a
+// case's as the log kept it — the mode the tool reported, without the reranker's suffix, which is
+// the run's own to ask for.
+func caseMode(mode string) string {
+	return strings.SplitN(mode, "+", 2)[0]
+}
+
+// reviewedQuestions reads the base's cases into the options' questions and keeps apart the ones
+// whose target is gone: a case is asked when its file — and its section, when it names one —
+// stands in the base, as a judged example whose gold is its file and whose judgment is its
+// section; a case whose target is gone is not asked, and is written target missing. It answers
+// each question's mode — the one the case was kept in, as the log wrote it — and the ids of the
+// cases not asked. The report's cases block is begun: the bundle, how many cases the base
+// keeps and how many lost their target. A base that keeps no case is ErrNoCases; one whose every case
+// lost its target answers no question, and its cases are written target missing.
+func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options, tok *store.Token, rep *Report) (askedModes []string, missing []int64, err error) {
+	cases, err := svc.EvalCases(ctx, tok, opts.Cases)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the reviewed set: %w", err)
+	}
+	fig := &CasesFigures{Bundle: opts.Cases, Cases: len(cases), Regressed: []int64{}}
+	qs := make([]Question, 0, len(cases))
+	askedModes, missing = make([]string, 0, len(cases)), []int64{}
+	for i := range cases {
+		c := &cases[i]
+		err := svc.EvalTarget(ctx, tok, opts.Cases, c.Path, c.Section)
+		switch {
+		case err == nil:
+		case errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
+			missing = append(missing, c.ID)
+			fig.TargetMissing++
+			continue
+		default:
+			return nil, nil, fmt.Errorf("the target of case %d: %w", c.ID, err)
+		}
+		q := Question{ID: strconv.FormatInt(c.ID, 10), Question: c.Query, Gold: []string{opts.Cases + "/" + c.Path + ".md"}}
+		if c.Section != "" {
+			q.Passage = &Judgment{Heading: c.Section}
+		}
+		qs = append(qs, q)
+		askedModes = append(askedModes, c.Mode)
+	}
+	// A base that keeps no case is refused; one whose every case lost its target is asked nothing, and its
+	// cases are written target missing as a run's own.
+	if len(cases) == 0 {
+		return nil, nil, fmt.Errorf("%w: %s keeps no case", ErrNoCases, opts.Cases)
+	}
+	opts.Questions = qs
+	rep.Cases = fig
+	return askedModes, missing, nil
+}
+
+// recordCases writes each case's result of the run and completes the report's cases block. A case
+// is solved when its file is among the first five distinct files of the answer under its section —
+// the judgment of the passage's scoring, the file's place alone when it names no section — and not
+// solved when it is not; a case whose target is gone is target missing, and no regression. The
+// service answers the ids of the cases that regressed — solved at the run before and not at this
+// one — and they go in the block: no question and no path does. The run that asked nothing brings
+// no result: only the cases not asked are written.
+func recordCases(ctx context.Context, svc *service.Service, opts *Options, rep *Report, tok *store.Token, s *Result, missing []int64) error {
+	writes := make([]store.EvalCaseResultWrite, 0, len(opts.Questions)+len(missing))
+	for _, q := range opts.Questions {
+		id, err := strconv.ParseInt(q.ID, 10, 64)
+		if err != nil {
+			return fmt.Errorf("the case's id: %w", err)
+		}
+		place := s.Ranks[q.ID]
+		if q.Passage != nil {
+			want, err := goldFilesOf(q)
+			if err != nil {
+				return err
+			}
+			place = rep.raw[q.ID].passageRank(want)
+		}
+		result := store.EvalCaseNotSolved
+		if place >= 1 && place <= 5 {
+			result, rep.Cases.Solved = store.EvalCaseSolved, rep.Cases.Solved+1
+		} else {
+			rep.Cases.NotSolved++
+		}
+		writes = append(writes, store.EvalCaseResultWrite{ID: id, Result: result})
+	}
+	for _, id := range missing {
+		writes = append(writes, store.EvalCaseResultWrite{ID: id, Result: store.EvalCaseTargetMissing})
+	}
+	regressed, err := svc.RecordEvalCases(ctx, tok, opts.Cases, writes, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("write the cases' results: %w", err)
+	}
+	rep.Cases.Regressed = append(rep.Cases.Regressed, regressed...)
+	return nil
 }
 
 // hiddenQuestion is a question's error with the question hidden. A question

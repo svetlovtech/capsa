@@ -30,9 +30,10 @@ var ErrInvalidMissesDays = errors.New("capsa: days must be from 1 to 31")
 
 // QueryMissView is one line of the list as the routes answer it: the words, the base by its slug — absent when
 // every base was searched —, the tool and the mode, how often the words were asked in the window, what the newest
-// ask answered and when the first and the last were. A line whose base no longer exists is not a search of every
-// base: it names none and says so by BundleGone. Nothing else of a logged search is in it: no token's id, no
-// hit, no latency.
+// ask answered and when the first and the last were, and the id of the newest ask — `entry`, what a keep of the
+// reviewed set sends, and where the service reads the question, the base, the tool and the mode from. A line
+// whose base no longer exists is not a search of every base: it names none and says so by BundleGone. Nothing
+// else of a logged search is in it: no token's id, no hit, no latency.
 type QueryMissView struct {
 	Query         string    `json:"query"`
 	Bundle        string    `json:"bundle,omitempty"`
@@ -45,6 +46,7 @@ type QueryMissView struct {
 	LowConfidence *bool     `json:"low_confidence,omitempty"`
 	FirstAt       time.Time `json:"first_at"`
 	LastAt        time.Time `json:"last_at"`
+	Entry         int64     `json:"entry"`
 }
 
 // QueryAttempts is the counts by attempt as the routes answer them: every search of the window and of the
@@ -163,7 +165,7 @@ func (s *Service) QueryMisses(ctx context.Context, tok *store.Token, days int, b
 	for i := range asked.Rows {
 		row := &asked.Rows[i]
 		view := QueryMissView{Query: row.Query, Tool: row.Tool, Mode: row.Mode, Times: row.Times, Results: row.Results, TopScore: row.TopScore,
-			LowConfidence: row.LowConfidence, FirstAt: row.FirstAt, LastAt: row.LastAt}
+			LowConfidence: row.LowConfidence, FirstAt: row.FirstAt, LastAt: row.LastAt, Entry: row.Entry}
 		// A base no longer in the registry names no slug: the line is of a deleted base, not of every base. The
 		// cursor keeps the base's id, so the pages go on by the same key.
 		if view.Bundle = names[row.BundleID]; row.BundleID != "" && view.Bundle == "" {

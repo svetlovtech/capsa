@@ -164,6 +164,19 @@ twice and the last one ends the control; the counts stay the first page's, and
 every page is read in the window the first page fixed — so the line of the
 counts by attempt over the list is the first page's, in the same window. A
 failure of the block is its own line and the screen stands.
+A line of one standing base offers an administrator — and nobody else —
+**«Keep as a regression case»** (`ui/src/eval-cases.jsx`): a dialog finds the
+line's newest ask in the query log, chooses the file among the base's concepts
+by path or title, a section among the file's headings when it has any, and
+shows exactly what will be kept — the question, the base, the tool and the
+mode from the log, the file, the section — before «Save» sends the entry's id,
+the file and the section alone: a question's text is never sent by the console.
+The dialog stays, locked, while the save is in flight. A case is a row of the
+database (`eval_cases`), kept by an administrator and never sent as text; its
+result — solved, not solved, or the target gone from the base — is written by
+`capsa eval run --cases <base>`. Under the list **the regression cases** of
+one base — chosen among the session's — say how the last run found each, a
+case that regressed first, with the drop asked on its row.
 
 ```
 Search
@@ -762,7 +775,9 @@ shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
 editor) and `diff.js` (the line diff of two texts, drawn by the compare of the
 versions), `map.jsx`, `hygiene.jsx`, `review.jsx`, `board.jsx`, `logs.jsx`, `misses.jsx` (what the agents
 asked and did not find: a card on Today, the whole list on Search) with
-`misses-data.js` (its pages joined in one list, and a row's ask),
+`misses-data.js` (its pages joined in one list, a row's ask, and the pure
+parts of a keep), `eval-cases.jsx` (the reviewed set: the keep's dialog and a
+base's cases under the list),
 `pulse.jsx`, `state.jsx`, `tokens.jsx`; the Board's table is `board-table.jsx`, its rules —
 the rows, the sorts, the address's query — in `board-table.js`, pure, as `board-data.js` is the
 Board's. The tokens are the `:root` of
