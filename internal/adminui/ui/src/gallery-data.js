@@ -11,8 +11,10 @@ export const READS_AT_ONCE = 2 // graph reads at a time across the gallery
 // free — at most `atOnce` at a time — in the order of the cards, and answers
 // { ok, data } or { ok: false, error }: a failure frees the place. An answer
 // is kept by its key: asked again, it is the same answer and no new request.
-// drop takes a card that waits out of the line — one out of view is not asked
-// for; a read that began is kept. retry asks a failed card again, alone.
+// drop takes a card that waits out of the line — one out of view, or one
+// whose observation ended, is not asked for; a read that began is kept, and
+// asked again after a drop the card is a new read. retry asks a failed card
+// again, alone.
 export function newQueue({ atOnce = READS_AT_ONCE, read } = {}) {
   const held = new Map() // key → { order, promise, settle, failed }
   const waiting = new Map() // key → order

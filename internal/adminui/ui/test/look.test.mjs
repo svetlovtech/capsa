@@ -229,6 +229,19 @@ test('a card of the gallery is asked for when the session is given its base whil
   assert.match(jsx, /\{failed && \(\s*<button type="button" className="btn btn-quiet gallery-retry"/)
 })
 
+test('a card of the gallery whose observation ends takes its waiting read out of the line, in both of watch’s branches — and the call is the one a card leaving the view makes', () => {
+  const jsx = source('gallery.jsx')
+  const at = jsx.indexOf('const watch = (element, slug, index) => {')
+  assert.ok(at >= 0, 'watch is the gallery’s')
+  const watch = jsx.slice(at, jsx.indexOf('\n  return (\n    <ul className="gallery"', at))
+  // One call: unobserve tells nothing, so the end of an observation is what takes the read out.
+  assert.match(watch, /const drop = \(\) => queue\.current\.drop\(slug\)\n/)
+  assert.match(watch, /left: drop \}/, 'a card that leaves the view')
+  // Without the observer the cleanup is that call alone; with it, the cleanup ends by it.
+  assert.match(watch, /seenRef\.current\(slug, index\)\n\s+return drop\n/)
+  assert.match(watch, /watcher\.current\?\.unobserve\(element\)\n\s+drop\(\)\n/)
+})
+
 test('a card of the gallery keeps its slug on one line — cut with an ellipsis, never broken — and its title, its line and what capsa answered wrap', () => {
   const css = source('map.css')
   const slug = rule(css, '.gallery-slug')

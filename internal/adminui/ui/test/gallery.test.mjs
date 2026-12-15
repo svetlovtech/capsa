@@ -101,6 +101,57 @@ test('a card out of view is not asked for while it waits, and a read that began 
   assert.deepEqual(q.state().waiting, [])
 })
 
+test('a card whose grant goes while its read waits is not read, and given again it is a new read; a read that began is kept', async () => {
+  const g = gates()
+  const q = newQueue({ read: g.read })
+  const a = q.ask('a', 0)
+  q.ask('b', 1)
+  const c = q.ask('c', 2)
+  assert.deepEqual(q.state(), { going: ['a', 'b'], waiting: ['c'] }, 'two reads are going: the third waits')
+  await tick()
+  // The session loses two bases. c waits: its observation ends and takes the
+  // read out of the line. a began: nothing is dropped, and its answer comes.
+  q.drop('c')
+  q.drop('a')
+  assert.deepEqual(q.state(), { going: ['a', 'b'], waiting: [] })
+  g.open.get('a').yes({ nodes: [{}] })
+  assert.deepEqual(await a, { ok: true, data: { nodes: [{}] } }, 'a read that began is kept')
+  g.open.get('b').yes({})
+  await tick()
+  await tick()
+  assert.deepEqual(g.calls, ['a', 'b'], 'a place freed is not taken by a base the session is not given')
+  assert.deepEqual(q.state(), { going: [], waiting: [] })
+  // Given again and in view: watched again, and asked for again — a new read,
+  // not the dropped one, which never answers.
+  const again = q.ask('c', 2)
+  assert.notEqual(again, c)
+  await tick()
+  assert.deepEqual(g.calls, ['a', 'b', 'c'])
+  assert.deepEqual(q.state().going, ['c'])
+  g.open.get('c').yes({ nodes: [] })
+  assert.deepEqual(await again, { ok: true, data: { nodes: [] } })
+})
+
+test('the gallery gone ends every observation: nothing that waits is read, and what began is answered', async () => {
+  const g = gates()
+  const q = newQueue({ read: g.read })
+  const a = q.ask('a', 0)
+  q.ask('b', 1)
+  q.ask('c', 2)
+  q.ask('d', 3)
+  assert.deepEqual(q.state(), { going: ['a', 'b'], waiting: ['c', 'd'] })
+  await tick()
+  for (const key of ['a', 'b', 'c', 'd']) q.drop(key)
+  assert.deepEqual(q.state(), { going: ['a', 'b'], waiting: [] })
+  g.open.get('a').yes({})
+  g.open.get('b').yes({})
+  await tick()
+  await tick()
+  assert.deepEqual(g.calls, ['a', 'b'], 'the places freed take nothing of the line')
+  assert.deepEqual(q.state(), { going: [], waiting: [] })
+  assert.deepEqual(await a, { ok: true, data: {} })
+})
+
 // A worker made by hand: every message a gate, the posts written down.
 function workers() {
   const made = []

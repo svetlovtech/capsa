@@ -85,11 +85,17 @@ export function Gallery({ bundles, me }) {
   }
   // watch calls back when a card comes into view and when it leaves: one
   // observer serves the gallery, made at the first card. Without the
-  // observer every card is asked for at once.
+  // observer every card is asked for at once. An observation that ends —
+  // the grant moved, the card became a link or ceased to be one, the card
+  // or the gallery is gone — takes the card's waiting read out of the line,
+  // as leaving the view does: unobserve tells nothing, so no other call would
+  // come for it. A read that began is kept; a card given again and in view
+  // is watched again, and so asked for again.
   const watch = (element, slug, index) => {
+    const drop = () => queue.current.drop(slug)
     if (!('IntersectionObserver' in window)) {
       seenRef.current(slug, index)
-      return () => {}
+      return drop
     }
     if (!watcher.current) {
       // No margin: a card is asked for when it comes into view, not before.
@@ -102,11 +108,12 @@ export function Gallery({ bundles, me }) {
         }
       })
     }
-    watched.current.set(element, { seen: () => seenRef.current(slug, index), left: () => queue.current.drop(slug) })
+    watched.current.set(element, { seen: () => seenRef.current(slug, index), left: drop })
     watcher.current.observe(element)
     return () => {
       watched.current.delete(element)
       watcher.current?.unobserve(element)
+      drop()
     }
   }
 

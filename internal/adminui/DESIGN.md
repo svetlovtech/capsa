@@ -830,7 +830,9 @@ not given is not asked for — by a card that comes into view or by a retry —
 and its card is never a failed one, whatever its last read did: no retry is
 offered for it, it says «Not given to you» alone and is the way into it, as
 every card not given; given while its card is in view, it is asked for
-at once.
+at once. A read that waits is taken out of the line when its card's
+observation ends — the grant moved, the card made anew, the gallery gone —
+as when the card leaves the view; a read that began is kept.
 
 **The graph in 3D** (`/map/<slug>`) is what the route opens. The bundle's
 concepts are stars in three dimensions: a force layout of the house's own lays
