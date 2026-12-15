@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ASSEMBLY_MS, FRAMED, GLIDE_MS, TURN_SECONDS, TURN_FRAME, VIEW_ELEVATION, ballOf, glideStep, hazeLight, ballOfStars, dueThrough, extent, fitDistance, framedDistance, limitsOf, moveOf, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, turned } from '../../src/graph3d/view.js'
+import { ASSEMBLY_MS, FRAMED, GLIDE_MS, TURN_SECONDS, TURN_FRAME, VIEW_ELEVATION, ballOf, glideStep, hazeLight, ballOfStars, dueThrough, extent, fitDistance, framedDistance, limitsOf, maskIsInput, moveOf, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, turnable, turned } from '../../src/graph3d/view.js'
 
 // A camera on the z axis looking at the centre: the matrix three would give
 // it — column-major, for the field of view.js and the canvas's aspect — with
@@ -375,4 +375,26 @@ test('the galaxy turns of itself until the first input, and Turn starts it again
   turn.input()
   assert.equal(turn.pressed, false, 'any input ends it with the button unpressed')
   assert.equal(turn.on, false)
+  const fresh = newTurn()
+  assert.equal(fresh.press(), true, 'Turn pressed before any input: the galaxy turns on')
+  assert.equal(fresh.press(), false, 'Turn again')
+  assert.equal(fresh.on, false, 'two presses and no input: the galaxy stands still, the button unpressed')
+})
+
+test('Turn is pressed only where the page lets the galaxy turn: at rest with its layout shown, nothing opened and no search', () => {
+  const page = { rest: true, shown: true, selected: -1, chosen: null, match: null }
+  assert.equal(turnable(page), true)
+  for (const held of [{ rest: false }, { shown: false }, { selected: 3 }, { chosen: new Uint8Array(4) }, { match: new Uint8Array(4) }]) {
+    assert.equal(turnable({ ...page, ...held }), false, Object.keys(held)[0])
+  }
+})
+
+test('the page\'s first search mask is no input, the same again neither, and another one an input: a search begun, changed or cleared', () => {
+  const mask = new Uint8Array(4)
+  assert.equal(maskIsInput(false, null, mask), false, 'the first mask is the page\'s')
+  assert.equal(maskIsInput(true, mask, mask), false, 'the page asks again at every render: the same mask changes nothing')
+  assert.equal(maskIsInput(true, null, mask), true, 'a search begun during a tour ends it')
+  assert.equal(maskIsInput(true, mask, new Uint8Array(4)), true, 'a search changed')
+  assert.equal(maskIsInput(true, mask, null), true, 'a search cleared')
+  assert.equal(maskIsInput(true, null, null), false)
 })

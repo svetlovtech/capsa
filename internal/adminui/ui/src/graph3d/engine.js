@@ -20,9 +20,9 @@
 // — no star, no constellation, no search — and the pointer off the canvas,
 // the galaxy turns about its linked stars — one turn in four minutes, thirty
 // rendered frames a second at the most — until the first input; «Turn» starts
-// it again. A tour flies from stop to stop, a glide and a dwell at each, and
-// ends by any input, by Esc or at its end. Under reduced motion there is
-// neither.
+// it again where nothing is opened and no search stands. A tour flies from
+// stop to stop, a glide and a dwell at each, and ends by any input, by Esc or
+// at its end. Under reduced motion there is neither.
 //
 // Two things send the page back to the flat Map, each with its reason: a
 // browser that gives no WebGL 2 context, and a context lost after it was
@@ -34,7 +34,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
-import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, TURN_FRAME, TURN_LABEL_FRAME, turned, VIEW_ELEVATION } from './view.js'
+import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, maskIsInput, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, TURN_FRAME, TURN_LABEL_FRAME, turnable, turned, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { hazeOf, lightAt } from './explore.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
@@ -272,6 +272,8 @@ export function createGraph(canvas, layer, options) {
   let dim = null // what is drawn under a half: named by no label
   let chosen = null // a constellation the legend chose: its stars lit, the rest dimmed
   let focusMask = null // the mask a constellation's stars are written into
+  let tourMask = null // the mask a tour's constellation is written into: the page's own keeps its buffer
+  let maskTaken = false // the page's first search mask was taken: it is no input
   let hops = 0 // how far an opened star's neighbourhood is lit
   const frameBall = new Float32Array(4) // the ball a flight frames
   const glideFrom = new Float32Array(4) // a glide's start: the target and the distance
@@ -468,7 +470,10 @@ export function createGraph(canvas, layer, options) {
   // «Turn», with nothing opened — no star, no constellation, no search — and
   // the pointer not over the canvas; never under reduced motion, never while
   // the layout runs or a tour does.
-  const turning = () => !tour && turn.on && atRest && motionOn && head >= posts.length && selected < 0 && !chosen && !match && !pointer && hovered < 0
+  // free says whether the page lets the galaxy turn: at rest with its layout
+  // shown, nothing opened, no search. The pointer is not the page's.
+  const free = () => turnable({ rest: atRest, shown: head >= posts.length, selected, chosen, match })
+  const turning = () => !tour && turn.on && motionOn && free() && !pointer && hovered < 0
   // wake asks for a frame when the galaxy turns: the turn keeps the frames
   // coming while it lasts.
   const wake = () => {
@@ -819,6 +824,7 @@ export function createGraph(canvas, layer, options) {
     ring = new Uint8Array(n)
     dim = new Uint8Array(n)
     focusMask = new Uint8Array(n)
+    tourMask = new Uint8Array(n)
     chosen = null
     hops = 0
     glide = null
@@ -895,7 +901,8 @@ export function createGraph(canvas, layer, options) {
     need()
   }
   out.match = (m) => {
-    if (match && m !== match) byInput() // the first mask is the page's, no input
+    if (maskIsInput(maskTaken, match, m)) byInput() // the first mask is the page's, no input; one after none is a search begun
+    maskTaken = true
     match = m
     relight()
     relabel()
@@ -971,9 +978,9 @@ export function createGraph(canvas, layer, options) {
     visit = -1
     if (stop.kind === 'star') visit = stop.star
     else {
-      focusMask.fill(0)
-      for (const i of stop.stars) focusMask[i] = 1
-      chosen = focusMask
+      tourMask.fill(0)
+      for (const i of stop.stars) tourMask[i] = 1
+      chosen = tourMask // the tour's own mask: the page's constellation, if one was chosen, keeps its buffer
     }
     options.onTour(stop)
     relight()
@@ -997,11 +1004,11 @@ export function createGraph(canvas, layer, options) {
     need()
   }
   // out.tour runs a tour — the stops tour.js answers — or ends the one under
-  // way: null ends it as Esc does, the whole galaxy again; its own stops
-  // again, the button pressed anew, it ends where it stands. Under reduced
+  // way, whatever became of the stops the page holds: null, as Esc, the whole
+  // galaxy again; pressed anew, it ends where it stands. Under reduced
   // motion, at a graph not at rest or with no stop, there is no tour.
   out.tour = (stops) => {
-    if (tour && (!stops || tour.stops === stops)) return endTour(!stops)
+    if (tour) return endTour(!stops)
     byInput()
     if (!stops || !stops.length || !n || !atRest || !motionOn) return
     tour = { stops, at: 0 }
@@ -1009,10 +1016,14 @@ export function createGraph(canvas, layer, options) {
   }
   // out.turn is «Turn»: pressed, the galaxy turns again — the whole of it, as
   // Fit shows it, when the camera had been moved —; pressed again, it stands
-  // still. The page is told on a change alone.
+  // still. A tour under way ends first. Where the page holds the galaxy —
+  // a search, an opened star, a constellation chosen — the button stays
+  // unpressed: pressed, it would stand over a galaxy that stands still. The
+  // page is told on a change alone.
   out.turn = () => {
     if (!motionOn || !n) return
-    const pressed = turn.press()
+    if (tour) endTour(false)
+    const pressed = free() ? turn.press() : turn.input()
     options.onTurn(pressed)
     turnedAt = 0
     if (pressed && moved) fitAll()
@@ -1070,6 +1081,7 @@ export function createGraph(canvas, layer, options) {
   }
   out.zoom = (f) => {
     if (!n) return
+    if (tour) endTour(false) // a control takes the camera: the tour ends where it stands
     endGlide()
     moved = true
     offset.copy(camera.position).sub(controls.target).multiplyScalar(1 / f)
@@ -1111,6 +1123,7 @@ export function createGraph(canvas, layer, options) {
   out.motion = (on) => {
     motionOn = on
     turnedAt = 0
+    if (!on && tour) endTour(false) // under reduced motion no tour runs: its dwell and its glide end with it
     need()
     wake()
   }
@@ -1139,7 +1152,18 @@ export function createGraph(canvas, layer, options) {
   }
   canvas.addEventListener('webglcontextlost', lost)
   canvas.addEventListener('wheel', byInput, { passive: true })
-  canvas.addEventListener('keydown', byInput)
+  // A key of the canvas is an input. Escape under a tour is the tour's own end
+  // — the whole galaxy fitted — and goes no further: read as an input, it
+  // would leave the camera at the stop, and the page, told the tour is over,
+  // would clear a constellation or a query beside it.
+  const keyed = (e) => {
+    if (e.key === 'Escape' && tour) {
+      e.stopPropagation()
+      return endTour(true)
+    }
+    byInput()
+  }
+  canvas.addEventListener('keydown', keyed)
   controls.addEventListener('change', () => need())
   controls.addEventListener('start', () => {
     glide = null // a drag takes the camera: the glide ends where it stands
@@ -1199,7 +1223,7 @@ export function createGraph(canvas, layer, options) {
     document.removeEventListener('visibilitychange', visibility)
     canvas.removeEventListener('webglcontextlost', lost)
     canvas.removeEventListener('wheel', byInput)
-    canvas.removeEventListener('keydown', byInput)
+    canvas.removeEventListener('keydown', keyed)
     if (dwell) clearTimeout(dwell)
     controls.dispose()
     stars.dispose()

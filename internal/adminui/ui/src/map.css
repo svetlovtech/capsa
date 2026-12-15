@@ -552,9 +552,10 @@
   color: var(--poster-ink);
   font-weight: 600;
 }
-/* The tour's caption: one line over the canvas, at its foot on the left, in
-   the poster's ink — the stop's title heavier, then its counts. It catches no
-   pointer, and a long title is cut. */
+/* The tour's caption: over the canvas, at its foot on the left, in the
+   poster's ink — the stop's title heavier, on a row of its own and cut with
+   an ellipsis, and its counts under it, whole and wrapping: a long title
+   never covers them. It catches no pointer. */
 .graph-caption {
   position: absolute;
   inset: auto auto var(--space-3) var(--space-3);
@@ -567,12 +568,16 @@
   color: var(--poster-ink);
   font-size: var(--type-control);
   line-height: 20px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
-.graph-caption strong { font-weight: 600 }
+.graph-caption strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
 .graph-card {
   box-sizing: border-box;
   height: 58px;

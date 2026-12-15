@@ -29,6 +29,14 @@ test('the biggest constellation is the first stop, and a stop carries the stars 
   assert.equal(tour[2].title, 'Star 10')
 })
 
+test('a long title is the title alone: its counts stand apart from it, whole', () => {
+  const nodes = names(13)
+  nodes[4].title = 'A title that goes on and on. '.repeat(24)
+  const tour = tourOf(nodes, three, groupsOf(13, three), byLinks(nodes))
+  assert.equal(tour[0].title, nodes[4].title)
+  assert.equal(tour[0].line, '6 stars · 7 lines within', 'the counts are not of the title: the caption cuts the one and keeps the other')
+})
+
 test('a tour is ten stops at the most', () => {
   const ends = []
   for (let t = 0; t < 13; t++) ends.push([t * 3, t * 3 + 1], [t * 3 + 1, t * 3 + 2], [t * 3 + 2, t * 3])

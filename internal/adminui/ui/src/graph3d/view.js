@@ -284,6 +284,7 @@ export function newTurn() {
       return pressed
     },
     press() {
+      first = false // it turned of itself until now: from here the button alone says whether it turns
       pressed = !pressed
       return pressed
     },
@@ -293,6 +294,21 @@ export function newTurn() {
       return false
     },
   }
+}
+
+// turnable says whether «Turn» can start the turn where the page stands: the
+// graph at rest with its layout shown, nothing opened and no search — what
+// the engine reads of the page. The pointer is not the page's: over the
+// canvas it holds the turn and leaves it off it.
+export function turnable({ rest, shown, selected, chosen, match }) {
+  return Boolean(rest && shown && selected < 0 && !chosen && !match)
+}
+
+// maskIsInput says whether a mask the page hands the scene is an input: the
+// first is the page's own — none —, the same again none either, and another
+// one an input: a search begun, changed or cleared ends a tour and the turn.
+export function maskIsInput(taken, before, after) {
+  return Boolean(taken && after !== before)
 }
 
 // newCurtain keeps whether what is written over the canvas is hidden: while
