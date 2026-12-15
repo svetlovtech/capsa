@@ -1614,10 +1614,13 @@ keeps every table, and a dump of the database carries the cases with their
 questions: the dump is its owner's to keep ([hardening.md](hardening.md)).
 
 One row is one case. The unique index `eval_cases_one` is the base, the
-tool, the mode, the file, the section and `md5(query)`: the question's
-digest is the index's key, so a question of any length is within the
-index's bound on a row. A second save of the same case answers the row
-that stands and writes nothing — no audit row either.
+tool, the mode, the file, `md5(section)` and `md5(query)`
+(`0022_eval_cases_keys.sql`): the question's and the section's digests are
+the index's key, so a question and a heading of any length are within the
+index's bound on a row — the row keeps the section as the file writes it.
+A second save of the same case answers the row that stands and writes
+nothing — no audit row either. A case stands under a foreign key to its
+base, `ON DELETE CASCADE`: a base deleted takes its cases with it.
 
 | Call (`internal/store/eval_cases.go`) | Input | Output |
 | --- | --- | --- |

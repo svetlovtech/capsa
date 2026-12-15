@@ -1,6 +1,8 @@
 package storetest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"testing"
 	"time"
@@ -174,9 +176,11 @@ func EvalCases(t *testing.T, newStore Factory) {
 		three, _ := keepCase(t, r, b, "when is the alarm tested", "memory_search", "hybrid", "office/alarm", "", 15, "admin:ada", at)
 		foreign, _ := keepCase(t, r, other, "when is the alarm tested", "memory_search", "hybrid", "office/alarm", "", 15, "admin:ada", at)
 
-		// A result no kind names is refused before anything is written.
-		_, err := r.SetEvalCaseResults(ctx, b.ID, []store.EvalCaseResultWrite{{ID: one.ID, Result: "fine"}}, at)
-		require.Error(t, err)
+		// A result no kind names — unrun among them — is refused before anything is written.
+		for _, kind := range []store.EvalCaseResult{"fine", store.EvalCaseUnrun} {
+			_, err := r.SetEvalCaseResults(ctx, b.ID, []store.EvalCaseResultWrite{{ID: one.ID, Result: kind}}, at)
+			require.Error(t, err, "a result of %q", kind)
+		}
 		got, err := r.EvalCase(ctx, []string{b.ID}, one.ID)
 		require.NoError(t, err)
 		assert.Equal(t, store.EvalCaseUnrun, got.Result)
@@ -235,5 +239,31 @@ func EvalCases(t *testing.T, newStore Factory) {
 		regressed, err = r.SetEvalCaseResults(ctx, b.ID, nil, second.Add(2*time.Hour))
 		require.NoError(t, err)
 		assert.Empty(t, regressed)
+	})
+	t.Run("a case is its base's, and a heading of any length is kept", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b := seedBundle(t, r, "kb")
+		// A heading longer than an index row takes stands in the key by its digest alone; the row keeps it as
+		// it was written. The heading is a chain of digests: nothing in it repeats, so the index cannot make
+		// it smaller.
+		long := ""
+		for h := sha256.Sum256([]byte("a heading")); len(long) < 4560; h = sha256.Sum256(h[:]) {
+			long += hex.EncodeToString(h[:])
+		}
+		_, created := keepCase(t, r, b, "where is the kettle descaled", "memory_search", "hybrid", "kettle/care", long, 7, "admin:ada", at)
+		assert.True(t, created)
+		again, created := keepCase(t, r, b, "where is the kettle descaled", "memory_search", "hybrid", "kettle/care", long, 7, "admin:ada", at)
+		assert.False(t, created, "the same case by its digests")
+		assert.Equal(t, long, again.Section)
+		other := seedBundle(t, r, "other")
+		keepCase(t, r, other, "when is the alarm tested", "memory_search", "hybrid", "office/alarm", "", 15, "admin:ada", at)
+
+		// A base deleted takes its cases with it.
+		require.NoError(t, r.DeleteBundle(ctx, "kb", nil))
+		cases, err := r.EvalCases(ctx, nil)
+		require.NoError(t, err)
+		require.Len(t, cases, 1)
+		assert.Equal(t, other.ID, cases[0].BundleID)
 	})
 }

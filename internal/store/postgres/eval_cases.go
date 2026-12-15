@@ -88,7 +88,12 @@ func (s *Store) EvalCase(ctx context.Context, bundleIDs []string, id int64) (*st
 // index of a repeated save. The conflict is on the index's own expressions.
 const keepEvalCaseSQL = `INSERT INTO eval_cases (bundle_id, query, tool, mode, path, section, from_entry, kept_by, kept_at)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-	ON CONFLICT (bundle_id, tool, mode, path, section, md5(query)) DO NOTHING RETURNING id`
+	ON CONFLICT (bundle_id, tool, mode, path, md5(section), md5(query)) DO NOTHING RETURNING id`
+
+// keepAttempts bounds how many times a keep asks again for the case that stood in its way: under Read Committed
+// the conflicting row is not held for the read that follows, and a drop that commits in between leaves that read
+// nothing. The next insert finds the row gone and brings the case in.
+const keepAttempts = 3
 
 // bundleSlugOf names a base by its id for an audit row: the registry's key, read in the transaction that writes
 // the row. A base the registry no longer holds names the empty slug: the row still carries the id.
@@ -120,34 +125,41 @@ func caseDetail(extra map[string]any, id int64, c *store.EvalCase) map[string]an
 // section.
 func (s *Store) KeepEvalCase(ctx context.Context, c *store.EvalCase, audit store.AuditRow) (standing *store.EvalCase, created bool, err error) {
 	err = s.transact(ctx, func(tx *sql.Tx) error {
-		var id int64
-		if err := tx.QueryRowContext(ctx, keepEvalCaseSQL, c.BundleID, c.Query, c.Tool, c.Mode, c.Path, c.Section, c.FromEntry, c.KeptBy, c.KeptAt).Scan(&id); err != nil {
+		for attempt := 1; ; attempt++ {
+			var id int64
+			err := tx.QueryRowContext(ctx, keepEvalCaseSQL, c.BundleID, c.Query, c.Tool, c.Mode, c.Path, c.Section, c.FromEntry, c.KeptBy, c.KeptAt).Scan(&id)
+			if err == nil {
+				slug, err := bundleSlugOf(ctx, tx, c.BundleID)
+				if err != nil {
+					return err
+				}
+				if err := auditRow(ctx, tx, audit, &store.Bundle{ID: c.BundleID, Slug: slug}, c.Path, caseDetail(audit.Extra, id, c)); err != nil {
+					return err
+				}
+				row, err := scanEvalCase(tx.QueryRowContext(ctx, `SELECT `+evalCaseColumns+` FROM eval_cases WHERE id = $1`, id).Scan)
+				if err != nil {
+					return fmt.Errorf("%s: %w", opEvalCases, mapErr(err))
+				}
+				standing, created = &row, true
+				return nil
+			}
 			if !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%s: %w", opEvalCases, mapErr(err))
 			}
-			// The case stands: answered as it is, and nothing is written — no audit row.
+			// The case stands: answered as it is, and nothing is written — no audit row. A conflicting row
+			// dropped before this read is not found: the insert is asked again, keepAttempts times at most.
 			row, err := scanEvalCase(tx.QueryRowContext(ctx, `SELECT `+evalCaseColumns+` FROM eval_cases
-				WHERE bundle_id = $1 AND tool = $2 AND mode = $3 AND path = $4 AND section = $5 AND md5(query) = md5($6)`,
+				WHERE bundle_id = $1 AND tool = $2 AND mode = $3 AND path = $4 AND md5(section) = md5($5) AND md5(query) = md5($6)`,
 				c.BundleID, c.Tool, c.Mode, c.Path, c.Section, c.Query).Scan)
-			if err != nil {
-				return fmt.Errorf("%s: the standing case is not read: %w", opEvalCases, mapErr(err))
+			switch {
+			case err == nil:
+				standing = &row
+				return nil
+			case errors.Is(err, store.ErrNotFound) && attempt < keepAttempts:
+				continue
 			}
-			standing = &row
-			return nil
+			return fmt.Errorf("%s: the standing case is not read: %w", opEvalCases, err)
 		}
-		slug, err := bundleSlugOf(ctx, tx, c.BundleID)
-		if err != nil {
-			return err
-		}
-		if err := auditRow(ctx, tx, audit, &store.Bundle{ID: c.BundleID, Slug: slug}, c.Path, caseDetail(audit.Extra, id, c)); err != nil {
-			return err
-		}
-		row, err := scanEvalCase(tx.QueryRowContext(ctx, `SELECT `+evalCaseColumns+` FROM eval_cases WHERE id = $1`, id).Scan)
-		if err != nil {
-			return fmt.Errorf("%s: %w", opEvalCases, mapErr(err))
-		}
-		standing, created = &row, true
-		return nil
 	})
 	if err != nil {
 		return nil, false, err
@@ -186,8 +198,8 @@ const setEvalCaseResultsSQL = `WITH written AS (
 ) SELECT id FROM written WHERE regressed ORDER BY id`
 
 // SetEvalCaseResults writes the run's results in one transaction and answers the cases that regressed there:
-// solved at the run before, not solved at this one. A result that names no kind is refused before anything is
-// written. No audit row: the result is what a run found, a count of use.
+// solved at the run before, not solved at this one. A result that names no kind — unrun among them — is refused
+// before anything is written. No audit row: the result is what a run found, a count of use.
 func (s *Store) SetEvalCaseResults(ctx context.Context, bundleID string, results []store.EvalCaseResultWrite, at time.Time) ([]int64, error) {
 	if len(results) == 0 {
 		return []int64{}, nil
@@ -195,8 +207,9 @@ func (s *Store) SetEvalCaseResults(ctx context.Context, bundleID string, results
 	ids, kinds := make([]int64, 0, len(results)), make([]string, 0, len(results))
 	for _, r := range results {
 		switch r.Result {
-		case store.EvalCaseUnrun, store.EvalCaseSolved, store.EvalCaseNotSolved, store.EvalCaseTargetMissing:
+		case store.EvalCaseSolved, store.EvalCaseNotSolved, store.EvalCaseTargetMissing:
 		default:
+			// Unrun is what no run wrote: a write of it would store no result as one a run answered at.
 			return nil, fmt.Errorf("%s: a result no kind names: case %d", opEvalCases, r.ID)
 		}
 		ids, kinds = append(ids, r.ID), append(kinds, string(r.Result))
