@@ -24,14 +24,15 @@ var reviewEdgeKinds = []string{okf.EdgeLink, okf.EdgeSource, okf.EdgeResource}
 
 // reviewCandidatesSQL names, once, the candidates of a base: its current notes joined to the sources of the same
 // base that were written after the note's last write, one row a note with the sources that changed as a mark
-// keeps them. A self-link is none; a link to a concept that is gone stands in no row of concepts. The join is one
-// step deep, so a cycle ends by construction.
+// keeps them. The targets are one set before the aggregation: a note that links a concept as a link and names it
+// as a resource has that source once. A self-link is none; a link to a concept that is gone stands in no row of
+// concepts. The join is one step deep, so a cycle ends by construction.
 const reviewCandidatesSQL = `SELECT n.id, n.path, n.type, n.status, n.version, n.updated_at,
 		count(*) AS sources_changed, min(s.updated_at) AS oldest_change,
 		jsonb_agg(jsonb_build_object('path', s.path, 'version', s.version) ORDER BY s.path) AS sources
 	FROM concepts n
-	JOIN links l ON l.src_id = n.id AND l.kind = ANY($1::text[])
-	JOIN concepts s ON s.id = l.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2
+	CROSS JOIN LATERAL (SELECT DISTINCT l.dst_id FROM links l WHERE l.src_id = n.id AND l.kind = ANY($1::text[])) t
+	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2
 	WHERE n.bundle_id = $3 AND n.status = ANY($4::text[]) AND n.type <> $2 AND n.id <> s.id
 	GROUP BY n.id`
 
@@ -177,15 +178,21 @@ func reviewMarkDetail(extra map[string]any, version int, mark string, sources in
 }
 
 // SetReviewMark writes a mark of one candidate and its audit row in one transaction: the row, then the audit row
-// by auditRow, last; a row that stands is written over. The note's path is looked up in the base before anything
-// is written: a path of another base, or none, is ErrNotFound and writes no row. The store knows no reason: the
-// mark's word and the sources' versions are the service's to check.
+// by auditRow, last; a row that stands is written over. The base's registry row is held first (holdBase). The
+// note's path is looked up in the base before anything is written: a path of another base, or none, is
+// ErrNotFound and writes no row. The revisions follow the house's rule of a write: the note's version and every
+// source's version the mark names are compared with what stands, and one that moved since is
+// ErrVersionConflict — nothing is written; the same revisions, written again, succeed. The store knows no
+// reason: the mark's word is the service's to check.
 func (s *Store) SetReviewMark(ctx context.Context, m *store.ReviewMark, audit store.AuditRow) error {
 	sources, err := json.Marshal(m.Sources) //nolint:errchkjson // paths and versions
 	if err != nil {
 		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
 	}
 	return s.transact(ctx, func(tx *sql.Tx) error {
+		if err := holdBase(ctx, tx, m.BundleID); err != nil {
+			return fmt.Errorf("%s: %w", opReview, err)
+		}
 		b, err := bundleOfID(ctx, tx, m.BundleID)
 		if err != nil {
 			return err
@@ -197,6 +204,17 @@ func (s *Store) SetReviewMark(ctx context.Context, m *store.ReviewMark, audit st
 		}
 		if err != nil {
 			return fmt.Errorf("%s: the note of a mark: %w", opReview, mapErr(err))
+		}
+		// How many of the named sources stand at the version the mark names.
+		var atRevisions int
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM jsonb_to_recordset($2::jsonb) AS s(path text, version int)
+			WHERE EXISTS (SELECT 1 FROM concepts c WHERE c.bundle_id = $1 AND c.path = s.path AND c.version = s.version)`,
+			m.BundleID, string(sources)).Scan(&atRevisions)
+		if err != nil {
+			return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
+		}
+		if standing != m.Version || atRevisions != len(m.Sources) {
+			return store.ErrVersionConflict
 		}
 		if _, err := tx.ExecContext(ctx, setReviewMarkSQL, m.BundleID, m.Path, m.Version, m.Mark, sources, m.MarkedBy, m.MarkedAt); err != nil {
 			return fmt.Errorf("%s: the mark: %w", opReview, mapErr(err))
@@ -221,9 +239,13 @@ func clearReviewMarksOf(ctx context.Context, tx *sql.Tx, bundleID, path string) 
 }
 
 // ClearReviewMark deletes the mark of the note's path in the base and writes its audit row in the same
-// transaction. A mark gone meanwhile is ErrNotFound and writes no row.
+// transaction, the base's registry row held first (holdBase). A mark gone meanwhile is ErrNotFound and writes no
+// row.
 func (s *Store) ClearReviewMark(ctx context.Context, bundleID, path string, audit store.AuditRow) error {
 	return s.transact(ctx, func(tx *sql.Tx) error {
+		if err := holdBase(ctx, tx, bundleID); err != nil {
+			return fmt.Errorf("%s: %w", opReview, err)
+		}
 		out, err := tx.ExecContext(ctx, `DELETE FROM review_marks WHERE bundle_id = $1 AND path = $2`, bundleID, path)
 		if err != nil {
 			return fmt.Errorf("%s: the mark: %w", opReview, mapErr(err))

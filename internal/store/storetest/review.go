@@ -389,6 +389,8 @@ func Review(t *testing.T, newStore Factory) {
 		b := seedBundle(t, r, "kb")
 		other := seedBundle(t, r, "other")
 		writeNote(t, r, b, "notes/summary")
+		writeNote(t, r, b, "policy/rule")
+		writeNote(t, r, b, "policy/rule")
 		writeNote(t, r, other, "notes/foreign")
 		require.NoError(t, mark(t, r, b, "notes/summary", 1, []store.ReviewSource{{Path: "policy/rule", Version: 2}}))
 		assert.Len(t, reviewAuditRows(t, r), 1)
@@ -409,5 +411,51 @@ func Review(t *testing.T, newStore Factory) {
 		assert.JSONEq(t, `{}`, string(entries[2].Detail))
 		require.ErrorIs(t, r.ClearReviewMark(ctx, b.ID, "notes/summary", unseen), store.ErrNotFound, "a mark gone meanwhile")
 		assert.Len(t, reviewAuditRows(t, r), 3, "and no row for it")
+	})
+
+	t.Run("a source named by two edges is one changed source", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/rule")
+		writeNote(t, r, b, "notes/summary", theLink("policy/rule"), store.LinkInput{Kind: okf.EdgeResource, Path: "policy/rule"})
+		n, err := r.CountLinks(ctx, b.ID)
+		require.NoError(t, err)
+		require.Equal(t, 2, n, "two edges: a link and a resource")
+		time.Sleep(aMillisecond)
+		rule, _ := writeNote(t, r, b, "policy/rule")
+		page, total := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1)
+		assert.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: rule.Version}}, page[0].Sources, "the source once")
+		assert.Equal(t, 1, total)
+	})
+
+	t.Run("a mark is refused for a revision that moved, and the same revisions written again succeed", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "kb")
+		writeNote(t, r, b, "policy/rule")
+		writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+		time.Sleep(aMillisecond)
+		rule, _ := writeNote(t, r, b, "policy/rule")
+		current := []store.ReviewSource{{Path: "policy/rule", Version: rule.Version}}
+
+		require.ErrorIs(t, mark(t, r, b, "notes/summary", 2, current), store.ErrVersionConflict, "the note stands at another version")
+		require.ErrorIs(t, mark(t, r, b, "notes/summary", 1, []store.ReviewSource{{Path: "policy/rule", Version: rule.Version - 1}}),
+			store.ErrVersionConflict, "a source stands at another version")
+		require.ErrorIs(t, mark(t, r, b, "notes/summary", 1, []store.ReviewSource{{Path: "policy/elsewhere", Version: 1}}),
+			store.ErrVersionConflict, "a source that stands in no row of the base")
+		assert.Empty(t, reviewAuditRows(t, r), "a refused mark writes no row")
+		require.NoError(t, mark(t, r, b, "notes/summary", 1, current))
+		require.NoError(t, mark(t, r, b, "notes/summary", 1, current), "the same revisions, written again")
+		assert.Len(t, reviewAuditRows(t, r), 2)
+
+		// A source written since: the mark of the old revisions is refused, and the new ones are marked.
+		time.Sleep(aMillisecond)
+		rule, _ = writeNote(t, r, b, "policy/rule")
+		require.ErrorIs(t, mark(t, r, b, "notes/summary", 1, current), store.ErrVersionConflict, "the source was written since")
+		require.NoError(t, mark(t, r, b, "notes/summary", 1, []store.ReviewSource{{Path: "policy/rule", Version: rule.Version}}))
+		page, total := changeCandidates(t, r, b, "", 50)
+		assert.Empty(t, page)
+		assert.Equal(t, 0, total)
 	})
 }
