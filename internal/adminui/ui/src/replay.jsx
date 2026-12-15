@@ -490,7 +490,7 @@ function ReplayHead({ me }) {
       )}
       {Array.isArray(bundles.data) && bundles.data.length > 0 && (
         <>
-          <Gallery bundles={bundles.data} me={me} into={(slug) => `/replay/${enc(slug)}`} />
+          <Gallery bundles={bundles.data} me={me} into={(slug) => `/replay/${enc(slug)}`} cover />
           <h2 className="gallery-list-title">The bases as a list</h2>
           <ul className="replay-bundles">
             {bundles.data.map((b) => (

@@ -185,6 +185,7 @@ export const pulseOf = (t) => PULSE_FROM + (PULSE_TO - PULSE_FROM) * clamp(t / P
 export const COVER = 3
 export const COVER_WAY = 0.8 // how far each comet has gone, as a share of its way
 export const COVER_HEAD = 2.4 // its head's radius on a card, in pixels
+export const COVER_LINE = 1.5 // its stroke's width on a card, in pixels; its alpha at the head is a comet's tail's
 const COVER_LIFT = [0.36, 0.46, 0.4] // each comet's start: this share of the height above its star …
 const COVER_SIDE = [-1, 1, -1] // … and this share of a tenth of the width beside it
 export function coverOf(screen, n, width, height, hue, out = null) {

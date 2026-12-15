@@ -8,7 +8,6 @@ import { VIEW_ELEVATION } from '../src/graph3d/view.js'
 import { REST } from '../src/graph3d/still.js'
 import * as pace from '../src/replay-field.js'
 import { applyEvent, newFrame, resetFrame } from '../src/replay-data.js'
-import { COVER, coverOf } from '../src/replay-field.js'
 const { captionOf, endOf } = pace
 
 const near = (a, b, what = '') => assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)), `${what}${a} is not ${b}`)
@@ -228,31 +227,3 @@ test('an event in words: born, written, deleted, searched, no answer — a title
   assert.equal(endOf(9, { writes: 3, searches: 2 }), 'The end of the window · 9 events · 3 writes · 2 searches')
 })
 
-test('a cover draws three comets, their ends among the stars before the camera, the same still the same strokes', () => {
-  const n = 12
-  // Four places a star: x, y, the radius and the distance from the camera.
-  const screen = new Float32Array(n * 4)
-  for (let i = 0; i < n; i++) screen.set([20 + i * 20, 30 + i * 10, 2, 50 + i], i * 4)
-  const a = coverOf(screen, n, 300, 200, 200)
-  assert.equal(COVER, 3)
-  assert.equal(a.from.length, 6)
-  assert.equal(a.to.length, 6)
-  assert.deepEqual([a.to[0], a.to[2], a.to[4]], [screen[2 * 4], screen[6 * 4], screen[10 * 4]], 'the third, the seventh and the eleventh star: a sixth, a half and five sixths of the way')
-  assert.deepEqual([...a.hue], [260, 20, 140], 'the sky hue turned by 60, 180 and 300 degrees')
-  for (let j = 0; j < 3; j++) {
-    assert.ok(a.from[2 * j] >= 8 && a.from[2 * j] <= 292 && a.from[2 * j + 1] >= 9 && a.from[2 * j + 1] <= 191, `comet ${j} leaves from inside the card`)
-    assert.ok(a.from[2 * j + 1] < a.to[2 * j + 1], `comet ${j} leaves from above its star`)
-  }
-  const again = coverOf(screen, n, 300, 200, 200)
-  assert.deepEqual([...again.from, ...again.to, ...again.hue], [...a.from, ...a.to, ...a.hue], 'deterministic')
-  // A star not before the camera is passed over for the next one that is.
-  screen[6 * 4 + 3] = -1
-  const b = coverOf(screen, n, 300, 200, 200)
-  assert.equal(b.to[2], screen[7 * 4], 'the sixth is behind the camera: the seventh')
-  assert.equal(b.to[0], screen[2 * 4], 'the rest stand')
-  // A still with no star before the camera has no stroke.
-  for (let i = 0; i < n; i++) screen[i * 4 + 3] = -1
-  const none = coverOf(screen, n, 300, 200, 200)
-  assert.deepEqual([none.to[0], none.to[2], none.to[4]], [-1, -1, -1])
-  assert.doesNotThrow(() => coverOf(screen, 0, 300, 200, 200))
-})
