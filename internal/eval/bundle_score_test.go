@@ -34,7 +34,7 @@ func TestScoreAcrossBundles(t *testing.T) {
 			for _, b := range tc.bundles {
 				res.Hits = append(res.Hits, service.Hit{Bundle: b, Path: "plan"})
 			}
-			a.keep(res, id, rep)
+			a.keep(res, Question{ID: id}, rep)
 			rep.raw = a.arm
 			path := filepath.Join(t.TempDir(), "hits.json")
 			require.NoError(t, WriteRaw(path, rep))
