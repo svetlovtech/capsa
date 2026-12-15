@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, readKinds, saidOf, writeKinds } from '../../src/graph3d/legend.js'
+import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, matchOf, readKinds, saidOf, writeKinds } from '../../src/graph3d/legend.js'
 import { placeSearch, readPlace, searchOf } from '../../src/graph3d/explore.js'
 
 const star = (path, type, links = 0, title = '') => ({ path, title, type, links_in: links, links_out: 0 })
@@ -38,6 +38,14 @@ test('the search and the kinds combine: a star is kept that both keep; one alone
   assert.deepEqual(keptOf(two, kinds), nodes.map(() => false), 'a Decision the search finds is left out by the kinds')
   assert.deepEqual(keptOf(seven, kinds), seven.map((s, i) => Boolean(s && kinds[i])), 'both: what the search and the kinds keep')
   assert.deepEqual(keptOf([true, false, true], [true, true, false]), [true, false, false])
+  // The page reads its match at every star: with no query and no kind pressed it is an array still — every star kept — and
+  // never the null the scene is given (a page that read that null as an array rendered nothing).
+  const every = searchOf(nodes, '')
+  assert.deepEqual(matchOf('', every, null), every, 'nothing pressed: every star')
+  assert.deepEqual(matchOf('  ', every, null), every, 'a blank query is no query')
+  assert.deepEqual(matchOf('', every, kinds), kinds, 'the kinds alone')
+  assert.deepEqual(matchOf('seven', seven, null), seven, 'the search alone')
+  assert.deepEqual(matchOf('seven', seven, kinds), seven.map((s, i) => Boolean(s && kinds[i])), 'both: what the search and the kinds keep')
 })
 
 test('the address carries the set of kinds — written, read, each once — with the star and the hops', () => {

@@ -50,6 +50,15 @@ export function keptOf(search, kinds) {
   return search.map((s, i) => Boolean(s && kinds[i]))
 }
 
+// matchOf is the page's own match, which it reads as an array at every star —
+// the list under the canvas, the picker, a row of the finder: what keptOf
+// keeps, and with no query and no kind pressed every star, as the search keeps
+// them with no query. The scene and the flat Map are given keptOf's answer,
+// null when nothing stands; this one is never null.
+export function matchOf(query, bySearch, byKind) {
+  return keptOf(String(query ?? '').trim() ? bySearch : null, byKind) ?? bySearch
+}
+
 // listed is a set of kinds as a sentence writes it: one by its name, two
 // joined by «and», more by commas and «and».
 export function listed(kinds) {

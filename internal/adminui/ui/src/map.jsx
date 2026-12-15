@@ -28,7 +28,7 @@ import { moveOf } from './graph3d/view.js'
 import { HOPS, alightOf, lightOf, matchesOf, newTrail, placeSearch, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { communitiesOf } from './graph3d/communities.js'
-import { captionOf, hubsOf, keptOf, listOf, maskOf, saidOf } from './graph3d/legend.js' // the kinds the legend keeps pressed, the hubs and the constellations it lists
+import { captionOf, hubsOf, listOf, maskOf, matchOf, saidOf } from './graph3d/legend.js' // the kinds the legend keeps pressed, the hubs and the constellations it lists
 import { tourOf } from './graph3d/tour.js'
 import * as walker from './walker.js'
 import './map.css'
@@ -592,10 +592,12 @@ function StarMap({ slug }) {
   // the scene and the flat Map what both keep — a star of a kind let go is
   // dimmed as a star the search leaves, in both views, and the lines among
   // the stars kept stay as they were. With no query and no kind pressed
-  // there is no mask: the galaxy turns.
+  // there is no mask: the galaxy turns. The page's own match is an array at
+  // every star all the same — the list, the picker and the finder read it so —
+  // and keeps every star then.
   const bySearch = useMemo(() => searchOf(nodes, query), [nodes, query])
   const byKind = useMemo(() => maskOf(nodes, kinds), [nodes, kinds])
-  const match = useMemo(() => keptOf(query.trim() ? bySearch : null, byKind), [bySearch, query, byKind])
+  const match = useMemo(() => matchOf(query, bySearch, byKind), [bySearch, query, byKind])
   // The finder's list — the most linked of the matches first — and what each
   // star is drawn at on the flat Map.
   const matches = useMemo(() => matchesOf(nodes, query), [nodes, query])
