@@ -179,13 +179,13 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // on its own — under the call's name. The names, the paths and the actors below are invented.
   const oneCall = (extra) => ({ seq: 7, at: '2026-12-15T19:00:00Z', kind: 'tool', name: 'memory_get', actor: 'agent', bundle: 'notes', status: 'answered', ms: 12, ...extra })
   const withTarget = bundle.journalRow(oneCall({ target: 'notes/dir/one' }))
-  assert.match(withTarget, /<td class="mono journal-name">memory_get<a href="\/admin\/browse\/notes\/dir\/one" class="journal-target">dir\/one<\/a><\/td>/)
-  // A route's call is the same, for a concept that is not stored too — its 404 is a request — and
-  // a path with a space and a letter outside ASCII reaches the concept as each segment's own.
+  assert.match(withTarget, /<td class="mono journal-name">memory_get<a href="\/admin\/browse\/notes\/dir\/one" class="journal-target"><span class="journal-seg">dir<\/span>\/<span class="journal-seg">one<\/span><\/a><\/td>/)
+  // A route's call is the same, and a path with a space and a letter outside ASCII reaches the concept
+  // as each segment's own.
   const byRoute = bundle.journalRow(oneCall({ kind: 'api', name: 'GET /api/v1/bundles/{slug}/concepts/{path}', status: '404', target: 'notes/a b/два' }))
-  assert.match(byRoute, /<td class="mono journal-name">GET \/api\/v1\/bundles\/\{slug\}\/concepts\/\{path\}<a href="\/admin\/browse\/notes\/a%20b\/%D0%B4%D0%B2%D0%B0" class="journal-target">a b\/два<\/a><\/td>/)
-  // The path is a text node: markup in what came is escaped, never an element.
-  assert.match(bundle.journalRow(oneCall({ target: 'notes/<b>one</b>' })), /class="journal-target">&lt;b&gt;one&lt;\/b&gt;<\/a>/)
+  assert.match(byRoute, /<td class="mono journal-name">GET \/api\/v1\/bundles\/\{slug\}\/concepts\/\{path\}<a href="\/admin\/browse\/notes\/a%20b\/%D0%B4%D0%B2%D0%B0" class="journal-target"><span class="journal-seg">a b<\/span>\/<span class="journal-seg">два<\/span><\/a><\/td>/)
+  // The path is text nodes, a segment a box: markup in what came is escaped, never an element.
+  assert.match(bundle.journalRow(oneCall({ target: 'notes/<b>one' })), /class="journal-target"><span class="journal-seg">&lt;b&gt;one<\/span><\/a>/)
   // A call that read none — a search, a write — and a key that is not one show the name alone:
   // nothing of a target is in the cell. The bundle's own way is the Base column's still.
   for (const [name, extra] of [
@@ -200,9 +200,13 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     assert.match(without, /<td class="mono"><a href="\/admin\/browse\/notes">notes<\/a><\/td>/)
   }
   // The target is a line of its own under the name, as wide as its text: the rest of the cell is
-  // not the link's.
+  // not the link's. A path breaks between its segments alone: a segment is a box that wraps
+  // nothing and is contained when wider than the cell, and the target cuts no character.
   const journalCss = readFileSync(path.join(ui, 'src', 'journal.css'), 'utf8')
   assert.match(journalCss, /\.journal-target \{\n  display: block;\n  width: fit-content;\n  max-width: 100%;\n/)
+  assert.doesNotMatch(journalCss, /overflow-wrap: anywhere/)
+  assert.match(journalCss, /\.journal-seg \{\n  display: inline-block;\n  max-width: 100%;\n  overflow-x: auto;\n  white-space: nowrap;\n/)
+  assert.match(readFileSync(path.join(ui, 'src', 'styles.css'), 'utf8'), /\.table-wrap \{\n  overflow-x: auto;/)
   // Nothing of it is an inline style: the policy has no unsafe-inline.
   for (const html of [withTarget, byRoute]) assert.doesNotMatch(html, /\sstyle=/)
   // A card of the gallery whose read failed: what capsa answered — the status

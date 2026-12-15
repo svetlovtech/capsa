@@ -470,10 +470,11 @@ the journal answers them, newest first, filtered by kind, token and bundle, and
 «Live» polling from the head while the tab is shown. A row is identifiers alone:
 the time, the kind, the call's name, the token, the base, the status and the
 wall time. A row whose call read one concept — `memory_get`, or the GET of one
-concept's file — shows the concept's key under the call's name, a link to the
-concept (the path a text node, each segment encoded on its own); a row whose
-call named none shows nothing there. No row carries a query, an argument or a
-request's raw path.
+concept's file — shows the key of the concept its read found under the call's
+name, a link to the concept: the path's segments a box each (text nodes, each
+segment encoded on its own), breaking between the segments alone and never
+inside one; a row whose call found none shows nothing there. No row carries a
+query, an argument or a request's raw path.
 
 ```
 Activity ◀

@@ -10,7 +10,7 @@
 // the feed's audit rows. The one concept a call read is a row's key
 // (`target`, `slug/path`): its path is shown in the column of the call, a
 // way to the concept — an identifier, never an argument.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { browseTo } from './reader.jsx'
@@ -74,11 +74,24 @@ function OutcomeCell({ status }) {
   )
 }
 
+// pathSegments draws a concept's path as its segments: each a box of its own (`.journal-seg`), so
+// the path breaks after a slash alone and a segment wider than the cell scrolls inside its box.
+const pathSegments = (p) =>
+  String(p || '')
+    .split('/')
+    .map((seg, i) => (
+      <Fragment key={i}>
+        {i > 0 && '/'}
+        <span className="journal-seg">{seg}</span>
+      </Fragment>
+    ))
+
 // Row is one call. In the column of the call, under the tool's name or the
 // route's pattern, the path of the concept the call read — where the row
 // keeps one — is a link to the concept: the bundle and each segment of the
-// path encoded on its own, the path a text node. A row that read none shows
-// the name alone, and a key that is not one links nothing.
+// path encoded on its own, each segment drawn a box, the path text nodes. A
+// row that read none shows the name alone, and a key that is not one links
+// nothing.
 export function Row({ row }) {
   const read = targetOf(row.target)
   return (
@@ -91,7 +104,7 @@ export function Row({ row }) {
       </td>
       <td className="mono journal-name">
         {row.name || '—'}
-        {read && <Link className="journal-target" to={browseTo(read.slug, read.path)}>{read.path}</Link>}
+        {read && <Link className="journal-target" to={browseTo(read.slug, read.path)}>{pathSegments(read.path)}</Link>}
       </td>
       <td className="mono">{row.actor || '—'}</td>
       <td className="mono">
