@@ -39,7 +39,8 @@ export function chainLine(answer) {
 
 // stopLine is the sentence of a walk that stopped, naming which concept and
 // why — or null when the walk did not stop (a successor stands, or the
-// concept asked is current).
+// concept asked is current). A cycle is said from the concept the chain
+// repeats, the way into it left out; two ways are said as alternatives.
 export function stopLine(answer) {
   const steps = answer.steps || []
   const last = steps[steps.length - 1]
@@ -50,10 +51,25 @@ export function stopLine(answer) {
       return [{ text: 'The replacement is a concept you are not given.' }]
     case 'missing':
       return [{ text: 'The replacement ' }, { path: last.to }, { text: ' is no longer in the base.' }]
-    case 'cycle':
-      return [{ text: 'The replacements form a cycle: ' }, ...joined(steps.map((step) => ({ path: step.to })))]
-    case 'two_ways':
-      return [{ text: 'Two concepts replace it, and neither is named the successor: ' }, ...joined((answer.ways || []).map((way) => ({ path: way.path })))]
+    case 'cycle': {
+      // The cycle alone, from the concept the chain repeats — the last step's target, a concept the walk met
+      // before. Its own step is the first made from it, and the cycle opens there; the steps before it are
+      // the way into the cycle, and are not named.
+      const again = last.to
+      const from = steps.findIndex((step) => step.path === again)
+      return [{ text: 'The replacements form a cycle: ' }, ...joined([{ path: again }, ...steps.slice(from).map((step) => ({ path: step.to }))])]
+    }
+    case 'two_ways': {
+      // The concept that named two is named: the target of the last step — the walk makes no step of a
+      // concept that names two — and, at no step, the concept read. The ways are alternatives, never a chain.
+      const who = last?.to ? { path: last.to } : { text: 'it' }
+      return [
+        { text: 'Two concepts replace ' },
+        who,
+        { text: ', and neither is named the successor: ' },
+        ...alternatives((answer.ways || []).map((way) => ({ path: way.path }))),
+      ]
+    }
     case 'not_current':
       return [{ text: 'The replacement ' }, { path: last.to }, { text: ' is not current knowledge, so no successor is named.' }]
     case 'unbounded':
@@ -70,6 +86,18 @@ function joined(parts) {
   const out = []
   parts.forEach((part, i) => {
     if (i > 0) out.push({ text: ' → ' })
+    out.push(part)
+  })
+  return out
+}
+
+// alternatives puts «or» between the parts — a comma before the ones before the
+// last — as competing ways are written: never the arrow of a chain, which says
+// that one succeeds the other.
+function alternatives(parts) {
+  const out = []
+  parts.forEach((part, i) => {
+    if (i > 0) out.push({ text: i === parts.length - 1 ? ' or ' : ', ' })
     out.push(part)
   })
   return out

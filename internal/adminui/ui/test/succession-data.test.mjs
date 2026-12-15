@@ -56,6 +56,7 @@ test('the sentence of each stop says which and why, and names nothing of a conce
     { path: 'rules/gone' },
     { text: ' is no longer in the base.' },
   ])
+  // The cycle opens at the concept the chain repeats — here the concept read.
   assert.deepEqual(
     stopLine(
       walk(
@@ -67,12 +68,16 @@ test('the sentence of each stop says which and why, and names nothing of a conce
         { stop: 'cycle' },
       ),
     ),
-    [{ text: 'The replacements form a cycle: ' }, { path: 'b' }, { text: ' → ' }, { path: 'c' }, { text: ' → ' }, { path: 'a' }],
+    [{ text: 'The replacements form a cycle: ' }, { path: 'a' }, { text: ' → ' }, { path: 'b' }, { text: ' → ' }, { path: 'c' }, { text: ' → ' }, { path: 'a' }],
   )
-  assert.deepEqual(
-    stopLine(walk([], { stop: 'two_ways', ways: [{ path: 'rules/c' }, { path: 'rules/b' }] })),
-    [{ text: 'Two concepts replace it, and neither is named the successor: ' }, { path: 'rules/c' }, { text: ' → ' }, { path: 'rules/b' }],
-  )
+  assert.deepEqual(stopLine(walk([], { stop: 'two_ways', ways: [{ path: 'rules/c' }, { path: 'rules/b' }] })), [
+    { text: 'Two concepts replace ' },
+    { text: 'it' },
+    { text: ', and neither is named the successor: ' },
+    { path: 'rules/c' },
+    { text: ' or ' },
+    { path: 'rules/b' },
+  ])
   assert.deepEqual(stopLine(walk([{ path: 'rules/old', to: 'rules/archive' }], { stop: 'not_current' })), [
     { text: 'The replacement ' },
     { path: 'rules/archive' },
@@ -90,4 +95,65 @@ test('the sentence of each stop says which and why, and names nothing of a conce
   for (const answer of [walk([], { stop: 'none' }), walk(eight, { stop: 'unbounded' })]) {
     for (const part of stopLine(answer)) assert.ok('text' in part || 'path' in part)
   }
+})
+
+test('the sentence of a cycle names the cycle alone, from the concept the chain repeats: the way into it is left out', () => {
+  const cycle = (steps) => stopLine(walk(steps, { stop: 'cycle' }))
+  // a → b → c → d → c: b only leads into the cycle of c and d.
+  assert.deepEqual(
+    cycle([
+      { path: 'a', to: 'b' },
+      { path: 'b', to: 'c' },
+      { path: 'c', to: 'd' },
+      { path: 'd', to: 'c' },
+    ]),
+    [{ text: 'The replacements form a cycle: ' }, { path: 'c' }, { text: ' → ' }, { path: 'd' }, { text: ' → ' }, { path: 'c' }],
+  )
+  // A long way in: the two concepts before the cycle are not named either.
+  assert.deepEqual(
+    cycle([
+      { path: 'a', to: 'b' },
+      { path: 'b', to: 'c' },
+      { path: 'c', to: 'd' },
+      { path: 'd', to: 'e' },
+      { path: 'e', to: 'd' },
+    ]),
+    [{ text: 'The replacements form a cycle: ' }, { path: 'd' }, { text: ' → ' }, { path: 'e' }, { text: ' → ' }, { path: 'd' }],
+  )
+  // A self-reference is a cycle of one.
+  assert.deepEqual(cycle([{ path: 'a', to: 'a' }]), [{ text: 'The replacements form a cycle: ' }, { path: 'a' }, { text: ' → ' }, { path: 'a' }])
+})
+
+test('two ways are alternatives — «or», never the arrow of a chain — and the concept that named them is named', () => {
+  const two = (steps, ways) => stopLine(walk(steps, { stop: 'two_ways', ways }))
+  const neither = { text: ', and neither is named the successor: ' }
+  // At no step, the concept read named two.
+  assert.deepEqual(two([], [{ path: 'c' }, { path: 'd' }]), [
+    { text: 'Two concepts replace ' },
+    { text: 'it' },
+    neither,
+    { path: 'c' },
+    { text: ' or ' },
+    { path: 'd' },
+  ])
+  // a names b, and b names two: the walk makes no step of b, and b is the target of the last step.
+  assert.deepEqual(two([{ path: 'a', to: 'b' }], [{ path: 'c' }, { path: 'd' }]), [
+    { text: 'Two concepts replace ' },
+    { path: 'b' },
+    neither,
+    { path: 'c' },
+    { text: ' or ' },
+    { path: 'd' },
+  ])
+  // Three ways: a comma before the last two, «or» between them.
+  assert.deepEqual(two([{ path: 'a', to: 'b' }, { path: 'b', to: 'c' }], [{ path: 'd' }, { path: 'e' }, { path: 'f' }]), [
+    { text: 'Two concepts replace ' },
+    { path: 'c' },
+    neither,
+    { path: 'd' },
+    { text: ', ' },
+    { path: 'e' },
+    { text: ' or ' },
+    { path: 'f' },
+  ])
 })
