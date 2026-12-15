@@ -14,6 +14,14 @@
 // called. The picture reads what the admin API answers, identifiers and
 // counters; a query's text is never drawn. The list under the canvas is the
 // same frame as text.
+//
+// The pace is cinematic: the window plays in about a minute — the events a
+// second are the greater of one and the count of the events over sixty — and
+// the speeds offered are its half, it and four times it. Over the stage each
+// event is said in words (Caption), the end holds two seconds and says so,
+// and «Follow» frames the event's star with its neighbourhood as a star
+// opened is framed. The hubs' labels stand at rest and hide while the
+// events play.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
@@ -23,10 +31,11 @@ import { Link } from './router.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { TAU, clamp, fit, hueOf, starPaint } from './stars.js'
 import { FLOOR, REST, frameOf, paintStill, sizesOf, stillOf } from './graph3d/still.js'
+import { reach } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
-import { BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, NEVER, OPEN, TAIL_ALPHA, WARM, WRITE, flareOf, hitAt, newEvents, pulseOf, ringOf as flareRing, tailOf, turnOf, warmthOf } from './replay-field.js'
+import { BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, NEVER, OPEN, TAIL_ALPHA, WARM, WRITE, captionOf, coreOf, endOf, flareOf, hitAt, lengthOf, nameOf, newEvents, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, turnOf, warmthOf } from './replay-field.js'
 import { HIT, applyEvent, hitAlpha, hitLife, hitStagger, loadReplay, newFrame, resetFrame } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
@@ -38,8 +47,10 @@ const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name
 const TOP = 56
 // The list under the canvas holds this many events of the frame.
 const LISTED = 20
-// The clock's speeds, in events a second.
-const SPEEDS = [2, 8, 32]
+// The end holds: the last frame stays this long, its glow cooling, before
+// the clock is at rest — and a pause this long returns the camera to the
+// rest view when it follows the action.
+const HOLD_MS = 2000
 // What a search leaves on the centre: a count beside it, a hollow ring that
 // fades when nothing was found. A star's ray from the centre when a search
 // lights it.
@@ -465,6 +476,25 @@ function EventRow({ slug, e, model }) {
   )
 }
 
+// Caption is the event in words over the stage: the event the clock is at —
+// what happened, to what, by whom and when — one line, replaced at each
+// event. At the end of the window it says the end: how many events were
+// played and what the frame counts. Identifiers alone: a query's text is on
+// no event, and nothing here reads one.
+export function Caption({ model, k, ended, counts }) {
+  if (ended) return <p className="replay-caption is-end">{endOf(model.events.length, counts)}</p>
+  const e = k >= 0 ? model.events[k] : null
+  if (!e) return null
+  const { verb, what, who } = captionOf(model, e, k)
+  return (
+    <p className="replay-caption">
+      <strong>{verb}</strong>
+      {what && <span className="mono">{what}</span>}
+      {who ? ` · ${who}` : ''} · <When at={e.at} />
+    </p>
+  )
+}
+
 // ReplayHead is /replay: the gallery — every base a card with a still of its
 // own galaxy, the whole card the way into its replay — and, under it, the
 // list of the bases as text.
@@ -544,7 +574,13 @@ function useClock(model, reduced, paintRef, places) {
       ev,
       k: OPEN,
       playing: false,
-      speed: SPEEDS[1],
+      // The pace is the window's own: its count of events over sixty.
+      speed: speedsOf(model.events.length)[1],
+      // Whether the camera follows the action («Follow»), when it last went
+      // back to the rest view on a pause, and when the end began to hold.
+      follow: false,
+      restTimer: 0,
+      holdAt: 0,
       next: null,
       raf: 0,
       last: 0,
@@ -573,7 +609,7 @@ function useClock(model, reduced, paintRef, places) {
   // back frame after frame: the stage, painted by the clock, ran ahead of the
   // figures beside it.
   const announce = () => {
-    const now = `${C.k}·${C.frame.k}·${C.playing}·${C.speed}·${C.turning}`
+    const now = `${C.k}·${C.frame.k}·${C.playing}·${C.speed}·${C.turning}·${C.follow}`
     if (C.shown === now) return
     C.shown = now
     flushSync(() => setStamp((n) => n + 1))
@@ -655,10 +691,45 @@ function useClock(model, reduced, paintRef, places) {
     c.end[j] = now + FLIGHT_MS
     return true
   }
+  // followTo frames an event's star with its neighbourhood, as a star opened
+  // is framed and without the reader; a search frames the centre — the
+  // linked stars' ball, which the rest view frames. The engine's alone: on
+  // the still's field nothing follows, and nothing follows under reduced
+  // motion, where «Follow» is not.
+  const followTo = (e) => {
+    const engine = places.current.engine
+    if (!engine || !C.follow || !e) return
+    if (e.kind === 'write' || e.kind === 'delete') engine.frame(reach(places.current.ends, e.star))
+    else if (e.kind === 'search' && places.current.core.length) engine.frame(places.current.core)
+  }
+  // back returns the camera to the rest view: the whole galaxy again, eased
+  // as the engine's glide — a straight fit where no star is linked.
+  const back = () => {
+    clearTimeout(C.restTimer)
+    C.restTimer = 0
+    const engine = places.current.engine
+    if (!engine) return
+    if (places.current.core.length) engine.frame(places.current.core)
+    else engine.fit()
+  }
+  // restLater returns the camera to the rest view after a pause of HOLD_MS,
+  // while the action is followed. unhold forgets the end's hold and a pause
+  // that waits: a play, a step or a scrub does.
+  const restLater = () => {
+    clearTimeout(C.restTimer)
+    C.restTimer = 0
+    if (C.follow && places.current.engine) C.restTimer = setTimeout(back, HOLD_MS)
+  }
+  const unhold = () => {
+    clearTimeout(C.restTimer)
+    C.restTimer = 0
+    C.holdAt = 0
+  }
   // begin starts an event: its comet leaves, or the event lands at once —
   // under reduced motion, when no comet is free, or when it has nowhere to go.
   const begin = (i, now) => {
     const e = events[i]
+    followTo(e)
     // A search's comet reaches the centre, and what it answered lights then.
     if (e.kind === 'search') {
       if (reduced) return apply(e)
@@ -685,11 +756,21 @@ function useClock(model, reduced, paintRef, places) {
     }
     const live = E.comets.live
     for (let j = 0; j < live.length; j++) if (live[j] && now >= E.comets.end[j]) land(j, now)
-    // The end of the events pauses, once the last comet has landed.
-    if (C.playing && C.k + 1 >= events.length && live.indexOf(1) < 0) C.playing = false
+    // The end of the events pauses, once the last comet has landed, and the
+    // frame holds its two seconds with its glow cooling.
+    if (C.playing && C.k + 1 >= events.length && live.indexOf(1) < 0) {
+      C.playing = false
+      C.holdAt = now
+    }
+    // The end has held: the clock is at rest, and a camera that followed the
+    // action is back at the rest view.
+    if (C.holdAt && now - C.holdAt >= HOLD_MS) {
+      C.holdAt = 0
+      if (C.follow) back()
+    }
     announce()
   }
-  const busy = (now) => C.playing || C.turning || E.comets.live.indexOf(1) >= 0 || moving(now)
+  const busy = (now) => C.playing || C.turning || E.comets.live.indexOf(1) >= 0 || (C.holdAt > 0 && now - C.holdAt < HOLD_MS) || moving(now)
   const loop = (now) => {
     C.raf = 0
     C.inside = true
@@ -740,6 +821,7 @@ function useClock(model, reduced, paintRef, places) {
   }
   // drop puts the frame after event k: the comets in flight are forgotten.
   const drop = (k) => {
+    unhold()
     E.comets.live.fill(0)
     E.flare.kind.fill(0)
     E.hit.at.fill(NEVER)
@@ -750,6 +832,10 @@ function useClock(model, reduced, paintRef, places) {
     // The frame is already after event k: under reduced motion only its
     // light is marked, and the event is not stepped a second time.
     if (reduced && k >= 0) light(events[k])
+    // A frame the scrubber or a button went to is followed as an event is;
+    // the frame before the first event takes a following camera home.
+    if (k >= 0) followTo(events[k])
+    else if (C.follow) back()
     wake()
   }
   const landAll = (now) => {
@@ -764,9 +850,14 @@ function useClock(model, reduced, paintRef, places) {
     if (!C.playing && C.k + 1 >= events.length) drop(OPEN)
     C.playing = !C.playing
     if (C.playing) {
+      unhold()
       C.next = null
       wake()
-    } else announce()
+    } else {
+      // A pause that lasts returns a following camera to the rest view.
+      restLater()
+      announce()
+    }
   }
   const goTo = (k) => {
     still()
@@ -778,12 +869,22 @@ function useClock(model, reduced, paintRef, places) {
     if (C.k + 1 >= events.length) return
     still()
     landAll(performance.now())
+    unhold()
     C.playing = false
     C.k++
     begin(C.k, performance.now())
     wake()
   }
   const prev = () => goTo(C.k - 1)
+  // follow is «Follow»: pressed, the camera frames the star of the event the
+  // frame stands after and of every event to come; pressed again, it goes
+  // back to the rest view at once.
+  const follow = () => {
+    C.follow = !C.follow
+    if (C.follow) followTo(events[C.k])
+    else back()
+    announce()
+  }
   const setSpeed = (speed) => {
     still()
     C.speed = speed
@@ -860,16 +961,24 @@ function useClock(model, reduced, paintRef, places) {
     turn,
     still,
     setSpeed,
+    follow,
+    followOn: C.follow,
+    ended: !C.playing && events.length > 0 && C.k + 1 >= events.length,
     wake,
   }
 }
 
-// Controls is the clock's: Play or Pause, the speed, the scrubber across the
-// events, Previous and Next — and Turn, which starts the slow turn of the
-// field at rest again; Fit, on the engine, the whole galaxy again as the rest
-// view frames it. pressed and can are how the engine's «Turn» stands.
-function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit }) {
+// Controls is the clock's: Play or Pause, the speed — half the pace, the
+// pace and four times it, each named by its events a second, and under them
+// the window's length at the speed chosen —, the scrubber across the events,
+// Previous and Next; Turn, which starts the slow turn of the field at rest
+// again; Fit, on the engine, the whole galaxy again as the rest view frames
+// it; and Follow, beside Turn on the engine and never under reduced motion,
+// which frames the action while the window plays. pressed and can are how
+// the engine's «Turn» stands.
+export function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit }) {
   const n = events.length
+  const speeds = speedsOf(n)
   return (
     <div className="replay-controls">
       <div className="replay-buttons">
@@ -887,6 +996,11 @@ function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit 
             Fit
           </button>
         )}
+        {engine && !reduced && (
+          <button type="button" onClick={clock.follow} aria-pressed={clock.followOn}>
+            Follow
+          </button>
+        )}
         {!reduced && (
           <button type="button" onClick={clock.turn} aria-pressed={engine ? pressed : clock.turning} disabled={engine && !can}>
             Turn
@@ -895,11 +1009,12 @@ function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit 
       </div>
       <fieldset className="replay-speed">
         <legend>Speed</legend>
-        {SPEEDS.map((s) => (
+        {speeds.map((s) => (
           <label key={s}>
-            <input type="radio" name={`replay-speed-${slug}`} value={s} checked={clock.speed === s} onChange={() => clock.setSpeed(s)} /> {s} a second
+            <input type="radio" name={`replay-speed-${slug}`} value={s} checked={clock.speed === s} onChange={() => clock.setSpeed(s)} /> {nameOf(s)}
           </label>
         ))}
+        <p className="replay-length">The window plays in {saidOf(lengthOf(n, clock.speed))}</p>
       </fieldset>
       <label className="replay-scrub">
         <span>Event</span>
@@ -1024,9 +1139,13 @@ function Replay({ slug, admin }) {
   // A comet leaves the actor's mark and reaches a star, or the centre: on the
   // still the place of its end is read at every paint, from the places the
   // still projected; on the engine every star of the graph is a place.
-  const places = useRef({ from: () => null, star: () => null, engine: null })
+  const places = useRef({ from: () => null, star: () => null, engine: null, ends: [], core: [] })
+  // The linked stars: what a camera following the action frames for a search.
+  const core = useMemo(() => coreOf(ends, nodes.length), [ends, nodes.length])
   places.current = {
     engine: engineNow.current ? scene.current : null,
+    ends,
+    core,
     star: (i) => {
       if (engineNow.current) return i >= 0 && i < nodes.length
       const s = field.current && field.current.screen
@@ -1175,6 +1294,7 @@ function Replay({ slug, admin }) {
       engine?.untie?.()
       engine?.dispose()
       scene.current = null
+      clock0.C.follow = false // the camera that followed was the engine's
       setLoading(false)
       setPhase(null)
       setTurn({ pressed: false, can: false })
@@ -1342,7 +1462,7 @@ function Replay({ slug, admin }) {
                       onKeyDown={key}
                     />
                   )}
-                  {three && <div ref={layer} className="graph-labels" aria-hidden="true" />}
+                  {three && <div ref={layer} className={clock.playing ? 'graph-labels is-playing' : 'graph-labels'} aria-hidden="true" />}
                   {/* What a search left at the centre on the engine: its count when no star of its row is in the frame, a hollow ring when nothing was found. The still draws both into its canvas. */}
                   {engineOn && clock.E.centre > NEVER && clock.C.centreKind === COUNT && (
                     <span key={`count-${clock.applied}`} className="replay-centre is-count">
@@ -1351,6 +1471,7 @@ function Replay({ slug, admin }) {
                   )}
                   {engineOn && clock.E.centre > NEVER && clock.C.centreKind === EMPTY && <span key={`empty-${clock.applied}`} className="replay-centre is-empty" aria-hidden="true" />}
                   <canvas ref={ringRef} className="replay-canvas replay-ring" aria-hidden="true" />
+                  <Caption model={model} k={clock.k} ended={clock.ended} counts={figures} />
                   {(preparing || !laid) && (
                     <p className="replay-progress" role="status">
                       {preparing ? (
@@ -1377,7 +1498,7 @@ function Replay({ slug, admin }) {
               <p className="help">
                 Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor: a comet carries its event to a star, or to the centre for a search — there the concepts its row kept light up in their order, the first brightest and the longest, and a hollow ring is an empty answer. A star glows warm where the memory was written lately. The field turns slowly until it is touched;{' '}
                 {reduced ? 'under reduced motion it never turns' : 'Turn starts it again'}
-                {engineOn ? '. Drag orbits the galaxy, Shift-drag or the right button pans it, the wheel zooms, and Fit shows the whole of it again' : ''}.
+                {engineOn ? '. Drag orbits the galaxy, Shift-drag or the right button pans it, the wheel zooms, and Fit shows the whole of it again; Follow frames the star of each event with its neighbourhood while the window plays, and goes back to the whole when the play ends or a pause lasts' : ''}.
                 {model.tasks > 0 ? ` The ${model.tasks} tasks of the bundle are on the Board, and their rows are in the list alone.` : ''}
               </p>
               <div className="table-wrap">

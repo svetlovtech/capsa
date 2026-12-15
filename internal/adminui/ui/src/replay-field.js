@@ -98,6 +98,20 @@ export function captionOf(model, e, i) {
 // stands: how many events were played, and the frame's searches and writes.
 export const endOf = (events, counts) => `The end of the window · ${events} events · ${counts.writes} writes · ${counts.searches} searches`
 
+// coreOf is the linked stars of a graph — those a line touches — by their
+// index: the ball the rest view frames, and what a camera following the
+// Replay's action frames when a search lands at the centre.
+export function coreOf(ends, n) {
+  const linked = new Uint8Array(n)
+  for (const [a, b] of ends || []) {
+    if (a < n) linked[a] = 1
+    if (b < n) linked[b] = 1
+  }
+  const out = []
+  for (let i = 0; i < n; i++) if (linked[i]) out.push(i)
+  return out
+}
+
 // A star's change after an event lands on it.
 export const BIRTH = 1
 export const WRITE = 2

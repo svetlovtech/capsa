@@ -227,3 +227,10 @@ test('an event in words: born, written, deleted, searched, no answer — a title
   assert.equal(endOf(9, { writes: 3, searches: 2 }), 'The end of the window · 9 events · 3 writes · 2 searches')
 })
 
+test('the linked stars of a graph are those a line touches, by their index; an island is none, and a line to a star that is not there is none either', () => {
+  const { coreOf } = pace
+  assert.deepEqual(coreOf([[0, 1], [1, 2], [2, 0]], 5), [0, 1, 2])
+  assert.deepEqual(coreOf([], 3), [])
+  assert.deepEqual(coreOf([[0, 1], [3, 9]], 4), [0, 1, 3], 'the star 9 is not in the graph')
+  assert.deepEqual(coreOf(null, 2), [])
+})
