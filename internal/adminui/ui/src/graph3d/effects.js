@@ -6,9 +6,11 @@
 // objects are made once for a graph and written into — a tail is written into
 // its arrays, never made — and stand out of the scene's drawing until
 // something is written into them: with no effect the scene draws what it drew.
+// stepEffects writes a Replay's clock into them each frame it moves.
 import * as THREE from 'three'
 import { TAU } from '../stars.js'
-import { BIRTH, COMETS, DELETE, FLIGHT_MS, WRITE } from '../replay-field.js'
+import { BIRTH, CHANGE_MS, COMETS, DELETE, FLIGHT_MS, WRITE } from '../replay-field.js'
+import { hitLife } from '../replay-data.js'
 
 export const SEGMENTS = 12 // a comet's tail, in segments
 export const TAIL = 0.25 // how far behind its head the tail reaches, as a share of the way
@@ -62,14 +64,14 @@ export function ink(colour, alpha, light, out, o) {
 // from the head over the last TAIL of the way and no further than its start:
 // the first is at TAIL_ALPHA and each is fainter, to nothing. The arrays are
 // written into and given back: nothing is made.
-export function tailInto(p, from, to, camera, colour, positions, colours) {
+export function tailInto(p, from, to, camera, colour, positions, colours, at = 0) {
   const q = between(p)
   for (let s = 0; s < SEGMENTS; s++) {
-    place(Math.max(0, q - (TAIL * s) / SEGMENTS), from, to, camera, positions, s * 6)
-    place(Math.max(0, q - (TAIL * (s + 1)) / SEGMENTS), from, to, camera, positions, s * 6 + 3)
+    place(Math.max(0, q - (TAIL * s) / SEGMENTS), from, to, camera, positions, at * 3 + s * 6)
+    place(Math.max(0, q - (TAIL * (s + 1)) / SEGMENTS), from, to, camera, positions, at * 3 + s * 6 + 3)
     const alpha = TAIL_ALPHA * (1 - (s + 0.5) / SEGMENTS)
-    ink(colour, alpha, LIGHT, colours, s * 8)
-    ink(colour, alpha, LIGHT, colours, s * 8 + 4)
+    ink(colour, alpha, LIGHT, colours, at * 4 + s * 8)
+    ink(colour, alpha, LIGHT, colours, at * 4 + s * 8 + 4)
   }
   return positions
 }
@@ -111,11 +113,94 @@ export function newEffects(n, comets = COMETS) {
     head: { place: new Float32Array(comets * 3), colour: new Float32Array(comets * 4), size: new Float32Array(comets) },
     tail: { place: new Float32Array(comets * ends * 3), colour: new Float32Array(comets * ends * 4) },
     ring: { scale: new Float32Array(n), alpha: new Float32Array(n) },
-    ray: { place: new Float32Array(n * 6), colour: new Float32Array(n * 8) },
-    pulse: { at: 0, reach: 0, alpha: 0 },
+    ray: { alpha: new Float32Array(n) },
+    pulse: { reach: 0, alpha: 0 },
+    was: new Uint8Array(comets), // the comets that stood in the last step: a comet that landed is taken out once
     on: { head: false, tail: false, ring: false, ray: false, pulse: false }, // whether anything stands in each: an object with nothing in it is not drawn
   }
 }
+
+export const NEVER = -1e12 // a time nothing was ever at
+
+// stepEffects writes what a Replay's clock holds into the arrays the effects'
+// objects draw from. st is the clock's own state, read at `now` and never
+// changed: comets — live, the star each reaches, its actor's mark on the
+// canvas (mark, x y in pixels), its actor (-1: nobody's, the ink), whether it
+// carries a search, when it left —, the change each star is under (flare:
+// when it began and its kind), when a search's row lit each star (hit: at,
+// its rank and the row's size) and when the pulse left the centre (centre).
+// scene is what the engine knows and a page does not: where the stars stand
+// (positions), where the camera stands (camera), where a pixel is in the
+// scene at the depth of a star (world(x, y, star, out); -1 is the centre's
+// depth), the actors' colours in linear light (a colour three of the array),
+// the ink, the centre, the reach of the linked core and a head's radius in
+// the scene's units. What stands is said in fx.on. Nothing is made.
+export function stepEffects(fx, st, now, scene) {
+  const on = fx.on
+  on.head = on.tail = on.ring = on.ray = on.pulse = false
+  const P = scene.positions
+  if (st.comets) {
+    const { live, star, mark, actor, search, start } = st.comets
+    for (let j = 0; j < fx.comets; j++) {
+      if (!live[j]) {
+        if (fx.was[j]) {
+          fx.tail.colour.fill(0, j * SEGMENTS * 8, (j + 1) * SEGMENTS * 8)
+          fx.head.colour.fill(0, j * 4, j * 4 + 4)
+          fx.was[j] = 0
+        }
+        continue
+      }
+      fx.was[j] = 1
+      const i = star[j]
+      if (search[j]) {
+        TO[0] = scene.centre[0]
+        TO[1] = scene.centre[1]
+        TO[2] = scene.centre[2]
+      } else {
+        TO[0] = P[i * 3]
+        TO[1] = P[i * 3 + 1]
+        TO[2] = P[i * 3 + 2]
+      }
+      scene.world(mark[j * 2], mark[j * 2 + 1], search[j] ? -1 : i, FROM)
+      const a = actor[j] * 3
+      for (let c = 0; c < 3; c++) COLOUR[c] = a < 0 ? scene.ink[c] : scene.actorColour[a + c]
+      const p = wayOf(now - start[j])
+      tailInto(p, FROM, TO, scene.camera, COLOUR, fx.tail.place, fx.tail.colour, j * SEGMENTS * 2)
+      fx.head.place.set(cometInto(p, FROM, TO, scene.camera, HEAD_AT), j * 3)
+      ink(COLOUR, 1, LIGHT, fx.head.colour, j * 4)
+      fx.head.size[j] = scene.headSize
+      on.head = on.tail = true
+    }
+  }
+  if (st.flare)
+    for (let i = 0; i < fx.n; i++) {
+      const q = st.flare.kind[i] ? (now - st.flare.at[i]) / CHANGE_MS : 1
+      if (q >= 0 && q < 1) {
+        fx.ring.scale[i] = ringScale(q)
+        fx.ring.alpha[i] = ringAlpha(q)
+        on.ring = true
+      } else fx.ring.alpha[i] = 0
+    }
+  if (st.hit)
+    for (let i = 0; i < fx.n; i++) {
+      const t = now - st.hit.at[i]
+      if (t >= 0 && t < hitLife(st.hit.rank[i], st.hit.of[i])) {
+        fx.ray.alpha[i] = rayAlpha(t)
+        on.ray = true
+      } else fx.ray.alpha[i] = 0
+    }
+  const t = now - st.centre
+  if (t >= 0 && t < PULSE_MS) {
+    fx.pulse.reach = pulseOf(t, scene.reach)
+    fx.pulse.alpha = pulseAlpha(t)
+    on.pulse = true
+  } else fx.pulse.alpha = 0
+  return fx
+}
+const TO = new Float32Array(3)
+const FROM = new Float32Array(3)
+const HEAD_AT = new Float32Array(3)
+const COLOUR = new Float32Array(3)
 
 const LINE_VERTEX = /* glsl */ `
 attribute vec3 iPos;
@@ -189,7 +274,27 @@ function circle(sides, flat) {
 // while something stands in it (fx.on), none frustum-culled. shared is the
 // stars' mesh own place, colour and size attributes: a ring stands where its
 // star stands, at its size, in its colour, with no copy of its own.
-export function mountEffects(fx, scene, shared) {
+// RAY_VERTEX draws a ray from the centre to a star: the star's own place and
+// colour, shared with the stars' mesh, by the ray's alpha, lit. The first end
+// of each line is the centre.
+const RAY_VERTEX = /* glsl */ `
+attribute vec3 iPos;
+attribute vec3 iColor;
+attribute float iAlpha;
+uniform vec3 uCentre;
+varying vec4 vColor;
+void main() {
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(mix(uCentre, iPos, position.x), 1.0);
+  vColor = vec4(iColor * iAlpha * ${LIGHT}, iAlpha);
+}`
+
+// mountEffects adds the effects' objects to the scene, over the arrays of fx
+// (newEffects), and gives back what the scene shows of them: each drawn only
+// while something stands in it (fx.on), none frustum-culled. shared is the
+// stars' mesh own place, colour and size attributes: a ring and a ray stand
+// where their star stands, a ring at its size, in its colour, with no copy of
+// their own. ink is the pulse's colour.
+export function mountEffects(fx, scene, shared, ink = [1, 1, 1]) {
   const line = () => new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false })
   const lines = (place, colour, count, order) => {
     const g = new THREE.BufferGeometry()
@@ -204,7 +309,6 @@ export function mountEffects(fx, scene, shared) {
     return m
   }
   const tail = lines(fx.tail.place, fx.tail.colour, fx.comets * SEGMENTS * 2, 1)
-  const ray = lines(fx.ray.place, fx.ray.colour, fx.n * 2, 1)
   const heads = new THREE.InstancedBufferGeometry()
   heads.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
   heads.setIndex([0, 1, 2, 0, 2, 3])
@@ -230,7 +334,20 @@ export function mountEffects(fx, scene, shared) {
   ring.renderOrder = 1
   ring.visible = false
   scene.add(ring)
+  const rays = new THREE.InstancedBufferGeometry()
+  rays.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0], 3))
+  rays.setAttribute('iPos', shared.iPos)
+  rays.setAttribute('iColor', shared.iColor)
+  rays.setAttribute('iAlpha', new THREE.InstancedBufferAttribute(fx.ray.alpha, 1))
+  rays.instanceCount = fx.n
+  const rayUniform = { value: new THREE.Vector3() }
+  const ray = new THREE.LineSegments(rays, new THREE.ShaderMaterial({ vertexShader: RAY_VERTEX, fragmentShader: LINE_FRAGMENT, uniforms: { uCentre: rayUniform }, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false }))
+  ray.frustumCulled = false
+  ray.renderOrder = 1
+  ray.visible = false
+  scene.add(ray)
   const pulse = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(circle(CIRCLE, true), 3)), new THREE.LineBasicMaterial({ transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false }))
+  pulse.material.color.setRGB(ink[0] * LIGHT, ink[1] * LIGHT, ink[2] * LIGHT)
   pulse.frustumCulled = false
   pulse.renderOrder = 1
   pulse.visible = false
@@ -241,14 +358,21 @@ export function mountEffects(fx, scene, shared) {
     head,
     ring,
     pulse,
-    // show draws what stands in the effects and hides the rest: called by the
-    // engine before a frame, once for what was written since the last.
-    show: () => {
+    // show draws what stands in the effects and hides the rest, and places
+    // what the scene says: the rays from the centre, the pulse about it. The
+    // engine calls it before a frame, once for what was written since the last.
+    show: (centre = [0, 0, 0]) => {
       tail.visible = fx.on.tail
       ray.visible = fx.on.ray
       head.visible = fx.on.head
       ring.visible = fx.on.ring
       pulse.visible = fx.on.pulse
+      if (fx.on.ray) rayUniform.value.set(centre[0], centre[1], centre[2])
+      if (fx.on.pulse) {
+        pulse.position.set(centre[0], centre[1], centre[2])
+        pulse.scale.set(fx.pulse.reach, 1, fx.pulse.reach)
+        pulse.material.opacity = fx.pulse.alpha
+      }
     },
     dispose: () => {
       for (const m of [tail, ray, head, ring, pulse]) {

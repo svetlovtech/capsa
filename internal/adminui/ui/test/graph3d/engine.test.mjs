@@ -58,7 +58,8 @@ test('the effects add five objects to the scene, each out of the drawing until s
   scene.add(new THREE.Object3D()) // what the scene drew before
   const before = scene.children.length
   const fx = newEffects(228)
-  const shown = mountEffects(fx, scene, { iPos: new THREE.InstancedBufferAttribute(new Float32Array(228 * 3), 3), iColor: new THREE.InstancedBufferAttribute(new Float32Array(228 * 3), 3), iSize: new THREE.InstancedBufferAttribute(new Float32Array(228), 1) })
+  const shared = { iPos: new THREE.InstancedBufferAttribute(new Float32Array(228 * 3), 3), iColor: new THREE.InstancedBufferAttribute(new Float32Array(228 * 3), 3), iSize: new THREE.InstancedBufferAttribute(new Float32Array(228), 1) }
+  const shown = mountEffects(fx, scene, shared, [0.9, 0.9, 0.9])
   assert.equal(scene.children.length, before + 5)
   shown.show()
   assert.equal(scene.children.filter((o) => o.visible).length, 1, 'with nothing written the scene draws what it drew')
@@ -66,13 +67,14 @@ test('the effects add five objects to the scene, each out of the drawing until s
   // A tail is drawn from the arrays it was written into: the same buffer, never a copy.
   assert.equal(shown.tail.geometry.attributes.position.array, fx.tail.place)
   assert.equal(shown.tail.geometry.attributes.color.array, fx.tail.colour)
-  assert.equal(shown.ray.geometry.attributes.position.array, fx.ray.place)
+  assert.equal(shown.ray.geometry.attributes.iAlpha.array, fx.ray.alpha)
+  assert.equal(shown.ray.geometry.attributes.iPos, shown.ring.geometry.attributes.iPos, 'a ray and a ring stand where their star stands')
   assert.equal(shown.ring.geometry.attributes.iScale.array, fx.ring.scale)
   assert.equal(shown.ring.geometry.attributes.iPos.itemSize, 3, 'a ring stands where its star stands')
   assert.equal(shown.ring.geometry.attributes.iColor.itemSize, 3, 'in its colour')
   assert.equal(shown.ring.geometry.attributes.iSize.itemSize, 1, 'at its size')
   assert.equal(shown.tail.geometry.drawRange.count, 96 * 12 * 2)
-  assert.equal(shown.ray.geometry.drawRange.count, 228 * 2)
+  assert.equal(shown.ray.geometry.instanceCount, 228)
   for (const o of [shown.tail, shown.ray, shown.head, shown.ring, shown.pulse]) assert.equal(o.frustumCulled, false)
   fx.on.tail = true
   fx.on.pulse = true
