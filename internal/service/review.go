@@ -570,13 +570,13 @@ func (s *Service) UnmarkReview(ctx context.Context, tok *store.Token, slug, conc
 		return err
 	}
 	audit := store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionReviewUnseen}
-	clear := func(_ context.Context, repo store.Store) error {
+	erase := func(_ context.Context, repo store.Store) error {
 		return wrap("review unmark", repo.ClearReviewMark(ctx, b.ID, conceptPath, audit))
 	}
-	err = clear(ctx, repo)
+	err = erase(ctx, repo)
 	if errors.Is(err, store.ErrMoved) {
 		_, err = onMoved(ctx, s, b, func(ctx context.Context, _ *store.Bundle, repo store.Store) (struct{}, error) {
-			return struct{}{}, clear(ctx, repo)
+			return struct{}{}, erase(ctx, repo)
 		})
 	}
 	return err
