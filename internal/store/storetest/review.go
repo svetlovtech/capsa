@@ -116,6 +116,7 @@ func Review(t *testing.T, newStore Factory) {
 		assert.Equal(t, 1, total)
 		assert.Equal(t, store.ReviewSourceChange{Path: "notes/refunds", Type: typeNote, Status: okf.StatusStable, Version: 1,
 			Sources:   []store.ReviewSource{{Path: "policy/refunds", Version: refunds.Version}},
+			Digest:    store.ReviewDigest([]store.ReviewSource{{Path: "policy/refunds", Version: refunds.Version}}),
 			UpdatedAt: page[0].UpdatedAt, OldestChangeAt: page[0].OldestChangeAt}, page[0],
 			"identifiers, versions and figures alone")
 		assert.True(t, page[0].OldestChangeAt.After(page[0].UpdatedAt), "the oldest change is after the note's last write")
@@ -388,13 +389,17 @@ func Review(t *testing.T, newStore Factory) {
 		ctx := t.Context()
 		b := seedBundle(t, r, "kb")
 		other := seedBundle(t, r, "other")
-		writeNote(t, r, b, "notes/summary")
 		writeNote(t, r, b, "policy/rule")
+		writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+		time.Sleep(aMillisecond)
 		writeNote(t, r, b, "policy/rule")
+		page, _ := changeCandidates(t, r, b, "", 50)
+		require.Len(t, page, 1)
+		current := page[0].Sources
 		writeNote(t, r, other, "notes/foreign")
-		require.NoError(t, mark(t, r, b, "notes/summary", 1, []store.ReviewSource{{Path: "policy/rule", Version: 2}}))
+		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, current))
 		assert.Len(t, reviewAuditRows(t, r), 1)
-		require.NoError(t, mark(t, r, b, "notes/summary", 1, []store.ReviewSource{{Path: "policy/rule", Version: 2}}), "a row that stands is written over")
+		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, current), "a row that stands is written over")
 		assert.Len(t, reviewAuditRows(t, r), 2, "each write its row")
 
 		for _, path := range []string{"notes/foreign", "notes/nowhere"} {
