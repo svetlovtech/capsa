@@ -149,6 +149,21 @@
 .map-constellation:is(:hover, :focus-visible, [aria-pressed='true']) {
   background: var(--color-accent-soft);
 }
+/* A kind shows its state as the segmented controls beside the legend do: a
+   hover lifts it onto the surface; pressed — «All kinds» when no kind is — it
+   sits on the accent wash in the accent's colour, and its dot keeps its own; a
+   keyboard focus is the console's ring on a button. */
+.map-kind:hover {
+  background: var(--color-surface);
+}
+.map-kind[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.map-kind:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
 
 /* The legend under the search. */
 .map-legend {

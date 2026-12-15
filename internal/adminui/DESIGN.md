@@ -996,7 +996,10 @@ the constellation and lights its stars, the rest dimmed, until `All` or Esc.
 the finder when no field has the focus; Esc clears a constellation, then the
 hops, then the query, then the kinds. No request is made by any of it: the finder, the trail
 and the constellations read what the page holds.
-**A kind in the legend is a filter.** Each kind's swatch is a button: pressed,
+**A kind in the legend is a filter.** Each kind's swatch is a button, and a
+pressed one — `All kinds` when no kind is — sits on the accent wash in the
+accent's colour, as a pressed segment of the controls beside the legend, its
+dot keeping its own: pressed,
 the stars of the other kinds are dimmed to a tenth, as a search leaves them,
 and the lines among the stars kept stay as they were; several kinds stand
 pressed at once, and `All kinds`, Esc — when nothing else holds it — or the
