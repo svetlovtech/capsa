@@ -330,7 +330,30 @@ of the review as figures, each a filter (`?reason=<one>`: the URL is the
 filter), over the candidates, twenty a page and more by the cursor the route
 answers; every path is a way to the concept in the catalogue, and under it a
 line a reason — the rule, its name and its figures. `age_days` is «last written
-N days ago»: a figure, never a verdict. Nothing is edited here; the line edits
+N days ago»: a figure, never a verdict. A seventh reason stands after the six,
+the numerous last — `source_changed`: a note whose source of the same base was
+written after the note's last write, once a note however many of its sources
+changed, with how many and the oldest change in days; its line says whether the
+link history is certain or incomplete («link history incomplete»). Nothing is
+inferred from a title or a body, and nothing of it is in `memory_health`. An
+administrator marks a candidate **Reviewed** — confirmed or dismissed — in a
+dialog that stays while its request is in flight; the mark is for the revisions
+seen alone — the note's revision and a digest of its sources' (`digest` on the
+candidate: the list is shown to be read, the digest alone is sent), compared
+again at the write: a revision that moved since is refused (409), the dialog
+closes and the candidate is read again — and the marked notes are a list of
+their own (`?list=reviewed`), apart from the open candidates, until a source
+is written after the note or a changed source is deleted: a source written
+stands the candidate again, and a changed source deleted ends the mark — the
+note stands a candidate while other changed sources remain and leaves the
+review when none remains. The note written leaves the review too — no source
+of it is newer than it — until one is written after it. Newer is by the stamp
+of a write, the start of its transaction, and not by the order two commits
+stand in: a source whose transaction began after the note's and ended before
+it is stamped later, and the note stands a candidate until it is written
+again. No
+note is rewritten or deprecated by the review: it suggests, a person decides.
+Nothing is edited here; the line edits
 and the safe fixes stay on Hygiene, and the screen says so. The answer of
 `GET /api/admin/bundles/{slug}/review` is identifiers and figures alone — no
 title, no description and no line of a body. A screen of its own, and not a

@@ -319,7 +319,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 // and 500 for one this package does not know, so add it here with the
 // method: ErrInvalidVersion is an expected_version that makes no sense
 // where it was given, ErrInvalidSection an edit that cannot be made,
-// ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
+// ErrTaskBody a section edit of a task, ErrInvalidReview a page of the review or a mark asked for what is not
+// one, ErrInvalidUsageDays a number of days the
 // usage route does not answer, ErrInvalidSort a listing by reads asked to be
 // ordered by what is not one of its orders, or sent a cursor of another listing,
 // ErrInvalidJournalKind a page of the journal asked for a kind that is neither a
@@ -353,7 +354,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrTaskNotReady),
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
-		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
+		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays), errors.Is(err, service.ErrInvalidReview),
 		errors.Is(err, service.ErrInvalidMissesDays),
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
 		errors.Is(err, service.ErrFeedRefusal), // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
