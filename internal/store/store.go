@@ -260,6 +260,21 @@ type Store interface {
 	// last, and a row that cannot be written takes the state back with it. The store knows no registry: an id is
 	// the service's to check.
 	SetPluginState(ctx context.Context, state PluginState, audit AuditRow) error
+	// ReviewSourceChanged answers the candidates of the reason source_changed of one base by path behind after ("" from
+	// the first), at most limit, and both counts of the base: Open — how many candidates it still asks about — and
+	// Standing — how many marks still stand. A candidate marked for the revisions it stands in is none of the page's.
+	ReviewSourceChanged(ctx context.Context, bundleID, after string, limit int) ([]ReviewSourceChange, ReviewCounts, error)
+	// ReviewMarkedStanding answers the marks of one base that still stand for the revisions their notes are in — the
+	// candidates the open read leaves out, each with its mark — by path behind after ("" from the first), at most
+	// limit, and the same counts.
+	ReviewMarkedStanding(ctx context.Context, bundleID, after string, limit int) ([]ReviewSourceChange, ReviewCounts, error)
+	// SetReviewMark writes a mark of one candidate and its audit row in one transaction: the row first, the audit row
+	// last. The note's path must be the base's: ErrNotFound for another. The note's row and every source's row are
+	// held for the transaction: a delete or a write of one of them waits for it.
+	SetReviewMark(ctx context.Context, m *ReviewMark, audit AuditRow) error
+	// ClearReviewMark deletes the mark of the note's path in the base and writes its audit row in the same transaction.
+	// A mark that stands in no row is ErrNotFound and writes no row.
+	ClearReviewMark(ctx context.Context, bundleID, path string, audit AuditRow) error
 	// EvalCases answers the cases of the given bases — none given, every base's — oldest first. The answer is
 	// never a nil list.
 	EvalCases(ctx context.Context, bundleIDs []string) ([]EvalCase, error)

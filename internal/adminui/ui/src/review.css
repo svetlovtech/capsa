@@ -1,5 +1,6 @@
-/* Memory, Review: the six reasons as figures that filter the page, the candidates under them and
-   the two ways by the cursor. The list of bundles is a table that is a card on a phone — the rule
+/* Memory, Review: the reasons as figures that filter the page, the candidates under them and
+   the two ways by the cursor; the seventh reason's sources, its mark and the list of the
+   reviewed. The list of bundles is a table that is a card on a phone — the rule
    of hygiene.css (`hyg-cards`). */
 
 .rev-back {
@@ -41,15 +42,16 @@
 }
 
 /* The reasons: a strip of the figures' kind (styles.css, `.figures` — a raised card, a rule over
-   each figure), six, each one a button. The strip is the filter: the figure picked is pressed —
+   each figure), seven, each one a button. The strip is the filter: the figure picked is pressed —
    the accent's ground, its name in the accent's ink and underlined — so the choice is read by
-   more than the colour. The ground rounds inside the card's rule. Six stand on one row where the
-   page is wide and one a row on a phone: at 13rem five stood on the first row and the sixth
-   alone on the second (headless Chromium at 1440, 2026-12-12), so a figure is 10.5rem at least
-   and the gap between them is the page's unit, not the width the sections of a page stand apart by. */
+   more than the colour. The ground rounds inside the card's rule. Seven stand on one row where the
+   page is wide — 9rem each and the gap between them — and one a row on a phone: at 10.5rem six
+   stood on the first row (headless Chromium at 1440, 2026-12-12), and the seventh would stand
+   alone on the second; the gap is the page's unit, not the width the sections of a page stand
+   apart by. */
 .rev-reasons {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   gap: 0 var(--space-4);
   margin: 0 0 var(--space-2);
   padding: var(--space-2) var(--space-5);
@@ -174,4 +176,89 @@
   display: flex;
   gap: var(--space-2);
   margin: var(--space-3) 0 0;
+}
+
+/* The sources a candidate of source_changed names: the paths that changed, each a way to its
+   concept and the version that stands, small and under the line of the reason. A path is the
+   code's font and breaks anywhere — the list is never wider than the page. */
+.rev-sources {
+  margin: var(--space-1) 0 0;
+  padding: 0 0 0 var(--space-4);
+  font-size: var(--type-data);
+  color: var(--color-muted);
+  list-style: none;
+}
+
+/* A source's path breaks between its segments alone, as every path does: it is drawn a segment a box
+   (`.rev-path`, `.rev-seg`), and a segment wider than the list scrolls inside its box. */
+.rev-sources li {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.rev-sources a {
+  font-family: var(--font-mono);
+  color: var(--color-fg);
+}
+
+.rev-source-version {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A mark is a chip beside the candidate's facts — the accent's ground, as a source's chip
+   (styles.css, `.chip-source`) — and a line under the reasons: who left it and when. The word is
+   the chip's text: the meaning is never the colour alone. */
+.rev-mark-chip {
+  margin-left: var(--space-2);
+  background: var(--color-accent-soft);
+  text-transform: capitalize;
+}
+
+.rev-mark {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-note);
+  color: var(--color-muted);
+}
+
+/* What the page offers on a candidate — Reviewed, or the clearing of a mark and its question —
+   is a row of buttons under the reasons. */
+.rev-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+
+/* The list of source_changed — Open, the candidates; Reviewed, the marks that stand — is a
+   segmented control of two in the page's toolbar: the one chosen is pressed, the accent's ground
+   and a rule under it (the Board's control on a phone, board.css). Each is 36px at least. The control is
+   `.rev-switch`: a candidate's path keeps its own rule (`.rev-seg`), the grid and the border are the control's. */
+.rev-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.rev-seg-item {
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rev-seg-item + .rev-seg-item {
+  border-left: 1px solid var(--color-border);
+}
+
+.rev-seg-item[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-fg);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--color-accent);
 }
