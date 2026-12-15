@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -25,9 +26,29 @@ const (
 	ReviewIsland            ReviewReason = "island"
 	ReviewDanglingLink      ReviewReason = "dangling_link"
 
+	// ReviewSourceChanged is the review's seventh reason: a current note whose source of the same base — a link, a
+	// source or a resource — was written after the note's last write. No rule of the linter makes it: it is read
+	// from the links, the versions and the marks the store holds. It stands outside reviewReasons — memory_health
+	// answers the six — and a page of the review places it after them, the numerous last.
+	ReviewSourceChanged ReviewReason = "source_changed"
+
 	// ReviewAll asks for the candidates of every reason.
 	ReviewAll = "all"
 )
+
+// ReviewPageMax is the most candidates a page of the review answers; the lists of the reason source_changed.
+const (
+	ReviewPageMax = 100
+
+	// ReviewOpen is the list of the candidates a base still asks about; ReviewReviewed, of the reason
+	// source_changed alone, its reviewed — the marks that still stand for the revisions their notes are in.
+	ReviewOpen     = ""
+	ReviewReviewed = "reviewed"
+)
+
+// ErrInvalidReview refuses a page whose limit is outside 1 to ReviewPageMax, a list asked of another reason than
+// source_changed, and a mark that is not one.
+var ErrInvalidReview = errors.New("capsa: invalid review request")
 
 // reviewRuleLoop is the linter's rule of a supersession loop (OKF-W024): its finding stands on a deprecated
 // concept alone.
@@ -75,6 +96,16 @@ type ReviewFigure struct {
 	AgeDays int `json:"age_days"`
 	// Findings is how many findings of the rule the concept carries, said from two on.
 	Findings int `json:"findings,omitempty"`
+	// SourcesChanged is how many of the note's sources were written after it: the reason source_changed alone.
+	SourcesChanged int `json:"sources_changed,omitempty"`
+	// OldestChangeDays is the whole days since the oldest of those writes.
+	OldestChangeDays int `json:"oldest_change_days,omitempty"`
+	// Certain says the versions reach the note's version below the one that stands, and that version already
+	// linked to a source that changed — the note was written against the old rule. False is a link history
+	// incomplete: no version below the one that stands, or a link newer than it. Nil for the six.
+	Certain *bool `json:"certain,omitempty"`
+	// Sources are the sources that changed, each its path and version as it stands.
+	Sources []store.ReviewSource `json:"sources,omitempty"`
 }
 
 // ReviewFinding is one reason a candidate carries: the rule of the linter and its figures.
@@ -91,6 +122,11 @@ type ReviewCandidate struct {
 	Status  string          `json:"status"`
 	Version int             `json:"version"`
 	Reasons []ReviewFinding `json:"reasons"`
+	// Mark, MarkedBy and MarkedAt are the reviewer's mark on a candidate of the reviewed list of the reason
+	// source_changed; absent on a candidate a base still asks about.
+	Mark     string     `json:"mark,omitempty"`
+	MarkedBy string     `json:"marked_by,omitempty"`
+	MarkedAt *time.Time `json:"marked_at,omitempty"`
 }
 
 // Review is a bundle's review: its candidates ranked by the first reason's place in reviewReasons, then by
@@ -212,4 +248,276 @@ func ReviewPlace(rule string) int {
 // ageDays is the whole days between a concept's last write and now; a stamp ahead of the clock is no age.
 func ageDays(last, now time.Time) int {
 	return max(int(now.Sub(last).Hours()/24), 0)
+}
+
+// sourceChangedPlace is the place of the seventh reason in the order of a page: after the six.
+var sourceChangedPlace = len(reviewReasons)
+
+// ReviewAfter is where a page of the review opens: behind the candidate at Place — a reason's place in the
+// order of a page — whose path is After.
+type ReviewAfter struct {
+	Place int
+	After string
+}
+
+// ReviewPlaceOf is a reason's rule's place in the order of a page of the review: the six by ReviewPlace, the
+// seventh after them; -1 for a rule that is none.
+func ReviewPlaceOf(rule string) int {
+	if rule == string(ReviewSourceChanged) {
+		return sourceChangedPlace
+	}
+	return ReviewPlace(rule)
+}
+
+// ReviewPage answers one page of a stored bundle's review behind at — nil from the first — of at most limit
+// candidates, and where the page that follows opens, nil when none does. review names one reason of the seven,
+// or all: the six as ReviewHygiene ranks them, and source_changed after them by path — in all, nothing
+// interleaves. Total and ByReason are the bundle's, of the seven reasons, whatever the review asked for; in all
+// a note that is a candidate of the six and of the seventh stands in both lists, and Total counts it twice.
+// list names the list of source_changed alone: the candidates the base still asks about (the default), or its
+// reviewed — the marks that still stand, each with its mark — until a source or the note is written again; its
+// Total is how many marks stand. A bundle the token may not read answers ErrNoBundle, like an unknown one.
+// Nothing is written.
+func (s *Service) ReviewPage(ctx context.Context, tok *store.Token, slug, review, list string, at *ReviewAfter, limit int) (*Review, *ReviewAfter, error) {
+	if !KnownReview(review) && review != string(ReviewSourceChanged) {
+		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownReview, review)
+	}
+	if limit < 1 || limit > ReviewPageMax {
+		return nil, nil, fmt.Errorf("%w: limit must be from 1 to %d", ErrInvalidReview, ReviewPageMax)
+	}
+	if list != ReviewOpen && (list != ReviewReviewed || review != string(ReviewSourceChanged)) {
+		return nil, nil, fmt.Errorf("%w: the reviewed list is of the reason %s alone", ErrInvalidReview, ReviewSourceChanged)
+	}
+	now := s.now()
+	snap, err := s.lintSnapshotOf(ctx, tok, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	six := reviewOf(&snap.report.LintReport, snap.concepts, snap.rows, review, now)
+	rev := &Review{ByReason: map[ReviewReason]int{}}
+	for i := range reviewReasons {
+		rev.ByReason[reviewReasons[i].reason] = six.ByReason[reviewReasons[i].reason]
+	}
+	var next *ReviewAfter
+	if review != string(ReviewSourceChanged) {
+		rev.Total = six.Total
+		rows, more := pageOfSix(six, at, limit)
+		rev.Candidates = append(rev.Candidates, rows...)
+		if more {
+			next = &ReviewAfter{Place: ReviewPlace(rows[len(rows)-1].Reasons[0].Rule), After: rows[len(rows)-1].Path}
+		}
+		limit -= len(rows) // the room the seventh has on this page
+	}
+	// The seventh is read for its count whatever the review asked for; its rows are a page's on source_changed
+	// and on all alone.
+	wanted := review == ReviewAll || review == string(ReviewSourceChanged)
+	if !wanted {
+		limit = 0
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, nil, err
+	}
+	var after string
+	if at != nil && at.Place >= sourceChangedPlace {
+		after = at.After
+	}
+	read := repo.ReviewSourceChanged
+	if list == ReviewReviewed {
+		read = repo.ReviewMarkedStanding
+	}
+	// A row more than the page has room for says that more follow; both counts are read with them, of the base.
+	page, counts, err := read(ctx, b.ID, after, limit+1)
+	if err != nil {
+		return nil, nil, fmt.Errorf("review bundle %s: %w", slug, err)
+	}
+	rev.ByReason[ReviewSourceChanged] = counts.Open
+	switch {
+	case list == ReviewReviewed:
+		rev.Total = counts.Standing
+	case review == string(ReviewSourceChanged):
+		rev.Total = counts.Open
+	case review == ReviewAll:
+		rev.Total += counts.Open
+	}
+	if wanted && len(page) > limit {
+		switch {
+		case next != nil:
+			// The six have more: the page that follows opens behind their last candidate.
+		case limit > 0:
+			next = &ReviewAfter{Place: sourceChangedPlace, After: page[limit-1].Path}
+		default:
+			// The six filled the page and have no more: the page that follows opens behind their last candidate,
+			// and the seventh's rows come from the first.
+			last := rev.Candidates[len(rev.Candidates)-1]
+			next = &ReviewAfter{Place: ReviewPlace(last.Reasons[0].Rule), After: last.Path}
+		}
+		page = page[:limit]
+	} else {
+		page = page[:min(len(page), limit)]
+	}
+	for _, c := range page {
+		rev.Candidates = append(rev.Candidates, sourceChangedCandidate(b, c, now))
+	}
+	return rev, next, nil
+}
+
+// pageOfSix is the part of a page the six reasons fill behind at: at most limit candidates of their order, and
+// whether more of them follow. A candidate stands at the place of its first reason and by its path.
+func pageOfSix(rev *Review, at *ReviewAfter, limit int) ([]ReviewCandidate, bool) {
+	rows := make([]ReviewCandidate, 0, min(limit, len(rev.Candidates)))
+	for i := range rev.Candidates {
+		c := rev.Candidates[i]
+		place := ReviewPlace(c.Reasons[0].Rule)
+		if at != nil && (place < at.Place || (place == at.Place && c.Path <= at.After)) {
+			continue
+		}
+		if len(rows) == limit {
+			return rows, true
+		}
+		rows = append(rows, c)
+	}
+	return rows, false
+}
+
+// sourceChangedCandidate is one candidate of the reason source_changed as the review answers it: the note as it
+// stands, its sources that changed and their figures, and its mark where the row is of the reviewed.
+func sourceChangedCandidate(b *store.Bundle, c store.ReviewSourceChange, now time.Time) ReviewCandidate {
+	certain := priorLinked(b, c)
+	cand := ReviewCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version,
+		Reasons: []ReviewFinding{{Rule: string(ReviewSourceChanged), Figures: ReviewFigure{
+			AgeDays: ageDays(c.UpdatedAt, now), SourcesChanged: len(c.Sources), OldestChangeDays: ageDays(c.OldestChangeAt, now),
+			Certain: &certain, Sources: c.Sources,
+		}}}}
+	if c.Mark != "" {
+		cand.Mark, cand.MarkedBy, cand.MarkedAt = c.Mark, c.MarkedBy, &c.MarkedAt
+	}
+	return cand
+}
+
+// priorLinked tells whether the note's version below the one that stands — the one the store read, the newest an
+// import did not write — already linked to a source that has changed since. It is the figure certain: the note
+// was written against the old rule. False when the versions reach no such version, when it is not read as a
+// concept, or when its link is younger: nothing is inferred from a title or a body.
+func priorLinked(b *store.Bundle, c store.ReviewSourceChange) bool {
+	if c.PriorVersion < 1 || c.PriorContent == "" {
+		return false
+	}
+	prior, err := okf.ParseConcept(c.Path, path.Dir(c.Path), []byte(c.PriorContent))
+	if err != nil {
+		return false
+	}
+	changed := make(map[string]bool, len(c.Sources))
+	for _, src := range c.Sources {
+		changed[src.Path] = true
+	}
+	for _, l := range linkInputs(prior, bundleManifest(b)) {
+		if changed[l.Path] && slices.Contains(reviewEdgeKinds, l.Kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewEdgeKinds are the links the reason reads: the three edges the store joins a note's sources by.
+var reviewEdgeKinds = []string{okf.EdgeLink, okf.EdgeSource, okf.EdgeResource}
+
+// ReviewMarkRequest is a reviewer's mark as a route takes it: the note's path and version, each source's path
+// and version the note was reviewed with, and the word — confirmed, or dismissed; absent is confirmed.
+type ReviewMarkRequest struct {
+	Path    string               `json:"path"`
+	Version int                  `json:"version"`
+	Mark    string               `json:"mark"`
+	Sources []store.ReviewSource `json:"sources"`
+}
+
+// MarkReview leaves a reviewer's mark on one candidate of the reason source_changed of a stored bundle, for the
+// revisions the request names alone: the note's version and each source's path and version as it stands. The
+// same revisions keep the candidate out of the open list and in the reviewed; a write of the note or of a
+// source stands it again. No concept is written: a mark changes no knowledge, and its audit row is written
+// with it. The admin scope alone — a token without it is refused before anything is read — and a bundle the
+// token may not read answers ErrNoBundle, like an unknown one; a read-only bundle is refused like any write.
+func (s *Service) MarkReview(ctx context.Context, tok *store.Token, slug string, in ReviewMarkRequest) error {
+	if err := reviewAdmin(tok); err != nil {
+		return err
+	}
+	word := in.Mark
+	if word == "" {
+		word = store.ReviewMarkConfirmed
+	}
+	switch {
+	case ValidatePath(in.Path) != nil, in.Version < 1:
+		return fmt.Errorf("%w: a mark names a concept's path and its version, 1 or more", ErrInvalidReview)
+	case word != store.ReviewMarkConfirmed && word != store.ReviewMarkDismissed:
+		return fmt.Errorf("%w: a mark is %s or %s", ErrInvalidReview, store.ReviewMarkConfirmed, store.ReviewMarkDismissed)
+	case len(in.Sources) == 0:
+		return fmt.Errorf("%w: a mark names at least one source", ErrInvalidReview)
+	}
+	for _, src := range in.Sources {
+		if ValidatePath(src.Path) != nil || src.Version < 1 {
+			return fmt.Errorf("%w: a source is a concept's path and its version, 1 or more", ErrInvalidReview)
+		}
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if err := visible(tok, b); err != nil {
+		return err
+	}
+	if err := writable(b); err != nil {
+		return err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return err
+	}
+	sources := slices.Clone(in.Sources)
+	store.SortReviewSources(sources)
+	return wrap("review mark", repo.SetReviewMark(ctx, &store.ReviewMark{BundleID: b.ID, Path: in.Path, Version: in.Version, Mark: word,
+		Sources: sources, MarkedBy: tok.Name, MarkedAt: s.now()}, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionReviewSeen}))
+}
+
+// UnmarkReview clears the reviewer's mark on the note's path in a stored bundle, and writes its audit row. The
+// scope, the bundle and its policy are MarkReview's; a mark that stands in no row is store.ErrNotFound.
+func (s *Service) UnmarkReview(ctx context.Context, tok *store.Token, slug, conceptPath string) error {
+	if err := reviewAdmin(tok); err != nil {
+		return err
+	}
+	if err := ValidatePath(conceptPath); err != nil {
+		return fmt.Errorf("%w: a mark names a concept's path", ErrInvalidReview)
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if err := visible(tok, b); err != nil {
+		return err
+	}
+	if err := writable(b); err != nil {
+		return err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return err
+	}
+	return wrap("review unmark", repo.ClearReviewMark(ctx, b.ID, conceptPath, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionReviewUnseen}))
+}
+
+// reviewAdmin is the review's mark: the admin scope alone.
+func reviewAdmin(tok *store.Token) error {
+	if tok.HasScope(store.ScopeAdmin) {
+		return nil
+	}
+	return &policyError{
+		reason: fmt.Sprintf("this token (%s) has no %q scope", tok.Name, store.ScopeAdmin),
+		cause:  ErrForbidden,
+	}
 }
