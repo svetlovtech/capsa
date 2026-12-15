@@ -37,7 +37,8 @@ type ReviewSource struct {
 
 // ReviewMark is a reviewer's mark on one candidate of a review: the note's path and the version reviewed, and
 // Digest — ReviewDigest of the sources the note was reviewed with, as the candidate's answer carried it. It
-// stands for these revisions alone: a write of the note or of a source makes the candidate again. The store
+// stands for these revisions alone: a source written after the note stands the candidate again, and the note
+// written takes it out of the review. The store
 // reads the note's changed sources again at the write and keeps them with the row, by path.
 type ReviewMark struct {
 	BundleID string    `json:"-"`
@@ -50,16 +51,20 @@ type ReviewMark struct {
 }
 
 // ReviewDigest is what a candidate is marked against beside the note's version: SHA-256 over the sources by
-// path — each its path, a newline, its version in decimal, a newline — read as 64 hexadecimal characters in
-// lower case. One set digests alike whatever order it is read in; another version, or a source gone, digests
-// differently. The candidate's answer carries it as Digest, and the mark's request carries it back: the store
-// digests what stands at the write and compares, so a candidate is marked whole or refused. A hash's Write
-// never fails.
+// path, read as 64 hexadecimal characters in lower case — each source the length of its path in decimal, a
+// newline, the path, a newline, its version in decimal, a newline. The length goes first: a path may hold a
+// newline — ValidatePath refuses none — and without it two sources and one whose path is the two joined by a
+// version would read alike. One set digests alike whatever order it is read in; another version, a source
+// gone or a source another digests differently. The candidate's answer carries it as Digest, and the mark's
+// request carries it back: the store digests what stands at the write and compares, so a candidate is marked
+// whole or refused. A hash's Write never fails.
 func ReviewDigest(s []ReviewSource) string {
 	ordered := slices.Clone(s)
 	SortReviewSources(ordered)
 	h := sha256.New()
 	for _, src := range ordered {
+		_, _ = h.Write([]byte(strconv.Itoa(len(src.Path))))
+		_, _ = h.Write([]byte{'\n'})
 		_, _ = h.Write([]byte(src.Path))
 		_, _ = h.Write([]byte{'\n'})
 		_, _ = h.Write([]byte(strconv.Itoa(src.Version)))

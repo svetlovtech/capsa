@@ -484,6 +484,10 @@ func Review(t *testing.T, newStore Factory) {
 		assert.Equal(t, c.Digest, store.ReviewDigest([]store.ReviewSource{want[1], want[0]}), "the order of the sources is nothing")
 		assert.NotEqual(t, c.Digest, store.ReviewDigest(want[:1]), "a source gone")
 		assert.NotEqual(t, c.Digest, store.ReviewDigest([]store.ReviewSource{want[0], {Path: "policy/rule", Version: rule.Version + 1}}), "another version")
+		// A path may hold a newline: its length is part of its digest, so two sources and one whose path is the
+		// two joined by a version never read alike.
+		joined := store.ReviewSource{Path: "policy/other\n" + fmt.Sprint(rule.Version) + "\npolicy/rule", Version: rule.Version}
+		assert.NotEqual(t, c.Digest, store.ReviewDigest([]store.ReviewSource{joined}), "a path that carries another two")
 
 		// The mark carries the digest; the store reads the note's sources again and digests them: a mismatch is
 		// the conflict and nothing is written — one source alone is refused too, for a candidate is marked whole.
