@@ -255,6 +255,45 @@ export function dueThrough(posts, head, elapsed, span = ASSEMBLY_MS) {
   return k
 }
 
+export const TURN_SECONDS = 240 // the turn at rest: one turn in four minutes
+export const TURN_FRAME = 1000 / 30 // the least time between two of the turn's rendered frames: thirty a second at the most
+
+// turned is the azimuth after `seconds` of the turn from `azimuth`: a quarter
+// of the period is a quarter of a turn, and the angle is wrapped into a
+// full turn.
+export function turned(azimuth, seconds, period = TURN_SECONDS) {
+  const full = 2 * Math.PI
+  const at = (azimuth + full * (seconds / period)) % full
+  return at < 0 ? at + full : at
+}
+
+// newTurn keeps whether the galaxy turns at rest of itself — until the first
+// input, and never again of itself — and whether «Turn» stands pressed: the
+// button starts the turn again, and any input ends it with the button
+// unpressed. Whether it turns now is the engine's: at rest, nothing opened
+// and the pointer not over the canvas.
+export function newTurn() {
+  let first = true
+  let pressed = false
+  return {
+    get on() {
+      return first || pressed
+    },
+    get pressed() {
+      return pressed
+    },
+    press() {
+      pressed = !pressed
+      return pressed
+    },
+    input() {
+      first = false
+      pressed = false
+      return false
+    },
+  }
+}
+
 // newCurtain keeps whether what is written over the canvas is hidden: while
 // the graph assembles and while the camera is moved by hand. A call says what
 // stands after it, so the engine hides or shows the layer on a change alone.
