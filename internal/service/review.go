@@ -333,9 +333,22 @@ func (s *Service) ReviewPage(ctx context.Context, tok *store.Token, slug, review
 	if list != ReviewOpen && (list != ReviewReviewed || review != string(ReviewSourceChanged)) {
 		return nil, nil, fmt.Errorf("%w: the reviewed list is of the reason %s alone", ErrInvalidReview, ReviewSourceChanged)
 	}
+	// A bundle that left its slug while its files were listed has no page: its lint was another's. The page is
+	// read again under the bundle that stands; after lintReads the bundle is answered as unknown.
+	for range lintReads {
+		rev, next, err := s.reviewPageOnce(ctx, tok, slug, review, list, at, limit)
+		if !errors.Is(err, errBundleLeft) {
+			return rev, next, err
+		}
+	}
+	return nil, nil, errBundleLeft
+}
+
+// reviewPageOnce is one reading of a page. The base is resolved once, and admitted once: the six's part of the page
+// and the seventh's read the same bundle, whatever is made under its slug while the page is read — until the
+// lint finds that the bundle left it, and answers errBundleLeft.
+func (s *Service) reviewPageOnce(ctx context.Context, tok *store.Token, slug, review, list string, at *ReviewAfter, limit int) (*ReviewPageOut, *ReviewAfter, error) {
 	now := s.now()
-	// The base is resolved once, and admitted once: the six's part of the page and the seventh's read the same
-	// bundle, whatever is made under its slug while the page is read.
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, nil, err

@@ -34,6 +34,8 @@
 - **adminui** — the grant is read before a retry of a gallery's card, as before a card's read: a base the session is not given is not asked for by a retry, and its card is never a failed one, whatever its last read did — no retry is offered for it, it says «Not given to you» alone and is the way into it, as every card not given.
 - **adminui** — a card of the gallery whose observation ends — the session lost its base while its read waited, the card was made anew, the gallery is gone — takes its waiting read out of the line, as a card leaving the view does: a base the session is not given is not asked for after all. A read that began is kept, and given again in view the card is asked for again.
 - **pulse** — the counts of the console's pulse size their slices by a width bounded where they allocate: the window's clamp is read again at each count's own allocation, whatever a caller passes, and no answer of the two routes changes. The four alerts of code scanning (`go/uncontrolled-allocation-size`) are closed.
+- **service** — a bundle deleted while a read of its lint was under way, its slug taken by another before its files were listed, was linted as the other's files under the first's number, and the hygiene, a review and a page of the review answered a mix. Such a lint is kept by no reader: the read is made again under the bundle that stands, the token admitted to it as to a bundle asked for by name.
+
 
 ## [0.7.0] - 2026-12-14
 

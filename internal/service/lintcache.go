@@ -24,6 +24,17 @@ const lintCacheBound = 64
 // nothing from the others — so it runs under a context of its own, and this is where that context ends.
 const lintFlightTime = 2 * time.Minute
 
+// lintReads is how many times a read resolves a bundle under its slug when the bundle leaves it as its lint is
+// made: the read is made again under the bundle that stands, and no more than this.
+const lintReads = 3
+
+// errBundleLeft says that the bundle a lint resolved no longer stood under its slug when its files were listed
+// — deleted or renamed, its slug free for another to take — so the listing answered what stands there, which
+// is no lint of the bundle asked for. Such a lint is kept by no reader. The error is ErrNoBundle: a caller that
+// does not read again answers the bundle as unknown. lintSnapshotOf and ReviewPage read again, resolving the slug
+// anew and admitting the token to the bundle that stands as to one asked for by name.
+var errBundleLeft = fmt.Errorf("%w: the bundle left its slug as its lint was made", ErrNoBundle)
+
 // lintSnapshot is one bundle's lint. head is the number it stands under: the greatest number of the bundle's rows
 // of the audit log, read before its files were — so nothing here is older than the key — and a write of the bundle
 // moves that number: the snapshot is answered no more. concepts are the linted ones by their identity alone (the
@@ -165,14 +176,20 @@ func (c *lintCache) lint(ctx context.Context, key lintKey, run func(ctx context.
 // bundle: the callers of one lint wait on it. A bundle the token may not read answers ErrNoBundle, like an
 // unknown one. Nothing is written.
 func (s *Service) lintSnapshotOf(ctx context.Context, tok *store.Token, slug string) (*lintSnapshot, error) {
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
-		return nil, err
+	for range lintReads {
+		b, err := s.bundle(ctx, slug)
+		if err != nil {
+			return nil, err
+		}
+		if err := visible(tok, b); err != nil {
+			return nil, err
+		}
+		snap, err := s.lintSnapshotBase(ctx, b)
+		if !errors.Is(err, errBundleLeft) {
+			return snap, err
+		}
 	}
-	if err := visible(tok, b); err != nil {
-		return nil, err
-	}
-	return s.lintSnapshotBase(ctx, b)
+	return nil, errBundleLeft
 }
 
 // lintSnapshotBase is lintSnapshotOf for a bundle the caller resolved and admitted already: a page that
@@ -200,10 +217,23 @@ func (s *Service) lintSnapshotBase(ctx context.Context, b *store.Bundle) (*lintS
 // parsed and linted; the hygiene is summarized over the report and the facts; the review's rows are taken from the
 // same listing, so a finding is never labelled with a version its content did not have — a concept written after
 // the listing is the next lint's, under the bundle's new number.
+// The listing walks the slug's keys, not the bundle's id: a bundle deleted after the caller resolved it, its slug
+// taken meanwhile, has the other's files listed under its own number. So the bundle is read again under the slug
+// once the files are: another one, or none, and this lint is nobody's (errBundleLeft).
 func lintBundleOnce(ctx context.Context, repo store.Store, b *store.Bundle, head int64) (*lintSnapshot, error) {
 	rows, err := repo.ListConceptContents(ctx, b.Slug)
 	if err != nil {
 		return nil, fmt.Errorf("lint bundle %s: %w", b.Slug, err)
+	}
+	stands, err := repo.GetBundle(ctx, b.Slug)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errBundleLeft
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lint bundle %s: the bundle under its slug: %w", b.Slug, err)
+	}
+	if stands.ID != b.ID {
+		return nil, errBundleLeft
 	}
 	var (
 		scan  = &okf.Bundle{Version: b.OKFVersion, Manifest: bundleManifest(b)}
