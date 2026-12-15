@@ -594,9 +594,11 @@ function StarMap({ slug }) {
 
   // The route opens in 3D unless the scene sent the page back to the flat Map.
   const three = space && !fallback
-  // What the last render holds of the graph, the lines, the search and the
-  // selection: the scene is asked through it when its chunk has arrived.
-  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match, selected: selectedIndex, names: constellationNames, constellations, hops, constellation }
+  // What the page holds of the graph, the lines, the search and the
+  // selection: the scene is asked through it when its chunk has arrived. The
+  // finder hands every star for no query; the scene is given no search then —
+  // an all-true mask would read as one and keep the galaxy from turning.
+  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match: query.trim() ? match : null, selected: selectedIndex, names: constellationNames, constellations, hops, constellation }
   // flyTo frames a star and its one-hop neighbours over the lines on the
   // canvas — the 3D view's alone: the flat Map does not move. A graph still
   // assembling takes the flight at its rest.

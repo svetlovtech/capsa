@@ -13,11 +13,14 @@
 // slow turn at rest and the glide of a tour — and never while nothing moves,
 // while the tab is hidden or while the canvas is out of view. Nothing is made
 // in a frame's path: the positions, the lights and the screen's places are
-// written into arrays kept from the first. At rest, with nothing opened and
-// the pointer off the canvas, the galaxy turns about its linked stars — one
-// turn in four minutes, thirty rendered frames a second at the most, the
-// written layer placed again each — until the first input; «Turn» starts it
-// again. A tour flies from stop to stop, a glide and a dwell at each, and
+// written into arrays kept from the first, but for what the written layer
+// costs: its placement makes what it writes (labels.js), so while the galaxy
+// turns it is placed at most ten times a second — as slowly as the galaxy
+// turns — and once more where an input stops it. At rest, with nothing opened
+// — no star, no constellation, no search — and the pointer off the canvas,
+// the galaxy turns about its linked stars — one turn in four minutes, thirty
+// rendered frames a second at the most — until the first input; «Turn» starts
+// it again. A tour flies from stop to stop, a glide and a dwell at each, and
 // ends by any input, by Esc or at its end. Under reduced motion there is
 // neither.
 //
@@ -31,7 +34,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
-import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, TURN_FRAME, turned, VIEW_ELEVATION } from './view.js'
+import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, TURN_FRAME, TURN_LABEL_FRAME, turned, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { hazeOf, lightAt } from './explore.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
@@ -266,6 +269,7 @@ export function createGraph(canvas, layer, options) {
   let glide = null // a glide under way: the clock of its first frame; null at rest
   const turn = newTurn() // whether the galaxy turns at rest of itself, and whether «Turn» stands pressed
   let turnedAt = 0 // the clock of the turn's last rendered frame
+  let placedAt = 0 // the clock of the written layer's last placement while the galaxy turns
   let visit = -1 // the star the tour stops at: its neighbourhood lit as an opened star's, at one hop
   let pageChosen = null // the constellation the page chose, given back when a tour ends
   let tour = null // a tour under way: its stops and the stop it is at
@@ -464,9 +468,11 @@ export function createGraph(canvas, layer, options) {
   // where the input took it.
   const byInput = () => {
     if (turn.pressed) options.onTurn(false)
+    const turned_ = turnedAt > 0 // the galaxy was turning: its names are placed once more where it stands
     turn.input()
     turnedAt = 0
     if (tour) endTour(false)
+    else if (turned_) relabel()
   }
   // projectAll writes the screen's places and the lines' ends from where the
   // camera stands.
@@ -479,7 +485,8 @@ export function createGraph(canvas, layer, options) {
     if (linkedCentre) projectBall(linkedBall, matrix, scaleOf(height), width, height, centrePlace)
     const p = wires.attributes.position.array
     for (let e = 0; e + 1 < pairs.length; e++) {
-      const [a, b] = pairs[e]
+      const a = pairs[e][0]
+      const b = pairs[e][1]
       p[e * 6] = positions[a * 3]
       p[e * 6 + 1] = positions[a * 3 + 1]
       p[e * 6 + 2] = positions[a * 3 + 2]
@@ -636,17 +643,22 @@ export function createGraph(canvas, layer, options) {
       }
     } else if (turning()) {
       // The turn renders at most thirty frames a second — a frame that comes
-      // sooner renders nothing — and the written layer is placed again, so
-      // the names stay beside their stars.
+      // sooner renders nothing — and the written layer is placed at most ten
+      // times a second, and once at the turn's first frame: the names stay
+      // beside their stars, as slowly as they move.
       if (turnedAt && t - turnedAt < TURN_FRAME) {
         raf = requestAnimationFrame(frame)
         return
       }
+      const first = !turnedAt
       turnBy(turnedAt ? Math.min((t - turnedAt) / 1000, 1 / 20) : 0)
       turnedAt = t
       uniform.uPulse.value = 0
       projectAll()
-      relabel()
+      if (first || t - placedAt >= TURN_LABEL_FRAME) {
+        relabel()
+        placedAt = t
+      }
       composer.render()
       raf = requestAnimationFrame(frame)
       return

@@ -257,6 +257,7 @@ export function dueThrough(posts, head, elapsed, span = ASSEMBLY_MS) {
 
 export const TURN_SECONDS = 240 // the turn at rest: one turn in four minutes
 export const TURN_FRAME = 1000 / 30 // the least time between two of the turn's rendered frames: thirty a second at the most
+export const TURN_LABEL_FRAME = 1000 / 10 // the least time between two placements of the written layer while the galaxy turns: ten a second at the most
 
 // turned is the azimuth after `seconds` of the turn from `azimuth`: a quarter
 // of the period is a quarter of a turn, and the angle is wrapped into a
