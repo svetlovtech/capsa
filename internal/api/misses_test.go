@@ -25,6 +25,47 @@ type missWord struct {
 	Times      int    `json:"times"`
 }
 
+// A line of the list carries the id of its newest ask alone with the rest: `entry` — what a keep of the
+// reviewed set sends. Every other key of a row is pinned here, and the list, its lines, its counts and its
+// cursor are what they were.
+func TestQueryMissesRowCarriesTheNewestAsk(t *testing.T) {
+	st := teststore.Store(t)
+	_, h, admin := adminOver(t, st)
+	for _, query := range []string{"two", "two", "one"} {
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		time.Sleep(2 * time.Millisecond)
+	}
+	page := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses", admin, ""))
+	require.Len(t, page.Rows, 2)
+	assert.Equal(t, []string{"two", "one"}, []string{page.Rows[0].Query, page.Rows[1].Query}, "the list and its order are what they were")
+	assert.Equal(t, [3]int{page.Searches, page.Empty, page.Words}, [3]int{3, 3, 2})
+	var object struct {
+		Rows []struct {
+			Query string `json:"query"`
+			Entry int64  `json:"entry"`
+		} `json:"rows"`
+	}
+	raw := call(t, h, http.MethodGet, "/api/admin/queries/misses", admin, "").raw
+	require.NoError(t, json.Unmarshal([]byte(raw), &object))
+	require.Len(t, object.Rows, 2)
+	queries, err := st.RecentQueries(t.Context(), 10)
+	require.NoError(t, err)
+	for _, row := range object.Rows {
+		for _, q := range queries {
+			if q.ID == row.Entry {
+				assert.Equal(t, row.Query, q.Query, "a line's entry is an ask of its own words")
+			}
+		}
+	}
+	assert.Equal(t, queries[1].ID, object.Rows[0].Entry, "«two», asked twice: the id of its newer ask, not the older one's")
+	assert.Equal(t, queries[0].ID, object.Rows[1].Entry)
+	var shaped struct {
+		Rows []map[string]json.RawMessage `json:"rows"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &shaped))
+	assert.ElementsMatch(t, []string{"query", "tool", "mode", "times", "results", "top_score", "low_confidence", "first_at", "last_at", "entry"}, keysOfMap(shaped.Rows[0]))
+}
+
 // attempts is the counts by attempt of the answer, as the route names them.
 type attempts struct {
 	Searches  int     `json:"searches"`
