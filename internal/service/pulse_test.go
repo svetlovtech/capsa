@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"testing"
@@ -487,6 +488,55 @@ func TestPulseWindowIsClampedInBothCounts(t *testing.T) {
 		assert.Equal(t, first, hours.From)
 		assert.Equal(t, first, walk.since["changes"].Format(pulseDay), "the feed's walk is asked from the window's first day")
 		assert.Equal(t, first, walk.since["queries"].Format(pulseDay), "and the query log's")
+	}
+}
+
+// clampDays is a window's width inside the pulse's bounds: one day below one, MaxPulseDays above it, and what
+// it was at both edges and between them.
+func TestClampDays(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		days, want int
+	}{
+		{"the least int is one day", math.MinInt, 1},
+		{"below one is one day", -5, 1},
+		{"no day is one day", 0, 1},
+		{"one day stands", 1, 1},
+		{"inside, the width stands", DefaultPulseDays, DefaultPulseDays},
+		{"the most days stand", MaxPulseDays, MaxPulseDays},
+		{"one day more is the most", MaxPulseDays + 1, MaxPulseDays},
+		{"the most int is the most days", math.MaxInt, MaxPulseDays},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, clampDays(c.days))
+		})
+	}
+}
+
+// The counts clamp a width at their own allocations, whatever a caller passes: one no caller should pass draws
+// the bound's days and nothing panics, and a negative one is one day. With no tick, a day is an empty row; the
+// first is since and the last is the window's last day.
+func TestPulseCountsClampTheirWidthAtTheirAllocations(t *testing.T) {
+	since := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name    string
+		n, days int
+	}{
+		{"one more than the most", MaxPulseDays + 1, MaxPulseDays},
+		{"the most int", math.MaxInt, MaxPulseDays},
+		{"negative", -5, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			lastDay := since.AddDate(0, 0, c.days-1).Format(pulseDay)
+			changes := countChanges(nil, since, c.n, false)
+			require.Len(t, changes.Days, c.days)
+			assert.Equal(t, since.Format(pulseDay), changes.From)
+			assert.Equal(t, lastDay, last(changes.Days).Day)
+			queries := countQueries(nil, since, c.n, false)
+			require.Len(t, queries.Days, c.days)
+			assert.Equal(t, since.Format(pulseDay), queries.From)
+			assert.Equal(t, lastDay, last(queries.Days).Day)
+		})
 	}
 }
 
