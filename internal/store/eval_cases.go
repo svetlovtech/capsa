@@ -49,6 +49,6 @@ type EvalCase struct {
 
 // EvalCaseResultWrite is one case's result of one run over the reviewed set.
 type EvalCaseResultWrite struct {
-	ID     int64           `json:"id"`
+	ID     int64          `json:"id"`
 	Result EvalCaseResult `json:"result"`
 }
