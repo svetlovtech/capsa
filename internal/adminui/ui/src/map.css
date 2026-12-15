@@ -146,6 +146,11 @@
   font: inherit;
   cursor: pointer;
 }
+/* A kind is a named target of 24px at least, as the console's small buttons
+   are: a single-line one is 21px by its text alone. */
+.map-kind {
+  min-height: 24px;
+}
 .map-constellation:is(:hover, :focus-visible, [aria-pressed='true']) {
   background: var(--color-accent-soft);
 }
