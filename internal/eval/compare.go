@@ -37,6 +37,9 @@ type Scored struct {
 	Arm *Arm `json:"arm,omitempty"`
 	// Gate is the gate file the run was run under (run --gate): nil without one and for a scored hit list.
 	Gate *GateRecord `json:"gate,omitempty"`
+	// Passage is the figures by passage — nil for a document that judged none, and then a comparison
+	// reads no passage of it.
+	Passage *PassageFigures `json:"passage,omitempty"`
 
 	// column says the document is one column of a split (OnHoldout): no negative is counted in it.
 	column bool
@@ -64,7 +67,7 @@ func ScoreKept(qs []Question, arm map[string]Hits, source string, at time.Time) 
 		Schema: Schema, At: at, Source: source,
 		Answerable: s.Answerable, Negative: s.Negative,
 		Metrics:    Figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned},
-		ByCategory: s.ByCategory, Rank: s.Ranks, Modes: map[string]int{},
+		ByCategory: s.ByCategory, Rank: s.Ranks, Passage: s.Passage, Modes: map[string]int{},
 	}
 	for _, h := range arm {
 		if h.Mode != "" {
@@ -134,6 +137,23 @@ type Comparison struct {
 	Split string `json:"split,omitempty"`
 	// Judged is the verdict of a gate file on the holdout's comparison (Judge): nil without one.
 	Judged *GateVerdict `json:"gate,omitempty"`
+	// Passage is every figure by passage with its difference, when both documents were judged by
+	// passage; nil otherwise. The gate reads none of them.
+	Passage []MetricDiff `json:"passage,omitempty"`
+	// PassageJudged is how many examples each document's figures by passage are read over, when both
+	// carry them.
+	PassageJudged *PassageJudged `json:"passage_judged,omitempty"`
+	// WrongExcerptBefore and WrongExcerptAfter are the ids — sorted, alone — of the questions whose
+	// right file is among the first five and opens a wrong excerpt there, in each document: nil for one
+	// that was not judged by passage.
+	WrongExcerptBefore []string `json:"wrong_excerpt_before,omitempty"`
+	WrongExcerptAfter  []string `json:"wrong_excerpt_after,omitempty"`
+}
+
+// PassageJudged is the count of the examples judged by passage in each of the two documents.
+type PassageJudged struct {
+	Before int `json:"before"`
+	After  int `json:"after"`
 }
 
 // MetricDiff is one metric in the two documents and its difference.
@@ -181,8 +201,29 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 	c := &Comparison{Schema: Schema, Before: beforeName, After: afterName, Answerable: before.Answerable}
 	c.Metrics = metricDiffs(before, after)
 	c.ByCategory = categoryDiffs(before, after)
+	c.Passage = passageDiffs(before, after)
+	if c.Passage != nil {
+		c.PassageJudged = &PassageJudged{Before: before.Passage.Judged, After: after.Passage.Judged}
+	}
+	c.WrongExcerptBefore, c.WrongExcerptAfter = WrongExcerpt(before), WrongExcerpt(after)
 	c.pair(before, after)
 	return c, nil
+}
+
+// passageDiffs is every figure by passage before and after, when both documents carry them.
+func passageDiffs(before, after *Scored) []MetricDiff {
+	if before.Passage == nil || after.Passage == nil {
+		return nil
+	}
+	b, a := before.Passage, after.Passage
+	vals := []metricDiff{
+		{"R@1", b.R1, a.R1}, {"R@3", b.R3, a.R3}, {"R@5", b.R5, a.R5}, {"R@10", b.R10, a.R10}, {mrr10Metric, b.MRR10, a.MRR10},
+	}
+	out := make([]MetricDiff, 0, len(vals))
+	for _, m := range vals {
+		out = append(out, MetricDiff{Metric: m.name, Before: m.before, After: m.after, Diff: difference(m.after, m.before, decimalsOf(m.name))})
+	}
+	return out
 }
 
 type metricDiff struct {
@@ -338,11 +379,23 @@ func (c *Comparison) Text() string {
 			fmt.Fprintf(&b, "%-18s %11s %11s %11s %6d\n", cat.Category, figure(cat.Before, 1), figure(cat.After, 1), figure(cat.Diff, 1), cat.N)
 		}
 	}
+	if len(c.Passage) > 0 {
+		fmt.Fprintf(&b, "by passage: judged before %d, after %d\n", c.PassageJudged.Before, c.PassageJudged.After)
+		for _, m := range c.Passage {
+			fmt.Fprintf(&b, "%-18s %11s %11s %11s\n", m.Metric, figure(m.Before, decimalsOf(m.Metric)), figure(m.After, decimalsOf(m.Metric)), figure(m.Diff, decimalsOf(m.Metric)))
+		}
+	}
 	b.WriteString("paired at a cut: both · only before · only after\n")
 	for _, p := range c.Paired {
 		fmt.Fprintf(&b, "R@%-2d %16d · %11d · %11d\n", p.Cut, p.Both, p.OnlyBefore, p.OnlyAfter)
 	}
 	fmt.Fprintf(&b, "ranks changed: %d of %d\n", c.RankChanged, c.Answerable)
+	if c.WrongExcerptBefore != nil {
+		fmt.Fprintf(&b, "right file, a wrong excerpt among the first five — before %d: %s\n", len(c.WrongExcerptBefore), idsOrNone(c.WrongExcerptBefore))
+	}
+	if c.WrongExcerptAfter != nil {
+		fmt.Fprintf(&b, "right file, a wrong excerpt among the first five — after %d: %s\n", len(c.WrongExcerptAfter), idsOrNone(c.WrongExcerptAfter))
+	}
 	fmt.Fprintf(&b, "drop: R@5 %d questions, MRR@10 %s (a question at rank 1 is 1); at most %s allowed\n", c.Drop.R5, figure(c.Drop.MRR10, 3), strconv.FormatFloat(c.MaxDrop, 'f', -1, 64))
 	if c.Holdout == nil {
 		b.WriteString(c.Verdict())
@@ -365,6 +418,14 @@ func (c *Comparison) Verdict() string {
 		return "no regression\n"
 	}
 	return fmt.Sprintf("REGRESSION: R@5 dropped %d questions and MRR@10 %s; at most %s allowed\n", c.Drop.R5, figure(c.Drop.MRR10, 3), strconv.FormatFloat(c.MaxDrop, 'f', -1, 64))
+}
+
+// idsOrNone is a list of ids as a person reads it: «none» when it is empty.
+func idsOrNone(ids []string) string {
+	if len(ids) == 0 {
+		return "none"
+	}
+	return strings.Join(ids, " ")
 }
 
 // figure is a value to the metric's decimals: R@k one, MRR@10 three, a count none.

@@ -151,6 +151,9 @@ type Report struct {
 	// Shape is what an answer holds by folder — the share whose first five
 	// hold two or more — and, under a shape arm, its counts (arms_shape.go).
 	Shape *ShapeFigures `json:"shape,omitempty"`
+	// Passage is the figures by passage — the excerpt judged at run time — over the examples that
+	// name one: nil when none does.
+	Passage *PassageFigures `json:"passage,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -464,7 +467,7 @@ func askAll(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 				return a, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
 			}
 		}
-		a.keep(res, q.ID, rep)
+		a.keep(res, &opts.Questions[i], rep)
 	}
 	return a, nil
 }
@@ -510,17 +513,61 @@ func corpusHits(hits []service.Hit, slug string) Hits {
 // keep keeps one answer: its paths and its mode in the arm, its hits and its
 // bytes in the sums, and the model of the first answer that came in a
 // reranker's order: the arm names a reranker only when it ordered an answer.
-func (a *asked) keep(res *service.Result, id string, rep *Report) {
+// A question that names its passage has every hit judged — a flag, never a text.
+func (a *asked) keep(res *service.Result, q *Question, rep *Report) {
 	a.hits, a.bytes = a.hits+len(res.Hits), a.bytes+answerBytes(res.Hits)
 	hits := corpusHits(res.Hits, rep.Corpus.Slug)
 	hits.Mode = res.Mode
-	a.arm[id] = hits
+	hits.Passage = judge(q, res.Hits, hits)
+	a.arm[q.ID] = hits
 	rep.Arm.Modes[res.Mode]++
 	if res.Reranker != "" {
 		// An answer that fell back names none and takes nothing from an earlier one.
 		rep.Arm.Reranker = res.Reranker
 	}
 }
+
+// judge is the passage judgment of one answer, made at run time by text alone — no model is asked: a
+// hit's flag is true when it is a gold file whose excerpt the question's judgment names: it stands
+// under the heading, or its text contains the fact, letters' case and whitespace aside. A question
+// that names no passage is answered nil: its hit list carries no flag and scores by its file alone.
+func judge(q *Question, hits []service.Hit, kept Hits) []bool {
+	if q.Passage.none() {
+		return nil
+	}
+	want, err := goldFilesOf(*q)
+	if err != nil {
+		return nil
+	}
+	out := make([]bool, len(hits))
+	for i := range hits {
+		f := scoredFile{other: kept.OtherBundles[i], path: kept.Paths[i]}
+		_, gold := want[f]
+		out[i] = gold && q.Passage.right(hits[i].Heading, hits[i].Text)
+	}
+	return out
+}
+
+// right judges one excerpt: under the heading or holding the fact.
+func (j *Judgment) right(heading, text string) bool {
+	return under(heading, j.Heading) || j.Fact != "" && strings.Contains(fold(text), fold(j.Fact))
+}
+
+// under: a breadcrumb is the heading or ends with it — a section's last name — case and whitespace aside.
+func under(breadcrumb, heading string) bool {
+	b, h := fold(breadcrumb), fold(heading)
+	if h == "" {
+		return false
+	}
+	if b == h {
+		return true
+	}
+	_, last, found := strings.Cut(b, " > ")
+	return found && last == h
+}
+
+// fold is a text as the judgment reads it: lower case, a run of whitespace one space, the ends trimmed.
+func fold(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
 
 // runBaseline is a run of one of the two baselines (baselines.go): no
 // question is asked. No memory returns before the import: it needs no corpus
@@ -565,7 +612,7 @@ func (r *Report) record(s *Result, arm map[string]Hits, walls []float64) {
 	r.raw = arm
 	r.Answerable, r.Negative = s.Answerable, s.Negative
 	r.Metrics = Figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned}
-	r.ByCategory, r.Rank = s.ByCategory, s.Ranks
+	r.ByCategory, r.Rank, r.Passage = s.ByCategory, s.Ranks, s.Passage
 	r.SearchP50Ms, r.SearchP95Ms = round1(percentile(walls, 50)), round1(percentile(walls, 95))
 	r.SearchN = len(walls)
 }

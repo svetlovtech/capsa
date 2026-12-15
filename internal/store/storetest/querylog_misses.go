@@ -18,6 +18,13 @@ func ask(t *testing.T, r store.Store, query, bundle string, results int, low *bo
 	require.NoError(t, r.QueryLog(t.Context(), "", toolMemorySearch, query, bundle, modeFTS, time.Millisecond, results, nil, nil, low))
 }
 
+// loggedAsk is one ask of a test's table: the words, what it answered and the search's signal when it had one.
+type loggedAsk struct {
+	query   string
+	results int
+	low     *bool
+}
+
 // missesWords is the list's page as the words of its rows.
 func missesWords(out *store.QueryMisses) []string {
 	words := make([]string, len(out.Rows))
@@ -253,6 +260,103 @@ func QueryMisses(t *testing.T, newStore Factory) {
 		assert.ElementsMatch(t, []string{"query", "bundle", "tool", "mode", "times", "results", "top_score", "low_confidence", "first_at", "last_at"}, keysOf(keys))
 		assert.NotContains(t, string(raw), "latency")
 		assert.NotContains(t, string(raw), "hits")
+	})
+
+	t.Run("the counts by attempt over a sequence of one key", func(t *testing.T) {
+		// Each ask is a search of its own, whatever line its words are a word of: the same two asks in the
+		// other order count the same empty attempt — the list's empty does not, by its newest ask — and only
+		// a search with hits after an empty one is a recovery.
+		for _, tc := range []struct {
+			name                             string
+			asks                             []int
+			searches, empty, weak, recovered int
+		}{
+			{name: "empty, then hits", asks: []int{0, 8}, searches: 2, empty: 1, recovered: 1},
+			{name: "hits, then empty", asks: []int{8, 0}, searches: 2, empty: 1},
+			{name: "empty twice", asks: []int{0, 0}, searches: 2, empty: 2},
+			{name: "hits twice", asks: []int{8, 8}, searches: 2},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r := newStore(t)
+				for _, results := range tc.asks {
+					ask(t, r, "deploys", "a", results, new(false))
+					// Two milliseconds at least between two asks, so that time tells them apart: the pause only
+					// ever grows. Two of one millisecond are told apart by the row's id all the same.
+					time.Sleep(2 * time.Millisecond)
+				}
+				out, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
+				require.NoError(t, err)
+				assert.Equal(t, store.QueryAttempts{Searches: tc.searches, Empty: tc.empty, Weak: tc.weak, Recovered: tc.recovered}, out.Attempts)
+				assert.Equal(t, out.Searches, out.Attempts.Searches, "the denominator is the window's searches, the list's figure")
+			})
+		}
+	})
+
+	t.Run("a weak ask, a row without the signal and an empty one the signal marks", func(t *testing.T) {
+		// Weak is an ask that found something and that the row's own signal marks: it is a recovery when it
+		// follows an empty ask, for it answered hits. A row without the signal is weak by none. An empty ask
+		// the signal marks is empty alone: no hit is the signal's first case, and Empty already carries it.
+		for _, tc := range []struct {
+			name                             string
+			asks                             []loggedAsk
+			searches, empty, weak, recovered int
+		}{
+			{name: "empty, then weak with hits", asks: []loggedAsk{{"secrets", 0, new(false)}, {"secrets", 2, new(true)}},
+				searches: 2, empty: 1, weak: 1, recovered: 1},
+			{name: "weak with hits, then empty", asks: []loggedAsk{{"secrets", 2, new(true)}, {"secrets", 0, new(false)}},
+				searches: 2, empty: 1, weak: 1},
+			{name: "found, logged before the signal was kept", asks: []loggedAsk{{"olds", 4, nil}}, searches: 1},
+			{name: "found, not weak by the signal", asks: []loggedAsk{{"backups", 4, new(false)}}, searches: 1},
+			{name: "empty, marked by the signal", asks: []loggedAsk{{"vectors", 0, new(true)}}, searches: 1, empty: 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r := newStore(t)
+				for _, one := range tc.asks {
+					ask(t, r, one.query, "a", one.results, one.low)
+					time.Sleep(2 * time.Millisecond)
+				}
+				out, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
+				require.NoError(t, err)
+				assert.Equal(t, store.QueryAttempts{Searches: tc.searches, Empty: tc.empty, Weak: tc.weak, Recovered: tc.recovered}, out.Attempts)
+			})
+		}
+	})
+
+	t.Run("the window's edge: an ask at its start is counted, one before it is not", func(t *testing.T) {
+		// The start is on the log's millisecond, so an ask logged after it is stored at or after it; the ask
+		// before it stands two milliseconds away at least.
+		r := newStore(t)
+		ask(t, r, "before", "a", 0, new(false))
+		ask(t, r, "deploys", "a", 0, new(false))
+		time.Sleep(2 * time.Millisecond)
+		start := time.Now().Truncate(time.Millisecond)
+		ask(t, r, "at-start", "a", 0, new(false))
+		ask(t, r, "deploys", "a", 8, new(false))
+		out, err := r.QueryMisses(t.Context(), start, start.Add(time.Hour), nil, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, store.QueryAttempts{Searches: 2, Empty: 1}, out.Attempts, "the two inside the window alone; the empty ask before the start is nobody's previous")
+	})
+
+	t.Run("two searches of one key across the window's edge make no recovery", func(t *testing.T) {
+		// The previous attempt is looked for in the window: an empty ask before its start is nobody's
+		// previous, and the search with hits inside it recovers nothing.
+		r := newStore(t)
+		ask(t, r, "deploys", "a", 0, new(false))
+		time.Sleep(2 * time.Millisecond)
+		start := time.Now().Truncate(time.Millisecond)
+		ask(t, r, "deploys", "a", 8, new(false))
+		out, err := r.QueryMisses(t.Context(), start, start.Add(time.Hour), nil, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, store.QueryAttempts{Searches: 1}, out.Attempts, "found, with nothing before it in the window")
+		wide, err := r.QueryMisses(t.Context(), from, until, nil, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, store.QueryAttempts{Searches: 2, Empty: 1, Recovered: 1}, wide.Attempts, "a window that holds both reads the order")
+	})
+
+	t.Run("an empty window counts nothing by attempt", func(t *testing.T) {
+		out, err := seed(t).QueryMisses(t.Context(), until, until.Add(time.Hour), nil, nil, 20)
+		require.NoError(t, err)
+		assert.Equal(t, store.QueryAttempts{}, out.Attempts)
 	})
 
 	t.Run("the names of the bases are answered by their ids", func(t *testing.T) {

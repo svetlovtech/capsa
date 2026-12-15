@@ -56,6 +56,7 @@
 }
 
 .map-search {
+  position: relative; /* the finder's list stands under the box */
   display: flex;
   flex: 1 1 16rem;
   align-items: center;
@@ -85,6 +86,65 @@
 .map-zoom {
   display: flex;
   gap: var(--space-1);
+}
+
+/* The finder's list: under the box, the choice marked; the box keeps the focus. */
+.map-matches {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  left: 0;
+  z-index: 2;
+  max-height: 19rem;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  box-shadow: var(--shadow-dialog);
+}
+.map-match {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+.map-match-title {
+  color: var(--color-fg);
+  font: 600 var(--type-control) var(--font-body);
+}
+.map-match-path {
+  color: var(--color-muted);
+  font-size: var(--type-control);
+}
+.map-match:is(.is-chosen, :hover) {
+  background: var(--color-accent-soft);
+}
+.map-match.is-none {
+  color: var(--color-muted);
+  cursor: default;
+  font: var(--type-control) var(--font-body);
+}
+/* Back and Forward: the trail of the stars opened in turn. */
+.map-trail {
+  display: flex;
+  gap: var(--space-1);
+}
+/* A constellation in the legend is a button: it frames and lights its stars. */
+.map-constellation {
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.map-constellation:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: var(--color-accent-soft);
 }
 
 /* The legend under the search. */
