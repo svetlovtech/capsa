@@ -11,8 +11,9 @@ import "time"
 // QueryMiss is one line of the list. Times is how often the words were asked in the window; Results, TopScore
 // and LowConfidence are the newest ask's. LowConfidence is nil on a line whose newest ask was logged before
 // the signal was kept: neither weak nor not weak, and on the list only by an empty ask. BundleID is empty
-// when every base was searched. Nothing else of a logged search leaves with it: no token's id, no hit, no
-// latency.
+// when every base was searched. Entry is the id of the newest ask: what a keep of the reviewed set sends, and
+// where the service reads the question, the base, the tool and the mode from. Nothing else of a logged search
+// leaves with it: no token's id, no hit, no latency.
 type QueryMiss struct {
 	Query         string    `json:"query"`
 	BundleID      string    `json:"bundle,omitempty"`
@@ -24,6 +25,7 @@ type QueryMiss struct {
 	LowConfidence *bool     `json:"low_confidence,omitempty"`
 	FirstAt       time.Time `json:"first_at"`
 	LastAt        time.Time `json:"last_at"`
+	Entry         int64     `json:"entry"`
 }
 
 // QueryMissCursor is where a page of the list stopped: the last row's place in the order — whether its newest
