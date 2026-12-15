@@ -27,7 +27,6 @@ import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, 
 import { moveOf } from './graph3d/view.js'
 import { HOPS, alightOf, lightOf, matchesOf, newTrail, placeSearch, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
-const CONSTELLATION_IN_LEGEND = 3 // the names the legend carries: the three biggest; the rest are counted
 import { communitiesOf } from './graph3d/communities.js'
 import { captionOf, hubsOf, keptOf, listOf, maskOf, saidOf } from './graph3d/legend.js' // the kinds the legend keeps pressed, the hubs and the constellations it lists
 import { tourOf } from './graph3d/tour.js'
@@ -552,6 +551,11 @@ function StarMap({ slug }) {
     [nodes],
   )
   const tour = useMemo(() => tourOf(nodes, onCanvas, constellations, hubs), [nodes, onCanvas, constellations, hubs])
+  // The legend's two lists, each a way into the galaxy: the constellations —
+  // ten at the most, the biggest first — and the most linked stars. Both are
+  // read from what the page holds: no request.
+  const named = useMemo(() => listOf(constellations), [constellations])
+  const linked = useMemo(() => hubsOf(nodes), [nodes])
   // A clause of the counts, in the body's ink: what is not made yet, how many
   // stars wait. It stands above the canvas, where it is seen at the first
   // fold — the canvas's foot is under it on a screen a thousand high.
@@ -589,9 +593,9 @@ function StarMap({ slug }) {
   // dimmed as a star the search leaves, in both views, and the lines among
   // the stars kept stay as they were. With no query and no kind pressed
   // there is no mask: the galaxy turns.
-  const search = useMemo(() => searchOf(nodes, query), [nodes, query])
+  const bySearch = useMemo(() => searchOf(nodes, query), [nodes, query])
   const byKind = useMemo(() => maskOf(nodes, kinds), [nodes, kinds])
-  const match = useMemo(() => keptOf(query.trim() ? search : null, byKind), [search, query, byKind])
+  const match = useMemo(() => keptOf(query.trim() ? bySearch : null, byKind), [bySearch, query, byKind])
   // The finder's list — the most linked of the matches first — and what each
   // star is drawn at on the flat Map.
   const matches = useMemo(() => matchesOf(nodes, query), [nodes, query])
@@ -1202,22 +1206,9 @@ function StarMap({ slug }) {
                 </li>
               )
             )}
-            {constellations.length > 0 && (
-              <li className="map-constellations">
-                <span className="map-key map-key-haze" style={{ '--haze-hue': sky.hue }} aria-hidden="true" /> {constellations.length} constellation
-                {constellations.length === 1 ? '' : 's'}:{' '}
-                {constellations.slice(0, CONSTELLATION_IN_LEGEND).map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    className="map-constellation"
-                    aria-pressed={constellation?.id === g.id}
-                    onClick={() => (constellation?.id === g.id ? clearConstellation() : chooseConstellation(g))}
-                  >
-                    {constellationNames[g.id]} · <span className="num">{g.size}</span>
-                  </button>
-                ))}
-                {constellations.length > CONSTELLATION_IN_LEGEND ? ` … and ${constellations.length - CONSTELLATION_IN_LEGEND} more` : ''}
+            {three && constellations.length > 0 && (
+              <li>
+                <span className="map-key map-key-haze" style={{ '--haze-hue': sky.hue }} aria-hidden="true" /> a constellation&apos;s haze
               </li>
             )}
             <li>
@@ -1235,6 +1226,53 @@ function StarMap({ slug }) {
               </li>
             ))}
           </ul>
+          {(named.length > 0 || linked.length > 0) && (
+            <div className="map-indexes">
+              {named.length > 0 && (
+                <details className="map-index">
+                  <summary>
+                    Constellations · <span className="num">{named.length}</span>
+                    {constellations.length > named.length && (
+                      <>
+                        {' of '}
+                        <span className="num">{constellations.length}</span>
+                      </>
+                    )}
+                  </summary>
+                  <ul className="map-index-list" aria-label="Constellations">
+                    {named.map((g) => (
+                      <li key={g.id}>
+                        <button
+                          type="button"
+                          className="map-constellation"
+                          aria-pressed={constellation?.id === g.id}
+                          onClick={() => (constellation?.id === g.id ? clearConstellation() : chooseConstellation(g))}
+                        >
+                          {constellationNames[g.id]} · <span className="num">{g.size}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {linked.length > 0 && (
+                <details className="map-index">
+                  <summary>
+                    Hubs · <span className="num">{linked.length}</span>
+                  </summary>
+                  <ul className="map-index-list" aria-label="The most linked stars">
+                    {linked.map(({ i, links }) => (
+                      <li key={nodes[i].path}>
+                        <button type="button" className="map-constellation" onClick={() => openStar(nodes[i].path)}>
+                          {nodes[i].title || nodes[i].path} · <span className="num">{links}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
           <p className="help">
             <span className="num">{nodes.length}</span> stars · <span className="num">{showNear ? nearLines.length : ends.length}</span>{' '}
             {showNear ? 'near edges' : 'lines'} · <span className="num">{g.islands}</span> islands
