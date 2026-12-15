@@ -172,6 +172,12 @@ func (s *Service) lintSnapshotOf(ctx context.Context, tok *store.Token, slug str
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
+	return s.lintSnapshotBase(ctx, b)
+}
+
+// lintSnapshotBase is lintSnapshotOf for a bundle the caller resolved and admitted already: a page that
+// reads a base by two ways holds the one it resolved, whatever is made under its slug meanwhile.
+func (s *Service) lintSnapshotBase(ctx context.Context, b *store.Bundle) (*lintSnapshot, error) {
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return nil, err
@@ -180,7 +186,7 @@ func (s *Service) lintSnapshotOf(ctx context.Context, tok *store.Token, slug str
 	// files: a listing read after it holds nothing older than it, and a write landing between the two moves it.
 	head, err := repo.BundleAuditHead(ctx, b.ID)
 	if err != nil {
-		return nil, fmt.Errorf("lint bundle %s: %w", slug, err)
+		return nil, fmt.Errorf("lint bundle %s: %w", b.Slug, err)
 	}
 	if snap := s.lints.get(b.ID, head); snap != nil {
 		return snap, nil

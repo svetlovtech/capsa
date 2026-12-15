@@ -319,8 +319,9 @@ func ReviewPlaceOf(rule string) int {
 // interleaves. Total and ByReason are the bundle's, of the seven reasons, whatever the review asked for; in all
 // a note that is a candidate of the six and of the seventh stands in both lists, and Total counts it twice.
 // list names the list of source_changed alone: the candidates the base still asks about (the default), or its
-// reviewed — the marks that still stand, each with its mark — until a source or the note is written again; its
-// Total is how many marks stand. A bundle the token may not read answers ErrNoBundle, like an unknown one.
+// reviewed — the marks that still stand, each with its mark — until a source is written after the note or a
+// changed source is deleted; its Total is how many marks stand. A bundle the token may not read answers
+// ErrNoBundle, like an unknown one.
 // Nothing is written.
 func (s *Service) ReviewPage(ctx context.Context, tok *store.Token, slug, review, list string, at *ReviewAfter, limit int) (*ReviewPageOut, *ReviewAfter, error) {
 	if !KnownReview(review) && review != string(ReviewSourceChanged) {
@@ -333,12 +334,23 @@ func (s *Service) ReviewPage(ctx context.Context, tok *store.Token, slug, review
 		return nil, nil, fmt.Errorf("%w: the reviewed list is of the reason %s alone", ErrInvalidReview, ReviewSourceChanged)
 	}
 	now := s.now()
-	snap, err := s.lintSnapshotOf(ctx, tok, slug)
+	// The base is resolved once, and admitted once: the six's part of the page and the seventh's read the same
+	// bundle, whatever is made under its slug while the page is read.
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, nil, err
+	}
+	snap, err := s.lintSnapshotBase(ctx, b)
 	if err != nil {
 		return nil, nil, err
 	}
 	six := reviewOf(&snap.report.LintReport, snap.concepts, snap.rows, review, now)
-	rev := &ReviewPageOut{ByReason: map[ReviewReason]int{}}
+	// Candidates is an empty slice: a page with no candidate answers `[]`, as the six's page always did, never
+	// `null`.
+	rev := &ReviewPageOut{ByReason: map[ReviewReason]int{}, Candidates: []ReviewPageCandidate{}}
 	for i := range reviewReasons {
 		rev.ByReason[reviewReasons[i].reason] = six.ByReason[reviewReasons[i].reason]
 	}
@@ -359,13 +371,6 @@ func (s *Service) ReviewPage(ctx context.Context, tok *store.Token, slug, review
 	wanted := review == ReviewAll || review == string(ReviewSourceChanged)
 	if !wanted {
 		limit = 0
-	}
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := visible(tok, b); err != nil {
-		return nil, nil, err
 	}
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
@@ -436,7 +441,7 @@ func pageOfSix(rev *Review, at *ReviewAfter, limit int) ([]ReviewCandidate, bool
 // sourceChangedCandidate is one candidate of the reason source_changed as the review answers it: the note as it
 // stands, its sources that changed and their figures, and its mark where the row is of the reviewed.
 func sourceChangedCandidate(b *store.Bundle, c *store.ReviewSourceChange, now time.Time) ReviewPageCandidate {
-	certain := priorLinked(b, c)
+	certain := priorLinked(c)
 	cand := ReviewPageCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version,
 		Reasons: []ReviewPageFinding{{Rule: string(ReviewSourceChanged), Figures: ReviewPageFigure{
 			ReviewFigure: ReviewFigure{AgeDays: ageDays(c.UpdatedAt, now)}, SourcesChanged: len(c.Sources), OldestChangeDays: ageDays(c.OldestChangeAt, now),
@@ -451,8 +456,10 @@ func sourceChangedCandidate(b *store.Bundle, c *store.ReviewSourceChange, now ti
 // priorLinked tells whether the note's version below the one that stands — the one the store read, the newest an
 // import did not write — already linked to a source that has changed since. It is the figure certain: the note
 // was written against the old rule. False when the versions reach no such version, when it is not read as a
-// concept, or when its link is younger: nothing is inferred from a title or a body.
-func priorLinked(b *store.Bundle, c *store.ReviewSourceChange) bool {
+// concept, or when its link is younger: nothing is inferred from a title or a body. The links are that
+// revision's own, read from its text: an edge the manifest maps from a field today is none of them, for no
+// mapping of a revision is kept, and that version was not written under today's.
+func priorLinked(c *store.ReviewSourceChange) bool {
 	if c.PriorVersion < 1 || c.PriorContent == "" {
 		return false
 	}
@@ -464,7 +471,7 @@ func priorLinked(b *store.Bundle, c *store.ReviewSourceChange) bool {
 	for _, src := range c.Sources {
 		changed[src.Path] = true
 	}
-	for _, l := range linkInputs(prior, bundleManifest(b)) {
+	for _, l := range linkInputs(prior, okf.Manifest{}) { // no mapping of the manifest: the revision's own links
 		if changed[l.Path] && slices.Contains(reviewEdgeKinds, l.Kind) {
 			return true
 		}
@@ -490,9 +497,9 @@ const reviewDigestLen = 64
 
 // MarkReview leaves a reviewer's mark on one candidate of the reason source_changed of a stored bundle, for the
 // revisions the request names alone: the note's version and the digest of its changed sources as it stands. The
-// same revisions keep the candidate out of the open list and in the reviewed; a write of the note or of a
-// source stands it again. No concept is written: a mark changes no knowledge, and its audit row is written
-// with it. The admin scope alone — a token without it is refused before anything is read — and a bundle the
+// same revisions keep the candidate out of the open list and in the reviewed; a source written after the note
+// stands it again, and the note written takes it out of the review. No concept is written: a mark changes no
+// knowledge, and its audit row is written with it. The admin scope alone — a token without it is refused before anything is read — and a bundle the
 // token may not read answers ErrNoBundle, like an unknown one; a read-only bundle is refused like any write.
 func (s *Service) MarkReview(ctx context.Context, tok *store.Token, slug string, in ReviewMarkRequest) error {
 	if err := reviewAdmin(tok); err != nil {

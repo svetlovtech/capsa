@@ -277,6 +277,16 @@ func reviewNote(links ...string) string {
 	return body.String()
 }
 
+// The link history is read from the prior revision's own links: a literal link to the changed source makes it
+// certain; a field that a manifest maps to an edge does not, for no mapping of a revision is kept.
+func TestReviewPriorLinkIsTheRevisionOwn(t *testing.T) {
+	c := &store.ReviewSourceChange{Path: "notes/summary", PriorVersion: 1, Sources: []store.ReviewSource{{Path: "policy/refunds", Version: 2}}}
+	c.PriorContent = "---\ntype: Note\ntitle: Mapped\ndescription: What the rule says\nabout: ../policy/refunds.md\n---\n# Mapped\n"
+	assert.False(t, priorLinked(c), "a field the manifest maps from is not a link of that revision")
+	c.PriorContent = reviewNote("../policy/refunds.md")
+	assert.True(t, priorLinked(c), "a literal link is")
+}
+
 // aReviewBase seeds through the service a base of one changed source and returns it with its service: a source
 // written before four notes that link to it, and written again after them.
 func aReviewBase(t *testing.T) (svc *Service, admin, reader *store.Token) {
@@ -536,7 +546,9 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 	// What is not a mark, and what is not this base's.
 	mark.Digest = digestOf(t, "notes/old")
 	// A digest that is not the candidate's — the one of a source's version before — is the 409 of a moved
-	// revision; the mark that stood is left as it was.
+	// revision; the mark that stood is left as it was. The note's version is the one that stands: the refusal is
+	// the digest's alone, and would stand were the version never compared.
+	stale.Version = 3
 	require.ErrorIs(t, svc.MarkReview(t.Context(), admin, "kb", stale), store.ErrVersionConflict, "a digest of another set of sources")
 	for _, bad := range []ReviewMarkRequest{
 		{Path: "notes/old", Version: 0, Digest: mark.Digest},
