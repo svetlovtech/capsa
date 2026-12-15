@@ -57,3 +57,87 @@ export function slugOf(part) {
     return ''
   }
 }
+
+// SOURCE_CHANGED is the review's seventh reason — a note whose source of the same base was written
+// after the note's last write — the key the route answers it by; REVIEWED, the list that asks for
+// its marked candidates in place of its open ones.
+export const SOURCE_CHANGED = 'source_changed'
+export const REVIEWED = 'reviewed'
+
+// The words of a mark, as the route takes them; CONFIRMED is the one a dialog opens on — the
+// route's own default.
+export const CONFIRMED = 'confirmed'
+export const DISMISSED = 'dismissed'
+
+// walkKey is what the pages of a reason are kept under: the reason alone, or with the list when
+// the address names one — the open candidates and the reviewed of source_changed are two walks.
+export function walkKey(reason, list) {
+  return list && reason === SOURCE_CHANGED ? `${reason}/${list}` : reason
+}
+
+// listQuery reads the route's query for the list: REVIEWED when the address names it under the
+// reason it is of; '' otherwise, so a list the route would refuse is never asked.
+export function listQuery(search, reason) {
+  const asked = new URLSearchParams(search).get('list')
+  return reason === SOURCE_CHANGED && asked === REVIEWED ? REVIEWED : ''
+}
+
+// sourceLine is a candidate's line of the reason source_changed, from its figures: how many of the
+// note's sources changed, the days since the oldest of those writes (from one day on) and whether
+// the link history is certain — the note's version before the one that stands already carried the
+// link — or incomplete. The words are figures: a link alone does not prove the note incorrect.
+export function sourceLine(f) {
+  const n = f?.sources_changed
+  const parts = [Number.isInteger(n) ? `${count(n)} ${n === 1 ? 'source' : 'sources'} changed` : 'sources changed']
+  const days = f?.oldest_change_days
+  if (Number.isInteger(days) && days > 0) parts.push(`oldest change ${count(days)} ${days === 1 ? 'day' : 'days'} ago`)
+  parts.push(f?.certain === false ? 'link history incomplete' : 'link history certain')
+  return parts.join(' · ')
+}
+
+// markBody is what POST …/review/seen takes: the note's path and version, the digest of its changed
+// sources as the page carried them — the revisions the mark is for — and the word. The sources are not
+// sent: a note's links are bounded by nothing, and the server reads them again and compares the digest.
+// A candidate of another reason, or one with no digest, answers null: there is nothing to mark.
+export function markBody(c, word = CONFIRMED) {
+  const f = (Array.isArray(c?.reasons) ? c.reasons : []).find((r) => r.rule === SOURCE_CHANGED)?.figures
+  if (!c?.path || !(c.version > 0) || typeof f?.digest !== 'string' || !/^[0-9a-f]{64}$/.test(f.digest)) return null
+  return {
+    path: c.path,
+    version: c.version,
+    digest: f.digest,
+    mark: word === DISMISSED ? DISMISSED : CONFIRMED,
+  }
+}
+
+// markedUrl is the address the mark on a note is cleared at: the note's path as the query's.
+export function markedUrl(slug, path) {
+  return `/api/admin/bundles/${encodeURIComponent(slug)}/review/seen?path=${encodeURIComponent(path)}`
+}
+
+// MARK tells a mark's refusal on the error the page says over the list — the note or a source was
+// written since the page was read — from a failed clear, the other error it says there.
+export const MARK = 'mark'
+
+// refusedMark is the error of a mark the route refused (409), in the page's own words: whatever the
+// route answered, the candidate is read again and stands as it is now.
+export function refusedMark() {
+  return {
+    of: MARK,
+    status: 409,
+    detail: 'The note or a source was written since the page was read. The candidate stands as it is now.',
+  }
+}
+
+// errorAfterMark is what the page shows over the list once a mark is saved: nothing when it showed a
+// mark's refusal — the conflict is of nothing that stands — and the same error when it showed a failed
+// clear. That failure is another operation's: a candidate marked meanwhile must not take it from the
+// administrator it was asked of.
+export function errorAfterMark(shown) {
+  return shown?.of === MARK ? null : shown
+}
+
+// count is a figure as the console writes it everywhere: a thousands separator, a dash for none.
+function count(n) {
+  return typeof n === 'number' ? n.toLocaleString('en-US') : '—'
+}

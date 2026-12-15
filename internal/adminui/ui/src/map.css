@@ -133,9 +133,16 @@
   display: flex;
   gap: var(--space-1);
 }
-/* A constellation in the legend is a button: it frames and lights its stars. */
-.map-constellation {
+/* A constellation of the legend's list is a button: it frames and lights its
+   stars. A kind is a button too: pressed, the stars of the other kinds are
+   dimmed, as a search leaves them — several stand pressed at once. */
+/* A swatch of the legend and of its two lists is a named target of 24px at
+   least, as the console's small buttons are: a single-line one is 21px by its
+   text alone. */
+.map-constellation,
+.map-kind {
   padding: 0 var(--space-1);
+  min-height: 24px;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
@@ -145,6 +152,21 @@
 }
 .map-constellation:is(:hover, :focus-visible, [aria-pressed='true']) {
   background: var(--color-accent-soft);
+}
+/* A kind shows its state as the segmented controls beside the legend do: a
+   hover lifts it onto the surface; pressed — «All kinds» when no kind is — it
+   sits on the accent wash in the accent's colour, and its dot keeps its own; a
+   keyboard focus is the console's ring on a button. */
+.map-kind:hover {
+  background: var(--color-surface);
+}
+.map-kind[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.map-kind:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 /* The legend under the search. */
@@ -173,11 +195,6 @@
    by its hub and its count of stars. */
 .map-key-haze {
   background: var(--haze-key);
-}
-/* The line of the constellations begins on its own row, so the keys before it
-   keep theirs and the legend keeps its height: three names are written. */
-.map-constellations {
-  flex-basis: 100%;
 }
 .map-key-draft {
   opacity: 0.45;
@@ -213,6 +230,45 @@
 
 .map-key-type {
   background: oklch(var(--star-key-l) var(--star-chroma) var(--star-hue));
+}
+
+/* Two lists under the legend — the constellations and the hubs — each a way
+   into the galaxy: one row until its summary opens it, then a row of buttons
+   that wraps, never a scroll of its own on a page that scrolls. A page wide
+   enough sets them beside one another. */
+.map-indexes {
+  display: grid;
+  gap: var(--space-1) var(--space-5);
+  margin-top: var(--space-2);
+}
+
+@media (min-width: 960px) {
+  .map-indexes {
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  }
+}
+
+.map-index summary {
+  padding: var(--space-2) 0;
+  color: var(--color-muted);
+  font-size: var(--type-body);
+  cursor: pointer;
+}
+
+.map-index-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A hub's title is cut by no edge: a long one wraps inside its button. */
+.map-index-list .map-constellation {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 /* The map and, when a click opened one, the concept beside it. */
