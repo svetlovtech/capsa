@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-15
+
+A release on 0.7.0: the console's knowledge graph is drawn in 3D — a force layout in a worker, drawn on the GPU, read as linked clusters — and explored: a star opened is flown to, `Find`, `Back` and `Forward` walk the stars opened in turn, a base's galaxy has its own sky and its constellations, `/map` is a gallery of stills, a galaxy turns at rest and flies through its constellations, and the Replay plays over the base's galaxy; a plugin is a feature the process runs without — `CAPSA_PLUGINS`, the Plugins screen, `capsa plugin list | on | off` — and Tasks is the first; the eval judges a hit by the passage a reviewed example names and keeps a reviewed miss as a regression case of its base; `GET /bundles`, Edges in Today's summary, the misses by attempt and `GET /bundles/{slug}/succession/{path}` answer on both doors, and the Board has a table view; and the all-in-one image carries the root certificates, so every HTTPS call verifies.
+
 ### Added
 
 - **eval** — a judged example may name its passage (`passage`: a `heading` and a `fact`), and `capsa eval run` judges each hit at run time by text alone, recording a flag a hit: the report carries R@1/3/5/10 and MRR@10 by passage with the count of the judged examples beside the figures by file, `compare` lists by id the questions whose right file opens a wrong excerpt among the first five, and three synthetic fixtures — repeated text, near-duplicate headings and a multilingual case — hold the judgment. A path-only example scores as before.
@@ -633,7 +637,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/svetlovtech/capsa/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.7.0
 [0.6.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.6.0
 [0.5.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.5.2
