@@ -45,7 +45,7 @@ export function stopLine(answer) {
   const last = steps[steps.length - 1]
   switch (answer.stop) {
     case 'none':
-      return [{ text: 'The chain ends at a concept that names no successor.' }]
+      return [steps.length ? { text: 'The chain ends at a concept that names no successor.' } : { text: 'It names no successor.' }]
     case 'restricted':
       return [{ text: 'The replacement is a concept you are not given.' }]
     case 'missing':

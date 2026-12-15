@@ -46,7 +46,10 @@ test('a walk that reached its successor, or a current concept, has no sentence',
 })
 
 test('the sentence of each stop says which and why, and names nothing of a concept the session is not given', () => {
-  assert.deepEqual(stopLine(walk([], { stop: 'none' })), [{ text: 'The chain ends at a concept that names no successor.' }])
+  assert.deepEqual(stopLine(walk([], { stop: 'none' })), [{ text: 'It names no successor.' }])
+  assert.deepEqual(stopLine(walk([{ path: 'rules/old', to: 'rules/mid' }], { stop: 'none' })), [
+    { text: 'The chain ends at a concept that names no successor.' },
+  ])
   assert.deepEqual(stopLine(walk([], { stop: 'restricted' })), [{ text: 'The replacement is a concept you are not given.' }])
   assert.deepEqual(stopLine(walk([{ path: 'rules/old', to: 'rules/gone' }], { stop: 'missing' })), [
     { text: 'The replacement ' },
