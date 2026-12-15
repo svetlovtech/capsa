@@ -569,3 +569,112 @@
 .graph-card-title { color: var(--poster-ink); font-weight: 600; font-size: 13px; line-height: 19px }
 .graph-card-path { color: var(--poster-muted); font-family: var(--font-mono); font-size: 12px; line-height: 17px }
 .graph-card-facts { color: var(--poster-muted); font-size: 12px; line-height: 16px }
+
+/* The gallery: every base a card with a still of its galaxy — three columns
+   at 1440, two between, one on a narrow screen. The still is 16:10 and its
+   ground is the poster, dark in either theme, as the 3D stage's; the stars'
+   tokens are the 3D view's, so a still reads as the Graph opens it. */
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: var(--space-4) 0 var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.gallery-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 0 var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+  color: inherit;
+  text-decoration: none;
+}
+
+a.gallery-card:hover {
+  border-color: var(--color-border-strong);
+}
+
+.gallery-still {
+  display: block;
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.gallery-canvas {
+  --star-stable-l: 0.83;
+  --star-draft-l: 0.64;
+  --color-raised: var(--poster);
+  --color-accent: var(--signal-soft);
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background: var(--poster);
+}
+
+.gallery-title,
+.gallery-line,
+.gallery-why {
+  margin: 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.gallery-title {
+  font-size: var(--type-card);
+  font-weight: 640;
+  line-height: 1.25;
+}
+
+/* What capsa answered when the graph was not read: the danger's ink. */
+.gallery-why {
+  color: var(--color-danger);
+  font-size: var(--type-label);
+}
+
+/* A slug never breaks: one line, cut with an ellipsis, as the catalogue's path. */
+.gallery-slug {
+  margin: 0 var(--space-3);
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--type-data);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gallery-line {
+  color: var(--color-muted);
+  font-size: var(--type-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.gallery-retry {
+  align-self: flex-start;
+  margin: var(--space-1) var(--space-3) 0;
+}
+
+.gallery-list-title {
+  margin: var(--space-5) 0 var(--space-1);
+  color: var(--color-muted);
+  font-size: var(--type-label);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+@media (max-width: 1100px) {
+  .gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .gallery {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
