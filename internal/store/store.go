@@ -269,7 +269,8 @@ type Store interface {
 	// limit, and the same counts.
 	ReviewMarkedStanding(ctx context.Context, bundleID, after string, limit int) ([]ReviewSourceChange, ReviewCounts, error)
 	// SetReviewMark writes a mark of one candidate and its audit row in one transaction: the row first, the audit row
-	// last. The note's path must be the base's: ErrNotFound for another.
+	// last. The note's path must be the base's: ErrNotFound for another. The note's row and every source's row are
+	// held for the transaction: a delete or a write of one of them waits for it.
 	SetReviewMark(ctx context.Context, m *ReviewMark, audit AuditRow) error
 	// ClearReviewMark deletes the mark of the note's path in the base and writes its audit row in the same transaction.
 	// A mark that stands in no row is ErrNotFound and writes no row.

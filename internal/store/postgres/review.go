@@ -177,50 +177,63 @@ func reviewMarkDetail(extra map[string]any, version int, mark string, sources in
 	return detail
 }
 
-// SetReviewMark writes a mark of one candidate and its audit row in one transaction: the row, then the audit row
-// by auditRow, last; a row that stands is written over. The base's registry row is held first (holdBase). The
-// note's path is looked up in the base before anything is written: a path of another base, or none, is
-// ErrNotFound and writes no row. The revisions follow the house's rule of a write: the note's version and every
-// source's version the mark names are compared with what stands, and one that moved since is
-// ErrVersionConflict — nothing is written; the same revisions, written again, succeed. The store knows no
-// reason: the mark's word is the service's to check.
+// SetReviewMark writes a mark of one candidate and its audit row in one transaction — reviewMarkTx —: the row,
+// then the audit row by auditRow, last; a row that stands is written over. The store knows no reason: the mark's
+// word is the service's to check.
 func (s *Store) SetReviewMark(ctx context.Context, m *store.ReviewMark, audit store.AuditRow) error {
 	sources, err := json.Marshal(m.Sources) //nolint:errchkjson // paths and versions
 	if err != nil {
 		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
 	}
-	return s.transact(ctx, func(tx *sql.Tx) error {
-		if err := holdBase(ctx, tx, m.BundleID); err != nil {
-			return fmt.Errorf("%s: %w", opReview, err)
-		}
-		b, err := bundleOfID(ctx, tx, m.BundleID)
-		if err != nil {
-			return err
-		}
-		var standing int
-		err = tx.QueryRowContext(ctx, `SELECT version FROM concepts WHERE bundle_id = $1 AND path = $2`, m.BundleID, m.Path).Scan(&standing)
-		if errors.Is(err, sql.ErrNoRows) {
-			return store.ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("%s: the note of a mark: %w", opReview, mapErr(err))
-		}
-		// How many of the named sources stand at the version the mark names.
-		var atRevisions int
-		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM jsonb_to_recordset($2::jsonb) AS s(path text, version int)
-			WHERE EXISTS (SELECT 1 FROM concepts c WHERE c.bundle_id = $1 AND c.path = s.path AND c.version = s.version)`,
-			m.BundleID, string(sources)).Scan(&atRevisions)
-		if err != nil {
-			return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
-		}
-		if standing != m.Version || atRevisions != len(m.Sources) {
-			return store.ErrVersionConflict
-		}
-		if _, err := tx.ExecContext(ctx, setReviewMarkSQL, m.BundleID, m.Path, m.Version, m.Mark, sources, m.MarkedBy, m.MarkedAt); err != nil {
-			return fmt.Errorf("%s: the mark: %w", opReview, mapErr(err))
-		}
-		return auditRow(ctx, tx, audit, b, m.Path, reviewMarkDetail(audit.Extra, m.Version, m.Mark, len(m.Sources)))
-	})
+	return s.transact(ctx, func(tx *sql.Tx) error { return reviewMarkTx(ctx, tx, m, sources, audit) })
+}
+
+// reviewMarkTx is the transaction of a mark, from its first statement to its last. The base's registry row is
+// held first (holdBase). The note's path is looked up in the base before anything is written: a path of another
+// base, or none, is ErrNotFound and writes no row. The revisions follow the house's rule of a write: the note's
+// version and every source's version the mark names are compared with what stands, and one that moved since is
+// ErrVersionConflict — nothing is written; the same revisions, written again, succeed. The note's row and every
+// source's row are held FOR SHARE from their read to the commit: a delete or a write of one of them waits for
+// this transaction, and a mark that comes after either reads what stands — the source gone, or at another
+// version — and writes nothing. So no mark outlives a prune of its source, and no stale mark replaces a newer.
+func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, sources []byte, audit store.AuditRow) error {
+	if err := holdBase(ctx, tx, m.BundleID); err != nil {
+		return fmt.Errorf("%s: %w", opReview, err)
+	}
+	b, err := bundleOfID(ctx, tx, m.BundleID)
+	if err != nil {
+		return err
+	}
+	var standing int
+	err = tx.QueryRowContext(ctx, `SELECT version FROM concepts WHERE bundle_id = $1 AND path = $2 FOR SHARE`, m.BundleID, m.Path).Scan(&standing)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("%s: the note of a mark: %w", opReview, mapErr(err))
+	}
+	// The named sources that stand at the version the mark names, each held from here to the commit.
+	rows, err := tx.QueryContext(ctx, `SELECT c.version FROM jsonb_to_recordset($2::jsonb) AS s(path text, version int)
+		JOIN concepts c ON c.bundle_id = $1 AND c.path = s.path AND c.version = s.version
+		FOR SHARE OF c`, m.BundleID, string(sources))
+	if err != nil {
+		return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	atRevisions := 0
+	for rows.Next() {
+		atRevisions++
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
+	}
+	if standing != m.Version || atRevisions != len(m.Sources) {
+		return store.ErrVersionConflict
+	}
+	if _, err := tx.ExecContext(ctx, setReviewMarkSQL, m.BundleID, m.Path, m.Version, m.Mark, sources, m.MarkedBy, m.MarkedAt); err != nil {
+		return fmt.Errorf("%s: the mark: %w", opReview, mapErr(err))
+	}
+	return auditRow(ctx, tx, audit, b, m.Path, reviewMarkDetail(audit.Extra, m.Version, m.Mark, len(m.Sources)))
 }
 
 // clearReviewMarksSQL deletes every mark of the base whose note or whose sources name the path.
