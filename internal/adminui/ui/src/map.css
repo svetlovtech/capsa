@@ -133,8 +133,11 @@
   display: flex;
   gap: var(--space-1);
 }
-/* A constellation in the legend is a button: it frames and lights its stars. */
-.map-constellation {
+/* A constellation in the legend is a button: it frames and lights its stars.
+   A kind is a button too: pressed, the stars of the other kinds are dimmed, as
+   a search leaves them — several stand pressed at once. */
+.map-constellation,
+.map-kind {
   padding: 0 var(--space-1);
   border: 0;
   border-radius: var(--radius-sm);

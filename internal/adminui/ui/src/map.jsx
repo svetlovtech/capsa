@@ -29,6 +29,7 @@ import { HOPS, alightOf, lightOf, matchesOf, newTrail, placeSearch, reach, readP
 import { skyOf, skyPaint } from './graph3d/sky.js'
 const CONSTELLATION_IN_LEGEND = 3 // the names the legend carries: the three biggest; the rest are counted
 import { communitiesOf } from './graph3d/communities.js'
+import { captionOf, hubsOf, keptOf, listOf, maskOf, saidOf } from './graph3d/legend.js' // the kinds the legend keeps pressed, the hubs and the constellations it lists
 import { tourOf } from './graph3d/tour.js'
 import * as walker from './walker.js'
 import './map.css'
@@ -50,7 +51,10 @@ const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go
 // the page's surface shows through it, so the flat Map stays light or dark
 // with the theme and prints as it did. A nebula is drawn at the page's own
 // lightness, read from the canvas's token with the stars': on a light page a
-// faint tint just off the page's colour, on a dark page as the 3D stage's. The paint asks whether the canvas's
+// faint tint just off the page's colour, on a dark page as the 3D stage's. The
+// mask is the search's and the kinds the legend keeps pressed, as the page
+// hands the 3D view: a star it leaves is faint, and a line to it is fainter.
+// The paint asks whether the canvas's
 // context stands before anything is touched: a canvas gives one kind of
 // context, and the one the 3D view drew on gives no other — the flat Map is
 // painted on a canvas of its own. What each star is drawn at is the page's
@@ -437,8 +441,9 @@ function StarMap({ slug }) {
   const nodes = g && Array.isArray(g.nodes) ? g.nodes : []
   const links = g && Array.isArray(g.links) ? g.links : []
   const [query, setQuery] = useState('')
-  // The place is in the address — the star opened, Near and the hops — read
-  // on load and on popstate, written in place at every change, as the Board's
+  // The place is in the address — the star opened, Near, the hops and the
+  // kinds the legend keeps pressed — read on load and on popstate, written in
+  // place at every change, as the Board's
   // table writes its queries: no history row.
   const [place, setPlace] = useState(() => readPlace(window.location.search))
   // The finder's list and its choice, the trail of the stars opened in turn
@@ -471,6 +476,7 @@ function StarMap({ slug }) {
   const [hovered, setHovered] = useState(-1)
   const selected = place.star || null
   const hops = place.hop
+  const kinds = place.kinds ?? [] // the kinds the legend keeps pressed: none is every star
   const [, setStamp] = useState(0)
   // What joins the stars: the links until a choice says the near edges. One
   // kind of line is on the canvas at a time.
@@ -578,7 +584,14 @@ function StarMap({ slug }) {
     }
     return { to: [...to].sort(), from: [...from].sort() }
   }, [links, selected])
-  const match = useMemo(() => searchOf(nodes, query), [nodes, query])
+  // The search is a mask and the kinds pressed are another: the page hands
+  // the scene and the flat Map what both keep — a star of a kind let go is
+  // dimmed as a star the search leaves, in both views, and the lines among
+  // the stars kept stay as they were. With no query and no kind pressed
+  // there is no mask: the galaxy turns.
+  const search = useMemo(() => searchOf(nodes, query), [nodes, query])
+  const byKind = useMemo(() => maskOf(nodes, kinds), [nodes, kinds])
+  const match = useMemo(() => keptOf(query.trim() ? search : null, byKind), [search, query, byKind])
   // The finder's list — the most linked of the matches first — and what each
   // star is drawn at on the flat Map.
   const matches = useMemo(() => matchesOf(nodes, query), [nodes, query])
@@ -599,7 +612,7 @@ function StarMap({ slug }) {
   // selection: the scene is asked through it when its chunk has arrived. The
   // finder hands every star for no query; the scene is given no search then —
   // an all-true mask would read as one and keep the galaxy from turning.
-  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match: query.trim() ? match : null, selected: selectedIndex, names: constellationNames, constellations, hops, constellation }
+  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match: query.trim() || byKind ? match : null, selected: selectedIndex, names: constellationNames, constellations, hops, constellation }
   // flyTo frames a star and its one-hop neighbours over the lines on the
   // canvas — the 3D view's alone: the flat Map does not move. A graph still
   // assembling takes the flight at its rest.
@@ -734,14 +747,23 @@ function StarMap({ slug }) {
   useEffect(() => {
     if (kind === 'near' && g && !near) readNear()
   }, [kind, g, near])
-  // A star the base no longer draws is dropped from the address.
+  // A star the base no longer draws, and a kind it lacks, are dropped from
+  // the address.
   useEffect(() => {
-    const star = placeRef.current.star
-    if (g && star && !nodes.some((n) => n.path === star)) writePlace({ star: '' })
+    const here = placeRef.current
+    if (!g) return
+    const star = here.star
+    const pressed = here.kinds ?? []
+    if (star && !nodes.some((n) => n.path === star)) {
+      writePlace({ star: '' })
+      return
+    }
+    const kept = pressed.filter((k) => nodes.some((n) => n.type === k))
+    if (kept.length !== pressed.length) writePlace({ kinds: kept })
   }, [g, nodes])
   // `/` focuses the finder when no field has the focus; Esc clears the choice
-  // — a constellation, then the hops — then the query. The finder's own Esc
-  // closes its list and clears the query.
+  // — a constellation, then the hops — then the query, then the kinds. The
+  // finder's own Esc closes its list and clears the query.
   useEffect(() => {
     const onKey = (e) => {
       const t = e.target
@@ -758,7 +780,7 @@ function StarMap({ slug }) {
         else if (queryRef.current) {
           setQuery('')
           setListing(false)
-        }
+        } else if (placeRef.current.kinds?.length) chooseKinds([])
       }
     }
     document.addEventListener('keydown', onKey)
@@ -1026,6 +1048,15 @@ function StarMap({ slug }) {
     writePlace({ hop: k })
     if (k === 0) clearConstellation()
   }
+  // chooseKinds is the legend's: the kinds it keeps pressed — several stand
+  // at once, and none is every star again. The set is in the address, as the
+  // hops are.
+  const chooseKinds = (next) => {
+    scene.current?.input?.() // a control ends the turn and the tour
+    writePlace({ kinds: next })
+  }
+  // A kind pressed joins the set; pressed again, it leaves it.
+  const toggleKind = (type) => chooseKinds(kinds.includes(type) ? kinds.filter((k) => k !== type) : [...kinds, type])
   // pick is a match of the finder opened: the list closes, the query stands.
   const pick = (i) => {
     setListing(false)
@@ -1189,11 +1220,18 @@ function StarMap({ slug }) {
                 {constellations.length > CONSTELLATION_IN_LEGEND ? ` … and ${constellations.length - CONSTELLATION_IN_LEGEND} more` : ''}
               </li>
             )}
+            <li>
+              <button type="button" className="map-kind" aria-pressed={kinds.length === 0} onClick={() => chooseKinds([])}>
+                All kinds
+              </button>
+            </li>
             {types.map(([type, count]) => (
               <li key={type}>
-                <span className="map-key map-key-type" style={{ '--star-hue': hueOf(type) }} aria-hidden="true" /> {type}
-                {' · '}
-                <span className="num">{count}</span>
+                <button type="button" className="map-kind" aria-pressed={kinds.includes(type)} onClick={() => toggleKind(type)}>
+                  <span className="map-key map-key-type" style={{ '--star-hue': hueOf(type) }} aria-hidden="true" /> {type}
+                  {' · '}
+                  <span className="num">{count}</span>
+                </button>
               </li>
             ))}
           </ul>
@@ -1222,7 +1260,7 @@ function StarMap({ slug }) {
                 ref={canvasRef}
                 className={three ? 'map-canvas graph-canvas' : 'map-canvas'}
                 tabIndex={0}
-                aria-label={`${three ? 'Graph' : 'Map'} of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. ${three ? 'Arrow keys orbit; Shift with an arrow pans.' : 'Arrow keys pan.'} Plus and minus zoom. Home fits. Slash finds a star. ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
+                aria-label={`${three ? 'Graph' : 'Map'} of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. ${three ? 'Arrow keys orbit; Shift with an arrow pans.' : 'Arrow keys pan.'} Plus and minus zoom. Home fits. Slash finds a star. ${saidOf(kinds)} ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
@@ -1314,7 +1352,7 @@ function StarMap({ slug }) {
             </summary>
             <div className="map-list-wrap">
               <table>
-                <caption>Every star of the map as the API answers it, with its counts</caption>
+                <caption>{captionOf(kinds)}</caption>
                 <thead>
                   <tr>
                     <th scope="col">Path</th>
