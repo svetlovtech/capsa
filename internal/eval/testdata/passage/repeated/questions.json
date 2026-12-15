@@ -1,0 +1,8 @@
+[
+  {"id": "rep-1", "question": "within how many days is a request confirmed", "category": "exact",
+   "gold": ["passage-repeated/requests.md"], "passage": {"heading": "Registration"}},
+  {"id": "rep-2", "question": "when is a damaged parcel collected", "category": "morph",
+   "gold": ["passage-repeated/requests.md"], "passage": {"fact": "within two working days"}},
+  {"id": "rep-3", "question": "which days is the Oslo office open", "category": "exact",
+   "gold": ["passage-repeated/offices.md"]}
+]

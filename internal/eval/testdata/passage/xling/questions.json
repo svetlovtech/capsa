@@ -1,0 +1,6 @@
+[
+  {"id": "xling-1", "question": "where do guest cars park at the warehouse", "category": "xling",
+   "gold": ["passage-xling/parking.md"], "passage": {"heading": "Гостевые места"}},
+  {"id": "xling-2", "question": "where may the couriers leave their vans", "category": "xling",
+   "gold": ["passage-xling/parking.md"], "passage": {"fact": "у южных ворот"}}
+]

@@ -662,3 +662,31 @@ func squashed(s string) string {
 		return r
 	}, s)
 }
+
+// A question set whose examples name their passage: `capsa eval run` judges every hit at run time —
+// the report carries the figures by passage with their count, beside the figures by file — and the raw
+// file carries a flag a hit, never a text of the fixture.
+func TestEvalRunJudgesAPassage(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	fixture, err := filepath.Abs("../../internal/eval/testdata/passage/headings")
+	require.NoError(t, err)
+	out, raw := filepath.Join(t.TempDir(), "out"), filepath.Join(t.TempDir(), "answers.json")
+	code, printed := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, filepath.Join(fixture, "bundle"), "--slug", "passage-headings",
+		flagQuestions, filepath.Join(fixture, "questions.json"), flagMode, modeFTS, "--out", out, "--raw", raw)
+	require.Equal(t, 0, code, printed.stderr)
+	doc := mustJSON(t, printed)
+	passage, ok := doc["passage"].(map[string]any)
+	require.True(t, ok, "the figures by passage")
+	assert.EqualValues(t, 2, passage["judged"])
+	assert.Contains(t, passage, "R@5")
+	assert.Len(t, passage["rank"], 2)
+	answers, err := os.ReadFile(raw)
+	require.NoError(t, err)
+	assert.Contains(t, string(answers), `"passage": [`, "a flag a hit")
+	// The fixture's sentences reach neither the report nor the raw file.
+	for _, text := range []string{"The desk closes by Friday", "Bring a photo ID", "Refunds reach the card", "when do I get my refund"} {
+		assert.NotContains(t, printed.stdout, text)
+		assert.NotContains(t, string(answers), text)
+	}
+}
