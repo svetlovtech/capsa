@@ -28,11 +28,13 @@ import {
   SOURCE_CHANGED,
   advanced,
   asked,
+  errorAfterMark,
   listQuery,
   markBody,
   markedUrl,
   pagesOf,
   readableOf,
+  refusedMark,
   slugOf,
   sourceLine,
   turned,
@@ -490,7 +492,8 @@ function ReviewBundle({ slug, reason, list, onPick, onList, canMark }) {
   // Refresh — and whether it is one of the pager's.
   const used = useRef(null)
   // marking is the candidate the dialog asks about; asked, the note whose mark is being cleared;
-  // markError, a refusal of either, said over the list.
+  // markError, a refusal of either, said over the list — a mark's own says what it is, for the mark
+  // saved after it clears that one alone (errorAfterMark).
   const [marking, setMarking] = useState(null)
   const [asked, setAsked] = useState(null)
   const [markError, setMarkError] = useState(null)
@@ -565,13 +568,14 @@ function ReviewBundle({ slug, reason, list, onPick, onList, canMark }) {
   // source was written since the page was read does the same, saying so over the list.
   const marked = () => {
     setMarking(null)
-    // A mark saved after a refused one: the conflict the page showed is of nothing that stands.
-    setMarkError(null)
+    // A mark saved after a refused one: the conflict the page showed is of nothing that stands. A failed
+    // clear — of this candidate or of another — is not cleared with it: the error stays until it is read.
+    setMarkError(errorAfterMark)
     refresh()
   }
   const stale = () => {
     setMarking(null)
-    setMarkError({ status: 409, detail: 'The note or a source was written since the page was read. The candidate stands as it is now.' })
+    setMarkError(refusedMark())
     refresh()
   }
   const clear = (c) => {

@@ -115,6 +115,28 @@ export function markedUrl(slug, path) {
   return `/api/admin/bundles/${encodeURIComponent(slug)}/review/seen?path=${encodeURIComponent(path)}`
 }
 
+// MARK tells a mark's refusal on the error the page says over the list — the note or a source was
+// written since the page was read — from a failed clear, the other error it says there.
+export const MARK = 'mark'
+
+// refusedMark is the error of a mark the route refused (409), in the page's own words: whatever the
+// route answered, the candidate is read again and stands as it is now.
+export function refusedMark() {
+  return {
+    of: MARK,
+    status: 409,
+    detail: 'The note or a source was written since the page was read. The candidate stands as it is now.',
+  }
+}
+
+// errorAfterMark is what the page shows over the list once a mark is saved: nothing when it showed a
+// mark's refusal — the conflict is of nothing that stands — and the same error when it showed a failed
+// clear. That failure is another operation's: a candidate marked meanwhile must not take it from the
+// administrator it was asked of.
+export function errorAfterMark(shown) {
+  return shown?.of === MARK ? null : shown
+}
+
 // count is a figure as the console writes it everywhere: a thousands separator, a dash for none.
 function count(n) {
   return typeof n === 'number' ? n.toLocaleString('en-US') : '—'

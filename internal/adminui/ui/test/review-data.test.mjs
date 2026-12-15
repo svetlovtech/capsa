@@ -9,11 +9,13 @@ import {
   SOURCE_CHANGED,
   advanced,
   asked,
+  errorAfterMark,
   listQuery,
   markBody,
   markedUrl,
   pagesOf,
   readableOf,
+  refusedMark,
   slugOf,
   sourceLine,
   turned,
@@ -123,4 +125,16 @@ test('a mark names the revisions seen: the note, its sources as they stand and t
   assert.equal(markBody({ path: 'a.md', version: 1, reasons: [{ rule: 'OKF-I005', figures: { age_days: 3 } }] }), null)
   assert.equal(markBody(changed({ sources_changed: 1, sources: [] })), null)
   assert.equal(markedUrl('ops', 'notes/policy.md'), '/api/admin/bundles/ops/review/seen?path=notes%2Fpolicy.md')
+})
+
+test('a mark saved clears the refusal of a mark and leaves the failure of a clear', () => {
+  // Clearing one candidate failed while the dialog of another stood open: its failure is shown behind the
+  // modal, and the mark saved must not take it — the administrator has not read it yet.
+  const failedClear = { status: 502, detail: 'capsa did not answer.' }
+  assert.equal(errorAfterMark(failedClear), failedClear, 'the failure of a clear stays')
+  const refused = refusedMark()
+  assert.equal(refused.status, 409)
+  assert.match(refused.detail, /written since the page was read/)
+  assert.equal(errorAfterMark(refused), null, 'a mark saved after a refused one clears the conflict')
+  assert.equal(errorAfterMark(null), null)
 })

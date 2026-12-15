@@ -222,8 +222,11 @@ test('a path in the review breaks between its segments alone: a segment is one l
   assert.match(jsx, /<span className="rev-path">\{pathSegments\(s\.path\)\}<\/span>/)
   // A mark refused because a revision moved since the page was read (409) closes the dialog and reads the candidate again.
   assert.match(jsx, /e\.status === 409[\s\S]{0,80}onStale\(\)/)
-  // A mark saved after one that was refused clears the conflict the page showed: the success handler says so.
-  assert.match(jsx, /const marked = \(\) => \{[\s\S]{0,220}setMarkError\(null\)/)
+  // A mark saved after one that was refused clears the conflict the page showed — that refusal alone: the
+  // success handler keeps the failure of a clear (review-data.test.mjs tries what errorAfterMark answers).
+  assert.match(jsx, /const marked = \(\) => \{[\s\S]{0,320}setMarkError\(errorAfterMark\)/)
+  assert.match(jsx, /setMarkError\(refusedMark\(\)\)/, 'a refusal of a mark is told apart by refusedMark')
+  assert.doesNotMatch(jsx, /setMarkError\(\{ status: 409/)
 })
 
 test('a card of the gallery is asked for when the session is given its base while the card is in view: the grant is in what re-runs the watch, and it is read before every read', () => {
