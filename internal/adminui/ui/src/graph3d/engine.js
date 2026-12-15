@@ -38,6 +38,7 @@ import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistan
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { hazeOf, lightAt } from './explore.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
+import { mountEffects, newEffects } from './effects.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
 const QUAD = 1.6 // the quad's half-width, in radii: the halo's room
@@ -92,23 +93,37 @@ attribute vec3 iColor;
 attribute float iSize;
 attribute float iFlag;
 attribute float iLit;
+attribute float iSeen;
+attribute float iGrow;
+attribute float iGlow;
+attribute float iWarm;
 uniform float uFit;
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vFlag;
 varying float vLit;
 varying float vDim;
+varying float vGlow;
+varying float vWarm;
 void main() {
   float size = iLit >= 0.8 ? 1.0 : iLit >= 0.3 ? 0.6667 : 0.3333;
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
-  mv.xy += position.xy * iSize * ${QUAD} * size;
+  mv.xy += position.xy * iSize * ${QUAD} * size * iGrow;
   gl_Position = projectionMatrix * mv;
+  // A star a page's frame has not seen is sent outside the clip volume.
+  if (iSeen < 0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
   vUv = position.xy * ${QUAD};
   vColor = iColor;
   vFlag = iFlag;
   vLit = iLit;
   vDim = clamp(1.3 - 0.5 * (-mv.z) / uFit, 0.35, 1.0);
+  vGlow = iGlow;
+  vWarm = iWarm;
 }`
+// A star's state — seen, its radius by a change (iGrow), its halo's light
+// (iGlow) and how far its colour is turned to a white-warm (iWarm) — is the
+// page's, and at rest it is no state: a one multiplies nothing away, a zero
+// mixes nothing in, and the star is drawn as it is written here.
 const FRAGMENT = /* glsl */ `
 uniform vec3 uAccent;
 uniform float uPulse;
@@ -117,6 +132,8 @@ varying vec3 vColor;
 varying float vFlag;
 varying float vLit;
 varying float vDim;
+varying float vGlow;
+varying float vWarm;
 float band(float d, float a, float b) { return smoothstep(a - 0.03, a, d) - smoothstep(b, b + 0.03, d); }
 void main() {
   float d = length(vUv);
@@ -126,8 +143,9 @@ void main() {
   float edge = 1.0 - smoothstep(0.86, 1.0, d);
   float body = mix(edge, edge * smoothstep(0.55, 0.66, d), hollow);
   float light = 1.0 - smoothstep(0.0, 0.7, d);
-  vec3 col = mix(vColor, vec3(1.0), 0.5 * light * (1.0 - hollow)) * (1.0 + 0.5 * light);
-  float halo = exp(-d * d * 1.8) * (1.0 - edge) * (1.0 - hollow) * (vLit >= 0.8 ? 1.0 : vLit >= 0.3 ? 0.5 : 0.0);
+  vec3 own = mix(vColor, vec3(1.0, 0.93, 0.82), vWarm);
+  vec3 col = mix(own, vec3(1.0), 0.5 * light * (1.0 - hollow)) * (1.0 + 0.5 * light);
+  float halo = exp(-d * d * 1.8) * (1.0 - edge) * (1.0 - hollow) * (vLit >= 0.8 ? 1.0 : vLit >= 0.3 ? 0.5 : 0.0) * vGlow;
   float r = 1.0 + 0.12 * uPulse;
   float rings = max(trust * band(d, 1.28, 1.34), sel * band(d * r, 1.5, 1.6));
   float k = mix(0.1, 1.0, vLit) * vDim;
@@ -218,6 +236,24 @@ function paint(canvas) {
   }
 }
 
+// starState writes what a page's frame says of its stars into the draw's
+// arrays — `draw`, a star each: seen, grow, glow and warm. In `st` every
+// array is optional and the state itself may be absent: one absent is at
+// rest — seen, whole, at one, in its own colour. Returns whether what is
+// seen changed, for what is named over the canvas follows it.
+export function starState(st, draw) {
+  let seen = false
+  for (let i = 0; i < draw.seen.length; i++) {
+    const was = draw.seen[i]
+    draw.seen[i] = st && st.seen ? st.seen[i] : 1
+    draw.grow[i] = st && st.grow ? st.grow[i] : 1
+    draw.glow[i] = st && st.glow ? st.glow[i] : 1
+    draw.warm[i] = st && st.warm ? st.warm[i] : 0
+    if (was !== draw.seen[i]) seen = true
+  }
+  return seen
+}
+
 // createGraph makes the scene on `canvas`; `layer` is where the titles and
 // the hovered star's card are written. The options are the page's ear:
 // onHover(i) under the pointer (-1 for none), onOpen(i) for a click on a
@@ -241,6 +277,7 @@ export function createGraph(canvas, layer, options) {
     turn() {},
     tour() {},
     input() {},
+    state() {},
     dispose() {},
   }
   let renderer
@@ -271,6 +308,10 @@ export function createGraph(canvas, layer, options) {
   let ring = null // the neighbours' neighbours, lit at two hops
   let dim = null // what is drawn under a half: named by no label
   let chosen = null // a constellation the legend chose: its stars lit, the rest dimmed
+  let frameState = null // the state a page gives its stars (out.state): a hollow is the frame's, beside the node's own status
+  let draw = null // the draw's own: seen, grow, glow and warm, a star each
+  let fx = null // the effects' arrays (effects.js), made with a graph
+  let shown = null // the effects' objects, as the scene shows them
   let focusMask = null // the mask a constellation's stars are written into
   let tourMask = null // the mask a tour's constellation is written into: the page's own keeps its buffer
   let maskTaken = false // the page's first search mask was taken: it is no input
@@ -464,8 +505,12 @@ export function createGraph(canvas, layer, options) {
   }
   const rehover = () => {
     if (!pointer || !atRest || !n) return
-    hoverAt(starAt(screen, pointer.x, pointer.y, match))
+    hoverAt(starAt(screen, pointer.x, pointer.y, pickMask()))
   }
+  // pickMask is what a pointer may find: the frame's seen stars where a
+  // page's frame stands — a star not yet born is under no pointer —, else the
+  // search's matches.
+  const pickMask = () => (frameState && frameState.seen ? frameState.seen : match)
   // turning says whether the galaxy turns now: at rest, of itself or by
   // «Turn», with nothing opened — no star, no constellation, no search — and
   // the pointer not over the canvas; never under reduced motion, never while
@@ -550,8 +595,8 @@ export function createGraph(canvas, layer, options) {
       const bySearch = match ? (match[i] ? 1 : 0.1) : 1
       const byChoice = hovered >= 0 ? (nbr[i] ? 1 : 0.1) : chosen ? (chosen[i] ? 1 : 0.1) : hood() ? (nbr[i] ? 1 : ring[i] ? 0.5 : 0.1) : 1
       lit[i] = lightAt(bySearch, byChoice, kept)
-      dim[i] = lit[i] < 0.5 ? 1 : 0
-      flags[i] = (nodes[i].status === 'deprecated' ? HOLLOW : 0) | (RING.has(nodes[i].trust_tier) ? TRUST : 0) | (i === selected ? SELECTED : 0)
+      dim[i] = lit[i] < 0.5 || (frameState && frameState.seen && !frameState.seen[i]) ? 1 : 0
+      flags[i] = (nodes[i].status === 'deprecated' || (frameState && frameState.hollow && frameState.hollow[i]) ? HOLLOW : 0) | (RING.has(nodes[i].trust_tier) ? TRUST : 0) | (i === selected ? SELECTED : 0)
     }
     stars.attributes.iLit.needsUpdate = true
     stars.attributes.iFlag.needsUpdate = true
@@ -795,6 +840,7 @@ export function createGraph(canvas, layer, options) {
     moved = false
     hovered = -1
     selected = -1
+    frameState = null // a new graph: no frame of a page's stands over it
     reportTurn() // a new graph: nothing turns until it is at rest
     if (worker) worker.terminate()
     posts = []
@@ -849,6 +895,18 @@ export function createGraph(canvas, layer, options) {
     stars.setAttribute('iSize', new THREE.InstancedBufferAttribute(radii, 1))
     stars.setAttribute('iFlag', new THREE.InstancedBufferAttribute(new Float32Array(n), 1))
     stars.setAttribute('iLit', new THREE.InstancedBufferAttribute(lit, 1))
+    // The state a page's frame gives the stars, at rest: every star seen,
+    // whole, at one and in its own colour — the draw's own arrays, written
+    // into by out.state. And the effects' objects over the graph's arrays,
+    // out of the drawing until something stands in them.
+    draw = { seen: new Float32Array(n).fill(1), grow: new Float32Array(n).fill(1), glow: new Float32Array(n).fill(1), warm: new Float32Array(n) }
+    stars.setAttribute('iSeen', new THREE.InstancedBufferAttribute(draw.seen, 1))
+    stars.setAttribute('iGrow', new THREE.InstancedBufferAttribute(draw.grow, 1))
+    stars.setAttribute('iGlow', new THREE.InstancedBufferAttribute(draw.glow, 1))
+    stars.setAttribute('iWarm', new THREE.InstancedBufferAttribute(draw.warm, 1))
+    if (shown) shown.dispose()
+    fx = newEffects(n)
+    shown = mountEffects(fx, scene, stars.attributes)
     stars.instanceCount = n
     wires.dispose()
     wires.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pairs.length * 6), 3))
@@ -1048,6 +1106,21 @@ export function createGraph(canvas, layer, options) {
     wake()
   }
   out.input = byInput
+  // out.state is the state a page gives its stars — what its frame says of
+  // each: seen, hollow, grow, glow and warm, a star each, any of them absent
+  // (at rest). Called between two frames, never in one: the arrays are
+  // written into, the flags are lit again for the hollow, the names are
+  // placed again when what is seen changed, and a frame is asked for. With no
+  // state the stars are as they were written.
+  out.state = (st) => {
+    frameState = st
+    if (!n || !draw) return
+    const seen = starState(st, draw)
+    for (const name of ['iSeen', 'iGrow', 'iGlow', 'iWarm']) stars.attributes[name].needsUpdate = true
+    relight()
+    if (seen) relabel()
+    need()
+  }
   // out.hops lights the opened star's neighbourhood: 0 — its ring and its
   // lines, nothing dimmed; 1 — the star and its neighbours over the lines,
   // the rest at a tenth; 2 — the neighbours' neighbours at a half too.
@@ -1209,7 +1282,7 @@ export function createGraph(canvas, layer, options) {
     if (down || e.pointerType === 'touch' || !atRest) return
     const rect = canvas.getBoundingClientRect()
     pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top }
-    hoverAt(starAt(screen, pointer.x, pointer.y, match))
+    hoverAt(starAt(screen, pointer.x, pointer.y, pickMask()))
     need()
   })
   canvas.addEventListener('pointerup', (e) => {
@@ -1218,7 +1291,7 @@ export function createGraph(canvas, layer, options) {
     down = null
     if (!still || !atRest) return
     const rect = canvas.getBoundingClientRect()
-    const i = starAt(screen, e.clientX - rect.left, e.clientY - rect.top, match)
+    const i = starAt(screen, e.clientX - rect.left, e.clientY - rect.top, pickMask())
     options.onOpen(i)
   })
   canvas.addEventListener('pointerleave', () => {
@@ -1248,6 +1321,7 @@ export function createGraph(canvas, layer, options) {
     stars.dispose()
     wires.dispose()
     if (haze) haze.dispose()
+    if (shown) shown.dispose()
     hazeMaterial.dispose()
     if (sky) sky.dispose()
     material.dispose()
