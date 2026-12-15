@@ -165,6 +165,11 @@ test('the dialog keeps on Save alone, stays locked in flight and sends the entry
   assert.match(dialog, /const ready = !!path && row\.entry > 0 && Array\.isArray\(headings\)/, 'Save waits for a file, the row’s entry and the headings')
   assert.doesNotMatch(dialog, /\/api\/admin\/queries|findEntry|LOG_PAGES/, 'the dialog reads no page of the log: the row carries its entry')
   assert.match(dialog, /api\.del\(caseUrl\(c\.id\)\)/, 'the drop is by the id alone')
+  // A failed read is asked again in place, and shows what the API answered with its status: the dialog's two
+  // reads, the session's bases and a base's cases.
+  assert.equal([...dialog.matchAll(/<Failure\s+error=\{(?:files|headings|bases|error)\}\s+onRetry=\{/g)].length, 4, 'every failed read has its retry')
+  assert.match(dialog, /const cases = page\?\.base === base \? page\.cases : null/, 'a base’s rows are shown under that base alone')
+  assert.match(dialog, /Array\.isArray\(bases\) && bases\.length === 0/, 'no base is said only of a list that answered empty')
   assert.doesNotMatch(dialog, /dangerouslySetInnerHTML|style=/, 'no markup of the API, no inline style')
   // The question is never in an address: every read is one of the named routes.
   const addresses = [...dialog.matchAll(/api\.(?:get|post|del)\(\s*([^,)]+)/g)].map((m) => m[1])
