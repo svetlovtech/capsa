@@ -11,12 +11,24 @@ const links = (n) => (n.links_in || 0) + (n.links_out || 0)
 const byPath = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 const none = (kinds) => !kinds || !kinds.length
 
-// readKinds is a set of kinds as the address carries it: the kinds between
-// the commas, each once, an empty one out. Its order is the address's.
+// readWord is a word of the address as a browser reads it: a plus is a space,
+// a percent escape is its character, one that is malformed stands as written.
+export function readWord(text) {
+  try {
+    return decodeURIComponent(String(text).replace(/\+/g, '%20'))
+  } catch {
+    return String(text)
+  }
+}
+
+// readKinds is a set of kinds as the address carries it — its list as it
+// stands after «kind=», encoded: the kinds between the commas, each decoded
+// apart, so a comma inside a kind — written «%2C» — is no separator; each
+// once, an empty one out. Its order is the address's.
 export function readKinds(text) {
   const out = []
   for (const kind of String(text ?? '').split(',')) {
-    const k = kind.trim()
+    const k = readWord(kind).trim()
     if (k && !out.includes(k)) out.push(k)
   }
   return out

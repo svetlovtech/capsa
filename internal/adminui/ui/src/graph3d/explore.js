@@ -3,7 +3,7 @@
 // draws, reads the address or asks anything: the page hands it what it holds
 // — the stars and the lines on the canvas — and writes what it answers. The
 // set of kinds the address carries is read and written by legend.js.
-import { readKinds, writeKinds } from './legend.js'
+import { readKinds, readWord, writeKinds } from './legend.js'
 
 export const MATCHES = 8 // the finder's list, at the most
 export const HOPS = [0, 1, 2] // how far an opened star's neighbourhood is lit
@@ -109,13 +109,25 @@ export const trailBack = (trail) => step(trail, trail.at - 1)
 // trailForward is the step forward, the same.
 export const trailForward = (trail) => step(trail, trail.at + 1)
 
+// rawOf is a parameter's value as the address carries it, encoded — null
+// when it is not there. The address is walked by hand for the kinds alone:
+// URLSearchParams decodes a value whole, and their list is split before each
+// kind is decoded.
+export function rawOf(search, name) {
+  for (const part of String(search ?? '').replace(/^[?#]/, '').split('&')) {
+    const at = part.indexOf('=')
+    if (readWord(at < 0 ? part : part.slice(0, at)) === name) return at < 0 ? '' : part.slice(at + 1)
+  }
+  return null
+}
+
 // readPlace is the place the address carries: the star opened, whether Near
 // is chosen, how many hops of its neighbourhood are lit and the kinds the
 // legend keeps pressed. A hop out of 0, 1 and 2 is 0.
 export function readPlace(search) {
   const p = new URLSearchParams(search ?? '')
   const hop = p.get('hop')
-  return { star: p.get('star') ?? '', near: p.get('near') === '1', hop: hop === '1' ? 1 : hop === '2' ? 2 : 0, kinds: readKinds(p.get('kind')) }
+  return { star: p.get('star') ?? '', near: p.get('near') === '1', hop: hop === '1' ? 1 : hop === '2' ? 2 : 0, kinds: readKinds(rawOf(search, 'kind')) }
 }
 
 // placeSearch is the address's query for a place: what is default writes nothing.
@@ -134,4 +146,15 @@ export function placeSearch(place) {
 export function keptPlace(place, paths) {
   if (!place.star || paths.includes(place.star)) return place
   return { ...place, star: '' }
+}
+
+// prunedPlace is a place as the base keeps it: a star it does not draw and a
+// kind it lacks are dropped from the address, the two together; the place
+// itself when it keeps both. The page asks with the base's stars — on load,
+// when the graph comes or changes, and on popstate, where the address is
+// read again and the graph does not change.
+export function prunedPlace(place, nodes) {
+  const star = place.star && !nodes.some((n) => n.path === place.star) ? '' : place.star
+  const kinds = (place.kinds ?? []).filter((k) => nodes.some((n) => n.type === k))
+  return star === place.star && kinds.length === (place.kinds ?? []).length ? place : { ...place, star, kinds }
 }

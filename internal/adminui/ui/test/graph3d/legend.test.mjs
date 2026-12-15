@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, matchOf, readKinds, saidOf, sentences, writeKinds } from '../../src/graph3d/legend.js'
-import { placeSearch, readPlace, searchOf } from '../../src/graph3d/explore.js'
+import { placeSearch, rawOf, readPlace, searchOf } from '../../src/graph3d/explore.js'
 
 const star = (path, type, links = 0, title = '') => ({ path, title, type, links_in: links, links_out: 0 })
 // Nine stars of four kinds, one of them unlinked.
@@ -66,6 +66,20 @@ test('the address carries the set of kinds — written, read, each once — with
   const kept = (kinds) => kinds.filter((k) => nodes.some((n) => n.type === k))
   assert.deepEqual(kept(readPlace('?kind=Note,Task').kinds), ['Note'])
   assert.deepEqual(kept(readPlace('?kind=Task').kinds), [], 'and alone: nothing pressed')
+})
+
+test('a comma inside a kind is written encoded and is no separator: the list is split before each kind is decoded', () => {
+  assert.equal(writeKinds(['A,B', 'Note']), 'A%2CB,Note')
+  assert.deepEqual(readKinds('A%2CB,Note'), ['A,B', 'Note'])
+  assert.deepEqual(readPlace(placeSearch({ star: '', near: false, hop: 0, kinds: ['A,B', 'Note'] })).kinds, ['A,B', 'Note'], 'what is written is read back')
+  assert.deepEqual(readPlace('?kind=A%2CB&star=a%20b'), { star: 'a b', near: false, hop: 0, kinds: ['A,B'] }, 'a kind with a comma, a star as before')
+  assert.deepEqual(readKinds('Note%2CDecision,Note'), ['Note,Decision', 'Note'], 'each decoded apart')
+  assert.deepEqual(readKinds('Note+Decision'), ['Note Decision'], 'a plus is a space, as a browser reads the address')
+  assert.deepEqual(readKinds(rawOf('?kind=Task&other=x', 'kind')), ['Task'], 'the list ends at the next parameter')
+  assert.equal(rawOf('?star=a&kind=Note,Decision', 'kind'), 'Note,Decision')
+  assert.equal(rawOf('?kind=A%2CB&hop=1', 'kind'), 'A%2CB', 'the value as it stands, encoded')
+  assert.equal(rawOf('?star=a', 'kind'), null, 'not there')
+  assert.equal(rawOf('?kind', 'kind'), '', 'there and empty')
 })
 
 test('the list says what it holds: all kinds, one kind, several', () => {
