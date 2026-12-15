@@ -740,17 +740,21 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // — and the answer when it gives none: nil then. A call that names a section is read whole first,
 // at the version it names, and the section is taken from that file. Without a section the file is
 // read once: at a version through ConceptAtVersion, as it stands through GetConcept. The read counts
-// nothing: get counts the opening once the call is one it answers.
+// nothing: get counts the opening once the call is one it answers. The concept
+// a read found is the journal's key, whatever the call goes on to answer.
 func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
 	if notBlank(in.Section) {
 		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
+		readFound(ctx, v)
 		return v, sec, s.readFailure(ctx, in, sec, err)
 	}
 	if in.Version > 0 {
 		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
+		readFound(ctx, v)
 		return v, nil, s.readFailure(ctx, in, nil, err)
 	}
 	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
+	readFound(ctx, v)
 	return v, nil, s.readFailure(ctx, in, nil, err)
 }
 

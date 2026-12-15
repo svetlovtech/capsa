@@ -52,6 +52,21 @@ func (s *Service) Journal(ctx context.Context, e store.JournalEntry) { //nolint:
 // JournalLost is how many rows of the journal this process could not write.
 func (s *Service) JournalLost() int64 { return s.journalLost.Load() }
 
+// JournalTarget is the key of the concept a read found — `slug/path`, as the query log's hit keys spell it —
+// for a tool or a route that reads one concept, and empty when the read found none: read from the view the
+// service's read answered, never from a text a client sent. The bundle is the store's slug and the path the
+// concept's as it is stored — a concept asked for under another spelling keeps the key it is stored under —
+// and a read that found no concept answers no view: a concept that is not stored, a refused path and a bundle
+// the token may not read write none. The one rule, read by the recorder of each door. The key is the concept's
+// name as the store holds it, and nothing here judges a name by what it spells: a concept stored under a name
+// that spells a token has that key — the `path` of the read's own answer.
+func JournalTarget(v *ConceptView) string {
+	if v == nil || !ValidSlug(v.Bundle) || v.Path == "" {
+		return ""
+	}
+	return v.Bundle + "/" + v.Path
+}
+
 // journalPageIn reads one page through a filter and sets where the next one starts.
 func (s *Service) journalPageIn(ctx context.Context, since *int64, limit int, f *store.JournalFilter) (*JournalPage, error) {
 	limit = feedLimit(limit)

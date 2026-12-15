@@ -189,13 +189,24 @@ func NormalizePath(p string) string {
 }
 
 // ValidatePath reports whether p can be a concept id: a relative path inside
-// the bundle, with no reserved filename and no dot-path.
+// the bundle, with no reserved filename and no dot-path. It is judged twice:
+// as it is written, the slashes around it taken off, and in its normal form —
+// the form it is stored under. A hidden segment is held out in either, so
+// `a/.md.md` — `a/.md` once normalized, `a` a second time — is never a
+// concept's path: a path is never normalized again to be judged.
 func ValidatePath(p string) error {
 	p = strings.TrimSpace(p)
 	if strings.HasPrefix(p, "/") {
 		return fmt.Errorf("%w: absolute", ErrInvalidPath)
 	}
-	p = NormalizePath(p)
+	if err := validKey(strings.Trim(p, "/")); err != nil {
+		return err
+	}
+	return validKey(NormalizePath(p))
+}
+
+// validKey judges a path as it stands — never normalized again.
+func validKey(p string) error {
 	if p == "" {
 		return fmt.Errorf("%w: empty", ErrInvalidPath)
 	}

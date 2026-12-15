@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, windowSince } from '../src/journal-data.js'
+import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, targetOf, windowSince } from '../src/journal-data.js'
 
 const row = (seq, status = 'answered', ms = 5) => ({ seq, at: '2026-12-12T09:00:00Z', token_id: 't1', actor: 'agent', kind: 'tool', name: 'memory_search', bundle: 'guide', status, ms })
 
@@ -67,6 +67,20 @@ test('an outcome is the word the row carries, or the class of its three digits',
   assert.equal(outcomeOf('600'), 'other')
   assert.equal(outcomeOf('answered?'), 'other')
   assert.equal(outcomeOf(''), 'other')
+})
+
+test('a row’s key — slug/path, the concept a call read — is read as the route wants it; a row that keeps none, or a key that is not one, is null', () => {
+  assert.deepEqual(targetOf('notes/dir/one'), { slug: 'notes', path: 'dir/one' })
+  // The slash of the key is the first one: a path keeps its own.
+  assert.deepEqual(targetOf('notes/dir/one/two'), { slug: 'notes', path: 'dir/one/two' })
+  // Nothing kept — a search, a write, a refused path — and a key that is not one.
+  assert.equal(targetOf(''), null)
+  assert.equal(targetOf(undefined), null)
+  assert.equal(targetOf(null), null)
+  assert.equal(targetOf(7), null)
+  assert.equal(targetOf('notes'), null)
+  assert.equal(targetOf('notes/'), null)
+  assert.equal(targetOf('/one'), null)
 })
 
 test('the figures are of the rows shown: the calls by outcome and the slowest', () => {

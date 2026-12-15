@@ -73,3 +73,31 @@
 .journal-section > .filters {
   margin-bottom: var(--space-3);
 }
+
+/* The path of the concept a call read, under the call's name in the column of
+   the call: a target on its own line — as wide as its text and no wider, so
+   the rest of the cell is not the link's — at least 24px high, the padding
+   taken back by the margin so the line's place is the text's. A long path
+   breaks between its segments alone, as every path does (DESIGN.md): a
+   segment is a box of its own (`.journal-seg`) and is never cut between its
+   characters — a hyphen inside it is a place a line may break, so the box
+   wraps nothing. A segment wider than the cell is contained: it scrolls
+   inside its box, and the table's wrapper holds whatever overflows. */
+.journal-target {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: calc(-1 * var(--space-1)) 0;
+  padding: var(--space-1) 0;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.journal-seg {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  text-decoration: inherit;
+  vertical-align: bottom;
+}

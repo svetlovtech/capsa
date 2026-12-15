@@ -30,9 +30,10 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			if !is || call.Params == nil || tok == nil {
 				return next(ctx, method, req)
 			}
-			started := new(bool)
+			started, target := new(bool), new(string)
 			start := time.Now()
-			res, err := next(context.WithValue(ctx, startedKey{}, started), method, req)
+			ctx = context.WithValue(context.WithValue(ctx, startedKey{}, started), targetKey{}, target)
+			res, err := next(ctx, method, req)
 			s.svc.TokenUsed(ctx, tok)
 			name := unknownTool
 			if slices.Contains(listed, call.Params.Name) || skippedTool(skipped, call.Params.Name) {
@@ -41,6 +42,7 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			s.svc.Journal(ctx, store.JournalEntry{
 				At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalTool, Name: name,
 				Bundle: bundleArg(call.Params.Arguments, call.Params.Name, bounds), Ms: int(time.Since(start).Milliseconds()),
+				Target: *target,
 				Status: journalOutcome(call, res, err, skipped, bounds, *started),
 			})
 			return res, err
@@ -113,4 +115,18 @@ func bundleArg(args json.RawMessage, tool string, bounds argumentBounds) string 
 		return ""
 	}
 	return slug
+}
+
+// targetKey is where the recorder keeps the key of the concept a call's read found: the handler of a read
+// sets it through readFound — from the view the service answered, under the one rule of a key
+// (service.JournalTarget) — and the recorder reads it after the call. No argument a client sent is read for
+// it, and a call that read no concept keeps none.
+type targetKey struct{}
+
+// readFound notes the concept a read found: its key, for the call's row. A read that answered no concept
+// leaves the key as it was — empty.
+func readFound(ctx context.Context, v *service.ConceptView) {
+	if key, is := ctx.Value(targetKey{}).(*string); is {
+		*key = service.JournalTarget(v)
+	}
 }
