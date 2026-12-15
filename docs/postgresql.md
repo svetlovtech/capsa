@@ -1310,12 +1310,14 @@ a tool's name, or the method and the route's pattern with a space between;
 it reads none; `status` — a tool's `answered`, `is_error` or `refused`, a
 route's three digits; and `ms`. It records use, not knowledge: no counter
 grows, no audit row is written and no feed carries it. No column can hold what
-a call carried — an argument, a query, a body or the value of the token that
-made it: the recorder of each door makes a row of identifiers it names itself,
-and keeps what a call gave only when it is one. The `bundle` is read from one
-argument — of a tool whose schema defines it, of a route that reads it from
-its query — and kept only when it is a slug by the one grammar; a value that
-is not one is a client's text, and the path's `{slug}` is read the same way.
+a call carried — a query, a body or an argument's free text — and no
+credential: the journal takes none from a call, not the bearer, not an
+argument's text, not a request's raw path. The recorder of each door makes a
+row of identifiers it names itself, and keeps what a call gave only when it
+is one. The `bundle` is read from one argument — of a tool whose schema
+defines it, of a route that reads it from its query — and kept only when it
+is a slug by the one grammar; a value that is not one is a client's text, and
+the path's `{slug}` is read the same way.
 The `target` is kept by the two calls that read one concept alone —
 `memory_get`, and the GET of one concept's file on either door of the API —
 and is an identifier, as the query log's hit keys are: `slug/path`, the
@@ -1326,8 +1328,11 @@ the client sent — never an argument's text is read for it, and never a
 request's raw path. The key is the concept's name as the store holds it, and
 no rule of a key judges a name by what it spells: a concept stored under a
 name that spells a token is found under it, and the column keeps that key as
-any other. Every other call keeps none — a search is the query log's, a write
-the change feed's. No index is the column's: no read filters or orders by it.
+any other — the one way a key can hold a token's value: as the name of a
+concept the store already holds under it, the store's own name and not the
+journal's doing. Every other call keeps none — a search is the query log's, a
+write the change feed's. No index is the column's: no read filters or orders
+by it.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
