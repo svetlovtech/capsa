@@ -225,7 +225,7 @@ func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, audit st
 	}
 	rows, err := tx.QueryContext(ctx, reviewNoteSourcesSQL, reviewEdgeKinds, okf.TaskType, m.BundleID, currentStatuses, m.Path)
 	if err != nil {
-		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
+		return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
 	}
 	defer func() { _ = rows.Close() }()
 	sources := []store.ReviewSource{}
@@ -237,7 +237,7 @@ func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, audit st
 		sources = append(sources, src)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
+		return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
 	}
 	if len(sources) == 0 || store.ReviewDigest(sources) != m.Digest {
 		return store.ErrVersionConflict
@@ -247,7 +247,7 @@ func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, audit st
 		return fmt.Errorf("%s: the sources of a mark: %w", opReview, err)
 	}
 	if _, err := tx.ExecContext(ctx, setReviewMarkSQL, m.BundleID, m.Path, m.Version, m.Mark, raw, m.MarkedBy, m.MarkedAt); err != nil {
-		return fmt.Errorf("%s: the mark: %w", opReview, err)
+		return fmt.Errorf("%s: the mark: %w", opReview, mapErr(err))
 	}
 	return auditRow(ctx, tx, audit, b, m.Path, reviewMarkDetail(audit.Extra, m.Version, m.Mark, len(sources)))
 }

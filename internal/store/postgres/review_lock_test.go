@@ -50,6 +50,8 @@ func aReviewCandidate(t *testing.T, s *Store) (*store.Bundle, store.ReviewSource
 		return res.Version
 	}
 	write(reviewRule, true)
+	// The sleeps only part the stamps of the three writes. A slow machine widens the gaps between them, never
+	// narrows one: the sleep is a floor under each gap, not a measure of it.
 	time.Sleep(aMillisecond)
 	write(reviewNote, true, store.LinkInput{Kind: okf.EdgeLink, Path: reviewRule})
 	time.Sleep(aMillisecond)
