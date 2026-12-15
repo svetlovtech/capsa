@@ -1,0 +1,6 @@
+[
+  {"id": "head-1", "question": "when do I get my refund for the conference", "category": "exact",
+   "gold": ["passage-headings/desk.md"], "passage": {"heading": "Refunds"}},
+  {"id": "head-2", "question": "what do I bring to sign up at the desk", "category": "exact",
+   "gold": ["passage-headings/desk.md"], "passage": {"heading": "Registration", "fact": "bring a photo ID"}}
+]

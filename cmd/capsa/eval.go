@@ -75,7 +75,7 @@ func newEvalScoreCmd(_ *cli) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
+	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold[, passage: {heading, fact}]}")
 	f.StringVarP(&out, "out", "o", "", "also write the document to this file")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
 	return cmd
@@ -244,7 +244,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&in.corpus, "corpus", "", "the bundle's directory, imported under --slug (optional with --no-import: --slug names what is stored)")
-	f.StringVar(&in.questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
+	f.StringVar(&in.questions, "questions", "", "the question set: a JSON list of {id, question, category, gold[, passage: {heading, fact}]}")
 	f.StringVar(&in.slug, "slug", "", "the bundle the corpus is imported under (default eval-<the directory's name>; required with --no-import and no --corpus)")
 	f.StringVarP(&in.mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model), "+eval.ModeHybrid+" (both, fused by reciprocal rank — the server's default) or "+eval.ModeFTS+" (the words, no endpoint)")
 	f.StringVar(&in.rerank, "rerank", "", "the reranker's model, on CAPSA_RERANK_BASE_URL, asked for on every question whatever CAPSA_RERANK_VECTOR says; "+noRerank+" for none (default: as configured)")
