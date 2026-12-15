@@ -1318,13 +1318,13 @@ only when it is a slug by the one grammar; a value that is not one is a
 client's text, and the path's `{slug}` is read the same way. The `target` is
 kept by the two calls that read one concept alone — `memory_get`, and the GET
 of one concept's file on either door of the API — and is an identifier, as the
-query log's hit keys are: `slug/path`, the slug a slug and the path one a
-concept may have, spelled as the read asks for it. Never an argument's text and
-never a request's raw path: a path that is not one a concept may have leaves
-the column empty, whatever the client sent. A concept that is not stored keeps
-its key; the row's status says the answer. Every other call keeps none — a
-search is the query log's, a write the change feed's. No index is the column's:
-no read filters or orders by it.
+query log's hit keys are: `slug/path`, the bundle's slug and the concept's
+path as they are stored. It is written for a concept the read found alone: a
+concept that is not stored, a path that is refused and a bundle the token may
+not read leave the column empty, whatever the client sent — never an argument's
+text is read for it, and never a request's raw path. Every other call keeps
+none — a search is the query log's, a write the change feed's. No index is the
+column's: no read filters or orders by it.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |

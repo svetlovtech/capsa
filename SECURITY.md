@@ -85,7 +85,7 @@ Structural columns (the filters, the listings and the pages need them):
 | `users` | `login`, `password_hash`, `created_at`, `disabled_at`, `role` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index; `role` is `admin` or `user` |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
 | `user_bundles` | `user_id`, `bundle_id`, `level`, `tool_groups` | the bases a console user is given, the level of each grant (`read`, `write` or `owner`) and the tool groups it names (empty: every group): ids and the groups' names alone, no text; a row goes with its user or its bundle |
-| `journal` | `token_id`, `actor`, `kind`, `name`, `bundle`, `target`, `status`, `ms`, `seq`, `at` | the journal: one row a call of an MCP tool or of a route of `/api/v1` or `/api/admin` — identifiers alone, by construction, nothing a call carried; `target` is the key of the concept a call read (`slug/path`) for a tool or a route that reads one — an identifier, as the query log's hit keys are — and empty for every other call; kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default) |
+| `journal` | `token_id`, `actor`, `kind`, `name`, `bundle`, `target`, `status`, `ms`, `seq`, `at` | the journal: one row a call of an MCP tool or of a route of `/api/v1` or `/api/admin` — identifiers alone, by construction, nothing a call carried; `target` is the key of the concept a call's read found (`slug/path`, the store's own) for a tool or a route that reads one — an identifier, as the query log's hit keys are — and empty for every other call and for a read that found none; kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default) |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
 A concept of `type: Skill` is an ordinary concept, served by nothing.
@@ -353,12 +353,16 @@ the name. Every sentence of this section is held by a test, in
   GET of one concept's file —, the outcome and the wall time. The slug is
   what the call sent as `bundle` — an argument or a `{slug}` of the path: a
   refused call's too, and only when it is spelled as a slug. The key is
-  `slug/path`, kept only when the slug is a slug and the path is one a concept
-  may have — a concept that is not stored keeps its key — an identifier, as
-  the query log's hit keys are. Never a query, a body, another argument or a
-  token's value; a concept's key stands in `target` alone. It is read at
-  `GET /api/admin/journal` by an administrator alone, and kept
-  `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
+  `slug/path`, and is the store's own: it is written for a concept the read
+  found alone, spelled as the bundle's slug and the concept's path are stored
+  — never as the client sent them. A concept that is not stored, a refused
+  path and a bundle the token may not read write no key: no text a client
+  sends can reach a row, a token's value sent as a path among them. Never a
+  query, a body, another argument or a token's value; a concept's key stands
+  in `target` alone. It is read at `GET /api/admin/journal` by a bearer
+  through the `admin` scope alone, and by a session the rows it may read —
+  its own calls, and every row of a base it owns, the key among them — and
+  kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
 - **The audit log records a sign-in by identifiers.** `session.login` names the
   user as `user:<login>` when it opens, and a write made from the console is
   audited as `admin:user:<login>`: the session carries the login of its user.

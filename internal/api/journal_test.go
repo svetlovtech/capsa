@@ -21,9 +21,10 @@ const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
 
 // TestJournalKeepsACallOfTheAPI: a call of /api/v1 and of /api/admin is a row with the method and the route's
 // pattern — never the raw path — the slug, the status and a wall time; the journal's own read is no row; and
-// the route is the administrator's alone. The GET of one concept keeps that concept's key on both doors — for
-// a bundle that is not there too, its status saying 404 —, and a refused path, a slug that is not one and any
-// other route keep none.
+// the route is the administrator's alone. The GET of one concept keeps the key of the concept its read found
+// on both doors — the one it is stored under, whatever the spelling asked — and a read that found none keeps
+// no key: a bundle that is not there (its status says 404), a concept that is not stored, a refused path; a
+// slug that is not one and any other route keep none.
 func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	// /api/v1 takes each route's least scope: a token of the three scopes walks both doors.
@@ -45,17 +46,28 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	for i, c := range client {
 		clientCalls[i] = call(t, h, http.MethodGet, c.path, admin, "").status
 	}
+	// A write of a path that hides a segment is refused: `a/.md.md` never becomes the key `a/.md`.
+	for _, p := range []string{"a/.md.md", "a/.md"} {
+		assert.Equal(t, http.StatusBadRequest, call(t, h, http.MethodPut, "/api/v1/bundles/"+slugOps+"/concepts/"+p, admin, `{"content":"---\ntype: Note\n---\nbody\n"}`).status, p)
+	}
+	// A concept stored under a path ending in `.md`: its file is dir/one.md.md.
+	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPut, "/api/v1/bundles/"+slugOps+"/concepts/dir/one.md.md", admin, `{"content":"---\ntype: Note\n---\nbody\n"}`).status)
 	// The concept's read on the other door, an unknown bundle's and a refused path; a write keeps no key, as no
 	// other route does (the PUT above is a row without one).
 	key := slugOps + "/" + journalMarked
 	reads := []struct{ path string }{
-		{"/api/v1/bundles/" + slugOps + concept},               // the other door: the key is kept
-		{"/api/v1/bundles/nope" + concept},                     // a bundle that is not there: the key is kept, the status says 404
-		{"/api/v1/bundles/" + slugOps + "/concepts/..%2Fx"},    // a path that comes to nothing a concept may have
-		{"/api/v1/bundles/" + slugOps + concept + "/versions"}, // the wildcard takes the rest: a concept is asked for under the concept's path, and its key is kept as spelled
+		{"/api/v1/bundles/" + slugOps + concept},                                  // the other door: the key is kept
+		{"/api/v1/bundles/nope" + concept},                                        // a bundle that is not there: 404, and no key
+		{"/api/v1/bundles/" + slugOps + "/concepts/..%2Fx"},                       // a path that comes to nothing a concept may have: no key
+		{"/api/v1/bundles/" + slugOps + concept + "/versions"},                    // the wildcard takes the rest: a concept is asked for under the concept's path, and is not found: no key
+		{"/api/v1/bundles/" + slugOps + "/concepts/" + journalMarked},             // asked without the suffix a file has: the key is the stored one
+		{"/api/v1/bundles/" + slugOps + "/concepts/a/.md.md"},                     // a path that hides a segment: not found, and no key
+		{"/api/v1/bundles/" + slugOps + "/concepts/dir/one.md/"},                  // a slash at the end names the file whose path carries one: the key ends in .md
+		{"/api/v1/bundles/" + slugOps + "/concepts/dir/one.md/versions/999"},      // a concept asked for under another's path: not found, and no key
+		{"/api/admin/bundles/" + slugOps + "/concepts/sk-capsa-" + journalMarked}, // a token's value as the path: no concept, and nothing of it kept
 	}
 	readStatus := make([]int, len(reads))
-	readTarget := []string{key, "nope/" + journalMarked, "", slugOps + "/" + journalMarked + ".md/versions"}
+	readTarget := []string{key, "", "", "", key, "", slugOps + "/dir/one.md", "", ""}
 	for i, c := range reads {
 		readStatus[i] = call(t, h, http.MethodGet, c.path, admin, "").status
 	}
@@ -66,7 +78,7 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	require.Equal(t, http.StatusOK, second.status)
 	var page journalView
 	require.NoError(t, json.Unmarshal([]byte(second.raw), &page))
-	require.Len(t, page.Journal, 11, "eleven calls, and the journal's own read among none")
+	require.Len(t, page.Journal, 19, "nineteen calls, and the journal's own read among none")
 	want := []struct {
 		name, bundle, target, status, actor string
 	}{
@@ -95,12 +107,21 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusOK, readStatus[0])
 	assert.Equal(t, http.StatusNotFound, readStatus[1], "a bundle that is not there answers 404")
-	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", page.Journal[len(want)+len(client)].Name, "the other door's row names its own pattern")
+	// The two refused writes and the stored concept are three rows, the writes without a key.
+	for i := 7; i < 10; i++ {
+		assert.Empty(t, page.Journal[i].Target, "row %d: a write keeps none", i)
+	}
+	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", page.Journal[len(want)+len(client)+3].Name, "the other door's row names its own pattern")
 	for i := range reads {
-		row := page.Journal[len(want)+len(client)+i]
+		row := page.Journal[len(want)+len(client)+3+i]
 		assert.Equal(t, readTarget[i], row.Target, "read %d: %s", i, reads[i].path)
 		assert.Equal(t, strconv.Itoa(readStatus[i]), row.Status, "read %d", i)
 	}
+	assert.Equal(t, http.StatusOK, readStatus[4], "asked without the suffix: found")
+	assert.Equal(t, http.StatusOK, readStatus[6], "a slash at the end: found")
+	assert.Equal(t, http.StatusNotFound, readStatus[5], "a path that hides a segment: 404")
+	assert.Equal(t, http.StatusNotFound, readStatus[7], "a concept asked for under another's path: 404")
+	assert.Equal(t, http.StatusNotFound, readStatus[8], "a token's value as the path: 404")
 	// With the keys of the gets taken out, a concept's path and a query are in no column.
 	for i := range page.Journal {
 		page.Journal[i].Target = ""
@@ -126,7 +147,7 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	// The filters, and a kind that is neither a tool's nor a route's.
 	narrow := call(t, h, http.MethodGet, "/api/admin/journal?since=0&kind=api&bundle=ops", admin, "")
 	require.NoError(t, json.Unmarshal([]byte(narrow.raw), &page))
-	assert.Len(t, page.Journal, 6, "every call that names the bundle, the reads of the concept among them")
+	assert.Len(t, page.Journal, 14, "every call that names the bundle, the reads of the concept among them")
 	assert.Equal(t, http.StatusBadRequest, call(t, h, http.MethodGet, "/api/admin/journal?kind=other", admin, "").status)
 
 	// 401 without credentials, 403 without the scope and to a restricted token.

@@ -52,21 +52,17 @@ func (s *Service) Journal(ctx context.Context, e store.JournalEntry) { //nolint:
 // JournalLost is how many rows of the journal this process could not write.
 func (s *Service) JournalLost() int64 { return s.journalLost.Load() }
 
-// JournalTarget is the key of the concept a call reads — `slug/path`, as the query log's hit keys spell it —
-// for a tool or a route that reads one concept, and empty when the call keeps none: the slug is not a slug, or
-// the path comes to nothing a concept may have (ValidatePath's rule), whatever the client sent. The path is
-// spelled as the read asks for it: a read asks the store for NormalizePath's, and the key is that. A concept
-// that is not stored keeps its key: the row's status says the answer. The one rule, read by the recorder of
-// each door.
-func JournalTarget(slug, conceptPath string) string {
-	if !ValidSlug(slug) {
+// JournalTarget is the key of the concept a read found — `slug/path`, as the query log's hit keys spell it —
+// for a tool or a route that reads one concept, and empty when the read found none: read from the view the
+// service's read answered, never from a text a client sent. The bundle is the store's slug and the path the
+// concept's as it is stored — a concept asked for under another spelling keeps the key it is stored under —
+// and a read that found no concept answers no view: a concept that is not stored, a refused path and a bundle
+// the token may not read write none. The one rule, read by the recorder of each door.
+func JournalTarget(v *ConceptView) string {
+	if v == nil || !ValidSlug(v.Bundle) || v.Path == "" {
 		return ""
 	}
-	p := NormalizePath(conceptPath)
-	if ValidatePath(p) != nil {
-		return ""
-	}
-	return slug + "/" + p
+	return v.Bundle + "/" + v.Path
 }
 
 // journalPageIn reads one page through a filter and sets where the next one starts.
