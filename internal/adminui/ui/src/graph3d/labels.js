@@ -58,14 +58,15 @@ const constellationBoxes = (c) => {
 // links — the most linked first — and what is lit: the hovered star, the
 // selected one and its neighbours, and the search's matches; dim marks every
 // star drawn under a half. measure gives a title's width; card is the hovered
-// star's box when one is hovered. It
+// star's box when one is hovered. pinned is a star named whatever dims it —
+// the opened star at one hop or two. It
 // answers the labels that stand, in their order of claim, and the card's
 // place. A star behind the camera is nowhere. constellations are the
 // communities as the canvas sees them — their hub, their outermost star's
 // x, y and radius, the linked centre's x and y, the radius of the community,
 // the distance of the star and the width of the name — the biggest first;
 // their labels come last, at rest alone.
-export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, dim = null, width, height, measure, card = null, constellations = [] }) {
+export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, dim = null, pinned = -1, width, height, measure, card = null, constellations = [] }) {
   const taken = []
   let box = null
   if (hovered >= 0 && card && screen[hovered * 4 + 3] > 0) {
@@ -75,9 +76,10 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
   const labels = []
   const named = new Uint8Array(screen.length / 4)
   const placed = [] // the stars a label stands on
-  // claim names a star: lead is the most linked, which no crowd keeps unnamed.
-  const claim = (i, kind, lead = false) => {
-    if (i < 0 || named[i] || (match && !match[i]) || (dim && dim[i])) return
+  // claim names a star: lead is the most linked, which no crowd keeps unnamed;
+  // whatever says a dimmed star is named all the same.
+  const claim = (i, kind, lead = false, whatever = false) => {
+    if (i < 0 || named[i] || (!whatever && ((match && !match[i]) || (dim && dim[i])))) return
     const o = i * 4
     if (!(screen[o + 3] > 0) || screen[o + 2] < LABEL_MIN) return
     if (kind === 'hub' && !lead && placed.some((j) => Math.hypot(screen[j * 4] - screen[o], screen[j * 4 + 1] - screen[o + 1]) < LABEL_HEIGHT)) return
@@ -96,7 +98,7 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
     }
   }
   if (selected >= 0) {
-    claim(selected, 'kin')
+    claim(selected, 'kin', false, selected === pinned)
     for (const j of kin) claim(j, 'kin')
   }
   if (hovered < 0 && selected < 0)

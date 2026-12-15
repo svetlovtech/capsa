@@ -59,6 +59,17 @@ export function lightOf(n, pairs, { selected = -1, hops = 0, chosen = null } = {
   return light
 }
 
+// lightAt is what a star is drawn at in the 3D view: the search's share and
+// the choice's multiplied — and, while a choice lights the canvas (the hops of
+// an opened star, a constellation chosen), the choice's share alone where it
+// is the more. The query that found a star stands after its pick, and the
+// search dims what the choice leaves, never the choice's own.
+export const lightAt = (bySearch, byChoice, kept) => Math.max(bySearch * byChoice, kept ? byChoice : 0)
+
+// alightOf says whether a star is alight on the flat Map — the same rule: at
+// a half or more, by the search or by the choice that lights the canvas.
+export const alightOf = (matched, light, picked) => light >= 0.5 && (matched || picked)
+
 // The trail is the stars opened in turn, as a browser keeps its history: the
 // paths in their order and a cursor. It is a value — every step answers a
 // new one, and a step that opens nothing answers the same.

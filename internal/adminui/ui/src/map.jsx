@@ -24,7 +24,7 @@ import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
-import { HOPS, lightOf, matchesOf, newTrail, placeSearch, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
+import { HOPS, alightOf, lightOf, matchesOf, newTrail, placeSearch, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
 const CONSTELLATION_IN_LEGEND = 3 // the names the legend carries: the three biggest; the rest are counted
 import { communitiesOf } from './graph3d/communities.js'
@@ -66,10 +66,13 @@ export function drawMap(canvas, m) {
   const muted = tokenOf(canvas, '--color-muted')
   const border = tokenOf(canvas, '--color-border-strong')
   const { surface, accent } = paint
-  const { nodes, ends, nearLines, pos, view, match, light, hovered, selected, near, sky } = m
-  // A star is alight when the search lights it at a half or more.
+  const { nodes, ends, nearLines, pos, view, match, light, picked, hovered, selected, near, sky } = m
+  // A star is alight when the search lights it at a half or more — or, while
+  // a choice lights the canvas (the hops of an opened star, a constellation
+  // chosen), whenever the choice does: the search dims what the choice
+  // leaves, never the choice's own, as the 3D view lights them.
   const at = (i) => (light ? light[i] : 1)
-  const alight = (i) => Boolean(match[i]) && at(i) >= 0.5
+  const alight = (i) => alightOf(Boolean(match[i]), at(i), picked)
   const sx = (i) => pos.x[i] * view.k + view.tx
   const sy = (i) => pos.y[i] * view.k + view.ty
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -114,7 +117,7 @@ export function drawMap(canvas, m) {
     const r = radiusOf(n)
     const X = sx(i)
     const Y = sy(i)
-    ctx.globalAlpha = match[i] ? at(i) : 0.12
+    ctx.globalAlpha = match[i] || alight(i) ? at(i) : 0.12
     drawStar(ctx, n, X, Y, r, paint)
     if (RING.has(n.trust_tier)) {
       ctx.lineWidth = 1.25
@@ -639,6 +642,9 @@ function StarMap({ slug }) {
         engine.match(now.match)
         engine.select(now.selected)
         engine.hops(now.hops)
+        // A star the address names on load is flown to when the graph comes to
+        // rest: the flight is kept for it, as for a star opened while it assembles.
+        if (placeRef.current.star) flyTo(placeRef.current.star)
         syncMotion()
         preference.addEventListener('change', syncMotion)
         engine.untie = () => preference.removeEventListener('change', syncMotion)
@@ -796,7 +802,7 @@ function StarMap({ slug }) {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !layout || three || nodes.length !== layout.x.length) return
-    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, light, hovered, selected: selectedIndex, sky })
+    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, light, picked: hops > 0 || Boolean(constellation), hovered, selected: selectedIndex, sky })
   })
 
   // The wheel zooms about the pointer; a passive listener cannot keep the
@@ -965,9 +971,11 @@ function StarMap({ slug }) {
     setConstellation(g)
     scene.current?.frame?.([...g.stars])
   }
+  // clearConstellation clears a constellation chosen; the camera returns to the
+  // whole galaxy then alone — `All` with none chosen moves nothing.
   const clearConstellation = () => {
+    if (constellationRef.current && three) scene.current?.fit()
     setConstellation(null)
-    if (three) scene.current?.fit()
   }
   const chooseHops = (k) => {
     writePlace({ hop: k })

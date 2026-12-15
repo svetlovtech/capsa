@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MATCHES, keptPlace, lightOf, matchesOf, newTrail, placeSearch, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
+import { MATCHES, alightOf, keptPlace, lightAt, lightOf, matchesOf, newTrail, placeSearch, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
 
 const star = (path, title, links = 0, type = 'Concept') => ({ path, title, type, links_in: links, links_out: 0 })
 // Twelve stars: three whose title or path holds «deploy», two of them linked alike.
@@ -90,4 +90,16 @@ test('a flight frames a star and its one-hop neighbours; an opened star lights i
   assert.deepEqual(at(lightOf(8, pairs, { selected: 1, hops: 2 })), [1, 1, 1, 0.5, 0.1, 0.1, 0.1, 0.1])
   assert.deepEqual(at(lightOf(8, pairs, { selected: 7, hops: 1 })), [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 1], 'a star alone lights itself')
   assert.deepEqual(at(lightOf(8, pairs, { chosen: [5, 6] })), [0.1, 0.1, 0.1, 0.1, 0.1, 1, 1, 0.1], 'a constellation chosen lights its stars')
+  // The query that found a star stands after its pick: the choice's light is
+  // not cut by the search, in the 3D view and on the flat Map alike.
+  assert.equal(lightAt(0.1, 1, true), 1, 'a neighbour the search does not match is lit at the hops')
+  assert.equal(lightAt(0.1, 0.5, true), 0.5, 'the second ring keeps its half')
+  assert.equal(lightAt(0.1, 0.1, true), 0.1, 'outside the lit set the search and the choice agree')
+  assert.equal(lightAt(0.1, 1, false), 0.1, 'with nothing chosen the search rules')
+  assert.equal(lightAt(1, 1, false), 1)
+  assert.equal(alightOf(false, 1, true), true)
+  assert.equal(alightOf(true, 0.5, false), true, 'a match at a half is alight')
+  assert.equal(alightOf(false, 0.5, true), true)
+  assert.equal(alightOf(false, 0.1, true), false)
+  assert.equal(alightOf(false, 1, false), false, 'the search dims a star it does not match when nothing is chosen')
 })

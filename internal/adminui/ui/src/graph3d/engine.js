@@ -26,6 +26,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
 import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
+import { lightAt } from './explore.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
@@ -57,6 +58,12 @@ export function lineFade(len, spread) {
   return Math.max(LINE_FADE.to, 1 - ((at - LINE_FADE.from) * (1 - LINE_FADE.to)) / (1 - LINE_FADE.from))
 }
 
+// The quad a star is drawn in follows its light: a lit star keeps its radius
+// and its halo; one at a half — the second ring at two hops — is two thirds of
+// its radius with half its halo; one outside the lit set is a third of its
+// radius and has no halo — a point, not a disc, so near the camera it does not
+// cover the lit neighbourhood. The hover's dim and the search's take the same
+// rule: both write the light.
 const VERTEX = /* glsl */ `
 attribute vec3 iPos;
 attribute vec3 iColor;
@@ -70,8 +77,9 @@ varying float vFlag;
 varying float vLit;
 varying float vDim;
 void main() {
+  float size = iLit >= 0.8 ? 1.0 : iLit >= 0.3 ? 0.6667 : 0.3333;
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
-  mv.xy += position.xy * iSize * ${QUAD};
+  mv.xy += position.xy * iSize * ${QUAD} * size;
   gl_Position = projectionMatrix * mv;
   vUv = position.xy * ${QUAD};
   vColor = iColor;
@@ -97,7 +105,7 @@ void main() {
   float body = mix(edge, edge * smoothstep(0.55, 0.66, d), hollow);
   float light = 1.0 - smoothstep(0.0, 0.7, d);
   vec3 col = mix(vColor, vec3(1.0), 0.5 * light * (1.0 - hollow)) * (1.0 + 0.5 * light);
-  float halo = exp(-d * d * 1.8) * (1.0 - edge) * (1.0 - hollow);
+  float halo = exp(-d * d * 1.8) * (1.0 - edge) * (1.0 - hollow) * (vLit >= 0.8 ? 1.0 : vLit >= 0.3 ? 0.5 : 0.0);
   float r = 1.0 + 0.12 * uPulse;
   float rings = max(trust * band(d, 1.28, 1.34), sel * band(d * r, 1.5, 1.6));
   float k = mix(0.1, 1.0, vLit) * vDim;
@@ -353,7 +361,9 @@ export function createGraph(canvas, layer, options) {
       if (!(screen[o + 3] > 0)) continue
       seen.push({ hub: h.group.hub, id: h.group.id, size: h.group.size, x: screen[o], y: screen[o + 1], r: screen[o + 2], cx: centrePlace[0], cy: centrePlace[1], rad: h.place[2], d: screen[o + 3], w: measure(`${name(h.group)} · ${h.group.size}`, body) + 8 })
     }
-    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, dim, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
+    // An opened star is named whatever dims it — by a search whose query
+    // stands after a pick of the finder, as after a walk of the trail.
+    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, dim, pinned: hops > 0 ? selected : -1, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
     if (box) {
       // The card is one box of three lines: the title, the path and the facts.
       if (!spans[0]) {
@@ -422,7 +432,10 @@ export function createGraph(canvas, layer, options) {
   const picked = () => hovered < 0 && Boolean(chosen)
   // relight says at what each star and each line is drawn: the search's
   // matches, the hover's neighbourhood, the selection's ring, the hops of an
-  // opened star, and a line's length against the graph's spread. Called on a
+  // opened star, and a line's length against the graph's spread. An opened
+  // star's neighbourhood and a constellation chosen are lit whatever the
+  // search — the query that found a star stands after its pick, and the
+  // search dims what the choice leaves, never the choice's own. Called on a
   // change, never in a frame of its own.
   const relight = () => {
     if (!n) return
@@ -437,11 +450,12 @@ export function createGraph(canvas, layer, options) {
     if (opened() && hops === 2)
       for (const j of kinOf(selected))
         for (const k of kinOf(j)) if (!nbr[k]) ring[k] = 1
+    const kept = opened() || picked()
     const flags = stars.attributes.iFlag.array
     for (let i = 0; i < n; i++) {
       const bySearch = match ? (match[i] ? 1 : 0.1) : 1
       const byChoice = hovered >= 0 ? (nbr[i] ? 1 : 0.1) : chosen ? (chosen[i] ? 1 : 0.1) : opened() ? (nbr[i] ? 1 : ring[i] ? 0.5 : 0.1) : 1
-      lit[i] = bySearch * byChoice
+      lit[i] = lightAt(bySearch, byChoice, kept)
       dim[i] = lit[i] < 0.5 ? 1 : 0
       flags[i] = (nodes[i].status === 'deprecated' ? HOLLOW : 0) | (RING.has(nodes[i].trust_tier) ? TRUST : 0) | (i === selected ? SELECTED : 0)
     }
