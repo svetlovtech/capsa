@@ -12,6 +12,7 @@ export const CLOSEST_FIT = 0.08 // the nearest the wheel brings the camera
 export const FARTHEST_FIT = 3 // and the farthest it takes it
 export const FRAMED = 0.75 // the part of the canvas's smaller dimension the linked stars fill at rest
 export const VIEW_ELEVATION = Math.PI / 6 // at rest the camera stands a third of the way up from the plane
+export const LONE = 0.1 // a star with no line is framed alone, as a ball of this share of the graph's spread
 const FLOOR = 12 // a star's reach on the canvas, in pixels, when it is smaller
 const FLOOR_TOUCH = 9 // the same under a finger
 
@@ -161,6 +162,19 @@ export function framedDistance(radius, width, height, fov = FOV, framed = FRAMED
   return (Math.max(radius, 1) * (height / Math.max(1, Math.min(width, height)))) / (half * framed)
 }
 
+// hazeLight is what a haze is drawn at, as its vertex shader says: the light
+// it has at the rest view — the depth it stands at from the camera's place
+// there — whole beyond half the fitted distance and as the square nearer; and
+// nearer than its rest place, the share of it by the square of the depths:
+// the quad covers more of the stage, and its light is spread over it, never
+// grown. At the rest view the two depths are one and the light is as it was.
+export function hazeLight(depth, rest, fit) {
+  const atRest = Math.min(1, Math.max(0.35, 1.3 - (0.5 * rest) / fit))
+  const atHand = Math.min(1, Math.max(0, rest / (0.5 * fit)))
+  const nearer = Math.min(1, Math.max(0, depth / Math.max(rest, 1e-6)))
+  return atRest * atHand * atHand * nearer * nearer
+}
+
 // limitsOf are the camera's near and far planes, and the nearest and the
 // farthest the controls bring it, about the fitted distance.
 export const limitsOf = (fit) => ({
@@ -190,6 +204,19 @@ export function starAt(screen, x, y, lit, touch = false) {
     }
   }
   return best
+}
+
+// How long the camera takes to glide to a star, and how far the wheel and
+// the keys may take it.
+export const GLIDE_MS = 700
+
+// glideStep is where a glide stands at the share `t` of its span: eased in
+// and out — a cubic that leaves its start and reaches its end with no speed,
+// the same from either end. 0 is the start and 1 the end; a share out of the
+// span is the nearer end.
+export function glideStep(t) {
+  const x = Math.max(0, Math.min(1, t))
+  return x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2
 }
 
 // moveOf is what a key of the canvas does. An arrow is a drag of `step`
