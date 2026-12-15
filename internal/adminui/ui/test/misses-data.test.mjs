@@ -130,6 +130,11 @@ test('the keep reads the file and a case by identifiers: no address carries the 
 test('the headings of a file are its ATX headings as the keep accepts a section: a fence’s hashes and the frontmatter left out', () => {
   const file = ['---', 'type: Concept', 'title: Rollback', '---', '', 'Intro', '', '# Care #', '## Descaling', '```', '# not a heading', '```', '###Step', 'Nope', '#### Flush the lines ####'].join('\n')
   assert.deepEqual(headingsOf(file), ['Care', 'Descaling', 'Flush the lines'])
+  // The frontmatter runs from its opening delimiter to the closing one: a `#` line inside it is not a heading.
+  assert.deepEqual(headingsOf(['---', '# Internal note', 'type: Concept', '---', '# Actual'].join('\n')), ['Actual'], 'the opening delimiter is not the closing one')
+  // A fence is closed by its own marker alone, wherever the spaces stand before it.
+  assert.deepEqual(headingsOf(['# Before', '```', '~~~', '# Fake', '  ```', '# After'].join('\n')), ['Before', 'After'], 'another marker does not close a fence')
+  assert.deepEqual(headingsOf(['  ~~~', '# Fake', '~~~', '# After'].join('\n')), ['After'], 'a fence opened after spaces')
   assert.deepEqual(headingsOf('no heading at all'), [])
   assert.deepEqual(headingsOf(''), [])
   assert.deepEqual(headingsOf(undefined), [])

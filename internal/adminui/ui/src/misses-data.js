@@ -146,20 +146,25 @@ export function caseUrl(id) {
 const ATX = /^(#{1,6})([ \t].*)$/
 const CLOSING = /[ \t]+#+$/
 
-// headingsOf is a body's ATX headings, in order, as a keep accepts a section: a code fence keeps its `#`
-// lines, a leading frontmatter is left out, and a closing run of hashes is not the title's.
+// headingsOf is a file's ATX headings, in order, as a keep accepts a section: the leading frontmatter is left
+// out — the service judges the body alone —, a code fence keeps its `#` lines and is closed by its own marker
+// alone, as the service reads it, and a closing run of hashes is not the title's.
 export function headingsOf(content) {
   const lines = String(content || '').split(/\r\n|\n|\r/)
   const out = []
-  let fence = false
-  let front = lines[0] === '---'
-  for (const line of lines) {
-    if (front) {
-      if (line === '---') front = false
+  let fence = ''
+  // A file that opens with a delimiter carries frontmatter: it ends at the next delimiter line, and the
+  // headings are read after it.
+  let frontmatter = lines[0] === '---'
+  for (const [i, line] of lines.entries()) {
+    if (frontmatter) {
+      if (i > 0 && line === '---') frontmatter = false
       continue
     }
-    if (/^(```|~~~)/.test(line)) {
-      fence = !fence
+    const trimmed = line.replace(/^[ ]+/, '')
+    if (/^(```|~~~)/.test(trimmed)) {
+      if (!fence) fence = trimmed.slice(0, 3)
+      else if (trimmed.startsWith(fence)) fence = ''
       continue
     }
     const m = !fence && ATX.exec(line)

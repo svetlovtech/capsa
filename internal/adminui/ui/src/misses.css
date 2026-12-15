@@ -240,6 +240,11 @@ a.miss-bundle:focus-visible {
   min-height: calc(8 * 2.25em);
 }
 
+/* A native select is as wide as its longest option: a long heading would widen the dialog. */
+.case-section {
+  width: 100%;
+}
+
 .case-picker,
 .case-section {
   min-height: 36px;
