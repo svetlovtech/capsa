@@ -7,12 +7,13 @@
 // Every string of the API is a text node; nothing here reaches for an HTML
 // sink. A write goes through the editor's path alone: the content with the
 // version the screen opened, a 409 answered with its two ways out.
-import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { icon } from './icons.jsx'
 import { api, ApiError } from './api.js'
 import { isAdmin, levelOn, mayUse, NO_BASE, notGiven, refused } from './access.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { byStatus, byType, foldersOf } from './glance-data.js'
+import { asksSuccession, chainLine, stopLine, successionURL } from './succession-data.js'
 import { targetOf } from './logs.jsx'
 import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
@@ -702,9 +703,48 @@ function Versions({ slug, view, onSaved, may }) {
   )
 }
 
+// Succession is the line of a deprecated concept's facts: the way into the
+// successor the walk reached — with the chain in one line when it is longer,
+// the nearest concepts first — or the sentence of a walk that stopped, saying
+// which and why. A concept the line names is a link, and every string of the
+// answer is a text node. A read that waits or fails is said as the reader
+// says any other.
+function Succession({ slug, read }) {
+  if (read.error) return <Failure error={read.error} onRetry={read.reload} />
+  if (!read.data) return <Loading what="the succession" />
+  const answer = read.data
+  const to = (p) => (
+    <Link key={p} to={browseTo(slug, p)}>
+      {p}
+    </Link>
+  )
+  const said = (parts) =>
+    parts.map((part, i) => (part.path === undefined ? <Fragment key={i}>{part.text}</Fragment> : <Fragment key={i}>{to(part.path)}</Fragment>))
+  const stop = stopLine(answer)
+  if (stop) return <>{said(stop)}</>
+  if (!answer.successor) return null
+  const chain = chainLine(answer)
+  if (!chain) return to(answer.successor.path)
+  return (
+    <>
+      {to(answer.successor.path)}
+      <span className="muted">
+        {' '}
+        via {chain.via.map((p, i) => (
+          <Fragment key={p}>
+            {i > 0 && ' → '}
+            {to(p)}
+          </Fragment>
+        ))}
+        {chain.more > 0 && ` and ${chain.more} more`}
+      </span>
+    </>
+  )
+}
+
 // Facts are a concept's own: its type, status, trust, version, tags, the
 // concepts it links to, and — a task — its lease as data.
-function Facts({ view, lease, leaseError }) {
+function Facts({ view, lease, leaseError, slug, succession }) {
   const file = splitFile(view.content)
   return (
     <dl className="doc-facts">
@@ -716,8 +756,15 @@ function Facts({ view, lease, leaseError }) {
       <dd>
         <Chip status={view.status} type={view.type} />
         {view.stale && <span className="muted"> · stale</span>}
-        {view.superseded_by && <span className="muted"> · superseded by {view.superseded_by}</span>}
       </dd>
+      {view.status === 'deprecated' && (
+        <>
+          <dt>Superseded by</dt>
+          <dd>
+            <Succession slug={slug} read={succession} />
+          </dd>
+        </>
+      )}
       <dt>Trust tier</dt>
       <dd>{view.trust_tier || '—'}</dd>
       <dt>Version</dt>
@@ -846,6 +893,9 @@ function WalkerLine({ place, slug }) {
 function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSaved, notice, may, why }) {
   const q = useFetch(`${apiBase(slug)}/concepts/${encPath(path)}`, refreshKey)
   const lease = useFetch(q.data?.type === 'Task' ? `${apiBase(slug)}/lease/${encPath(path)}` : null)
+  // A deprecated concept's facts read its succession: the walk to what
+  // replaces it. A current concept asks for none — it gains nothing.
+  const succession = useFetch(q.data && asksSuccession(q.data) ? successionURL(slug, q.data.path) : null)
   const [mode, setMode] = useState('read')
   useEffect(() => setMode('read'), [path])
   // The list the concept was opened from is read on the first render, and
@@ -911,7 +961,7 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
       {!may && <p className="state">{why}</p>}
       {place && <WalkerLine place={place} slug={slug} />}
       {notice && <Alert tone="info">{notice}</Alert>}
-      <Facts view={view} lease={lease.data} leaseError={lease.error} />
+      <Facts view={view} lease={lease.data} leaseError={lease.error} slug={slug} succession={succession} />
       {mode === 'raw' ? <pre className="raw mono">{view.content}</pre> : <Reader body={file.body} source={view.source} slug={slug} path={view.path} title={view.title} />}
       {mode === 'read' && file.frontmatter.trim() && <Frontmatter raw={file.frontmatter} />}
       <Chunks slug={slug} path={view.path} />

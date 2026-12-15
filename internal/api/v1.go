@@ -227,6 +227,7 @@ func (h *Handler) routes() []route {
 		both("GET", "/bundles/{slug}/versions/{path...}", store.ScopeRead, h.listVersions, &opDoc{summary: "A concept's versions, newest first", kind: kindConcepts, answer: reflect.TypeFor[*service.VersionPage](),
 			query: []queryDoc{{"before", typeInteger, "the lowest version the last page showed"}, {paramLimit, typeInteger, defaultPageDoc}}}),
 		both("GET", "/bundles/{slug}/version/{n}/{path...}", store.ScopeRead, h.getVersion, &opDoc{summary: "One version of a concept, as it was written", kind: kindConcepts, answer: reflect.TypeFor[*store.Version]()}),
+		both("GET", "/bundles/{slug}/succession/{path...}", store.ScopeRead, h.getSuccession, &opDoc{summary: "A concept's succession: the walk over superseded_by to what replaces it, or the stop that ended it", kind: kindConcepts, answer: reflect.TypeFor[*service.Succession]()}),
 		both("GET", "/bundles/{slug}/chunks/{path...}", store.ScopeRead, h.listChunks, &opDoc{summary: "A concept's chunks in ordinal order", kind: kindConcepts, answer: reflect.TypeFor[*service.ChunkPage](),
 			query: []queryDoc{{"after", typeInteger, "the last ordinal the previous page showed"}, {paramLimit, typeInteger, defaultPageDoc}}}),
 		consoleOnly("GET", "/bundles/{slug}/lease/{path...}", store.ScopeRead, h.getLease),

@@ -281,6 +281,20 @@ server parsed the frontmatter; the console reads no key of a file — so the
 door of files is the reader's one request: «Try again» asks it again, and its
 401 ends the session as on every route.
 
+**«Superseded by»** (`browse.jsx`, `Succession`; `succession-data.js`). The
+facts of a deprecated concept carry a line of their own: the way into the
+successor the walk over `superseded_by` reached — a link, and the chain in one
+line when it is longer («via …», the three concepts nearest the one read) — or
+the sentence of a walk that stopped, saying which and why: a concept the
+session is not given, a replacement no longer in the base, one outside current
+knowledge, a cycle — from the concept the chain repeats, the way into it left
+out —, two ways — alternatives, naming the concept that named them —, or the
+limit of the walk — which says that the walk could not tell a unique
+successor, never that the chain is longer than it read.
+Every string of the answer is a text node and every concept the line names is a
+link; a read that waits or fails is said in the line, at the cell's size, as
+the reader says any other. A current concept gains nothing.
+
 **Memory — Graph** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.
 
