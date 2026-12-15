@@ -230,6 +230,7 @@
 }
 
 .map-index summary {
+  padding: var(--space-2) 0;
   color: var(--color-muted);
   font-size: var(--type-body);
   cursor: pointer;
