@@ -202,6 +202,7 @@ export function newFrame(model) {
 export function resetFrame(model, frame, k) {
   const { nodes, events, born } = model
   const { visible, version, written, counts } = frame
+  frame.hollow.fill(0)
   written.fill(-1)
   counts.writes = counts.searches = counts.empty = 0
   for (let i = 0; i < nodes.length; i++) {
@@ -242,4 +243,31 @@ export const hitAlpha = (j, n) => 0.95 - 0.55 * rank(j, n)
 
 export function frameAt(model, k) {
   return resetFrame(model, newFrame(model), k)
+}
+
+// Preserve even a single empty search in a busy column. Other columns
+// show the most frequent kind. Only the index lists grow with the log.
+export function eventStrip(events) {
+  const n = Math.min(events.length, 160)
+  const misses = []
+  const bars = Array.from({ length: n }, (_, k) => {
+    let writes = 0
+    let searches = 0
+    let empty = false
+    const end = Math.floor((k + 1) * events.length / n)
+    for (let i = Math.floor(k * events.length / n); i < end; i++) {
+      const e = events[i]
+      if (e.kind === 'search') {
+        searches++
+        if (!e.results) {
+          empty = true
+          misses.push(i)
+        }
+      } else if (e.kind === 'write' || e.kind === 'delete') writes++
+    }
+    if (empty) return 'empty'
+    if (searches > writes) return 'search'
+    return writes ? 'write' : 'other'
+  })
+  return { bars, misses }
 }
