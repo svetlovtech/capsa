@@ -141,7 +141,11 @@ test('a galaxy arrives and lands: its rest is told at the landing, any input lan
   assert.match(engine, /options\.onPhase\('rest'\)\n    wake\(\)\n    reportTurn\(\)\n  \}/)
   // Nothing in a frame's path is made: the arrays of a graph are made once — the arrival's two at its rest, the breathing's two with the graph — and the field's one at a load.
   assert.match(engine, /if \(!lag \|\| lag\.length !== n\) \{\n      start = new Float32Array\(n \* 3\)\n      lag = new Float32Array\(n\)\n    \}/)
-  assert.match(engine, /glow = new Float32Array\(n\)\.fill\(1\)\n    named = new Int32Array\(n\)/)
+  assert.match(engine, /glow = new Float32Array\(n\)\.fill\(1\)\n    labelled = new Int32Array\(n\)/)
+  // The stars a label stands on are kept under a name of their own: relabel names a star `named` — a number —, and an array of
+  // that name was shadowed there and threw at every landing in a browser, where no test of the source could see it.
+  assert.match(engine, /for \(const l of labels\) if \(l\.i !== undefined\) labelled\[namedCount\+\+\] = l\.i/)
+  assert.doesNotMatch(engine, /named\[/, 'nothing is indexed under the name relabel gives a star')
   assert.match(engine, /const fieldArray = new Float32Array\(FIELD_POINTS \* 3\)/)
   assert.match(engine, /stars\.setAttribute\('iGlow', new THREE\.InstancedBufferAttribute\(glow, 1\)\)/)
   assert.match(engine, /glow\.set\(draw\.glow\) \/\/ the halos at the page\'s own: a frame writes the breathing again/)

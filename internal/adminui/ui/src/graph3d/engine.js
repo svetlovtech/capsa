@@ -394,7 +394,7 @@ export function createGraph(canvas, layer, options) {
   let start = null // where each star begins its travel, x y and z: made once for a graph
   let lag = null // when each star's travel begins, in milliseconds: made once for a graph
   let glow = null // what each star's halo is drawn at: the page's glow by the breathing of a named star
-  let named = null // the stars a label stands on: breathed while frames are drawn
+  let labelled = null // the stars a label stands on: breathed while frames are drawn
   let namedCount = 0
   let driftAt = 0 // the clock of the last frame drawn: the sky turns between two of them
   let driftDeg = 0 // how far the sky's dome has turned, in degrees
@@ -557,9 +557,9 @@ export function createGraph(canvas, layer, options) {
     for (let k = used; k < spans.length; k++) hide(k)
     // The stars a label stands on breathe while frames are drawn; one that
     // lost its label stands at its own glow again. The next frame writes both.
-    if (glow) for (let k = 0; k < namedCount; k++) glow[named[k]] = draw.glow[named[k]]
+    if (glow) for (let k = 0; k < namedCount; k++) glow[labelled[k]] = draw.glow[labelled[k]]
     namedCount = 0
-    for (const l of labels) if (l.i !== undefined) named[namedCount++] = l.i
+    for (const l of labels) if (l.i !== undefined) labelled[namedCount++] = l.i
     if (glow) stars.attributes.iGlow.needsUpdate = true
   }
   // kinOf is a star's neighbours over the lines on the canvas.
@@ -813,7 +813,7 @@ export function createGraph(canvas, layer, options) {
   const breathe = (t) => {
     if (!namedCount || !glow) return
     for (let k = 0; k < namedCount; k++) {
-      const i = named[k]
+      const i = labelled[k]
       glow[i] = draw.glow[i] * breath(i, n, t, motionOn)
     }
     stars.attributes.iGlow.needsUpdate = true
@@ -1123,9 +1123,9 @@ export function createGraph(canvas, layer, options) {
     // into by out.state. And the effects' objects over the graph's arrays,
     // out of the drawing until something stands in them.
     draw = { seen: new Float32Array(n).fill(1), grow: new Float32Array(n).fill(1), glow: new Float32Array(n).fill(1), warm: new Float32Array(n) }
-    // The halo each star is drawn at is the page's glow (draw.glow) by the breathing of a named star, written while frames are drawn; and the stars a label stands on, at most n.
+    // The halo each star is drawn at is the page's glow (draw.glow) by the breathing of a named star, written while frames are drawn; and the stars a label stands on, at most n. Its name is not `named`: relabel has a star of its own so called, and a name shadowed there threw at every landing.
     glow = new Float32Array(n).fill(1)
-    named = new Int32Array(n)
+    labelled = new Int32Array(n)
     start = null // the arrival's arrays are made at the rest, once for a graph
     lag = null
     stars.setAttribute('iSeen', new THREE.InstancedBufferAttribute(draw.seen, 1))
