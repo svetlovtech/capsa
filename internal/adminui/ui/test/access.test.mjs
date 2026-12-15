@@ -26,9 +26,9 @@ const sections = [
   { path: '/', label: 'Today' },
   { path: '/search', label: 'Search' },
   { path: '/browse', label: 'Memory', screens: [{ path: '/browse' }, { path: '/map' }, { path: '/hygiene' }] },
-  { path: '/board', label: 'Tasks' },
+  { path: '/board', label: 'Tasks', plugin: 'tasks' },
   { path: '/logs', label: 'Activity', screens: [{ path: '/logs' }, { path: '/pulse' }, { path: '/replay' }, { path: '/journal' }] },
-  { path: '/state', label: 'System', screens: [{ path: '/state' }, { path: '/tokens' }] },
+  { path: '/state', label: 'System', screens: [{ path: '/state' }, { path: '/tokens' }, { path: '/users' }, { path: '/plugins' }] },
   { path: '/api', label: 'API' },
 ]
 const groups = [
@@ -37,9 +37,9 @@ const groups = [
   { label: 'Administration', paths: ['/state', '/api'] },
 ]
 
-const admin = { login: 'avery', role: 'admin' }
-const owner = { login: 'blake', role: 'user', bases: [{ slug: 'atlas', level: 'owner' }, { slug: 'boreas', level: 'read' }] }
-const reader = { login: 'casey', role: 'user', bases: [{ slug: 'atlas', level: 'read' }] }
+const admin = { login: 'avery', role: 'admin', plugins: ['tasks'] }
+const owner = { login: 'blake', role: 'user', bases: [{ slug: 'atlas', level: 'owner' }, { slug: 'boreas', level: 'read' }], plugins: ['tasks'] }
+const reader = { login: 'casey', role: 'user', bases: [{ slug: 'atlas', level: 'read' }], plugins: ['tasks'] }
 
 test('an administrator’s rail is every section, in the table’s order', () => {
   assert.deepEqual(
@@ -52,7 +52,7 @@ test('an administrator’s rail is every section, in the table’s order', () =>
 
 test('a user’s rail is the sections in which they work, whatever their level', () => {
   // The level is on a grant, not on the user: an owner's rail is a reader's.
-  for (const me of [owner, reader, { login: 'drew', role: 'user' }]) {
+  for (const me of [owner, reader, { login: 'drew', role: 'user', plugins: ['tasks'] }]) {
     assert.deepEqual(
       sectionsFor(me, sections, groups).map((section) => section.path),
       ['/', '/search', '/browse', '/board', '/logs'],
@@ -63,17 +63,40 @@ test('a user’s rail is the sections in which they work, whatever their level',
   assert.equal(isAdmin(null), false)
 })
 
+test('a section of a plugin that is off is in no rail, and its route lands on the first screen', () => {
+  const off = { ...admin, plugins: [] }
+  const paths = ['/', '/search', '/browse', '/logs', '/state', '/api']
+  assert.deepEqual(sectionsFor(off, sections, groups).map((section) => section.path), paths)
+  assert.equal(landsOn('/board', off, sections, groups), '/', 'the rule that stands: the first screen shown')
+  // A plugin /me does not name at all (an answer without the field) is off alike.
+  const { plugins, ...bare } = admin
+  assert.deepEqual(sectionsFor(bare, sections, groups).map((section) => section.path), paths)
+  // A section of no plugin is never dropped.
+  assert.equal(sectionsFor(off, sections, groups).some((section) => section.path === '/browse'), true)
+})
+
 test('the first screen is the first of the rail: Today for every role', () => {
   assert.equal(firstRoute(admin, sections, groups), '/')
   assert.equal(firstRoute(owner, sections, groups), '/')
 })
 
 test('a route of the Administration is taken to a user’s first screen, and stays an administrator’s', () => {
-  const administration = ['/state', '/tokens', '/api']
+  const administration = ['/state', '/tokens', '/users', '/plugins', '/api']
   for (const route of administration) {
     assert.equal(landsOn(route, admin, sections, groups), route)
     assert.equal(landsOn(route, owner, sections, groups), '/')
     assert.equal(landsOn(route, reader, sections, groups), '/')
+  }
+})
+
+test('the Plugins screen is an administrator’s whatever is on: it stays in the rail with no plugin, and a user never lands on it', () => {
+  const none = { ...admin, plugins: [] }
+  assert.equal(landsOn('/plugins', none, sections, groups), '/plugins')
+  assert.equal(within('/plugins', sectionsFor(none, sections, groups)), true)
+  // A user's rail holds every screen of the Administration's sections for none of them.
+  for (const me of [owner, { ...owner, plugins: [] }]) {
+    assert.equal(landsOn('/plugins', me, sections, groups), '/')
+    assert.equal(within('/plugins', sectionsFor(me, sections, groups)), false)
   }
 })
 

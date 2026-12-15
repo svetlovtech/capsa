@@ -7,6 +7,7 @@ import { Link } from './router.jsx'
 import Misses from './misses.jsx'
 import { targetOf } from './logs.jsx'
 import { PAGE, countsLine, leftOut, rowsOf, totalsOf, workOf } from './open-work.js'
+import { conceptsOf, edgesOf, lineOf } from './home-data.js'
 import { Failure, View, When } from './ui.jsx'
 import './home.css'
 
@@ -42,7 +43,9 @@ function useGet(url) {
 // An unavailable index and an empty one have different remedies.
 function Overview({ status, live, rows }) {
   const s = status.data
-  const concepts = rows.reduce((n, row) => n + row.concepts, 0)
+  const concepts = conceptsOf(rows)
+  // The edges are summed over the rows shown, never kept by the page.
+  const edges = edgesOf(rows)
   const total = s?.chunks_total ?? 0
   const indexed = s?.chunks_indexed ?? 0
   const pct = total ? Math.round(100 * indexed / total) : null
@@ -63,6 +66,10 @@ function Overview({ status, live, rows }) {
               <dd>{count(concepts)}</dd>
             </div>
             <div>
+              <dt><Link to="/map">{icon('edges')}Edges</Link></dt>
+              <dd>{count(edges)}</dd>
+            </div>
+            <div>
               <dt>{icon('activity')}Indexed chunks</dt>
               <dd>{count(indexed)} <small>of {count(total)}</small></dd>
               {pct !== null && <div className="fraction">
@@ -70,6 +77,7 @@ function Overview({ status, live, rows }) {
               </div>}
             </div>
           </dl>
+          <p className="overview-note">An edge is a link from one concept to another. The near edges of meaning are not counted.</p>
           <div className="service-line">
             {live.data && <span className="online">{icon('check')}Server online</span>}
             <Link to="/search">{s.member ? 'Search memory' : s.embeddings ? 'Word and vector search' : 'Word search only'}</Link>
@@ -87,7 +95,7 @@ function Bundles({ rows, admin }) {
     <section className="panel" aria-labelledby="today-bundles">
       <header className="panel-head">
         <h2 id="today-bundles">Knowledge bundles</h2>
-        <Link to="/map" className="text-action">Galaxy{icon('arrow')}</Link>
+        <Link to="/map" className="text-action">Graph{icon('arrow')}</Link>
         <Link to="/browse" className="text-action">Catalogue{icon('arrow')}</Link>
       </header>
       {rows.length === 0 ? (
@@ -101,7 +109,7 @@ function Bundles({ rows, admin }) {
               <Link to={`/browse/${enc(row.slug)}`}>
                 <span className="folder-art">{icon('folder')}</span>
                 <span className="bundle-name">{row.title || row.slug}
-                  <small>{row.title ? row.slug + ' · ' : ''}{count(row.concepts)} {row.concepts === 1 ? 'concept' : 'concepts'}</small>
+                  <small>{row.title ? row.slug + ' · ' : ''}{lineOf(row, count)}</small>
                 </span>
                 <span className="bundle-index">{count(row.indexed)} / {count(row.chunks)}<small>indexed</small></span>
                 {icon('arrow')}

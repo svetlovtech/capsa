@@ -109,6 +109,16 @@
   vertical-align: -1px;
 }
 
+/* A constellation: a haze at the sky's hue on the canvas, named in the legend
+   by its hub and its count of stars. */
+.map-key-haze {
+  background: var(--haze-key);
+}
+/* The line of the constellations begins on its own row, so the keys before it
+   keep theirs and the legend keeps its height: three names are written. */
+.map-constellations {
+  flex-basis: 100%;
+}
 .map-key-draft {
   opacity: 0.45;
 }
@@ -176,10 +186,12 @@
 .replay-canvas,
 .map-legend {
   --star-chroma: 0.11;
+  --haze-key: oklch(0.75 0.13 var(--haze-hue, 200) / 0.55); /* a constellation's swatch, at the base's hue */
   --star-key-l: 0.62;
   --star-stable-l: 0.6;
   --star-draft-l: 0.8;
   --star-gone-l: 0.66;
+  --sky-light-l: 0.955; /* a nebula on a light page: a faint tint just off the page's colour */
 }
 
 .map-canvas {
@@ -197,6 +209,7 @@
     --star-stable-l: 0.74;
     --star-draft-l: 0.52;
     --star-gone-l: 0.62;
+    --sky-light-l: 0; /* on a dark page a nebula is at its own lightness, as the 3D stage's */
   }
 }
 
@@ -379,41 +392,44 @@
   outline-offset: 2px;
 }
 
-/* Keep type hues and trust rings legible on the night sky in either theme. */
-.sky-canvas {
+/* The 3D graph's stage is dark in either theme, as the galaxy's was, and the
+   page's tokens stand around it: a star's lightness and chroma are read here
+   by the scene, and the ice colour is the near edges' there. */
+.graph-canvas {
   --star-stable-l: 0.83;
   --star-draft-l: 0.64;
+  --graph-ice: #cfe6ff;
   --color-raised: var(--poster);
   --color-accent: var(--signal-soft);
   background: var(--poster);
   cursor: grab;
 }
-.sky-canvas:active { cursor: grabbing }
-.map-stage:has(.sky-canvas) { background: var(--poster) }
-.map-stage:has(.sky-canvas) .map-progress { color: var(--poster-ink); background: var(--poster) }
+.graph-canvas:active { cursor: grabbing }
+.map-stage:has(.graph-canvas) { background: var(--poster) }
+.map-stage:has(.graph-canvas) .map-progress { color: var(--poster-ink); background: var(--poster) }
 
 @media (max-width: 760px) {
-  .map-canvas.sky-canvas { height: clamp(310px, 80vw, 460px) }
+  .map-canvas.graph-canvas { height: clamp(310px, 80vw, 460px) }
   .map-bar .map-search { flex-basis: 100% }
   .map-bar .map-zoom { order: 1 }
 }
 
-.map-split:not(:fullscreen) .map-stage:has(.sky-canvas) { align-self: start }
-.sky-picker {
+.map-split:not(:fullscreen) .map-stage:has(.graph-canvas) { align-self: start }
+.graph-picker {
   position: absolute;
   top: var(--space-3);
   left: var(--space-3);
   width: min(17rem, 80%);
   color-scheme: dark;
 }
-.sky-controls {
+.graph-controls {
   position: absolute;
   inset: auto var(--space-3) var(--space-3) auto;
   display: flex;
   gap: var(--space-2);
 }
-.sky-picker,
-.sky-controls button {
+.graph-picker,
+.graph-controls button {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--poster-track);
   border-radius: var(--radius-sm);
@@ -422,8 +438,8 @@
   font-size: var(--type-control);
   cursor: pointer;
 }
-.sky-picker:is(:hover, :focus-visible),
-.sky-controls button:is(:hover, :focus-visible) {
+.graph-picker:is(:hover, :focus-visible),
+.graph-controls button:is(:hover, :focus-visible) {
   border-color: var(--signal-soft);
   color: var(--signal-soft);
 }
@@ -432,10 +448,64 @@
   margin: 0;
   background: var(--color-bg);
 }
-.map-split:fullscreen .sky-canvas { height: 100dvh }
+.map-split:fullscreen .graph-canvas { height: 100dvh }
 .map-split:fullscreen .map-stage { border: 0; border-radius: 0 }
 .map-split:fullscreen .map-reader { overflow: auto; padding: var(--space-4) }
 @media (max-width: 959px) {
-  .map-split.has-reader:fullscreen .sky-canvas { height: 56dvh }
+  .map-split.has-reader:fullscreen .graph-canvas { height: 56dvh }
   .map-split.has-reader:fullscreen { grid-template-rows: 56dvh 1fr }
 }
+
+/* What is written over the 3D graph: a title beside its star, and the hovered
+   star's card. The layer catches no pointer, and while the camera moves or the
+   graph assembles it is hidden — nothing is placed until rest. Each piece is
+   placed through the CSSOM, never a style attribute. */
+.graph-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.graph-labels.is-moving { visibility: hidden }
+.graph-labels > span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.graph-label {
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--poster) 78%, transparent);
+  color: var(--poster-muted);
+  font-size: var(--type-label);
+  line-height: 16px;
+}
+.graph-label.is-kin { color: var(--signal-soft) }
+/* A constellation's name: the hub's title and its count of stars, beside its
+   outermost star — in the poster's ink, heavier than a star's. Its text is set
+   as a star's label is: no letter-spacing, which the canvas's measure does
+   not see, and the name would stand over its neighbour. */
+.graph-label.is-constellation {
+  background: color-mix(in oklab, var(--poster) 62%, transparent);
+  color: var(--poster-ink);
+  font-weight: 600;
+}
+.graph-card {
+  box-sizing: border-box;
+  height: 58px;
+  padding: 8px 10px;
+  border: 1px solid var(--poster-track);
+  border-radius: var(--radius-sm);
+  background: var(--poster);
+}
+.graph-card > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.graph-card-title { color: var(--poster-ink); font-weight: 600; font-size: 13px; line-height: 19px }
+.graph-card-path { color: var(--poster-muted); font-family: var(--font-mono); font-size: 12px; line-height: 17px }
+.graph-card-facts { color: var(--poster-muted); font-size: 12px; line-height: 16px }

@@ -1578,6 +1578,32 @@ says so. A row goes when its base goes.
   stands beside the chunks. A blob no concept cites stays — there is no prune
   of blobs.
 
+### The plugins
+
+A plugin is a feature the process can run without, named by the id of its
+entry in the registry ([docs/plugins.md](plugins.md)). The table `plugins`
+(`0020_plugins.sql`) holds one row for each plugin the console has set, by its
+id; a plugin never set stands in no row and is in its default, and where
+`CAPSA_PLUGINS` is set the configuration is the whole truth and the table
+counts for nothing. A row is the id, whether the plugin is on, when the row
+was written and the audit actor of the hand that wrote it — identifiers, a
+boolean and a time. `capsa backup` carries the table as it carries every
+table of the public schema.
+
+| Call (`internal/store/plugins.go`) | Input | Output |
+| --- | --- | --- |
+| `PluginStates(ctx)` | — | Every row, by id; an empty list when no plugin is set. |
+| `SetPluginState(ctx, state, audit)` | The row and the audit row of its write. | — |
+
+- **One write, one transaction.** The row goes first and its audit row last,
+  by `auditRow`: the row's path is the plugin's id, its action is
+  `plugin.enable` or `plugin.disable`, and its detail is `{"plugin": "<id>",
+  "enabled": <bool>}` — never a text. A row that cannot be written takes the
+  state back with it. A write that changes nothing is the service's to
+  refuse: the store writes what it is given.
+- **The store knows no registry.** An id no plugin has is the service's to
+  refuse before the store is asked.
+
 ### The doctor
 
 `capsa doctor` and `capsa config check` examine a PostgreSQL database through

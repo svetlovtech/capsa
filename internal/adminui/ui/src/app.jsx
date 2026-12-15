@@ -31,6 +31,17 @@ function Gate({ children }) {
   )
 }
 
+// REREAD_MS is the window in which a refusal reads the session again at most
+// once.
+export const REREAD_MS = 5000
+
+// sessionDue says whether /me is read again at `now`, the last read being at
+// `last`: a page's own ask — a write that can move the session — is read at
+// once, however recent the last read was; anything else keeps the window.
+export function sessionDue(last, now, own) {
+  return own || now - last >= REREAD_MS
+}
+
 export default function App() {
   // session: 'checking' | 'form' | { failed } | { login, role, bases? }
   const [session, setSession] = useState('checking')
@@ -38,9 +49,7 @@ export default function App() {
   // open: whether a session stands — read by reread, a callback made once.
   const open = useRef(false)
   open.current = Boolean(session && session.login)
-  // read: the moment /me was last asked. A refusal re-reads the session at
-  // most once in five seconds: a screen refused on many routes asks once, and
-  // a concept that is not there (404) costs the same one read.
+  // read: the moment /me was last asked.
   const read = useRef(0)
 
   const check = useCallback(async () => {
@@ -53,11 +62,10 @@ export default function App() {
     }
   }, [])
 
-  // reread asks /me again under the shell that stands: the page is kept and
-  // the rail is drawn again. A session that ended is the form's, through
-  // api.js; any other answer leaves the session as it was.
-  const reread = useCallback(async () => {
-    if (!open.current || Date.now() - read.current < 5000) return
+  // readAgain asks /me under the shell that stands: the page is kept and the
+  // rail is drawn again. A session that ended is the form's, through api.js;
+  // any other answer leaves the session as it was.
+  const readAgain = useCallback(async () => {
     read.current = Date.now()
     try {
       setSession(await api.get('/api/admin/me'))
@@ -66,13 +74,24 @@ export default function App() {
     }
   }, [])
 
+  // reread is what api.js calls, with what brought it. A page's own ask —
+  // null, after a write that can move the session (sessionChanged) — is read
+  // at once, however recent the last read was: the rail shows or hides a
+  // plugin's section at the turn. A refusal's response (403, 404) keeps the
+  // window, five seconds: a screen refused on many routes asks once, and a
+  // concept that is not there (404) costs the same one read.
+  const reread = useCallback((asked) => {
+    if (open.current && sessionDue(read.current, Date.now(), asked === null)) readAgain()
+  }, [readAgain])
+
   useEffect(() => onUnauthorized(() => setSession('form')), [])
   useEffect(() => onForbidden(reread), [reread])
 
-  // Shown again — the tab back, the window back — the session is read again.
+  // Shown again — the tab back, the window back — the session is read again,
+  // under the window.
   useEffect(() => {
     const shown = () => {
-      if (document.visibilityState === 'visible') reread()
+      if (document.visibilityState === 'visible') reread(true)
     }
     document.addEventListener('visibilitychange', shown)
     return () => document.removeEventListener('visibilitychange', shown)

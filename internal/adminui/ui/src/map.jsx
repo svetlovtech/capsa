@@ -3,8 +3,11 @@
 // before any search. Routes: /map (the bundles) and /map/<slug>.
 //
 // One read of the admin API (GET …/graph) brings identifiers and counters —
-// never a text. The flat map settles once in idle slices. Galaxy places the
-// same stars on a rotating disc, paused by default with reduced motion.
+// never a text. The route opens in 3D: the graph is laid out in a worker and
+// drawn on the GPU, by a chunk loaded the first time the view mounts. The flat
+// map is the second view — cheap and printable; its layout settles once in
+// idle slices — and the one the page falls back to without WebGL 2. Under
+// reduced motion nothing assembles itself and nothing pulses.
 // A control chooses what joins the stars: the
 // links, or the near edges — the same route asked with near=1, read when Near
 // is chosen the first time and kept while the page stands. One kind of line is
@@ -20,13 +23,12 @@ import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.j
 import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
+import { moveOf } from './graph3d/view.js'
+import { skyOf, skyPaint } from './graph3d/sky.js'
+const CONSTELLATION_IN_LEGEND = 3 // the names the legend carries: the three biggest; the rest are counted
+import { communitiesOf } from './graph3d/communities.js'
 import * as walker from './walker.js'
 import './map.css'
-import '../../../../site/sky.js'
-
-const dustURL = new URL('../../../../site/galaxy-disk.webp', import.meta.url).href
-
-const sky = globalThis.capsaSky
 
 const enc = encodeURIComponent
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
@@ -35,50 +37,38 @@ const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name
 // field reads a view's field under both key shapes the API answers with.
 const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go] : obj ? obj[json] : undefined)
 
-// drawMap paints the map: the lines, the stubs that leave the view, the
+// drawMap paints the flat map: the lines, the stubs that leave the view, the
 // stars with their rings, and — under the pointer — a star's
 // title and path. Everything is passed in; it asks nothing. The stars'
 // lightness and chroma are the canvas's tokens, so the dark mode is drawn,
 // not inverted. One kind of line is drawn: the links, or — near — the near
 // edges, in the muted ink, thinner than a link, and none leaves the canvas.
-function drawMap(canvas, m) {
+// The base's sky is painted first at every paint, over no ground of its own:
+// the page's surface shows through it, so the flat Map stays light or dark
+// with the theme and prints as it did. A nebula is drawn at the page's own
+// lightness, read from the canvas's token with the stars': on a light page a
+// faint tint just off the page's colour, on a dark page as the 3D stage's. The paint asks whether the canvas's
+// context stands before anything is touched: a canvas gives one kind of
+// context, and the one the 3D view drew on gives no other — the flat Map is
+// painted on a canvas of its own.
+export function drawMap(canvas, m) {
   const dpr = window.devicePixelRatio || 1
   const w = canvas.width / dpr
   const h = canvas.height / dpr
   if (w < 1 || h < 1) return
   const ctx = canvas.getContext('2d')
+  if (!ctx) return
   const paint = starPaint(ctx)
   const fg = tokenOf(canvas, '--color-fg')
   const muted = tokenOf(canvas, '--color-muted')
   const border = tokenOf(canvas, '--color-border-strong')
   const { surface, accent } = paint
-  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near } = m
+  const { nodes, ends, nearLines, pos, view, match, hovered, selected, near, sky } = m
   const sx = (i) => pos.x[i] * view.k + view.tx
   const sy = (i) => pos.y[i] * view.k + view.ty
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
-  if (pos.hubs) {
-    const active = hovered >= 0 && match[hovered] ? hovered : match[selected] ? selected : -1
-    const label = i => nodes[i].title || nodes[i].path
-    const halos = ['#ffb5bd', '#f9cb82', '#98edd6', '#97c6ff', '#c5a6ff']
-    const tint = i => halos[Math.floor(hueOf(nodes[i].type) / 72)]
-    m.scene.current?.update({
-      locked: active >= 0 || match.includes(false),
-      layout: pos, view, width: w, height: h, edges: near ? nearLines : ends,
-      active, emphasis: [], match, title: label, radius: i => radiusOf(nodes[i]), color: tint, near,
-      paint: (context, i, x, y, r) => {
-        drawStar(context, nodes[i], x, y, r, paint)
-        if (RING.has(nodes[i].trust_tier)) {
-          context.strokeStyle = accent
-          context.lineWidth = 1.25
-          context.beginPath()
-          context.arc(x, y, r + 2.5, 0, TAU)
-          context.stroke()
-        }
-      },
-    })
-    return
-  }
+  if (sky) skyPaint(ctx, w, h, sky, 'transparent', parseFloat(tokenOf(canvas, '--sky-light-l')) || 0)
 
   // The lines: dimmed ones first, then those between two lit stars.
   const pairs = near ? nearLines : ends
@@ -374,8 +364,8 @@ export function StarReader({ slug, path, star, lines, nearest = null, onClose, o
 function MapHead({ admin }) {
   const bundles = useBundles()
   return (
-    <View title="Knowledge galaxy">
-      <p className="lede">Choose a bundle to explore its notes, follow links and see which concepts are close in meaning.</p>
+    <View title="Knowledge graph">
+      <p className="lede">Choose a bundle to see its concepts as stars: which are linked, which are close in meaning, and where the unlinked ones stand.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="help">A star&apos;s size is its chunks, its hue its type, its lightness its status. The same data is a list under every canvas.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
@@ -407,8 +397,22 @@ function MapHead({ admin }) {
   )
 }
 
-// StarMap is /map/<slug>: the canvas, its bar (the question is the view's
-// lede), the legend, and the list.
+// StarMap is /map/<slug>: the canvas — the graph in 3D or the flat map — its
+// bar (the question is the view's lede), the legend, and the list.
+// The line that says why the flat Map stands in for the 3D view.
+export function FallbackLine({ reason }) {
+  if (!reason) return null
+  return (
+    <p className="state" role="status">
+      {reason === 'lost'
+        ? 'The graphics context was lost; the flat map is drawn instead.'
+        : reason === 'chunk'
+          ? 'The graph could not be loaded; the flat map is drawn instead.'
+          : 'The graph needs WebGL 2, which this browser does not give; the flat map is drawn instead.'}
+    </p>
+  )
+}
+
 function StarMap({ slug }) {
   const q = useGraph(slug)
   const bundles = useBundles()
@@ -416,10 +420,16 @@ function StarMap({ slug }) {
   const nodes = g && Array.isArray(g.nodes) ? g.nodes : []
   const links = g && Array.isArray(g.links) ? g.links : []
   const [query, setQuery] = useState('')
-  const [galaxy, setGalaxy] = useState(true)
+  // The route opens in 3D; the flat Map is the second view. A browser that
+  // gives no WebGL 2, or loses it, is sent back to it, and the line says why.
+  const [space, setSpace] = useState(true)
+  const [fallback, setFallback] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [phase, setPhase] = useState(null)
   const scene = useRef(null)
+  const layer = useRef(null)
+  const latest = useRef(null)
   const container = useRef(null)
-  const [playing, setPlaying] = useState(null)
   const [canExpand, setCanExpand] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [layout, setLayout] = useState(null) // {x, y}: the stars at rest
@@ -435,6 +445,7 @@ function StarMap({ slug }) {
   const canvasRef = useRef(null)
   const progressRef = useRef(null)
   const view = useRef({ k: 1, tx: 0, ty: 0 })
+  const selectedIndex = selected ? nodes.findIndex((n) => n.path === selected) : -1
   const drag = useRef(null)
   const pendingClick = useRef(null)
   const bump = () => setStamp((n) => n + 1)
@@ -459,6 +470,20 @@ function StarMap({ slug }) {
   const showNear = kind === 'near' && Boolean(near) && near.status === 'ready'
   // A star's list under Near: its three nearest, the nearest first.
   const nearest = useMemo(() => (showNear ? nearestOf(near.edges, selected) : null), [showNear, near, selected])
+  // The base's sky: from its name alone, the same on every load.
+  const sky = useMemo(() => skyOf(slug), [slug])
+  // The constellations: the communities of the lines on the canvas — the
+  // links, or the near edges — found from the lines alone, never from the
+  // layout, so choosing Near finds them again and lays nothing out. The scene
+  // draws and names them from its rest; the legend reads them here. A
+  // constellation is named by its hub's title.
+  const onCanvas = showNear ? nearLines : ends
+  const constellations = useMemo(() => {
+    const flat = new Int32Array(onCanvas.length * 2)
+    onCanvas.forEach(([a, b], i) => flat.set([a, b], i * 2))
+    return communitiesOf(nodes.length, flat).groups
+  }, [nodes.length, onCanvas])
+  const constellationNames = useMemo(() => Object.fromEntries(constellations.map((g) => [g.id, nodes[g.hub]?.title || nodes[g.hub]?.path || ''])), [constellations, nodes])
   // A clause of the counts, in the body's ink: what is not made yet, how many
   // stars wait. It stands above the canvas, where it is seen at the first
   // fold — the canvas's foot is under it on a screen a thousand high.
@@ -500,32 +525,80 @@ function StarMap({ slug }) {
     return [...seen.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))
   }, [nodes])
 
+  // The route opens in 3D unless the scene sent the page back to the flat Map.
+  const three = space && !fallback
+  // What the last render holds of the graph, the lines, the search and the
+  // selection: the scene is asked through it when its chunk has arrived.
+  latest.current = { nodes, ends, lines: onCanvas, near: showNear, match, selected: selectedIndex, names: constellationNames, constellations }
   const drawn = nodes.length > 0
   useEffect(() => {
-    if (!drawn || !galaxy || !canvasRef.current) return
-    const skyView = sky.create(canvasRef.current, dustURL)
-    scene.current = skyView
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const syncMotion = () => {
-      skyView.motion(!preference.matches)
-      setPlaying(!preference.matches)
-    }
-    const syncSize = () => setExpanded(document.fullscreenElement === container.current)
+    const syncSize = () => setExpanded(Boolean(document.fullscreenElement) && document.fullscreenElement === container.current)
     setCanExpand(!!document.fullscreenEnabled)
     syncSize()
-    syncMotion()
     document.addEventListener('fullscreenchange', syncSize)
-    preference.addEventListener('change', syncMotion)
+    return () => document.removeEventListener('fullscreenchange', syncSize)
+  }, [])
+
+  // The 3D view: its chunk is loaded the first time it mounts, the scene is
+  // made on the canvas, and the graph is handed to it — again whenever the
+  // bundle is read again, which lays it out again. What the page holds of
+  // the lines, the search and the selection is applied as it changes.
+  useEffect(() => {
+    if (!three || !drawn || !canvasRef.current || !layer.current) return undefined
+    let live = true
+    let engine = null
+    setLoading(true)
+    setPhase(null)
+    import('./graph3d/engine.js').then(
+      ({ createGraph }) => {
+        if (!live) return
+        setLoading(false)
+        const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
+        const syncMotion = () => engine.motion(!preference.matches)
+        engine = createGraph(canvasRef.current, layer.current, {
+          onHover: setHovered,
+          onOpen: (i) => {
+            setHovered(-1)
+            setSelected(i < 0 ? null : (nodes[i]?.path ?? null))
+          },
+          onPhase: setPhase,
+          progress: (f) => {
+            if (progressRef.current) progressRef.current.textContent = `${Math.min(99, Math.round(100 * f))} %`
+          },
+          onFallback: setFallback,
+          facts: (i) => {
+            const n = nodes[i]
+            return `${statusWord(n.status, n.type)} · ${n.type} · ${n.chunks} chunks · ${n.degree} links`
+          },
+        })
+        scene.current = engine
+        const now = latest.current
+        engine.nodes(now.nodes, now.ends, slug)
+        engine.lines(now.lines, now.near)
+        engine.constellations?.(now.names, now.constellations)
+        engine.match(now.match)
+        engine.select(now.selected)
+        syncMotion()
+        preference.addEventListener('change', syncMotion)
+        engine.untie = () => preference.removeEventListener('change', syncMotion)
+      },
+      () => live && setFallback('chunk'),
+    )
     return () => {
-      document.removeEventListener('fullscreenchange', syncSize)
-      preference.removeEventListener('change', syncMotion)
-      skyView.dispose()
+      live = false
+      engine?.untie?.()
+      engine?.dispose()
       scene.current = null
     }
-  }, [drawn, galaxy])
+  }, [drawn, three, nodes, ends])
   useEffect(() => {
-    if (playing !== null) scene.current?.motion(playing)
-  }, [playing])
+    const now = latest.current
+    if (!scene.current) return
+    scene.current.lines(now.lines, now.near)
+    scene.current.constellations?.(now.names, now.constellations)
+    scene.current.match(now.match)
+    scene.current.select(now.selected)
+  })
   const expand = async () => {
     try {
       if (expanded) await document.exitFullscreen()
@@ -535,22 +608,18 @@ function StarMap({ slug }) {
     }
   }
 
-  // The size of the canvas follows its box; a change repaints, the centre of
-  // the map kept where it was. The canvas mounts with the data.
+  // The size of the flat map's canvas follows its box; a change repaints, the
+  // centre of the map kept where it was. In 3D the scene follows its box
+  // itself. The canvas mounts with the data.
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return undefined
+    if (!canvas || three) return undefined
     const size = () => {
       const dpr = window.devicePixelRatio || 1
       const before = canvas.width / dpr
       const above = canvas.height / dpr
       canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr))
       canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr))
-      if (galaxy) {
-        view.current = sky.fit(canvas.clientWidth, canvas.clientHeight)
-        bump()
-        return
-      }
       view.current.tx += (canvas.width / dpr - before) / 2
       view.current.ty += (canvas.height / dpr - above) / 2
       bump()
@@ -565,17 +634,14 @@ function StarMap({ slug }) {
       ro.disconnect()
       dark.removeEventListener('change', changed)
     }
-  }, [drawn, galaxy])
+  }, [drawn, three])
 
-  // The layout: computed once, in idle slices; drawn when it is at rest.
+  // The flat map's layout: computed once, in idle slices; drawn when it is at
+  // rest. In 3D the scene lays the graph out in its worker.
   useEffect(() => {
     setLayout(null)
     setHovered(-1)
-    if (nodes.length === 0) return undefined
-    if (galaxy) {
-      setLayout(sky.layout(nodes.length, ends))
-      return undefined
-    }
+    if (nodes.length === 0 || three) return undefined
     const pairs = new Int32Array(ends.length * 2)
     ends.forEach(([a, b], i) => {
       pairs[i * 2] = a
@@ -608,23 +674,21 @@ function StarMap({ slug }) {
       if (hasIdle) window.cancelIdleCallback(idle)
       else window.clearTimeout(idle)
     }
-  }, [nodes, ends, galaxy])
+  }, [nodes, ends, three])
 
-  // Paint after every render: the view, the hover and the search each
-  // change what the canvas shows.
+  // Paint the flat map after every render: the view, the hover and the search
+  // each change what the canvas shows.
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas || !layout || nodes.length !== layout.x.length) return
-    // (selectedIndex is read after it is set: the effect runs after the render)
-    if (!!layout.hubs !== galaxy) return
-    drawMap(canvas, { scene, nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex })
+    if (!canvas || !layout || three || nodes.length !== layout.x.length) return
+    drawMap(canvas, { nodes, ends, nearLines, near: showNear, pos: layout, view: view.current, match, hovered, selected: selectedIndex, sky })
   })
 
   // The wheel zooms about the pointer; a passive listener cannot keep the
   // page from scrolling, so this one is the canvas's own.
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return undefined
+    if (!canvas || three) return undefined
     const zoom = (e) => {
       e.preventDefault()
       const rect = canvas.getBoundingClientRect()
@@ -637,9 +701,13 @@ function StarMap({ slug }) {
     }
     canvas.addEventListener('wheel', zoom, { passive: false })
     return () => canvas.removeEventListener('wheel', zoom)
-  }, [drawn])
+  }, [drawn, three])
 
   const zoomBy = (f) => {
+    if (three) {
+      scene.current?.zoom(f)
+      return
+    }
     const canvas = canvasRef.current
     const v = view.current
     const k = clamp(v.k * f, 0.1, 8)
@@ -652,16 +720,17 @@ function StarMap({ slug }) {
   }
   const resetView = () => {
     const canvas = canvasRef.current
+    if (three) {
+      scene.current?.fit()
+      setHovered(-1)
+      return
+    }
     if (!canvas || !layout) return
-    scene.current?.reset()
-    view.current = galaxy ? sky.fit(canvas.clientWidth, canvas.clientHeight) : fitLayout(canvas, layout.x, layout.y)
+    view.current = fitLayout(canvas, layout.x, layout.y)
     setHovered(-1)
     bump()
   }
-  const hit = (x, y, pointer) => {
-    if (galaxy) return scene.current?.at(x, y, pointer === 'touch' ? 9 : 0) ?? -1
-    return starAt(nodes, layout, view.current, x, y, match)
-  }
+  const hit = (x, y) => starAt(nodes, layout, view.current, x, y, match)
   const pointOf = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
     return [e.clientX - rect.left, e.clientY - rect.top]
@@ -669,15 +738,16 @@ function StarMap({ slug }) {
   // A drag belongs to the pointer that started it: a second touch, pressed
   // over a star and released, neither ends the first one's drag nor selects —
   // every handler but the first's own leaves the record alone.
+  // In 3D the scene owns the canvas's pointers: these are the flat map's.
   const down = (e) => {
-    if (e.button !== 0) return
+    if (three || e.button !== 0) return
     if (drag.current) return
     pendingClick.current = null
     e.currentTarget.setPointerCapture(e.pointerId)
-    scene.current?.grab(true)
-    drag.current = { orbit: galaxy && !e.shiftKey, id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.current.tx, ty: view.current.ty, moved: false }
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.current.tx, ty: view.current.ty, moved: false }
   }
   const move = (e) => {
+    if (three) return
     const d = drag.current
     if (d && d.id !== e.pointerId) return
     if (!d) {
@@ -692,13 +762,6 @@ function StarMap({ slug }) {
     const dy = e.clientY - d.y
     if (Math.hypot(dx, dy) > 3) d.moved = true
     if (d.moved) {
-      if (d.orbit) {
-        scene.current?.turn(dx, dy)
-        d.x = e.clientX
-        d.y = e.clientY
-        setHovered(-1)
-        return
-      }
       view.current.tx = d.tx + dx
       view.current.ty = d.ty + dy
       bump()
@@ -708,10 +771,9 @@ function StarMap({ slug }) {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     drag.current = null
-    scene.current?.grab(false)
     if (d.moved || !layout) return
     const [px, py] = pointOf(e)
-    pendingClick.current = hit(px, py, e.pointerType)
+    pendingClick.current = hit(px, py)
   }
   // Focusing the reader can scroll a narrow page. Wait for the actual
   // click so a touch cannot activate a second link under the lifted finger.
@@ -725,23 +787,26 @@ function StarMap({ slug }) {
   // A pointer the browser cancels — or takes the capture from — ends its
   // drag and selects nothing; a record left behind would refuse the next press.
   const drop = (e) => {
-    if (drag.current?.id === e.pointerId) {
-      drag.current = null
-      scene.current?.grab(false)
-    }
+    if (drag.current?.id === e.pointerId) drag.current = null
   }
   const leave = () => {
     if (!drag.current) setHovered(-1)
   }
   const key = (e) => {
+    if (three) {
+      const m = moveOf(e.key, e.shiftKey)
+      if (!m) return
+      e.preventDefault()
+      if (m.fit) scene.current?.fit()
+      if (m.orbit) scene.current?.orbit(m.orbit[0], m.orbit[1])
+      if (m.pan) scene.current?.pan(m.pan[0], m.pan[1])
+      if (m.zoom) scene.current?.zoom(m.zoom)
+      return
+    }
     const v = view.current
     const step = 48
     if (e.key === 'Home') resetView()
-    else if (galaxy && e.shiftKey && e.key.startsWith('Arrow')) {
-      const x = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
-      const y = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
-      scene.current?.turn(x, y)
-    } else if (e.key === 'ArrowLeft') v.tx += step
+    else if (e.key === 'ArrowLeft') v.tx += step
     else if (e.key === 'ArrowRight') v.tx -= step
     else if (e.key === 'ArrowUp') v.ty += step
     else if (e.key === 'ArrowDown') v.ty -= step
@@ -762,12 +827,12 @@ function StarMap({ slug }) {
   useEffect(() => {
     walker.drawn({ kind: 'map', slug, items: shown.map((n) => ({ bundle: slug, path: n.path })) })
   }, [slug, order])
-  const selectedIndex = selected ? nodes.findIndex((n) => n.path === selected) : -1
   const star = selectedIndex >= 0 ? nodes[selectedIndex] : null
   const under = hovered >= 0 && match[hovered] ? nodes[hovered] : null
   return (
-    <View title={`${galaxy ? 'Galaxy' : 'Map'} · ${slug}`}>
+    <View title={`${three ? 'Graph' : 'Map'} · ${slug}`}>
       <p className="lede">Choose a star to read the note. Links show references. Near shows semantic neighbours when embeddings are ready.</p>
+      <FallbackLine reason={fallback} />
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {!bundles.error && <Switcher slug={slug} bundles={bundles.data} />}
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
@@ -784,9 +849,9 @@ function StarMap({ slug }) {
               <label htmlFor="map-query">Find</label>
               <input id="map-query" type="search" value={query} placeholder="A title or a path" onChange={(e) => setQuery(e.target.value)} />
             </p>
-            <div className="seg" role="group" aria-label="Layout">
-              <button type="button" className="seg-btn" aria-pressed={galaxy} onClick={() => setGalaxy(true)}>Galaxy</button>
-              <button type="button" className="seg-btn" aria-pressed={!galaxy} onClick={() => setGalaxy(false)}>Map</button>
+            <div className="seg" role="group" aria-label="View">
+              <button type="button" className="seg-btn" aria-pressed={three} onClick={() => { setFallback(null); setSpace(true) }}>3D</button>
+              <button type="button" className="seg-btn" aria-pressed={!three} onClick={() => setSpace(false)}>Map</button>
             </div>
             <div className="map-zoom" role="group" aria-label="Zoom and move the map">
               <button type="button" className="btn btn-quiet" onClick={resetView}>Fit</button>
@@ -824,8 +889,17 @@ function StarMap({ slug }) {
                 <span className="map-key map-key-near" aria-hidden="true" /> a concept nearest by meaning
               </li>
             ) : (
-              <li>
-                <span className="map-key map-key-stub" aria-hidden="true" /> {galaxy ? 'links in the selected bundle' : 'a link out of the view'}
+              !three && (
+                <li>
+                  <span className="map-key map-key-stub" aria-hidden="true" /> a link out of the view
+                </li>
+              )
+            )}
+            {three && constellations.length > 0 && (
+              <li className="map-constellations">
+                <span className="map-key map-key-haze" style={{ '--haze-hue': sky.hue }} aria-hidden="true" /> {constellations.length} constellation
+                {constellations.length === 1 ? '' : 's'}: {constellations.slice(0, CONSTELLATION_IN_LEGEND).map((g) => `${constellationNames[g.id]} · ${g.size}`).join('; ')}
+                {constellations.length > CONSTELLATION_IN_LEGEND ? `; … and ${constellations.length - CONSTELLATION_IN_LEGEND} more` : ''}
               </li>
             )}
             {types.map(([type, count]) => (
@@ -839,6 +913,12 @@ function StarMap({ slug }) {
           <p className="help">
             <span className="num">{nodes.length}</span> stars · <span className="num">{showNear ? nearLines.length : ends.length}</span>{' '}
             {showNear ? 'near edges' : 'lines'} · <span className="num">{g.islands}</span> islands
+            {three && constellations.length > 0 && (
+              <>
+                {' · '}
+                <span className="num">{constellations.length}</span> constellations
+              </>
+            )}
             {said && (
               <>
                 {' · '}
@@ -851,10 +931,11 @@ function StarMap({ slug }) {
           <div ref={container} className={`map-split${star ? ' has-reader' : ''}`}>
             <div className="map-stage">
               <canvas
+                key={three ? 'graph' : 'map'}
                 ref={canvasRef}
-                className={galaxy ? 'map-canvas sky-canvas' : 'map-canvas'}
+                className={three ? 'map-canvas graph-canvas' : 'map-canvas'}
                 tabIndex={0}
-                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. Arrow keys pan. Plus and minus zoom. ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
+                aria-label={`${three ? 'Graph' : 'Map'} of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. ${three ? 'Arrow keys orbit; Shift with an arrow pans.' : 'Arrow keys pan.'} Plus and minus zoom. Home fits. ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
@@ -864,9 +945,10 @@ function StarMap({ slug }) {
                 onPointerLeave={leave}
                 onKeyDown={key}
               />
-              {expanded && (
+              {three && <div ref={layer} className="graph-labels" aria-hidden="true" />}
+              {expanded && three && (
                 <select
-                  className="sky-picker"
+                  className="graph-picker"
                   aria-label="Open a note"
                   value={match[selectedIndex] ? selected : ''}
                   disabled={!shown.length}
@@ -881,17 +963,32 @@ function StarMap({ slug }) {
                   ))}
                 </select>
               )}
-              {galaxy && layout && (
-                <div className="sky-controls">
+              {three && (
+                <div className="graph-controls">
                   {expanded && <button type="button" onClick={resetView}>Fit</button>}
-                  <button type="button" onClick={() => setPlaying(on => !on)}>{playing ? 'Pause motion' : 'Play motion'}</button>
                   {canExpand && <button type="button" onClick={expand}>{expanded ? 'Exit full screen' : 'Full screen'}</button>}
                 </div>
               )}
-              {!layout && (
-                <p className="map-progress" role="status">
-                  Laying out <span className="num">{nodes.length}</span> stars… <span ref={progressRef}>0 %</span>
-                </p>
+              {three ? (
+                (loading || phase === 'running' || phase === 'failed') && (
+                  <p className="map-progress" role="status">
+                    {loading
+                      ? 'Preparing the graph…'
+                      : phase === 'failed'
+                        ? 'The layout did not run; Map shows the graph flat.'
+                        : (
+                            <>
+                              Laying out <span className="num">{nodes.length}</span> stars… <span ref={progressRef}>0 %</span>
+                            </>
+                          )}
+                  </p>
+                )
+              ) : (
+                !layout && (
+                  <p className="map-progress" role="status">
+                    Laying out <span className="num">{nodes.length}</span> stars… <span ref={progressRef}>0 %</span>
+                  </p>
+                )
               )}
               {layout && kind === 'near' && near && near.status === 'loading' && (
                 <p className="map-progress" role="status">
@@ -914,8 +1011,8 @@ function StarMap({ slug }) {
             )}
           </div>
           {kind === 'near' && near && near.status === 'failed' && <Failure error={near.error} onRetry={readNear} />}
-          <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : galaxy
-            ? 'Select a star to read it. Drag to rotate, Shift-drag to pan, scroll to zoom. Shift + arrows rotate. Home resets the view.'
+          <p className="map-hover" aria-live="polite">{under ? `${under.title || under.path} — ${under.path}` : three
+            ? 'Select a star to read it. Drag to orbit, right-drag or Shift-drag to pan, scroll or pinch to zoom. Arrows orbit; Shift with an arrow pans. Home fits the graph.'
             : 'Select a star to read it. Scroll to zoom and drag to pan.'}</p>
           <details className="map-list">
             <summary>

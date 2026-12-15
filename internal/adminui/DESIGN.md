@@ -25,6 +25,7 @@ to paths, titles, changes and controls.
 | (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles |
 | (e) is it healthy; what did the last query cost | Today's sentence of health; System, one cause and one remedy; the last query is the first row of Activity's «What was asked» |
 | (f) who called which tool and route, with which token, and what answered | Journal |
+| (g) which feature is on; turning one | System — Plugins: a switch a plugin; one turned off keeps its data |
 
 ## The navigation
 
@@ -39,7 +40,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
-| System | `/state` — State; `/tokens` — Tokens; `/users` — Users | is it healthy; a token; a bundle; who signs in as what | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users` |
+| System | `/state` — State; `/tokens` — Tokens; `/users` — Users; `/plugins` — Plugins | is it healthy; a token; a bundle; who signs in as what; which plugin is on | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users`; `/plugins` |
 | API | `/api` — API | what a route of the HTTP API takes and answers; send a call | `/api/openapi.json`, the document as the server answers it; the call goes to `/api/admin` with the session |
 
 **The rail by role.** `/api/admin/me` says who is signed in — the login, the
@@ -47,8 +48,15 @@ role and the bases with their levels — and the rail is drawn from that answer
 (`ui/src/access.js`, pure functions tried by `npm test`). An administrator's rail
 is every section. A user's is the sections in which they work — Today, Search,
 Memory, Tasks, Activity — and never the Administration: its group is not drawn,
-and a route of it (`/state`, `/tokens`, `/users`, `/api`) lands them on their
+and a route of it (`/state`, `/tokens`, `/users`, `/plugins`, `/api`) lands them on their
 first screen, the address giving way to it. The foot names the role in words.
+
+**The rail by plugin.** A section of a plugin names it in the table of sections
+(`plugin`), and `/api/admin/me` names the plugins that are on: the rail drops a
+section whose plugin is not among them, for an administrator as for a user, and
+a route under it lands on the first screen shown — the rule that stands for a
+route a session is not shown. The plugin's data stays; the screen is gone while
+the plugin is off ([docs/plugins.md](../../docs/plugins.md)).
 
 **The lines of a user.** A screen asks only what the session is answered, and
 where it leaves something out it says so in one line of the muted ink, never as
@@ -65,8 +73,8 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
 offers Find on every screen. A switcher below the introduction connects
-sibling routes and marks the route's own: **Catalogue · Galaxy · Hygiene · Bases · Review**,
-**The feed · Pulse · Replay · Journal**, **State · Tokens · Users**. A route change moves focus to the view heading. An unknown
+sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review**,
+**The feed · Pulse · Replay · Journal**, **State · Tokens · Users · Plugins**. A route change moves focus to the view heading. An unknown
 route offers a way home.
 
 Under 760px, Menu opens the sections. Escape returns focus to Menu. Choosing a
@@ -85,8 +93,12 @@ every link does.
 
 ## The screens
 
-**Today** (`/`). Workspace overview shows bundle and concept counts,
-indexed chunks, server availability and a direct link to Search. The status of
+**Today** (`/`). Workspace overview shows bundle, concept and edge counts,
+indexed chunks, server availability and a direct link to Search. An edge is
+a link from one concept to another; the figure is the sum over the bases the
+session is shown, links to the Galaxy, and a line under the figures says that
+the near edges of meaning are not counted. A base's line in the list under it
+says its own edges beside its concepts. The status of
 the whole installation is available to administrators only. Member totals come
 from the bundles that person can access. Each read can fail independently.
 
@@ -261,7 +273,7 @@ server parsed the frontmatter; the console reads no key of a file — so the
 door of files is the reader's one request: «Try again» asks it again, and its
 401 ends the session as on every route.
 
-**Memory — Galaxy** (`/map`, `/map/<slug>`): «The views». It is reached from the
+**Memory — Graph** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.
 
 **Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`). Where the mess of a bundle
@@ -358,6 +370,28 @@ Draft the index             Fold the wrappers                   Set the type
   Waits for [Write the legend]                                  Blocked by [Order the paper]
 ▸ Waiting · 2
 ```
+
+**The Board's table** (`/board?view=table`, `/board/<slug>?view=table`). A list to scan and to
+sort when the lanes are long: the same cards as rows, drawn from the Board's one read and kept
+current by its one poll — a second view, never a second read. A segmented control in the head,
+«Board · Table», chooses it, and the choice stands in the address as the screen's query with the
+sort and its order (`&sort=updated&order=desc`), the lane (`&lane=ready`) and the find. A row is
+a card: the title into the reader — by the title, by Enter or by a click on the row —, the lane
+with the reason of a card that needs a person, how many dependencies it waits for (their names in
+the row's description), the lease in the card's own words and the card's own stamp, the newest
+moment the answer carries; on `/board` the bundle as its chip. Its last cell is the card's «⋯»:
+the same menu of the same actions and the same dialogs, so a transition is made through the
+actions — a drag and a rank are the kanban's. Every head sorts, least first, reversed by a second
+click, the board's own order back by a third; the lane chips filter with their counts; the find
+matches a title or a path, as the Map's does; a line under the table says how many rows are shown
+of how many the lanes count. Waiting is unfolded and Closed is the newest the rail holds, with
+the rail's way to the catalogue; where a lane says more, «Show more» reads the boards again with
+the page grown — until a read comes back with fewer cards than it asked for while the lane still
+says more: that page is the largest the server gives, and a line stands in the button's place,
+the first n of m and the catalogue's way. Each answer is compared with the page of its own
+read, never with the page as it stands. From 1100px five columns and the actions; under 760px
+a stacked list — a row a block, each value under its label, the heads a row of their own — and
+nothing scrolls sideways.
 
 **Activity — the feed** (`/logs`). A head of figures over the last 30 days — the
 writes, the share of the searches that came back empty, the latency's p50 and
@@ -531,6 +565,41 @@ casey   user           ops:write:memory,lint 11 Dec  closed Password Role Bases 
 [New user]
 ```
 
+**System — Plugins** (`/plugins`). An administrator's alone. One list — the
+installation's plugins, in the registry's order — and a row a plugin: the
+title, the summary, what it gives (its section of the console as a link while
+the plugin is on, and its tool group), where its state comes from, and the
+switch at the right. The state's line is «On by default» or «Off by default»
+where nobody set it, and «Changed <the age> by <the actor>» where the console
+did — the actor as the audit log writes it, a door alone for a session. **The
+switch** is a button of the browser's own with the `switch` role: its name is
+the plugin's title, `aria-checked` is its state, and it reads «On» or «Off»
+beside a dot — the word says the state, never the colour alone. Space turns
+it and Enter does; no arrow is captured. A turn is one request: while it
+travels the switch is disabled and says it is busy, the row then takes the
+answer, and the session is read again, so the rail shows or hides the
+plugin's section at once. A refusal is said on its row, under the switch —
+the API's `detail` with its status and «Try again» — and the list is read
+again with it. **The fixed line:** a plugin that `CAPSA_PLUGINS` names has
+its switch disabled and one line in the warning ink, «Set by CAPSA_PLUGINS in
+the environment». Under the list one paragraph says that turning a plugin off
+keeps what it stored. The words are pure functions over the two routes'
+answers (`ui/src/plugins-data.js`), tried by `npm test`. The row is the same
+at every width — its text wraps and its switch stands — and nothing moves:
+the switch has two states and no animation between them.
+
+```
+System
+PLUGINS
+Tasks                                                   ● On
+Tasks with a lease, claimed and closed by agents, and the
+Board that lists them.
+Gives /board and the tools of the tasks group.
+On by default
+
+Turning a plugin off keeps what it stored: nothing is deleted, …
+```
+
 **The palette**, the browser's own dialog; behind it the screen stays as it was.
 
 ```
@@ -566,9 +635,9 @@ Every screen has each of the five.
 | Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one» |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
 | Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
-| Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
+| Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first»; the table, a lane chip or a find without a match: «No row matches», with «Clear» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
-| System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them |
+| System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked; on `/plugins`: «This build has no plugin: one comes with a release» | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them; a plugin's row wraps under its text and its switch stands — no narrow rule of its own |
 
 ### Density and type
 
@@ -591,7 +660,8 @@ bundle by title, slug or description and clears without a request.
 Under 760px: the rail is the one control of «The navigation»; the Board shows one
 lane at a time behind a segmented control that carries the counts, Waiting folded
 under Ready; a card is the row's full width and its line of state wraps, never
-clipped. A table's first column stays while the rest scrolls
+clipped. The Board's table is a stacked list there: a row a block, each value under
+its label, and its heads a row of their own above the list. A table's first column stays while the rest scrolls
 inside the wrapper (`position: sticky`); the wrapper's cut edge is a rule of the
 strong border; a cell's side padding is the small one, so the hours of the latency
 are whole on a 360 phone. The catalogue's list comes first and the document
@@ -671,7 +741,9 @@ editor) and `diff.js` (the line diff of two texts, drawn by the compare of the
 versions), `map.jsx`, `hygiene.jsx`, `review.jsx`, `board.jsx`, `logs.jsx`, `misses.jsx` (what the agents
 asked and did not find: a card on Today, the whole list on Search) with
 `misses-data.js` (its pages joined in one list, and a row's ask),
-`pulse.jsx`, `state.jsx`, `tokens.jsx`. The tokens are the `:root` of
+`pulse.jsx`, `state.jsx`, `tokens.jsx`; the Board's table is `board-table.jsx`, its rules —
+the rows, the sorts, the address's query — in `board-table.js`, pure, as `board-data.js` is the
+Board's. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces; a screen whose own pieces outgrow
 it has a stylesheet beside it.
 
@@ -724,22 +796,126 @@ mark whose meaning is not written here is not drawn.
   readable as text: a table or a list under the canvas, reachable by keyboard.
 - The data is the admin API's — the top of a ranking, with how many it left out —
   and a node carries identifiers and counters, never a text; no model is called.
-  No dependency without a reason; the app ships as one script under a hash.
+  No dependency without a reason; the app ships as an entry, a lazy chunk and a
+  worker, each under a hash.
 
-**Galaxy and Map** (`/map`). Galaxy reads the selected bundle's graph and
-walks linked notes from the busiest hub. The arms keep adjacent notes together
-where possible. The stable layout makes it possible to compare direct links
-with Near while keeping the same note selected. A label and its star open the
-same reader. Drag to rotate the camera, Shift-drag to pan and scroll to zoom.
-The arrow keys pan and Shift with an arrow rotates. Fit or Home restores the
-full view. Rotation stops on hover or selection. Motion can be paused and
-starts paused with reduced motion. Full screen keeps the reader beside the
-galaxy on wide displays. Use Map for the force-directed layout.
-The dust behind the graph marks no notes. All interactive stars correspond
-to concepts in the response. No demo records enter the application.
+**The graph in 3D** (`/map/<slug>`) is what the route opens. The bundle's
+concepts are stars in three dimensions: a force layout of the house's own lays
+them out in a module worker, and the scene is drawn on the GPU — the house's on
+`three`, and no other package. The view is a lazy chunk, loaded the first time
+it mounts; the entry does not grow by it. The layout is the flat Map's rules in
+three dimensions — a star pushed from the stars near it through a uniform grid,
+at a tenth alone when the two are within two hops of each other, so a cluster
+holds together; a line a spring to its length, weak in a hub's many lines; a
+mild pull to the centre — stepped by hand, with no random source at all: the
+same bundle draws the same graph on every load, to the bit. The graph is seen
+assembling itself for about a second and a half: the worker's posts are paced
+by the clock — a post is shown when its tick is due, about one a frame at sixty
+a second and none before the clock says so, and every one that fell due in a
+frame that takes long — so the graph comes to rest in about the same time
+whatever draws it and at every frame rate, and a slow renderer names its hubs
+too. Under reduced motion the positions stand at rest at once.
+**The layout is held to four figures of shape**, pure functions of its
+positions and its lines, read at rest on three graphs made under a fixed seed
+— communities, hubs and chains — and pinned by a test: the mean length of a
+line under 0.35 of the mean distance between two unlinked stars on the
+communities; purity — the share of a star's six nearest linked stars that
+stand within two hops of it — over a half there and over a third on the hubs;
+the islands over 1.2 times as far from the centre as the linked stars; and the
+three spreads, along x, y and z, within one to two of one another. A force is
+set by these figures and by nothing else, and a threshold is never moved to
+meet a layout.
+An island, a star with no link, takes a thin shell around the linked graph,
+never a clump at its centre. The near edges are lines over the links' graph, as
+on the flat Map, and choosing the kind of line lays nothing out again; a bundle
+read again is laid out again.
+**The sky is the base's own, and the constellations are its links'.** A base
+draws its sky from its name alone — a hash, and no random source — so the same
+base gives the same sky to the bit and no other base shares its nebulae: two
+soft hazes in OKLCH over the poster's colour, one at the sky's hue and a second
+at another hue, smaller and dimmer, never a sharp shape. In 3D it is the
+scene's own background, made once at a graph's load and in no frame; the flat
+Map paints it first at every paint, over no ground of its own, so it stays
+light or dark with the theme, and a nebula there is at the page's own
+lightness — a token of the canvas, read at a paint as the stars' are: on a
+light page a faint tint just off the page's colour, on a dark page as the 3D
+stage's. The constellations are the communities of the
+lines on the canvas, found by modularity — the first phase of Louvain, a star
+taking a neighbour's community when the move raises it, a tie staying — from
+the lines alone: the layout does not enter, and choosing Near finds them again
+over the near edges without a layout. The phase is run over the graph of the
+communities it finds, as Louvain runs it: over the stars alone a chain stands
+in pairs. A community of three stars and more is a haze — one faint, additive
+quad at the centre of its stars, a third beyond the farthest, tinted at the
+sky's hue turned by the golden angle a rank — drawn under the lines and the
+stars, under the bloom's threshold, at the share of its stars that match under
+a search. At rest, after the hubs, the six biggest are named by their hub —
+its title and its count of stars, «Deploy · 12» — beside the outermost of
+their stars, the one farthest from the centre of the linked stars, on the side
+away from it, as an atlas writes its figures at the rim: the core is the
+hubs', and a name at a centre is a name over a hub's label. A constellation is
+named only while its radius on the canvas is forty pixels or more, and its
+name keeps clear of every label, of the card and of the edge, or is dropped.
+The legend carries their number and the three biggest names on a row of its
+own — «… and N more» for the rest — so it keeps its height. The figures are pinned on the three
+graphs: purity over 0.9 on the communities, with twenty to twenty-eight
+communities of twenty stars and more, and over 0.95 on the chains, with one
+community to a chain.
+**Three objects, and nothing made in a frame.** The stars are one instanced mesh
+of camera-facing quads under a shader of the house: a bright core in the type's
+hue and the status's lightness — the canvas's tokens, read once —, a halo by a
+falloff in the fragment and never a canvas gradient, a hollow core for a
+deprecated concept, the thin ring of a human-reviewed or verified one. The lines
+are one `LineSegments`: hairlines in the page's ink at a low alpha, the near
+edges in the ice colour, the neighbourhood of the hovered or the selected star
+in the accent. A long line is dimmer than a short one — its alpha falls with
+its length against the graph's spread: whole up to a tenth of it, a fifth from
+the spread on — so a cluster's lines read and the crossings recede, and the
+lit neighbourhood is not faded. Bloom is soft — a strength under one, a
+threshold above the
+lines' — so the cores glow and the lines stay crisp. A star far from the camera
+is smaller and dimmer: the graph reads as a volume. The stage is dark in both
+themes, with the page's tokens around it.
+**The flat Map's rules, in 3D.** A hover lights a star and its neighbours — by
+the kind of line shown — and dims the rest to about a tenth; the selected star
+keeps its accent ring and a slow pulse only while motion is allowed; a search
+dims every non-match, and a dimmed star is not under the pointer. Picking is by
+the projected centres: the nearest star within its radius and a floor of twelve
+pixels, nine on a touch. A drag orbits, a right-drag or a Shift-drag pans, the
+wheel and a pinch zoom about the fitted distance; the arrows orbit, Shift with
+an arrow pans, + and − zoom, Home fits. At rest the camera frames the linked
+stars — the islands stand on a shell beyond — in three quarters of the canvas's
+smaller dimension, from a third of the way up from the plane: a view with
+depth, and Fit brings it back. Fit and Full screen stand, with the picker full
+screen opens. A star and its label open the same reader. The flat Map paints
+on a canvas of its own: the one the 3D view drew on gives it no context.
+**What is written over the canvas is text.** The hovered star's card — its
+title, its path in the mono face and its facts —, the selected star and its
+neighbours by title, and at rest the eight most linked: the most linked star
+whatever the crowd around it, each other only while no labelled star stands
+within a label's height of it, each only while its star is
+larger than six pixels on the canvas, and never one label over another: a
+greedy placement, a hub's
+label dropped for a lit star's. The layer is `aria-hidden`
+and catches no pointer; the line under the canvas, a live region, says the
+hovered or the selected star. While the camera moves or the graph assembles the
+layer is hidden: nothing is placed until rest, and a drag that begins before
+the rest keeps it hidden until it ends.
+**Frames on demand.** A frame is rendered when a control changes, on a hover,
+on a layout post and for the pulse of a selected star — and never at rest,
+never while the tab is hidden or the canvas is out of view. Everything is
+disposed on unmount: the worker, the geometries, the materials, the composer,
+the renderer, the controls and every listener. A browser without WebGL 2, a
+lost graphics context, a chunk or a worker that fails all send the page back to
+the flat Map, with one line saying why. No figure of speed is written for the
+scene that was not measured, and none was measured on a machine with a GPU.
+All interactive stars correspond to concepts in the response. No demo records
+enter the application.
 
-**The map** (`/map`, `/map/<slug>`). A bundle as a sky: what is in it, how it is
-connected, where the islands are. One read, `GET /api/admin/bundles/{slug}/graph`:
+**The flat Map** (`/map/<slug>`, the second view) is cheap and printable, and
+the Replay's field shares its code. A bundle as a field of stars: what is in
+it, how it is connected, where the islands are. One read,
+`GET /api/admin/bundles/{slug}/graph`:
 in path order while the bundle fits the view's limit, the most linked first when it
 does not; a task is not drawn and is counted. The layout is computed once, at
 rest, seeded on a spiral; nothing moves after it. The wheel zooms about the
@@ -930,6 +1106,10 @@ What no drive has run:
 - Tokens and bundles: a 400 on a delete; a copy a browser writes.
 - The map: a stub of the routes; the keyboard alone.
 - The pulse: the AA gate; a listing cut at its page against a live server.
+- Plugins: no drive has run; the look at 1440 and 390, in both themes, is not
+  measured.
+- The sky and the constellations: the look at 1440 and 390, in both schemes,
+  and whether the names can be read, is not measured.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on

@@ -2,6 +2,8 @@ package embed
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
 	"net/http"
@@ -138,6 +140,47 @@ func TestATransportFailureNamesItsClassAndNoAddress(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, "embed 0..1 of 1 with m: embeddings API: transport error", err.Error())
 	assert.Equal(t, ClassUnreachable, Classify(err))
+}
+
+// A transport error keeps its cause: errors.As reaches what the client returned, so a caller tells a
+// certificate no trusted root signed from a connection refused — the first is an image without the root
+// certificates. The message stays a class: neither the address nor the cause is in it.
+func TestATransportFailureKeepsItsCause(t *testing.T) {
+	t.Run("a certificate no trusted root signed", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
+		t.Cleanup(srv.Close)
+		// The client trusts another root than the server's test one: the machine's own store, and where the
+		// machine has none an empty pool, which trusts nobody — the same answer either way.
+		roots, err := x509.SystemCertPool()
+		if err != nil {
+			roots = x509.NewCertPool()
+		}
+		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
+		p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3, Attempts: 1, Client: client})
+		require.NoError(t, err)
+
+		_, err = p.Embed(t.Context(), []string{marker}, Query)
+		require.Error(t, err)
+		assert.Equal(t, "embed 0..1 of 1 with m: embeddings API: transport error", err.Error())
+		assert.Equal(t, ClassUnreachable, Classify(err))
+		require.ErrorAs(t, err, &x509.UnknownAuthorityError{}, "the cause the client returned is reached through the transport error")
+	})
+
+	t.Run("a listener that refuses", func(t *testing.T) {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		refused := l.Addr().String()
+		require.NoError(t, l.Close()) // closed: nothing listens, so the connection is refused
+		p, err := NewOpenAI(&OpenAIConfig{BaseURL: "http://" + refused + "/", Model: "m", Dim: 3, Attempts: 1})
+		require.NoError(t, err)
+
+		_, err = p.Embed(t.Context(), []string{marker}, Query)
+		require.Error(t, err)
+		assert.Equal(t, ClassUnreachable, Classify(err))
+		var dial *net.OpError
+		require.ErrorAs(t, err, &dial, "the client's own error is reached through the transport error")
+		assert.Equal(t, "dial", dial.Op)
+	})
 }
 
 // An exchange that runs out of its time is the class timeout. The stub answers later than the client's bound; the
