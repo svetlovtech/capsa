@@ -33,6 +33,7 @@
 - **adminui** — four fixes of the gallery on `/map`: a card's caption counts the lines its still draws — a link a concept made to itself is none, as in the still; a card in view is asked for at once when the session is given its base while it stands there, and not when it comes into view again; a read that failed says under «Not read» what capsa answered — the status and the detail — with the retry, and a layout that failed still says «Not drawn» alone; and a card's slug stays on one line, cut with an ellipsis.
 - **adminui** — the grant is read before a retry of a gallery's card, as before a card's read: a base the session is not given is not asked for by a retry, and its card is never a failed one, whatever its last read did — no retry is offered for it, it says «Not given to you» alone and is the way into it, as every card not given.
 - **adminui** — a card of the gallery whose observation ends — the session lost its base while its read waited, the card was made anew, the gallery is gone — takes its waiting read out of the line, as a card leaving the view does: a base the session is not given is not asked for after all. A read that began is kept, and given again in view the card is asked for again.
+- **pulse** — the counts of the console's pulse size their slices by a width bounded where they allocate: the window's clamp is read again at each count's own allocation, whatever a caller passes, and no answer of the two routes changes. The four alerts of code scanning (`go/uncontrolled-allocation-size`) are closed.
 
 ## [0.7.0] - 2026-12-14
 
