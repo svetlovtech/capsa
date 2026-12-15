@@ -3,7 +3,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Failure, When } from './ui.jsx'
-import { handOff, joined, missUrl } from './misses-data.js'
+import { MISS_CAVEAT, attemptLine, handOff, joined, missUrl } from './misses-data.js'
 import './misses.css'
 
 // What the agents asked and did not find: the searches of the query log whose
@@ -12,6 +12,9 @@ import './misses.css'
 // it on Search, under the hits, where the card's «Every one» goes. capsa
 // decides nothing here: empty is the row's `results` at zero and weak is the
 // search's own `low_confidence` on the row — never a threshold of the page's.
+// Over the list stand the counts by attempt: every search of the window, each
+// ask of its own — how many found nothing and how many weakly, and the
+// recoveries — where the list's own counts are of its lines.
 // The words are content: they reach Search through the page's memory alone —
 // never an address, a link or a history row. What is not drawing — the pages
 // joined in one list, a row's ask — is in `misses-data.js`, where a test
@@ -74,20 +77,59 @@ function MissRow({ row, onAsk }) {
   )
 }
 
+// MissAttempts is the window counted by ask: one line — the searches of the
+// window, how many found nothing and how many weakly with their shares, and the
+// recoveries — and, when the counts hold a recovery, the sentence that says what
+// a recovery does not prove. Nothing is drawn for a window without a search or
+// for an answer that carries no counts. Each figure is a number; every word of
+// the API is text.
+function MissAttempts({ attempts, days }) {
+  const parts = attemptLine(attempts, days)
+  if (parts.length === 0) return null
+  return (
+    <div className="miss-attempts">
+      <p>
+        {parts.map((part) => (
+          <span key={part.words}>
+            <span className="num">{part.figure}</span>
+            {part.words}
+          </span>
+        ))}
+      </p>
+      {attempts.recovered > 0 && <p className="miss-caveat">{MISS_CAVEAT}</p>}
+    </div>
+  )
+}
+
 // MissList is the list in its three states: no search in the window, every
-// search found something, the rows. `data` null is the screen's own «Reading…».
+// line answered with something, the rows — and over them the counts by attempt.
+// `data` null is the screen's own «Reading…». With no line on the list and an
+// ask of the window that found nothing all the same, each such line was asked
+// again and found something: the sentence says so, for the list's is not true.
 export function MissList({ data, onAsk }) {
   if (!data) return <p className="muted">Reading the searches…</p>
   const days = data.days
   if (data.searches === 0) return <p className="muted">No search of the agents in the last {days} days yet</p>
+  const attempts = <MissAttempts attempts={data.attempts} days={days} />
   if (data.rows.length === 0) {
-    return <p className="muted">Every search of the last {days} days found something — {data.searches.toLocaleString()} of them</p>
+    const again = data.attempts && data.attempts.empty > 0
+    return (
+      <>
+        {attempts}
+        <p className="muted">
+          {again
+            ? 'Nothing is left unresolved: each search that found nothing was asked again and found something'
+            : `Every search of the last ${days} days found something — ${data.searches.toLocaleString()} of them`}
+        </p>
+      </>
+    )
   }
   // The counts are of searches: a line — a wording, a tool, a mode and a
   // base — asked five times is five of them, so the sentence beside the
   // searches of the window says how many of those are on the list.
   return (
     <>
+      {attempts}
       <p className="miss-counts">
         <span className="num">{data.searches.toLocaleString()}</span> searches ·{' '}
         <span className="num">{(data.empty + data.weak).toLocaleString()}</span> with nothing or a weak answer

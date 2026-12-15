@@ -118,7 +118,12 @@ gone, which is no way anywhere and is never read as every base —, «asked N
 times», what was found and how long ago. The line above the rows says the searches of the window and how
 many of them are on the list: the counts are of searches, so a wording asked
 five times is five of them behind one row, and the sentence reads true beside
-the hook's. The words are the way to read what the search answered: Search
+the hook's. Over the list stands a line of the counts by attempt — the searches
+of the window, how many found nothing and how many weakly with their shares, and
+the recoveries, a search with hits after an empty ask of the same words, base,
+tool and mode — for the list's counts are of its lines and each ask is a search
+of its own; under it, when the counts hold a recovery, that a later result can
+reflect changed filters and does not prove relevance. The words are the way to read what the search answered: Search
 opens with them in its field and runs them there — the words travel in the
 page's memory, never in the address. «Every one» goes to the whole list, whose
 one home is Search. On Today the card stands third in the first row, beside
@@ -156,8 +161,9 @@ its own base — the picker shows the row's —; its base is a way to the catalo
 The block is asked when the screen opens, beside the screen's own reads; «More»
 carries the continuation of the page the list ends with, so no page is read
 twice and the last one ends the control; the counts stay the first page's, and
-every page is read in the window the first page fixed. A failure of the block is
-its own line and the screen stands.
+every page is read in the window the first page fixed — so the line of the
+counts by attempt over the list is the first page's, in the same window. A
+failure of the block is its own line and the screen stands.
 
 ```
 Search
@@ -173,7 +179,9 @@ Word   fts · 6 ms · 4 hits
      #2   0.404   Cover design …
 ▸ What the agent gets · 1,618 bytes
 WHAT THEY ASKED AND DID NOT FIND       [7 days] 30 days
-12 searches · 2 found nothing · 1 weakly
+12 searches in the last 7 days · 3 found nothing (25.0 %) · 1 answered weakly (8.3 %) · 2 answered again with hits after an empty ask
+A later result can reflect changed filters and does not prove relevance.
+12 searches · 2 with nothing or a weak answer
 when do the proofs have to be checked
 guide · asked 4 times · found nothing · 3 min ago    More
 ```
