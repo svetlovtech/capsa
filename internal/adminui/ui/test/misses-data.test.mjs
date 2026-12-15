@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { askOf, handOff, joined, legsOf, missUrl, takeAsk } from '../src/misses-data.js'
+import { MISS_CAVEAT, askOf, attemptLine, handOff, joined, legsOf, missUrl, sentence, takeAsk } from '../src/misses-data.js'
 
 const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
 
@@ -58,4 +58,31 @@ test('a row of the list is searched in the base it carries: the screen passes it
   const run = screen.slice(screen.indexOf('async function run('), screen.indexOf('function submit('))
   assert.match(run, /if \(base\) params\.set\('bundle', base\)/)
   assert.doesNotMatch(run, /params\.set\('bundle', bundle\)/)
+})
+
+test('the counts by attempt are one line: every search of the window, how many found nothing and how many weakly with their shares, and the recoveries', () => {
+  const none = { searches: 0, empty: 0, weak: 0, empty_rate: 0, weak_rate: 0, recovered: 0 }
+  assert.deepEqual(attemptLine(undefined, 7), [], 'an answer without the counts has no line')
+  assert.deepEqual(attemptLine(none, 7), [], 'an empty window has no line')
+  assert.equal(
+    sentence(attemptLine({ searches: 1, empty: 0, weak: 1, empty_rate: 0, weak_rate: 1, recovered: 0 }, 7)),
+    '1 search in the last 7 days · 0 found nothing (0.0 %) · 1 answered weakly (100.0 %) · 0 answered again with hits after an empty ask',
+    'one search: singular, and a zero is a figure of the line',
+  )
+  const many = { searches: 12, empty: 2, weak: 1, empty_rate: 0.167, weak_rate: 0.083, recovered: 2 }
+  assert.equal(
+    sentence(attemptLine(many, 30)),
+    '12 searches in the last 30 days · 2 found nothing (16.7 %) · 1 answered weakly (8.3 %) · 2 answered again with hits after an empty ask',
+    'twelve: plural, the shares of the searches, the window named',
+  )
+  assert.deepEqual(attemptLine(many, 30).map((part) => part.figure), ['12', '2', '1', '2'], 'each figure is apart from its words: a number drawn, and the words as text')
+  assert.equal(sentence(attemptLine({ ...none, searches: 40 }, 7)), '40 searches in the last 7 days · 0 found nothing (0.0 %) · 0 answered weakly (0.0 %) · 0 answered again with hits after an empty ask')
+})
+
+test('the screen draws the counts by attempt over the list: the figures as numbers, the words as text, and the caveat under a recovery', () => {
+  const screen = source('misses.jsx')
+  assert.match(screen, /<span className="num">\{part\.figure\}<\/span>\s*\{part\.words\}/, 'a figure is a number and the words after it are text')
+  assert.match(screen, /attempts\.recovered > 0 && <p className="miss-caveat">\{MISS_CAVEAT\}<\/p>/, 'the caveat is a text node, under the counts that hold a recovery')
+  assert.equal(MISS_CAVEAT, 'A later result can reflect changed filters and does not prove relevance.')
+  assert.doesNotMatch(screen, /dangerouslySetInnerHTML|style=/, 'no markup of the API, no inline style')
 })

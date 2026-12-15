@@ -9,6 +9,22 @@
   color: var(--color-muted);
 }
 
+/* The window counted by ask: a line over the list's own counts, its figures as numbers, and under it — when
+   the counts hold a recovery — the sentence that says what a recovery does not prove. */
+.miss-attempts {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+}
+
+.miss-attempts p {
+  margin: 0;
+}
+
+.miss-attempts .miss-caveat {
+  margin-top: var(--space-1);
+  font-size: var(--type-note);
+}
+
 .misses {
   display: grid;
   margin: 0;
