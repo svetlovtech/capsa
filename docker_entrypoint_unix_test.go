@@ -94,7 +94,9 @@ func bash4(t *testing.T) string {
 // top of `defaults`, one between the launch and the line that takes the
 // server's pid, and one right before the loop's wait. A stop is sent while
 // the hold stands and the hold is released — the windows are cases, and the
-// first two run windowRuns times.
+// first two run windowRuns times. A case counts the stand-in's `serve term`
+// as a floor: the entrypoint asks the server again while it lives, and how
+// many times the stand-in answers before it ends is the runner's load.
 func TestStandaloneEntrypointStopPaths(t *testing.T) {
 	bash := bash4(t)
 
@@ -134,7 +136,9 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 	// as one is that finds the shell forked for the launch before it execs
 	// the server — the stand-in loses its first TERM and answers the second.
 	// The entrypoint asks again while the server lives, and the server's code
-	// is the container's.
+	// is the container's. How many times it asks before the stand-in ends is
+	// the runner's load — a stand-in slow to end is asked again, and answers
+	// again — so two is the floor: one lost, one answered.
 	t.Run("a stop right after the launch", func(t *testing.T) {
 		for range windowRuns {
 			s := newEntrypointStand(t, bash, true, "launch")
@@ -146,7 +150,7 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 			s.release(t, "hold-launch")
 
 			require.Equal(t, 0, s.wait(t), "the server's code is the container's; stderr:\n%s", s.stderr())
-			require.Equal(t, 2, strings.Count(s.lines(), "serve term\n"), "the server is asked again once its first TERM is lost")
+			require.GreaterOrEqual(t, strings.Count(s.lines(), "serve term\n"), 2, "the server is asked again once its first TERM is lost")
 			require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
 		}
 	})
@@ -154,8 +158,10 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 	// A stop recorded between the making of the wait's sleeper and the wait,
 	// and the sleeper gone before the wait began: the signal was handled
 	// already, so it ends no wait. The stop is answered within seconds — the
-	// copy's bound is one — as any other: the server is asked once, and its
-	// code is the container's.
+	// copy's bound is one — as any other: the server is asked, and its code
+	// is the container's. The count is a floor as in the stop right after the
+	// launch: a stand-in that lives past the entrypoint's quarter second
+	// after its first TERM is asked again, and answers twice.
 	t.Run("a stop just before the wait", func(t *testing.T) {
 		s := newEntrypointStand(t, bash, true, "wait")
 		s.touch("hold-wait", "serve-traps-term")
@@ -167,12 +173,14 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 		s.release(t, "hold-wait")
 
 		require.Equal(t, 7, s.wait(t), "the server's code is the container's; stderr:\n%s", s.stderr())
-		require.Equal(t, 1, strings.Count(s.lines(), "serve term\n"), "the server is asked once")
+		require.GreaterOrEqual(t, strings.Count(s.lines(), "serve term\n"), 1, "the server is asked at least once")
 		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
 	})
 
 	// Every wait makes a sleeper of its own. Hundreds of waits leave none
-	// behind: at the 300th no child of the entrypoint is a zombie.
+	// behind: at the 300th no child of the entrypoint is a zombie. The count
+	// of `serve term` is a floor as in every case: the entrypoint asks again
+	// while the server lives.
 	t.Run("no sleeper is left behind", func(t *testing.T) {
 		if _, err := os.Stat("/proc/self/stat"); err != nil {
 			t.Skip("no /proc here: the children of a process are read there")
@@ -187,7 +195,7 @@ func TestStandaloneEntrypointStopPaths(t *testing.T) {
 		s.release(t, "hold-ticks")
 
 		require.Equal(t, 0, s.wait(t), "a stop is 0; stderr:\n%s", s.stderr())
-		require.Equal(t, 1, strings.Count(s.lines(), "serve term\n"), "the server is asked once")
+		require.GreaterOrEqual(t, strings.Count(s.lines(), "serve term\n"), 1, "the server is asked at least once")
 		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
 	})
 
