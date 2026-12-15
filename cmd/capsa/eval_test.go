@@ -80,12 +80,25 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{cmdEval, cmdEvalRun, flagQuestions, fileQuestions, flagBaseline, baselineNoMemory, flagLimit, "5"},
 		{cmdEval, cmdEvalRun, flagQuestions, fileQuestions, flagBaseline, baselineNoMemory, "--rerank", "a-model"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagBaseline, baselineFullContext, flagContextTokens, "8000", flagArm, priorRRF60},
+		// The reviewed set is asked in place of a question file, each case in the mode it was kept in,
+		// over the product's own arm; it names the base.
+		{cmdEval, cmdEvalRun, "--cases", "x", flagQuestions, fileQuestions},
+		{cmdEval, cmdEvalRun, "--cases", "x", flagMode, modeFTS},
+		{cmdEval, cmdEvalRun, "--cases", "x", "--slug", "y"},
+		{cmdEval, cmdEvalRun, "--cases", "x", flagArm, "w-06"},
+		{cmdEval, cmdEvalRun, "--cases", "x", "--prior", priorRRF60},
+		{cmdEval, cmdEvalRun, "--cases", "x", flagBaseline, baselineNoMemory},
 	} {
 		code, out := runArgs(t, tc...)
 		assert.Equal(t, 2, code, "%s: %s", strings.Join(tc, " "), out.stderr)
 	}
+	// The reviewed set with no question file passes the usage: it fails on what is stored, not on a flag.
+	code, out := runArgs(t, cmdEval, cmdEvalRun, "--cases", "nope")
+	assert.Equal(t, 1, code, "%s", out.stderr)
+	assert.NotContains(t, out.stderr, "--questions")
+	assert.NotContains(t, out.stderr, flagMode)
 	// A fusion with everything as it should be fails on the configuration, not on the flag; a list too.
-	code, out := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-05")
+	code, out = runArgs(t, cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-05")
 	assert.Equal(t, 1, code, "%s", out.stderr)
 	assert.NotContains(t, out.stderr, flagArm)
 	code, out = runArgs(t, cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60,w-06+cut-05", "--gate", ",")
