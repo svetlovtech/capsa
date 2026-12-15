@@ -136,20 +136,19 @@
 /* A constellation of the legend's list is a button: it frames and lights its
    stars. A kind is a button too: pressed, the stars of the other kinds are
    dimmed, as a search leaves them — several stand pressed at once. */
+/* A swatch of the legend and of its two lists is a named target of 24px at
+   least, as the console's small buttons are: a single-line one is 21px by its
+   text alone. */
 .map-constellation,
 .map-kind {
   padding: 0 var(--space-1);
+  min-height: 24px;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--color-fg);
   font: inherit;
   cursor: pointer;
-}
-/* A kind is a named target of 24px at least, as the console's small buttons
-   are: a single-line one is 21px by its text alone. */
-.map-kind {
-  min-height: 24px;
 }
 .map-constellation:is(:hover, :focus-visible, [aria-pressed='true']) {
   background: var(--color-accent-soft);
