@@ -352,6 +352,14 @@
   overflow-wrap: anywhere;
 }
 
+/* The succession among the facts: a read that waits or fails is said inside
+   the value's cell, at the cell's own size — a line, not a page's block. */
+.doc-facts .state,
+.doc-facts .failure {
+  margin: 0;
+  font-size: inherit;
+}
+
 .fm-value {
   font-family: var(--font-mono);
 }

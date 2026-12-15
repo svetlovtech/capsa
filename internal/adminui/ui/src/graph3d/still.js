@@ -108,24 +108,35 @@ export function stillOf(positions, islands, radii, width, height, angle = REST, 
 
 const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name).trim()
 
-// paintStill paints the still: the poster as its ground; the lines — the
-// poster's ink, as the stage's are, a pixel wide, in two bands by depth, the
-// farther thinner and fainter, a stroke a band; then the stars far to near,
-// each with one soft halo and as drawStar draws it — the lightness by status,
-// the hue by type, the ring of a human-reviewed or verified star. A star
-// behind the camera is nowhere and is not painted, and a line with an end
-// behind it is not stroked. The canvas's tokens are read once a paint.
+// paintStill paints the still: the poster as its ground — or the ground the
+// caller gives, a canvas of the canvas's own size, drawn as it is, with no
+// gradient here; then the lines — the poster's ink, as the stage's are, a
+// pixel wide, in two bands by depth, the farther thinner and fainter, a stroke
+// a band; then the stars far to near, each with one soft halo and as drawStar
+// draws it — the lightness by status, the hue by type, the ring of a
+// human-reviewed or verified star. A star behind the camera is nowhere and is
+// not painted, and a line with an end behind it is not stroked. The canvas's
+// tokens are read once a paint.
+//
+// A star can carry a state, four arrays of `g`, every one optional and by the
+// star's index: `seen` (0 — the star, its halo and every line of it are not
+// painted), `hollow` (a deleted star, as drawStar draws it), `grow` (the
+// radius's multiplier; the halo's reach follows it) and `glow` (the halo's
+// alpha's multiplier). Without them the paint is the same, to the count.
 export function paintStill(ctx, g) {
   const { nodes, ends, screen, fit, width, height } = g
   if (!(width > 0) || !(height > 0)) return
   const dpr = g.dpr || 1
+  const { seen, hollow, grow, glow } = g
   const paint = starPaint(ctx)
   const ink = tokenOf(ctx.canvas, '--poster-ink')
-  const stage = tokenOf(ctx.canvas, '--poster')
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.globalAlpha = 1
-  ctx.fillStyle = stage
-  ctx.fillRect(0, 0, width, height)
+  if (g.ground) ctx.drawImage(g.ground, 0, 0, width, height)
+  else {
+    ctx.fillStyle = tokenOf(ctx.canvas, '--poster')
+    ctx.fillRect(0, 0, width, height)
+  }
 
   ctx.strokeStyle = ink
   for (const near of [false, true]) {
@@ -135,6 +146,7 @@ export function paintStill(ctx, g) {
       const wa = screen[a * 4 + 3]
       const wb = screen[b * 4 + 3]
       if (!(wa > 0 && wb > 0)) continue
+      if ((seen && !seen[a]) || (seen && !seen[b])) continue
       if ((wa < fit && wb < fit) !== near) continue
       ctx.moveTo(screen[a * 4], screen[a * 4 + 1])
       ctx.lineTo(screen[b * 4], screen[b * 4 + 1])
@@ -147,19 +159,20 @@ export function paintStill(ctx, g) {
   }
 
   const order = []
-  for (let i = 0; i < nodes.length; i++) if (screen[i * 4 + 3] > 0) order.push(i)
+  for (let i = 0; i < nodes.length; i++) if (screen[i * 4 + 3] > 0 && !(seen && !seen[i])) order.push(i)
   order.sort((p, q) => screen[q * 4 + 3] - screen[p * 4 + 3])
   // A star far from the camera is dimmer: the graph reads as a volume.
   const dimOf = (w) => Math.min(1, 0.55 + (0.45 * fit) / w)
   const haloOf = (light, hue, alpha) => `${paint.colour(light, paint.chroma, hue).slice(0, -1)} / ${alpha})`
   for (const i of order) {
     const o = i * 4
-    const r = Math.max(FLOOR, screen[o + 2])
+    const r = Math.max(FLOOR, screen[o + 2]) * (grow ? grow[i] : 1)
     const node = nodes[i]
+    if (!(r > 0)) continue
     const light = node.status === 'deprecated' ? paint.light.gone : node.status === 'draft' ? paint.light.draft : paint.light.stable
     const reach = r * REACH
     const halo = ctx.createRadialGradient(screen[o], screen[o + 1], r / 2, screen[o], screen[o + 1], reach)
-    halo.addColorStop(0, haloOf(light, hueOf(node.type), HALO * dimOf(screen[o + 3])))
+    halo.addColorStop(0, haloOf(light, hueOf(node.type), HALO * dimOf(screen[o + 3]) * (glow ? glow[i] : 1)))
     halo.addColorStop(1, haloOf(light, hueOf(node.type), 0))
     ctx.globalAlpha = 1
     ctx.fillStyle = halo
@@ -169,8 +182,10 @@ export function paintStill(ctx, g) {
   }
   for (const i of order) {
     const o = i * 4
+    const r = Math.max(FLOOR, screen[o + 2]) * (grow ? grow[i] : 1)
+    if (!(r > 0)) continue
     ctx.globalAlpha = dimOf(screen[o + 3])
-    drawStar(ctx, nodes[i], screen[o], screen[o + 1], Math.max(FLOOR, screen[o + 2]), paint)
+    drawStar(ctx, nodes[i], screen[o], screen[o + 1], r, paint, Boolean(hollow && hollow[i]))
   }
   ctx.globalAlpha = 1
 }
