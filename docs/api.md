@@ -215,8 +215,10 @@ every other type. The two routes stand under `/api/admin` too, behind the admin 
   `dismissed` (absent: confirmed) — and `DELETE …/review/seen?path=` clears it (404 when no mark
   stands): a mark is for the revisions named alone — the note's version and every source's,
   compared with what stands at the write (409 when one moved since, and nothing is
-  written) — until a source or the note is written or a source is deleted, each of
-  which stands the candidate again. The body of a mark is at most 1 MiB: it carries
+  written) — until the note or a source is written or a source is deleted: a
+  write stands the candidate again, and a deleted source ends the mark — the
+  note stands a candidate again while other changed sources remain and leaves
+  the review when none remains. The body of a mark is at most 1 MiB: it carries
   every source the candidate holds, never a truncated set. No concept is written; the
   audit row (`review.seen`, `review.unseen`) carries identifiers alone.
 - **The lease route** (`GET …/lease/{path}`): the answer is the task's own through a claim.

@@ -341,9 +341,10 @@ dialog that stays while its request is in flight; the mark is for the revisions
 seen alone — the note's version and every source's as they stand, compared
 again at the write: a revision that moved since is refused (409), the dialog
 closes and the candidate is read again — and the marked notes are a list of
-their own (`?list=reviewed`), apart from the open candidates, until a source
-or the note is written or a source is deleted: each stands the candidate
-again. No
+their own (`?list=reviewed`), apart from the open candidates, until the note
+or a source is written or a source is deleted: a write stands the candidate
+again, and a deleted source ends the mark — the note stands a candidate again
+while other changed sources remain and leaves the review when none remains. No
 note is rewritten or deprecated by the review: it suggests, a person decides.
 Nothing is edited here; the line edits
 and the safe fixes stay on Hygiene, and the screen says so. The answer of
