@@ -25,8 +25,10 @@ const (
 	// its reviewed.
 	reviewListQuery = "list"
 
-	// reviewMarkBodyMax bounds the body of a mark: a path, a version, a word and a page of sources.
-	reviewMarkBodyMax = 32 * 1024
+	// reviewMarkBodyMax bounds the body of a mark: the note's path and version, a word, and every source the
+	// candidate holds — never a truncated set, for standing is an exact match. A path is at most 500 bytes and a
+	// version ten digits, so a source is under 540 bytes of JSON: the bound takes near two thousand of them.
+	reviewMarkBodyMax = 1 << 20
 )
 
 // reviewView is one page of a bundle's review, with the cursor behind its last candidate when more follow.
@@ -133,13 +135,11 @@ func (h *Handler) markReview(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, reviewMarkedView{Path: body.Path, Version: body.Version, Mark: body.Mark})
 }
 
-// unmarkReview clears the mark on the note the query's path names; a mark that stands in no row is 404.
+// unmarkReview clears the mark on the note the query's path names; a mark that stands in no row is 404, and a
+// path that is absent is 400 — once the bundle is found: a bundle the token may not read answers 404, whatever
+// the query names.
 func (h *Handler) unmarkReview(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
-	if path == "" {
-		httpx.WriteError(w, http.StatusBadRequest, "path is required: the note's path")
-		return
-	}
 	if err := h.svc.UnmarkReview(r.Context(), adminToken(r), r.PathValue("slug"), path); err != nil {
 		respond(w, nil, err)
 		return

@@ -298,8 +298,8 @@ var sourceChangedPlace = len(reviewReasons)
 // ReviewAfter is where a page of the review opens: behind the candidate at Place — a reason's place in the
 // order of a page — whose path is After.
 type ReviewAfter struct {
-	Place int
-	After string
+	Place int    `json:"place"`
+	After string `json:"after"`
 }
 
 // ReviewPlaceOf is a reason's rule's place in the order of a page of the review: the six by ReviewPlace, the
@@ -492,6 +492,18 @@ func (s *Service) MarkReview(ctx context.Context, tok *store.Token, slug string,
 	if err := reviewAdmin(tok); err != nil {
 		return err
 	}
+	// The base is found and the token's right to it is checked before the mark is read: a bundle the token may
+	// not read answers as an unknown one, whatever the request names.
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if err := visible(tok, b); err != nil {
+		return err
+	}
+	if err := writable(b); err != nil {
+		return err
+	}
 	word := in.Mark
 	if word == "" {
 		word = store.ReviewMarkConfirmed
@@ -509,34 +521,33 @@ func (s *Service) MarkReview(ctx context.Context, tok *store.Token, slug string,
 			return fmt.Errorf("%w: a source is a concept's path and its version, 1 or more", ErrInvalidReview)
 		}
 	}
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
-		return err
-	}
-	if err := visible(tok, b); err != nil {
-		return err
-	}
-	if err := writable(b); err != nil {
-		return err
-	}
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return err
 	}
 	sources := slices.Clone(in.Sources)
 	store.SortReviewSources(sources)
-	return wrap("review mark", repo.SetReviewMark(ctx, &store.ReviewMark{BundleID: b.ID, Path: in.Path, Version: in.Version, Mark: word,
-		Sources: sources, MarkedBy: tok.Name, MarkedAt: s.now()}, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionReviewSeen}))
+	m := &store.ReviewMark{BundleID: b.ID, Path: in.Path, Version: in.Version, Mark: word, Sources: sources, MarkedBy: tok.Name, MarkedAt: s.now()}
+	audit := store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionReviewSeen}
+	leave := func(_ context.Context, repo store.Store) error {
+		return wrap("review mark", repo.SetReviewMark(ctx, m, audit))
+	}
+	err = leave(ctx, repo)
+	if errors.Is(err, store.ErrMoved) {
+		_, err = onMoved(ctx, s, b, func(ctx context.Context, _ *store.Bundle, repo store.Store) (struct{}, error) {
+			return struct{}{}, leave(ctx, repo)
+		})
+	}
+	return err
 }
 
 // UnmarkReview clears the reviewer's mark on the note's path in a stored bundle, and writes its audit row. The
-// scope, the bundle and its policy are MarkReview's; a mark that stands in no row is store.ErrNotFound.
+// scope, the bundle and its policy are MarkReview's, and the base is found before the path is read; a mark that
+// stands in no row is store.ErrNotFound. A mark and its clearing that waited for a move of the base are made
+// again in the database the registry names.
 func (s *Service) UnmarkReview(ctx context.Context, tok *store.Token, slug, conceptPath string) error {
 	if err := reviewAdmin(tok); err != nil {
 		return err
-	}
-	if err := ValidatePath(conceptPath); err != nil {
-		return fmt.Errorf("%w: a mark names a concept's path", ErrInvalidReview)
 	}
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -548,11 +559,27 @@ func (s *Service) UnmarkReview(ctx context.Context, tok *store.Token, slug, conc
 	if err := writable(b); err != nil {
 		return err
 	}
+	if conceptPath == "" {
+		return fmt.Errorf("%w: path is required: the note's path", ErrInvalidReview)
+	}
+	if err := ValidatePath(conceptPath); err != nil {
+		return fmt.Errorf("%w: a mark names a concept's path", ErrInvalidReview)
+	}
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return err
 	}
-	return wrap("review unmark", repo.ClearReviewMark(ctx, b.ID, conceptPath, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionReviewUnseen}))
+	audit := store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionReviewUnseen}
+	clear := func(_ context.Context, repo store.Store) error {
+		return wrap("review unmark", repo.ClearReviewMark(ctx, b.ID, conceptPath, audit))
+	}
+	err = clear(ctx, repo)
+	if errors.Is(err, store.ErrMoved) {
+		_, err = onMoved(ctx, s, b, func(ctx context.Context, _ *store.Bundle, repo store.Store) (struct{}, error) {
+			return struct{}{}, clear(ctx, repo)
+		})
+	}
+	return err
 }
 
 // reviewAdmin is the review's mark: the admin scope alone.
