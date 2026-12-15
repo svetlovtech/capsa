@@ -47,10 +47,11 @@ func journaled(svc *service.Service, name string, bundleQuery bool, h http.Handl
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		target := new(string)
-		r = r.WithContext(context.WithValue(r.Context(), targetKey{}, target))
+		ctx := context.WithValue(r.Context(), targetKey{}, target)
+		r = r.WithContext(ctx)
 		// Deferred, so that it runs when the handler panics too. Nothing is recovered on the way: the panic
 		// goes on to the server, which ends the answer of an export as the handler meant it to.
-		defer journalCall(r.Context(), svc, tok, name, bundleQuery, target, r, sw, start)
+		defer journalCall(ctx, svc, tok, name, bundleQuery, target, r, sw, start)
 		h(sw, r)
 	}
 }
