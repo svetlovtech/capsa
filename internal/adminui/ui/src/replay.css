@@ -142,7 +142,7 @@
   left: 50%;
   top: 50%;
   color: var(--poster-ink);
-  font-size: 11px;
+  font-size: var(--type-control);
   pointer-events: none;
   animation: replay-fade 700ms ease-out forwards;
 }
