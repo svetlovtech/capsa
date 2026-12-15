@@ -134,6 +134,46 @@
   pointer-events: none;
 }
 
+/* What a search leaves at the centre on the engine's stage: its count when
+   no star of its row is in the frame, a hollow ring when nothing was found —
+   each fading over the time the still's does, the ring travelling out. */
+.replay-centre {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  color: var(--poster-ink);
+  font-size: 11px;
+  pointer-events: none;
+  animation: replay-fade 700ms ease-out forwards;
+}
+
+.replay-centre.is-count {
+  margin-top: -0.6em;
+  translate: 14px 0;
+}
+
+.replay-centre.is-empty {
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border: 1.5px solid var(--poster-ink);
+  border-radius: 50%;
+  animation: replay-ring 700ms ease-out forwards;
+}
+
+@keyframes replay-fade {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes replay-ring {
+  to {
+    opacity: 0;
+    scale: 4.5;
+  }
+}
+
 .replay-progress {
   position: absolute;
   bottom: var(--space-3);

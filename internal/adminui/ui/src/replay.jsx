@@ -1132,10 +1132,11 @@ function Replay({ slug, admin }) {
       setTurn({ pressed: false, can: false })
     }
   }, [three, nodes, ends])
-  // The star opened: its accent ring and its lines, as the Graph's.
+  // The star opened: its accent ring and its lines, as the Graph's. Asked on
+  // a change alone: a render while the clock runs is no change of it.
   useEffect(() => {
     scene.current?.select(selectedIndex)
-  })
+  }, [selectedIndex, engineOn])
 
   // Paint after every render.
   useEffect(() => clock0.wake())
@@ -1293,6 +1294,13 @@ function Replay({ slug, admin }) {
                     />
                   )}
                   {three && <div ref={layer} className="graph-labels" aria-hidden="true" />}
+                  {/* What a search left at the centre on the engine: its count when no star of its row is in the frame, a hollow ring when nothing was found. The still draws both into its canvas. */}
+                  {engineOn && clock.E.centre > NEVER && clock.C.centreKind === COUNT && (
+                    <span key={`count-${clock.applied}`} className="replay-centre is-count">
+                      <span className="num">{clock.C.centreCount}</span> answered
+                    </span>
+                  )}
+                  {engineOn && clock.E.centre > NEVER && clock.C.centreKind === EMPTY && <span key={`empty-${clock.applied}`} className="replay-centre is-empty" aria-hidden="true" />}
                   <canvas ref={ringRef} className="replay-canvas replay-ring" aria-hidden="true" />
                   {(preparing || !laid) && (
                     <p className="replay-progress" role="status">
