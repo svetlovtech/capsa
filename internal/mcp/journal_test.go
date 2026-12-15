@@ -29,8 +29,10 @@ const journalBundle = "notes"
 const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
 
 // TestJournalHoldsIdentifiersAlone is the promise of the journal over MCP: every call is a row with the token,
-// the tool's name, the slug, the outcome and a wall time — and nothing a call carried. The marked text goes
-// into a write's path and content, a read's query and path, a made-up tool's name and a header; no row keeps it.
+// the tool's name, the slug, the key of the one concept memory_get reads, the outcome and a wall time — and
+// nothing a call carried. The marked text goes into a write's path and content, a read's query and path, a
+// made-up tool's name and a header; no row keeps it outside the key of a get that found a concept: a read
+// that found none keeps no key, whatever path it was sent.
 func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	f := newFixture(t)
 	writer := f.endpoint(t, f.plain[tokenWriter])
@@ -39,6 +41,8 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	writer.must(toolMemorySearch, fmt.Sprintf(`{"bundle":"notes","query":%q}`, journalMarked))
 	reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalMarked))
 	reader.fails(toolMemoryGet, `{"bundle":"notes","path":"gone"}`)
+	// A token's value sent as a path: the read finds no concept, and the row keeps nothing of it.
+	reader.fails(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, "sk-capsa-"+journalMarked))
 	reader.fails(putTool.Name, `{"bundle":"notes","path":"other","content":"x"}`)
 	reader.fails(toolMemoryGet, `{}`) // the SDK refuses the missing arguments before the handler runs
 	unknown, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
@@ -58,25 +62,28 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	zero := int64(0)
 	page, err := f.svc.JournalPage(t.Context(), &zero, "", "", "", 1000)
 	require.NoError(t, err)
-	require.Len(t, page.Journal, 8, "every call is a row, memory_whoami among them")
+	require.Len(t, page.Journal, 9, "every call is a row, memory_whoami among them")
 	rows := page.Journal
 	writerID, readerID := f.token(t, tokenWriter).ID, f.token(t, tokenReader).ID
+	key := journalBundle + "/" + journalMarked
 	want := []struct {
-		name, bundle, status, token, actor string
+		name, bundle, target, status, token, actor string
 	}{
-		{putTool.Name, journalBundle, store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
-		{toolMemorySearch, journalBundle, store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
-		{toolMemoryGet, journalBundle, store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
-		{toolMemoryGet, journalBundle, store.JournalIsError, readerID, f.token(t, tokenReader).Name},
-		{putTool.Name, journalBundle, store.JournalRefused, readerID, f.token(t, tokenReader).Name},
-		{toolMemoryGet, "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
-		{unknownTool, "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
-		{toolMemoryWhoami, "", store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
+		{putTool.Name, journalBundle, "", store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
+		{toolMemorySearch, journalBundle, "", store.JournalAnswered, writerID, f.token(t, tokenWriter).Name},
+		{toolMemoryGet, journalBundle, key, store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryGet, journalBundle, "", store.JournalIsError, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryGet, journalBundle, "", store.JournalIsError, readerID, f.token(t, tokenReader).Name},
+		{putTool.Name, journalBundle, "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryGet, "", "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
+		{unknownTool, "", "", store.JournalRefused, readerID, f.token(t, tokenReader).Name},
+		{toolMemoryWhoami, "", "", store.JournalAnswered, readerID, f.token(t, tokenReader).Name},
 	}
 	for i, w := range want {
 		row := rows[i]
 		assert.Equal(t, w.name, row.Name, "row %d", i)
 		assert.Equal(t, w.bundle, row.Bundle, "row %d: the bundle argument alone", i)
+		assert.Equal(t, w.target, row.Target, "row %d: the key of the concept a get alone reads", i)
 		assert.Equal(t, w.status, row.Status, "row %d", i)
 		assert.Equal(t, w.token, row.TokenID, "row %d: the token of the call", i)
 		assert.Equal(t, store.JournalTool, row.Kind, "row %d", i)
@@ -88,9 +95,90 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	assert.Equal(t, rows[len(rows)-1].Seq, page.Next, "the page ends at its last row")
 	assert.False(t, page.HasMore)
 
+	// With the key of the get taken out, no column holds a query, a path, a content, a made-up name, a token's
+	// value or a header: a write's path and a search's query are nowhere.
+	for i := range rows {
+		rows[i].Target = ""
+	}
 	raw, err := json.Marshal(page)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), journalMarked, "no column holds a query, a path, a content, a made-up name or a header")
+}
+
+// TestJournalKeepsTheKeyOfTheConceptAGetFound: memory_get's row keeps the key of the concept its read found —
+// the one it is stored under, whatever the spelling asked, a path ending in `.md` among them — and a read
+// that found none keeps no key: a concept that is not stored, a path that is refused and a bundle that is not
+// a slug, whatever the client sent. A write of a path that hides a segment is refused: `a/.md.md` never
+// becomes the key `a/.md`.
+func TestJournalKeepsTheKeyOfTheConceptAGetFound(t *testing.T) {
+	f := newFixture(t)
+	writer := f.endpoint(t, f.plain[tokenWriter])
+	reader := f.endpoint(t, f.plain[tokenReader])
+	const content = `"content":"---\ntype: Note\n---\nbody\n"`
+	writer.must(putTool.Name, `{"bundle":"notes","path":"dir/one.md",`+content+`}`)
+	writer.must(putTool.Name, `{"bundle":"notes","path":"dir/two.md.md",`+content+`}`)
+	refusedWrites := []string{`a/.md.md`, `a/.md`}
+	for _, p := range refusedWrites {
+		writer.fails(putTool.Name, fmt.Sprintf(`{"bundle":"notes","path":%q,`+content+`}`, p))
+	}
+	reader.must(toolMemoryGet, `{"bundle":"notes","path":"dir/one.md"}`)
+	reader.must(toolMemoryGet, `{"bundle":"notes","path":" dir/one "}`)
+	reader.must(toolMemoryGet, `{"bundle":"notes","path":"/dir/one"}`)
+	reader.must(toolMemoryGet, `{"bundle":"notes","path":"dir/two.md.md"}`)
+	reader.must(toolMemoryGet, `{"bundle":"notes","path":"dir/two.md/"}`)
+	found := []string{"notes/dir/one", "notes/dir/one", "notes/dir/one", "notes/dir/two.md", "notes/dir/two.md"}
+	refused := []string{`gone`, `dir/one.md.md`, `a/.md.md`, `a/.md`, `../one`, `dir/../one`, `.hidden`, `index`, strings.Repeat("a", 501)}
+	for _, p := range refused {
+		reader.fails(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, p))
+	}
+	reader.fails(toolMemoryGet, `{"bundle":"a private text","path":"dir/one"}`)
+
+	page, err := f.svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	writes := 2 + len(refusedWrites)
+	require.Len(t, page.Journal, writes+len(found)+len(refused)+1)
+	rows := page.Journal
+	for i, p := range refusedWrites {
+		assert.Equal(t, store.JournalIsError, rows[2+i].Status, "%q: a write of it is the tool's own refusal", p)
+		assert.Empty(t, rows[2+i].Target)
+	}
+	for i, key := range found {
+		assert.Equal(t, store.JournalAnswered, rows[writes+i].Status, "read %d", i)
+		assert.Equal(t, key, rows[writes+i].Target, "read %d: the key is the one the concept is stored under", i)
+	}
+	for i, p := range refused {
+		assert.Empty(t, rows[writes+len(found)+i].Target, "%q", p)
+	}
+	assert.Empty(t, rows[writes+len(found)+len(refused)].Target, "a bundle that is not a slug names no concept")
+	for i := range writes {
+		assert.Empty(t, rows[i].Target, "row %d: a write keeps none: the change feed's", i)
+	}
+}
+
+// journalTokenShaped is a concept's name with a token's shape — the prefix and the 32 URL-safe characters of
+// a value — and is no token.
+const journalTokenShaped = "sk-capsa-" + "aB3-aB3-aB3-aB3-aB3-aB3-aB3-aB3"
+
+// TestAConceptStoredUnderANameThatSpellsATokenKeepsThatKey: no rule of a key judges a name by what it spells,
+// so a concept can be stored under a name with a token's shape, and memory_get's row keeps that key as it
+// keeps any found concept's — the concept's own name, as the store holds it and as the read's answer gives
+// it. The journal reads no token but its id and name: the value that made the call is in no column, and a
+// token's value sent as the path of a concept that is not stored is kept nowhere (above).
+func TestAConceptStoredUnderANameThatSpellsATokenKeepsThatKey(t *testing.T) {
+	f := newFixture(t)
+	writer := f.endpoint(t, f.plain[tokenWriter])
+	reader := f.endpoint(t, f.plain[tokenReader])
+	writer.must(putTool.Name, fmt.Sprintf(`{"bundle":"notes","path":%q,"content":"---\ntype: Note\n---\nbody\n"}`, journalTokenShaped+".md"))
+	got := reader.must(toolMemoryGet, fmt.Sprintf(`{"bundle":"notes","path":%q}`, journalTokenShaped))
+	assert.Equal(t, journalTokenShaped, got[keyPath], "the read's answer names the concept by its key")
+
+	zero := int64(0)
+	page, err := f.svc.JournalPage(t.Context(), &zero, "", "", "", 10)
+	require.NoError(t, err)
+	require.Len(t, page.Journal, 2, "the write and the read")
+	assert.Empty(t, page.Journal[0].Target, "a write keeps no key: the change feed's")
+	assert.Equal(t, store.JournalAnswered, page.Journal[1].Status)
+	assert.Equal(t, journalBundle+"/"+journalTokenShaped, page.Journal[1].Target, "the key is the concept's own name, as the store holds it")
 }
 
 // touchCounter counts the writes of a token's last use the store is asked for.
@@ -122,7 +210,8 @@ func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
 	assert.Equal(t, int64(1), counting.touches.Load())
 }
 
-// TestJournalUnitReadsTheCall: the accessor reads the `bundle` argument alone, and the outcome follows what the
+// TestJournalUnitReadsTheCall: the accessor reads the `bundle` argument alone, the key of a read is the
+// recorder's to take from the handler and never from the arguments, and the outcome follows what the
 // protocol, the gates and the handler answered.
 func TestJournalUnitReadsTheCall(t *testing.T) {
 	args := map[string]string{
@@ -144,6 +233,15 @@ func TestJournalUnitReadsTheCall(t *testing.T) {
 		// A call of a tool whose schema defines no `bundle` names none, whatever it sent.
 		assert.Equal(t, "", bundleArg([]byte(raw), "no-such-tool", bounded), "%s", raw)
 	}
+	// The key of a read is the view's alone, set by the handler: no argument is read for it, and a read
+	// that answered no concept leaves it empty.
+	key := ""
+	ctx := context.WithValue(t.Context(), targetKey{}, &key)
+	readFound(ctx, nil)
+	assert.Empty(t, key, "no concept answered: no key")
+	readFound(ctx, &service.ConceptView{Bundle: "notes", Path: "dir/one.md"})
+	assert.Equal(t, "notes/dir/one.md", key)
+	readFound(context.Background(), &service.ConceptView{Bundle: "notes", Path: "dir/one"}) // no recorder: nothing to write, no panic
 	skipped := map[string]string{putTool.Name: store.ScopeWrite}
 	bounds := bounded
 	call := func(name, rawArgs string) *gomcp.CallToolRequest {

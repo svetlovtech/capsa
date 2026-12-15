@@ -1,6 +1,7 @@
 // The journal screen's arithmetic (/journal): the window's bound, the one
 // request of a read, the merge of a poll's fresh rows, the figures of the
-// rows shown and the class of an outcome. Pure functions over the answer of
+// rows shown, the class of an outcome and the key of the concept a call
+// read. Pure functions over the answer of
 // /api/admin/journal, so that the page writes none of their numbers itself
 // and the node tests hold them.
 
@@ -52,6 +53,19 @@ export function mergeFresh(fresh, shown) {
 export function nextCursor(page, before) {
   const n = page?.next
   return typeof n === 'number' ? n : before
+}
+
+// targetOf reads a row's key — `target`, `slug/path`, the one concept a call
+// read — as the browser's route wants it: the bundle and the path. A row that
+// keeps none, or a key that is not one, is null: the page links nothing it
+// cannot read.
+export function targetOf(target) {
+  if (typeof target !== 'string') return null
+  const cut = target.indexOf('/')
+  if (cut < 1) return null
+  const slug = target.slice(0, cut)
+  const path = target.slice(cut + 1)
+  return path ? { slug, path } : null
 }
 
 // outcomeOf is a row's outcome: the word a tool's row carries, or the class

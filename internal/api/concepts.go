@@ -95,9 +95,10 @@ func encodeConceptReadsCursor(next store.ReadCursor, q store.ReadQuery) string {
 }
 
 // getConcept answers one concept with its reads: the GET of one concept on either door is a direct
-// read, and its opening is counted.
+// read, and its opening is counted. The concept the read found is the journal's key, whatever the answer.
 func (h *Handler) getConcept(w http.ResponseWriter, r *http.Request) {
 	out, err := h.svc.OpenConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
+	readFound(r, out)
 	respond(w, out, err)
 }
 

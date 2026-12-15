@@ -28,8 +28,11 @@ const JournalPrunePage = 1000
 // them; Name is a tool's name, or on the API the method and the route's pattern with a space between.
 // Bundle is the slug the call names — what it sent as `bundle`, an argument or a `{slug}` of the path:
 // the one argument a row keeps, a refused call's too, and only when it is spelled as a slug — and empty
-// when it names none. No other field holds content: never a query, a body, another argument, a concept's
-// path or a token's value.
+// when it names none. Target is the key of the concept a call reads — `slug/path`, as the query log's hit keys
+// spell it — for a tool or a route that reads one concept alone (memory_get, the GET of one concept's file) and
+// empty for every other call: a search is the query log's, a write the change feed's. An identifier: kept only
+// when the slug is a slug and the path is one a concept may have, never a refused path's text. No other field
+// holds content: never a query, a body, another argument or a token's value.
 type JournalEntry struct {
 	Seq     int64     `json:"seq"`
 	At      time.Time `json:"at"`
@@ -38,6 +41,7 @@ type JournalEntry struct {
 	Kind    string    `json:"kind"`
 	Name    string    `json:"name"`
 	Bundle  string    `json:"bundle,omitempty"`
+	Target  string    `json:"target,omitempty"`
 	Status  string    `json:"status"`
 	Ms      int       `json:"ms"`
 }

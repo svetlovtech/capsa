@@ -22,6 +22,14 @@ export function routeOf(pathname) {
   return route.replace(/([^/])\.md$/, '$1')
 }
 
+// addressOf is a concept's key as a link or a read names it, so that it reads
+// back as that key: itself — no suffix comes off a name that has none — unless
+// the key ends in `.md`. Such a key — a concept whose file is `one.md.md` —
+// named as it stands reads the concept `one`: the router, and the server, take
+// one suffix off. Named by its file's address, `one.md.md`, one comes off and
+// the key stays, `one.md`.
+export const addressOf = (key) => (/(^|\/)[^/]*\.md$/.test(key) ? `${key}.md` : key)
+
 export function useRoute() {
   const [route, setRoute] = useState(() => routeOf(window.location.pathname))
   useEffect(() => {

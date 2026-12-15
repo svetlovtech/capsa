@@ -4,14 +4,16 @@
 // reaches for an HTML sink — every string is a text node (the policy has no
 // unsafe-inline, and ui_test.go guards the bundle).
 import { Fragment, useEffect, useId, useState } from 'react'
-import { Link } from './router.jsx'
+import { Link, addressOf } from './router.jsx'
 import { probe } from './api.js'
 import { Failure } from './ui.jsx'
 
 // browseTo is the route of a concept in the browser, under the console's
-// base: its bundle and its path, each segment its own.
+// base: its bundle and its path, each segment its own. The path is named so
+// that the route that stays is the concept's key (addressOf): a key ending in
+// `.md` stays `one.md`, whatever the router does with a suffix.
 export function browseTo(slug, path) {
-  return `/browse/${encodeURIComponent(slug)}/${String(path || '').split('/').map(encodeURIComponent).join('/')}`
+  return `/browse/${encodeURIComponent(slug)}/${addressOf(String(path || '')).split('/').map(encodeURIComponent).join('/')}`
 }
 
 const INLINE_CODE = /(`[^`\n]+`)/
