@@ -570,8 +570,87 @@ func TestRunOverTheReviewedSetWritesEachCaseResult(t *testing.T) {
 	assert.Equal(t, []int64{}, again.Cases.Regressed)
 }
 
+// loggedCase keeps a case from a logged search of the base: the search is written to the log, and the
+// case is kept from its entry.
+func loggedCase(t *testing.T, st store.Store, svc *service.Service, admin *store.Token, bundleID, query, mode, path, section string) service.EvalCaseView {
+	t.Helper()
+	require.NoError(t, st.QueryLog(t.Context(), "tok-reader", "memory_search", query, bundleID, mode, time.Millisecond, 0, nil, nil, nil))
+	entries, err := svc.RecentQueries(t.Context(), 10)
+	require.NoError(t, err)
+	for i := range entries {
+		if entries[i].Query == query {
+			view, _, err := svc.KeepEvalCase(t.Context(), admin, "admin:ada", entries[i].ID, path, section)
+			require.NoError(t, err)
+			return *view
+		}
+	}
+	t.Fatalf("the search is not logged")
+	return service.EvalCaseView{}
+}
+
+// casesOf is the base's reviewed set by the id of a case.
+func casesOf(t *testing.T, svc *service.Service, admin *store.Token) map[int64]service.EvalCaseView {
+	t.Helper()
+	cases, err := svc.EvalCases(t.Context(), admin, slugEvaltest)
+	require.NoError(t, err)
+	byID := map[int64]service.EvalCaseView{}
+	for i := range cases {
+		byID[cases[i].ID] = cases[i]
+	}
+	return byID
+}
+
+// A split that names no case fails the run before any result is written, so the comparison the next
+// run makes is the one the run before left. A base whose every case lost its target is refused
+// nothing: nothing is asked, each case is written target missing and the run answers the counts.
+// The questions are invented for this test.
+func TestRunOverTheReviewedSetWritesNoResultOfAFailedSplitAndEveryTargetMissing(t *testing.T) {
+	st := teststore.Store(t)
+	svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	stored(t, svc)
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	admin := &store.Token{ID: "tok-admin", Name: "admin", Scopes: []string{store.ScopeAdmin}}
+	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	bells := "---\ntype: Note\n---\n# The harbour\n\n\n## Bells\n\nThe bell rings at noon.\n\n## Whistles\n\nThe whistle sounds at dawn.\n"
+	put := func(body string) {
+		t.Helper()
+		_, _, err := svc.PutConcept(t.Context(), writer, slugEvaltest, "harbour", body)
+		require.NoError(t, err)
+	}
+	put(bells)
+	still := loggedCase(t, st, svc, admin, bundles[0].ID, "a question about the bells", ModeFTS, "harbour", "Bells")
+	gone := loggedCase(t, st, svc, admin, bundles[0].ID, "a question about the whistles", ModeFTS, "harbour", "Whistles")
+	// The second section is renamed in its file: its case's target is gone from the base.
+	put(strings.Replace(bells, "## Whistles", "## Horns", 1))
+
+	_, err = Run(t.Context(), svc, &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Actor: nameTest, Limit: 1,
+		Split: &Split{Set: "cases", Dev: []string{"q1"}, Holdout: []string{"q2"}}})
+	require.ErrorIs(t, err, ErrNotInSplit)
+	byID := casesOf(t, svc, admin)
+	assert.Equal(t, store.EvalCaseUnrun, byID[still.ID].Result, "a split that names no case leaves the result as it stood")
+	assert.Equal(t, store.EvalCaseUnrun, byID[gone.ID].Result)
+
+	// The first section is renamed too: no case has a target, and the run writes each of them.
+	put(strings.Replace(strings.Replace(bells, "## Whistles", "## Horns", 1), "## Bells", "## Chimes", 1))
+	rep, err := Run(t.Context(), svc, &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Actor: nameTest, Limit: 1})
+	require.NoError(t, err)
+	require.NotNil(t, rep.Cases, "the cases block")
+	assert.Equal(t, 2, rep.Cases.Cases)
+	assert.Equal(t, 2, rep.Cases.TargetMissing)
+	assert.Equal(t, 0, rep.Cases.Solved+rep.Cases.NotSolved)
+	assert.Empty(t, rep.Cases.Regressed)
+	assert.Equal(t, 0, rep.SearchN, "nothing is asked")
+	byID = casesOf(t, svc, admin)
+	for _, id := range []int64{still.ID, gone.ID} {
+		assert.Equal(t, store.EvalCaseTargetMissing, byID[id].Result)
+		require.NotNil(t, byID[id].ResultAt)
+		assert.False(t, byID[id].Regressed, "a target gone is no regression")
+	}
+}
+
 // A run over the reviewed set is refused beside a question file, a baseline, a fusion or a prior,
-// and over a base that keeps no case whose target stands — before anything is asked.
+// and over a base that keeps no case — before anything is asked.
 func TestRunOverTheReviewedSetIsRefusedAlone(t *testing.T) {
 	svc := serviceOf(t, false)
 	stored(t, svc)

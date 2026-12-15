@@ -97,6 +97,13 @@ func TestKeepEvalCaseReadsTheQuestionFromTheLog(t *testing.T) {
 	_, _, err = f.svc.KeepEvalCase(ctx, admin, "admin:ada", w.every, "kettle/care", "")
 	assert.ErrorIs(t, err, ErrEvalCaseNoBase)
 	assert.NotContains(t, err.Error(), "who signs the offboarding form", "a question never reaches an error")
+	// To a token given some bases the same entry is as unknown as an id no row has: it learns that no
+	// search of every base stands, as it learns it of no search of one base outside its reach.
+	member := &store.Token{ID: "tok-member", Name: "member", Scopes: []string{store.ScopeAdmin}, BundleIDs: []string{kb.ID}}
+	_, _, err = f.svc.KeepEvalCase(ctx, member, "api:member", w.every, "kettle/care", "")
+	assert.ErrorIs(t, err, store.ErrNotFound, "an entry of every base is not found for a restricted token")
+	_, _, err = f.svc.KeepEvalCase(ctx, member, "api:member", w.every+100, "kettle/care", "")
+	assert.ErrorIs(t, err, store.ErrNotFound, "as an id no row has")
 
 	// An entry no row has.
 	_, _, err = f.svc.KeepEvalCase(ctx, admin, "admin:ada", w.every+100, "kettle/care", "")
@@ -180,22 +187,22 @@ func TestRecordEvalCasesAnswersTheRegressed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, regressed, "solved now and never solved before: no regression")
 
+	// The answer is the write's own ids — read in no second statement, so a case dropped before the report
+	// is made is still a regression of the run — and a target gone is no regression.
 	regressed, err = f.svc.RecordEvalCases(ctx, admin, kb.Slug, []store.EvalCaseResultWrite{
 		{ID: one.ID, Result: store.EvalCaseTargetMissing}, {ID: two.ID, Result: store.EvalCaseNotSolved}}, at.Add(time.Hour))
 	require.NoError(t, err)
-	require.Len(t, regressed, 1, "a target gone is no regression")
-	assert.Equal(t, two.ID, regressed[0].ID)
-	assert.True(t, regressed[0].Regressed)
-	assert.Equal(t, store.EvalCaseNotSolved, regressed[0].Result)
-	require.NotNil(t, regressed[0].ResultAt)
-	assert.True(t, at.Add(time.Hour).Equal(*regressed[0].ResultAt))
+	assert.Equal(t, []int64{two.ID}, regressed)
 
 	cases, err := f.svc.EvalCases(ctx, admin, kb.Slug)
 	require.NoError(t, err)
 	require.Len(t, cases, 2)
 	assert.Equal(t, store.EvalCaseTargetMissing, cases[0].Result)
 	assert.False(t, cases[0].Regressed)
+	assert.Equal(t, store.EvalCaseNotSolved, cases[1].Result)
 	assert.True(t, cases[1].Regressed)
+	require.NotNil(t, cases[1].ResultAt)
+	assert.True(t, at.Add(time.Hour).Equal(*cases[1].ResultAt))
 
 	// A result of no kind is refused: nothing is written.
 	_, err = f.svc.RecordEvalCases(ctx, admin, kb.Slug, []store.EvalCaseResultWrite{{ID: one.ID, Result: "fine"}}, at.Add(2*time.Hour))

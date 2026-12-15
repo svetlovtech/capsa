@@ -250,7 +250,7 @@ type Options struct {
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does not hold.
 var ErrNoBundle = errors.New("capsa eval: the bundle is not stored")
 
-// ErrNoCases is a run over the reviewed set and a base that keeps no case whose target stands in it.
+// ErrNoCases is a run over the reviewed set and a base that keeps no case.
 var ErrNoCases = errors.New("capsa eval: the base keeps no case")
 
 // ErrCasesWithQuestions: the reviewed set and a question file in one run.
@@ -459,6 +459,11 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 			return nil, err
 		}
 	}
+	if opts.Cases != "" && len(opts.Questions) == 0 {
+		// Every case of the base lost its target: nothing is asked, each is written target missing, and the
+		// run answers the counts alone.
+		return rep, recordCases(ctx, svc, opts, rep, tok, nil, missing)
+	}
 	a, err := askAll(ctx, svc, opts, rep, tok, modes)
 	if err != nil {
 		return nil, err
@@ -471,11 +476,6 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 		return nil, err
 	}
 	rep.record(s, a.arm, a.walls)
-	if opts.Cases != "" {
-		if err := recordCases(ctx, svc, opts, rep, tok, s, missing); err != nil {
-			return nil, err
-		}
-	}
 	rep.Answer = Answer{Hits: mean(float64(a.hits), len(a.walls)), Bytes: mean(float64(a.bytes), len(a.walls))}
 	rep.Shape = shapeFigures(a.arm, opts.Shape)
 	rep.NDCG10 = ndcg10(opts.Questions, a.arm, opts.Split)
@@ -485,6 +485,13 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 	if opts.Split != nil {
 		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
 		if err != nil {
+			return nil, err
+		}
+	}
+	// The results are written once everything the run needed of the answers stood: a split that names no
+	// case fails here and leaves the comparison as the run before wrote it.
+	if opts.Cases != "" {
+		if err := recordCases(ctx, svc, opts, rep, tok, s, missing); err != nil {
 			return nil, err
 		}
 	}
@@ -568,8 +575,8 @@ func caseMode(mode string) string {
 // section; a case whose target is gone is not asked, and is written target missing. It answers
 // each question's mode — the one the case was kept in, as the log wrote it — and the ids of the
 // cases not asked. The report's cases block is begun: the bundle, how many cases the base
-// keeps and how many lost their target. A base that keeps no case whose target stands is
-// ErrNoCases.
+// keeps and how many lost their target. A base that keeps no case is ErrNoCases; one whose every case
+// lost its target answers no question, and its cases are written target missing.
 func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options, tok *store.Token, rep *Report) (askedModes []string, missing []int64, err error) {
 	cases, err := svc.EvalCases(ctx, tok, opts.Cases)
 	if err != nil {
@@ -597,8 +604,10 @@ func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options,
 		qs = append(qs, q)
 		askedModes = append(askedModes, c.Mode)
 	}
-	if len(qs) == 0 {
-		return nil, nil, fmt.Errorf("%w: %s keeps %d, none with a target in the base", ErrNoCases, opts.Cases, len(cases))
+	// A base that keeps no case is refused; one whose every case lost its target is asked nothing, and its
+	// cases are written target missing as a run's own.
+	if len(cases) == 0 {
+		return nil, nil, fmt.Errorf("%w: %s keeps no case", ErrNoCases, opts.Cases)
 	}
 	opts.Questions = qs
 	rep.Cases = fig
@@ -609,8 +618,9 @@ func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options,
 // is solved when its file is among the first five distinct files of the answer under its section —
 // the judgment of the passage's scoring, the file's place alone when it names no section — and not
 // solved when it is not; a case whose target is gone is target missing, and no regression. The
-// service answers the cases that regressed — solved at the run before and not at this one — and
-// their ids go in the block: no question and no path does.
+// service answers the ids of the cases that regressed — solved at the run before and not at this
+// one — and they go in the block: no question and no path does. The run that asked nothing brings
+// no result: only the cases not asked are written.
 func recordCases(ctx context.Context, svc *service.Service, opts *Options, rep *Report, tok *store.Token, s *Result, missing []int64) error {
 	writes := make([]store.EvalCaseResultWrite, 0, len(opts.Questions)+len(missing))
 	for _, q := range opts.Questions {
@@ -641,9 +651,7 @@ func recordCases(ctx context.Context, svc *service.Service, opts *Options, rep *
 	if err != nil {
 		return fmt.Errorf("write the cases' results: %w", err)
 	}
-	for i := range regressed {
-		rep.Cases.Regressed = append(rep.Cases.Regressed, regressed[i].ID)
-	}
+	rep.Cases.Regressed = append(rep.Cases.Regressed, regressed...)
 	return nil
 }
 

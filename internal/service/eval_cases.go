@@ -146,6 +146,11 @@ func (s *Service) KeepEvalCase(ctx context.Context, tok *store.Token, actor stri
 		return nil, false, fmt.Errorf("the logged search: %w", err)
 	}
 	if e.Bundle == "" {
+		// A token given some bases learns nothing of a search that asked every base: as unknown to it as an id
+		// no row has. A token of the whole installation is answered why.
+		if len(tok.BundleIDs) > 0 {
+			return nil, false, fmt.Errorf("the logged search: %w", store.ErrNotFound)
+		}
 		return nil, false, ErrEvalCaseNoBase
 	}
 	b, err := s.baseOfID(ctx, tok, e.Bundle)
@@ -182,10 +187,11 @@ func (s *Service) DropEvalCase(ctx context.Context, tok *store.Token, actor stri
 	return nil
 }
 
-// RecordEvalCases writes one run's results on the cases of a base the token may read and answers the cases that
-// regressed at it: solved at the run before, not solved at this one. A target gone from the base is no regression.
-// The answer is never nil.
-func (s *Service) RecordEvalCases(ctx context.Context, tok *store.Token, bundle string, results []store.EvalCaseResultWrite, at time.Time) ([]EvalCaseView, error) {
+// RecordEvalCases writes one run's results on the cases of a base the token may read and answers the ids of
+// the cases that regressed at it: solved at the run before, not solved at this one. A target gone from the
+// base is no regression. The ids are the write's own, read in no second statement: a case dropped after the
+// write is still a regression of that run. The answer is never nil.
+func (s *Service) RecordEvalCases(ctx context.Context, tok *store.Token, bundle string, results []store.EvalCaseResultWrite, at time.Time) ([]int64, error) {
 	b, err := s.readableBundle(ctx, tok, bundle)
 	if err != nil {
 		return nil, err
@@ -194,22 +200,8 @@ func (s *Service) RecordEvalCases(ctx context.Context, tok *store.Token, bundle 
 	if err != nil {
 		return nil, fmt.Errorf("write the results: %w", err)
 	}
-	out := []EvalCaseView{}
-	if len(regressed) == 0 {
-		return out, nil
+	if regressed == nil {
+		return []int64{}, nil
 	}
-	cases, err := s.repo.EvalCases(ctx, []string{b.ID})
-	if err != nil {
-		return nil, fmt.Errorf("eval cases: %w", err)
-	}
-	lost := make(map[int64]bool, len(regressed))
-	for _, id := range regressed {
-		lost[id] = true
-	}
-	for i := range cases {
-		if lost[cases[i].ID] {
-			out = append(out, evalCaseView(b.Slug, &cases[i]))
-		}
-	}
-	return out, nil
+	return regressed, nil
 }
