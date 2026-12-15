@@ -3,7 +3,8 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Failure, When } from './ui.jsx'
-import { MISS_CAVEAT, attemptLine, handOff, joined, missUrl } from './misses-data.js'
+import { MISS_CAVEAT, attemptLine, canKeep, handOff, joined, missUrl } from './misses-data.js'
+import { EvalCases, KeepCaseDialog } from './eval-cases.jsx'
 import './misses.css'
 
 // What the agents asked and did not find: the searches of the query log whose
@@ -31,8 +32,11 @@ function outcome(row) {
 // MissRow is one search: the words — a way to read what the search answered —
 // then the base as a way to its catalogue, how often the words were asked,
 // what was found and when. On Today the words go to Search (onAsk is absent);
-// on Search they run there and then.
-function MissRow({ row, onAsk }) {
+// on Search they run there and then. A line of one standing base offers the
+// way to keep a case (onKeep is absent for a session without the admin scope
+// and on Today's card): the regression set is the whole list's business.
+function MissRow({ row, onAsk, onKeep }) {
+  const keep = onKeep && canKeep(row, true)
   return (
     <li className="miss">
       {onAsk ? (
@@ -73,6 +77,11 @@ function MissRow({ row, onAsk }) {
           last <When at={row.last_at} className="num" />
         </span>
       </span>
+      {keep && (
+        <button type="button" className="btn btn-quiet btn-sm miss-keep" onClick={() => onKeep(row)}>
+          Keep as a regression case
+        </button>
+      )}
     </li>
   )
 }
@@ -106,7 +115,7 @@ function MissAttempts({ attempts, days }) {
 // `data` null is the screen's own «Reading…». With no line on the list and an
 // ask of the window that found nothing all the same, each such line was asked
 // again and found something: the sentence says so, for the list's is not true.
-export function MissList({ data, onAsk }) {
+export function MissList({ data, onAsk, onKeep }) {
   if (!data) return <p className="muted">Reading the searches…</p>
   const days = data.days
   if (data.searches === 0) return <p className="muted">No search of the agents in the last {days} days yet</p>
@@ -136,7 +145,7 @@ export function MissList({ data, onAsk }) {
       </p>
       <ol className="misses">
         {data.rows.map((row) => (
-          <MissRow key={[row.query, row.tool, row.mode, row.bundle_gone ? '!' : '', row.bundle].join('\u0000')} row={row} onAsk={onAsk} />
+          <MissRow key={[row.query, row.tool, row.mode, row.bundle_gone ? '!' : '', row.bundle].join('\u0000')} row={row} onAsk={onAsk} onKeep={onKeep} />
         ))}
       </ol>
     </>
@@ -148,11 +157,19 @@ export function MissList({ data, onAsk }) {
 // its own line and what was read stands; «Try again» reads the page that failed
 // over. A change of the window is a new mount: the caller keys it by the days.
 // paged: false is Today's card — its five rows and the way to the whole list.
-export default function Misses({ days = 7, limit = 20, heading, id, foot, head, onAsk, paged = true }) {
+// admin: the session holds the admin scope — Search passes it, Today's card
+// does not — and then a line offers the way to keep a case, and under the list
+// stands the reviewed set's block. keeping is the row whose dialog is open;
+// caseBase and caseTick carry a keep to the block: the base it was kept of and
+// one more keep, so the list is read again and shows it.
+export default function Misses({ days = 7, limit = 20, heading, id, foot, head, onAsk, paged = true, admin = false }) {
   // asked is the page on its way: no cursor is the first, a cursor the next.
   const [asked, setAsked] = useState({ cursor: '' })
   const [pages, setPages] = useState([])
   const [error, setError] = useState(null)
+  const [keeping, setKeeping] = useState(null)
+  const [caseBase, setCaseBase] = useState('')
+  const [caseTick, setCaseTick] = useState(0)
   useEffect(() => {
     let live = true
     setError(null)
@@ -183,6 +200,18 @@ export default function Misses({ days = 7, limit = 20, heading, id, foot, head, 
           </button>
         )}
       </div>
+      {admin && <EvalCases slug={caseBase} tick={caseTick} />}
+      {keeping && (
+        <KeepCaseDialog
+          row={keeping}
+          onClose={() => setKeeping(null)}
+          onKept={(c) => {
+            setKeeping(null)
+            setCaseBase(c?.bundle || '')
+            setCaseTick((n) => n + 1)
+          }}
+        />
+      )}
     </section>
   )
 }

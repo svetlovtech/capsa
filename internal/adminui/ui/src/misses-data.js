@@ -126,6 +126,93 @@ export function previewOf(row, path, section) {
   return parts
 }
 
+// The keep's reads, the identifiers alone in every address: the base's concepts (the listing route that
+// stands), one concept's file — its headings are read of its body — and the log, by the row's tool and mode.
+// A miss's row carries no id of a logged search, so the dialog finds the row's newest ask on the log's pages,
+// newest first, and sends its id to the keep. The question's text is never in an address.
+export function conceptsUrl(slug) {
+  return `/api/admin/bundles/${encodeURIComponent(slug)}/concepts`
+}
+
+export function conceptUrl(slug, path) {
+  return `${conceptsUrl(slug)}/${String(path).split('/').map(encodeURIComponent).join('/')}`
+}
+
+export function logUrl(tool, mode, before, limit) {
+  const params = new URLSearchParams({ tool, mode, limit: String(limit) })
+  if (before) params.set('before', String(before))
+  return `/api/admin/queries?${params}`
+}
+
+export function caseUrl(id) {
+  return `/api/admin/eval/cases/${id}`
+}
+
+// A page of the log and the pages a keep walks at most before it says the search is out of reach.
+export const LOG_PAGE = 500
+export const LOG_PAGES = 20
+
+// sameInstant is whether two stamps of the API name one moment, whatever their offset.
+export function sameInstant(a, b) {
+  const x = new Date(a).getTime()
+  return Number.isFinite(x) && x === new Date(b).getTime()
+}
+
+// entryOf is the row's newest ask on a page of the log: the entry of the row's words, tool, mode and
+// moment — all four, for the same words are asked of another base too, and a keep takes the entry's
+// base. null when the page has it not. The words are compared in the page's memory; they are sent nowhere.
+export function entryOf(queries, row) {
+  return (
+    (queries || []).find((q) => q.query === row.query && q.tool === row.tool && q.mode === row.mode && sameInstant(q.created_at, row.last_at)) || null
+  )
+}
+
+// ATX is a heading line as the file writes it: one to six hashes, a space or a tab, then the title.
+const ATX = /^(#{1,6})([ \t].*)$/
+const CLOSING = /[ \t]+#+$/
+
+// headingsOf is a body's ATX headings, in order, as a keep accepts a section: a code fence keeps its `#`
+// lines, a leading frontmatter is left out, and a closing run of hashes is not the title's.
+export function headingsOf(content) {
+  const lines = String(content || '').split(/\r\n|\n|\r/)
+  const out = []
+  let fence = false
+  let front = lines[0] === '---'
+  for (const line of lines) {
+    if (front) {
+      if (line === '---') front = false
+      continue
+    }
+    if (/^(```|~~~)/.test(line)) {
+      fence = !fence
+      continue
+    }
+    const m = !fence && ATX.exec(line)
+    if (!m) continue
+    const title = line.slice(m[1].length).trim().replace(CLOSING, '').trim()
+    if (title) out.push(title)
+  }
+  return out
+}
+
+// FILES_SHOWN bounds the picker's list: the base's concepts are many, and the words narrow them.
+export const FILES_SHOWN = 50
+
+// filesOf is the picker's list: the base's concepts whose path or title carries the words — in any case —
+// and, with none, the first of them.
+export function filesOf(concepts, words) {
+  const w = String(words || '').trim().toLowerCase()
+  const all = (concepts || []).filter((c) => c && c.path)
+  const hit = w ? all.filter((c) => c.path.toLowerCase().includes(w) || String(c.title || '').toLowerCase().includes(w)) : all
+  return hit.slice(0, FILES_SHOWN)
+}
+
+// fileLine is a concept as the picker writes it: its path, and the title after it when the file has one
+// of its own.
+export function fileLine(c) {
+  return c.title && c.title !== c.path ? `${c.path} — ${c.title}` : c.path
+}
+
 // RESULT_WORDS is how the last run found a case, by its result as the route writes it; a case no run
 // answered has the empty result.
 const RESULT_WORDS = {
