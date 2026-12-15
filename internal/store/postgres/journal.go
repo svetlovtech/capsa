@@ -11,18 +11,18 @@ import (
 )
 
 // A call is one row of the journal, each column its own: every column is what a page filters, orders or
-// deletes by, and none holds content.
+// deletes by, and none holds content — the target is the key of the one concept a call reads, an identifier.
 
-// journalColumns is what a page selects of a row, in scanJournal's order. A row that names no bundle answers
-// an empty string for it.
-const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '') AS bundle, status, ms`
+// journalColumns is what a page selects of a row, in scanJournal's order. A row that names no bundle, or reads
+// no one concept, answers an empty string for the one it lacks.
+const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '') AS bundle, COALESCE(target, '') AS target, status, ms`
 
 // journalPageSQL reads one page of the journal and the head — the newest number a row took — in one statement,
 // so the two are one snapshot. cond is made of this file's constants; every value is a parameter. An empty page
 // answers one row of NULLs beside the head: the page's columns come back empty, and seq comes back NULL,
 // which is how journalRows tells that row from a call's.
 const journalPageSQL = `SELECT p.seq, p.at, COALESCE(p.token_id, ''), COALESCE(p.actor, ''), COALESCE(p.kind, ''),
-	COALESCE(p.name, ''), COALESCE(p.bundle, ''), COALESCE(p.status, ''), COALESCE(p.ms, 0), h.value
+	COALESCE(p.name, ''), COALESCE(p.bundle, ''), COALESCE(p.target, ''), COALESCE(p.status, ''), COALESCE(p.ms, 0), h.value
 FROM (SELECT COALESCE((SELECT seq FROM journal ORDER BY seq DESC LIMIT 1), 0) AS value) AS h
 LEFT JOIN (
 	SELECT ` + journalColumns + ` FROM journal WHERE `
@@ -30,9 +30,9 @@ LEFT JOIN (
 // Journal writes one call: the row alone, in a statement of its own, with no counter and no audit row. The
 // send options change nothing: the statement is always awaited by a caller that bounded its wait.
 func (s *Store) Journal(ctx context.Context, e store.JournalEntry, _ ...store.SendOption) error { //nolint:gocritic // the interface takes a row by value, as the usage's deltas are
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO journal (at, token_id, actor, kind, name, bundle, status, ms)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8)`,
-		e.At.UTC(), e.TokenID, e.Actor, e.Kind, e.Name, e.Bundle, e.Status, e.Ms); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO journal (at, token_id, actor, kind, name, bundle, target, status, ms)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9)`,
+		e.At.UTC(), e.TokenID, e.Actor, e.Kind, e.Name, e.Bundle, e.Target, e.Status, e.Ms); err != nil {
 		return fmt.Errorf("journal: %w", mapErr(err))
 	}
 	return nil
@@ -103,7 +103,7 @@ func (s *Store) journalRows(ctx context.Context, statement string, args ...any) 
 			at  sql.NullTime
 			seq sql.NullInt64
 		)
-		if err := r.Scan(&seq, &at, &e.TokenID, &e.Actor, &e.Kind, &e.Name, &e.Bundle, &e.Status, &e.Ms, &head); err != nil {
+		if err := r.Scan(&seq, &at, &e.TokenID, &e.Actor, &e.Kind, &e.Name, &e.Bundle, &e.Target, &e.Status, &e.Ms, &head); err != nil {
 			return nil, 0, fmt.Errorf("journal: %w", mapErr(err))
 		}
 		if seq.Valid {
