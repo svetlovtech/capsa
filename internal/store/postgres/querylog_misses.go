@@ -19,17 +19,24 @@ import (
 // insert committed after the read, one under a server's clock behind the process's. It is in the counts of every
 // page after; it is on a page after only when its place in the order is past the first page's cursor, for one
 // that lands ahead of it is on no page of that walk — a new walk holds it.
-// lines is the same words asked to one tool in one mode of one base, with what the newest ask answered. A
+// the same words asked to one tool in one mode of one base, with what the newest ask answered. A
 // line is a miss when its newest ask found nothing or found weakly, by the search's own signal. counted is
 // the window whole: the searches and its oldest row — empty and weak are the searches behind the list's
 // lines, how often each was asked, and words the lines themselves — and page is the misses after the
 // cursor, at most a page. The first row answered is the counts, the others the page.
-const queryMissesSQL = `WITH asked AS (
+// The counts by attempt are over the asks themselves, in asked: before is what the previous ask of the same
+// line's key answered in the window — by time, the row's id telling apart two of one millisecond — and is
+// null when none stands before it. The window functions read the columns of a row as logged, so the rows
+// are read in a CTE of their own.
+const queryMissesSQL = `WITH logged AS (
 	SELECT data->>'query' AS query, tool, mode, COALESCE(data->>'bundle', '') AS bundle_id, at, id,
 		COALESCE((data->>'results')::integer, 0) AS results,
 		(data->>'top_score')::real AS top,
 		(data->>'low_confidence')::boolean AS low
 	FROM query_log WHERE at >= $1 AND at < $2%s
+), asked AS (
+	SELECT *, lag(results) OVER previous AS before FROM logged
+	WINDOW previous AS (PARTITION BY query, tool, mode, bundle_id ORDER BY at, id)
 ), lines AS (
 	SELECT query, tool, mode, bundle_id, count(*)::integer AS times, min(at) AS first_at, max(at) AS last_at,
 		(array_agg(results ORDER BY at DESC, id DESC))[1] AS results,
@@ -43,14 +50,18 @@ const queryMissesSQL = `WITH asked AS (
 		(SELECT COALESCE(sum(times), 0) FROM misses WHERE results = 0)::integer AS empty,
 		(SELECT COALESCE(sum(times), 0) FROM misses WHERE results > 0)::integer AS weak,
 		(SELECT count(*) FROM misses)::integer AS words,
-		(SELECT min(first_at) FROM lines) AS since
+		(SELECT min(first_at) FROM lines) AS since,
+		(SELECT count(*) FROM asked)::integer AS asked_all,
+		(SELECT count(*) FROM asked WHERE results = 0)::integer AS asked_empty,
+		(SELECT count(*) FROM asked WHERE results > 0 AND low IS TRUE)::integer AS asked_weak,
+		(SELECT count(*) FROM asked WHERE results > 0 AND before = 0)::integer AS recovered
 ), page AS (
 	SELECT * FROM misses%s ORDER BY (results = 0) DESC, times DESC, last_at DESC, query, tool, mode, bundle_id LIMIT $%d
 )
 SELECT 0 AS kind, ''::text, ''::text, ''::text, ''::text, 0, 0, NULL::real, NULL::boolean, NULL::timestamptz AS no_first, NULL::timestamptz AS no_last,
-	searches, empty, weak, words, since FROM counted
+	searches, empty, weak, words, since, asked_all, asked_empty, asked_weak, recovered FROM counted
 UNION ALL
-SELECT 1, query, tool, mode, bundle_id, times, results, top, low, first_at, last_at, 0, 0, 0, 0, NULL::timestamptz FROM page`
+SELECT 1, query, tool, mode, bundle_id, times, results, top, low, first_at, last_at, 0, 0, 0, 0, NULL::timestamptz, 0, 0, 0, 0 FROM page`
 
 // queryMissesOfBundles keeps the rows that searched one of the given bases: a row that searched every bundle
 // is nobody's here, since it may have asked a base outside the list.
@@ -101,15 +112,18 @@ func (s *Store) QueryMisses(ctx context.Context, from, until time.Time, bundleID
 			kind                                         int
 			query, tool, mode, bundle                    string
 			times, results, searches, empty, weak, words int
+			askedAll, askedEmpty, askedWeak, recovered   int
 			top                                          sql.NullFloat64
 			low                                          sql.NullBool
 			first, last, since                           sql.NullTime
 		)
-		if err := rows.Scan(&kind, &query, &tool, &mode, &bundle, &times, &results, &top, &low, &first, &last, &searches, &empty, &weak, &words, &since); err != nil {
+		if err := rows.Scan(&kind, &query, &tool, &mode, &bundle, &times, &results, &top, &low, &first, &last, &searches, &empty, &weak, &words, &since,
+			&askedAll, &askedEmpty, &askedWeak, &recovered); err != nil {
 			return nil, fmt.Errorf("query misses: %w", mapErr(err))
 		}
 		if kind == 0 {
 			out.Searches, out.Empty, out.Weak, out.Words = searches, empty, weak, words
+			out.Attempts = store.QueryAttempts{Searches: askedAll, Empty: askedEmpty, Weak: askedWeak, Recovered: recovered}
 			if since.Valid {
 				oldest := utc(since.Time)
 				out.Since = &oldest
