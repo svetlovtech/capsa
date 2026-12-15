@@ -2860,7 +2860,7 @@ paths:
     get:
       operationId: get-queries-misses
       summary: >-
-        What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches
+        What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches, and attempts, the same window counted by ask — empty, weak with their shares of the searches, and the recoveries, a search with hits after an empty ask of the same words, base, tool and mode in the window; weak is the row's own signal, never a threshold of this read's, and a row logged before the signal was kept is not counted weak; a later result can reflect changed filters and does not prove relevance
       tags:
         - queries
       security:
@@ -2895,7 +2895,7 @@ paths:
       responses:
         "200":
           description: >-
-            What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches
+            What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches, and attempts, the same window counted by ask — empty, weak with their shares of the searches, and the recoveries, a search with hits after an empty ask of the same words, base, tool and mode in the window; weak is the row's own signal, never a threshold of this read's, and a row logged before the signal was kept is not counted weak; a later result can reflect changed filters and does not prove relevance
           content:
             application/json:
               schema:
@@ -2921,6 +2921,23 @@ paths:
                     type: integer
                   words:
                     type: integer
+                  attempts:
+                    type: object
+                    properties:
+                      searches:
+                        type: integer
+                      empty:
+                        type: integer
+                      weak:
+                        type: integer
+                      empty_rate:
+                        type: number
+                      weak_rate:
+                        type: number
+                      recovered:
+                        type: integer
+                      weak_by:
+                        type: string
                   rows:
                     type:
                       - "null"
