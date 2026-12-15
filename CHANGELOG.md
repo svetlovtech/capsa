@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **adminui** — the Replay plays on the galaxy's own stage: `/replay/<slug>` draws on the engine the Graph draws on — the bloom, the depth, the base's sky, the camera free — and its events are the engine's: comets that arc toward the camera and glow, stars that flare with a ring, a pulse and a ray for a search; until the engine is at rest, and wherever WebGL 2 is refused or lost, the still's field is drawn and one line says why; the figures, the scrubber and the canvas's name follow the step that moves the frame, never a render a busy thread can defer.
+
 ### Fixed
 
 - **adminui** — a select and a button are targets of 24px or more whatever class rules them, and the label of a checkbox's or a radio's box stands at 24px while the box stays the browser's own: one base rule of `styles.css`, its number the token `--target-min`, pinned by a test of look. Before it the base picker of the regression cases and a window's choice stood at 22px and the words of a row in the list of what was not found at 20px (headless Chromium, 2026-12-15). A link in a sentence is exempt, at its line's height.

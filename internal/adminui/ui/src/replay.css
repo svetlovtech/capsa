@@ -113,6 +113,67 @@
   --sky-light-l: 0;
 }
 
+/* The engine's canvas stands over the still's once its layout is at rest,
+   and the actors' ring over both — painted on a change alone and catching no
+   pointer. Until the engine is at rest its canvas is kept out of sight by
+   visibility, not by display: it keeps its box, so the engine lays the graph
+   out and takes its frames under the still's field. */
+.replay-stage .replay-engine,
+.replay-stage .replay-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.replay-stage .replay-engine:not(.is-on) {
+  visibility: hidden;
+}
+
+.replay-stage .replay-ring {
+  pointer-events: none;
+}
+
+/* What a search leaves at the centre on the engine's stage: its count when
+   no star of its row is in the frame, a hollow ring when nothing was found —
+   each fading over the time the still's does, the ring travelling out. */
+.replay-centre {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  color: var(--poster-ink);
+  font-size: var(--type-control);
+  pointer-events: none;
+  animation: replay-fade 700ms ease-out forwards;
+}
+
+.replay-centre.is-count {
+  margin-top: -0.6em;
+  translate: 14px 0;
+}
+
+.replay-centre.is-empty {
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border: 1.5px solid var(--poster-ink);
+  border-radius: 50%;
+  animation: replay-ring 700ms ease-out forwards;
+}
+
+@keyframes replay-fade {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes replay-ring {
+  to {
+    opacity: 0;
+    scale: 4.5;
+  }
+}
+
 .replay-progress {
   position: absolute;
   bottom: var(--space-3);

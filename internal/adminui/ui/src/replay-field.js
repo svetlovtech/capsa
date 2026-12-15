@@ -11,6 +11,37 @@ export const OPEN = -1 // the frame the screen opens on: before the first event,
 export const TURN_MS = 240000 // a turn of the field at rest: four minutes
 export const WARM = 3 // the glow of a star at its last write, as a multiple of its halo's alpha
 export const COOL = 8 // the events over which it cools to one
+// The pace of the Replay's events, shared by the still's field and the
+// engine's stage (graph3d/effects.js): a comet's flight, how long a star's
+// change is drawn, and how many comets are in flight at once — an event that
+// finds none free lands at once.
+export const FLIGHT_MS = 440
+export const CHANGE_MS = 520
+export const COMETS = 96
+export const NEVER = -1e12 // a time nothing was ever at
+
+// newEvents is what the Replay's clock keeps while it runs, made once for a
+// model of n stars: a comet a slot — whether it is in flight, the event it
+// carries, the star it reaches (-1: a search, which reaches the centre), its
+// actor's mark on the canvas in pixels, its actor (-1: nobody's) and when it
+// left and lands —, the change each star is under (when it began, and its
+// kind), when a search's row lit each star (its rank in the row and the
+// row's size), when the pulse left the centre, the stars an event reached
+// under reduced motion, and what the frame says of each star, as the still
+// draws it. The first five are the engine's step's shape (graph3d/effects.js,
+// stepEffects): the clock writes them, the engine reads them and never the
+// other way. Nothing in it is made while the clock runs.
+export function newEvents(n, comets = COMETS) {
+  return {
+    comets: { live: new Uint8Array(comets), event: new Int32Array(comets), star: new Int32Array(comets), search: new Uint8Array(comets), mark: new Float32Array(comets * 2), actor: new Int16Array(comets), start: new Float64Array(comets), end: new Float64Array(comets) },
+    flare: { at: new Float64Array(n).fill(NEVER), kind: new Uint8Array(n) },
+    hit: { at: new Float64Array(n).fill(NEVER), rank: new Uint16Array(n), of: new Uint16Array(n) },
+    centre: NEVER,
+    lit: new Uint8Array(n),
+    stars: { seen: new Uint8Array(n), hollow: new Uint8Array(n), grow: new Float32Array(n), glow: new Float32Array(n), warm: new Float32Array(n) },
+  }
+}
+
 // A star's change after an event lands on it.
 export const BIRTH = 1
 export const WRITE = 2
