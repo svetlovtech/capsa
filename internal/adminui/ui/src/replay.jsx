@@ -17,7 +17,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
-import { FallbackLine, StarReader } from './map.jsx'
+import { StarReader } from './map.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
@@ -132,6 +132,22 @@ function makeGround(w, h, slug, poster, light) {
   const ctx = ground.getContext('2d')
   if (ctx) skyPaint(ctx, w, h, skyOf(slug), poster, light)
   return ground
+}
+
+// ReplayFallback is the line under the controls while the engine is not on
+// the stage: the Graph's own words for it, with the Replay's noun — what is
+// drawn instead is the still's field, not the flat Map.
+export function ReplayFallback({ reason }) {
+  if (!reason) return null
+  return (
+    <p className="state" role="status">
+      {reason === 'lost'
+        ? 'The graphics context was lost; the still’s field is drawn instead.'
+        : reason === 'chunk'
+          ? 'The engine could not be loaded; the still’s field is drawn instead.'
+          : 'The engine needs WebGL 2, which this browser does not give; the still’s field is drawn instead.'}
+    </p>
+  )
 }
 
 // drawRing paints the actors' ring and its marks, in the poster's ink, into
@@ -1277,7 +1293,7 @@ function Replay({ slug, admin }) {
                 </dl>
               </div>
               <Controls slug={slug} clock={clock} events={events} at={at} reduced={reduced} engine={engineOn} pressed={turn.pressed} can={turn.can} fit={fit} />
-              {fallback && <FallbackLine reason={fallback} />}
+              {fallback && <ReplayFallback reason={fallback} />}
               <div className={`map-split${star ? ' has-reader' : ''}`}>
                 <div className="replay-stage">
                   <canvas ref={canvasRef} className="replay-canvas" role="img" tabIndex={engineOn ? -1 : 0} aria-label={label} onPointerMove={move} onPointerLeave={() => setUnder(null)} onClick={click} onKeyDown={key} />

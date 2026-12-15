@@ -50,6 +50,7 @@ import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
+import { ReplayFallback } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
@@ -107,6 +108,9 @@ export function table(route, board, props = {}) {
 export const draw = drawMap
 export function fallback(reason) {
   return renderToString(createElement(FallbackLine, { reason }))
+}
+export function replayFallback(reason) {
+  return renderToString(createElement(ReplayFallback, { reason }))
 }
 `
 
@@ -169,6 +173,12 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(bundle.fallback('lost'), /The graphics context was lost; the flat map is drawn instead\./)
   assert.match(bundle.fallback('chunk'), /The graph could not be loaded; the flat map is drawn instead\./)
   assert.equal(bundle.fallback(null), '')
+  // The Replay's own line for the same three: its field is the still's, and the
+  // line says so — never the flat Map's.
+  assert.match(bundle.replayFallback('webgl'), /The engine needs WebGL 2, which this browser does not give; the still’s field is drawn instead\./)
+  assert.match(bundle.replayFallback('lost'), /The graphics context was lost; the still’s field is drawn instead\./)
+  assert.match(bundle.replayFallback('chunk'), /The engine could not be loaded; the still’s field is drawn instead\./)
+  assert.equal(bundle.replayFallback(null), '')
   // The Replay's canvases read their tokens through a context: starPaint takes
   // the context and reads its canvas. A canvas handed where a context is read
   // threw in an effect at the route's load, and the page was blank on a stand
