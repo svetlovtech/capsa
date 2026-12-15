@@ -2,6 +2,12 @@
 // caps (DESIGN.md), each a list of path data. ui_test.go checks that every
 // icon the pages name is defined here.
 const ICONS = {
+  play: ['M4 2.5 13 8l-9 5.5z'],
+  pause: ['M5 3v10M11 3v10'],
+  previous: ['M3 3v10M12 3 5 8l7 5z'],
+  next: ['M13 3v10M4 3l7 5-7 5z'],
+  expand: ['M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4'],
+  shrink: ['M6 2v4H2M10 2v4h4M10 14v-4h4M6 14v-4H2'],
   caps: ['M18 7a8.5 8.5 0 1 0 0 6', 'M14.8 8.1a5.2 5.2 0 1 0 0 3.8', 'M10 9.25a.75.75 0 1 0 0 1.5 .75.75 0 0 0 0-1.5'],
   menu: ['M2 4h12M2 8h12M2 12h12'],
   eye: ['M1 8Q8-2 15 8Q8 18 1 8Z', 'M10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0'],

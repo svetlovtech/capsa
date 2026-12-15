@@ -2,6 +2,7 @@
 
 ### Added
 
+- **adminui** — Graph and Replay share a spiral sky derived from the base name. Replay has illustrated covers, a full-screen player and an event strip with a shortcut to empty searches. Pausing keeps the matching stars lit.
 - **adminui** — a base's galaxy has its own sky and its constellations: `/map/<slug>` draws two soft nebulae from the base's name — the same sky on every load, behind the stars in 3D and under the flat Map — and finds the communities of the links on the canvas by modularity, drawn as a faint haze each and named at rest by their hub and its count of stars, beside their outermost star; the legend names three, and choosing Near finds them again without a layout.
 - **plugins** — a plugin is a feature the process runs without, and Tasks is the first. `CAPSA_PLUGINS` names the plugins on (`tasks`; `none` for none; unset: the console decides, and a plugin never set is on); an administrator reads and turns one at `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}`. A plugin that is off takes its tools, its routes, its screen and its passes with it, and its data stays.
 - **api** — `GET /bundles`, on both doors, and the rows of `GET /api/admin/status?rows=1` carry `links`: a bundle's edges — the links that leave its concepts, whoever made them — counted in the listing's one request, and in the database of a base that has one of its own. The near edges are not counted, and no total of the status adds the edges up.
