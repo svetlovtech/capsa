@@ -16,8 +16,10 @@ import (
 // the token is known there, and a call the gate refuses (no credentials, a scope the token lacks) is no row.
 // After the answer a row carries the method and the route's pattern, never the raw path: a path holds a slug
 // or a concept's path, and the slug alone is kept — the route's own {slug}, and where the route has none, the
-// bundle its query names (the search, the change feed). The actor is the token's name as the audit log carries
-// it on this door.
+// bundle its query names (the search, the change feed). On the one route that reads a concept, the GET of its
+// file, the row keeps the key of the concept the read found too (target) — the store's own, never the
+// request's path; no other route's does. The actor is the token's name as the audit log carries it on this
+// door.
 
 // journalMark is the mark of a request whose call is no row of the journal.
 type journalMark struct{}
@@ -44,17 +46,34 @@ func journaled(svc *service.Service, name string, bundleQuery bool, h http.Handl
 		}
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		target := new(string)
+		ctx := context.WithValue(r.Context(), targetKey{}, target)
+		r = r.WithContext(ctx)
 		// Deferred, so that it runs when the handler panics too. Nothing is recovered on the way: the panic
 		// goes on to the server, which ends the answer of an export as the handler meant it to.
-		defer journalCall(r.Context(), svc, tok, name, bundleQuery, r, sw, start)
+		defer journalCall(ctx, svc, tok, name, bundleQuery, target, r, sw, start)
 		h(sw, r)
 	}
 }
 
+// targetKey is where the recorder keeps the key of the concept a call's read found: the handler of the one
+// route that reads a concept sets it through readFound — from the view the service answered, under the one
+// rule of a key (service.JournalTarget) — and the recorder reads it after the call. No path of a request is
+// read for it, and a call that read no concept keeps none.
+type targetKey struct{}
+
+// readFound notes the concept a read found: its key, for the call's row. A read that answered no concept
+// leaves the key as it was — empty.
+func readFound(r *http.Request, v *service.ConceptView) {
+	if key, is := r.Context().Value(targetKey{}).(*string); is {
+		*key = service.JournalTarget(v)
+	}
+}
+
 // journalCall ends one recorded call: the token's use is noted, and the row — the slug the call names, kept
-// only when it is a slug by the one grammar, the status that went out and the wall time — is written unless
-// the call is the journal's own read.
-func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, name string, bundleQuery bool, r *http.Request, sw *statusWriter, start time.Time) {
+// only when it is a slug by the one grammar, the key of the concept its read found, the status that went out
+// and the wall time — is written unless the call is the journal's own read.
+func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, name string, bundleQuery bool, target *string, r *http.Request, sw *statusWriter, start time.Time) {
 	svc.TokenUsed(ctx, tok)
 	if r.Context().Value(journalMark{}) == true {
 		return
@@ -67,7 +86,7 @@ func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, na
 		slug = ""
 	}
 	svc.Journal(ctx, store.JournalEntry{
-		At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug,
+		At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug, Target: *target,
 		Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
 	})
 }

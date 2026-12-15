@@ -85,7 +85,7 @@ Structural columns (the filters, the listings and the pages need them):
 | `users` | `login`, `password_hash`, `created_at`, `disabled_at`, `role` | the console's accounts; `password_hash` is PBKDF2-HMAC-SHA-256 of the password — a stored verifier, which lets whoever holds the database guess the password offline; `login` is unique by index; `role` is `admin` or `user` |
 | `sessions` | `hash`, `created_at`, `expires_at`, `last_seen_at` | a sign-in; `hash` is the SHA-256 of a 32-byte random token its holder alone carries, so nothing stored opens a session |
 | `user_bundles` | `user_id`, `bundle_id`, `level`, `tool_groups` | the bases a console user is given, the level of each grant (`read`, `write` or `owner`) and the tool groups it names (empty: every group): ids and the groups' names alone, no text; a row goes with its user or its bundle |
-| `journal` | `token_id`, `actor`, `kind`, `name`, `bundle`, `status`, `ms`, `seq`, `at` | the journal: one row a call of an MCP tool or of a route of `/api/v1` or `/api/admin` — identifiers alone, by construction, nothing a call carried; kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default) |
+| `journal` | `token_id`, `actor`, `kind`, `name`, `bundle`, `target`, `status`, `ms`, `seq`, `at` | the journal: one row a call of an MCP tool or of a route of `/api/v1` or `/api/admin` — identifiers alone, by construction, nothing a call carried; `target` is the key of the concept a call's read found (`slug/path`, the store's own) for a tool or a route that reads one — an identifier, as the query log's hit keys are — and empty for every other call and for a read that found none; kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default) |
 | `tags`, `concept_tags`, `meta`, `counters` | a tag's `name`; `meta`'s `embedding-model` (the model the chunks were last indexed with); the query log's counters | the search by tag; the identity of the vectors; the order of the change feed |
 
 A concept of `type: Skill` is an ordinary concept, served by nothing.
@@ -349,12 +349,29 @@ the name. Every sentence of this section is held by a test, in
 - **The journal holds identifiers alone.** One row a call of an MCP tool and of
   a route of `/api/v1` or `/api/admin`: the token's id and name, the tool's
   name or the method and the route's pattern, the slug the call names, the
-  outcome and the wall time. The slug is what the call sent as `bundle` — an
-  argument or a `{slug}` of the path: the one argument a row keeps, a refused
-  call's too, and only when it is spelled as a slug. Never a query, a body,
-  another argument, a concept's path or a token's value. It is read at
-  `GET /api/admin/journal` by an administrator alone, and kept
-  `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
+  key of the concept it read where a call reads one — `memory_get`, and the
+  GET of one concept's file —, the outcome and the wall time. The slug is
+  what the call sent as `bundle` — an argument or a `{slug}` of the path: a
+  refused call's too, and only when it is spelled as a slug. The key is
+  `slug/path`, and is the store's own: it is written for a concept the read
+  found alone, spelled as the bundle's slug and the concept's path are stored
+  — never as the client sent them. A concept that is not stored, a refused
+  path and a bundle the token may not read write no key: the reading call's
+  own text, a token's value sent as a path among it, can reach no key. A key
+  is a concept's name as the store holds it — an identifier, as a slug is
+  and as the audit log's paths and the query log's hit keys are — and no
+  rule of a key judges a name by what it spells: a concept stored under a
+  name that spells a token carries it in that name, in the `path` of its
+  read's answer, and a row keeps the key as the answer gave it. Never a
+  query, a body or another argument. The journal takes no credential from a
+  call — not the bearer, not an argument's text, not a request's raw path:
+  it reads no token but its id and name. So a key can hold a token's value
+  only as the name of a concept the store already holds under it — the
+  store's own name, not the journal's doing. A concept's key stands in
+  `target` alone. It is read at `GET /api/admin/journal` by a
+  bearer through the `admin` scope alone, and by a session the rows it may
+  read — its own calls, and every row of a base it owns, the key among them —
+  and kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
 - **The audit log records a sign-in by identifiers.** `session.login` names the
   user as `user:<login>` when it opens, and a write made from the console is
   audited as `admin:user:<login>`: the session carries the login of its user.
@@ -520,7 +537,8 @@ content hash and version as detail. The usage rows are names and counts: a
 text sent to a provider is in none of them, as in no log line. A concept's
 reads are counts and stamps.
 The journal stores identifiers alone — a call's token, tool or route, slug,
-outcome and wall time — and nothing a call carried.
+the key of the one concept a call reads, outcome and wall time — and nothing
+else a call carried.
 
 ## Scope of this policy
 
