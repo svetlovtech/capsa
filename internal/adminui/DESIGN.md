@@ -442,6 +442,16 @@ installation's own (sessions, tokens, imports), which the feed does not carry.
 **Activity — Pulse** (`/pulse`) and **Activity — Replay** (`/replay`, `/replay/<slug>`):
 «The views».
 
+**Activity — Journal** (`/journal`). The calls of the tools and of the routes as
+the journal answers them, newest first, filtered by kind, token and bundle, and
+«Live» polling from the head while the tab is shown. A row is identifiers alone:
+the time, the kind, the call's name, the token, the base, the status and the
+wall time. A row whose call read one concept — `memory_get`, or the GET of one
+concept's file — shows the concept's key under the call's name, a link to the
+concept (the path a text node, each segment encoded on its own); a row whose
+call named none shows nothing there. No row carries a query, an argument or a
+request's raw path.
+
 ```
 Activity ◀
 The feed · Pulse · Replay · Journal
