@@ -18,11 +18,10 @@ import (
 const (
 	// MaxSuccessionSteps is how many steps the walk makes: a chain longer than that has no successor named.
 	MaxSuccessionSteps = 8
-	// MaxSuccessionReads is how many concepts the walk reads: the chain and every other successor its concepts
-	// named over their versions.
+	// MaxSuccessionReads is how many reads the walk makes: each concept it reads — the chain, and every other
+	// successor the chain's concepts named — and each version of a concept of the chain, read for what it named.
 	MaxSuccessionReads = 32
-	// successionVersionsPage is how many versions of a concept the walk reads for the successors they named:
-	// the newest, one page.
+	// successionVersionsPage is how many versions of a concept are read at once for the successors they named.
 	successionVersionsPage = 8
 )
 
@@ -34,17 +33,22 @@ const (
 	SuccessionStopNone = "none"
 	// SuccessionStopMissing: a target the base no longer holds.
 	SuccessionStopMissing = "missing"
+	// SuccessionStopNotCurrent: a target the base holds whose status is not one of current knowledge; no
+	// successor is named of it.
+	SuccessionStopNotCurrent = "not_current"
 	// SuccessionStopRestricted: a target the caller is not given; the walk names nothing of it.
 	SuccessionStopRestricted = "restricted"
 	// SuccessionStopCycle: a chain that closes on a concept already met — a self-reference is a cycle of one.
 	SuccessionStopCycle = "cycle"
-	// SuccessionStopTwoWays: a concept of the chain named, over its versions, more than one successor that still exists.
+	// SuccessionStopTwoWays: a concept of the chain named, over its deprecated versions, more than one successor
+	// that still exists.
 	SuccessionStopTwoWays = "two_ways"
 	// SuccessionStopUnbounded: the walk reached a bound.
 	SuccessionStopUnbounded = "unbounded"
 )
 
-// errSuccessionRestricted marks a concept the caller is not given; errSuccessionUnbounded, a read past the bound.
+// errSuccessionRestricted marks a concept the caller is not given; errSuccessionUnbounded, a read past the bound —
+// a concept's or a version's.
 var (
 	errSuccessionRestricted = errors.New("capsa: concept not given")
 	errSuccessionUnbounded  = errors.New("capsa: succession unbounded")
@@ -89,17 +93,32 @@ type successionNode struct {
 	path    string
 	status  string
 	version int
+	// current says whether the concept belongs to current knowledge, by the definition of it the linter and
+	// the hygiene read (okf.Concept.IsCurrent, §5.4) — the statuses are not spelled here again.
+	current bool
 	// by is superseded_by as the frontmatter writes it; dir is the concept's directory, from which a target
 	// written without a leading slash resolves.
 	by, dir string
-	// named is what the concept's versions named, as each wrote it: the newest first, the current naming among them.
-	named []string
+	// id is the concept's id in the store, from which its versions are read.
+	id int64
 }
 
-// successionSource is what the walk reads, one concept at a time: errSuccessionRestricted for a concept the
-// caller is not given, store.ErrNotFound for one the base does not hold.
+// successionNaming is what one version of a concept named: superseded_by as it was written, the status it was
+// written with and its number.
+type successionNaming struct {
+	version int
+	by      string
+	status  string
+}
+
+// successionSource is what the walk reads: a concept one at a time — errSuccessionRestricted for a concept the
+// caller is not given, store.ErrNotFound for one the base does not hold — and, a page at a time, what a
+// concept's versions named: the newest first, below before (0: from the newest), at most limit; a page shorter
+// than limit is the end of the history. Every version read is one of the walk's reads: past the bound a page
+// ends as errSuccessionUnbounded.
 type successionSource interface {
 	node(ctx context.Context, p string) (*successionNode, error)
+	namings(ctx context.Context, n *successionNode, before, limit int, reads *int) ([]successionNaming, error)
 }
 
 // storeSuccession reads the walk's concepts from the store of the base.
@@ -137,8 +156,8 @@ func (s *Service) Succession(ctx context.Context, tok *store.Token, slug, concep
 	return out, nil
 }
 
-// node answers the concept at p with what its versions named. A concept of a base the token is not given is
-// refused before anything of it is read.
+// node answers the concept at p. A concept of a base the token is not given is refused before anything of it
+// is read.
 func (s *storeSuccession) node(ctx context.Context, p string) (*successionNode, error) {
 	c, err := s.repo.GetConcept(ctx, s.bundleID, p)
 	if err != nil {
@@ -147,32 +166,33 @@ func (s *storeSuccession) node(ctx context.Context, p string) (*successionNode, 
 	if !s.given(c.BundleID) {
 		return nil, errSuccessionRestricted
 	}
-	named, err := s.namedOf(ctx, c)
-	if err != nil {
-		return nil, err
-	}
 	return &successionNode{path: c.Path, status: c.Status, version: c.Version, by: c.SupersededBy,
-		dir: path.Dir(c.Path), named: named}, nil
+		dir: path.Dir(c.Path), id: c.ID, current: (&okf.Concept{Status: c.Status}).IsCurrent()}, nil
 }
 
-// namedOf reads what a concept's versions named, the newest first: the frontmatter of one page of them, each as
-// it was written. A version that does not read as a concept named nothing capsa can follow.
-func (s *storeSuccession) namedOf(ctx context.Context, c *store.Concept) ([]string, error) {
-	page, err := s.repo.ListVersionsPage(ctx, c.ID, 0, successionVersionsPage)
+// namings reads a page of what the concept's versions named, each as it was written. A version that does not
+// read as a concept named nothing capsa can follow, and stands in the page all the same: the page's length is
+// the count of versions read. Each is one of the walk's reads: past the bound, errSuccessionUnbounded.
+func (s *storeSuccession) namings(ctx context.Context, n *successionNode, before, limit int, reads *int) ([]successionNaming, error) {
+	page, err := s.repo.ListVersionsPage(ctx, n.id, before, limit)
 	if err != nil {
 		return nil, fmt.Errorf("succession: list versions: %w", err)
 	}
-	var named []string
+	named := make([]successionNaming, 0, len(page))
 	for _, vs := range page {
-		v, err := s.repo.GetVersion(ctx, c.ID, vs.Version)
+		if err := takeRead(reads); err != nil {
+			return nil, err
+		}
+		v, err := s.repo.GetVersion(ctx, n.id, vs.Version)
 		if err != nil {
 			return nil, fmt.Errorf("succession: get version: %w", err)
 		}
-		parsed, err := okf.ParseConcept(c.Path, path.Dir(c.Path), []byte(v.Content))
+		parsed, err := okf.ParseConcept(n.path, n.dir, []byte(v.Content))
 		if err != nil {
+			named = append(named, successionNaming{version: vs.Version})
 			continue
 		}
-		named = append(named, parsed.SupersededBy)
+		named = append(named, successionNaming{version: vs.Version, by: parsed.SupersededBy, status: parsed.Status})
 	}
 	return named, nil
 }
@@ -187,44 +207,68 @@ func successionTarget(dir, by string) string {
 	return strings.TrimSuffix(p, ".md")
 }
 
-// readSuccession reads one concept of the walk and counts it: past the bound the walk is unbounded.
-func readSuccession(ctx context.Context, src successionSource, p string, reads *int) (*successionNode, error) {
+// takeRead takes one of the walk's reads: past the bound it is errSuccessionUnbounded.
+func takeRead(reads *int) error {
 	if *reads == MaxSuccessionReads {
-		return nil, errSuccessionUnbounded
+		return errSuccessionUnbounded
 	}
 	*reads++
+	return nil
+}
+
+// readSuccession reads one concept of the walk and counts it: past the bound the walk is unbounded.
+func readSuccession(ctx context.Context, src successionSource, p string, reads *int) (*successionNode, error) {
+	if err := takeRead(reads); err != nil {
+		return nil, err
+	}
 	return src.node(ctx, p)
 }
 
-// otherSuccessors reads what else a concept's versions named, its current naming aside: those the base still
-// holds and the caller is given, as ways. One the caller is not given is counted by withheld alone; one the base
-// no longer holds is no way.
+// otherSuccessors reads what else a concept's versions named, its current naming aside: the history below the
+// current version, page after page to its end — the walk names a successor only where it has read every
+// version's naming. A naming counts from a deprecated version alone: superseded_by has its meaning with
+// status: deprecated, and one kept on a version that was not deprecated is no competing replacement. Those the
+// base still holds and the caller is given are ways. One the caller is not given is counted by withheld alone;
+// one the base no longer holds is no way.
 func otherSuccessors(ctx context.Context, src successionSource, cur *successionNode, current string, reads *int) (ways []SuccessionConcept, withheld int, err error) {
 	seen := map[string]bool{current: true}
-	for _, by := range cur.named {
-		p := successionTarget(cur.dir, by)
-		if p == "" || seen[p] {
-			continue
-		}
-		seen[p] = true
-		n, err := readSuccession(ctx, src, p, reads)
-		switch {
-		case errors.Is(err, errSuccessionRestricted):
-			withheld++
-		case errors.Is(err, store.ErrNotFound):
-		case err != nil:
+	for before := cur.version; ; {
+		page, err := src.namings(ctx, cur, before, successionVersionsPage, reads)
+		if err != nil {
 			return nil, 0, err
-		default:
-			ways = append(ways, SuccessionConcept{Path: n.path, Status: n.status, Version: n.version})
 		}
+		for _, nm := range page {
+			if nm.status != okf.StatusDeprecated {
+				continue
+			}
+			p := successionTarget(cur.dir, nm.by)
+			if p == "" || seen[p] {
+				continue
+			}
+			seen[p] = true
+			n, err := readSuccession(ctx, src, p, reads)
+			switch {
+			case errors.Is(err, errSuccessionRestricted):
+				withheld++
+			case errors.Is(err, store.ErrNotFound):
+			case err != nil:
+				return nil, 0, err
+			default:
+				ways = append(ways, SuccessionConcept{Path: n.path, Status: n.status, Version: n.version})
+			}
+		}
+		if len(page) < successionVersionsPage {
+			return ways, withheld, nil
+		}
+		before = page[len(page)-1].version
 	}
-	return ways, withheld, nil
 }
 
 // walkSuccession follows superseded_by from the concept at start. At each concept of the chain the current naming
 // is read first: a target the caller is not given ends the walk there, before anything else is read, and nothing
 // of it is named. A target the base holds opens the concept's other namings — what its versions named: one that
-// still exists is a second way, so no successor is named and both are ways. One way alone makes a step.
+// still exists is a second way, so no successor is named and both are ways. One way alone makes a step, and the
+// step's concept is a successor only where it belongs to current knowledge.
 func walkSuccession(ctx context.Context, src successionSource, start string) (*Succession, error) {
 	out := &Succession{Steps: []SuccessionStep{}}
 	reads := 1
@@ -250,9 +294,15 @@ func walkSuccession(ctx context.Context, src successionSource, start string) (*S
 			return out, nil
 		}
 		next, err := readSuccession(ctx, src, target, &reads)
-		if errors.Is(err, errSuccessionRestricted) || errors.Is(err, errSuccessionUnbounded) {
-			// No step is made: a target that was not read names nothing, and the one not given must stay unnamed.
-			out.Stop = stopOf(err)
+		if errors.Is(err, errSuccessionRestricted) {
+			// No step is made: the one not given must stay unnamed, its path too.
+			out.Stop = SuccessionStopRestricted
+			return out, nil
+		}
+		if errors.Is(err, errSuccessionUnbounded) {
+			// The step of the concept left stands without its target: the bound kept the target from being read.
+			out.Steps = append(out.Steps, step)
+			out.Stop = SuccessionStopUnbounded
 			return out, nil
 		}
 		if errors.Is(err, store.ErrNotFound) {
@@ -283,6 +333,10 @@ func walkSuccession(ctx context.Context, src successionSource, start string) (*S
 		step.To = target
 		out.Steps = append(out.Steps, step)
 		if next.status != okf.StatusDeprecated {
+			if !next.current {
+				out.Stop = SuccessionStopNotCurrent
+				return out, nil
+			}
 			out.Successor = &SuccessionConcept{Path: next.path, Status: next.status, Version: next.version}
 			return out, nil
 		}
@@ -293,12 +347,4 @@ func walkSuccession(ctx context.Context, src successionSource, start string) (*S
 		met[next.path] = true
 		cur = next
 	}
-}
-
-// stopOf names the stop of a target the walk could not read.
-func stopOf(err error) string {
-	if errors.Is(err, errSuccessionRestricted) {
-		return SuccessionStopRestricted
-	}
-	return SuccessionStopUnbounded
 }
