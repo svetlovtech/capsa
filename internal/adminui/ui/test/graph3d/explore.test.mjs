@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MATCHES, alightOf, keptPlace, lightAt, lightOf, matchesOf, newTrail, placeSearch, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
+import { MATCHES, alightOf, hazeOf, keptPlace, lightAt, lightOf, matchesOf, newTrail, placeSearch, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
 
 const star = (path, title, links = 0, type = 'Concept') => ({ path, title, type, links_in: links, links_out: 0 })
 // Twelve stars: three whose title or path holds «deploy», two of them linked alike.
@@ -102,4 +102,18 @@ test('a flight frames a star and its one-hop neighbours; an opened star lights i
   assert.equal(alightOf(false, 0.5, true), true)
   assert.equal(alightOf(false, 0.1, true), false)
   assert.equal(alightOf(false, 1, false), false, 'the search dims a star it does not match when nothing is chosen')
+})
+
+test('a haze is whole, the share of its stars that match under a search, out under an opened star, and its own alone under a constellation chosen', () => {
+  const stars = [0, 1, 2, 3]
+  assert.equal(hazeOf(stars), 1, 'with nothing chosen a haze is whole')
+  assert.equal(hazeOf(stars, { match: [true, false, false, true] }), 0.5, 'under a search the share that match')
+  assert.equal(hazeOf(stars, { match: [false, false, false, false] }), 0)
+  assert.equal(hazeOf(stars, { opened: true }), 0, 'an opened star leaves every haze out')
+  assert.equal(hazeOf(stars, { opened: true, match: [true, true, true, true] }), 0, 'the search lights none back')
+  const chosen = [1, 0, 1, 0]
+  assert.equal(hazeOf([0, 2], { chosen }), 1, 'the constellation chosen keeps its own')
+  assert.equal(hazeOf([1, 3], { chosen }), 0, 'the others are out')
+  assert.equal(hazeOf([0, 2], { chosen, match: [false, true, false, true] }), 1, 'its own stands whatever the search')
+  assert.equal(hazeOf([], { match: [] }), 0)
 })

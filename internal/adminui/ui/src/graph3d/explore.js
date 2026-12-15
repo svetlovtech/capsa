@@ -66,6 +66,23 @@ export function lightOf(n, pairs, { selected = -1, hops = 0, chosen = null } = {
 // search dims what the choice leaves, never the choice's own.
 export const lightAt = (bySearch, byChoice, kept) => Math.max(bySearch * byChoice, kept ? byChoice : 0)
 
+// hazeOf is what a constellation's haze is drawn at in the 3D view: whole;
+// under a search the share of its stars that match, as before; nothing under
+// an opened star's hops — a haze is a constellation's and the lit set is a
+// neighbourhood's, and from near at hand a haze at its whole light covered
+// the stage; under a constellation chosen its own alone, whatever the search.
+export function hazeOf(stars, { match = null, opened = false, chosen = null } = {}) {
+  if (opened) return 0
+  if (chosen) {
+    for (let k = 0; k < stars.length; k++) if (chosen[stars[k]]) return 1
+    return 0
+  }
+  if (!match) return 1
+  let hit = 0
+  for (let k = 0; k < stars.length; k++) if (match[stars[k]]) hit++
+  return stars.length ? hit / stars.length : 0
+}
+
 // alightOf says whether a star is alight on the flat Map — the same rule: at
 // a half or more, by the search or by the choice that lights the canvas.
 export const alightOf = (matched, light, picked) => light >= 0.5 && (matched || picked)

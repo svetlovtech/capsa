@@ -26,7 +26,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
 import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
-import { lightAt } from './explore.js'
+import { hazeOf, lightAt } from './explore.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
@@ -130,6 +130,13 @@ void main() {
   vColor = iColor;
   vLit = iLit;
   vDim = clamp(1.3 - 0.5 * (-mv.z) / uFit, 0.35, 1.0);
+  // A haze stays a faint nebula of the ground at every distance: its quad
+  // covers the stage inversely as the square of the camera's distance, so
+  // within half the fitted distance its light falls as the square — whole
+  // where the rest view's hazes stand, a whisper near at hand, never the
+  // ground itself.
+  float atHand = clamp((-mv.z) / (0.5 * uFit), 0.0, 1.0);
+  vDim *= atHand * atHand;
 }`
 const HAZE_FRAGMENT = /* glsl */ `
 varying vec2 vUv;
@@ -464,20 +471,14 @@ export function createGraph(canvas, layer, options) {
     inkHaze()
     inkLines()
   }
-  // inkHaze says at what each haze is drawn: whole, and under a search the
-  // share of its stars that match.
+  // inkHaze says at what each haze is drawn (hazeOf, pure): whole, under a
+  // search the share of its stars that match, nothing under an opened star's
+  // hops, and its own alone under a constellation chosen.
   const inkHaze = () => {
     if (!haze) return
     const lit = haze.attributes.iLit.array
-    hazeGroups.forEach((h, k) => {
-      if (!match) {
-        lit[k] = 1
-        return
-      }
-      let hit = 0
-      for (const i of h.group.stars) if (match[i]) hit++
-      lit[k] = h.group.size ? hit / h.group.size : 0
-    })
+    const state = { match, opened: opened(), chosen }
+    for (let k = 0; k < hazeGroups.length; k++) lit[k] = hazeOf(hazeGroups[k].group.stars, state)
     haze.attributes.iLit.needsUpdate = true
   }
   // writeHaze gives the constellations their attributes from the positions as
