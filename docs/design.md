@@ -149,6 +149,10 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   date is not on the node, so it is not a filter. `Stale` is not in the request:
   staleness is under no index, so the service applies it to the candidates a
   search read, before the reranker chooses its documents and the answer is cut.
+  For `only` and `exclude`, each leg uses the pool of a maximum-size page,
+  even for a small request. The default pool for these filters is 200 chunks
+  per leg per database (4 × 50). If the filter rejects that entire pool the
+  answer can still be empty. A search with no stale filter keeps its usual width.
 3. The vector leg, when a provider is configured and answers. The service asks a
   pool of `limit × 4` candidates (wider with a reranker) from pgvector's
   index, which orders by distance alone, and sets the order among equal

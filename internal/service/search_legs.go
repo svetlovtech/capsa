@@ -252,6 +252,11 @@ func vectorScores(hits []store.Hit) map[hitKey]float32 {
 // RerankCandidates and never under four times the limit: the answer is then the one of a server
 // that has no reranker.
 func (s *Service) candidateWidth(mode string, q *Query, limit int) int {
+	// Staleness is checked after the stores return. Use the same bounded pool
+	// as a maximum-size page so asking for fewer hits cannot hide all the matches.
+	if !q.Stale.None() {
+		limit = s.cfg.MaxLimit
+	}
 	if !s.rerankWanted(mode, q) {
 		return max(limit*4, s.cfg.RerankCandidates)
 	}

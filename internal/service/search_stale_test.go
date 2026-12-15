@@ -1,0 +1,84 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// Staleness is checked after retrieval. A small page must still see matches
+// that would be visible on the largest page of the same search.
+type staleCandidates struct {
+	store.Store
+	hits           []store.Hit
+	words, vectors []int
+}
+
+func (r *staleCandidates) SearchFTS(_ context.Context, _ string, _ *store.Filter, limit int) ([]store.Hit, error) {
+	r.words = append(r.words, limit)
+	return slices.Clone(r.hits[:min(limit, len(r.hits))]), nil
+}
+
+func (r *staleCandidates) SearchVector(_ context.Context, _ []float32, _ *store.Filter, limit int) ([]store.Hit, error) {
+	r.vectors = append(r.vectors, limit)
+	return slices.Clone(r.hits[:min(limit, len(r.hits))]), nil
+}
+
+func TestStaleSearchSeesBeyondTheFirstPagePool(t *testing.T) {
+	past := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, mode := range []string{ModeWord, ModeVector, ModeHybrid} {
+		for _, keep := range []store.StaleFilter{store.StaleOnly, store.StaleExclude} {
+			t.Run(mode+"/"+string(keep), func(t *testing.T) {
+				r := &staleCandidates{hits: make([]store.Hit, 40)}
+				for i := range r.hits {
+					h := &r.hits[i]
+					h.BundleID = "kb"
+					h.ConceptID = int64(i + 1)
+					h.Path = fmt.Sprintf("doc-%02d", i)
+					h.Score = 1 - float32(i)/100
+					if (i < 32) == (keep == store.StaleExclude) {
+						if i%2 == 0 {
+							h.StaleAfter = &past
+						} else {
+							h.StaleMalformed = true
+						}
+					}
+				}
+				svc := New(r, embedtest.NewFake(store.VectorDim), nil, Config{})
+				q := &Query{Text: "harbor", Mode: mode, Stale: keep, Limit: 8, Unlogged: true}
+				res, err := svc.Search(t.Context(), &store.Token{BundleIDs: []string{"kb"}}, q)
+				require.NoError(t, err)
+				assert.Equal(t, 32, res.Filtered)
+				require.Len(t, res.Hits, 8)
+				for i := range res.Hits {
+					assert.Equal(t, fmt.Sprintf("doc-%02d", 32+i), res.Hits[i].Path)
+					assert.Equal(t, keep == store.StaleOnly, res.Hits[i].Stale)
+				}
+				if mode != ModeVector {
+					assert.Equal(t, []int{200}, r.words)
+				}
+				if mode != ModeWord {
+					assert.Equal(t, []int{200}, r.vectors)
+				}
+			})
+		}
+	}
+}
+
+func TestStalePoolIsBoundedByTheConfiguredPage(t *testing.T) {
+	svc := New(nil, nil, nil, Config{MaxLimit: 12})
+	for _, keep := range []store.StaleFilter{store.StaleAny, store.StaleNamedAny} {
+		assert.Equal(t, 32, svc.candidateWidth(modeFTS, &Query{Stale: keep}, 8))
+	}
+	for _, keep := range []store.StaleFilter{store.StaleExclude, store.StaleOnly} {
+		assert.Equal(t, 48, svc.candidateWidth(modeFTS, &Query{Stale: keep}, 8))
+	}
+}

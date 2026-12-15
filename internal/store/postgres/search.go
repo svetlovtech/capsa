@@ -229,10 +229,12 @@ func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, a
 	return q
 }
 
-// hitColumns and hitFrom are what each search reads of a hit: the chunk's, its concept's and its bundle's slug.
+// Project the header in one JSONB operation. The source and body of a long
+// concept would otherwise travel to the service once per matching chunk.
 const (
+	hitHeader  = `(c.data - ARRAY['content','body','frontmatter','tags','link_paths','created_by','superseded_by']::text[])`
 	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
-	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, `
+	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, ` + hitHeader + `, `
 	hitFrom = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id`
 )
 
