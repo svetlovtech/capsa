@@ -1,7 +1,9 @@
 // How a galaxy is explored, pure: which stars the finder lists, the trail of
 // the stars opened in turn, and the place the address carries. Nothing here
 // draws, reads the address or asks anything: the page hands it what it holds
-// — the stars and the lines on the canvas — and writes what it answers.
+// — the stars and the lines on the canvas — and writes what it answers. The
+// set of kinds the address carries is read and written by legend.js.
+import { readKinds, writeKinds } from './legend.js'
 
 export const MATCHES = 8 // the finder's list, at the most
 export const HOPS = [0, 1, 2] // how far an opened star's neighbourhood is lit
@@ -108,12 +110,12 @@ export const trailBack = (trail) => step(trail, trail.at - 1)
 export const trailForward = (trail) => step(trail, trail.at + 1)
 
 // readPlace is the place the address carries: the star opened, whether Near
-// is chosen and how many hops of its neighbourhood are lit. A hop out of 0, 1
-// and 2 is 0.
+// is chosen, how many hops of its neighbourhood are lit and the kinds the
+// legend keeps pressed. A hop out of 0, 1 and 2 is 0.
 export function readPlace(search) {
   const p = new URLSearchParams(search ?? '')
   const hop = p.get('hop')
-  return { star: p.get('star') ?? '', near: p.get('near') === '1', hop: hop === '1' ? 1 : hop === '2' ? 2 : 0 }
+  return { star: p.get('star') ?? '', near: p.get('near') === '1', hop: hop === '1' ? 1 : hop === '2' ? 2 : 0, kinds: readKinds(p.get('kind')) }
 }
 
 // placeSearch is the address's query for a place: what is default writes nothing.
@@ -122,7 +124,10 @@ export function placeSearch(place) {
   if (place.star) p.set('star', place.star)
   if (place.near) p.set('near', '1')
   if (place.hop === 1 || place.hop === 2) p.set('hop', String(place.hop))
-  return p.toString()
+  // The kinds are written after the rest, between commas: the address reads
+  // «?kind=Note,Decision», as a person would write it.
+  const kinds = place.kinds && place.kinds.length ? `kind=${writeKinds(place.kinds)}` : ''
+  return [p.toString(), kinds].filter(Boolean).join('&')
 }
 
 // keptPlace is a place whose star the base draws: a star it lacks is dropped.

@@ -1,0 +1,96 @@
+// The legend of a galaxy, pure: the mask a set of kinds makes and how it
+// joins the search's, what the list under the canvas says of it, the hubs of
+// a graph and the constellations the legend lists. Nothing here draws, reads
+// the address or asks anything: the page hands it what it holds — the stars
+// and the constellations it found — and writes what it answers.
+
+export const HUBS = 8 // the most linked stars the legend lists, at the most
+export const CONSTELLATIONS = 10 // the constellations the legend lists, at the most
+
+const links = (n) => (n.links_in || 0) + (n.links_out || 0)
+const byPath = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+const none = (kinds) => !kinds || !kinds.length
+
+// readKinds is a set of kinds as the address carries it: the kinds between
+// the commas, each once, an empty one out. Its order is the address's.
+export function readKinds(text) {
+  const out = []
+  for (const kind of String(text ?? '').split(',')) {
+    const k = kind.trim()
+    if (k && !out.includes(k)) out.push(k)
+  }
+  return out
+}
+
+// writeKinds is a set of kinds as the address writes it: the kinds between
+// the commas, each encoded as a path is.
+export const writeKinds = (kinds) => (kinds ?? []).map(encodeURIComponent).join(',')
+
+// maskOf is the mask of a set of kinds: null — every star, nothing dimmed —
+// with no kind pressed and with a kind the base lacks alone; a star of a
+// pressed kind is true otherwise, the rest false.
+export function maskOf(nodes, kinds) {
+  const set = new Set(kinds ?? [])
+  if (!set.size) return null
+  let any = false
+  const mask = nodes.map((n) => {
+    const on = set.has(n.type)
+    if (on) any = true
+    return on
+  })
+  return any ? mask : null
+}
+
+// keptOf is the mask the page hands the scene and the flat Map: the search's
+// and the kinds' — a star is kept that both keep, as to-day's rules combine
+// them; one alone is that one; none is null.
+export function keptOf(search, kinds) {
+  if (!search) return kinds
+  if (!kinds) return search
+  return search.map((s, i) => Boolean(s && kinds[i]))
+}
+
+// listed is a set of kinds as a sentence writes it: one by its name, two
+// joined by «and», more by commas and «and».
+export function listed(kinds) {
+  if (none(kinds)) return ''
+  if (kinds.length === 1) return kinds[0]
+  if (kinds.length === 2) return `${kinds[0]} and ${kinds[1]}`
+  return `${kinds.slice(0, -1).join(', ')} and ${kinds[kinds.length - 1]}`
+}
+
+// saidOf names a set of kinds for a canvas's accessible name: nothing with
+// none pressed — the name does not say what is whole — «Kinds: Note, Decision»
+// otherwise.
+export const saidOf = (kinds) => (none(kinds) ? '' : `Kinds: ${(kinds ?? []).join(', ')}.`)
+
+// captionOf is what the list under the canvas says of itself: every star of
+// the map, all kinds, with no kind pressed; the stars of the kinds pressed
+// otherwise. The list is the same data as the canvas, so it says what the
+// canvas keeps.
+export function captionOf(kinds) {
+  if (none(kinds)) return 'Every star of the map, all kinds, as the API answers it, with its counts'
+  return kinds.length === 1
+    ? `The stars of the kind ${kinds[0]} as the API answers them, with their counts`
+    : `The stars of the kinds ${listed(kinds)} as the API answers them, with their counts`
+}
+
+// hubsOf is the most linked stars of a graph: eight at the most, the most
+// linked first, ties in path order; a star with no line is no hub. Each
+// carries its index and its count of links.
+export function hubsOf(nodes) {
+  const out = []
+  for (let i = 0; i < nodes.length; i++) {
+    const count = links(nodes[i])
+    if (count > 0) out.push({ i, links: count })
+  }
+  out.sort((a, b) => b.links - a.links || byPath(nodes[a.i].path, nodes[b.i].path))
+  return out.length > HUBS ? out.slice(0, HUBS) : out
+}
+
+// listOf is the legend's list of a base's constellations: ten at the most,
+// the biggest first, a tie of size in the order given — as the legend counts
+// them.
+export function listOf(groups) {
+  return [...(groups ?? [])].sort((a, b) => b.size - a.size).slice(0, CONSTELLATIONS)
+}
