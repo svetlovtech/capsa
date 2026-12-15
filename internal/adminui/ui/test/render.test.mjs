@@ -18,6 +18,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
 import { merge } from '../src/board-data.js'
+import { applyEvent, newFrame } from '../src/replay-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -50,7 +51,7 @@ import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
-import { ReplayFallback } from '../../src/replay.jsx'
+import { ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
@@ -111,6 +112,9 @@ export function fallback(reason) {
 }
 export function replayFallback(reason) {
   return renderToString(createElement(ReplayFallback, { reason }))
+}
+export function replayFigures(frame) {
+  return figuresOf(frame)
 }
 `
 
@@ -188,6 +192,22 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.ok(handed.length >= 2, 'the still and the ring make their paint')
   // The still's painter has its context already; the ring's canvas is asked for one.
   assert.deepEqual(handed, ['ctx', 'canvas.getContext(\'2d\')'], 'starPaint is given a context, never a canvas')
+  // The figures over the stage are the frame's, read as the canvas's name reads
+  // them — one reading of one frame, in the render that draws the scrubber.
+  // A delete reaches no figure: it is a write undone, and the hollow stands for it.
+  assert.deepEqual(bundle.replayFigures(null), { writes: 0, searches: 0, empty: 0 })
+  const stepped = newFrame({ nodes: [{ path: 'notes/a' }, { path: 'notes/b' }] })
+  applyEvent({}, stepped, { kind: 'write', star: 0, version: 2 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 0, empty: 0 })
+  applyEvent({}, stepped, { kind: 'delete', star: 1 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 0, empty: 0 }, 'a delete is in no figure')
+  applyEvent({}, stepped, { kind: 'search', results: 2 })
+  applyEvent({}, stepped, { kind: 'search', results: 0 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 2, empty: 1 })
+  assert.equal(bundle.replayFigures(stepped), stepped.counts, 'the figures are the frame\u2019s own counts, not a copy')
+  assert.equal((replay.match(/figuresOf\(frame\)/g) || []).length, 1)
+  assert.match(replay, /\$\{figures\.writes\} writes, \$\{figures\.searches\} searches/)
+  assert.match(replay, /<Figure term="Writes" value=\{figures\.writes\} \/>/)
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A
   // layout that failed says «Not drawn» alone: a worker's message is not shown.

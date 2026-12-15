@@ -60,6 +60,15 @@ const ease = (p) => 1 - (1 - p) ** 3
 // drawnCount is the stars a frame draws.
 const drawnCount = (frame) => frame.visible.reduce((sum, v) => sum + v, 0)
 
+// figuresOf is the frame's counts as the strip over the stage and the
+// canvas's name draw them: one reading of one frame, in one render with the
+// scrubber — a figure is what the frame drawn beside it says, and a step of
+// the clock moves them together. A delete is in no figure: it is a write
+// undone, and the hollow stands for it.
+const ZERO = { writes: 0, searches: 0, empty: 0 }
+const figuresOf = (frame) => (frame ? frame.counts : ZERO)
+export { figuresOf }
+
 // useReducedMotion is the browser's setting: nothing flies when it is on.
 function useReducedMotion() {
   const [on, setOn] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -1231,7 +1240,8 @@ function Replay({ slug, admin }) {
   const frame = clock ? clock.frame : null
   const at = clock && clock.applied >= 0 ? events[clock.applied].at : null
   const listed = clock ? events.slice(Math.max(0, clock.applied - LISTED + 1), clock.applied + 1) : []
-  const label = `Replay of ${slug}, after event ${clock ? clock.applied + 1 : 0} of ${events.length}${at ? `, at ${new Date(at).toLocaleString()}` : ''}: ${frame ? drawnCount(frame) : 0} stars drawn, ${frame ? frame.counts.writes : 0} writes, ${frame ? frame.counts.searches : 0} searches.`
+  const figures = figuresOf(frame)
+  const label = `Replay of ${slug}, after event ${clock ? clock.applied + 1 : 0} of ${events.length}${at ? `, at ${new Date(at).toLocaleString()}` : ''}: ${frame ? drawnCount(frame) : 0} stars drawn, ${figures.writes} writes, ${figures.searches} searches.`
   const preparing = three && (loading || phase === 'running' || phase === 'failed')
   return (
     <View title={`Replay · ${slug}`}>
@@ -1287,9 +1297,9 @@ function Replay({ slug, admin }) {
               <div className="replay-bar">
                 <Clock at={at} />
                 <dl className="replay-counts">
-                  <Figure term="Writes" value={frame ? frame.counts.writes : 0} />
-                  <Figure term="Searches" value={frame ? frame.counts.searches : 0} />
-                  <Figure term="Empty answers" value={frame ? frame.counts.empty : 0} />
+                  <Figure term="Writes" value={figures.writes} />
+                  <Figure term="Searches" value={figures.searches} />
+                  <Figure term="Empty answers" value={figures.empty} />
                 </dl>
               </div>
               <Controls slug={slug} clock={clock} events={events} at={at} reduced={reduced} engine={engineOn} pressed={turn.pressed} can={turn.can} fit={fit} />
