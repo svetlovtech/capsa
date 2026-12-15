@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { FILES_SHOWN, MISS_CAVEAT, askOf, attemptLine, canKeep, caseKeep, caseLine, caseUrl, casesUrl, conceptUrl, conceptsUrl, entryOf, fileLine, filesOf, handOff, headingsOf, joined, legsOf, logUrl, missUrl, previewOf, sameInstant, sentence, takeAsk } from '../src/misses-data.js'
+import { FILES_SHOWN, MISS_CAVEAT, askOf, attemptLine, canKeep, caseKeep, caseLine, caseUrl, casesUrl, conceptUrl, conceptsUrl, fileLine, filesOf, handOff, headingsOf, joined, legsOf, missUrl, previewOf, sentence, takeAsk } from '../src/misses-data.js'
 
 const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
 
@@ -118,28 +118,13 @@ test('a case says how the last run found it, and a regression before anything el
   assert.equal(caseLine({ result: 'unheard-of', regressed: false }), 'Not run yet', 'a result the screen does not know reads as unrun')
 })
 
-test('the keep reads the log and the file by identifiers: no address carries the question', () => {
+test('the keep reads the file and a case by identifiers: no address carries the question, none reads the log', () => {
   // Every path and every word below is invented for the test.
-  assert.equal(logUrl('memory_search', 'fts', 0, 500), '/api/admin/queries?tool=memory_search&mode=fts&limit=500')
-  assert.equal(logUrl('memory_search', 'hybrid+rerank', 91, 500), '/api/admin/queries?tool=memory_search&mode=hybrid%2Brerank&limit=500&before=91')
+  const data = source('misses-data.js')
+  assert.doesNotMatch(data, /logUrl|entryOf|sameInstant|\/api\/admin\/queries\?/, 'a row carries its entry: nothing walks the log for it')
   assert.equal(conceptsUrl('a b'), '/api/admin/bundles/a%20b/concepts')
   assert.equal(conceptUrl('a b', 'run/kettle care'), '/api/admin/bundles/a%20b/concepts/run/kettle%20care')
   assert.equal(caseUrl(7), '/api/admin/eval/cases/7')
-})
-
-test('a row’s newest ask is the entry of its words, tool, mode and moment — all four, the same words of another moment are not', () => {
-  const row = { query: 'roll back', bundle: 'guide', tool: 'memory_search', mode: 'fts', last_at: '2026-12-10T09:00:00.123456Z' }
-  const page = [
-    { id: 5, query: 'roll back', tool: 'memory_search', mode: 'fts', created_at: '2026-12-10T11:00:00.123456+02:00' },
-    { id: 4, query: 'roll back', tool: 'memory_search', mode: 'fts', created_at: '2026-12-10T08:00:00.123456Z' },
-  ]
-  assert.equal(entryOf(page, row)?.id, 5, 'the same moment under another offset is the entry')
-  assert.equal(entryOf(page, { ...row, tool: 'memory_grep' }), null, 'another tool is not it')
-  assert.equal(entryOf([{ ...page[0], mode: 'vector' }], row), null)
-  assert.equal(entryOf([{ ...page[0], query: 'roll forward' }], row), null, 'the words are compared, never sent')
-  assert.equal(entryOf([], row), null)
-  assert.equal(entryOf(undefined, row), null)
-  assert.equal(sameInstant('nope', row.last_at), false)
 })
 
 test('the headings of a file are its ATX headings as the keep accepts a section: a fence’s hashes and the frontmatter left out', () => {
@@ -171,13 +156,15 @@ test('the dialog keeps on Save alone, stays locked in flight and sends the entry
   const dialog = source('eval-cases.jsx')
   assert.match(dialog, /locked=\{busy\}/, 'the dialog stays while the save is in flight')
   assert.match(dialog, /className="btn btn-primary" onClick=\{save\} disabled=\{busy \|\| !ready\}/, 'Save alone sends, and only when a file, the entry and the headings stand')
-  assert.match(dialog, /api\s*\.post\('\/api\/admin\/eval\/cases', caseKeep\(entry, path, section\)\)/, 'the body is the keep’s: the entry, the file, the section')
+  assert.match(dialog, /api\s*\.post\('\/api\/admin\/eval\/cases', caseKeep\(row\.entry, path, section\)\)/, 'the body is the keep’s: the row’s own entry, the file, the section')
+  assert.match(dialog, /const ready = !!path && row\.entry > 0 && Array\.isArray\(headings\)/, 'Save waits for a file, the row’s entry and the headings')
+  assert.doesNotMatch(dialog, /\/api\/admin\/queries|findEntry|LOG_PAGES/, 'the dialog reads no page of the log: the row carries its entry')
   assert.match(dialog, /api\.del\(caseUrl\(c\.id\)\)/, 'the drop is by the id alone')
   assert.doesNotMatch(dialog, /dangerouslySetInnerHTML|style=/, 'no markup of the API, no inline style')
   // The question is never in an address: every read is one of the named routes.
   const addresses = [...dialog.matchAll(/api\.(?:get|post|del)\(\s*([^,)]+)/g)].map((m) => m[1])
   assert.ok(addresses.length >= 4)
-  for (const a of addresses) assert.match(a.trim(), /^(logUrl|conceptsUrl|conceptUrl|casesUrl|caseUrl)\(|'\/api\/admin\/(bundles|eval\/cases)'/, a)
+  for (const a of addresses) assert.match(a.trim(), /^(conceptsUrl|conceptUrl|casesUrl|caseUrl)\(|'\/api\/admin\/(bundles|eval\/cases)'/, a)
   const screen = source('misses.jsx')
   assert.match(screen, /canKeep\(row, true\)/, 'the way is offered by a line of one standing base')
   assert.match(screen, /\{admin && <EvalCases/, 'the block stands under the list for the admin scope alone')

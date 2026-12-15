@@ -127,9 +127,9 @@ export function previewOf(row, path, section) {
 }
 
 // The keep's reads, the identifiers alone in every address: the base's concepts (the listing route that
-// stands), one concept's file — its headings are read of its body — and the log, by the row's tool and mode.
-// A miss's row carries no id of a logged search, so the dialog finds the row's newest ask on the log's pages,
-// newest first, and sends its id to the keep. The question's text is never in an address.
+// stands), one concept's file — its headings are read of its body — and a case by its id. A miss's row
+// carries `entry`, the id of its newest ask: the dialog sends it to the keep and reads no page of the log.
+// The question's text is never in an address.
 export function conceptsUrl(slug) {
   return `/api/admin/bundles/${encodeURIComponent(slug)}/concepts`
 }
@@ -138,33 +138,8 @@ export function conceptUrl(slug, path) {
   return `${conceptsUrl(slug)}/${String(path).split('/').map(encodeURIComponent).join('/')}`
 }
 
-export function logUrl(tool, mode, before, limit) {
-  const params = new URLSearchParams({ tool, mode, limit: String(limit) })
-  if (before) params.set('before', String(before))
-  return `/api/admin/queries?${params}`
-}
-
 export function caseUrl(id) {
   return `/api/admin/eval/cases/${id}`
-}
-
-// A page of the log and the pages a keep walks at most before it says the search is out of reach.
-export const LOG_PAGE = 500
-export const LOG_PAGES = 20
-
-// sameInstant is whether two stamps of the API name one moment, whatever their offset.
-export function sameInstant(a, b) {
-  const x = new Date(a).getTime()
-  return Number.isFinite(x) && x === new Date(b).getTime()
-}
-
-// entryOf is the row's newest ask on a page of the log: the entry of the row's words, tool, mode and
-// moment — all four, for the same words are asked of another base too, and a keep takes the entry's
-// base. null when the page has it not. The words are compared in the page's memory; they are sent nowhere.
-export function entryOf(queries, row) {
-  return (
-    (queries || []).find((q) => q.query === row.query && q.tool === row.tool && q.mode === row.mode && sameInstant(q.created_at, row.last_at)) || null
-  )
 }
 
 // ATX is a heading line as the file writes it: one to six hashes, a space or a tab, then the title.

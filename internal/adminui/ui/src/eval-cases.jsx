@@ -1,35 +1,22 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { Dialog, Failure, When } from './ui.jsx'
-import { LOG_PAGE, LOG_PAGES, caseKeep, caseLine, caseUrl, casesUrl, conceptUrl, conceptsUrl, entryOf, fileLine, filesOf, headingsOf, logUrl, previewOf } from './misses-data.js'
+import { caseKeep, caseLine, caseUrl, casesUrl, conceptUrl, conceptsUrl, fileLine, filesOf, headingsOf, previewOf } from './misses-data.js'
 
 // The reviewed set on the Misses screen: a dialog that keeps a case from a row of the list, and the block
-// that lists a base's cases with the drop. A case is kept from a logged search: the dialog sends the
-// entry's id, the intended file and its section — the question, the base, the tool and the mode are the
-// service's to read from the log — and shows exactly what will be kept before Save. What is not drawing —
-// the addresses, the entry of a row, the headings of a file, the picker's list — is in `misses-data.js`.
-
-// findEntry walks the log, newest first, by the row's tool and mode until the row's newest ask is met:
-// its id, or null when the log ends before it or LOG_PAGES pages did not reach it.
-async function findEntry(row) {
-  let before = 0
-  for (let i = 0; i < LOG_PAGES; i++) {
-    const page = await api.get(logUrl(row.tool, row.mode, before, LOG_PAGE))
-    const hit = entryOf(page?.queries, row)
-    if (hit) return hit.id
-    if (!page?.has_more || !page.next) return null
-    before = page.next
-  }
-  return null
-}
+// that lists a base's cases with the drop. A case is kept from a logged search: the row of the list carries
+// `entry`, the id of its newest ask, and the dialog sends it with the intended file and its section — the
+// question, the base, the tool and the mode are the service's to read from the log — and shows exactly what
+// will be kept before Save. The dialog reads no page of the log. What is not drawing — the addresses, the
+// headings of a file, the picker's list — is in `misses-data.js`.
 
 // KeepCaseDialog keeps one row's case. The file is chosen among the base's concepts, a section among the
-// file's headings when it has any; the preview is what will be kept, and Save alone sends it. While the
+// file's headings when it has any; the preview is what will be kept, and Save alone sends it — the row's own
+// `entry`, never an id looked for on the log's pages. While the
 // save is in flight the dialog stays, locked — Escape and the backdrop do nothing — and a Cancel before
-// it keeps nothing. A refusal stays in the dialog with its buttons back. Each read is a state — `finding`
-// or `reading` while it is on its way, what it answers, or the failure as the API gives it.
+// it keeps nothing. A refusal stays in the dialog with its buttons back. Each read is a state — `reading`
+// while it is on its way, what it answers, or the failure as the API gives it.
 export function KeepCaseDialog({ row, onClose, onKept }) {
-  const [entry, setEntry] = useState('finding')
   const [files, setFiles] = useState('reading')
   const [concepts, setConcepts] = useState([])
   const [words, setWords] = useState('')
@@ -42,10 +29,6 @@ export function KeepCaseDialog({ row, onClose, onKept }) {
 
   useEffect(() => {
     let live = true
-    findEntry(row).then(
-      (id) => live && setEntry(id || 'missing'),
-      (e) => live && setEntry(e || 'failed'),
-    )
     api.get(conceptsUrl(row.bundle)).then(
       (d) => live && (setConcepts(d?.concepts || []), setFiles('ready')),
       (e) => live && setFiles(e || 'failed'),
@@ -74,14 +57,14 @@ export function KeepCaseDialog({ row, onClose, onKept }) {
   }, [path])
 
   const shown = filesOf(concepts, words)
-  const ready = path && typeof entry === 'number' && Array.isArray(headings)
+  const ready = !!path && row.entry > 0 && Array.isArray(headings)
   const isFailure = (read) => read instanceof Error
 
   const save = () => {
     setBusy(true)
     setError(null)
     api
-      .post('/api/admin/eval/cases', caseKeep(entry, path, section))
+      .post('/api/admin/eval/cases', caseKeep(row.entry, path, section))
       .then(onKept, (e) => {
         setBusy(false)
         setError(e)
@@ -108,15 +91,6 @@ export function KeepCaseDialog({ row, onClose, onKept }) {
         The question, the base, the tool and the mode are the log’s. Choose the file that holds the answer the search
         missed; a section narrows it to a heading.
       </p>
-      {entry === 'finding' && <p className="muted">Finding the logged search…</p>}
-      {entry === 'missing' && (
-        <p className="help">The logged search is out of the log’s reach: nothing can be kept from this line.</p>
-      )}
-      {isFailure(entry) && (
-        <Failure error={entry}>
-          <p className="help">The logged search was not read; the case cannot be kept.</p>
-        </Failure>
-      )}
       {files === 'reading' && <p className="muted">Reading the base’s concepts…</p>}
       {isFailure(files) && <Failure error={files} />}
       {files === 'ready' && (
