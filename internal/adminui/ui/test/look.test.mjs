@@ -290,3 +290,35 @@ test('«Turn» is disabled where the galaxy would not turn, and disabled it take
   assert.match(css, /\.graph-controls button:not\(:disabled\):is\(:hover, :focus-visible\) \{/, 'the hover rule leaves a disabled button out')
   assert.match(source('map.jsx'), /<button type="button" aria-pressed=\{turn\.pressed\} disabled=\{!turn\.can\} onClick=\{\(\) => scene\.current\?\.turn\(\)\}>/, 'the page disables the button where the engine says the galaxy would not turn')
 })
+
+test('a select, a button and the label of a box are targets of 24px or more by one base rule, whatever class rules them — and a link in a sentence stays at its line’s height', () => {
+  const css = source('styles.css')
+  const design = readFileSync(new URL('../../DESIGN.md', import.meta.url), 'utf8')
+  // The number is the console's rule: DESIGN.md names it, and the token carries it to the rules.
+  assert.match(css, /--target-min: 24px;/)
+  assert.match(design, /the targets 24px or more — a select, a button whatever its class, and the label of a checkbox's or a radio's box stand at it/)
+  assert.match(design, /a link in a sentence is exempt at its line's height/)
+  // The floor stands at the controls, a rule of neither colour scheme, and before the classes.
+  const controls = css.indexOf('/* ---------- controls ---------- */')
+  const floor = css.indexOf('\n:where(main select, main button) {')
+  assert.ok(controls >= 0 && floor > controls && floor < css.indexOf('\n.btn {'), 'the floor stands at the controls, before the classes')
+  const lastMedia = css.lastIndexOf('@media', floor)
+  assert.ok(lastMedia < 0 || css.lastIndexOf('\n}\n', floor) > lastMedia, 'the floor stands outside every media query: both schemes read it')
+  // A class's own min-height wins over the floor: the buttons stand as they did.
+  assert.match(rule(css, ':where(main select, main button)'), /min-height: var\(--target-min\)/)
+  assert.match(rule(css, '.btn'), /min-height: 38px/)
+  assert.match(rule(css, '.btn-sm'), /min-height: 24px/)
+  // What the sweep found under it — a window's select, the words of a row, a base's picker — carries no height of
+  // its own: the floor is what they stand at.
+  assert.doesNotMatch(rule(source('pulse.css'), '.pulse-window select'), /height/)
+  assert.doesNotMatch(rule(source('misses.css'), 'button.miss-words'), /height/)
+  assert.doesNotMatch(rule(source('misses.css'), '.cases-base'), /height/)
+  // A box's label is the target, and the box is the browser's own: the base gives an input no height.
+  const box = "input:is([type='checkbox'], [type='radio'])"
+  const label = `:where(main label:has(> ${box}), main .field:has(> ${box}) > label)`
+  assert.match(rule(css, label), /min-height: var\(--target-min\)/)
+  assert.doesNotMatch(rule(css, ':where(main input, main select, main textarea, main button)'), /height/)
+  assert.doesNotMatch(rule(css, '.check,\n.fields-row label'), /height/, 'the check’s label takes its height from the floor alone')
+  // A link in a sentence is exempt: no height at its base.
+  assert.doesNotMatch(rule(css, 'a'), /height/)
+})
