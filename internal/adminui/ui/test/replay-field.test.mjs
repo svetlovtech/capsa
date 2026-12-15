@@ -6,7 +6,10 @@ import assert from 'node:assert/strict'
 import { BIRTH, CHANGE_MS, COOL, COMETS, DELETE, FLARE, FLIGHT_MS, NEVER, OPEN, PULSE_FROM, PULSE_TO, RING_ALPHA, TAIL, TURN_MS, WARM, WRITE, flareOf, glowOf, hitAt, newEvents, pulseOf, ringOf, tailOf, turnOf, warmthOf } from '../src/replay-field.js'
 import { VIEW_ELEVATION } from '../src/graph3d/view.js'
 import { REST } from '../src/graph3d/still.js'
+import * as pace from '../src/replay-field.js'
 import { applyEvent, newFrame, resetFrame } from '../src/replay-data.js'
+import { COVER, coverOf } from '../src/replay-field.js'
+const { captionOf, endOf } = pace
 
 const near = (a, b, what = '') => assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)), `${what}${a} is not ${b}`)
 
@@ -154,4 +157,102 @@ test('the pace is one for the still and the engine, and the clock keeps its even
   c.start[7] = 900
   c.end[7] = 900 + FLIGHT_MS
   assert.deepEqual([c.live, c.mark, c.start], before)
+})
+
+test('the pace is the window in about a minute: fifty events at one a second, two thousand at thirty-three, never under one; the speeds are its half, it and four times it', () => {
+  const { paceOf, speedsOf, lengthOf } = pace
+  assert.equal(pace.MINUTE, 60)
+  assert.equal(paceOf(0), 1)
+  assert.equal(paceOf(50), 1)
+  assert.equal(paceOf(53), 1)
+  assert.equal(paceOf(2000), 33)
+  assert.equal(paceOf(120), 2)
+  assert.deepEqual(speedsOf(53), [0.5, 1, 4])
+  assert.deepEqual(speedsOf(2000), [16.5, 33, 132])
+  assert.deepEqual(speedsOf(120), [1, 2, 8], 'the speeds of a hundred and twenty are the old ones')
+  for (const n of [0, 1, 53, 500, 2000]) {
+    const [half, pace, four] = speedsOf(n)
+    assert.equal(pace, paceOf(n), `${n}: the middle speed is the pace`)
+    near(half, pace / 2)
+    near(four, pace * 4)
+  }
+  near(lengthOf(53, 1), 53)
+  near(lengthOf(2000, 33), 2000 / 33)
+  assert.equal(lengthOf(0, 1), 0)
+  assert.equal(lengthOf(53, 0), 0)
+})
+
+test('the length of the window is said in words: about a minute, two minutes, a quarter of a minute', () => {
+  const { saidOf, lengthOf, speedsOf, nameOf } = pace
+  assert.equal(saidOf(0), 'nothing to play')
+  assert.equal(saidOf(53), 'about a minute')
+  assert.equal(saidOf(2000 / 33), 'about a minute')
+  assert.equal(saidOf(lengthOf(53, 0.5)), 'two minutes')
+  assert.equal(saidOf(lengthOf(2000, 16.5)), 'two minutes')
+  assert.equal(saidOf(lengthOf(53, 4)), 'a quarter of a minute')
+  assert.equal(saidOf(lengthOf(2000, 132)), 'a quarter of a minute')
+  assert.equal(saidOf(30), 'half a minute')
+  assert.equal(saidOf(7 * 60), 'seven minutes')
+  assert.equal(saidOf(40 * 60), '40 minutes', 'past twelve the digits stand')
+  assert.equal(saidOf(3600), 'about an hour')
+  assert.equal(saidOf(3 * 3600), 'three hours')
+  for (const n of [53, 2000]) for (const speed of speedsOf(n)) assert.doesNotMatch(saidOf(lengthOf(n, speed)), /\d/, `${n} at ${speed}: in words`)
+  assert.equal(nameOf(33), '33 a second')
+  assert.equal(nameOf(16.5), '16.5 a second')
+  assert.equal(nameOf(0.5), 'one every two seconds')
+})
+
+test('an event in words: born, written, deleted, searched, no answer — a title or a path, an actor — and never a query', () => {
+  const m = model()
+  m.nodes[0].title = 'Getting started'
+  m.actors = [{ name: 'alpha' }, { name: 'cli' }]
+  m.events[0].actor = 0
+  m.events[1].actor = 1
+  m.events[3].actor = 1
+  m.events[5].actor = 0
+  m.events[5].mode = 'hybrid'
+  const secret = 'the words that were asked'
+  // A query's text stands on the row the route answered; it is on no event.
+  for (const e of m.events) e.query = secret
+  const words = (i) => captionOf(m, m.events[i], i)
+  assert.deepEqual(words(0), { verb: 'Born', what: 'Getting started', who: 'alpha' }, 'a star the window wrote first is born')
+  assert.deepEqual(words(1), { verb: 'Born', what: 'b', who: 'cli' }, 'a title that is empty is the path')
+  assert.deepEqual(words(2), { verb: 'Born', what: 'c', who: '' }, 'written first in the window: born')
+  assert.deepEqual(words(6), { verb: 'Written', what: 'b', who: '' }, 'written again: written')
+  assert.deepEqual(words(3), { verb: 'Deleted', what: 'c', who: 'cli' })
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'hybrid · 3 answered', who: 'alpha' })
+  m.events[5].results = 0
+  assert.deepEqual(words(5), { verb: 'No answer', what: 'hybrid · 0 answered', who: 'alpha' }, 'an empty answer')
+  assert.deepEqual(words(4), { verb: 'bundle.import', what: '', who: '' }, 'a row of the feed is named by its kind')
+  for (let i = 0; i < m.events.length; i++) assert.ok(!JSON.stringify(words(i)).includes(secret), `event ${i} says the query`)
+  assert.equal(endOf(9, { writes: 3, searches: 2 }), 'The end of the window · 9 events · 3 writes · 2 searches')
+})
+
+test('a cover draws three comets, their ends among the stars before the camera, the same still the same strokes', () => {
+  const n = 12
+  // Four places a star: x, y, the radius and the distance from the camera.
+  const screen = new Float32Array(n * 4)
+  for (let i = 0; i < n; i++) screen.set([20 + i * 20, 30 + i * 10, 2, 50 + i], i * 4)
+  const a = coverOf(screen, n, 300, 200, 200)
+  assert.equal(COVER, 3)
+  assert.equal(a.from.length, 6)
+  assert.equal(a.to.length, 6)
+  assert.deepEqual([a.to[0], a.to[2], a.to[4]], [screen[2 * 4], screen[6 * 4], screen[10 * 4]], 'the third, the seventh and the eleventh star: a sixth, a half and five sixths of the way')
+  assert.deepEqual([...a.hue], [260, 20, 140], 'the sky hue turned by 60, 180 and 300 degrees')
+  for (let j = 0; j < 3; j++) {
+    assert.ok(a.from[2 * j] >= 8 && a.from[2 * j] <= 292 && a.from[2 * j + 1] >= 9 && a.from[2 * j + 1] <= 191, `comet ${j} leaves from inside the card`)
+    assert.ok(a.from[2 * j + 1] < a.to[2 * j + 1], `comet ${j} leaves from above its star`)
+  }
+  const again = coverOf(screen, n, 300, 200, 200)
+  assert.deepEqual([...again.from, ...again.to, ...again.hue], [...a.from, ...a.to, ...a.hue], 'deterministic')
+  // A star not before the camera is passed over for the next one that is.
+  screen[6 * 4 + 3] = -1
+  const b = coverOf(screen, n, 300, 200, 200)
+  assert.equal(b.to[2], screen[7 * 4], 'the sixth is behind the camera: the seventh')
+  assert.equal(b.to[0], screen[2 * 4], 'the rest stand')
+  // A still with no star before the camera has no stroke.
+  for (let i = 0; i < n; i++) screen[i * 4 + 3] = -1
+  const none = coverOf(screen, n, 300, 200, 200)
+  assert.deepEqual([none.to[0], none.to[2], none.to[4]], [-1, -1, -1])
+  assert.doesNotThrow(() => coverOf(screen, 0, 300, 200, 200))
 })
