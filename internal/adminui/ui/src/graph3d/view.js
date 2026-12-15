@@ -255,6 +255,62 @@ export function dueThrough(posts, head, elapsed, span = ASSEMBLY_MS) {
   return k
 }
 
+export const TURN_SECONDS = 240 // the turn at rest: one turn in four minutes
+export const TURN_FRAME = 1000 / 30 // the least time between two of the turn's rendered frames: thirty a second at the most
+export const TURN_LABEL_FRAME = 1000 / 10 // the least time between two placements of the written layer while the galaxy turns: ten a second at the most
+
+// turned is the azimuth after `seconds` of the turn from `azimuth`: a quarter
+// of the period is a quarter of a turn, and the angle is wrapped into a
+// full turn.
+export function turned(azimuth, seconds, period = TURN_SECONDS) {
+  const full = 2 * Math.PI
+  const at = (azimuth + full * (seconds / period)) % full
+  return at < 0 ? at + full : at
+}
+
+// newTurn keeps whether the galaxy turns at rest of itself — until the first
+// input, and never again of itself — and whether «Turn» stands pressed: the
+// button starts the turn again, and any input ends it with the button
+// unpressed. Whether it turns now is the engine's: at rest, nothing opened
+// and the pointer not over the canvas.
+export function newTurn() {
+  let first = true
+  let pressed = false
+  return {
+    get on() {
+      return first || pressed
+    },
+    get pressed() {
+      return pressed
+    },
+    press() {
+      first = false // it turned of itself until now: from here the button alone says whether it turns
+      pressed = !pressed
+      return pressed
+    },
+    input() {
+      first = false
+      pressed = false
+      return false
+    },
+  }
+}
+
+// turnable says whether «Turn» can start the turn where the page stands: the
+// graph at rest with its layout shown, nothing opened and no search — what
+// the engine reads of the page. The pointer is not the page's: over the
+// canvas it holds the turn and leaves it off it.
+export function turnable({ rest, shown, selected, chosen, match }) {
+  return Boolean(rest && shown && selected < 0 && !chosen && !match)
+}
+
+// maskIsInput says whether a mask the page hands the scene is an input: the
+// first is the page's own — none —, the same again none either, and another
+// one an input: a search begun, changed or cleared ends a tour and the turn.
+export function maskIsInput(taken, before, after) {
+  return Boolean(taken && after !== before)
+}
+
 // newCurtain keeps whether what is written over the canvas is hidden: while
 // the graph assembles and while the camera is moved by hand. A call says what
 // stands after it, so the engine hides or shows the layer on a change alone.

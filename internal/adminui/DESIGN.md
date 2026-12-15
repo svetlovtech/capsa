@@ -990,6 +990,39 @@ dimmed, its own name left to the legend alone, until `All` or Esc. `/` focuses
 the finder when no field has the focus; Esc clears a constellation, then the
 hops, then the query. No request is made by any of it: the finder, the trail
 and the constellations read what the page holds.
+**A galaxy shows itself around.** At rest, with nothing opened — no star, no
+constellation, no search — and the pointer off the canvas, the galaxy turns
+about the centre of its linked stars, one turn in four minutes, until the
+first input: a pointer down, a wheel, a key on the canvas, a control or a
+button of the page ends it, and it stays still. `Turn`, among the graph's
+controls, starts it again where the page holds nothing — no search, no star
+opened, no constellation chosen; there it stands pressed, and pressed again the
+galaxy stands still. Under a search or with something opened the button is
+disabled, for the galaxy would not turn — and before the galaxy is at rest,
+while it assembles; under a tour it stays pressable, for a press ends the tour.
+Any input ends the turn with the button unpressed. While it turns at most
+thirty frames are rendered a second,
+and the written layer is placed at most ten times a second — a placement makes
+what it writes, as a hover's does, so the turn's frames make nothing but the
+layer's places — and once more where an input stops it, so the names stay
+beside their stars. The finder hands every star when no query stands; the
+scene is given no search then, or it would read one and never turn. `Show me
+around`, in the bar, visits the
+constellations of three stars and more — the biggest first, ten at the most; a
+galaxy with fewer than three is shown by the neighbourhoods of its six most
+linked stars — each as a flight frames it, a glide of 700 ms and 2.6 s at rest
+with a caption over the canvas, a line under `role="status"`: «the hub's title
+— 12 stars · 40 lines within», «the title — 6 links» for a star. A
+constellation is lit as one chosen is and a star as an opened star's
+neighbourhood at one hop — the page's own constellation keeps its choice, lit
+again when the tour ends; nothing is opened — no reader, no address. At the
+end the whole galaxy is shown again as Fit shows it. Any input — a pointer on
+the canvas, a wheel, a key, a control, the button pressed anew, a search
+begun, reduced motion switched on — ends the tour where the input took it; Esc
+ends it as its end does, with the canvas focused as without it. The caption's
+title is cut on a row of its own and its counts stand under it. The tour asks
+nothing of the API, and under reduced motion neither the turn nor the tour is
+there and neither button is shown.
 **Three objects, and nothing made in a frame.** The stars are one instanced mesh
 of camera-facing quads under a shader of the house: a bright core in the type's
 hue and the status's lightness — the canvas's tokens, read once —, a halo by a
@@ -1031,8 +1064,11 @@ hovered or the selected star. While the camera moves or the graph assembles the
 layer is hidden: nothing is placed until rest, and a drag that begins before
 the rest keeps it hidden until it ends.
 **Frames on demand.** A frame is rendered when a control changes, on a hover,
-on a layout post and for the pulse of a selected star — and never at rest,
-never while the tab is hidden or the canvas is out of view. Everything is
+on a layout post and for the pulse of a selected star — and while the galaxy
+turns at rest (thirty a second at the most, its written layer placed at ten) or
+a tour flies from stop to
+stop — and never otherwise at rest, never while the tab is hidden or the
+canvas is out of view. Everything is
 disposed on unmount: the worker, the geometries, the materials, the composer,
 the renderer, the controls and every listener. A browser without WebGL 2, a
 lost graphics context, a chunk or a worker that fails all send the page back to
