@@ -213,8 +213,12 @@ every other type. The two routes stand under `/api/admin` too, behind the admin 
   and the review's mark — `POST /api/admin/bundles/{slug}/review/seen` takes the note's path and
   version, each source's path and version it was reviewed with, and the word — `confirmed`, or
   `dismissed` (absent: confirmed) — and `DELETE …/review/seen?path=` clears it (404 when no mark
-  stands): a mark is for the revisions named alone, until a source or the note is written again. No
-  concept is written; the audit row (`review.seen`, `review.unseen`) carries identifiers alone.
+  stands): a mark is for the revisions named alone — the note's version and every source's,
+  compared with what stands at the write (409 when one moved since, and nothing is
+  written) — until a source or the note is written or a source is deleted, each of
+  which stands the candidate again. The body of a mark is at most 1 MiB: it carries
+  every source the candidate holds, never a truncated set. No concept is written; the
+  audit row (`review.seen`, `review.unseen`) carries identifiers alone.
 - **The lease route** (`GET …/lease/{path}`): the answer is the task's own through a claim.
 - **`GET /metrics`**, as the login's routes: outside the OpenAPI document. It answers the
   process's counts to a loopback peer alone ([docs/hardening.md](hardening.md), Scraping).
