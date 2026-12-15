@@ -11,6 +11,13 @@ export const OPEN = -1 // the frame the screen opens on: before the first event,
 export const TURN_MS = 240000 // a turn of the field at rest: four minutes
 export const WARM = 3 // the glow of a star at its last write, as a multiple of its halo's alpha
 export const COOL = 8 // the events over which it cools to one
+// The pace of the Replay's events, shared by the still's field and the
+// engine's stage (graph3d/effects.js): a comet's flight, how long a star's
+// change is drawn, and how many comets are in flight at once — an event that
+// finds none free lands at once.
+export const FLIGHT_MS = 440
+export const CHANGE_MS = 520
+export const COMETS = 96
 // A star's change after an event lands on it.
 export const BIRTH = 1
 export const WRITE = 2
