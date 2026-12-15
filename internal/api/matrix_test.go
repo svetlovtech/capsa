@@ -61,6 +61,10 @@ const (
 	// console's search and pulse are of it: the answer is scoped by the session's bases. The journal is of it
 	// too — a session reads the rows it may —, and a bearer reaches it by the admin scope alone (adminBearer).
 	theUnion = "200 200 200 200 200 401"
+	// anAdminOnABase: a route of the admin API alone that names a base — the review's mark. An administrator's
+	// session reaches it; a member at any level is refused by the gate; the session the base is not given is
+	// answered as an unknown one; no credential is 401.
+	anAdminOnABase = "200 403 403 403 404 401"
 	// theTokens: a token route — reached by the session of every account, a reader's too, for who makes,
 	// sees and revokes what is the service's to rule (TestTheTokensRowsOfTheMatrix); a session whose
 	// grants are gone is closed out.
@@ -101,6 +105,8 @@ var matrixOf = map[string]string{
 	"POST /bundles/{slug}/lint/fix":             aBaseAtWrite,
 	"GET /bundles/{slug}/hygiene":               aBaseAtRead,
 	"GET /bundles/{slug}/review":                aBaseAtRead,
+	"POST /bundles/{slug}/review/seen":          anAdminOnABase,
+	"DELETE /bundles/{slug}/review/seen":        anAdminOnABase,
 	"GET /bundles/{slug}/tasks":                 aBaseAtRead,
 	"GET /bundles/{slug}/tasks/board":           aConsoleRead,
 	"POST /bundles/{slug}/tasks/move":           aConsoleWrite,

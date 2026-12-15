@@ -1782,7 +1782,14 @@ paths:
           in: query
           required: false
           description: >-
-            one reason of the review — stale, shared_title, superseded_loop, links_to_deprecated, island, dangling_link — or all; absent is all
+            one reason of the review — stale, shared_title, superseded_loop, links_to_deprecated, island, dangling_link, or source_changed, a note whose source was written after it, placed after them — or all; absent is all
+          schema:
+            type: string
+        - name: list
+          in: query
+          required: false
+          description: >-
+            reviewed: the marks of source_changed that still stand, in place of its open candidates; of source_changed alone
           schema:
             type: string
         - name: limit
@@ -1795,7 +1802,7 @@ paths:
           in: query
           required: false
           description: >-
-            where the last page stopped, next_cursor's value; one of another bundle or reason is refused
+            where the last page stopped, next_cursor's value; one of another bundle, reason or list is refused
           schema:
             type: string
       responses:
@@ -1842,11 +1849,38 @@ paths:
                                     type: integer
                                   findings:
                                     type: integer
+                                  sources_changed:
+                                    type: integer
+                                  oldest_change_days:
+                                    type: integer
+                                  certain:
+                                    type:
+                                      - "null"
+                                      - boolean
+                                  sources:
+                                    type:
+                                      - "null"
+                                      - array
+                                    items:
+                                      type: object
+                                      properties:
+                                        path:
+                                          type: string
+                                        version:
+                                          type: integer
+                        mark:
+                          type: string
+                        marked_by:
+                          type: string
+                        marked_at:
+                          type:
+                            - "null"
+                            - string
                   next_cursor:
                     type: string
         default:
           description: >-
-            An error with {"detail": …}: 400 an invalid argument or body, a reason that is none of the review's, a limit outside 1 to 100, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+            An error with {"detail": …}: 400 an invalid argument or body, a reason that is none of the review's, a limit outside 1 to 100, the reviewed list of another reason, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
           content:
             application/json:
               schema:
