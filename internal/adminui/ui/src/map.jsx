@@ -741,6 +741,21 @@ function StarMap({ slug }) {
       scene.current.focus?.(now.constellation ? [...now.constellation.stars] : null)
     }
   })
+  // An input anywhere on the stage — a pointer down or a key on a control
+  // beside the canvas — lands the galaxy while it arrives: the stars at their
+  // places at once. The canvas's own inputs are the engine's, and the turn
+  // and a tour are not this listener's to end.
+  useEffect(() => {
+    const stage = container.current
+    if (!three || !stage) return undefined
+    const land = () => scene.current?.land?.()
+    stage.addEventListener('pointerdown', land, true)
+    stage.addEventListener('keydown', land, true)
+    return () => {
+      stage.removeEventListener('pointerdown', land, true)
+      stage.removeEventListener('keydown', land, true)
+    }
+  }, [drawn, three])
   // The address is read again on popstate, and the star it names is flown to.
   // The graph does not change there, so a star the base does not draw and a
   // kind it lacks are dropped as the address is read.
