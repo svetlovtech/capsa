@@ -799,6 +799,41 @@ mark whose meaning is not written here is not drawn.
   No dependency without a reason; the app ships as an entry, a lazy chunk and a
   worker, each under a hash.
 
+**The gallery** (`/map`) is the section's first screen: every base is a galaxy
+of its own, and the screen is a gallery of stills — a base a card, in the order
+the list of bases answers, with a still of its graph, its title (its slug when
+the title is empty), its slug in the mono face, on one line, and a line of
+counts: stars, lines and islands, and «the N most linked of M» when the read
+was cut. The whole card is the way into the base, named by its title; the list
+of the bases stands under the gallery as text, the second way in. The still is
+Canvas 2D — no WebGL context a card, printable, both schemes — and it is the
+graph as the 3D view frames it at rest: laid out by the house's own layout in
+the module worker, one worker for the whole gallery and one graph at a time,
+asked for the positions at rest alone; the linked stars' ball in three quarters
+of the canvas, seen from a third of the way up; a star sized by the engine's
+rule and finer — a still is a miniature: at the engine's own size its stars
+touch and its lines are lost — and coloured as the engine colours it, a line in
+the poster's ink, each star one soft halo. The camera's matrix is made by the
+page's own arithmetic, so `three` stays in the graph's chunk. A card's
+graph is read when the card comes into view —
+`GET /api/admin/bundles/{slug}/graph?limit=240`, two reads
+at a time across the gallery, the cards' order kept, a read once kept while
+the page stands and nothing polled. Under the pointer the still turns — the
+azimuth either way by its x, the elevation by its y, the centre of the card
+the rest view — at most one paint a frame and thirty a second, and it stays
+where it was when the pointer leaves; under reduced motion it does not turn.
+A read that fails leaves the card its name, says «Not read» and under it what
+capsa answered — the API's status and its detail — with a retry, and the card
+is not a link until then: no button stands inside one. A layout that fails
+says «Not drawn» alone: a worker's message is not shown. A base the session is
+not given is not asked for — by a card that comes into view or by a retry —
+and its card is never a failed one, whatever its last read did: no retry is
+offered for it, it says «Not given to you» alone and is the way into it, as
+every card not given; given while its card is in view, it is asked for
+at once. A read that waits is taken out of the line when its card's
+observation ends — the grant moved, the card made anew, the gallery gone —
+as when the card leaves the view; a read that began is kept.
+
 **The graph in 3D** (`/map/<slug>`) is what the route opens. The bundle's
 concepts are stars in three dimensions: a force layout of the house's own lays
 them out in a module worker, and the scene is drawn on the GPU — the house's on

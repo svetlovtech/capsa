@@ -212,3 +212,43 @@ test('a candidate’s path in the review breaks between its segments alone: a se
   assert.match(rule(css, '.rev-seg'), /white-space: nowrap/)
   assert.match(rule(css, '.rev-seg'), /overflow-x: auto/)
 })
+
+test('a card of the gallery is asked for when the session is given its base while the card is in view: the grant is in what re-runs the watch, and it is read before every read', () => {
+  const jsx = source('gallery.jsx')
+  const head = 'useEffect(() => watch(canvas.current, card.slug, index), '
+  const at = jsx.indexOf(head)
+  assert.ok(at >= 0, 'the canvas is watched by an effect')
+  const from = at + head.length
+  assert.equal(jsx.slice(from, jsx.indexOf(']', from) + 1), '[card.slug, index, failed, card.given]', 'a grant that moves watches the canvas again, and the observer tells at once whether the card is in view')
+  // And nothing is asked of a base the session is not given — by a card that
+  // comes into view or by a retry: both read the grant through the one function.
+  assert.match(jsx, /seenRef\.current = \(slug, index\) => \{\n\s+if \(!mayAsk\(cards, slug, index\)\) return\n\s+setSt/)
+  assert.match(jsx, /const retry = \(slug, index\) => \{\n\s+if \(!mayAsk\(cards, slug, index\)\) return\n\s+laid\.current\.delete\(slug\)/, 'a retry reads the grant before it clears the card and asks')
+  // A card not given is never a failed one, whatever its last read did: no retry is offered where it could only ask for the base.
+  assert.match(jsx, /const failed = card\.given && \(read\?\.status === 'failed' \|\| layout\?\.status === 'failed'\)/)
+  assert.match(jsx, /\{failed && \(\s*<button type="button" className="btn btn-quiet gallery-retry"/)
+})
+
+test('a card of the gallery whose observation ends takes its waiting read out of the line, in both of watch’s branches — and the call is the one a card leaving the view makes', () => {
+  const jsx = source('gallery.jsx')
+  const at = jsx.indexOf('const watch = (element, slug, index) => {')
+  assert.ok(at >= 0, 'watch is the gallery’s')
+  const watch = jsx.slice(at, jsx.indexOf('\n  return (\n    <ul className="gallery"', at))
+  // One call: unobserve tells nothing, so the end of an observation is what takes the read out.
+  assert.match(watch, /const drop = \(\) => queue\.current\.drop\(slug\)\n/)
+  assert.match(watch, /left: drop \}/, 'a card that leaves the view')
+  // Without the observer the cleanup is that call alone; with it, the cleanup ends by it.
+  assert.match(watch, /seenRef\.current\(slug, index\)\n\s+return drop\n/)
+  assert.match(watch, /watcher\.current\?\.unobserve\(element\)\n\s+drop\(\)\n/)
+})
+
+test('a card of the gallery keeps its slug on one line — cut with an ellipsis, never broken — and its title, its line and what capsa answered wrap', () => {
+  const css = source('map.css')
+  const slug = rule(css, '.gallery-slug')
+  assert.match(slug, /white-space: nowrap/)
+  assert.match(slug, /overflow: hidden/)
+  assert.match(slug, /text-overflow: ellipsis/)
+  assert.doesNotMatch(slug, /overflow-wrap/)
+  assert.match(css, /\.gallery-title,\n\.gallery-line,\n\.gallery-why \{\n  margin: 0 var\(--space-3\);\n  overflow-wrap: anywhere;\n\}/)
+  assert.doesNotMatch(css, /\.gallery-slug,\n/, 'the slug stands in no rule that wraps')
+})

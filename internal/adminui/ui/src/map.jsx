@@ -20,6 +20,7 @@ import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
+import { Gallery } from './gallery.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
@@ -360,12 +361,14 @@ export function StarReader({ slug, path, star, lines, nearest = null, onClose, o
   )
 }
 
-// MapHead is /map: the bundles, a map each.
-function MapHead({ admin }) {
+// MapHead is /map: the gallery — every base a card with a still of its own
+// galaxy — and, under it, the list of the bases as text.
+function MapHead({ me }) {
   const bundles = useBundles()
+  const admin = isAdmin(me)
   return (
     <View title="Knowledge graph">
-      <p className="lede">Choose a bundle to see its concepts as stars: which are linked, which are close in meaning, and where the unlinked ones stand.</p>
+      <p className="lede">Each base is a galaxy of its own: its concepts as stars and its links as lines, as the Graph opens them. Choose a card to go into one, or take the list under the gallery.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       <p className="help">A star&apos;s size is its chunks, its hue its type, its lightness its status. The same data is a list under every canvas.</p>
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
@@ -381,7 +384,10 @@ function MapHead({ admin }) {
         </p>
       )}
       {Array.isArray(bundles.data) && bundles.data.length > 0 && (
-        <ul className="map-bundles">
+        <>
+          <Gallery bundles={bundles.data} me={me} />
+          <h2 className="gallery-list-title">The bases as a list</h2>
+          <ul className="map-bundles">
           {bundles.data.map((b) => (
             <li key={b.slug}>
               <Link to={`/map/${enc(b.slug)}`} className="mono">
@@ -390,7 +396,8 @@ function MapHead({ admin }) {
               <span>{b.title || '—'} · {b.concepts} concepts</span>
             </li>
           ))}
-        </ul>
+          </ul>
+        </>
       )}
       {!bundles.data && !bundles.error && <Loading what="the bundles" />}
     </View>
@@ -1067,7 +1074,6 @@ function StarMap({ slug }) {
 // `new Map(…)` of this file would then build the screen instead of the
 // collection — the map crashed on its first render until it took this name.
 export default function MapScreen({ route, me }) {
-  const admin = isAdmin(me)
   const part = route.split('/')[2]
   // A slug that does not decode — /map/%ZZ — is no bundle: the list is
   // shown, and a throw in a render takes the console down with it.
@@ -1088,5 +1094,5 @@ export default function MapScreen({ route, me }) {
         </p>
       </View>
     )
-  return slug ? <StarMap key={slug} slug={slug} /> : <MapHead admin={admin} />
+  return slug ? <StarMap key={slug} slug={slug} /> : <MapHead me={me} />
 }
