@@ -111,3 +111,12 @@ test('a page\'s clock is stepped into the effects before every frame that is dra
   assert.match(engine, /if \(st\.actors && st\.actors !== actors\) \{/)
   assert.match(engine, /headSize: HEAD \/ scaleOf\(height\),/)
 })
+
+test('a quiet hover names no card and dims nothing: the option is read wherever the hover names, lights or inks', () => {
+  assert.equal((engine.match(/const over = quiet\(\) \? -1 : hovered/g) || []).length, 3, 'the layer, the light and the lines')
+  assert.match(engine, /const quiet = \(\) => Boolean\(options\.quiet\)/)
+  assert.match(engine, /placeLabels\(\{ screen, hubs, hovered: over,/)
+  assert.match(engine, /if \(over >= 0\) \{\n      const w = Math\.min\(width - 36,/)
+  assert.match(engine, /const byChoice = over >= 0 \? \(nbr\[i\] \? 1 : 0\.1\)/)
+  assert.match(engine, /\* \(over >= 0 \|\| hood\(\) \|\| picked\(\) \? 0\.1 : 1\)/)
+})

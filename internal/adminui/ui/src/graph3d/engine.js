@@ -268,7 +268,8 @@ export function unpixel(e, cx, cy, d, out) {
 // the hovered star's card are written. The options are the page's ear:
 // onHover(i) under the pointer (-1 for none), onOpen(i) for a click on a
 // star, onPhase('running' | 'rest' | 'failed'), progress(0..1) while the
-// layout runs, onFallback(reason) and facts(i), the hovered star's line.
+// layout runs, onFallback(reason) and facts(i), the hovered star's line;
+// quiet — a hover names no card and dims nothing (the Replay's).
 export function createGraph(canvas, layer, options) {
   const out = {
     nodes() {},
@@ -406,6 +407,10 @@ export function createGraph(canvas, layer, options) {
   const spherical = new THREE.Spherical()
   const panBy = new THREE.Vector3()
 
+  // A quiet hover (a page's option) names no star and dims nothing: the
+  // page writes its own line under the canvas. The hover is found and
+  // reported all the same, and a click opens.
+  const quiet = () => Boolean(options.quiet)
   // The written layer: a pool of spans, shown as they are used.
   const spans = []
   const span = (k, cls) => {
@@ -440,13 +445,14 @@ export function createGraph(canvas, layer, options) {
   const relabel = () => {
     if (!n || !atRest) return
     const title = (i) => nodes[i].title || nodes[i].path
+    const over = quiet() ? -1 : hovered // the star the layer names as hovered
     // A constellation is named by its hub's title, as the page read it.
     const name = (g) => (names && names[g.id]) || title(g.hub)
     const body = `600 13px ${tokens.body}`
     const mono = `12px ${tokens.mono}`
     let used = 1 // the card's place is the first; the labels follow it
     let card = null
-    if (hovered >= 0) {
+    if (over >= 0) {
       const w = Math.min(width - 36, Math.max(CARD_MIN_WIDTH, Math.max(measure(title(hovered), body), measure(nodes[hovered].path, mono)) + 20))
       card = { w, h: CARD_HEIGHT }
     }
@@ -465,7 +471,7 @@ export function createGraph(canvas, layer, options) {
     // An opened star is named whatever dims it — by a search whose query
     // stands after a pick of the finder, as after a walk of the trail.
     const named = selected >= 0 ? selected : visit // the star whose neighbourhood is named: the page's, else the tour's
-    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected: named, kin: kinOf(named), match, dim, pinned: selected >= 0 ? (hops > 0 ? selected : -1) : visit, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
+    const { labels, card: box } = placeLabels({ screen, hubs, hovered: over, selected: named, kin: kinOf(named), match, dim, pinned: selected >= 0 ? (hops > 0 ? selected : -1) : visit, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
     if (box) {
       // The card is one box of three lines: the title, the path and the facts.
       if (!spans[0]) {
@@ -606,10 +612,11 @@ export function createGraph(canvas, layer, options) {
       for (const j of kinOf(selected))
         for (const k of kinOf(j)) if (!nbr[k]) ring[k] = 1
     const kept = hood() || picked()
+    const over = quiet() ? -1 : hovered // a quiet hover lights nothing down
     const flags = stars.attributes.iFlag.array
     for (let i = 0; i < n; i++) {
       const bySearch = match ? (match[i] ? 1 : 0.1) : 1
-      const byChoice = hovered >= 0 ? (nbr[i] ? 1 : 0.1) : chosen ? (chosen[i] ? 1 : 0.1) : hood() ? (nbr[i] ? 1 : ring[i] ? 0.5 : 0.1) : 1
+      const byChoice = over >= 0 ? (nbr[i] ? 1 : 0.1) : chosen ? (chosen[i] ? 1 : 0.1) : hood() ? (nbr[i] ? 1 : ring[i] ? 0.5 : 0.1) : 1
       lit[i] = lightAt(bySearch, byChoice, kept)
       dim[i] = lit[i] < 0.5 || (frameState && frameState.seen && !frameState.seen[i]) ? 1 : 0
       flags[i] = (nodes[i].status === 'deprecated' || (frameState && frameState.hollow && frameState.hollow[i]) ? HOLLOW : 0) | (RING.has(nodes[i].trust_tier) ? TRUST : 0) | (i === selected ? SELECTED : 0)
@@ -675,6 +682,7 @@ export function createGraph(canvas, layer, options) {
   // not when the graph comes to rest.
   const inkLines = () => {
     const focus = focusOf()
+    const over = quiet() ? -1 : hovered // a quiet hover dims no line
     const c = wires.attributes.color.array
     const base = near ? tokens.ice : tokens.ink
     const alpha = near ? NEAR_ALPHA : INK_ALPHA
@@ -686,7 +694,7 @@ export function createGraph(canvas, layer, options) {
       const o = a * 3
       const p = b * 3
       const fade = joined ? 1 : lineFade(Math.hypot(positions[o] - positions[p], positions[o + 1] - positions[p + 1], positions[o + 2] - positions[p + 2]), spread)
-      const k = joined ? toRing ? LIT_ALPHA / 2 : LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 || hood() || picked() ? 0.1 : 1)
+      const k = joined ? toRing ? LIT_ALPHA / 2 : LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (over >= 0 || hood() || picked() ? 0.1 : 1)
       const col = joined ? tokens.accent : base
       c[e * 8] = c[e * 8 + 4] = col.r
       c[e * 8 + 1] = c[e * 8 + 5] = col.g
