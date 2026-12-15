@@ -52,6 +52,23 @@ func (s *Service) Journal(ctx context.Context, e store.JournalEntry) { //nolint:
 // JournalLost is how many rows of the journal this process could not write.
 func (s *Service) JournalLost() int64 { return s.journalLost.Load() }
 
+// JournalTarget is the key of the concept a call reads — `slug/path`, as the query log's hit keys spell it —
+// for a tool or a route that reads one concept, and empty when the call keeps none: the slug is not a slug, or
+// the path comes to nothing a concept may have (ValidatePath's rule), whatever the client sent. The path is
+// spelled as the read asks for it: a read asks the store for NormalizePath's, and the key is that. A concept
+// that is not stored keeps its key: the row's status says the answer. The one rule, read by the recorder of
+// each door.
+func JournalTarget(slug, conceptPath string) string {
+	if !ValidSlug(slug) {
+		return ""
+	}
+	p := NormalizePath(conceptPath)
+	if ValidatePath(p) != nil {
+		return ""
+	}
+	return slug + "/" + p
+}
+
 // journalPageIn reads one page through a filter and sets where the next one starts.
 func (s *Service) journalPageIn(ctx context.Context, since *int64, limit int, f *store.JournalFilter) (*JournalPage, error) {
 	limit = feedLimit(limit)
