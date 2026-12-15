@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,7 +60,13 @@ func newReviewFix(t *testing.T) v1Fix {
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
 	tok, err := f.svc.Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
-	for _, file := range reviewFiles {
+	for i, file := range reviewFiles {
+		// A source is a change when its write stands in a millisecond after the note's — the store's stamp is of
+		// that precision — and two writes of one test may land in one: the two services, each the other's source,
+		// are written in a row. A wait only delays a test; nothing in it is measured.
+		if i > 0 {
+			time.Sleep(2 * time.Millisecond)
+		}
 		_, _, err := f.svc.PutConcept(t.Context(), tok, "revu", file.path[:len(file.path)-3], file.content)
 		require.NoError(t, err, file.path)
 	}
@@ -84,6 +91,28 @@ func askedBy(t *testing.T, h http.Handler, path, cookie string) int {
 	req := from(t, methodGET, path, "")
 	carrying(req, cookie)
 	return write(h, req).Code
+}
+
+// A page with no candidate answers candidates as an array, never null: a legacy reason on a bundle that
+// carries none of it, on both doors.
+func TestReviewEmptyPageIsAnArray(t *testing.T) {
+	f := newV1Fix(t)
+	call(t, f.h, "POST", "/api/admin/bundles", f.admin, `{"slug":"quiet"}`)
+	tok, err := f.svc.Authenticate(t.Context(), f.writer)
+	require.NoError(t, err)
+	for at, body := range map[string]string{
+		"notes/one": "---\ntype: Note\ntitle: One\ndescription: First\n---\n# One\n\nSee [two](two.md).\n",
+		"notes/two": "---\ntype: Note\ntitle: Two\ndescription: Second\n---\n# Two\n\nSee [one](one.md).\n",
+	} {
+		_, _, err := f.svc.PutConcept(t.Context(), tok, "quiet", at, body)
+		require.NoError(t, err, at)
+	}
+	for _, door := range []struct{ path, jwt string }{{"/api/admin/bundles/quiet/review", f.admin}, {V1Prefix + "/bundles/quiet/review", f.reader}} {
+		r := call(t, f.h, methodGET, door.path+"?reason=island", door.jwt, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		assert.Contains(t, r.raw, `"candidates":[]`, "%s: an empty array, not null: %s", door.path, r.raw)
+		assert.EqualValues(t, 0, r.obj()["total"], door.path)
+	}
 }
 
 // The review route on both doors, behind the read scope: the bundle's candidates ranked by reason, a
@@ -213,6 +242,15 @@ func TestReviewPages(t *testing.T) {
 	assert.Equal(t, []string{"services/joy"}, candidatePaths(r.obj()), r.raw)
 	require.NotEmpty(t, r.obj()["next_cursor"], r.raw)
 
+	// The cursor of a page names its list: one of the open candidates, read with the reason it was made for,
+	// is refused on the reviewed list — the list alone moves.
+	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=1&reason=source_changed", f.reader, "")
+	cursor, _ = r.obj()["next_cursor"].(string)
+	require.NotEmpty(t, cursor, r.raw)
+	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=1&reason=source_changed&list=reviewed&cursor="+url.QueryEscape(cursor), f.reader, "")
+	assert.Equal(t, http.StatusBadRequest, r.status, "another list: %s", r.raw)
+	assert.Contains(t, r.raw, "another review", "another list")
+
 	// The cursor of a page names its bundle and its reason.
 	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=3", f.reader, "")
 	cursor, _ = r.obj()["next_cursor"].(string)
@@ -220,7 +258,6 @@ func TestReviewPages(t *testing.T) {
 	for _, tc := range []struct{ name, path, wants string }{
 		{"another reason", V1Prefix + "/bundles/revu/review?limit=3&reason=island&cursor=" + url.QueryEscape(cursor), "another review"},
 		{"another bundle", V1Prefix + "/bundles/else/review?limit=3&cursor=" + url.QueryEscape(cursor), "another review"},
-		{"another list", V1Prefix + "/bundles/revu/review?limit=3&reason=source_changed&list=reviewed&cursor=" + url.QueryEscape(cursor), "another review"},
 		{"a cursor this route did not make", V1Prefix + "/bundles/revu/review?cursor=bm90LWFjdXJzb3I", "not one this route made"},
 	} {
 		r := call(t, f.h, methodGET, tc.path, f.full, "")
@@ -343,15 +380,19 @@ func TestReviewSourceChangedRoute(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, "DELETE", seen+"?path=services/joy", otherAdmin, "").status, "a base the token is not given")
 	for _, bad := range []string{`{}`, `{"path":"/notes/joy.md","version":1,"digest":"` + reviewChatDigest + `"}`,
 		`{"path":"services/joy","version":1,"digest":"abc"}`, `{"path":"services/joy","version":1,"mark":"maybe","digest":"` + reviewChatDigest + `"}`,
-		`{"path":"services/joy","version":1,"sources":[{"path":"services/chat","version":1}]}`} {
+		`{"path":"services/joy","version":1,"sources":[{"path":"services/chat","version":1}]}`,
+		// One value, and the whole body within the bound: a second value after it, or padding past the bound,
+		// is refused though the first stands alone.
+		mark + ` {"path":"services/chat","version":1,"digest":"` + reviewChatDigest + `"}`, mark + strings.Repeat(" ", 4100)} {
 		r := call(t, f.h, methodPOST, seen, f.admin, bad)
-		assert.Equal(t, http.StatusBadRequest, r.status, "%s: %s", bad, r.raw)
+		assert.Equal(t, http.StatusBadRequest, r.status, "%s: %s", bad[:min(len(bad), 120)], r.raw)
 	}
 	// A digest of another shape of sources — another candidate's, or a source's since written — is 409, and
 	// nothing is written.
 	assert.Equal(t, http.StatusConflict, call(t, f.h, methodPOST, seen, f.admin, `{"path":"services/joy","version":1,"digest":"`+staleDigest+`"}`).status, "a digest that is not the candidate's")
 	assert.Len(t, page(t, v1+"?reason=source_changed", f.reader)["candidates"], 2, "nothing was written")
-	r := call(t, f.h, methodPOST, seen, f.admin, mark)
+	// Whitespace after the object, within the bound, is nothing: the body is read to its end.
+	r := call(t, f.h, methodPOST, seen, f.admin, mark+"\n  ")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.JSONEq(t, `{"path":"services/joy","version":1}`, r.raw)
 

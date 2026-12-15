@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -126,6 +127,12 @@ func (h *Handler) markReview(w http.ResponseWriter, r *http.Request) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, `the body is {"path": <the note's path>, "version": <its version>, "digest": <the candidate's digest, 64 hexadecimal characters>, "mark": "confirmed" or "dismissed"}`)
+		return
+	}
+	// One value, and nothing after it but whitespace, within the bound: a second value, or a body longer than
+	// the bound, is refused — the bound is the whole body's, and the decoder reads one value alone.
+	if _, err := dec.Token(); err != io.EOF {
+		httpx.WriteError(w, http.StatusBadRequest, "the body is one JSON object; nothing follows it")
 		return
 	}
 	slug := r.PathValue("slug")
