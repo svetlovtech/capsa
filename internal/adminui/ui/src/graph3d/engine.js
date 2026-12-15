@@ -69,6 +69,17 @@ export function lineFade(len, spread) {
   return Math.max(LINE_FADE.to, 1 - ((at - LINE_FADE.from) * (1 - LINE_FADE.to)) / (1 - LINE_FADE.from))
 }
 
+// lineEnds writes the lines' ends from where the stars stand — every pair's
+// two stars, the last as the first: a tour that says «1 link» draws it. The
+// rest of `into`, past the pairs, is not the lines' and is not written.
+export function lineEnds(pairs, positions, into) {
+  for (const [e, [a, b]] of pairs.entries()) {
+    into.set(positions.subarray(a * 3, a * 3 + 3), e * 6)
+    into.set(positions.subarray(b * 3, b * 3 + 3), e * 6 + 3)
+  }
+  return into
+}
+
 // The quad a star is drawn in follows its light: a lit star keeps its radius
 // and its halo; one at a half — the second ring at two hops — is two thirds of
 // its radius with half its halo; one outside the lit set is a third of its
@@ -483,17 +494,7 @@ export function createGraph(canvas, layer, options) {
     project(positions, radii, matrix, scaleOf(height), width, height, screen)
     for (const h of hazeGroups) projectBall(h.ball, matrix, scaleOf(height), width, height, h.place)
     if (linkedCentre) projectBall(linkedBall, matrix, scaleOf(height), width, height, centrePlace)
-    const p = wires.attributes.position.array
-    for (let e = 0; e + 1 < pairs.length; e++) {
-      const a = pairs[e][0]
-      const b = pairs[e][1]
-      p[e * 6] = positions[a * 3]
-      p[e * 6 + 1] = positions[a * 3 + 1]
-      p[e * 6 + 2] = positions[a * 3 + 2]
-      p[e * 6 + 3] = positions[b * 3]
-      p[e * 6 + 4] = positions[b * 3 + 1]
-      p[e * 6 + 5] = positions[b * 3 + 2]
-    }
+    lineEnds(pairs, positions, wires.attributes.position.array)
     wires.attributes.position.needsUpdate = true
   }
 
@@ -599,8 +600,7 @@ export function createGraph(canvas, layer, options) {
     const base = near ? tokens.ice : tokens.ink
     const alpha = near ? NEAR_ALPHA : INK_ALPHA
     const spread = extent(positions) // the graph's spread, a line's length read against it
-    for (let e = 0; e + 1 < pairs.length; e++) {
-      const [a, b] = pairs[e]
+    for (const [e, [a, b]] of pairs.entries()) {
       const toRing = opened() && hops === 2 && ((ring[a] && nbr[b]) || (nbr[a] && ring[b]))
       const joined = picked() ? chosen[a] && chosen[b] : hood() ? (nbr[a] && nbr[b]) || toRing : (a === focus && nbr[b]) || (b === focus && nbr[a])
       const both = !match || (match[a] && match[b])
