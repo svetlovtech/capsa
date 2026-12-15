@@ -9,10 +9,17 @@
 // about one a frame at sixty a second, none before the clock says so — so the
 // graph is seen assembling itself and comes to rest in about the same time on
 // every renderer and at every frame rate. A frame is rendered when something
-// changed — a control, a hover, a post, the pulse of a selected star — and
-// never while nothing moves, while the tab is hidden or while the canvas is
-// out of view. Nothing is made in a frame's path: the positions, the lights
-// and the screen's places are written into arrays kept from the first.
+// changed — a control, a hover, a post, the pulse of a selected star, the
+// slow turn at rest and the glide of a tour — and never while nothing moves,
+// while the tab is hidden or while the canvas is out of view. Nothing is made
+// in a frame's path: the positions, the lights and the screen's places are
+// written into arrays kept from the first. At rest, with nothing opened and
+// the pointer off the canvas, the galaxy turns about its linked stars — one
+// turn in four minutes, thirty rendered frames a second at the most, the
+// written layer placed again each — until the first input; «Turn» starts it
+// again. A tour flies from stop to stop, a glide and a dwell at each, and
+// ends by any input, by Esc or at its end. Under reduced motion there is
+// neither.
 //
 // Two things send the page back to the flat Map, each with its reason: a
 // browser that gives no WebGL 2 context, and a context lost after it was
@@ -24,7 +31,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { hueOf, radiusOf, RING } from '../stars.js'
-import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt, VIEW_ELEVATION } from './view.js'
+import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, TURN_FRAME, turned, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { hazeOf, lightAt } from './explore.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
@@ -46,6 +53,7 @@ const HAZE_SPAN = 4 / 3 // a haze's half-width against its community's radius: a
 const HAZE_LIGHT = 0.75 // a haze's lightness and chroma in OKLCH; its hue is the sky's turned by the golden angle a rank
 const HAZE_CHROMA = 0.13
 const HAZE_TURN = 137.508
+const TOUR_DWELL_MS = 2600 // how long the tour stands at a stop
 
 // lineFade is the share of its alpha a line keeps by its length against the
 // graph's spread: whole up to a tenth of it, falling to a fifth at the spread
@@ -216,6 +224,9 @@ export function createGraph(canvas, layer, options) {
     orbit() {},
     pan() {},
     motion() {},
+    turn() {},
+    tour() {},
+    input() {},
     dispose() {},
   }
   let renderer
@@ -253,6 +264,12 @@ export function createGraph(canvas, layer, options) {
   const glideTo = new Float32Array(4) // its end
   const glideDir = new THREE.Vector3() // the direction the camera looks from, kept through a glide
   let glide = null // a glide under way: the clock of its first frame; null at rest
+  const turn = newTurn() // whether the galaxy turns at rest of itself, and whether «Turn» stands pressed
+  let turnedAt = 0 // the clock of the turn's last rendered frame
+  let visit = -1 // the star the tour stops at: its neighbourhood lit as an opened star's, at one hop
+  let pageChosen = null // the constellation the page chose, given back when a tour ends
+  let tour = null // a tour under way: its stops and the stop it is at
+  let dwell = 0 // the clock of the rest at a stop
   let pairs = []
   let near = false
   let match = null
@@ -373,7 +390,8 @@ export function createGraph(canvas, layer, options) {
     }
     // An opened star is named whatever dims it — by a search whose query
     // stands after a pick of the finder, as after a walk of the trail.
-    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected, kin: kinOf(selected), match, dim, pinned: hops > 0 ? selected : -1, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
+    const named = selected >= 0 ? selected : visit // the star whose neighbourhood is named: the page's, else the tour's
+    const { labels, card: box } = placeLabels({ screen, hubs, hovered, selected: named, kin: kinOf(named), match, dim, pinned: selected >= 0 ? (hops > 0 ? selected : -1) : visit, width, height, measure: (i) => measure(title(i), body) + 8, card, constellations: seen })
     if (box) {
       // The card is one box of three lines: the title, the path and the facts.
       if (!spans[0]) {
@@ -411,7 +429,7 @@ export function createGraph(canvas, layer, options) {
 
   // focusOf is the star whose neighbourhood is lit: the hovered one, else the
   // selected one.
-  const focusOf = () => (hovered >= 0 ? hovered : selected)
+  const focusOf = () => (hovered >= 0 ? hovered : visit >= 0 ? visit : selected)
 
   // The pointer: a hover is the star under it, a click without a drag opens it.
   // Its last place on the canvas is kept: a camera moved by the engine — a
@@ -430,6 +448,25 @@ export function createGraph(canvas, layer, options) {
   const rehover = () => {
     if (!pointer || !atRest || !n) return
     hoverAt(starAt(screen, pointer.x, pointer.y, match))
+  }
+  // turning says whether the galaxy turns now: at rest, of itself or by
+  // «Turn», with nothing opened — no star, no constellation, no search — and
+  // the pointer not over the canvas; never under reduced motion, never while
+  // the layout runs or a tour does.
+  const turning = () => !tour && turn.on && atRest && motionOn && head >= posts.length && selected < 0 && !chosen && !match && !pointer && hovered < 0
+  // wake asks for a frame when the galaxy turns: the turn keeps the frames
+  // coming while it lasts.
+  const wake = () => {
+    if (turning()) need()
+  }
+  // byInput is any input — a pointer down, a wheel or a key on the canvas, a
+  // control of the page: it ends the turn, «Turn» left unpressed, and a tour
+  // where the input took it.
+  const byInput = () => {
+    if (turn.pressed) options.onTurn(false)
+    turn.input()
+    turnedAt = 0
+    if (tour) endTour(false)
   }
   // projectAll writes the screen's places and the lines' ends from where the
   // camera stands.
@@ -458,6 +495,9 @@ export function createGraph(canvas, layer, options) {
   // hover keeps its own rule over both.
   const opened = () => hovered < 0 && hops > 0 && selected >= 0
   const picked = () => hovered < 0 && Boolean(chosen)
+  // hood says whether a neighbourhood is lit as an opened star's at one hop:
+  // the opened star's, or the star the tour stops at.
+  const hood = () => opened() || visit >= 0
   // relight says at what each star and each line is drawn: the search's
   // matches, the hover's neighbourhood, the selection's ring, the hops of an
   // opened star, and a line's length against the graph's spread. An opened
@@ -478,11 +518,11 @@ export function createGraph(canvas, layer, options) {
     if (opened() && hops === 2)
       for (const j of kinOf(selected))
         for (const k of kinOf(j)) if (!nbr[k]) ring[k] = 1
-    const kept = opened() || picked()
+    const kept = hood() || picked()
     const flags = stars.attributes.iFlag.array
     for (let i = 0; i < n; i++) {
       const bySearch = match ? (match[i] ? 1 : 0.1) : 1
-      const byChoice = hovered >= 0 ? (nbr[i] ? 1 : 0.1) : chosen ? (chosen[i] ? 1 : 0.1) : opened() ? (nbr[i] ? 1 : ring[i] ? 0.5 : 0.1) : 1
+      const byChoice = hovered >= 0 ? (nbr[i] ? 1 : 0.1) : chosen ? (chosen[i] ? 1 : 0.1) : hood() ? (nbr[i] ? 1 : ring[i] ? 0.5 : 0.1) : 1
       lit[i] = lightAt(bySearch, byChoice, kept)
       dim[i] = lit[i] < 0.5 ? 1 : 0
       flags[i] = (nodes[i].status === 'deprecated' ? HOLLOW : 0) | (RING.has(nodes[i].trust_tier) ? TRUST : 0) | (i === selected ? SELECTED : 0)
@@ -498,7 +538,7 @@ export function createGraph(canvas, layer, options) {
   const inkHaze = () => {
     if (!haze) return
     const lit = haze.attributes.iLit.array
-    const state = { match, opened: opened(), chosen }
+    const state = { match, opened: hood(), chosen }
     for (let k = 0; k < hazeGroups.length; k++) lit[k] = hazeOf(hazeGroups[k].group.stars, state)
     haze.attributes.iLit.needsUpdate = true
   }
@@ -555,12 +595,12 @@ export function createGraph(canvas, layer, options) {
     for (let e = 0; e + 1 < pairs.length; e++) {
       const [a, b] = pairs[e]
       const toRing = opened() && hops === 2 && ((ring[a] && nbr[b]) || (nbr[a] && ring[b]))
-      const joined = picked() ? chosen[a] && chosen[b] : opened() ? (nbr[a] && nbr[b]) || toRing : (a === focus && nbr[b]) || (b === focus && nbr[a])
+      const joined = picked() ? chosen[a] && chosen[b] : hood() ? (nbr[a] && nbr[b]) || toRing : (a === focus && nbr[b]) || (b === focus && nbr[a])
       const both = !match || (match[a] && match[b])
       const o = a * 3
       const p = b * 3
       const fade = joined ? 1 : lineFade(Math.hypot(positions[o] - positions[p], positions[o + 1] - positions[p + 1], positions[o + 2] - positions[p + 2]), spread)
-      const k = joined ? toRing ? LIT_ALPHA / 2 : LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 || opened() || picked() ? 0.1 : 1)
+      const k = joined ? toRing ? LIT_ALPHA / 2 : LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (hovered >= 0 || hood() || picked() ? 0.1 : 1)
       const col = joined ? tokens.accent : base
       c[e * 8] = c[e * 8 + 4] = col.r
       c[e * 8 + 1] = c[e * 8 + 5] = col.g
@@ -592,12 +632,40 @@ export function createGraph(canvas, layer, options) {
         projectAll() // the labels are placed by the view the glide ends in
         rehover()
         relabel()
+        if (tour) restAt() // the tour stands at the stop it reached
       }
+    } else if (turning()) {
+      // The turn renders at most thirty frames a second — a frame that comes
+      // sooner renders nothing — and the written layer is placed again, so
+      // the names stay beside their stars.
+      if (turnedAt && t - turnedAt < TURN_FRAME) {
+        raf = requestAnimationFrame(frame)
+        return
+      }
+      turnBy(turnedAt ? Math.min((t - turnedAt) / 1000, 1 / 20) : 0)
+      turnedAt = t
+      uniform.uPulse.value = 0
+      projectAll()
+      relabel()
+      composer.render()
+      raf = requestAnimationFrame(frame)
+      return
     } else if (selected >= 0 && motionOn) pulse = 0.5 - 0.5 * Math.cos((t * 2 * Math.PI) / PULSE_MS)
     uniform.uPulse.value = pulse
     projectAll()
     composer.render()
     if (head < posts.length || glide || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
+  }
+  // turnBy is the turn's step: the camera about the centre of its linked
+  // stars — the controls' target at rest — by the turn's share of `dt`, its
+  // distance and its elevation kept.
+  const turnBy = (dt) => {
+    offset.copy(camera.position).sub(controls.target)
+    spherical.setFromVector3(offset)
+    spherical.theta = turned(spherical.theta, dt)
+    offset.setFromSpherical(spherical)
+    camera.position.copy(controls.target).add(offset)
+    camera.lookAt(controls.target)
   }
   // glideTo_ puts the camera at the share k of a glide: the target between
   // its start and its end, the distance between theirs on its own scale — the
@@ -634,7 +702,7 @@ export function createGraph(canvas, layer, options) {
       head = 0
       clock = 0
       if (moved) refit(true, ball())
-      else out.fit()
+      else fitAll()
       sizeStars()
       writeHaze()
       relight()
@@ -648,6 +716,7 @@ export function createGraph(canvas, layer, options) {
       showLayer()
       relabel()
       options.onPhase('rest')
+      wake()
     } else {
       inkLines()
       options.progress(post.tick / post.ticks)
@@ -814,16 +883,20 @@ export function createGraph(canvas, layer, options) {
     need()
   }
   out.match = (m) => {
+    if (match && m !== match) byInput() // the first mask is the page's, no input
     match = m
     relight()
     relabel()
     need()
+    wake()
   }
   out.select = (i) => {
+    if (i !== selected) byInput()
     selected = i
     relight()
     relabel()
     need()
+    wake()
   }
   // endGlide stops a glide where it stands: a drag or a control took the camera.
   const endGlide = () => {
@@ -837,7 +910,7 @@ export function createGraph(canvas, layer, options) {
   // ball of a tenth of the graph's spread — from the direction it looks from
   // now, eased over the glide's span. Under reduced motion it jumps. The
   // limits of the controls and the stars' sizes stand as they were.
-  out.frame = (indices) => {
+  const fly = (indices) => {
     if (!n || !atRest || !indices || !indices.length) return
     moved = true
     ballOfStars(positions, indices, frameBall)
@@ -862,32 +935,112 @@ export function createGraph(canvas, layer, options) {
     showLayer()
     need()
   }
+  out.frame = (indices) => {
+    byInput()
+    fly(indices)
+  }
+  // restAt is the tour's rest at the stop it reached: the whole dwell by the
+  // clock — nothing is rendered while it stands — then the next stop, or the
+  // whole galaxy again at the end.
+  const restAt = () => {
+    dwell = setTimeout(() => {
+      dwell = 0
+      tour.at++
+      if (tour.at >= tour.stops.length) endTour(true)
+      else nextStop()
+    }, TOUR_DWELL_MS)
+  }
+  // nextStop frames the stop the tour is at — a glide — and lights its stars:
+  // a constellation as one chosen is, a star as an opened star's neighbourhood
+  // at one hop. The caption is the page's.
+  const nextStop = () => {
+    const stop = tour.stops[tour.at]
+    chosen = null
+    visit = -1
+    if (stop.kind === 'star') visit = stop.star
+    else {
+      focusMask.fill(0)
+      for (const i of stop.stars) focusMask[i] = 1
+      chosen = focusMask
+    }
+    options.onTour(stop)
+    relight()
+    fly(stop.stars)
+  }
+  // endTour ends a tour. At its end and by Esc the whole galaxy is shown
+  // again, as Fit shows it; by an input the camera stays where it took it.
+  // Nothing is left opened either way: the page's constellation, if one was
+  // chosen, is lit again.
+  const endTour = (whole) => {
+    if (dwell) clearTimeout(dwell)
+    dwell = 0
+    tour = null
+    visit = -1
+    chosen = pageChosen
+    options.onTour(null)
+    if (whole) fitAll()
+    else endGlide()
+    relight()
+    relabel()
+    need()
+  }
+  // out.tour runs a tour — the stops tour.js answers — or ends the one under
+  // way: null ends it as Esc does, the whole galaxy again; its own stops
+  // again, the button pressed anew, it ends where it stands. Under reduced
+  // motion, at a graph not at rest or with no stop, there is no tour.
+  out.tour = (stops) => {
+    if (tour && (!stops || tour.stops === stops)) return endTour(!stops)
+    byInput()
+    if (!stops || !stops.length || !n || !atRest || !motionOn) return
+    tour = { stops, at: 0 }
+    nextStop()
+  }
+  // out.turn is «Turn»: pressed, the galaxy turns again — the whole of it, as
+  // Fit shows it, when the camera had been moved —; pressed again, it stands
+  // still. The page is told on a change alone.
+  out.turn = () => {
+    if (!motionOn || !n) return
+    const pressed = turn.press()
+    options.onTurn(pressed)
+    turnedAt = 0
+    if (pressed && moved) fitAll()
+    wake()
+  }
+  out.input = byInput
   // out.hops lights the opened star's neighbourhood: 0 — its ring and its
   // lines, nothing dimmed; 1 — the star and its neighbours over the lines,
   // the rest at a tenth; 2 — the neighbours' neighbours at a half too.
   out.hops = (k) => {
     const to = k === 2 ? 2 : k === 1 ? 1 : 0
     if (to === hops || !n) return // the page asks at every render: the same answer changes nothing
+    byInput()
     hops = to
     relight()
     relabel()
     need()
+    wake()
   }
   // out.focus lights a constellation — the stars named, the rest at a tenth —
-  // until null.
+  // until null. A change is the legend's, an input.
   out.focus = (indices) => {
-    chosen = null
+    let next = null
     if (indices && indices.length && n) {
       focusMask.fill(0)
       for (const i of indices) if (i >= 0 && i < n) focusMask[i] = 1
-      chosen = focusMask
+      next = focusMask
     }
+    if (next !== pageChosen) byInput()
+    pageChosen = next
+    if (!tour) chosen = next
     if (!n) return
     relight()
     relabel()
     need()
+    wake()
   }
-  out.fit = () => {
+  // fitAll is what Fit does: the whole galaxy again, as the rest view frames
+  // it.
+  const fitAll = () => {
     if (!n) return
     endGlide()
     moved = false
@@ -897,6 +1050,11 @@ export function createGraph(canvas, layer, options) {
     rehover()
     relabel()
     need()
+    wake()
+  }
+  out.fit = () => {
+    byInput()
+    fitAll()
   }
   out.zoom = (f) => {
     if (!n) return
@@ -940,7 +1098,9 @@ export function createGraph(canvas, layer, options) {
   }
   out.motion = (on) => {
     motionOn = on
+    turnedAt = 0
     need()
+    wake()
   }
   // The size follows the box; the canvas mounts with its data.
   const resize = () => {
@@ -966,6 +1126,8 @@ export function createGraph(canvas, layer, options) {
     options.onFallback('lost')
   }
   canvas.addEventListener('webglcontextlost', lost)
+  canvas.addEventListener('wheel', byInput, { passive: true })
+  canvas.addEventListener('keydown', byInput)
   controls.addEventListener('change', () => need())
   controls.addEventListener('start', () => {
     glide = null // a drag takes the camera: the glide ends where it stands
@@ -982,6 +1144,7 @@ export function createGraph(canvas, layer, options) {
   })
   // The pointer: a hover is the star under it, a click without a drag opens it.
   canvas.addEventListener('pointerdown', (e) => {
+    byInput()
     // Shift makes the left button pan, as the right one does.
     controls.mouseButtons.LEFT = e.shiftKey ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
     if (e.button === 0) down = { x: e.clientX, y: e.clientY }
@@ -1004,6 +1167,7 @@ export function createGraph(canvas, layer, options) {
   })
   canvas.addEventListener('pointerleave', () => {
     pointer = null
+    wake()
     if (hovered >= 0 && !down) {
       hovered = -1
       relight()
@@ -1021,6 +1185,9 @@ export function createGraph(canvas, layer, options) {
     io.disconnect()
     document.removeEventListener('visibilitychange', visibility)
     canvas.removeEventListener('webglcontextlost', lost)
+    canvas.removeEventListener('wheel', byInput)
+    canvas.removeEventListener('keydown', byInput)
+    if (dwell) clearTimeout(dwell)
     controls.dispose()
     stars.dispose()
     wires.dispose()

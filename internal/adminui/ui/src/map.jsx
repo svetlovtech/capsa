@@ -29,6 +29,7 @@ import { HOPS, alightOf, lightOf, matchesOf, newTrail, placeSearch, reach, readP
 import { skyOf, skyPaint } from './graph3d/sky.js'
 const CONSTELLATION_IN_LEGEND = 3 // the names the legend carries: the three biggest; the rest are counted
 import { communitiesOf } from './graph3d/communities.js'
+import { tourOf } from './graph3d/tour.js'
 import * as walker from './walker.js'
 import './map.css'
 
@@ -446,6 +447,13 @@ function StarMap({ slug }) {
   const [choice, setChoice] = useState(0)
   const [trail, setTrail] = useState(newTrail)
   const [constellation, setConstellation] = useState(null)
+  // The turn and the tour: whether «Turn» stands pressed, the stop the tour
+  // names — a caption over the canvas — and whether motion is reduced, under
+  // which neither button is shown.
+  const [turnPressed, setTurnPressed] = useState(false)
+  const [stop, setStop] = useState(null)
+  const touring = useRef(false)
+  const [calm, setCalm] = useState(() => Boolean(window.matchMedia('(prefers-reduced-motion: reduce)').matches))
   // The route opens in 3D; the flat Map is the second view. A browser that
   // gives no WebGL 2, or loses it, is sent back to it, and the line says why.
   const [space, setSpace] = useState(true)
@@ -530,6 +538,13 @@ function StarMap({ slug }) {
     return communitiesOf(nodes.length, flat).groups
   }, [nodes.length, onCanvas])
   const constellationNames = useMemo(() => Object.fromEntries(constellations.map((g) => [g.id, nodes[g.hub]?.title || nodes[g.hub]?.path || ''])), [constellations, nodes])
+  // The stars by their links, the most linked first, and the tour: the stops
+  // «Show me around» visits, from what the page holds.
+  const hubs = useMemo(
+    () => nodes.map((_, i) => i).sort((a, b) => nodes[b].links_in + nodes[b].links_out - nodes[a].links_in - nodes[a].links_out || a - b),
+    [nodes],
+  )
+  const tour = useMemo(() => tourOf(nodes, onCanvas, constellations, hubs), [nodes, onCanvas, constellations, hubs])
   // A clause of the counts, in the body's ink: what is not made yet, how many
   // stars wait. It stands above the canvas, where it is seen at the first
   // fold — the canvas's foot is under it on a screen a thousand high.
@@ -545,6 +560,7 @@ function StarMap({ slug }) {
     )
   }
   const choose = (to) => {
+    scene.current?.input?.() // a control ends the turn and the tour
     writePlace({ near: to === 'near' })
     if (to === 'near' && !near) readNear()
   }
@@ -601,6 +617,13 @@ function StarMap({ slug }) {
     document.addEventListener('fullscreenchange', syncSize)
     return () => document.removeEventListener('fullscreenchange', syncSize)
   }, [])
+  // Under reduced motion the galaxy neither turns nor is toured.
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => setCalm(preference.matches)
+    preference.addEventListener('change', sync)
+    return () => preference.removeEventListener('change', sync)
+  }, [])
 
   // The 3D view: its chunk is loaded the first time it mounts, the scene is
   // made on the canvas, and the graph is handed to it — again whenever the
@@ -636,6 +659,12 @@ function StarMap({ slug }) {
             if (progressRef.current) progressRef.current.textContent = `${Math.min(99, Math.round(100 * f))} %`
           },
           onFallback: setFallback,
+          onTurn: setTurnPressed,
+          // The tour's stop is its caption; null is the tour ended.
+          onTour: (at) => {
+            touring.current = Boolean(at)
+            setStop(at)
+          },
           facts: (i) => {
             const n = nodes[i]
             return `${statusWord(n.status, n.type)} · ${n.type} · ${n.chunks} chunks · ${n.degree} links`
@@ -663,6 +692,9 @@ function StarMap({ slug }) {
       engine?.untie?.()
       engine?.dispose()
       scene.current = null
+      touring.current = false
+      setStop(null)
+      setTurnPressed(false)
       focused.current = undefined
       flight.current = null
       phaseAt.current = null
@@ -716,7 +748,9 @@ function StarMap({ slug }) {
         findRef.current?.focus()
         setListing(true)
       } else if (e.key === 'Escape' && t !== findRef.current) {
-        if (constellationRef.current) clearConstellation()
+        // A tour under way ends by Esc: the whole galaxy again, nothing opened.
+        if (touring.current) scene.current?.tour(null)
+        else if (constellationRef.current) clearConstellation()
         else if (placeRef.current.hop) writePlace({ hop: 0 })
         else if (queryRef.current) {
           setQuery('')
@@ -728,6 +762,7 @@ function StarMap({ slug }) {
     return () => document.removeEventListener('keydown', onKey)
   }, [drawn, three])
   const expand = async () => {
+    scene.current?.input?.() // a control ends the turn and the tour
     try {
       if (expanded) await document.exitFullscreen()
       else await container.current.requestFullscreen()
@@ -1103,6 +1138,11 @@ function StarMap({ slug }) {
                 Forward
               </button>
             </div>
+            {three && !calm && (
+              <button type="button" className="btn btn-quiet" aria-pressed={Boolean(stop)} disabled={phase !== 'rest' || !tour.length} onClick={() => scene.current?.tour(tour)}>
+                Show me around
+              </button>
+            )}
           </div>
           <ul className="map-legend" aria-label="Legend">
             <li>
@@ -1190,6 +1230,11 @@ function StarMap({ slug }) {
                 onKeyDown={key}
               />
               {three && <div ref={layer} className="graph-labels" aria-hidden="true" />}
+              {three && stop && (
+                <p className="graph-caption" role="status">
+                  <strong>{stop.title}</strong> — {stop.line}
+                </p>
+              )}
               {expanded && three && (
                 <select
                   className="graph-picker"
@@ -1206,6 +1251,11 @@ function StarMap({ slug }) {
               )}
               {three && (
                 <div className="graph-controls">
+                  {!calm && (
+                    <button type="button" aria-pressed={turnPressed} onClick={() => scene.current?.turn()}>
+                      Turn
+                    </button>
+                  )}
                   {expanded && <button type="button" onClick={resetView}>Fit</button>}
                   {canExpand && <button type="button" onClick={expand}>{expanded ? 'Exit full screen' : 'Full screen'}</button>}
                 </div>
