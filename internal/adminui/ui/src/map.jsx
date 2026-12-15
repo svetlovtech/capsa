@@ -28,7 +28,7 @@ import { moveOf } from './graph3d/view.js'
 import { HOPS, alightOf, lightOf, matchesOf, newTrail, placeSearch, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { communitiesOf } from './graph3d/communities.js'
-import { captionOf, hubsOf, listOf, maskOf, matchOf, saidOf } from './graph3d/legend.js' // the kinds the legend keeps pressed, the hubs and the constellations it lists
+import { captionOf, hubsOf, listOf, maskOf, matchOf, saidOf, sentences } from './graph3d/legend.js' // the kinds the legend keeps pressed, the hubs and the constellations it lists
 import { tourOf } from './graph3d/tour.js'
 import * as walker from './walker.js'
 import './map.css'
@@ -1300,7 +1300,13 @@ function StarMap({ slug }) {
                 ref={canvasRef}
                 className={three ? 'map-canvas graph-canvas' : 'map-canvas'}
                 tabIndex={0}
-                aria-label={`${three ? 'Graph' : 'Map'} of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines. ${three ? 'Arrow keys orbit; Shift with an arrow pans.' : 'Arrow keys pan.'} Plus and minus zoom. Home fits. Slash finds a star. ${saidOf(kinds)} ${expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'}`}
+                aria-label={sentences([
+                  `${three ? 'Graph' : 'Map'} of ${slug}: ${nodes.length} concepts as stars and ${showNear ? `${nearLines.length} near edges` : `${ends.length} links`} as lines.`,
+                  three ? 'Arrow keys orbit; Shift with an arrow pans.' : 'Arrow keys pan.',
+                  'Plus and minus zoom. Home fits. Slash finds a star.',
+                  saidOf(kinds),
+                  expanded ? 'Tab to choose a note.' : 'The list below contains the same notes.'
+                ])}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}

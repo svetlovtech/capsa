@@ -73,6 +73,11 @@ export function listed(kinds) {
 // otherwise.
 export const saidOf = (kinds) => (none(kinds) ? '' : `Kinds: ${(kinds ?? []).join(', ')}.`)
 
+// sentences is a canvas's accessible name from its sentences: joined by one
+// space whatever stands, a sentence that is empty dropped with its space —
+// with no kind pressed the kinds' sentence leaves no gap.
+export const sentences = (parts) => parts.filter(Boolean).join(' ')
+
 // captionOf is what the list under the canvas says of itself: every star of
 // the map, all kinds, with no kind pressed; the stars of the kinds pressed
 // otherwise. The list is the same data as the canvas, so it says what the

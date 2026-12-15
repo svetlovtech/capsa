@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, matchOf, readKinds, saidOf, writeKinds } from '../../src/graph3d/legend.js'
+import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, matchOf, readKinds, saidOf, sentences, writeKinds } from '../../src/graph3d/legend.js'
 import { placeSearch, readPlace, searchOf } from '../../src/graph3d/explore.js'
 
 const star = (path, type, links = 0, title = '') => ({ path, title, type, links_in: links, links_out: 0 })
@@ -77,6 +77,8 @@ test('the list says what it holds: all kinds, one kind, several', () => {
   assert.equal(saidOf([]), '', 'no kind pressed: the canvas says nothing of kinds')
   assert.equal(saidOf(['Note']), 'Kinds: Note.')
   assert.equal(saidOf(['Note', 'Decision']), 'Kinds: Note, Decision.')
+  assert.equal(sentences(['Map of notes.', saidOf([]), 'The list below contains the same notes.']), 'Map of notes. The list below contains the same notes.', 'no kind pressed: the kinds leave no gap in the name')
+  assert.equal(sentences(['Graph of notes.', saidOf(['Note']), 'Tab to choose a note.']), 'Graph of notes. Kinds: Note. Tab to choose a note.')
   assert.equal(listed(['Note']), 'Note')
   assert.equal(listed(['Note', 'Decision']), 'Note and Decision')
   assert.equal(listed(['Note', 'Decision', 'Skill', 'Concept']), 'Note, Decision, Skill and Concept')
