@@ -50,7 +50,7 @@ func sentences(t *testing.T) []string {
 			require.NoError(t, err)
 			body := strings.SplitN(string(raw), "\n---\n", 2)
 			require.Len(t, body, 2, file)
-			for _, line := range strings.Split(body[1], "\n") {
+			for line := range strings.SplitSeq(body[1], "\n") {
 				line = strings.TrimSpace(line)
 				if line != "" && !strings.HasPrefix(line, "#") {
 					out = append(out, line)
@@ -73,7 +73,7 @@ type handmade struct {
 }
 
 // judgeHandmade judges a hand-made answer as a run does: the flags, one a hit.
-func judgeHandmade(t *testing.T, q Question, hits []handmade) []bool {
+func judgeHandmade(t *testing.T, q *Question, hits []handmade) []bool {
 	t.Helper()
 	serviceHits := make([]service.Hit, len(hits))
 	for i, h := range hits {
@@ -120,7 +120,9 @@ func TestFixturesAreJudgedByHandMadeAnswers(t *testing.T) {
 		},
 	} {
 		t.Run(tc.shape, func(t *testing.T) {
-			for _, q := range fixtureQuestions(t, tc.shape) {
+			qs := fixtureQuestions(t, tc.shape)
+			for i := range qs {
+				q := &qs[i]
 				flags := judgeHandmade(t, q, tc.hits)
 				if q.Passage.none() {
 					assert.Nil(t, flags, "question %s names no passage", q.ID)

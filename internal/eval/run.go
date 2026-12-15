@@ -467,7 +467,7 @@ func askAll(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 				return a, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
 			}
 		}
-		a.keep(res, q, rep)
+		a.keep(res, &opts.Questions[i], rep)
 	}
 	return a, nil
 }
@@ -514,7 +514,7 @@ func corpusHits(hits []service.Hit, slug string) Hits {
 // bytes in the sums, and the model of the first answer that came in a
 // reranker's order: the arm names a reranker only when it ordered an answer.
 // A question that names its passage has every hit judged — a flag, never a text.
-func (a *asked) keep(res *service.Result, q Question, rep *Report) {
+func (a *asked) keep(res *service.Result, q *Question, rep *Report) {
 	a.hits, a.bytes = a.hits+len(res.Hits), a.bytes+answerBytes(res.Hits)
 	hits := corpusHits(res.Hits, rep.Corpus.Slug)
 	hits.Mode = res.Mode
@@ -531,11 +531,11 @@ func (a *asked) keep(res *service.Result, q Question, rep *Report) {
 // hit's flag is true when it is a gold file whose excerpt the question's judgment names: it stands
 // under the heading, or its text contains the fact, letters' case and whitespace aside. A question
 // that names no passage is answered nil: its hit list carries no flag and scores by its file alone.
-func judge(q Question, hits []service.Hit, kept Hits) []bool {
+func judge(q *Question, hits []service.Hit, kept Hits) []bool {
 	if q.Passage.none() {
 		return nil
 	}
-	want, err := goldFilesOf(q)
+	want, err := goldFilesOf(*q)
 	if err != nil {
 		return nil
 	}
