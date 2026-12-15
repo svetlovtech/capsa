@@ -38,7 +38,7 @@ import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistan
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { hazeOf, lightAt } from './explore.js'
 import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
-import { mountEffects, newEffects } from './effects.js'
+import { mountEffects, newEffects, stepEffects } from './effects.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
 const QUAD = 1.6 // the quad's half-width, in radii: the halo's room
@@ -254,6 +254,16 @@ export function starState(st, draw) {
   return seen
 }
 
+// unpixel is where a point of the camera's own space stands in the scene —
+// cx and cy across its view, d in front of it —, read through the camera's
+// own matrix (e: its elements, in column order) and written into out. Nothing
+// is made here.
+export function unpixel(e, cx, cy, d, out) {
+  const w = e[3] * cx + e[7] * cy - e[11] * d + e[15]
+  for (let a = 0; a < 3; a++) out[a] = (e[a] * cx + e[4 + a] * cy - e[8 + a] * d + e[12 + a]) / w
+  return out
+}
+
 // createGraph makes the scene on `canvas`; `layer` is where the titles and
 // the hovered star's card are written. The options are the page's ear:
 // onHover(i) under the pointer (-1 for none), onOpen(i) for a click on a
@@ -278,6 +288,7 @@ export function createGraph(canvas, layer, options) {
     tour() {},
     input() {},
     state() {},
+    replay() {},
     dispose() {},
   }
   let renderer
@@ -312,6 +323,11 @@ export function createGraph(canvas, layer, options) {
   let draw = null // the draw's own: seen, grow, glow and warm, a star each
   let fx = null // the effects' arrays (effects.js), made with a graph
   let shown = null // the effects' objects, as the scene shows them
+  let clockState = null // a Replay's clock (out.replay): what stands is stepped into the effects before every frame
+  let actors = null // the actors whose colours were made: a new record of them is made again
+  let actorColour = new Float32Array(0) // an actor's colour, three of the array, in linear light
+  const camAt = new Float32Array(3) // where the camera stands, as a step reads it
+  const HEAD = 3.5 // a comet's head, in pixels of the canvas
   let focusMask = null // the mask a constellation's stars are written into
   let tourMask = null // the mask a tour's constellation is written into: the page's own keeps its buffer
   let maskTaken = false // the page's first search mask was taken: it is no input
@@ -722,12 +738,14 @@ export function createGraph(canvas, layer, options) {
         relabel()
         placedAt = t
       }
+      stepReplay()
       composer.render()
       raf = requestAnimationFrame(frame)
       return
     } else if (selected >= 0 && motionOn) pulse = 0.5 - 0.5 * Math.cos((t * 2 * Math.PI) / PULSE_MS)
     uniform.uPulse.value = pulse
     projectAll()
+    stepReplay()
     composer.render()
     if (head < posts.length || glide || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
   }
@@ -841,6 +859,7 @@ export function createGraph(canvas, layer, options) {
     hovered = -1
     selected = -1
     frameState = null // a new graph: no frame of a page's stands over it
+    clockState = null // and no clock of a page's
     reportTurn() // a new graph: nothing turns until it is at rest
     if (worker) worker.terminate()
     posts = []
@@ -1152,6 +1171,56 @@ export function createGraph(canvas, layer, options) {
     need()
     wake()
     reportTurn()
+  }
+  // stepReplay writes a Replay's clock into the effects' arrays and shows
+  // what stands in them, before a frame: the scene as the step needs it and
+  // the page has not — the stars' places, the camera, a pixel of the canvas
+  // read back into the scene at the depth of the star it goes to, the
+  // actors' colours (made once for a record of them), the linked stars'
+  // centre and the reach of their core, a head's radius. Nothing is made
+  // here but what a new record of actors makes once.
+  const stepReplay = () => {
+    if (!clockState || !fx || !n) return
+    const st = clockState
+    if (st.actors && st.actors !== actors) {
+      actors = st.actors
+      actorColour = new Float32Array(st.actors.hue.length * 3)
+      for (const [j, hue] of st.actors.hue.entries()) actorColour.set(linear(tokens.light.stable, tokens.chroma, hue), j * 3)
+    }
+    camAt[0] = camera.position.x
+    camAt[1] = camera.position.y
+    camAt[2] = camera.position.z
+    const e = camera.matrixWorld.elements
+    const v = camera.matrixWorldInverse.elements
+    const tan = Math.tan(((FOV / 2) * Math.PI) / 180)
+    const centre = linkedCentre || [controls.target.x, controls.target.y, controls.target.z]
+    stepEffects(fx, st, performance.now(), {
+      positions,
+      camera: camAt,
+      world: (x, y, star, out) => {
+        // The depth of the star the comet goes to — the distance to the target for a search —, and the pixel at it.
+        const o = star * 3
+        const d = star < 0 ? camera.position.distanceTo(controls.target) : -(v[2] * positions[o] + v[6] * positions[o + 1] + v[10] * positions[o + 2] + v[14])
+        const cx = ((2 * x) / width - 1) * tan * camera.aspect * d
+        const cy = (1 - (2 * y) / height) * tan * d
+        unpixel(e, cx, cy, d, out)
+      },
+      actorColour,
+      ink: [tokens.ink.r, tokens.ink.g, tokens.ink.b],
+      centre,
+      reach: linkedBall[3],
+      headSize: HEAD / scaleOf(height),
+    })
+    for (const m of [shown.tail, shown.ray, shown.head, shown.ring]) for (const attr of Object.values(m.geometry.attributes)) attr.needsUpdate = true
+    shown.show(centre)
+  }
+  // out.replay is a page's clock: what stands in it is stepped into the
+  // effects before every frame — comets, the change each star is under, the
+  // stars a search's row lit and the pulse —, and a frame is asked for. null
+  // takes it away. The clock is the page's own; nothing here steps it.
+  out.replay = (st) => {
+    clockState = st
+    need()
   }
   // fitAll is what Fit does: the whole galaxy again, as the rest view frames
   // it.

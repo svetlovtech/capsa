@@ -4,8 +4,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
-import { starState } from '../../src/graph3d/engine.js'
-import { mountEffects, newEffects } from '../../src/graph3d/effects.js'
+import { starState, unpixel } from '../../src/graph3d/engine.js'
+import { mountEffects, newEffects, stepEffects } from '../../src/graph3d/effects.js'
 
 const engine = readFileSync(new URL('../../src/graph3d/engine.js', import.meta.url), 'utf8')
 
@@ -85,4 +85,29 @@ test('the effects add five objects to the scene, each out of the drawing until s
   assert.equal(shown.pulse.visible, true)
   shown.dispose()
   assert.equal(scene.children.length, before, 'taken out whole')
+})
+
+test('a pixel of the canvas is read back into the scene at the depth it is asked for, through the camera read the other way', () => {
+  const camera = new THREE.PerspectiveCamera(50, 2, 0.1, 100)
+  camera.position.set(0, 0, 10)
+  camera.lookAt(0, 0, 0)
+  camera.updateMatrixWorld()
+  const e = camera.matrixWorld.elements
+  const out = new Float32Array(3)
+  const at = (cx, cy, d) => [...unpixel(e, cx, cy, d, out)]
+  assert.deepEqual(at(0, 0, 10).map((v) => Math.abs(v).toFixed(9)), ['0.000000000', '0.000000000', '0.000000000'], 'the target: ten before the camera')
+  assert.deepEqual(at(0, 0, 4).map((v) => v.toFixed(9)), ['0.000000000', '0.000000000', '6.000000000'], 'a point in front of the camera is nearer by its depth')
+  assert.deepEqual(at(1.5, -0.25, 4).map((v) => v.toFixed(9)), ['1.500000000', '-0.250000000', '6.000000000'])
+  assert.equal(unpixel(e, 1, 1, 1, out), out)
+})
+
+test('a page\'s clock is stepped into the effects before every frame that is drawn, and only while one stands', () => {
+  assert.match(engine, /replay\(\) \{\},/, 'a page without WebGL 2 calls it unharmed')
+  assert.match(engine, /out\.replay = \(st\) => \{\n    clockState = st\n    need\(\)\n  \}/)
+  assert.equal((engine.match(/stepReplay\(\)\n\s+composer\.render\(\)/g) || []).length, 2, 'every drawing of a frame steps it first')
+  assert.match(engine, /if \(!clockState \|\| !fx \|\| !n\) return\n/)
+  assert.match(engine, /clockState = null \/\/ and no clock of a page's/)
+  // The scene a step is given: the engine's own knowledge, and nothing made in it but a record of actors once.
+  assert.match(engine, /if \(st\.actors && st\.actors !== actors\) \{/)
+  assert.match(engine, /headSize: HEAD \/ scaleOf\(height\),/)
 })
