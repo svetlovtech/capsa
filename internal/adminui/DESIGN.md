@@ -882,7 +882,15 @@ the neighbours' neighbours are lit too, at a half, with the lines out to them.
 Every way a star is opened by hand — a click on the canvas among them — puts
 the hops at one; a place read from the address stands as the address says. A
 hover keeps its own rule over the hops, and `All` in the bar returns to none
-and changes nothing else. A star drawn dim is named by no label. The flat Map
+and changes nothing else — the camera moves only when a constellation was
+chosen. The query that found a star stands after its pick: the search dims
+what the hops leave, never the neighbourhood itself, in the 3D view and on the
+flat Map alike. A star's light sets its size in the 3D view — a star outside
+the lit set is a point, a third of its radius and no halo, so near the camera
+it does not cover the lit neighbourhood; the second ring is two thirds of its
+radius with half its halo; the lit keep both; the hover's dim and the search's
+take the same rule. A star drawn dim is named by no label — the opened star
+alone is named whatever dims it, after Back as after Forward. The flat Map
 takes the same masks — the search, the hops, a constellation — and its view
 does not move: the flight is the 3D view's.
 **The finder lists, the trail walks, the address remembers.** `Find` keeps
