@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { MISS_CAVEAT, askOf, attemptLine, handOff, joined, legsOf, missUrl, sentence, takeAsk } from '../src/misses-data.js'
+import { MISS_CAVEAT, askOf, attemptLine, canKeep, caseKeep, caseLine, casesUrl, handOff, joined, legsOf, missUrl, previewOf, sentence, takeAsk } from '../src/misses-data.js'
 
 const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
 
@@ -85,4 +85,35 @@ test('the screen draws the counts by attempt over the list: the figures as numbe
   assert.match(screen, /attempts\.recovered > 0 && <p className="miss-caveat">\{MISS_CAVEAT\}<\/p>/, 'the caveat is a text node, under the counts that hold a recovery')
   assert.equal(MISS_CAVEAT, 'A later result can reflect changed filters and does not prove relevance.')
   assert.doesNotMatch(screen, /dangerouslySetInnerHTML|style=/, 'no markup of the API, no inline style')
+})
+
+test('a case is kept from a logged miss by its entry, its file and its section — the question is never sent', () => {
+  const row = { query: 'roll back', bundle: 'guide', tool: 'memory_search', mode: 'fts' }
+  assert.deepEqual(caseKeep(42, 'runbook/rollback', ''), { entry: 42, path: 'runbook/rollback' }, 'no section: the key is left out')
+  assert.deepEqual(caseKeep(42, 'runbook/rollback', 'Rolling back'), { entry: 42, path: 'runbook/rollback', section: 'Rolling back' })
+  assert.equal(casesUrl('guide'), '/api/admin/eval/cases?bundle=guide')
+  assert.equal(casesUrl('a b'), '/api/admin/eval/cases?bundle=a%20b')
+  // The way is offered by a search of one base that stands, to the admin scope alone.
+  assert.equal(canKeep(row, true), true)
+  assert.equal(canKeep(row, false), false, 'no admin scope: not offered')
+  assert.equal(canKeep({ ...row, bundle: '' }, true), false, 'a search of every base keeps no case')
+  assert.equal(canKeep({ ...row, bundle_gone: true }, true), false)
+  // The preview is exactly what will be kept, as label and text.
+  assert.deepEqual(previewOf(row, 'runbook/rollback', ''), [
+    { label: 'Question', value: 'roll back' },
+    { label: 'Base', value: 'guide' },
+    { label: 'Tool', value: 'memory_search' },
+    { label: 'Mode', value: 'fts' },
+    { label: 'File', value: 'runbook/rollback' },
+  ])
+  assert.deepEqual(previewOf(row, 'runbook/rollback', 'Rolling back').at(-1), { label: 'Section', value: 'Rolling back' })
+})
+
+test('a case says how the last run found it, and a regression before anything else', () => {
+  assert.equal(caseLine({ result: '', regressed: false }), 'Not run yet')
+  assert.equal(caseLine({ result: 'solved', regressed: false }), 'Solved at the last run')
+  assert.equal(caseLine({ result: 'not_solved', regressed: false }), 'Not solved at the last run')
+  assert.equal(caseLine({ result: 'target_missing', regressed: false }), 'Target missing from the base', 'a target gone is apart from a miss')
+  assert.equal(caseLine({ result: 'not_solved', regressed: true }), 'Regressed at the last run')
+  assert.equal(caseLine({ result: 'unheard-of', regressed: false }), 'Not run yet', 'a result the screen does not know reads as unrun')
 })

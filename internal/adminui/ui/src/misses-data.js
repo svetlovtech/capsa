@@ -86,3 +86,59 @@ export function takeAsk() {
   waiting = null
   return ask
 }
+
+// The reviewed set: the cases an editor kept from the misses of a base, asked again by
+// `capsa eval run --cases <slug>` before a retrieval change. A case is kept from a logged
+// search — the service reads the question, the base, the tool and the mode from the log — so
+// a keep sends the entry's id, the intended file and, when one is chosen, its section alone.
+
+// casesUrl is the reviewed set's one read: the cases of the base, oldest first.
+export function casesUrl(slug) {
+  return `/api/admin/eval/cases?bundle=${encodeURIComponent(slug)}`
+}
+
+// caseKeep is what a save sends. The question's text is never in it.
+export function caseKeep(entry, path, section) {
+  const body = { entry, path }
+  if (section) body.section = section
+  return body
+}
+
+// canKeep says whether a row of the misses offers the way: the session holds the admin scope, and the
+// search was of one base that stands — a search of every base keeps no case, and neither does one of a
+// base that is gone.
+export function canKeep(row, admin) {
+  return !!admin && !!row.bundle && !row.bundle_gone
+}
+
+// previewOf is what the dialog shows before Save — exactly what will be kept: the question, the base,
+// the tool, the mode, the file and, when one is chosen, the section. A part is a label and a text: the
+// words of the log are drawn as text nodes, never as markup.
+export function previewOf(row, path, section) {
+  const parts = [
+    { label: 'Question', value: row.query },
+    { label: 'Base', value: row.bundle },
+    { label: 'Tool', value: row.tool },
+    { label: 'Mode', value: row.mode },
+    { label: 'File', value: path },
+  ]
+  if (section) parts.push({ label: 'Section', value: section })
+  return parts
+}
+
+// RESULT_WORDS is how the last run found a case, by its result as the route writes it; a case no run
+// answered has the empty result.
+const RESULT_WORDS = {
+  '': 'Not run yet',
+  solved: 'Solved at the last run',
+  not_solved: 'Not solved at the last run',
+  target_missing: 'Target missing from the base',
+}
+
+// caseLine is how a case stands after the last run over the reviewed set: a case that regressed — solved
+// at the run before and not now — says so before anything else; a target gone from the base is named
+// apart from a miss.
+export function caseLine(c) {
+  if (c.regressed) return 'Regressed at the last run'
+  return RESULT_WORDS[c.result] ?? RESULT_WORDS['']
+}
