@@ -199,8 +199,8 @@ export default function Misses({ days = 7, limit = 20, heading, id, foot, head, 
             More
           </button>
         )}
+        {admin && <EvalCases slug={caseBase} tick={caseTick} />}
       </div>
-      {admin && <EvalCases slug={caseBase} tick={caseTick} />}
       {keeping && (
         <KeepCaseDialog
           row={keeping}
