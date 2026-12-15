@@ -18,6 +18,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
 import { merge } from '../src/board-data.js'
+import { applyEvent, newFrame } from '../src/replay-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -53,6 +54,7 @@ import { Row as JournalRow } from '../../src/journal.jsx'
 import { browseTo } from '../../src/reader.jsx'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
+import { ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
@@ -117,6 +119,12 @@ export function table(route, board, props = {}) {
 export const draw = drawMap
 export function fallback(reason) {
   return renderToString(createElement(FallbackLine, { reason }))
+}
+export function replayFallback(reason) {
+  return renderToString(createElement(ReplayFallback, { reason }))
+}
+export function replayFigures(frame) {
+  return figuresOf(frame)
 }
 `
 
@@ -226,6 +234,43 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(readFileSync(path.join(ui, 'src', 'styles.css'), 'utf8'), /\.table-wrap \{\n  overflow-x: auto;/)
   // Nothing of it is an inline style: the policy has no unsafe-inline.
   for (const html of [withTarget, byRoute]) assert.doesNotMatch(html, /\sstyle=/)
+  // The Replay's own line for the same three: its field is the still's, and the
+  // line says so — never the flat Map's.
+  assert.match(bundle.replayFallback('webgl'), /The engine needs WebGL 2, which this browser does not give; the still’s field is drawn instead\./)
+  assert.match(bundle.replayFallback('lost'), /The graphics context was lost; the still’s field is drawn instead\./)
+  assert.match(bundle.replayFallback('chunk'), /The engine could not be loaded; the still’s field is drawn instead\./)
+  assert.equal(bundle.replayFallback(null), '')
+  // The Replay's canvases read their tokens through a context: starPaint takes
+  // the context and reads its canvas. A canvas handed where a context is read
+  // threw in an effect at the route's load, and the page was blank on a stand
+  // while no test mounts a page.
+  const replay = readFileSync(path.join(ui, 'src', 'replay.jsx'), 'utf8')
+  const handed = [...replay.matchAll(/starPaint\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[1])
+  assert.ok(handed.length >= 2, 'the still and the ring make their paint')
+  // The still's painter has its context already; the ring's canvas is asked for one.
+  assert.deepEqual(handed, ['ctx', 'canvas.getContext(\'2d\')'], 'starPaint is given a context, never a canvas')
+  // The figures over the stage are the frame's, read as the canvas's name reads
+  // them — one reading of one frame, in the render that draws the scrubber.
+  // A delete reaches no figure: it is a write undone, and the hollow stands for it.
+  assert.deepEqual(bundle.replayFigures(null), { writes: 0, searches: 0, empty: 0 })
+  const stepped = newFrame({ nodes: [{ path: 'notes/a' }, { path: 'notes/b' }] })
+  applyEvent({}, stepped, { kind: 'write', star: 0, version: 2 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 0, empty: 0 })
+  applyEvent({}, stepped, { kind: 'delete', star: 1 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 0, empty: 0 }, 'a delete is in no figure')
+  applyEvent({}, stepped, { kind: 'search', results: 2 })
+  applyEvent({}, stepped, { kind: 'search', results: 0 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 2, empty: 1 })
+  assert.equal(bundle.replayFigures(stepped), stepped.counts, 'the figures are the frame\u2019s own counts, not a copy')
+  assert.equal((replay.match(/figuresOf\(frame\)/g) || []).length, 1)
+  assert.match(replay, /\$\{figures\.writes\} writes, \$\{figures\.searches\} searches/)
+  assert.match(replay, /<Figure term="Writes" value=\{figures\.writes\} \/>/)
+  // In a browser the figures follow the frame: the clock's announce flushes the render where the step stands. A
+  // render React may choose to defer stands behind a busy thread, and the stage — painted by the clock — ran ahead of
+  // the strip beside it. Inside the loop a render's wake is the loop's own: no second loop begins beside the first.
+  assert.match(replay, /flushSync\(\(\) => setStamp\(\(n\) => n \+ 1\)\)/)
+  assert.equal((replay.match(/setStamp\(/g) || []).length, 1, 'the stamp is asked for in announce alone')
+  assert.match(replay, /if \(C\.inside\) \{\s*C\.again = true\s*return\s*\}/)
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A
   // layout that failed says «Not drawn» alone: a worker's message is not shown.

@@ -1138,7 +1138,8 @@ All interactive stars correspond to concepts in the response. No demo records
 enter the application.
 
 **The flat Map** (`/map/<slug>`, the second view) is cheap and printable, and
-the Replay's field shares its code. A bundle as a field of stars: what is in
+the Replay's still — the field it draws where the engine cannot stand — shares
+its code. A bundle as a field of stars: what is in
 it, how it is connected, where the islands are. One read,
 `GET /api/admin/bundles/{slug}/graph`:
 in path order while the bundle fits the view's limit, the most linked first when it
@@ -1160,6 +1161,38 @@ stars whose title or path match and dims the rest; the list under the canvas is
 the same data. The stars' colours are the canvas's tokens (`.map-canvas`), so the
 dark mode is drawn, not inverted. The read is one scan of a bundle's concepts: the
 map is not promised at a glance past a few thousand concepts.
+
+**The Replay's stage** (`/replay/<slug>`) is the engine the Graph draws on: the
+bloom, the depth and the base's own sky behind the link graph's stars, at the rest
+view, with a hollow for a concept the window wrote and has lost since. The route
+loads the engine's chunk as the Graph does, and the stage is the engine's from the
+moment its layout is at rest; until then — and wherever WebGL 2 is refused, the
+context is lost or the chunk fails — the still's field is drawn, the events as on
+it, and one line says why, in the Graph's words. An event is the engine's own: a
+comet leaves its actor's mark on the ring over the stage, arcs a tenth of the way
+toward the camera and lands on its star as a tail of a dozen segments fading in
+the actor's colour; the star swells to 1.6 radii, turns white-warm, and a ring
+leaves it to five radii over the change's time — a birth grows from nothing, a
+delete shrinks to its hollow. A star the frame has written keeps a warm halo,
+cooling over the eight events after, by the frame and never by the clock. A search
+lands at the linked stars' centre: a pulse crosses the plane to the core's width, a
+ray reaches each star its row kept, lighting in their order, and where no star of
+the row is in the frame the centre carries the count — a hollow ring for an empty
+answer. The camera is the Graph's — a drag orbits, Shift-drag or the right button
+pans, the wheel zooms, «Fit» shows the whole galaxy again — and the pointer does
+not turn it: a star under it stands still, is named by the engine's picking, and a
+click opens the reader beside the stage. The hover is quiet here: no card, nothing
+dimmed; the page writes its line under the stage. The turn at rest is the engine's
+— one turn in four minutes until the first input, «Turn» again — and a comet's end
+is its star's place at every frame, so the turn never misses. Under reduced motion
+nothing flies or fades: an event lands at once and the star it reached keeps a
+light. Nothing is made in a frame's path: the effects' objects — the tails, the
+heads, the rings, the rays and the pulse — are made once for a graph and written
+into, and a frame makes no request and lays nothing out. The actors' ring is a
+canvas of its own over the stage, painted on a change alone. The figures, the
+scrubber and the canvas's name are the frame's, drawn by the step that moves
+it: their render is flushed where the step stands, so a busy thread never holds
+them a frame behind the stage.
 
 **The pulse** (`/pulse`). Is the memory alive — who writes, when, how much — and
 what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request
