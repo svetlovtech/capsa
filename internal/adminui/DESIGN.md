@@ -1036,6 +1036,26 @@ does not move; the list under the canvas follows the filter, its caption says
 which kinds stand pressed, and so does the canvas's accessible name. The
 finder lists what the query finds whatever the kinds pressed, and a star
 opened from it is lit as an opened star is.
+**A galaxy arrives.** When the layout stands, the galaxy does not stand whole
+at once: its stars start at the centre of the linked stars — each a little off
+it, on a spiral of its index over the count, never a random number — and
+travel to their places over 1.2 seconds with an ease-out, the nearest arriving
+first and the farthest landing last; the lines fade in over the last half, and
+the names come after the landing. Any input — a pointer down, a key, a
+control — lands the galaxy at once, the stars at their places, and an input
+before the layout's rest stands it whole. The turn at rest begins when the
+arrival is over. Behind the galaxy a distant field gives it a depth: four
+hundred faint points — a fifth of the least star's size at the rest view and a
+tenth of its ink — on a sphere three times the sky's radius, their places a
+Fibonacci sphere turned by the base's hue, one object made once at a load; on
+a stage under 300 pixels wide, or a device pixel ratio under 1.5, a hundred
+and fifty. The field turns with the camera at a tenth of the orbit, so a drag
+reads as depth; the sky is behind it. While frames are drawn the named stars
+breathe — their halos swell by a tenth over four seconds, each in the phase
+of its index — and the sky's dome turns by a degree a minute; at perfect rest
+no frame is asked for and nothing of this moves. Under reduced motion none of
+it happens: the galaxy stands whole at its first frame, nothing breathes and
+the dome never turns.
 **A galaxy shows itself around.** At rest, with nothing opened — no star, no
 constellation, no search — and the pointer off the canvas, the galaxy turns
 about the centre of its linked stars, one turn in four minutes, until the
@@ -1110,7 +1130,8 @@ hovered or the selected star. While the camera moves or the graph assembles the
 layer is hidden: nothing is placed until rest, and a drag that begins before
 the rest keeps it hidden until it ends.
 **Frames on demand.** A frame is rendered when a control changes, on a hover,
-on a layout post and for the pulse of a selected star — and while the galaxy
+on a layout post, for the arrival of a galaxy and for the pulse of a selected
+star — and while the galaxy
 turns at rest (thirty a second at the most, its written layer placed at ten) or
 a tour flies from stop to
 stop — and never otherwise at rest, never while the tab is hidden or the
