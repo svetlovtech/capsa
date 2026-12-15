@@ -189,8 +189,11 @@
   list-style: none;
 }
 
+/* A source's path breaks between its segments alone, as every path does: it is drawn a segment a box
+   (`.rev-path`, `.rev-seg`), and a segment wider than the list scrolls inside its box. */
 .rev-sources li {
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .rev-sources a {
@@ -229,8 +232,9 @@
 
 /* The list of source_changed — Open, the candidates; Reviewed, the marks that stand — is a
    segmented control of two in the page's toolbar: the one chosen is pressed, the accent's ground
-   and a rule under it (the Board's control on a phone, board.css). Each is 36px at least. */
-.rev-seg {
+   and a rule under it (the Board's control on a phone, board.css). Each is 36px at least. The control is
+   `.rev-switch`: a candidate's path keeps its own rule (`.rev-seg`), the grid and the border are the control's. */
+.rev-switch {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border: 1px solid var(--color-border-strong);

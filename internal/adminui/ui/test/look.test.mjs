@@ -207,10 +207,21 @@ test('the base at a glance is the right pane on arrival: the record, the counts,
   assert.match(rule(css, '.glance h3'), /text-transform: uppercase/)
 })
 
-test('a candidate’s path in the review breaks between its segments alone: a segment is one line and scrolls inside its box', () => {
+test('a path in the review breaks between its segments alone: a segment is one line and scrolls inside its box, a source’s path too, and the list’s control is a class of its own', () => {
   const css = source('review.css')
+  const jsx = source('review.jsx')
   assert.match(rule(css, '.rev-seg'), /white-space: nowrap/)
   assert.match(rule(css, '.rev-seg'), /overflow-x: auto/)
+  assert.doesNotMatch(rule(css, '.rev-seg'), /display: grid/, 'the control’s grid is not a segment’s')
+  assert.match(rule(css, '.rev-switch'), /display: grid/)
+  // A source’s path in the list and in the dialog of a mark is drawn a segment a box, and the list cuts none of it.
+  assert.doesNotMatch(rule(css, '.rev-sources li'), /overflow-wrap: anywhere/)
+  const link = '<Link className="rev-path" to={`/browse/${enc(slug)}/${encPath(s.path)}`}>'
+  const at = jsx.indexOf(link)
+  assert.ok(at >= 0 && /^\s*\{pathSegments\(s\.path\)\}/.test(jsx.slice(at + link.length, at + link.length + 60)), 'a source’s path on a candidate is drawn a segment a box')
+  assert.match(jsx, /<span className="rev-path">\{pathSegments\(s\.path\)\}<\/span>/)
+  // A mark refused because a revision moved since the page was read (409) closes the dialog and reads the candidate again.
+  assert.match(jsx, /e\.status === 409[\s\S]{0,80}onStale\(\)/)
 })
 
 test('a card of the gallery is asked for when the session is given its base while the card is in view: the grant is in what re-runs the watch, and it is read before every read', () => {

@@ -263,13 +263,27 @@ function Reasons({ by, picked, onPick }) {
   )
 }
 
+// pathSegments draws a path as its segments: each a box of its own (`.rev-seg`) behind the row's rule
+// (`.rev-path`), so the path breaks after a slash alone and a segment wider than the row scrolls inside
+// its box.
+const pathSegments = (p) =>
+  String(p || '')
+    .split('/')
+    .map((seg, i) => (
+      <Fragment key={i}>
+        {i > 0 && '/'}
+        <span className="rev-seg">{seg}</span>
+      </Fragment>
+    ))
+
 // Candidate is one concept of the review: its path a way to the concept in the catalogue, its type,
 // its status and its version, and a line a reason — the rule, its name and its figures. The days
 // since the last write are said as a figure: no reason is called wrong here. A candidate of the
 // seventh names its sources that changed, each a way to its concept; a mark, where one stands, is a
 // chip and a line — the word, who left it and when. The path is drawn a segment a box (review.css,
-// `.rev-seg`): it breaks between its segments alone, never inside one. `actions` is what the page
-// offers on the candidate — the way to mark it, or to clear its mark.
+// `.rev-seg`): it breaks between its segments alone, never inside one — a source's path too, on a
+// candidate and in the dialog of a mark. `actions` is what the page offers on the candidate — the
+// way to mark it, or to clear its mark.
 function Candidate({ slug, c, actions }) {
   const reasons = Array.isArray(c.reasons) ? c.reasons : []
   const changed = reasons.find((r) => r.rule === SOURCE_CHANGED)
@@ -277,12 +291,7 @@ function Candidate({ slug, c, actions }) {
   return (
     <li className="rev-candidate">
       <Link className="rev-path" to={`/browse/${enc(slug)}/${encPath(c.path)}`}>
-        {String(c.path || '').split('/').map((seg, i) => (
-          <Fragment key={i}>
-            {i > 0 && '/'}
-            <span className="rev-seg">{seg}</span>
-          </Fragment>
-        ))}
+        {pathSegments(c.path)}
       </Link>
       <p className="rev-meta">
         {c.type} · {c.status} · v{c.version}
@@ -302,7 +311,10 @@ function Candidate({ slug, c, actions }) {
         <ul className="rev-sources" aria-label="The sources that changed">
           {sources.map((s) => (
             <li key={s.path}>
-              <Link to={`/browse/${enc(slug)}/${encPath(s.path)}`}>{s.path}</Link> <span className="rev-source-version">v{s.version}</span>
+              <Link className="rev-path" to={`/browse/${enc(slug)}/${encPath(s.path)}`}>
+                {pathSegments(s.path)}
+              </Link>{' '}
+              <span className="rev-source-version">v{s.version}</span>
             </li>
           ))}
         </ul>
@@ -352,7 +364,7 @@ function Candidates({ slug, data, last, reason, list, onPick, onList, mine, onTu
             {mine.at > 0 && ` · page ${mine.at + 1}`}
           </p>
           {reason === SOURCE_CHANGED && (
-            <div className="rev-seg" role="group" aria-label="The list of the reason">
+            <div className="rev-switch" role="group" aria-label="The list of the reason">
               <button type="button" className="rev-seg-item" aria-pressed={!reviewed} onClick={() => onList('')}>
                 Open
               </button>
@@ -397,7 +409,7 @@ function Candidates({ slug, data, last, reason, list, onPick, onList, mine, onTu
 // While the save is in flight the dialog stays, locked — Escape and the backdrop do nothing — and a
 // Cancel before it marks nothing. A refusal stays in the dialog with its buttons back. The route is
 // an administrator's alone; the way to it is drawn for an administrator alone.
-function MarkDialog({ slug, c, onClose, onMarked }) {
+function MarkDialog({ slug, c, onClose, onMarked, onStale }) {
   const [word, setWord] = useState(CONFIRMED)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -408,7 +420,9 @@ function MarkDialog({ slug, c, onClose, onMarked }) {
     setError(null)
     api.post(`${apiBase(slug)}/review/seen`, body).then(onMarked, (e) => {
       setBusy(false)
-      setError(e)
+      // A revision moved since the page was read: the mark is for nothing that stands. The candidate is read again.
+      if (e.status === 409) onStale()
+      else setError(e)
     })
   }
   return (
@@ -441,7 +455,7 @@ function MarkDialog({ slug, c, onClose, onMarked }) {
       <ul className="rev-sources" aria-label="The sources reviewed">
         {sources.map((s) => (
           <li key={s.path}>
-            {s.path} <span className="rev-source-version">v{s.version}</span>
+            <span className="rev-path">{pathSegments(s.path)}</span> <span className="rev-source-version">v{s.version}</span>
           </li>
         ))}
       </ul>
@@ -545,9 +559,15 @@ function ReviewBundle({ slug, reason, list, onPick, onList, canMark }) {
     setMarkError(null)
     onList(to)
   }
-  // A mark saved, or one cleared, asks the page again as Refresh does.
+  // A mark saved, or one cleared, asks the page again as Refresh does. A mark refused because the note or a
+  // source was written since the page was read does the same, saying so over the list.
   const marked = () => {
     setMarking(null)
+    refresh()
+  }
+  const stale = () => {
+    setMarking(null)
+    setMarkError({ status: 409, detail: 'The note or a source was written since the page was read. The candidate stands as it is now.' })
     refresh()
   }
   const clear = (c) => {
@@ -637,7 +657,9 @@ function ReviewBundle({ slug, reason, list, onPick, onList, canMark }) {
           </p>
         </>
       )}
-      {marking && <MarkDialog slug={slug} c={marking} onClose={() => setMarking(null)} onMarked={marked} />}
+      {marking && (
+        <MarkDialog slug={slug} c={marking} onClose={() => setMarking(null)} onMarked={marked} onStale={stale} />
+      )}
     </View>
   )
 }
