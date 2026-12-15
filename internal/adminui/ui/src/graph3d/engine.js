@@ -208,8 +208,9 @@ export function linear(l, c, h) {
 // page's is any CSS colour, so it is read through a pixel — the browser's
 // own parser — and the star's are OKLCH's parts, as the flat Map reads them.
 // The accent and the ring are the canvas's own overrides, as the flat map's
-// dark canvas had them; the ice colour is the near edges'.
-function paint(canvas) {
+// dark canvas had them; the ice colour is the near edges'. poster is the
+// canvas's poster as a 2D context takes it: the sky is painted over it.
+export function paint(canvas) {
   const css = getComputedStyle(canvas)
   const token = (name) => css.getPropertyValue(name).trim()
   const px = document.createElement('canvas')
@@ -231,6 +232,7 @@ function paint(canvas) {
     ink: srgb('--poster-ink'), // the stage is dark in both themes: its lines take the poster's ink
     ice: srgb('--graph-ice'),
     stage: srgb('--poster'),
+    poster: token('--poster') || '#000',
     body: token('--font-body'),
     mono: token('--font-mono'),
   }
@@ -964,6 +966,8 @@ export function createGraph(canvas, layer, options) {
   // paintSky makes the base's sky — the poster whole and its two nebulae,
     // from the base's name — into a texture, once at a graph's load: the
     // scene's own background, drawn by the renderer and made in no frame.
+    // The poster is the canvas's own, as its text: a 2D context keeps its
+    // last colour when it is given none, and the sky stood black.
   const paintSky = (slug) => {
     if (sky) sky.dispose()
     sky = null

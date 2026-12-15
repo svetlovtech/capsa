@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
-import { starState, unpixel } from '../../src/graph3d/engine.js'
+import { paint, starState, unpixel } from '../../src/graph3d/engine.js'
 import { mountEffects, newEffects, stepEffects } from '../../src/graph3d/effects.js'
 
 const engine = readFileSync(new URL('../../src/graph3d/engine.js', import.meta.url), 'utf8')
@@ -119,4 +119,23 @@ test('a quiet hover names no card and dims nothing: the option is read wherever 
   assert.match(engine, /if \(over >= 0\) \{\n      const w = Math\.min\(width - 36,/)
   assert.match(engine, /const byChoice = over >= 0 \? \(nbr\[i\] \? 1 : 0\.1\)/)
   assert.match(engine, /\* \(over >= 0 \|\| hood\(\) \|\| picked\(\) \? 0\.1 : 1\)/)
+})
+
+test('the sky is painted over the canvas\'s poster: the tokens carry it as a 2D context takes it, and the sky is asked for it', () => {
+  const had = { cs: globalThis.getComputedStyle, doc: globalThis.document }
+  // A 1-pixel context that answers the poster's bytes, and a canvas that gives it.
+  const px = { clearRect() {}, fillRect() {}, getImageData: () => ({ data: [20, 22, 29, 255] }) }
+  globalThis.getComputedStyle = () => ({ getPropertyValue: (name) => (name === '--poster' ? ' #14161d' : '') })
+  globalThis.document = { createElement: () => ({ getContext: () => px }) }
+  try {
+    const tokens = paint({})
+    assert.equal(tokens.poster, '#14161d')
+    assert.equal(tokens.stage.getHex(), 0x14161d)
+  } finally {
+    for (const [key, was] of [['getComputedStyle', had.cs], ['document', had.doc]]) {
+      if (was === undefined) delete globalThis[key]
+      else globalThis[key] = was
+    }
+  }
+  assert.match(engine, /skyPaint\(ctx, canvas\.width, canvas\.height, skyOf\(slug\), tokens\.poster\)/)
 })
