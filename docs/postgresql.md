@@ -323,7 +323,14 @@ service's decision.
   saw) and a door's delete (`TrashConcept`: `UPDATE concepts SET deleted_at =
   now()` under the version the read saw, the expected version when the caller
   sent one, and a live lease that refuses whoever holds it). The concept's
-  review marks go with it, in the same transaction.
+  review marks go with it, in the same transaction. In the statements an index
+  orders — the vector search, the word search and the similar words — the
+  chunk leads and its concept is read by its key behind it, through a
+  subquery the planner keeps as one (`rankedFrom`): `deleted_at` is a column
+  the statistics do not know until the table is analysed again, a live
+  concept is estimated as one row, and the planner would begin from the
+  concepts, read the chunks through their key and sort them — the index
+  serving nothing of the order.
 - **The restore's request.** `RestoreConcept` brings a concept back in one
   transaction: `UPDATE concepts SET deleted_at = NULL, version = version + 1`
   under the version the read saw, with the audit row `concept.restore` last. A
@@ -806,7 +813,9 @@ A chunk is ranked only when the configured model made its vector. At the
 first width (1024) a vector of no recorded model is ranked too: it was made
 before the model was kept. The statement joins the chunk to its concept and
 its bundle, keeps the concepts the filter keeps, and orders by the distance of
-the same expression the index is over:
+the same expression the index is over. The join's order is the statement's:
+the chunk leads and its concept is read by its key behind it (§4, the trash),
+so the index serves the order whatever the statistics say of a concept:
 
 ```sql
 ORDER BY k.embedding::vector(n) <=> $1::vector LIMIT $2
@@ -827,8 +836,9 @@ a token restricted to a small bundle — the statement answers fewer rows than
 the limit asks, or none. How a restriction and this bound behave together is
 measured at one scale, 5,758 chunks; nothing is claimed at a greater one.
 
-The plan is the planner's. On a small installation it may choose an exact scan
-with a sort over the index; nothing is forced either way.
+The scan of the chunks is the planner's. On a small installation it may
+choose an exact scan with a sort over the index; forced is the join's order
+alone, never the scan.
 
 ### The index of the vector search: its build's memory
 
@@ -1014,7 +1024,9 @@ of the concepts the filter keeps, and no search of the product calls it:
 
 ### The plans
 
-The plan is the planner's on every statement, and nothing is forced. On the
+The plan is the planner's on every statement, and one thing is forced: the
+join's order of the searches an index orders, where the chunk leads (The
+vector search). On the
 suite's data — a few dozen chunks of 1024 dimensions, read with
 `EXPLAIN (ANALYZE, BUFFERS)` on 2026-12-10 — each statement takes this shape:
 
