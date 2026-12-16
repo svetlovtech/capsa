@@ -1276,6 +1276,7 @@ function Replay({ slug, admin }) {
   const [loading, setLoading] = useState(false)
   const [phase, setPhase] = useState(null) // the engine's layout: 'running', 'rest' or 'failed'
   const [turn, setTurn] = useState({ pressed: false, can: false })
+  const [schemeTick, setSchemeTick] = useState(0) // the scheme changed: the ring is painted again
   const reduced = useReducedMotion()
 
   const nodes = model ? model.nodes : []
@@ -1405,10 +1406,12 @@ function Replay({ slug, admin }) {
     const ro = new ResizeObserver(size)
     ro.observe(canvas)
     const dark = window.matchMedia('(prefers-color-scheme: dark)')
+    // The ring's colours are the scheme's: it is painted again when it changes.
     const changed = () => {
       paintOf.current = null
       ringPaint.current = null
       if (field.current) field.current.poster = null
+      setSchemeTick((t) => t + 1)
       clock0.wake()
     }
     dark.addEventListener('change', changed)
@@ -1419,7 +1422,10 @@ function Replay({ slug, admin }) {
   }, [Boolean(model)])
 
   // The actors' ring is painted on a change alone, into the canvas over the
-  // stage: after a render, and when its box changes.
+  // stage: when its box, its actors, the mark under the pointer or the scheme
+  // changes — a render the clock flushes at an event changes none of them, and
+  // asked for none. Its colours are read from the canvas at the paint, after
+  // the page's own paint of the scheme.
   useEffect(() => {
     const canvas = ringRef.current
     if (!canvas || !box.w || !model) return
@@ -1430,7 +1436,7 @@ function Replay({ slug, admin }) {
     if (canvas.height !== h) canvas.height = h
     if (!ringPaint.current) ringPaint.current = starPaint(canvas.getContext('2d'))
     drawRing(canvas, { ring, actors, under, ink: tokenOf(canvas, '--poster-ink'), muted: tokenOf(canvas, '--poster-muted'), body: tokenOf(canvas, '--font-body'), paint: ringPaint.current })
-  })
+  }, [ring, actors, under, box, model, schemeTick])
 
   // The still's layout: the house's own, in the module worker — the
   // positions at rest alone, posted once. Nothing is laid out in the page's

@@ -316,6 +316,10 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   for (const name of ['EventRow', 'WalksTable', 'ReplayHelp']) assert.match(replay, new RegExp(`const ${name} = memo\\(function ${name}\\(`))
   assert.match(replay, /const walks = useMemo\(/)
   assert.match(replay, /const lines = useMemo\(/)
+  // The actors' ring is painted when one of its own inputs changes — its box, its actors, the mark under the pointer,
+  // the scheme — and never because a render stood: each paint after a commit read the page's style again.
+  assert.match(replay, /\}, \[ring, actors, under, box, model, schemeTick\]\)/)
+  assert.match(replay, /ringPaint\.current = null\n\s+if \(field\.current\) field\.current\.poster = null\n\s+setSchemeTick\(\(t\) => t \+ 1\)/)
   assert.equal((replay.match(/setStamp\(/g) || []).length, 1, 'the stamp is asked for in announce alone')
   assert.match(replay, /if \(C\.inside\) \{\s*C\.again = true\s*return\s*\}/)
   // The Replay's controls at the cinematic pace: three speeds — half the pace,
