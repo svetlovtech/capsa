@@ -77,7 +77,7 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 ## The tools
 
 - `memory_search` (`read`): finds by meaning or by words.
-- `memory_get` (`read`): returns a concept whole.
+- `memory_get` (`read`): a concept whole; `inspect: true` reads uncounted.
 - `memory_list` (`read`): lists a bundle's concepts.
 - `memory_changes` (`read`): the feed of every write.
 - `memory_health` (`read`): a bundle's hygiene.

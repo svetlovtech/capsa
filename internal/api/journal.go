@@ -19,7 +19,8 @@ import (
 // bundle its query names (the search, the change feed). On the one route that reads a concept, the GET of its
 // file, the row keeps the key of the concept the read found too (target) — the store's own, never the
 // request's path; no other route's does. The actor is the token's name as the audit log carries it on this
-// door.
+// door. A call its handler marks as unjournaled — an inspected read, with inspect=true — is the one
+// exception: no row is written for it.
 
 // journalMark is the mark of a request whose call is no row of the journal.
 type journalMark struct{}
@@ -46,13 +47,26 @@ func journaled(svc *service.Service, name string, bundleQuery bool, h http.Handl
 		}
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		target := new(string)
-		ctx := context.WithValue(r.Context(), targetKey{}, target)
+		target, unjournaled := new(string), new(bool)
+		ctx := context.WithValue(context.WithValue(r.Context(), targetKey{}, target), unjournaledKey{}, unjournaled)
 		r = r.WithContext(ctx)
 		// Deferred, so that it runs when the handler panics too. Nothing is recovered on the way: the panic
 		// goes on to the server, which ends the answer of an export as the handler meant it to.
-		defer journalCall(ctx, svc, tok, name, bundleQuery, target, r, sw, start)
+		defer journalCall(ctx, svc, tok, name, bundleQuery, target, unjournaled, r, sw, start)
 		h(sw, r)
+	}
+}
+
+// unjournaledKey is where the recorder keeps the mark a handler leaves on a call the journal is not told
+// of: raised through markUnjournaled, read by the recorder after the call.
+type unjournaledKey struct{}
+
+// markUnjournaled tells the recorder that the call leaves no row: an inspected read — the GET of a concept
+// or the search with inspect=true, a look and not a use. The token's use is noted as on every call, and a
+// call the gate refused is no row, as before.
+func markUnjournaled(r *http.Request) {
+	if mark, is := r.Context().Value(unjournaledKey{}).(*bool); is {
+		*mark = true
 	}
 }
 
@@ -72,10 +86,10 @@ func readFound(r *http.Request, v *service.ConceptView) {
 
 // journalCall ends one recorded call: the token's use is noted, and the row — the slug the call names, kept
 // only when it is a slug by the one grammar, the key of the concept its read found, the status that went out
-// and the wall time — is written unless the call is the journal's own read.
-func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, name string, bundleQuery bool, target *string, r *http.Request, sw *statusWriter, start time.Time) {
+// and the wall time — is written unless the call is the journal's own read or its handler marked it.
+func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, name string, bundleQuery bool, target *string, unjournaled *bool, r *http.Request, sw *statusWriter, start time.Time) {
 	svc.TokenUsed(ctx, tok)
-	if r.Context().Value(journalMark{}) == true {
+	if *unjournaled || r.Context().Value(journalMark{}) == true {
 		return
 	}
 	slug := r.PathValue("slug")

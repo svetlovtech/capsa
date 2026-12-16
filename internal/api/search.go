@@ -22,6 +22,9 @@ const (
 	paramCreatedBefore = "created_before"
 	paramUpdatedAfter  = "updated_after"
 	paramUpdatedBefore = "updated_before"
+	// paramInspect marks a read as an inspection on the routes that take it: the GET of a concept and
+	// the search — a look, not a use.
+	paramInspect = "inspect"
 )
 
 // The search route as the playground reads it, and the /api/v1 shape of
@@ -110,6 +113,14 @@ func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request, door string)
 		respond(w, nil, err)
 		return nil, false
 	}
+	// inspect marks a search that is a look, not a use: not logged, no show counted, no row of the journal.
+	inspect, ok := queryInspect(w, r)
+	if !ok {
+		return nil, false
+	}
+	if inspect {
+		markUnjournaled(r)
+	}
 	// mode names the leg — vector or word; empty is the server's choice.
 	out, err := h.svc.Search(r.Context(), adminToken(r), &service.Query{
 		Door:          door,
@@ -125,6 +136,7 @@ func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request, door string)
 		CreatedBefore: before,
 		UpdatedAfter:  updatedAfter,
 		UpdatedBefore: updatedBefore,
+		Unlogged:      inspect,
 	})
 	if err != nil {
 		respond(w, nil, err)

@@ -142,7 +142,11 @@ the server's switch, and whose words are the switches as `/status` gives them
 («Default — on for the words, off for the vectors»); On; Off. The choice stays
 with the screen's last state. A search run again from the log runs with the
 reranker it was logged with, and the control follows it — On or Off — so the
-next search sends the same. One table a leg, never merged or sorted across:
+next search sends the same. **Inspect** is a switch of this page and of the
+reader's, one state for both, kept in the page's memory alone as the Journal's
+«Live» keeps its own: on, a search is asked with `inspect=true` — no show is
+counted and the query log keeps no row — and a badge says so; off, a search
+counts as it always did. One table a leg, never merged or sorted across:
 the legs' scores are not comparable.
 A table's head names the mode, the reranker and the latency, and says when the
 answer is a fallback or is flagged low confidence. A hit: its place, its score
@@ -254,7 +258,11 @@ another way has no line.
 
 **The reader and the editor** (`reader.jsx`). The body is drawn through a
 reading subset of CommonMark, as DOM nodes only; two headings or more earn a
-table of contents. «Raw file» is the verbatim content. Under the facts: the
+table of contents. «Raw file» is the verbatim content. Beside the two, **Inspect** — a
+look, not a use, for a cleanup of a bundle: on, the concept is asked with
+`inspect=true`, its reads stand as they are and no opening is counted, no row
+is written in the journal, and a badge says so; the switch is the Search page's
+own. Under the facts: the
 chunks (a number, a heading, a size, the model or «pending» — never the text,
 never the vector) and the versions, newest first. The compare of the versions
 answers what moved between two of them: a version chosen in the list is «from»
