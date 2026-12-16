@@ -317,7 +317,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(rpBorn, /Getting started/)
   assert.match(rpBorn, / · alpha · <time /)
   const rpNoAnswer = bundle.caption({ model: rpModel, k: 1, ended: false, counts: stepped.counts })
-  assert.match(rpNoAnswer, /<strong>No answer<\/strong><span class="mono">hybrid · 0 answered<\/span> · cli · <time /)
+  assert.match(rpNoAnswer, /<strong>No answer<\/strong><span class="mono">word and vector · 0 answered<\/span> · cli · <time /)
   assert.equal(bundle.caption({ model: rpModel, k: -1, ended: false, counts: stepped.counts }), '')
   assert.equal(bundle.caption({ model: rpModel, k: 1, ended: true, counts: { writes: 1, searches: 2 } }), '<p class="replay-caption is-end">The end of the window · 2 events · 1 writes · 2 searches</p>')
   // A query's text is on no event the Replay builds: the model reads the mode,

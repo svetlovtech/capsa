@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **adminui** — the Replay's frame at rest is the in-order one: at the top speed, where every comet is in flight and an event lands at once, a write whose comet landed after a later delete of its star left the star solid — the newest event a star has reached now wins a landing, and the frame is built again in order when the last comet lands. The end waits for the last landing — a Next on the last event, or a pause in its flight, said «N events · 0 writes» before its comet was down —, «Follow» goes off when reduced motion turns on, and a search's caption names its mode in the console's words («word», «vector», «word and vector»), never the log's.
 - **adminui** — a select and a button are targets of 24px or more whatever class rules them, and the label of a checkbox's or a radio's box stands at 24px while the box stays the browser's own: one base rule of `styles.css`, its number the token `--target-min`, pinned by a test of look. Before it the base picker of the regression cases and a window's choice stood at 22px and the words of a row in the list of what was not found at 20px (headless Chromium, 2026-12-15). A link in a sentence is exempt, at its line's height.
 
 ## [0.7.1] - 2026-12-15

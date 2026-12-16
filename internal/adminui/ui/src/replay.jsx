@@ -35,7 +35,7 @@ import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, NEVER, OPEN, TAIL_ALPHA, WARM, WRITE, captionOf, coreOf, endOf, flareOf, followOf, hitAt, lengthOf, nameOf, newEvents, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, turnOf, warmthOf } from './replay-field.js'
-import { HIT, applyEvent, hitAlpha, hitLife, hitStagger, loadReplay, newFrame, resetFrame } from './replay-data.js'
+import { HIT, endedOf, hitAlpha, hitLife, hitStagger, landEvent, loadReplay, newFrame, resetFrame } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -580,6 +580,9 @@ function useClock(model, reduced, paintRef, places) {
       follow: false,
       restTimer: 0,
       holdAt: 0,
+      // Whether a landing has been outrun: at rest, when the last comet
+      // lands, the frame is built again in order.
+      disordered: false,
       next: null,
       raf: 0,
       last: 0,
@@ -653,22 +656,26 @@ function useClock(model, reduced, paintRef, places) {
     if (e.star !== undefined) E.lit[e.star] = 1
     if (e.kind === 'search') reach(e, NEVER)
   }
-  // apply steps the frame by an event that has landed.
-  const apply = (e) => {
-    applyEvent(model, C.frame, e)
+  // apply lands an event at once — under reduced motion, or when no comet
+  // is free: the frame steps, and the star it reached is the newest landed.
+  const apply = (i, e) => {
+    landEvent(model, C.frame, e, i, E.landed)
     if (reduced) light(e)
   }
   // land ends a comet: the event steps when the comet carried it, and the
-  // star it reached flares — a birth grows, a write swells.
+  // star it reached flares — a birth grows, a write swells. A landing a
+  // later event of its star has outrun changes no star; its comet and its
+  // flare are kept, and the frame is set in order when the flights are over.
   const land = (j, now) => {
     const c = E.comets
     c.live[j] = 0
-    const e = events[c.event[j]]
-    apply(e)
+    const i = c.event[j]
+    const e = events[i]
+    if (landEvent(model, C.frame, e, i, E.landed)) C.disordered = true
     if (c.search[j]) return reach(e, now)
     if (c.star[j] < 0 || reduced) return
     E.flare.at[c.star[j]] = now
-    E.flare.kind[c.star[j]] = e.kind === 'delete' ? DELETE : model.born[c.star[j]] === c.event[j] ? BIRTH : WRITE
+    E.flare.kind[c.star[j]] = e.kind === 'delete' ? DELETE : model.born[c.star[j]] === i ? BIRTH : WRITE
   }
   // launch starts one comet of event i between two places: the actor's mark
   // — x, y in the canvas's pixels, and the actor (-1: nobody's) — and its
@@ -698,7 +705,7 @@ function useClock(model, reduced, paintRef, places) {
   // under reduced motion, where «Follow» is not.
   const followTo = (e) => {
     const engine = places.current.engine
-    if (!engine || !C.follow || !e) return
+    if (!engine || !C.follow || !e || reduced) return
     const frame = followOf(e, places.current.ends, places.current.core, places.current.star)
     if (frame) engine.frame(frame)
   }
@@ -732,18 +739,26 @@ function useClock(model, reduced, paintRef, places) {
     followTo(e)
     // A search's comet reaches the centre, and what it answered lights then.
     if (e.kind === 'search') {
-      if (reduced) return apply(e)
+      if (reduced) return apply(i, e)
       if (!launch(i, now, places.current.from(e), -1, true)) {
-        apply(e)
+        apply(i, e)
         reach(e, now)
       }
       return
     }
     if (reduced || (e.kind !== 'write' && e.kind !== 'delete')) {
-      apply(e)
+      apply(i, e)
       return
     }
-    if (!places.current.star(e.star) || !launch(i, now, places.current.from(e), e.star)) apply(e)
+    if (!places.current.star(e.star) || !launch(i, now, places.current.from(e), e.star)) apply(i, e)
+  }
+  // reorder builds the frame again in order after the last event begun, as
+  // the scrubber builds it: the clock is at rest and the flights are over.
+  // The glow of a star is by its last write, wherever its comet landed among
+  // the others.
+  const reorder = () => {
+    C.disordered = false
+    resetFrame(model, C.frame, C.k)
   }
   const step = (now) => {
     if (C.playing && C.next === null) C.next = now
@@ -762,6 +777,9 @@ function useClock(model, reduced, paintRef, places) {
       C.playing = false
       C.holdAt = now
     }
+    // At rest — a pause, the end — the frame is the in-order one: it is built
+    // again when the last comet lands.
+    if (C.disordered && !C.playing && live.indexOf(1) < 0) reorder()
     // The end has held: the clock is at rest, and a camera that followed the
     // action is back at the rest view.
     if (C.holdAt && now - C.holdAt >= HOLD_MS) {
@@ -826,6 +844,8 @@ function useClock(model, reduced, paintRef, places) {
     E.flare.kind.fill(0)
     E.hit.at.fill(NEVER)
     E.centre = NEVER
+    E.landed.fill(-1)
+    C.disordered = false
     resetFrame(model, C.frame, k)
     C.k = k
     C.centreKind = 0
@@ -841,6 +861,9 @@ function useClock(model, reduced, paintRef, places) {
   const landAll = (now) => {
     const live = E.comets.live
     for (let j = 0; j < live.length; j++) if (live[j]) land(j, now)
+    // The flights over: the frame is set in order before the next event
+    // begins.
+    if (C.disordered) reorder()
   }
 
   const toggle = () => {
@@ -933,8 +956,17 @@ function useClock(model, reduced, paintRef, places) {
       document.removeEventListener('visibilitychange', hidden)
     }
   }, [C])
-  // Under reduced motion the field never turns.
-  useEffect(() => still(), [reduced, C])
+  // Under reduced motion the field never turns, and nothing follows: «Follow»
+  // goes off with the change — the camera is back at the rest view at once
+  // and the return of a pause is forgotten.
+  useEffect(() => {
+    still()
+    if (reduced && C.follow) {
+      C.follow = false
+      back()
+      announce()
+    }
+  }, [reduced, C])
   useEffect(() => () => {
     if (C.raf) cancelAnimationFrame(C.raf)
     C.raf = 0
@@ -963,7 +995,7 @@ function useClock(model, reduced, paintRef, places) {
     setSpeed,
     follow,
     followOn: C.follow,
-    ended: !C.playing && events.length > 0 && C.k + 1 >= events.length,
+    ended: endedOf(events.length, C.playing, C.frame.k + 1, E.comets.live.indexOf(1) >= 0),
     wake,
   }
 }

@@ -219,9 +219,17 @@ test('an event in words: born, written, deleted, searched, no answer — a title
   assert.deepEqual(words(2), { verb: 'Born', what: 'c', who: '' }, 'written first in the window: born')
   assert.deepEqual(words(6), { verb: 'Written', what: 'b', who: '' }, 'written again: written')
   assert.deepEqual(words(3), { verb: 'Deleted', what: 'c', who: 'cli' })
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'hybrid · 3 answered', who: 'alpha' })
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'word and vector · 3 answered', who: 'alpha' }, 'the hybrid in the console’s words: both legs')
   m.events[5].results = 0
-  assert.deepEqual(words(5), { verb: 'No answer', what: 'hybrid · 0 answered', who: 'alpha' }, 'an empty answer')
+  assert.deepEqual(words(5), { verb: 'No answer', what: 'word and vector · 0 answered', who: 'alpha' }, 'an empty answer')
+  // The log's names are the console’s: `fts` is the word search, as the Search page names the leg.
+  m.events[5].results = 8
+  m.events[5].mode = 'fts'
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'word · 8 answered', who: 'alpha' })
+  m.events[5].mode = 'vector'
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'vector · 8 answered', who: 'alpha' })
+  m.events[5].mode = 'rerank'
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'rerank · 8 answered', who: 'alpha' }, 'a mode the console does not name is said as written')
   assert.deepEqual(words(4), { verb: 'bundle.import', what: '', who: '' }, 'a row of the feed is named by its kind')
   for (let i = 0; i < m.events.length; i++) assert.ok(!JSON.stringify(words(i)).includes(secret), `event ${i} says the query`)
   assert.equal(endOf(9, { writes: 3, searches: 2 }), 'The end of the window · 9 events · 3 writes · 2 searches')

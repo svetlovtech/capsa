@@ -39,6 +39,9 @@ export function newEvents(n, comets = COMETS) {
     hit: { at: new Float64Array(n).fill(NEVER), rank: new Uint16Array(n), of: new Uint16Array(n) },
     centre: NEVER,
     lit: new Uint8Array(n),
+    // The newest event that has landed on each star: a landing a later one
+    // has outrun changes no star (landEvent).
+    landed: new Int32Array(n).fill(-1),
     stars: { seen: new Uint8Array(n), hollow: new Uint8Array(n), grow: new Float32Array(n), glow: new Float32Array(n), warm: new Float32Array(n) },
   }
 }
@@ -78,11 +81,15 @@ export const nameOf = (speed) => (speed < 1 ? `one every ${count(Math.round(1 / 
 // captionOf is an event in words, for the line over the stage: what happened
 // — born, written, deleted, searched, or no answer to a search; a row of the
 // feed that is none of these is named by its kind —, to what (a concept's
-// title, or its path; a search's mode and how many it answered) and by whom
-// (an actor's name). The time is the event's own: the page writes it.
-// Identifiers alone — a query's text is on no event, and nothing here reads
-// one. i is the event's index in the window, born the event each star is
-// born at.
+// title, or its path; a search's mode in the console's words and how many it
+// answered) and by whom (an actor's name). The time is the event's own: the
+// page writes it. Identifiers alone — a query's text is on no event, and
+// nothing here reads one. i is the event's index in the window, born the
+// event each star is born at.
+// A search's mode as the Search page names its legs: the log's `fts` is the
+// word search, and the hybrid is both legs.
+const MODES = { fts: 'word', word: 'word', vector: 'vector', hybrid: 'word and vector' }
+const modeOf = (mode) => MODES[mode] || String(mode || '')
 export function captionOf(model, e, i) {
   const actor = e.actor >= 0 && model.actors ? model.actors[e.actor] : null
   const who = actor ? actor.name : ''
@@ -91,7 +98,7 @@ export function captionOf(model, e, i) {
     const born = model.born && i === model.born[e.star]
     return { verb: e.kind === 'delete' ? 'Deleted' : born ? 'Born' : 'Written', what: (node && (node.title || node.path)) || e.path || '', who }
   }
-  if (e.kind === 'search') return { verb: e.results ? 'Searched' : 'No answer', what: [e.mode, `${e.results} answered`].filter(Boolean).join(' · '), who }
+  if (e.kind === 'search') return { verb: e.results ? 'Searched' : 'No answer', what: [modeOf(e.mode), `${e.results} answered`].filter(Boolean).join(' · '), who }
   return { verb: e.feed || e.kind, what: e.path || '', who }
 }
 

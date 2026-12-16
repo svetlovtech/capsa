@@ -1289,13 +1289,24 @@ page's thread and nothing is painted at rest.
   whole.
 - The end holds: when the last event lands the frame stays two seconds with its glow
   cooling, and the caption says «The end of the window · N events · M writes · K
-  searches». Play at the end starts over.
+  searches». Play at the end starts over. The end waits for the last landing: a Next on
+  the last event, or a pause in its flight, says the event in words until its comet is
+  down — under reduced motion, where an event lands at once, at once.
+- The frame at rest is the in-order one, as the scrubber builds it. At the top speed,
+  where the 96 comets are all in flight, an event lands at once; a write whose comet
+  lands after a later delete of its star changes no star — the star stays hollow — and
+  the frame is built again in order when the last comet lands. The comets and the flares
+  are kept.
 - «Follow», beside «Turn», is the engine's alone and off by default: on, the camera
   glides to each event's star with its neighbourhood — as a star opened is framed,
   without the reader — and a search frames the centre; it returns to the rest view
   when the play ends or a pause lasts two seconds. The glide is the engine's own,
   700 ms. Under reduced motion the toggle is not there, and nothing follows; on the
-  still's field it is not there either.
+  still's field it is not there either. When the preference turns on while it follows,
+  it goes off: the camera is back at the rest view and the return of a pause is
+  forgotten.
+- A search is said in the console's words — «Searched · word · 8 answered», «vector»,
+  and «word and vector» for the hybrid — never in the log's names.
 - No model is called and no embeddings are read. A query's text is never kept by
   the screen and never drawn.
 - A search is placed by the bundle's id, since that is what a logged search names;

@@ -213,12 +213,17 @@ export function resetFrame(model, frame, k) {
   return frame
 }
 
-export function applyEvent(model, frame, e) {
+// applyEvent steps the frame forward by one event. outrun — a later event of
+// the star has landed already, as at the top speed, where an event that finds
+// no comet free lands at once — counts the event and leaves the star to that
+// later one: a write landing after its star's delete does not make it solid.
+export function applyEvent(model, frame, e, outrun = false) {
   const { counts } = frame
   frame.k++
   if (e.kind === 'write') {
     counts.writes++
     frame.visible[e.star] = 1
+    if (outrun) return
     frame.version[e.star] = e.version || frame.version[e.star]
     frame.written[e.star] = frame.k
     frame.hollow[e.star] = 0
@@ -230,6 +235,27 @@ export function applyEvent(model, frame, e) {
     if (!e.results) counts.empty++
   }
 }
+
+// landEvent is the frame's step by event i as its comet lands: the newest
+// event a star has reached wins. landed is, for each star, the newest event
+// that has landed on it (-1: none); a landing that a later event of its star
+// has outrun counts and changes no star, and says so. While comets fly the
+// frame is the landed events' — at rest it is built again in order
+// (resetFrame), so the glow of a star is by its last write as the scrubber
+// shows it.
+export function landEvent(model, frame, e, i, landed) {
+  const s = e.star
+  const outrun = s !== undefined && landed[s] > i
+  if (s !== undefined && landed[s] < i) landed[s] = i
+  applyEvent(model, frame, e, outrun)
+  return outrun
+}
+
+// The Replay has ended — its caption is the window's summary — when the clock
+// stands still after the last event, the frame has taken every event and no
+// comet is in flight: a Next on the last event waits for its landing. Under
+// reduced motion an event lands at once, so nothing waits.
+export const endedOf = (events, playing, applied, flying) => !playing && events > 0 && applied >= events && !flying
 
 // A search's light on a star its row kept: the row lights in its order, each
 // this long after the one before; the first is the brightest and the longest,
