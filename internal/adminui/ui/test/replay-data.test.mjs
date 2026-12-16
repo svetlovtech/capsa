@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CONSOLE, GONE, HIT, NO_ACTOR, applyEvent, buildReplay, endedOf, frameAt, hitAlpha, hitLife, hitStagger, landEvent, newFrame, resetFrame } from '../src/replay-data.js'
+import { CONSOLE, GONE, HIT, NO_ACTOR, applyEvent, buildReplay, endedOf, frameAt, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, newFrame, resetFrame } from '../src/replay-data.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -251,6 +251,17 @@ test('the window has ended when the clock stands still after its last event and 
   assert.equal(endedOf(1, false, 1, true), false, 'the frame complete, a comet still flying')
   assert.equal(endedOf(1, false, 1, false), true, 'landed')
   assert.equal(endedOf(1, false, 0, false), false, 'the last event begun and not landed')
+})
+
+test('the end holds from the landing of its last event — by a play or by a Next on it; a scrub to the last event holds nothing, and a comet in flight keeps it waiting', () => {
+  assert.equal(holdsOf(1, 0, true, false, false), true, 'a play at the end, the last comet down')
+  assert.equal(holdsOf(1, 0, true, false, true), false, 'a play at the end, the last comet in flight')
+  assert.equal(holdsOf(1, 0, false, true, false), true, 'a Next on the only event, its comet down: the camera that followed goes home')
+  assert.equal(holdsOf(1, 0, false, true, true), false, 'a Next on the only event, its comet in flight')
+  assert.equal(holdsOf(1, 0, false, false, false), false, 'the scrubber at the only event: the camera stays')
+  assert.equal(holdsOf(9, 8, false, true, false), true, 'a Next on the last of nine')
+  assert.equal(holdsOf(9, 7, false, true, false), false, 'a Next on the eighth: no end yet')
+  assert.equal(holdsOf(0, -1, false, false, false), false, 'an empty window holds nothing')
 })
 
 test('a search lights its row in order: the first is the brightest and the longest, and a row lights within a moment', () => {

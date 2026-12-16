@@ -230,6 +230,17 @@ test('an event in words: born, written, deleted, searched, no answer — a title
   assert.deepEqual(words(5), { verb: 'Searched', what: 'vector · 8 answered', who: 'alpha' })
   m.events[5].mode = 'rerank'
   assert.deepEqual(words(5), { verb: 'Searched', what: 'rerank · 8 answered', who: 'alpha' }, 'a mode the console does not name is said as written')
+  // A reranker ordered the answer: the suffix is no leg, and the words are the base mode's.
+  m.events[5].mode = 'fts+rerank'
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'word · 8 answered', who: 'alpha' })
+  m.events[5].mode = 'vector+rerank'
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'vector · 8 answered', who: 'alpha' })
+  m.events[5].mode = 'hybrid+rerank'
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'word and vector · 8 answered', who: 'alpha' })
+  m.events[5].mode = 'rerank+rerank'
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'rerank+rerank · 8 answered', who: 'alpha' }, 'a base the console does not name is said as written')
+  m.events[5].mode = ''
+  assert.deepEqual(words(5), { verb: 'Searched', what: '8 answered', who: 'alpha' }, 'no mode: the count alone')
   assert.deepEqual(words(4), { verb: 'bundle.import', what: '', who: '' }, 'a row of the feed is named by its kind')
   for (let i = 0; i < m.events.length; i++) assert.ok(!JSON.stringify(words(i)).includes(secret), `event ${i} says the query`)
   assert.equal(endOf(9, { writes: 3, searches: 2 }), 'The end of the window · 9 events · 3 writes · 2 searches')

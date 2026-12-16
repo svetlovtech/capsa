@@ -35,7 +35,7 @@ import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, NEVER, OPEN, TAIL_ALPHA, WARM, WRITE, captionOf, coreOf, endOf, flareOf, followOf, hitAt, lengthOf, nameOf, newEvents, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, turnOf, warmthOf } from './replay-field.js'
-import { HIT, endedOf, hitAlpha, hitLife, hitStagger, landEvent, loadReplay, newFrame, resetFrame } from './replay-data.js'
+import { HIT, endedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, resetFrame } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -577,9 +577,12 @@ function useClock(model, reduced, paintRef, places) {
       speed: speedsOf(model.events.length)[1],
       // Whether the camera follows the action («Follow»), when it last went
       // back to the rest view on a pause, and when the end began to hold.
+      // lastBegun: the last event was begun by a Next — the end holds from its
+      // landing, as it does when a play reached it; a scrub holds nothing.
       follow: false,
       restTimer: 0,
       holdAt: 0,
+      lastBegun: false,
       // Whether a landing was out of order — a later event, whatever its
       // star, landed before it: at rest, when the last comet lands, the frame
       // is built again in order.
@@ -734,6 +737,7 @@ function useClock(model, reduced, paintRef, places) {
     clearTimeout(C.restTimer)
     C.restTimer = 0
     C.holdAt = 0
+    C.lastBegun = false
   }
   // begin starts an event: its comet leaves, or the event lands at once —
   // under reduced motion, when no comet is free, or when it has nowhere to go.
@@ -776,9 +780,11 @@ function useClock(model, reduced, paintRef, places) {
     const live = E.comets.live
     for (let j = 0; j < live.length; j++) if (live[j] && now >= E.comets.end[j]) land(j, now)
     // The end of the events pauses, once the last comet has landed, and the
-    // frame holds its two seconds with its glow cooling.
-    if (C.playing && C.k + 1 >= events.length && live.indexOf(1) < 0) {
+    // frame holds its two seconds with its glow cooling — reached by a play
+    // or by a Next on the last event, never by a scrub.
+    if (holdsOf(events.length, C.k, C.playing, C.lastBegun, live.indexOf(1) >= 0)) {
       C.playing = false
+      C.lastBegun = false
       C.holdAt = now
     }
     // At rest — a pause, the end — the frame is the in-order one: it is built
@@ -899,6 +905,8 @@ function useClock(model, reduced, paintRef, places) {
     unhold()
     C.playing = false
     C.k++
+    // The last event, begun here: the end holds once its comet is down.
+    C.lastBegun = C.k + 1 >= events.length
     begin(C.k, performance.now())
     wake()
   }
@@ -971,9 +979,13 @@ function useClock(model, reduced, paintRef, places) {
       announce()
     }
   }, [reduced, C])
+  // A clock that goes takes its pause's return with it: left, the timer would
+  // read the next engine and frame it, the next clock following nothing.
   useEffect(() => () => {
     if (C.raf) cancelAnimationFrame(C.raf)
     C.raf = 0
+    clearTimeout(C.restTimer)
+    C.restTimer = 0
   }, [C])
 
   return {
@@ -1331,6 +1343,9 @@ function Replay({ slug, admin }) {
       engine?.dispose()
       scene.current = null
       clock0.C.follow = false // the camera that followed was the engine's
+      // A pause's return would read the engine that comes next: forgotten.
+      clearTimeout(clock0.C.restTimer)
+      clock0.C.restTimer = 0
       setLoading(false)
       setPhase(null)
       setTurn({ pressed: false, can: false })

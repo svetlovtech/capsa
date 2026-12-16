@@ -87,9 +87,13 @@ export const nameOf = (speed) => (speed < 1 ? `one every ${count(Math.round(1 / 
 // nothing here reads one. i is the event's index in the window, born the
 // event each star is born at.
 // A search's mode as the Search page names its legs: the log's `fts` is the
-// word search, and the hybrid is both legs.
+// word search, and the hybrid is both legs. A reranker's suffix (`+rerank`)
+// says who ordered the answer, not a leg: the words are the base mode's.
 const MODES = { fts: 'word', word: 'word', vector: 'vector', hybrid: 'word and vector' }
-const modeOf = (mode) => MODES[mode] || String(mode || '')
+const modeOf = (mode) => {
+  const asWritten = String(mode || '')
+  return MODES[asWritten.split('+')[0]] || asWritten
+}
 export function captionOf(model, e, i) {
   const actor = e.actor >= 0 && model.actors ? model.actors[e.actor] : null
   const who = actor ? actor.name : ''

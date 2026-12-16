@@ -1312,7 +1312,10 @@ page's thread and nothing is painted at rest.
   cooling, and the caption says «The end of the window · N events · M writes · K
   searches». Play at the end starts over. The end waits for the last landing: a Next on
   the last event, or a pause in its flight, says the event in words until its comet is
-  down — under reduced motion, where an event lands at once, at once.
+  down — under reduced motion, where an event lands at once, at once. A Next on the
+  last event ends the window as a play does: the hold begins at its landing, and a
+  camera that followed goes home. A scrub to the last event holds nothing — its frame
+  is the scrubber's, and the camera stays.
 - The frame at rest is the in-order one, as the scrubber builds it. At the top speed,
   where the 96 comets are all in flight, an event lands at once; a write or a delete
   whose comet lands after a later event of its star changes no star — the star stays
@@ -1322,13 +1325,15 @@ page's thread and nothing is painted at rest.
 - «Follow», beside «Turn», is the engine's alone and off by default: on, the camera
   glides to each event's star with its neighbourhood — as a star opened is framed,
   without the reader — and a search frames the centre; it returns to the rest view
-  when the play ends or a pause lasts two seconds. The glide is the engine's own,
-  700 ms. Under reduced motion the toggle is not there, and nothing follows; on the
-  still's field it is not there either. When the preference turns on while it follows,
-  it goes off: the camera is back at the rest view and the return of a pause is
-  forgotten.
+  when the play ends — by a Next on the last event too — or a pause lasts two seconds.
+  A clock that is replaced takes its pending return with it: nothing reframes the
+  engine that comes next. The glide is the engine's own, 700 ms. Under reduced motion
+  the toggle is not there, and nothing follows; on the still's field it is not there
+  either. When the preference turns on while it follows, it goes off: the camera is
+  back at the rest view and the return of a pause is forgotten.
 - A search is said in the console's words — «Searched · word · 8 answered», «vector»,
-  and «word and vector» for the hybrid — never in the log's names.
+  and «word and vector» for the hybrid — never in the log's names; a reranker's
+  `+rerank` says who ordered the answer and is no leg — the words are the base mode's.
 - No model is called and no embeddings are read. A query's text is never kept by
   the screen and never drawn.
 - A search is placed by the bundle's id, since that is what a logged search names;

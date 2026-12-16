@@ -263,6 +263,16 @@ export function landEvent(model, frame, e, i, landed) {
 // reduced motion an event lands at once, so nothing waits.
 export const endedOf = (events, playing, applied, flying) => !playing && events > 0 && applied >= events && !flying
 
+// The end holds — the frame stays its two seconds with its glow cooling, and
+// a camera that followed the action goes back to the rest view — from the
+// landing of the last event, whether the clock's play reached it or a Next
+// began it: a Next on the last event ends the window as a play does, and a
+// camera left on its star would stay there. A scrubber's frame is the
+// scrubber's and holds nothing; k is the clock's event. While the last comet
+// flies the end waits — under reduced motion, where an event lands at once,
+// at once.
+export const holdsOf = (events, k, playing, begun, flying) => events > 0 && k + 1 >= events && (playing || begun) && !flying
+
 // A search's light on a star its row kept: the row lights in its order, each
 // this long after the one before; the first is the brightest and the longest,
 // and a row lights wholly within a moment whatever its size.
