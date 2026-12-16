@@ -3,6 +3,7 @@ package storetest
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,6 +25,7 @@ func Trash(t *testing.T, newStore Factory) {
 	})
 	t.Run("a write of a path in the trash makes it live", func(t *testing.T) { aWriteOfAPathInTheTrashMakesItLive(t, newStore) })
 	t.Run("a Task in the trash is in no listing and no claim", func(t *testing.T) { aTaskInTheTrashIsInNoListingAndNoClaim(t, newStore) })
+	t.Run("a mark is written on no note in the trash", func(t *testing.T) { aMarkIsWrittenOnNoNoteInTheTrash(t, newStore) })
 }
 
 // putInTheTrash puts the concepts of the bundle an import gave, less the paths named, in the trash through the prune: one
@@ -271,4 +273,28 @@ func aTaskInTheTrashIsInNoListingAndNoClaim(t *testing.T, newStore Factory) {
 	_, has, err := r.GetTaskLease(ctx, made.ID)
 	require.NoError(t, err)
 	assert.False(t, has, "a task in the trash has no lease to read")
+}
+
+// A mark is written on no note in the trash: the note answers as an unknown one to the mark, as a deleted one did
+// before the trash kept it, and no row is written.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aMarkIsWrittenOnNoNoteInTheTrash(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	note, _ := writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "policy/refunds")
+	_, err := r.UpsertConceptIn(ctx, taskConcept(b.ID, "tasks/live", okf.TaskOpen, "a task"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	mark := func(version int) error {
+		return r.SetReviewMark(ctx, &store.ReviewMark{BundleID: b.ID, Path: "policy/refunds", Version: version, Mark: store.ReviewMarkConfirmed,
+			Digest: store.ReviewDigest(nil), MarkedBy: "admin:ada", MarkedAt: time.Date(2026, 12, 15, 6, 30, 0, 0, time.UTC)},
+			store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewSeen})
+	}
+
+	putInTheTrash(t, r, b, "tasks/live")
+
+	rows := len(reviewAuditRows(t, r))
+	assert.ErrorIs(t, mark(note.Version), store.ErrNotFound, "a note in the trash is an unknown one to a mark")
+	assert.Len(t, reviewAuditRows(t, r), rows, "and the mark writes no row")
 }
