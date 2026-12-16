@@ -17,7 +17,7 @@ import (
 // one input is one answer.
 const (
 	nearestFloor = `SET LOCAL pg_trgm.similarity_threshold = 0.5`
-	nearestSQL   = `SELECT c.path, similarity(c.path, $1) FROM concepts c WHERE c.bundle_id = $2 AND c.path % $1` +
+	nearestSQL   = `SELECT c.path, similarity(c.path, $1) FROM concepts c WHERE c.bundle_id = $2 AND c.deleted_at IS NULL AND c.path % $1` +
 		` ORDER BY similarity(c.path, $1) DESC, c.path LIMIT $3`
 )
 

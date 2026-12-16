@@ -1,12 +1,14 @@
 package postgres
 
 import (
+	"encoding/json"
 	"io/fs"
 	"testing"
 	"testing/fstest"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
@@ -71,4 +73,64 @@ func TestTheLedgerBringsTheTrashColumnToADatabaseFromBeforeIt(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT deleted_at IS NULL FROM concepts WHERE key = 'trash/a.md'`).Scan(&live))
 	require.True(t, live, "a concept written before the column is live")
 	require.Equal(t, 1, rowsOf(t, db, "concepts"), "the migration wrote no row and took none")
+}
+
+// A concept in the trash is hidden from every read: a read by key answers ErrNotFound, as an unknown one, and a
+// listing, the word search, the links and the neighbours carry it no more; the others stand. The column is set by
+// hand: no door puts a concept in the trash yet.
+func TestATrashedConceptIsHiddenFromTheReads(t *testing.T) {
+	db := testdb.NewPG(t).DB(t)
+	for _, extension := range []string{VectorExt, TextSearchExt} {
+		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		require.NoError(t, err)
+	}
+	s, err := New(t.Context(), db)
+	require.NoError(t, err)
+	ctx := t.Context()
+	b, err := s.UpsertBundle(ctx, "trash", "trash", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	kept := trashConcept(t, s, b, "kept", "a zither kept\n")
+	gone := trashConcept(t, s, b, "gone", "a xylophone gone\n", store.LinkInput{Kind: "link", Path: "kept"})
+	filter := &store.Filter{BundleID: b.ID}
+	hits, err := s.SearchFTS(ctx, "xylophone", filter, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1, "the word search finds the concept while it is live")
+
+	trashed, err := db.ExecContext(ctx, `UPDATE concepts SET deleted_at = now() WHERE bundle_id = $1 AND id = $2`, b.ID, gone.ID)
+	require.NoError(t, err)
+	moved, err := trashed.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, moved, "one concept went to the trash")
+
+	_, err = s.GetConcept(ctx, b.ID, "gone")
+	require.ErrorIs(t, err, store.ErrNotFound, "a trashed concept answers as an unknown one")
+	listed, err := s.ListConcepts(ctx, "trash", "", true)
+	require.NoError(t, err)
+	require.Len(t, listed, 1, "the listing carries the live concept alone")
+	require.Equal(t, kept.Path, listed[0].Path)
+	hits, err = s.SearchFTS(ctx, "xylophone", filter, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits, "the word search carries no chunk of a trashed concept")
+	n, err := s.CountLinks(ctx, b.ID)
+	require.NoError(t, err)
+	require.Zero(t, n, "a link of a trashed source is not counted")
+	// The live concept's neighbours: the link the trashed concept made to it is not one.
+	neighbours, err := s.ListNeighbors(ctx, kept.ID)
+	require.NoError(t, err)
+	require.Empty(t, neighbours, "a trashed concept is nobody's neighbour")
+	_, err = s.GetConcept(ctx, b.ID, "kept")
+	require.NoError(t, err, "the other concept stands")
+}
+
+// trashConcept stores one live concept of the bundle, its links with it, and answers what the store read back.
+func trashConcept(t *testing.T, s *Store, b *store.Bundle, path, content string, links ...store.LinkInput) *store.Concept {
+	t.Helper()
+	// The store chunks nothing: the concept's content is its one chunk, as a write of the service carries it.
+	chunks := []store.ChunkInput{{Ord: 0, Heading: path, Text: content}}
+	_, err := s.UpsertConceptIn(t.Context(), &store.Concept{BundleID: b.ID, Path: path, Type: "Note", Status: "stable",
+		Content: content, ContentHash: path}, b, "trash-test", store.WriteOptions{Links: links, Chunks: chunks})
+	require.NoError(t, err)
+	c, err := s.GetConcept(t.Context(), b.ID, path)
+	require.NoError(t, err)
+	return c
 }

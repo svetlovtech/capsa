@@ -37,6 +37,10 @@ type conceptData struct {
 }
 
 // conceptColumns is what every read of one concept selects, in scanConcept's order.
+//
+// The trash's one predicate is `deleted_at IS NULL`, under whichever alias a statement names the concept: every
+// read of the store stands under it, so a concept in the trash answers as an unknown one. The writes do not: a
+// write reads what stands under the key, and makes a trashed concept live again.
 const conceptColumns = `c.id, c.bundle_id, c.path, c.type, c.status, c.version, c.content_hash, c.rank, c.data, c.created_at, c.updated_at`
 
 // querier is what a statement asks of: the pool, or the transaction of a write.
@@ -135,7 +139,7 @@ func (s *Store) GetConceptOf(ctx context.Context, b *store.Bundle, path string) 
 
 // conceptByKey reads one concept by its key, its tags with it: they are in its row. One that is not there is ErrNotFound.
 func (s *Store) conceptByKey(ctx context.Context, key string) (*store.Concept, error) {
-	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1`, key).Scan)
+	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1 AND c.deleted_at IS NULL`, key).Scan)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, store.ErrNotFound

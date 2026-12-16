@@ -675,7 +675,7 @@ func writeLinks(ctx context.Context, tx *sql.Tx, id int64, slug string, links []
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO links (src_id, dst_id, kind)
-		SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target`, id, targets, kinds)
+		SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target AND t.deleted_at IS NULL`, id, targets, kinds)
 	return mapErr(err)
 }
 

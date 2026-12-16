@@ -31,8 +31,8 @@ var reviewEdgeKinds = []string{okf.EdgeLink, okf.EdgeSource, okf.EdgeResource}
 // a concept that is gone stands in no row of concepts. The join is one step deep, so a cycle ends by construction.
 const reviewJoinSQL = `FROM concepts n
 	CROSS JOIN LATERAL (SELECT DISTINCT l.dst_id FROM links l WHERE l.src_id = n.id AND l.kind = ANY($1::text[])) t
-	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2
-	WHERE n.bundle_id = $3 AND n.status = ANY($4::text[]) AND n.type <> $2 AND n.id <> s.id`
+	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2 AND s.deleted_at IS NULL
+	WHERE n.bundle_id = $3 AND n.deleted_at IS NULL AND n.status = ANY($4::text[]) AND n.type <> $2 AND n.id <> s.id`
 
 // reviewCandidatesSQL names, once, the candidates of a base: the join aggregated, one row a note with the
 // sources that changed as a mark keeps them.

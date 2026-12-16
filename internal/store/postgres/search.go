@@ -233,7 +233,7 @@ func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, a
 const (
 	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
 	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, `
-	hitFrom = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id`
+	hitFrom = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id AND c.deleted_at IS NULL`
 )
 
 // hits runs the statement, whose last column is the score, and reads one hit a row.

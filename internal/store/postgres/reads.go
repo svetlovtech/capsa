@@ -223,7 +223,7 @@ func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limi
 		// would hold of its first arm alone.
 		conds = append(conds, `(`+cursorCond(q, after, expr, stamp, bind(slug+"/"+after.Path), bind)+`)`)
 	}
-	query = `SELECT ` + readsListingColumns + ` FROM concepts c LEFT JOIN concept_reads r ON r.concept_id = c.id WHERE ` +
+	query = `SELECT ` + readsListingColumns + ` FROM concepts c LEFT JOIN concept_reads r ON r.concept_id = c.id WHERE c.deleted_at IS NULL AND ` +
 		strings.Join(conds, ` AND `) + fmt.Sprintf(` ORDER BY %s%s%s, c.key LIMIT %d`, expr, way, nulls, limit)
 	return query, args
 }

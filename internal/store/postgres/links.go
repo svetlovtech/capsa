@@ -24,9 +24,9 @@ func (s *Store) ListNeighbors(ctx context.Context, conceptID int64) ([]store.Nei
 	// One statement over the two directions, each on its own index: the primary key of links serves the edges that
 	// leave, links_to_concept the edges that reach.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT n.path, l.kind, true AS out FROM links l JOIN concepts n ON n.id = l.dst_id WHERE l.src_id = $1
+		SELECT n.path, l.kind, true AS out FROM links l JOIN concepts n ON n.id = l.dst_id WHERE l.src_id = $1 AND n.deleted_at IS NULL
 		UNION ALL
-		SELECT n.path, l.kind, false AS out FROM links l JOIN concepts n ON n.id = l.src_id WHERE l.dst_id = $1
+		SELECT n.path, l.kind, false AS out FROM links l JOIN concepts n ON n.id = l.src_id WHERE l.dst_id = $1 AND n.deleted_at IS NULL
 		ORDER BY path, kind, out`, conceptID)
 	if err != nil {
 		return nil, fmt.Errorf("list neighbors: %w", mapErr(err))
@@ -55,7 +55,7 @@ func (s *Store) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]store.
 		FROM links l
 		JOIN concepts s ON s.id = l.src_id
 		JOIN concepts d ON d.id = l.dst_id
-		WHERE l.src_id = ANY($1::bigint[]) AND l.kind = $2
+		WHERE l.src_id = ANY($1::bigint[]) AND l.kind = $2 AND s.deleted_at IS NULL AND d.deleted_at IS NULL
 		ORDER BY s.path, d.path`, conceptIDs, dependsOnKind)
 	if err != nil {
 		return nil, fmt.Errorf("list dependencies: %w", mapErr(err))
@@ -76,7 +76,7 @@ func (s *Store) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]store.
 func (s *Store) CountLinks(ctx context.Context, bundleID string) (int, error) {
 	var n int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM links l JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = $1`, bundleID).Scan(&n)
+		SELECT count(*) FROM links l JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = $1 AND c.deleted_at IS NULL`, bundleID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count links: %w", mapErr(err))
 	}
@@ -187,7 +187,7 @@ func (s *Store) RelinkTo(ctx context.Context, src store.RelinkSource, links []st
 			return nil
 		}
 		made, err := tx.ExecContext(ctx, `INSERT INTO links (src_id, dst_id, kind)
-			SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target`, id, targets, kinds)
+			SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target AND t.deleted_at IS NULL`, id, targets, kinds)
 		n, err := rowsMoved(made, err)
 		if err != nil {
 			return err

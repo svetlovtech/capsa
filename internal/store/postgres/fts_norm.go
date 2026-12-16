@@ -43,7 +43,7 @@ const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDE
 // another rule's: their concept, ordinal, heading and text.
 const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'heading', ''), k.text
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id
-	WHERE c.id = ANY($1::bigint[]) AND (k.text_norm IS NULL OR k.norm_rule <> $2)
+	WHERE c.id = ANY($1::bigint[]) AND c.deleted_at IS NULL AND (k.text_norm IS NULL OR k.norm_rule <> $2)
 	ORDER BY c.key, k.ord`
 
 // setTextNormSQL is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
