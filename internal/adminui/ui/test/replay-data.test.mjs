@@ -204,6 +204,46 @@ test('a landing a later event of its star has outrun changes no star: at the top
   assert.deepEqual([...f.written], [...frameAt(m, 2).written])
 })
 
+test('a landing after a later event is out of order whatever the later event\'s star: a write outrun by a feed row has its star\'s last write at the write once the frame is built in order', () => {
+  const m = { nodes: [{ path: 'a', title: 'A', version: 1 }], events: [{ kind: 'write', star: 0, version: 2 }, { kind: 'row' }], born: Int32Array.of(0) }
+  const f = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  // The write's comet is in flight; the feed row after it finds no comet free
+  // and lands at once — first, so its landing is in order.
+  assert.equal(landEvent(m, f, m.events[1], 1, landed), false)
+  // The write lands after the row: its star is written, at the row's step.
+  assert.equal(landEvent(m, f, m.events[0], 0, landed), true)
+  assert.equal(f.written[0], 1)
+  // At rest the frame is built again in order: the star's last write is the write's own event.
+  resetFrame(m, f, 1)
+  assert.equal(f.written[0], 0)
+  assert.deepEqual([...f.written], [...frameAt(m, 1).written])
+})
+
+test('a delete a later write of its star has outrun changes no star: the star stays written — as in order', () => {
+  const m = { nodes: [{ path: 'a', title: 'A', version: 1 }], events: [{ kind: 'write', star: 0, version: 2 }, { kind: 'delete', star: 0 }, { kind: 'write', star: 0, version: 4 }], born: Int32Array.of(0) }
+  // Stepped as they land, without the rule, the late delete hollows the star.
+  const plain = newFrame(m)
+  for (const i of [0, 2, 1]) applyEvent(m, plain, m.events[i])
+  assert.equal(plain.hollow[0], 1)
+  // The rule: the delete's comet is in flight; the write after it lands at once.
+  const f = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  assert.equal(landEvent(m, f, m.events[0], 0, landed), false)
+  assert.equal(landEvent(m, f, m.events[2], 2, landed), false)
+  assert.equal(f.version[0], 4)
+  // The delete lands after the write: it counts and leaves the star written.
+  assert.equal(landEvent(m, f, m.events[1], 1, landed), true)
+  assert.equal(f.hollow[0], 0, 'written, as in order')
+  assert.equal(f.visible[0], 1)
+  assert.equal(f.version[0], 4)
+  assert.equal(landed[0], 2, 'the newest event landed stands')
+  assert.equal(f.k, 2, 'three events stepped')
+  resetFrame(m, f, 2)
+  assert.deepEqual([...f.written], [...frameAt(m, 2).written])
+  assert.equal(f.hollow[0], 0)
+})
+
 test('the window has ended when the clock stands still after its last event and nothing is in flight; a Next on the last event waits for its landing, and under reduced motion nothing waits', () => {
   assert.equal(endedOf(0, false, 0, false), false, 'an empty window never ends')
   assert.equal(endedOf(3, true, 3, false), false, 'still playing')

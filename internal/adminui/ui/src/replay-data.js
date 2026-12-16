@@ -215,8 +215,10 @@ export function resetFrame(model, frame, k) {
 
 // applyEvent steps the frame forward by one event. outrun — a later event of
 // the star has landed already, as at the top speed, where an event that finds
-// no comet free lands at once — counts the event and leaves the star to that
-// later one: a write landing after its star's delete does not make it solid.
+// no comet free lands at once — counts the event and changes no star: a write
+// landing after its star's delete does not make it solid, and a delete landing
+// after a later write does not hollow it. The newest event a star has reached
+// wins a landing.
 export function applyEvent(model, frame, e, outrun = false) {
   const { counts } = frame
   frame.k++
@@ -228,6 +230,7 @@ export function applyEvent(model, frame, e, outrun = false) {
     frame.written[e.star] = frame.k
     frame.hollow[e.star] = 0
   } else if (e.kind === 'delete') {
+    if (outrun) return
     frame.written[e.star] = frame.k
     frame.hollow[e.star] = 1
   } else if (e.kind === 'search') {
@@ -236,19 +239,22 @@ export function applyEvent(model, frame, e, outrun = false) {
   }
 }
 
-// landEvent is the frame's step by event i as its comet lands: the newest
-// event a star has reached wins. landed is, for each star, the newest event
-// that has landed on it (-1: none); a landing that a later event of its star
-// has outrun counts and changes no star, and says so. While comets fly the
-// frame is the landed events' — at rest it is built again in order
-// (resetFrame), so the glow of a star is by its last write as the scrubber
-// shows it.
+// landEvent is the frame's step by event i as its comet lands, and says
+// whether the landing was out of order. landed is, for each star, the newest
+// event that has landed on it (-1: none); a landing that a later event of its
+// star has outrun counts and changes no star. The landing is out of order when
+// the frame had stepped past its event — a later one landed first, of its star
+// or of none: a feed row's, a search's — whatever the star: the event of a
+// star's last write (written) is then a step of the landed events, not the
+// event's own. While comets fly the frame is the landed events'; at rest it is
+// built again in order (resetFrame), so the glow of a star is by its last
+// write as the scrubber shows it.
 export function landEvent(model, frame, e, i, landed) {
   const s = e.star
   const outrun = s !== undefined && landed[s] > i
   if (s !== undefined && landed[s] < i) landed[s] = i
   applyEvent(model, frame, e, outrun)
-  return outrun
+  return i < frame.k
 }
 
 // The Replay has ended — its caption is the window's summary — when the clock

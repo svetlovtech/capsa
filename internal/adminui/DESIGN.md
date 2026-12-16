@@ -1314,10 +1314,11 @@ page's thread and nothing is painted at rest.
   the last event, or a pause in its flight, says the event in words until its comet is
   down — under reduced motion, where an event lands at once, at once.
 - The frame at rest is the in-order one, as the scrubber builds it. At the top speed,
-  where the 96 comets are all in flight, an event lands at once; a write whose comet
-  lands after a later delete of its star changes no star — the star stays hollow — and
-  the frame is built again in order when the last comet lands. The comets and the flares
-  are kept.
+  where the 96 comets are all in flight, an event lands at once; a write or a delete
+  whose comet lands after a later event of its star changes no star — the star stays
+  hollow, or written — and a landing after any later event, a feed row's too, is out
+  of order: the frame is built again in order, in one pass, when the last comet lands
+  at rest. The comets and the flares are kept.
 - «Follow», beside «Turn», is the engine's alone and off by default: on, the camera
   glides to each event's star with its neighbourhood — as a star opened is framed,
   without the reader — and a search frames the centre; it returns to the rest view

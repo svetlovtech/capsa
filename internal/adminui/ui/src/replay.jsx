@@ -580,8 +580,9 @@ function useClock(model, reduced, paintRef, places) {
       follow: false,
       restTimer: 0,
       holdAt: 0,
-      // Whether a landing has been outrun: at rest, when the last comet
-      // lands, the frame is built again in order.
+      // Whether a landing was out of order — a later event, whatever its
+      // star, landed before it: at rest, when the last comet lands, the frame
+      // is built again in order.
       disordered: false,
       next: null,
       raf: 0,
@@ -658,14 +659,16 @@ function useClock(model, reduced, paintRef, places) {
   }
   // apply lands an event at once — under reduced motion, or when no comet
   // is free: the frame steps, and the star it reached is the newest landed.
+  // It is the newest event begun, so its landing is never out of order.
   const apply = (i, e) => {
     landEvent(model, C.frame, e, i, E.landed)
     if (reduced) light(e)
   }
   // land ends a comet: the event steps when the comet carried it, and the
-  // star it reached flares — a birth grows, a write swells. A landing a
-  // later event of its star has outrun changes no star; its comet and its
-  // flare are kept, and the frame is set in order when the flights are over.
+  // star it reached flares — a birth grows, a write swells. A landing out of
+  // order — a later event landed first, of its star or of none — changes no
+  // star when a later event of the star has outrun it; its comet and its flare
+  // are kept, and the frame is set in order when the flights are over.
   const land = (j, now) => {
     const c = E.comets
     c.live[j] = 0
@@ -753,9 +756,10 @@ function useClock(model, reduced, paintRef, places) {
     if (!places.current.star(e.star) || !launch(i, now, places.current.from(e), e.star)) apply(i, e)
   }
   // reorder builds the frame again in order after the last event begun, as
-  // the scrubber builds it: the clock is at rest and the flights are over.
-  // The glow of a star is by its last write, wherever its comet landed among
-  // the others.
+  // the scrubber builds it — one pass, at rest only: the clock stands still
+  // and the flights are over. The glow of a star is by its last write, and the
+  // event of that write is its own, wherever the comets landed among the
+  // others.
   const reorder = () => {
     C.disordered = false
     resetFrame(model, C.frame, C.k)
