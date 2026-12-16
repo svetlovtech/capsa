@@ -132,12 +132,12 @@ type movedOnRead struct {
 	moved bool
 }
 
-func (s *movedOnRead) GetConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
+func (s *movedOnRead) GetConceptOf(ctx context.Context, b *store.Bundle, _ string) (*store.Concept, error) {
 	return s.atRead(ctx, b)
 }
 
 // StoredConceptOf is a write's pre-read: the move happens there, as at the read it stands beside.
-func (s *movedOnRead) StoredConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
+func (s *movedOnRead) StoredConceptOf(ctx context.Context, b *store.Bundle, _ string) (*store.Concept, error) {
 	return s.atRead(ctx, b)
 }
 
