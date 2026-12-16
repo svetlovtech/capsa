@@ -16,7 +16,7 @@ import (
 const insufficientPrivilege = "42501"
 
 // searchTables are the tables whose statistics the plans of the two searches read. chunks and concepts
-// are the ranking's join and order (hitFrom above); bundles carries the prefilter's restriction, tags
+// are the ranking's join and order (rankedFrom in search.go); bundles carries the prefilter's restriction, tags
 // and concept_tags its frontmatter and tag conditions — the tables the plan tests name. Nothing
 // outside the searches reads them by their statistics: the audit's, the tokens' and the sessions'
 // plans are none of a search's.
