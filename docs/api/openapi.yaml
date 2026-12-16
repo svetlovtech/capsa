@@ -513,6 +513,10 @@ paths:
                       properties:
                         path:
                           type: string
+                        title:
+                          type: string
+                        type:
+                          type: string
                         kind:
                           type: string
                         out:
@@ -795,6 +799,10 @@ paths:
                       type: object
                       properties:
                         path:
+                          type: string
+                        title:
+                          type: string
+                        type:
                           type: string
                         kind:
                           type: string
@@ -2168,6 +2176,10 @@ paths:
                           properties:
                             path:
                               type: string
+                            title:
+                              type: string
+                            type:
+                              type: string
                             kind:
                               type: string
                             out:
@@ -2326,6 +2338,10 @@ paths:
                           type: object
                           properties:
                             path:
+                              type: string
+                            title:
+                              type: string
+                            type:
                               type: string
                             kind:
                               type: string
@@ -2489,6 +2505,10 @@ paths:
                           type: object
                           properties:
                             path:
+                              type: string
+                            title:
+                              type: string
+                            type:
                               type: string
                             kind:
                               type: string
