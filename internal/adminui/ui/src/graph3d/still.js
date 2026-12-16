@@ -6,6 +6,8 @@
 // The layout is the house's own, in the module worker; a still only projects.
 import { TAU, clamp, drawStar, hueOf, radiusOf, starPaint } from '../stars.js'
 import { FOV, VIEW_ELEVATION, ballOf, framedDistance, limitsOf, project, scaleOf } from './view.js'
+import { skyOf, skyPaint } from './sky.js'
+import { COVER, COVER_HEAD, COVER_LINE, COVER_WAY, TAIL_ALPHA, coverOf } from '../replay-field.js'
 
 export const STAR = 1.2 // a star's radius on the canvas, as a multiple of the flat Map's: the engine's own figure
 export const FINE = 0.6 // a still is a miniature: its stars are finer than the view's are on a canvas of the same height
@@ -123,16 +125,22 @@ const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name
 // painted), `hollow` (a deleted star, as drawStar draws it), `grow` (the
 // radius's multiplier; the halo's reach follows it) and `glow` (the halo's
 // alpha's multiplier). Without them the paint is the same, to the count.
+//
+// `cover` is a cover's mark, the Replay's own on a card of its gallery: the
+// base's name — its sky is painted under the stars where no ground is given,
+// and three comets' strokes are drawn over them (replay-field.js, coverOf) —
+// or `true`, the strokes alone. Without it nothing of a cover is drawn.
 export function paintStill(ctx, g) {
   const { nodes, ends, screen, fit, width, height } = g
   if (!(width > 0) || !(height > 0)) return
   const dpr = g.dpr || 1
-  const { seen, hollow, grow, glow } = g
+  const { seen, hollow, grow, glow, cover } = g
   const paint = starPaint(ctx)
   const ink = tokenOf(ctx.canvas, '--poster-ink')
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.globalAlpha = 1
   if (g.ground) ctx.drawImage(g.ground, 0, 0, width, height)
+  else if (cover && cover !== true) skyPaint(ctx, width, height, skyOf(cover), tokenOf(ctx.canvas, '--poster'), parseFloat(tokenOf(ctx.canvas, '--sky-light-l')) || 0)
   else {
     ctx.fillStyle = tokenOf(ctx.canvas, '--poster')
     ctx.fillRect(0, 0, width, height)
@@ -186,6 +194,37 @@ export function paintStill(ctx, g) {
     if (!(r > 0)) continue
     ctx.globalAlpha = dimOf(screen[o + 3])
     drawStar(ctx, nodes[i], screen[o], screen[o + 1], r, paint, Boolean(hollow && hollow[i]))
+  }
+  // A cover's comets, over the stars: each a line from where it left fading
+  // toward its head, and the head — on its way to its star, which stays seen.
+  if (cover && nodes.length) {
+    const strokes = coverOf(screen, nodes.length, width, height, skyOf(cover === true ? '' : cover).hue)
+    ctx.lineCap = 'round'
+    ctx.lineWidth = COVER_LINE
+    ctx.globalAlpha = 1
+    for (let j = 0; j < COVER; j++) {
+      const tx = strokes.to[2 * j]
+      const ty = strokes.to[2 * j + 1]
+      if (tx < 0) continue
+      const fx = strokes.from[2 * j]
+      const fy = strokes.from[2 * j + 1]
+      const hx = fx + (tx - fx) * COVER_WAY
+      const hy = fy + (ty - fy) * COVER_WAY
+      const colour = paint.colour(paint.light.stable, paint.chroma, strokes.hue[j]).slice(0, -1)
+      const line = ctx.createLinearGradient(fx, fy, hx, hy)
+      line.addColorStop(0, `${colour} / 0)`)
+      line.addColorStop(1, `${colour} / ${TAIL_ALPHA})`)
+      ctx.strokeStyle = line
+      ctx.beginPath()
+      ctx.moveTo(fx, fy)
+      ctx.lineTo(hx, hy)
+      ctx.stroke()
+      ctx.fillStyle = `${colour} / 1)`
+      ctx.beginPath()
+      ctx.arc(hx, hy, COVER_HEAD, 0, TAU)
+      ctx.fill()
+    }
+    ctx.lineCap = 'butt'
   }
   ctx.globalAlpha = 1
 }
