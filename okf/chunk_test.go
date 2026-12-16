@@ -1,6 +1,12 @@
 package okf
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -78,6 +84,66 @@ func TestChunkBodyCRLF(t *testing.T) {
 	require.Len(t, chunks, 1, "packed while under Min")
 	assert.Equal(t, "H", chunks[0].Heading)
 	assert.Equal(t, "First.\n\n## Sub\nSecond.", chunks[0].Text, "line endings are normalised, no carriage return is left")
+}
+
+// Every line end is read as a line feed before anything is cut: a CRLF, a return doubled or tripled before
+// its line feed — one pair at a time left the first of three on its line — and a lone carriage return, the
+// break of a body written on an old Mac or by a tool that writes bare returns. No chunk carries a carriage
+// return, and a body gives the chunks its own shape gives with a line feed in place of every line end.
+func TestChunkBodyLoneCarriageReturn(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []Chunk
+	}{
+		{
+			name: "a return tripled before its line feed",
+			body: "0\r\r\r\n0",
+			want: []Chunk{{Ord: 0, Text: "0\n\n\n0"}},
+		},
+		{
+			name: "the line breaks of an old Mac",
+			body: "# H\r\rFirst.\r\r## Sub\r\rSecond.\r",
+			want: []Chunk{{Ord: 0, Heading: "H", Text: "First.\n\n## Sub\nSecond."}},
+		},
+		{
+			name: "a return doubled before its line feed",
+			body: "# H\r\r\n\r\r\nFirst.\r\r\n",
+			want: []Chunk{{Ord: 0, Heading: "H", Text: "First."}},
+		},
+		{
+			name: "returns before the first heading",
+			body: "\r\r# H\r\rFirst.\r",
+			want: []Chunk{{Ord: 0, Heading: "H", Text: "First."}},
+		},
+		{
+			name: "line feeds and returns together",
+			body: "First.\r\n\r# H\r\nSecond.\r\n",
+			want: []Chunk{{Ord: 0, Text: "First.\n\n# H\nSecond."}},
+		},
+		{
+			name: "a return before the spaces at the end of a heading's line",
+			body: "First.\n\n# H\r \n\nSecond.\n",
+			want: []Chunk{{Ord: 0, Text: "First.\n\n# H\nSecond."}},
+		},
+		{
+			name: "a return before the closing hashes of a heading",
+			body: "First.\n\n# H\r #\n\nSecond.\n",
+			want: []Chunk{{Ord: 0, Text: "First.\n\n# H\n#\n\nSecond."}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chunks := ChunkBody(tt.body, DefaultChunkOptions())
+			assert.Equal(t, tt.want, chunks)
+			for i, c := range chunks {
+				assert.NotContains(t, c.Heading, "\r", "chunk %d's heading", i)
+				assert.NotContains(t, c.Text, "\r", "chunk %d's text", i)
+			}
+			feeds := strings.ReplaceAll(strings.ReplaceAll(tt.body, "\r\n", "\n"), "\r", "\n")
+			assert.Equal(t, ChunkBody(feeds, DefaultChunkOptions()), chunks, "every line end reads as a line feed")
+		})
+	}
 }
 
 func TestChunkBodyTildeFence(t *testing.T) {
@@ -251,4 +317,45 @@ func TestOutlineFindAll(t *testing.T) {
 	i, ok := o.Find("Notes")
 	require.True(t, ok)
 	assert.Equal(t, 2, i, "Find is the first, in document order")
+}
+
+type smokeChunkPin struct {
+	chunks int
+	digest string
+}
+
+// smokeChunkPins are the chunks of the smoke bundle's three concepts as the chunker cut them when they were
+// pinned: none of the three carries a carriage return, so a change in how a line end is read must leave their
+// chunks the same bytes. A digest is over every chunk's heading, a line feed and its text, in order.
+var smokeChunkPins = map[string]smokeChunkPin{
+	"deploys.md":            {chunks: 1, digest: "d88d58c1e1f7bf787c9a9dfd63b9e46e4efbc29f9eb440168faf73913b2826fc"},
+	"harbor-lighthouse.md":  {chunks: 1, digest: "e48635057ff8cca759d6d54689f4865767e8817cb36c9ec6bda01e178af62f00"},
+	"telemetry-pipeline.md": {chunks: 1, digest: "79f735e90d47df1c67eac0693e78ea2b38bd9ac3eb0f6717e0980dd9f3f88214"},
+}
+
+// The service chunks a concept's body, the frontmatter off: the smoke bundle's three files are read and cut
+// that way and held to their pins — a body with no carriage return is cut as it always was.
+func TestChunkBodySmokeBundleUnchanged(t *testing.T) {
+	for _, name := range slices.Sorted(maps.Keys(smokeChunkPins)) {
+		t.Run(name, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "testdata", "smoke", "concepts", name))
+			require.NoError(t, err)
+			concept, err := ParseConcept(strings.TrimSuffix(name, ".md"), "", raw)
+			require.NoError(t, err)
+			chunks := ChunkBody(concept.Body, DefaultChunkOptions())
+			require.Len(t, chunks, smokeChunkPins[name].chunks)
+			assert.Equal(t, smokeChunkPins[name].digest, chunkDigest(chunks))
+		})
+	}
+}
+
+// chunkDigest sums what the chunker answers: each chunk's heading, a line feed and its text, one after another.
+func chunkDigest(chunks []Chunk) string {
+	sum := sha256.New()
+	for _, c := range chunks {
+		sum.Write([]byte(c.Heading))
+		sum.Write([]byte{'\n'})
+		sum.Write([]byte(c.Text))
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
