@@ -15,11 +15,11 @@ import (
 func Changes(t *testing.T, newStore Factory) {
 	t.Helper()
 
-	// The kinds the feed shows are one list — twenty, each once — and a whole bundle's actions are changes
+	// The kinds the feed shows are one list — twenty-one, each once — and a whole bundle's actions are changes
 	// too, with no path. Two documents state the number in words (docs/mcp.md §6 and §6a).
 	t.Run("the feed's kinds are one list", func(t *testing.T) {
 		kinds := store.ChangeKinds()
-		require.Len(t, kinds, 20)
+		require.Len(t, kinds, 21)
 		seen := make(map[string]bool, len(kinds))
 		for _, kind := range kinds {
 			assert.False(t, seen[kind], "%s is listed once", kind)

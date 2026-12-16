@@ -10,8 +10,6 @@ const (
 	ActionConceptEdit      = "concept.edit"
 	ActionConceptDeprecate = "concept.deprecate"
 	ActionConceptDelete    = "concept.delete"
-	// ActionConceptRestore is a concept brought back from the trash. It is an action of the audit log alone: the
-	// feed's kinds do not carry it — a document that is not the store's states their number.
 	ActionConceptRestore = "concept.restore"
 
 	ActionTaskCreate   = "task.create"
@@ -66,6 +64,10 @@ const (
 // feature is gone or back for every agent of the installation, and its data
 // stays — a change an agent reading the feed is told of.
 //
+// `concept.restore` is a concept brought back from the trash. The feed shows
+// it as it shows the delete: a client that took the delete away fetches the
+// concept again, and an export since a cursor writes its file.
+//
 // `bundle.migrate` is a base's move out of the home into a database of its
 // own. Its row stands in both logs under one number — the home's next — and
 // carries identifiers and counts alone.
@@ -79,7 +81,7 @@ const (
 // mark's row named an episode — a thing no request reads any more — not a
 // path: the row stays in the database, out of the feed.
 var changeActions = []string{
-	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete,
+	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder,
 	ActionSkillPut, ActionSkillReplaceFiles,

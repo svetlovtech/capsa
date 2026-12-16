@@ -132,3 +132,43 @@ func TestServicePutsAConceptInTheTrash(t *testing.T) {
 	require.NoError(t, err)
 	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", "tasks/t"), store.ErrLeaseHeld)
 }
+
+// A concept brought back is a row of the feed, as its delete is: a mirror that consumed the delete writes the
+// restored file again from an export since its cursor.
+func TestExportSinceWritesAConceptBroughtBack(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	files := map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	err = f.svc.TrashConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+
+	// A mirror as it stands after the delete, and the head it consumed up to.
+	mirror := t.TempDir()
+	_, err = f.svc.ExportBundle(t.Context(), "kb", mirror, false)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(mirror, notePath(1)+".md"))
+	head, err := f.svc.FeedHead(t.Context(), "kb")
+	require.NoError(t, err)
+
+	_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+
+	page, err := f.svc.Changes(t.Context(), writer, &head, "kb", 0)
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 1, "the restore is a change of the feed")
+	assert.Equal(t, store.ActionConceptRestore, page.Changes[0].Kind)
+	assert.Equal(t, notePath(1), page.Changes[0].Path)
+
+	d, err := f.svc.ExportBundleSince(t.Context(), "kb", mirror, head, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.Changed, "one concept: the one brought back")
+	assert.Equal(t, 2, d.Written, "its file and index.md, which lists it again")
+	assert.Zero(t, d.Removed)
+	body, err := os.ReadFile(filepath.Join(mirror, notePath(1)+".md"))
+	require.NoError(t, err, "the restored file is written again")
+	assert.Equal(t, noteAt(1), string(body))
+}
+

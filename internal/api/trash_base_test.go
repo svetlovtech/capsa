@@ -53,8 +53,8 @@ func TestTheDeleteAndTheRestoreWriteABaseOfItsOwn(t *testing.T) {
 	assert.EqualValues(t, 2, back.obj()["version"])
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, V1Prefix+"/bundles/own/concepts/notes/one", full, "").status)
 
-	// The base's own log carries the delete in its feed since the cursor below it; the restore is an action of
-	// the audit log alone, and both rows stand in the audit.
+	// The base's own log carries the delete and the restore in its feed since the cursor below it, and both rows
+	// stand in the audit.
 	page, err := svc.Changes(ctx, tok, &head, "own", 0)
 	require.NoError(t, err)
 	var kinds []string
@@ -63,7 +63,7 @@ func TestTheDeleteAndTheRestoreWriteABaseOfItsOwn(t *testing.T) {
 			kinds = append(kinds, c.Kind)
 		}
 	}
-	assert.Equal(t, []string{store.ActionConceptDelete}, kinds)
+	assert.Equal(t, []string{store.ActionConceptDelete, store.ActionConceptRestore}, kinds)
 	// The audit over the logs of the whole installation, from the beginning of every log.
 	zero := int64(0)
 	audit, err := svc.AuditCursor(ctx, &zero, "", 100)
