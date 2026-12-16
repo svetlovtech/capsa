@@ -27,6 +27,12 @@ func Trash(t *testing.T, newStore Factory) {
 	t.Run("a Task in the trash is in no listing and no claim", func(t *testing.T) { aTaskInTheTrashIsInNoListingAndNoClaim(t, newStore) })
 	t.Run("a mark is written on no note in the trash", func(t *testing.T) { aMarkIsWrittenOnNoNoteInTheTrash(t, newStore) })
 	t.Run("a concept in the trash is no neighbour", func(t *testing.T) { aConceptInTheTrashIsNoNeighbour(t, newStore) })
+	t.Run("the graph draws no edge to a concept in the trash", func(t *testing.T) {
+		theGraphDrawsNoEdgeToAConceptInTheTrash(t, newStore)
+	})
+	t.Run("a concept in the trash waits for no normalised words", func(t *testing.T) {
+		aConceptInTheTrashWaitsForNoNormalisedWords(t, newStore)
+	})
 	t.Run("a delete puts one concept in the trash, under its version and its lease", func(t *testing.T) {
 		aDeletePutsOneConceptInTheTrash(t, newStore)
 	})
@@ -403,4 +409,67 @@ func aConceptInTheTrashIsNoNeighbour(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	assert.Empty(t, rows, "and is in no page of the links")
 	assert.Zero(t, total, "the page's count names the live links alone")
+}
+
+// The graph draws no edge to a concept in the trash: the link is stored still, and is drawn again when the concept
+// is brought back.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theGraphDrawsNoEdgeToAConceptInTheTrash(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "policy/gone")
+	writeNote(t, r, b, "policy/live", theLink("policy/gone"))
+	_, links, _, err := r.BundleGraph(ctx, b.ID, store.GraphOptions{})
+	require.NoError(t, err)
+	require.Len(t, links, 1, "the edge is drawn before the delete")
+
+	putInTheTrash(t, r, b)
+
+	_, links, _, err = r.BundleGraph(ctx, b.ID, store.GraphOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, links, "no edge reaches a concept in the trash")
+
+	_, err = restore(t, r, b, "policy/gone")
+	require.NoError(t, err)
+	_, links, _, err = r.BundleGraph(ctx, b.ID, store.GraphOptions{})
+	require.NoError(t, err)
+	assert.Len(t, links, 1, "and the stored edge is drawn again")
+}
+
+// A concept in the trash waits for no normalised words: a chunk of its own that has none is counted by neither the
+// store's readiness nor the count, as the fill passes it by — and is counted again when the concept is brought
+// back, until the fill makes it.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aConceptInTheTrashWaitsForNoNormalisedWords(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	seedConcept(t, r, b, &concept{path: "old/one", chunks: []store.ChunkInput{{Heading: "Заголовок", Text: "Архив журналов обновляется"}}})
+	r.SetNormalisedWords(true)
+	waiting, err := r.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, waiting, "written before the setting: the chunk waits")
+
+	_, err = r.TrashConcept(ctx, b.ID, "old/one", store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+
+	waiting, err = r.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, waiting, "a concept in the trash is not counted")
+
+	_, err = restore(t, r, b, "old/one")
+	require.NoError(t, err)
+	waiting, err = r.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, waiting, "and is counted again when it is brought back")
+	made, _, more, err := r.FillTextNorm(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, 1, made)
+	assert.False(t, more, "one concept was all that waited")
+	waiting, err = r.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, waiting)
 }
