@@ -36,7 +36,8 @@ func storedUnderKey(ctx context.Context, q querier, key string) (c *store.Concep
 
 // liveAgain is the one statement that brings a concept back from the trash: the column is cleared and the version
 // grows by one, under the version the read saw; a live lease on it refuses, whoever holds it. Its row, its chunks,
-// its links and its near edges stand as they were. Nothing written — the concept moved on since the read — answers
+// its links and its near edges stand as they were. It writes no version row: the caller writes the one of the
+// version the concept is brought back to (writeVersionRow), in the same transaction. Nothing written — the concept moved on since the read — answers
 // errWriteAgain, a write's round to take again; a refused lease, ErrLeaseHeld.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
@@ -79,7 +80,8 @@ func liveAgain(ctx context.Context, tx *sql.Tx, stored *store.Concept, o store.W
 // one, and the audit row stands last in the same transaction — a refused row takes the restore back with it. The
 // row's detail carries identifiers and flags alone. A path that is not in the trash answers ErrNotFound, as an
 // unknown one; a path that is live again — a write took it after the delete — answers the write's conflict, with
-// the version it stands at. A live lease on it refuses, whoever holds it. The concept is answered as it stands.
+// the version it stands at. A live lease on it refuses, whoever holds it. The concept is answered as it stands, read
+// under the restore's own lock: nothing is asked of the database after the commit.
 func (s *Store) RestoreConcept(ctx context.Context, bundleID, path string, audit store.AuditRow) (*store.Concept, error) {
 	slug, err := s.bundleSlugByID(ctx, bundleID)
 	if err != nil {
@@ -88,6 +90,7 @@ func (s *Store) RestoreConcept(ctx context.Context, bundleID, path string, audit
 	key := slug + "/" + path
 	o := store.WriteOptions{AnyLeaseRefuses: true}
 	var last error
+	var out *store.Concept
 	for range writeRounds {
 		err = s.transact(ctx, func(tx *sql.Tx) error {
 			// The write's side of a base's move: a base moved answers ErrMoved and nothing is restored in the old.
@@ -107,15 +110,35 @@ func (s *Store) RestoreConcept(ctx context.Context, bundleID, path string, audit
 			case held:
 				return store.ErrLeaseHeld
 			}
+			version := stored.Version + 1
 			if err := liveAgain(ctx, tx, stored, o); err != nil {
+				return fmt.Errorf("%s: %w", opRestore, err)
+			}
+			// The version the concept is brought back to has its row, as a changed write's does: the content as it
+			// stands, under the restore's actor — an import's when the version it stands on was one, so the retention
+			// keeps the version the concept stands at and an import still knows what it wrote.
+			imported := false
+			if err := tx.QueryRowContext(ctx, `SELECT imported FROM versions WHERE concept_id = $1 AND version = $2`, stored.ID, stored.Version).Scan(&imported); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%s: %w", opRestore, mapErr(err))
+			}
+			if err := writeVersionRow(ctx, tx, stored.ID, version, audit.Actor, imported, stored); err != nil {
 				return fmt.Errorf("%s: %w", opRestore, err)
 			}
 			detail := maps.Clone(audit.Extra)
 			if detail == nil {
 				detail = map[string]any{}
 			}
-			detail["restored"], detail[detailChanged], detail["version"] = true, true, stored.Version+1
-			return auditRow(ctx, tx, audit, &store.Bundle{ID: bundleID, Slug: slug}, path, detail)
+			detail["restored"], detail[detailChanged], detail["version"] = true, true, version
+			if err := auditRow(ctx, tx, audit, &store.Bundle{ID: bundleID, Slug: slug}, path, detail); err != nil {
+				return err
+			}
+			// The concept as the statements left it, read under the lock the restore holds until the commit.
+			if err := tx.QueryRowContext(ctx, `SELECT updated_at FROM concepts WHERE id = $1`, stored.ID).Scan(&stored.UpdatedAt); err != nil {
+				return fmt.Errorf("%s: %w", opRestore, mapErr(err))
+			}
+			stored.UpdatedAt, stored.Version, stored.Trashed = utc(stored.UpdatedAt), version, false
+			out = stored
+			return nil
 		})
 		if !errors.Is(err, errWriteAgain) && !race(err) {
 			break
@@ -134,11 +157,8 @@ func (s *Store) RestoreConcept(ctx context.Context, bundleID, path string, audit
 		}
 		return nil, err
 	}
-	c, err := s.conceptByKey(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", opRestore, err)
-	}
-	return c, nil
+	s.wakeFeed()
+	return out, nil
 }
 
 // opTrash is the operation every error of a delete carries.

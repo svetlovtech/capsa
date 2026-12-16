@@ -247,6 +247,10 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			if err := liveAgain(ctx, tx, stored, o); err != nil {
 				return res, read, err
 			}
+			// The version it is brought back to has its row, as a changed write's does.
+			if err := writeVersionRow(ctx, tx, stored.ID, stored.Version+1, actor, o.Imported, c); err != nil {
+				return res, read, err
+			}
 			id = stored.ID
 		default:
 			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.writeRule()); err != nil {
@@ -493,12 +497,20 @@ func writeUnder(ctx context.Context, tx *sql.Tx, id int64, slug string, version 
 	if err := writeTags(ctx, tx, id, c.Tags); err != nil {
 		return fmt.Errorf("upsert concept: %w", err)
 	}
+	return writeVersionRow(ctx, tx, id, version, actor, o.Imported, c)
+}
+
+// writeVersionRow is the concept's version as a row: its content and hash under a number, the actor that made it and
+// whether an import wrote it. Every write that moves a concept to a version writes the row — a version the concept
+// stands at with no row of its own is read as one it never had, and the retention keeps none of a concept whose
+// newest row stands below its version.
+func writeVersionRow(ctx context.Context, tx *sql.Tx, id int64, version int, actor string, imported bool, c *store.Concept) error {
 	data, err := json.Marshal(versionData{Content: c.Content, ContentHash: c.ContentHash}) //nolint:errchkjson // strings
 	if err != nil {
 		return fmt.Errorf("upsert concept: %w", err)
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO versions (concept_id, version, actor, imported, data, created_at)
-		VALUES ($1, $2, $3, $4, $5::jsonb, now())`, id, version, actor, o.Imported, data)
+		VALUES ($1, $2, $3, $4, $5::jsonb, now())`, id, version, actor, imported, data)
 	if err != nil {
 		return fmt.Errorf("upsert concept: %w", mapErr(err))
 	}

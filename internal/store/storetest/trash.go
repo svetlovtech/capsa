@@ -221,7 +221,16 @@ func theRestoreBringsAConceptBack(t *testing.T, newStore Factory) {
 	assert.EqualValues(t, 1, n, "its link stands")
 	versions, err := r.ListVersions(ctx, back.ID)
 	require.NoError(t, err)
-	assert.Len(t, versions, 1, "its versions show again")
+	numbers := make([]int, 0, len(versions))
+	for _, v := range versions {
+		numbers = append(numbers, v.Version)
+	}
+	assert.ElementsMatch(t, []int{1, 2}, numbers, "its versions show again, with the one it is brought back to")
+	// The version the concept stands at is read by its number, as every version a write makes is: the retention
+	// keeps it, where a version with no row left the concept with none.
+	stood, err := r.GetVersion(ctx, back.ID, 2)
+	require.NoError(t, err)
+	assert.Equal(t, c.Content, stood.Content)
 
 	entries, err := r.AuditAfter(ctx, 0, 100)
 	require.NoError(t, err)
