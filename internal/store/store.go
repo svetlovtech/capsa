@@ -98,6 +98,11 @@ type Store interface {
 	// similarity must stand above a floor. n at or below zero, and an empty path, answer none.
 	NearestPaths(ctx context.Context, bundleID, path string, n int) ([]NearPath, error)
 	DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (gone, kept int64, err error)
+	// RestoreConcept brings a concept back from the trash: deleted_at is cleared, the version grows by one, and
+	// the audit row is the request's last entry. A path that is not in the trash — an unknown one — is
+	// ErrNotFound; a path that is live again answers VersionConflictError; a live lease on it, ErrLeaseHeld. An
+	// unknown bundle is ErrNotFound too.
+	RestoreConcept(ctx context.Context, bundleID, path string, audit AuditRow) (*Concept, error)
 	MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error)
 	UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error)
 	UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error)

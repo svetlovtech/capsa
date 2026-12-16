@@ -230,7 +230,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			id, b = made, bundle
 		case stored.ContentHash == c.ContentHash && o.ExpectedVersion > 0 && read < o.ExpectedVersion:
 			return res, read, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
-		case stored.ContentHash == c.ContentHash:
+		case stored.ContentHash == c.ContentHash && !stored.Trashed:
 			// Unchanged, at or past the version the caller read: nothing is written but the row.
 			if o.Audit != nil {
 				if err := auditRow(ctx, tx, *o.Audit, b, c.Path, writeDetail(o, false, false, read, c.ContentHash)); err != nil {
@@ -241,6 +241,13 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			return res, read, nil
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
 			return res, read, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+		case stored.Trashed && stored.ContentHash == c.ContentHash:
+			// A write of what a concept in the trash holds makes it live again: the version grows, the chunks,
+			// the links and the near edges stand as they were, and the row is written as of a changed write.
+			if err := liveAgain(ctx, tx, stored, o); err != nil {
+				return res, read, err
+			}
+			id = stored.ID
 		default:
 			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.writeRule()); err != nil {
 				return res, read, err
@@ -424,7 +431,9 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	// A task whose file names no rank keeps the stored one, and takes its created_at when it has none. A concept of
 	// another type carries no rank, whatever it carried as a task.
 	args := []any{c.Type, c.Status, c.ContentHash, stored.Version + 1, key, raw, isTask, rank, stored.CreatedAt.UnixMilli(), stored.ID, stored.Version}
+	// A changed write of a path in the trash makes the concept live again: the column is cleared with the rest.
 	query := `UPDATE concepts SET type = $1, status = $2, content_hash = $3, version = $4, near_queued = $5, updated_at = now(), data = $6::jsonb,
+		deleted_at = NULL,
 		rank = CASE WHEN NOT $7 THEN NULL WHEN $8::bigint IS NOT NULL THEN $8::bigint ELSE COALESCE(rank, $9::bigint) END
 		WHERE id = $10 AND version = $11`
 	rule, token, guarded := leaseRule(o, len(args)+1)
@@ -537,14 +546,12 @@ type chunkRow struct {
 	heading, text string
 }
 
-// readStored reads the concept under the key with its chunks. A concept that is not there is nil, not an error.
+// readStored reads the concept under the key with its chunks, in the trash or live: a write reads what stands,
+// and a path in the trash becomes live again. A concept that is not there is nil, not an error.
 func readStored(ctx context.Context, q querier, key string) (*store.Concept, []chunkRow, error) {
-	c, err := scanConcept(q.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1`, key).Scan)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, mapErr(err)
+	c, _, _, err := storedUnderKey(ctx, q, key)
+	if err != nil || c == nil {
+		return nil, nil, err
 	}
 	rows, err := q.QueryContext(ctx, `SELECT ord, text, data->>'heading' FROM chunks WHERE concept_id = $1 ORDER BY ord`, c.ID)
 	if err != nil {

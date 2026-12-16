@@ -10,6 +10,9 @@ const (
 	ActionConceptEdit      = "concept.edit"
 	ActionConceptDeprecate = "concept.deprecate"
 	ActionConceptDelete    = "concept.delete"
+	// ActionConceptRestore is a concept brought back from the trash. It is an action of the audit log alone: the
+	// feed's kinds do not carry it — a document that is not the store's states their number.
+	ActionConceptRestore = "concept.restore"
 
 	ActionTaskCreate   = "task.create"
 	ActionTaskClaim    = "task.claim"

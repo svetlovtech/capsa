@@ -1,0 +1,269 @@
+package storetest
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// Trash is the suite of the trash: a delete hides a concept and takes nothing, every read skips it, a restore
+// brings it back, and a write of its path makes it live again. The prune is the door that trashes: a test seeds
+// through it and asserts through the reads.
+func Trash(t *testing.T, newStore Factory) {
+	t.Helper()
+
+	t.Run("the prune puts a concept in the trash", func(t *testing.T) { thePrunePutsAConceptInTheTrash(t, newStore) })
+	t.Run("the restore brings a concept back", func(t *testing.T) { theRestoreBringsAConceptBack(t, newStore) })
+	t.Run("a restore of a path that is live again is the write's conflict", func(t *testing.T) {
+		aRestoreOfALivePathIsTheWritesConflict(t, newStore)
+	})
+	t.Run("a write of a path in the trash makes it live", func(t *testing.T) { aWriteOfAPathInTheTrashMakesItLive(t, newStore) })
+	t.Run("a Task in the trash is in no listing and no claim", func(t *testing.T) { aTaskInTheTrashIsInNoListingAndNoClaim(t, newStore) })
+}
+
+// trash puts the concepts of the bundle an import gave, less the paths named, in the trash through the prune: one
+// audit row each.
+func trash(t *testing.T, r store.Store, b *store.Bundle, paths ...string) {
+	t.Helper()
+	audit := store.AuditRow{Actor: "cli:import", Action: store.ActionConceptDelete}
+	gone, kept, err := r.DeleteConceptsNotIn(t.Context(), b.ID, paths, &audit)
+	require.NoError(t, err)
+	require.Positive(t, gone, "something went to the trash")
+	require.Zero(t, kept)
+}
+
+// restore is the restore as the service asks it: an audit row of its own.
+func restore(t *testing.T, r store.Store, b *store.Bundle, path string) (*store.Concept, error) {
+	t.Helper()
+	audit := store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptRestore}
+	return r.RestoreConcept(t.Context(), b.ID, path, audit)
+}
+
+// theRestoreAction is the audit row of a restore among the entries: nil when none.
+func theRestoreAction(entries []store.AuditEntry, path string) *store.AuditEntry {
+	for i := range entries {
+		if entries[i].Action == store.ActionConceptRestore && entries[i].Path == path {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+// The prune puts a concept in the trash: it answers as an unknown one from then on, its versions show none, and
+// it is of no later prune — neither a candidate again, nor a concept an import gave — while the others stand.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func thePrunePutsAConceptInTheTrash(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "given", "given"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	gone := made.ID
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "native", "native"), b, "seeder", store.WriteOptions{})
+	require.NoError(t, err)
+
+	missing, native, total, err := r.MissingConcepts(ctx, b.ID, []string{"native"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"given"}, missing)
+	assert.Empty(t, native)
+	assert.Equal(t, 1, total)
+
+	trash(t, r, b, "native")
+
+	_, err = r.GetConcept(ctx, b.ID, "given")
+	assert.ErrorIs(t, err, store.ErrNotFound, "a concept in the trash answers as an unknown one")
+	versions, err := r.ListVersions(ctx, gone)
+	require.NoError(t, err)
+	assert.Empty(t, versions, "its versions show none while it is in the trash")
+	page, err := r.GetVersion(ctx, gone, 1)
+	assert.ErrorIs(t, err, store.ErrNotFound, "and one of them by its number no more")
+	assert.Nil(t, page)
+	_, err = r.GetConcept(ctx, b.ID, "native")
+	assert.NoError(t, err, "the other concept stands")
+
+	// The trash is of no later prune: the concept is no candidate again, and no longer one an import gave.
+	missing, native, total, err = r.MissingConcepts(ctx, b.ID, []string{"native"})
+	require.NoError(t, err)
+	assert.Empty(t, missing)
+	assert.Empty(t, native)
+	assert.Zero(t, total)
+	trashed, stands, err := r.DeleteConceptsNotIn(ctx, b.ID, nil, &store.AuditRow{Actor: "cli:import", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	assert.Zero(t, trashed)
+	assert.Zero(t, stands)
+}
+
+// The restore brings a concept back as it was — the same row, its content, its links, its versions — with its
+// version grown by one, and writes its audit row: identifiers and flags alone. An unknown path and an unknown
+// bundle answer ErrNotFound; a live path — brought back, written again or never deleted — the write's conflict.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theRestoreBringsAConceptBack(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	c := coreConcept(b.ID, "notes/gone", "the body")
+	_, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/kept", "kept"), b, "agent", store.WriteOptions{})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, c, b, "cli", store.WriteOptions{Imported: true, Links: []store.LinkInput{theLink("notes/kept")}})
+	require.NoError(t, err)
+	trash(t, r, b, "notes/kept")
+
+	back, err := restore(t, r, b, "notes/gone")
+	require.NoError(t, err)
+	assert.Equal(t, 2, back.Version, "the version grows by one")
+	assert.Equal(t, c.Content, back.Content, "as it was")
+	assert.False(t, back.Trashed)
+	stored, err := r.GetConcept(ctx, b.ID, "notes/gone")
+	require.NoError(t, err, "the concept is read again")
+	assert.Equal(t, back.ID, stored.ID)
+	n, err := r.CountLinks(ctx, b.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, n, "its link stands")
+	versions, err := r.ListVersions(ctx, back.ID)
+	require.NoError(t, err)
+	assert.Len(t, versions, 1, "its versions show again")
+
+	entries, err := r.AuditAfter(ctx, 0, 100)
+	require.NoError(t, err)
+	row := theRestoreAction(entries, "notes/gone")
+	require.NotNil(t, row, "the restore writes its audit row")
+	assert.JSONEq(t, `{"restored": true, "changed": true, "version": 2}`, string(row.Detail))
+
+	// An unknown path and an unknown bundle are not in the trash: ErrNotFound. A path that is live — brought back
+	// or never deleted — is the write's conflict, with the version it stands at; none of them writes a row.
+	_, err = restore(t, r, b, "notes/nowhere")
+	assert.ErrorIs(t, err, store.ErrNotFound, "an unknown path")
+	_, err = r.RestoreConcept(ctx, "00000000-0000-0000-0000-000000000000", "notes/gone", store.AuditRow{Actor: "admin:ada"})
+	assert.ErrorIs(t, err, store.ErrNotFound, "an unknown bundle")
+	var conflict *store.VersionConflictError
+	_, err = restore(t, r, b, "notes/kept")
+	require.ErrorAs(t, err, &conflict, "a live path answers the write's conflict")
+	assert.Equal(t, 1, conflict.Stored)
+	_, err = restore(t, r, b, "notes/gone")
+	require.ErrorAs(t, err, &conflict, "once back, a path is live: not in the trash")
+	assert.Equal(t, back.Version, conflict.Stored)
+	entries, err = r.AuditAfter(ctx, row.ID, 100)
+	require.NoError(t, err)
+	assert.Empty(t, theRestoreAction(entries, "notes/kept"), "a refused restore writes no row")
+	assert.Empty(t, theRestoreAction(entries, "notes/gone"))
+}
+
+// A path that is live again — a write took it after the delete — is not restored over: the write's conflict names
+// the version it stands at, and nothing is written.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aRestoreOfALivePathIsTheWritesConflict(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	_, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/kept", "kept"), b, "agent", store.WriteOptions{})
+	require.NoError(t, err)
+	trash(t, r, b, "notes/kept")
+
+	// An import writes the path again: live, at a new version.
+	live, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	require.True(t, live.Changed)
+	_, err = restore(t, r, b, "notes/a")
+	var conflict *store.VersionConflictError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, live.Version, conflict.Stored)
+	stored, err := r.GetConcept(ctx, b.ID, "notes/a")
+	require.NoError(t, err)
+	assert.Equal(t, live.Version, stored.Version, "the restore wrote nothing")
+}
+
+// A write of a path in the trash makes the concept live again: the same row, a new version and its audit row of
+// a write — whether the write holds what the concept held or other content. A creation alone is refused, as on a
+// path that stands.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	first, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/kept", "kept"), b, "agent", store.WriteOptions{})
+	require.NoError(t, err)
+
+	trash(t, r, b, "notes/kept")
+	// The same content: live again, the version grown, the row written as of a changed write.
+	again, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true,
+		Audit: &store.AuditRow{Actor: "cli:import", Action: store.ActionConceptPut}})
+	require.NoError(t, err)
+	assert.True(t, again.Changed)
+	assert.False(t, again.Created)
+	assert.Equal(t, first.Version+1, again.Version)
+	stored, err := r.GetConcept(ctx, b.ID, "notes/a")
+	require.NoError(t, err, "live again")
+	assert.Equal(t, again.Version, stored.Version)
+	var conflict *store.VersionConflictError
+	_, err = restore(t, r, b, "notes/a")
+	require.ErrorAs(t, err, &conflict, "and no longer in the trash: the path is live")
+
+	// Other content: the changed lane, on the row of the trash — an import's write, so the path is the prune's again.
+	trash(t, r, b, "notes/kept")
+	changed, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "two"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	require.True(t, changed.Changed)
+	stored, err = r.GetConcept(ctx, b.ID, "notes/a")
+	require.NoError(t, err)
+	assert.Equal(t, again.Version+1, stored.Version)
+	assert.Equal(t, coreConcept(b.ID, "notes/a", "two").Content, stored.Content)
+
+	// A creation alone is refused on a path in the trash, as on one that stands.
+	trash(t, r, b, "notes/kept")
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "agent", store.WriteOptions{MustNotExist: true})
+	require.ErrorAs(t, err, &conflict, "a creation alone")
+	_, err = r.GetConcept(ctx, b.ID, "notes/a")
+	assert.ErrorIs(t, err, store.ErrNotFound, "the refused write left it in the trash")
+}
+
+// A Task in the trash is in no listing and no claim: the typed listing carries the live tasks alone, the queue
+// hands out none of it, its journal shows no note, and it is nobody's held task.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aTaskInTheTrashIsInNoListingAndNoClaim(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.UpsertConceptIn(ctx, taskConcept(b.ID, "tasks/gone", okf.TaskOpen, "a task"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	live := seedTask(t, r, b, "tasks/live")
+	_, err = noted(t, r, b, made.ID, "tasks/gone", tokenID(1), "a note")
+	require.NoError(t, err)
+
+	trash(t, r, b, "tasks/live")
+
+	typed, err := r.ListConceptsByType(ctx, "kb", okf.TaskType, store.TypedQuery{})
+	require.NoError(t, err)
+	require.Len(t, typed, 1, "the listing carries the live task alone")
+	assert.Equal(t, "tasks/live", typed[0].Path)
+
+	got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(2), store.Claimant{Holder: "w2"}, testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/live", got.Path, "the live task is the queue's")
+	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(3), store.Claimant{Holder: "w3"}, testLease)
+	require.NoError(t, err)
+	assert.False(t, ok, "and a task in the trash is no claim")
+
+	notes, err := r.ListTaskNotes(ctx, made.ID, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, notes, "its journal shows no note")
+	counts, err := r.CountTaskNotes(ctx, []int64{made.ID, live})
+	require.NoError(t, err)
+	assert.NotContains(t, counts, made.ID)
+	_, has, err := r.GetTaskLease(ctx, made.ID)
+	require.NoError(t, err)
+	assert.False(t, has, "a task in the trash has no lease to read")
+}
