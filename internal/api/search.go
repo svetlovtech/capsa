@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -66,9 +67,10 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The agent's answer: the service's Result is what memory_search marshals (its explanation is
-	// `json:"-"`), before the tool's byte budget fits it. A client's library orders the keys its own way.
-	agent, err := json.Marshal(out)
+	// The agent's answer: what memory_search shapes from the service's Result (its explanation is
+	// `json:"-"`), before the tool's byte budget fits it — the same shaping the tool goes through. A
+	// client's library orders the keys its own way.
+	agent, err := json.Marshal(mcp.SearchAnswer(out, nil))
 	if err != nil {
 		respond(w, nil, err)
 		return

@@ -10,7 +10,7 @@
 
 ### Changed
 
-- **mcp** — `memory_search` answers a listing: a hit carries its title, its id, where it matched and the rest of its keys but the passage, which comes when `fields` names `text`; a listing is never shortened, and a title is never empty in the answers of `memory_search`, `memory_get` and `memory_list` — the frontmatter's, else the last segment of the path.
+- **mcp** — `memory_search` answers a listing: a hit carries its title, its id, where it matched and the rest of its keys but the passage, which comes when `fields` names `text`; a listing is never shortened, and a title is never empty in the answers of `memory_search`, `memory_get` and `memory_list` — the frontmatter's, else the last segment of the path. The Search page's «What the agent gets» is the same document, made by the tool's own shaping.
 
 ### Fixed
 

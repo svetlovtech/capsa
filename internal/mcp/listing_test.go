@@ -123,6 +123,39 @@ func TestTitleOfTheViews(t *testing.T) {
 	}
 }
 
+// The console's copy of what the agent gets is made by SearchAnswer, the
+// shaping the tool's own handler goes through: the listing with no fields,
+// exactly the keys fields names, and a title that is never empty.
+func TestSearchAnswerIsTheToolsShaping(t *testing.T) {
+	r := &service.Result{Mode: "hybrid", Hits: []service.Hit{
+		{Bundle: opsBundle, Path: "runbooks/restore-backup", Heading: "Backups", Text: "the passage"},
+		{Bundle: opsBundle, Path: "titled", Title: "A title of its own", Heading: "Own", Text: "its passage"},
+	}}
+	hit := func(i int, fields []string) map[string]any {
+		raw, err := json.Marshal(SearchAnswer(r, fields))
+		require.NoError(t, err)
+		var out struct {
+			Mode string           `json:"mode"`
+			Hits []map[string]any `json:"hits"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &out))
+		require.Len(t, out.Hits, 2)
+		assert.Equal(t, "hybrid", out.Mode)
+		return out.Hits[i]
+	}
+	for i, want := range []string{"restore-backup", "A title of its own"} {
+		listing := hit(i, nil)
+		assert.NotContains(t, listing, fieldText, "hit %d: the listing carries no passage", i)
+		assert.Equal(t, want, listing[fieldTitle], "hit %d: a title is never empty", i)
+		assert.Contains(t, listing, "heading", "hit %d: where the match is", i)
+	}
+	assert.Equal(t, "the passage", hit(0, []string{fieldText})[fieldText], "the passage comes when fields names text")
+	assert.Equal(t, map[string]any{fieldTitle: "A title of its own", fieldPath: "titled", fieldText: "its passage"},
+		hit(1, []string{fieldTitle, fieldPath, fieldText}), "exactly the keys named")
+	// Every key named: the hit whole, and its empty description left out as the type's omitempty does.
+	assert.Len(t, hit(1, slices.Clone(hitKeys)), len(hitKeys)-1)
+}
+
 // A listing has no passage to shorten: it is cut only when the listing alone is over the budget,
 // and then its hits go from the end. The same hits with the passage named are cut as before —
 // shortened first, then dropped.

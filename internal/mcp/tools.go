@@ -618,17 +618,30 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
-	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
-	// No fields named is the listing: every key but the passage, which comes when fields names text.
-	keep := projection(in.Fields)
-	if keep == nil {
-		keep = projection(listingKeys)
-	}
-	out.Hits = hitViews(r.Hits, keep)
+	out = shapedSearch(r, in.Fields)
 	// The projection shrinks each hit before the budget is applied: more
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
 	return nil, out, nil
+}
+
+// SearchAnswer is a search's answer as memory_search shapes it, before the
+// byte budget: the service's result as the tool's document — the listing by
+// default (every key of a hit but the passage), the keys fields names when
+// they are given, and a title that is never empty. The console's copy of what
+// the agent gets is made by it too: one shaping, two doors.
+func SearchAnswer(r *service.Result, fields []string) any { return shapedSearch(r, fields) }
+
+// shapedSearch is the one shaping of a search's answer. No fields named is
+// the listing: every key but the passage, which comes when fields names text.
+func shapedSearch(r *service.Result, fields []string) searchOutput {
+	out := searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
+	keep := projection(fields)
+	if keep == nil {
+		keep = projection(listingKeys)
+	}
+	out.Hits = hitViews(r.Hits, keep)
+	return out
 }
 
 // createdRange reads a search's four bounds, created_after, created_before, updated_after and
