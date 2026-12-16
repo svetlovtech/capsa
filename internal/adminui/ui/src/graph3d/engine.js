@@ -290,22 +290,27 @@ export function starState(st, draw) {
 }
 
 // warmDue says whether a frame asks for the warm frame (createGraph): the
-// effects were not warmed yet, every post is applied and no glide and no
-// arrival run — a rest —, and no Replay plays. A Replay's record says whether
-// it plays; a graph with no Replay hands null. The galaxy turning of itself
-// is a rest — a play, a glide and an arrival are what is not —, and so is the
-// pointer over the canvas: nothing of either is read here.
-export function warmDue(warmed, clock, head, posts, glide, arrival) {
-  return !warmed && !(clock && clock.playing) && head >= posts && !glide && !arrival
+// effects were not warmed yet, the layout is at rest — every post applied and
+// no glide and no arrival —, and no Replay plays. A Replay's record says
+// whether it plays; a graph with no Replay hands null. The galaxy turning of
+// itself is a rest — a play, a glide and an arrival are what is not —, and so
+// is the pointer over the canvas: nothing of either is read here. A layout
+// still assembling is no rest, though its queue of posts stand empty: before
+// the worker's first post, and between two of its batches, no frame asks.
+export function warmDue(warmed, rest, clock, head, posts, glide, arrival) {
+  return !warmed && rest && !(clock && clock.playing) && head >= posts && !glide && !arrival
 }
 
-// warmDraws says whether the warm frame draws now (createGraph): the graph is
-// live, its canvas in view, the tab shown and no Replay playing — a play may
-// have begun since the frame that asked for it. Where it draws nothing it is
-// warm no sooner, and the next frame at rest asks again. The turn is not read:
-// the warm frame draws over a turning galaxy as over a standing one.
-export function warmDraws(live, inView, hidden, clock) {
-  return live && inView && !hidden && !(clock && clock.playing)
+// warmDraws says whether the warm frame draws now (createGraph): the effects
+// are not warmed yet, the graph is live, its canvas in view, the tab shown,
+// and at rest as at the ask — a play of the posts, a glide, an arrival,
+// another graph's assembly or a Replay's play may have begun since the frame
+// that asked for it, and a second warm frame may stand behind the first: a
+// frame registered before the warm frame asks again. Where it draws nothing it
+// is warm no sooner, and the next frame at rest asks again. The turn is not
+// read: the warm frame draws over a turning galaxy as over a standing one.
+export function warmDraws(warmed, live, inView, hidden, rest, clock, head, posts, glide, arrival) {
+  return !warmed && live && inView && !hidden && rest && !(clock && clock.playing) && head >= posts && !glide && !arrival
 }
 
 // unpixel is where a point of the camera's own space stands in the scene —
@@ -971,20 +976,26 @@ export function createGraph(canvas, layer, options) {
   // warm is asked for again at the frame at rest that comes after the play.
   // A frame that drew nothing asks nothing.
   const askWarm = () => {
-    if (shown && warmDue(warmed, clockState, head, posts.length, glide, arrival)) {
+    if (shown && warmDue(warmed, atRest, clockState, head, posts.length, glide, arrival)) {
       requestAnimationFrame(warmFrame)
     }
   }
-  // warmFrame draws the effects shown and empty, once: their programs are
-  // linked and read here, at the load — not at the first event of a play,
-  // where each read stands before a frame. The frame is warm once it drew:
-  // out of the view, hidden, or with a play begun since the frame that asked
-  // for it, nothing is drawn, and the next frame at rest asks again.
+  // warmFrame draws the effects shown and empty, once — their programs are
+  // linked and read here, at the load, not at the first event of a play, where
+  // each read stands before a frame — and then the frame at rest again with
+  // what stands in them: a glow or a thread a page wrote while the warm
+  // waited — a Replay paused on a read — stays on the canvas after it, under
+  // reduced motion too, where no frame of a turn follows to draw it. Both
+  // draws are one frame's: the browser shows the second alone. The frame is
+  // warm once it drew: out of the view, hidden, or with the rest gone since
+  // the frame that asked for it — a glide, a play or another graph begun —,
+  // nothing is drawn, and the next frame at rest asks again.
   const warmFrame = () => {
-    if (!warmDraws(live, inView, document.hidden, clockState)) return
+    if (!warmDraws(warmed, live, inView, document.hidden, atRest, clockState, head, posts.length, glide, arrival)) return
     shown.warm()
     composer.render()
     shown.unwarm()
+    composer.render()
     warmed = true
   }
   // turnBy is the turn's step: the camera about the centre of its linked
