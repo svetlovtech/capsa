@@ -1,14 +1,16 @@
 # The public set asked of the search, and the gate of the tree. SciFact is
-# built from the archive scripts/public_benchmark.py pins, imported and asked
-# of the vector search under an open model — an Ollama in the runner, no paid
-# provider and no key — and `capsa eval compare --gate` sets the run against
-# the baseline under eval/: a drop of recall is a red check. The job runs on a
-# pull request that changes what can move a recall, on a push to main on the
-# same paths and every night (the cron is UTC: 02:17), and by hand: a dispatch
-# with `write-baseline` makes the baseline again — an artifact to commit — and
-# one with `models` measures candidates, the recall of each and its minutes,
-# asking no gate. The gate is the CLI's own: nothing else is judged here.
-# Every step's seconds are in the job's summary (scripts/eval_ci.py).
+# built from the archive scripts/public_benchmark.py pins — a fixed part of it:
+# every question with the documents it judges, the other documents by a seed —
+# imported and asked of the vector search under an open model — an Ollama in
+# the runner, no paid provider and no key — and `capsa eval compare --gate`
+# sets the run against the baseline under eval/: a drop of recall is a red
+# check. The job runs on a pull request that changes what can move a recall, on
+# a push to main on the same paths and every night (the cron is UTC: 02:17),
+# and by hand: a dispatch with `write-baseline` makes the baseline again — an
+# artifact to commit — and one with `models` measures candidates, the recall of
+# each and its minutes, asking no gate. The gate is the CLI's own: nothing else
+# is judged here. Every step's seconds are in the job's summary
+# (scripts/eval_ci.py).
 name: Eval
 
 on:
@@ -90,7 +92,7 @@ jobs:
       # baseline under eval/baselines/ names it and the reason of the choice.
       # Its width is the model's own (scripts/eval_ci.py asks Ollama for it):
       # the client's default is another model's.
-      CAPSA_EMBEDDINGS_MODEL: all-minilm
+      CAPSA_EMBEDDINGS_MODEL: nomic-embed-text
       # A batch of sixty-four texts on a runner's CPU is slower than on a
       # server's: the client's timeout is the job's, not a server's.
       CAPSA_EMBEDDINGS_TIMEOUT_SECONDS: "120"
