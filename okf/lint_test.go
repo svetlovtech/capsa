@@ -774,7 +774,7 @@ func datedFM(at string) string {
 }
 
 // A date of record in the future (OKF-W025) is read against Now, never against the wall clock.
-func TestLintDateIntheFuture(t *testing.T) {
+func TestLintDateInTheFuture(t *testing.T) {
 	cases := []struct {
 		name string
 		fm   string
@@ -809,9 +809,9 @@ func TestLintStaleAfterAheadIsNoRecord(t *testing.T) {
 }
 
 // A source's last_modified is a date of record too, reported on its own line.
-func TestLintDateIntheFutureSource(t *testing.T) {
+func TestLintDateInTheFutureSource(t *testing.T) {
 	content := concept("type: Fact\ntitle: A sourced fact\ndescription: Where it came from.\nsources:\n  - id: s1\n    resource: https://example.com/a\n    last_modified: 2030-01-05\n", "# A sourced fact\n\nA claim.\n")
-	assert.Equal(t, []string{"8: sources[0].last_modified is 2030-01-05" + laterSays}, lintOne(t, content, "OKF-W025"))
+	assert.Equal(t, []string{"8: sources[0].last_modified is 2030-01-05" + strings.Replace(laterSays, "§5.2", "§5.1", 1)}, lintOne(t, content, "OKF-W025"))
 }
 
 // Two headings of one body with the same text (OKF-W026): the second and every one after are reported, the first stands,

@@ -344,19 +344,20 @@ func (l *linter) singleFile(id, dir string, raw []byte) {
 // fresh concept, and OKF-I005 reads it. A timestamp of another form is OKF-W002's alone.
 func (l *linter) datedRecords(d *fileDoc) {
 	_, gv := d.key("generated")
-	l.recordDate(d, "generated.at", sub(gv, "at"), d.keyLine("generated"))
+	l.recordDate(d, "generated.at", "§5.2", sub(gv, "at"), d.keyLine("generated"))
 	_, vv := d.key("verified")
 	for i, item := range items(vv) {
-		l.recordDate(d, fmt.Sprintf("verified[%d].at", i), sub(item, "at"), d.fileLine(item))
+		l.recordDate(d, fmt.Sprintf("verified[%d].at", i), "§5.2", sub(item, "at"), d.fileLine(item))
 	}
 	_, sv := d.key("sources")
 	for i, item := range items(sv) {
-		l.recordDate(d, fmt.Sprintf("sources[%d].last_modified", i), sub(item, "last_modified"), d.fileLine(item))
+		l.recordDate(d, fmt.Sprintf("sources[%d].last_modified", i), "§5.1", sub(item, "last_modified"), d.fileLine(item))
 	}
 }
 
-// recordDate reports one date of record that is later than now, on the line it is written on.
-func (l *linter) recordDate(d *fileDoc, field string, n *yaml.Node, fallback int) {
+// recordDate reports one date of record that is later than now, on the line it is written on; section is the part of
+// the spec the field comes from.
+func (l *linter) recordDate(d *fileDoc, field, section string, n *yaml.Node, fallback int) {
 	if n == nil || !timestampOK(n) {
 		return
 	}
@@ -364,7 +365,7 @@ func (l *linter) recordDate(d *fileDoc, field string, n *yaml.Node, fallback int
 	if !ok || !laterThanNow(t, n.Value, l.now) {
 		return
 	}
-	l.emitf("OKF-W025", d.path, nodeLine(d, n, fallback), "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (§5.2)", field, n.Value, l.now.Format("2006-01-02"))
+	l.emitf("OKF-W025", d.path, nodeLine(d, n, fallback), "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (%s)", field, n.Value, l.now.Format("2006-01-02"), section)
 }
 
 // laterThanNow tells whether a date of record is later than now. A date-time is an instant. A full-date is a day that the
