@@ -19,6 +19,21 @@ export const FLIGHT_MS = 440
 export const CHANGE_MS = 520
 export const COMETS = 96
 export const NEVER = -1e12 // a time nothing was ever at
+// A read — an agent's ask for one document — is a beam: straight, a thin
+// bright stroke, and the star it asked for keeps a soft glow in the actor's
+// colour until the walk's next event or GLOW_MS of the clock. A hop along a
+// link is a thread, fading over the HOP_FADE events after it. A refined ask —
+// a search by the same token after an earlier one in its walk — is a smaller,
+// brighter pulse, and the hits it does not share with the earlier search dim.
+export const GLOW_MS = 5000 // how long a read's star keeps its glow, at most
+export const GLOW_HOLD = 4000 // … and how long of that it holds before it fades
+export const HALO_ALPHA = 0.6 // the glow's alpha while it holds
+export const THREADS = 8 // the threads a record keeps — more than the four a fade can show at once
+export const THREAD_ALPHA = 0.9 // a thread along a link, brighter than the lines
+export const HOP_FADE = 4 // the events over which a thread fades
+export const REFINED = 0.6 // a refined ask's pulse, as a share of the first's reach …
+export const REFINED_INK = 1.25 // … and of its alpha, past nothing
+export const BEAM_WIDTH = 1 // a beam's stroke on the still, in pixels: a comet's is one and a half
 
 // newEvents is what the Replay's clock keeps while it runs, made once for a
 // model of n stars: a comet a slot — whether it is in flight, the event it
@@ -26,17 +41,25 @@ export const NEVER = -1e12 // a time nothing was ever at
 // actor's mark on the canvas in pixels, its actor (-1: nobody's) and when it
 // left and lands —, the change each star is under (when it began, and its
 // kind), when a search's row lit each star (its rank in the row and the
-// row's size), when the pulse left the centre, the stars an event reached
-// under reduced motion, and what the frame says of each star, as the still
-// draws it. The first five are the engine's step's shape (graph3d/effects.js,
-// stepEffects): the clock writes them, the engine reads them and never the
-// other way. Nothing in it is made while the clock runs.
+// row's size), when the pulse left the centre and whether it was a refined
+// ask's, when a read's star began its glow in an actor's colour and until
+// which event, the threads along the links — the event each was lit at, the
+// two stars of its link and the actor —, the event the clock is at (k), the stars an event
+// reached under reduced motion, and what the frame says of each star, as the
+// still draws it. A comet's slot carries a beam when `beam` stands in it: a
+// read's, straight. The record is the engine's step's shape (graph3d/effects.js,
+// stepEffects): the clock writes it, the engine reads it and never the other
+// way. Nothing in it is made while the clock runs.
 export function newEvents(n, comets = COMETS) {
   return {
-    comets: { live: new Uint8Array(comets), event: new Int32Array(comets), star: new Int32Array(comets), search: new Uint8Array(comets), mark: new Float32Array(comets * 2), actor: new Int16Array(comets), start: new Float64Array(comets), end: new Float64Array(comets) },
+    k: OPEN,
+    comets: { live: new Uint8Array(comets), event: new Int32Array(comets), star: new Int32Array(comets), search: new Uint8Array(comets), beam: new Uint8Array(comets), mark: new Float32Array(comets * 2), actor: new Int16Array(comets), start: new Float64Array(comets), end: new Float64Array(comets) },
     flare: { at: new Float64Array(n).fill(NEVER), kind: new Uint8Array(n) },
     hit: { at: new Float64Array(n).fill(NEVER), rank: new Uint16Array(n), of: new Uint16Array(n) },
     centre: NEVER,
+    refined: 0,
+    halo: { at: new Float64Array(n).fill(NEVER), actor: new Int16Array(n), until: new Int32Array(n).fill(-1) },
+    thread: { live: new Uint8Array(THREADS), event: new Int32Array(THREADS), a: new Int32Array(THREADS), b: new Int32Array(THREADS), actor: new Int16Array(THREADS) },
     lit: new Uint8Array(n),
     stars: { seen: new Uint8Array(n), hollow: new Uint8Array(n), grow: new Float32Array(n), glow: new Float32Array(n), warm: new Float32Array(n) },
   }
@@ -114,8 +137,67 @@ export function tailOf(p, x0, y0, x1, y1) {
 }
 
 // pulseOf is how far the pulse at the centre has reached, t milliseconds
-// after a search landed there.
-export const pulseOf = (t) => PULSE_FROM + (PULSE_TO - PULSE_FROM) * clamp(t / PULSE_MS, 0, 1)
+// after a search landed there — a refined ask's is the smaller —, and
+// pulseInk how bright it is, from one to nothing, a refined ask's the brighter.
+export const pulseOf = (t, refined = false) => (PULSE_FROM + (PULSE_TO - PULSE_FROM) * clamp(t / PULSE_MS, 0, 1)) * (refined ? REFINED : 1)
+export const pulseInk = (t, refined = false) => Math.min(1, (1 - clamp(t / PULSE_MS, 0, 1)) * (refined ? REFINED_INK : 1))
+
+// beamOf is a beam at p of its way from (x0, y0) to (x1, y1), straight — no
+// arc toward the camera, which is a comet's — and eased as a comet is: its
+// head, and behind it the start of its stroke, a quarter of the way back and
+// no further than its start. Written into out.
+export function beamOf(p, x0, y0, x1, y1, out) {
+  const q = clamp(p, 0, 1)
+  const back = Math.max(0, q - TAIL)
+  out[0] = x0 + (x1 - x0) * q
+  out[1] = y0 + (y1 - y0) * q
+  out[2] = x0 + (x1 - x0) * back
+  out[3] = y0 + (y1 - y0) * back
+  return out
+}
+
+// beamStar is the star a read's beam is drawn to: the concept's when the
+// frame draws it, else -1 — the centre, where a search lands too. A concept
+// born later in the window, or gone, is asked for all the same.
+export const beamStar = (star, drawn) => (star >= 0 && drawn ? star : -1)
+
+// haloAlpha is the glow of a star a read asked for, t milliseconds after the
+// beam landed: it holds, fades over its last stretch and is gone by GLOW_MS —
+// and nothing once `past`, the walk's next event begun, whatever the clock.
+export function haloAlpha(t, past = false) {
+  if (past || !(t >= 0) || t >= GLOW_MS) return 0
+  if (t < GLOW_HOLD) return HALO_ALPHA
+  return HALO_ALPHA * (1 - (t - GLOW_HOLD) / (GLOW_MS - GLOW_HOLD))
+}
+
+// threadAlpha is a thread's along a link by the events since the hop lit it:
+// brightest at the hop, fading to nothing over the HOP_FADE events after.
+export const threadAlpha = (since) => (since >= 0 && since < HOP_FADE ? THREAD_ALPHA * (1 - since / HOP_FADE) : 0)
+
+// captionOf is an event in words, for the line over the stage: what happened
+// — born, written, deleted, searched, or no answer to a search; asked for a
+// document, read along a link, a refined ask; a row of the feed that is none
+// of these is named by its kind —, to what (a concept's title, or its path; a
+// search's mode and how many it answered; for a hop, the concept read and the
+// one it is linked to) and by whom (an actor's name). The time is the event's
+// own: the page writes it. Identifiers alone — a query's text is on no event,
+// and nothing here reads one. i is the event's index in the window, born the
+// event each star is born at.
+export function captionOf(model, e, i) {
+  const actor = e.actor >= 0 && model.actors ? model.actors[e.actor] : null
+  const who = actor ? actor.name : ''
+  const named = (star, path) => (star >= 0 && model.nodes && model.nodes[star] && (model.nodes[star].title || model.nodes[star].path)) || path || ''
+  if (e.kind === 'write' || e.kind === 'delete') {
+    const born = model.born && i === model.born[e.star]
+    return { verb: e.kind === 'delete' ? 'Deleted' : born ? 'Born' : 'Written', what: named(e.star, e.path), who }
+  }
+  if (e.kind === 'read') {
+    const what = named(e.star, e.path)
+    return e.hop ? { verb: 'Read', what: `${what} — linked to ${named(e.hop.from, '')}`, who } : { verb: 'Asked for', what, who }
+  }
+  if (e.kind === 'search') return { verb: e.refined ? 'Searched again, refined' : e.results ? 'Searched' : 'No answer', what: [e.mode, `${e.results} answered`].filter(Boolean).join(' · '), who }
+  return { verb: e.feed || e.kind, what: e.path || '', who }
+}
 
 // hitAt is the star under a point of the canvas, by the places the still
 // projected — four a star: x, y, the radius and the distance from the
