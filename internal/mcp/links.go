@@ -59,7 +59,7 @@ type linksOutput struct {
 	Truncated bool `json:"truncated,omitempty"`
 }
 
-func (s *Server) links(ctx context.Context, _ *gomcp.CallToolRequest, in linksInput) (*gomcp.CallToolResult, linksOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+func (s *Server) links(ctx context.Context, _ *gomcp.CallToolRequest, in linksInput) (*gomcp.CallToolResult, linksOutput, error) {
 	var out linksOutput
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {

@@ -388,6 +388,7 @@ func TestParameterRatchet(t *testing.T) {
 	table := map[string][2]string{
 		toolMemorySearch:    {"include_deprecated", "query"},
 		toolMemoryGet:       {hintBundlePath, hintBundlePath},
+		toolMemoryLinks:     {hintBundlePath, hintBundlePath},
 		toolMemoryList:      {"bundle include_deprecated", keyBundle},
 		toolMemoryChanges:   {"", ""},
 		toolMemoryWhoami:    {"", ""},
@@ -435,8 +436,8 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 21, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle
-	assert.Equal(t, 11, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach
+	assert.Equal(t, 23, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle + memory_links' bundle and path
+	assert.Equal(t, 12, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach + memory_links
 }
 
 // catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for
