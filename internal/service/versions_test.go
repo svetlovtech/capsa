@@ -135,7 +135,8 @@ func (p *pruneStore) PruneVersions(context.Context, int, int) (int, error) { ret
 // nothing went is not named. A statement that comes back full says more: versions may still stand, and the worker's
 // next pass goes on.
 func TestThePassNamesEachBaseAndSaysWhenMoreStand(t *testing.T) {
-	home := &pruneStore{walkStore: walkStore{rows: walkRows}, n: 2}
+	home := &pruneStore{n: 2}
+	home.rows = walkRows // the registry's rows: the home answers them
 	made := map[string]store.Store{
 		"b_a_da1b528": &pruneStore{n: 1}, "b_b_da1b528": &pruneStore{}, "b_d_da1b528": &pruneStore{n: store.VersionPrunePage},
 	}

@@ -13,15 +13,15 @@ import (
 // fiveBodies are five contents a concept is written with, one write each.
 var fiveBodies = []string{textOne, textTwo, textThree, textOne + "\nand more", textTwo + "\nand more"}
 
-// fiveVersions writes a concept five times, each write another content, under write options of the caller's, and
-// answers its id and the five contents as written.
-func fiveVersions(t *testing.T, r store.Store, b *store.Bundle, path string, o store.WriteOptions) (int64, []string) {
+// fiveVersions writes a concept five times, each write another content, and answers its id and the five contents
+// as written.
+func fiveVersions(t *testing.T, r store.Store, b *store.Bundle, path string) (int64, []string) {
 	t.Helper()
 	contents := make([]string, 0, len(fiveBodies))
 	var id int64
 	for _, body := range fiveBodies {
 		c := coreConcept(b.ID, path, body)
-		res, err := r.UpsertConceptIn(t.Context(), c, b, actorEditor, o)
+		res, err := r.UpsertConceptIn(t.Context(), c, b, actorEditor, store.WriteOptions{})
 		require.NoError(t, err)
 		id, contents = res.ID, append(contents, c.Content)
 	}
@@ -72,7 +72,7 @@ func thePassKeepsTheNewestVersionsAndUnderOneKeepsAll(t *testing.T, newStore Fac
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	id, contents := fiveVersions(t, r, b, "a", store.WriteOptions{})
+	id, contents := fiveVersions(t, r, b, "a")
 
 	for _, keep := range []int{0, -1} {
 		n, err := r.PruneVersions(ctx, keep, store.VersionPrunePage)
@@ -113,8 +113,8 @@ func thePassIsBoundedAndTheNextGoesOn(t *testing.T, newStore Factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	a, _ := fiveVersions(t, r, b, "a", store.WriteOptions{})
-	c, _ := fiveVersions(t, r, b, "c", store.WriteOptions{})
+	a, _ := fiveVersions(t, r, b, "a")
+	c, _ := fiveVersions(t, r, b, "c")
 
 	n, err := r.PruneVersions(ctx, 3, 0)
 	require.NoError(t, err)
@@ -145,14 +145,13 @@ func theVersionsAReviewMarkNamesStay(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		return res
 	}
-	var source store.UpsertConceptResult
 	for _, body := range fiveBodies[:3] {
-		source = write("src/a", body)
+		write("src/a", body)
 	}
 	note, _ := writeNote(t, r, b, "notes/summary", theLink("src/a"))
 
 	// The source written since: the note is a candidate, and it is marked for the source's fourth version.
-	source = write("src/a", fiveBodies[3])
+	source := write("src/a", fiveBodies[3])
 	page, _, err := r.ReviewSourceChanged(ctx, b.ID, "", 10)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
@@ -165,7 +164,7 @@ func theVersionsAReviewMarkNamesStay(t *testing.T, newStore Factory) {
 	// Both are written since: the mark names the note's first version and the source's fourth.
 	writeNote(t, r, b, "notes/summary", theLink("src/a"))
 	writeNote(t, r, b, "notes/summary", theLink("src/a"))
-	source = write("src/a", fiveBodies[4])
+	write("src/a", fiveBodies[4])
 	audit := len(reviewAuditRows(t, r))
 
 	n, err := r.PruneVersions(ctx, 2, store.VersionPrunePage)
@@ -227,7 +226,7 @@ func aDeletedConceptsVersionsAreNoneOfThePass(t *testing.T, newStore Factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	id, _ := fiveVersions(t, r, b, "gone", store.WriteOptions{})
+	id, _ := fiveVersions(t, r, b, "gone")
 	_, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "gone", textThree), b, "cli", store.WriteOptions{Imported: true})
 	require.NoError(t, err)
 	gone, _, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"a"}, nil)

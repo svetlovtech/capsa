@@ -29,7 +29,11 @@ func (s *Service) PruneVersions(ctx context.Context, keep int) (gone []VersionPr
 	err = s.walkRegistry(ctx, "versions", func(ctx context.Context, repo store.Store, row store.BundleDatabase) error {
 		n, err := repo.PruneVersions(ctx, keep, store.VersionPrunePage)
 		if err != nil {
-			return fmt.Errorf("%s: %w", homeOrSlug(row), err)
+			name := row.Bundle.Slug
+			if row.Database == "" {
+				name = "the home"
+			}
+			return fmt.Errorf("%s: %w", name, err)
 		}
 		if n > 0 {
 			gone = append(gone, VersionPrune{Slug: row.Bundle.Slug, Count: n})
@@ -38,12 +42,4 @@ func (s *Service) PruneVersions(ctx context.Context, keep int) (gone []VersionPr
 		return nil
 	})
 	return gone, more, wrap("the versions' prune", err)
-}
-
-// homeOrSlug names the database of a registry's row in an error: the home's, or the slug of the base it holds.
-func homeOrSlug(row store.BundleDatabase) string {
-	if row.Database == "" {
-		return "the home"
-	}
-	return row.Bundle.Slug
 }
