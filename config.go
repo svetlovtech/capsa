@@ -43,6 +43,7 @@ const (
 	defaultQueryLogRetentionDays = 30
 	maxQueryLogRetentionDays     = 3650
 	defaultJournalRetentionDays  = 90
+	maxVersionsKeep              = 1000
 	defaultFileMaxMB             = 50
 	maxFileMaxMB                 = 1024
 	qwenQueryInstruction         = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
@@ -245,6 +246,9 @@ type Config struct {
 	// JournalRetentionDays is how many days the journal keeps a call: the worker deletes the rows older
 	// than this. 0 keeps every row.
 	JournalRetentionDays int
+	// VersionsKeep is how many versions of a concept are kept, the current one among them
+	// (CAPSA_VERSIONS_KEEP): the worker deletes the older ones. 0 keeps every version — the default.
+	VersionsKeep int
 	// RerankBaseURL is the base of a rerank endpoint: OpenRouter, Voyage, Cohere,
 	// Jina, or a local vLLM or TEI. Empty: no reranker. RerankModel is the
 	// provider's model name; RerankAPI selects the request shape, inferred from the host when empty.
@@ -670,7 +674,12 @@ func (c *Config) readWorker() error {
 		return err
 	}
 	c.JournalRetentionDays = journalDays
-	return c.validateRetention()
+	keep, err := intEnv("CAPSA_VERSIONS_KEEP", 0)
+	if err != nil {
+		return err
+	}
+	c.VersionsKeep = keep
+	return c.validateVersionsKeep()
 }
 
 func (c *Config) readRerank() error {
@@ -907,6 +916,9 @@ func (c *Config) Validate() error {
 	if err := c.validateRetention(); err != nil {
 		return err
 	}
+	if err := c.validateVersionsKeep(); err != nil {
+		return err
+	}
 	// Zero is the default: a Config built by hand names no bound. The setting's own zero is refused at its read.
 	if c.FileMaxMB < 0 || c.FileMaxMB > maxFileMaxMB {
 		return fmt.Errorf("CAPSA_FILE_MAX_MB must be from 1 to %d, got %d", maxFileMaxMB, c.FileMaxMB)
@@ -1097,6 +1109,16 @@ func (c *Config) validateLogFormat() error {
 }
 
 // validateLease: a lease is a length; zero is the default a Config built by hand needs.
+// validateVersionsKeep: the versions kept of a concept are a number from 0 — every version, the default — to a
+// thousand, the most one page of a concept's versions answers (MaxPartLimit): a concept's kept history is read
+// whole in one page.
+func (c *Config) validateVersionsKeep() error {
+	if c.VersionsKeep < 0 || c.VersionsKeep > maxVersionsKeep {
+		return fmt.Errorf("CAPSA_VERSIONS_KEEP must be from 0 to %d, got %d", maxVersionsKeep, c.VersionsKeep)
+	}
+	return nil
+}
+
 func (c *Config) validateLease() error {
 	if c.TaskLease < 0 {
 		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", int(c.TaskLease.Seconds()))

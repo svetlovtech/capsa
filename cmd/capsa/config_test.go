@@ -72,6 +72,7 @@ func configured(t *testing.T) markers {
 		"CAPSA_INDEX_INTERVAL_SECONDS":       "30",
 		"CAPSA_TASK_LEASE_SECONDS":           "60",
 		"CAPSA_QUERYLOG_RETENTION_DAYS":      "45",
+		"CAPSA_VERSIONS_KEEP":                "7",
 		"CAPSA_EMBEDDINGS_USD_PER_MTOK":      "0.02",
 		"CAPSA_RERANK_USD_PER_MTOK":          "0",
 		"CAPSA_RERANK_BASE_URL":              "https://api.voyageai.com/v1",
@@ -161,6 +162,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "10.0.0.0/8,192.0.2.4", got["CAPSA_TRUSTED_PROXIES"], "the list is no secret: shown as it is read")
 	assert.Equal(t, "30", got["CAPSA_INDEX_INTERVAL_SECONDS"])
 	assert.Equal(t, "45", got["CAPSA_QUERYLOG_RETENTION_DAYS"])
+	assert.Equal(t, "7", got["CAPSA_VERSIONS_KEEP"], "how many versions of a concept are kept")
 	assert.Equal(t, "passage: 'quoted' $x \\y", got["CAPSA_EMBEDDINGS_DOC_PREFIX"], "a value with a dollar, a quote and a backslash, as it is")
 	assert.Equal(t, "none — the environment alone", got[envFileKey], "the last row names the file that was read and its rule")
 	assertAbsent(t, m, out.stdout, out.stderr)
