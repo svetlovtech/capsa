@@ -236,9 +236,31 @@ FROM (SELECT (SELECT max(abs(x)) FROM unnest(avg(k.embedding)::text::vector::rea
 """
 
 
+def watched(args, env, db):
+    """A command the job stands or falls with, looked at every ten seconds for what its database says of the
+    vectors as they land: a failed run leaves no chunk to read after it, so the last look that saw one is
+    printed with the failure — the job's answer to a statement the store reports by its SQLSTATE alone. The
+    command's exit code is the answer."""
+    child = subprocess.Popen(args, env=env)
+    last = None
+    while True:
+        try:
+            code = child.wait(timeout=10)
+            break
+        except subprocess.TimeoutExpired:
+            answer = db.sql(DIAGNOSTIC)
+            if answer is not None and "| 0 |" not in answer.stdout:
+                last = answer
+    if code != 0 and last is not None:
+        print("== the database as the run failed: the last look that saw a vector (counts and magnitudes)", flush=True)
+        print(last.stdout, end="", flush=True)
+        if last.stderr:
+            print(last.stderr, end="", flush=True)
+    return code
+
+
 def diagnose(db):
-    """Read the database after a run failed in it, and print what it says: the job's answer to a failure
-    the store reports by its SQLSTATE alone."""
+    """Read the database after a run failed in it, and print what it says: what stands after the failure."""
     answer = db.sql(DIAGNOSTIC)
     if answer is None:
         return
@@ -317,34 +339,35 @@ def doctor(capsa, env):
     run([capsa, "doctor", "--fix"], env=env)
 
 
-def ask(capsa, env, work, model):
-    """One run of the set under the model: the report of `capsa eval run`, under the split and the gate file."""
+def ask(capsa, env, work, model, db=None):
+    """One run of the set under the model: the report of `capsa eval run`, under the split and the gate file.
+    While it runs the database is looked at (watched): a run that fails raises as a command does."""
     out = work / "out" / model
     began = time.monotonic()
-    run(
-        [
-            capsa,
-            "eval",
-            "run",
-            "--corpus",
-            str(work / "set" / SET / "corpus"),
-            "--questions",
-            str(work / "set" / SET / "questions.json"),
-            "--slug",
-            SET,
-            "--mode",
-            MODE,
-            "--rerank",
-            "none",
-            "--split",
-            str(SPLIT),
-            "--gate",
-            str(GATE),
-            "-o",
-            str(out),
-        ],
-        env=env,
-    )
+    args = [
+        capsa,
+        "eval",
+        "run",
+        "--corpus",
+        str(work / "set" / SET / "corpus"),
+        "--questions",
+        str(work / "set" / SET / "questions.json"),
+        "--slug",
+        SET,
+        "--mode",
+        MODE,
+        "--rerank",
+        "none",
+        "--split",
+        str(SPLIT),
+        "--gate",
+        str(GATE),
+        "-o",
+        str(out),
+    ]
+    code = watched(args, env, db) if db is not None else run(args, env=env)
+    if code != 0:
+        raise subprocess.CalledProcessError(code, args)
     step(f"ask ({model})", time.monotonic() - began)
     return json.loads((out / "last.json").read_text(encoding="utf-8"))
 
@@ -594,7 +617,7 @@ def main():
                 doctor(capsa, env)
                 step(f"doctor ({model})", time.monotonic() - began)
                 try:
-                    report = ask(capsa, env, work, model)
+                    report = ask(capsa, env, work, model, db)
                 except subprocess.CalledProcessError as err:
                     # The provider's refusal is a measure too: a model that cannot take the set's
                     # chunks whole is no candidate. The next one is asked on a fresh database.
@@ -617,7 +640,7 @@ def main():
         doctor(capsa, env)
         step("doctor", time.monotonic() - began)
         try:
-            report = ask(capsa, env, work, model)
+            report = ask(capsa, env, work, model, db)
         except subprocess.CalledProcessError:
             diagnose(db)
             raise
@@ -635,7 +658,7 @@ def main():
             began = time.monotonic()
             doctor(capsa, env)
             step("doctor again", time.monotonic() - began)
-            again = ask(capsa, env, work, model)
+            again = ask(capsa, env, work, model, db)
             if again["corpus"]["pending_chunks"] or again["import"]["failed"]:
                 sys.exit(
                     "chunks are without a vector in the second run: it measures nothing"

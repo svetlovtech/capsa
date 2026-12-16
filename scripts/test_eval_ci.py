@@ -295,6 +295,39 @@ class NightTest(TestCase):
         self.assertIn("the pull request asks the set itself", lines[0])
 
 
+class WatchedTest(TestCase):
+    """A command the job stands or falls with is looked at while it runs: a failed run leaves no chunk to
+    read after it, so the last look that saw a vector is printed with the failure."""
+
+    def child(self, code, looks):
+        self.db = MagicMock()
+        self.db.sql.side_effect = [
+            subprocess.CompletedProcess(["psql"], 0, stdout=text, stderr=text.strip() and "ERROR:  value out of range: overflow\n" or "")
+            for text in looks
+        ]
+        wait = MagicMock(side_effect=[subprocess.TimeoutExpired("capsa", 10)] * len(looks) + [code])
+        popen = MagicMock(return_value=MagicMock(wait=wait))
+        patcher = patch.object(eval_ci.subprocess, "Popen", popen)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with patch("builtins.print") as printed:
+            answered = eval_ci.watched(["capsa"], {}, self.db)
+        return answered, [c.args[0] for c in printed.call_args_list]
+
+    def test_a_failed_run_prints_the_last_look_that_saw_a_vector(self):
+        code, lines = self.child(1, ["chunks | 10 | 384 | 1.25 | 0\n", "chunks | 0 |  |  |  \n", "chunks | 7608 | 384 | 9e+37 | 0\n"])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.db.sql.call_count, 3)
+        self.assertTrue(lines[0].endswith("(counts and magnitudes)"))
+        self.assertEqual(lines[1:], ["chunks | 7608 | 384 | 9e+37 | 0\n", "ERROR:  value out of range: overflow\n"])
+
+    def test_a_run_that_ends_well_or_whose_looks_saw_nothing_prints_nothing(self):
+        code, lines = self.child(0, ["chunks | 7608 | 384 | 1.25 | 0\n"])
+        self.assertEqual((code, lines), (0, []))
+        code, lines = self.child(1, ["chunks | 0 |  |  |  \n"])
+        self.assertEqual((code, lines), (1, []))
+
+
 class FlowTest(TestCase):
     """The three commands end to end over fakes: no server, no Ollama and no capsa is asked."""
 
@@ -343,10 +376,10 @@ class FlowTest(TestCase):
 
     def run_script(self, *words, runs=None):
         """main() under its fakes: every run of the set answers the next document of runs."""
-        same = lambda capsa, env, work, model: dict(REPORT)  # noqa: E731
+        same = lambda capsa, env, work, model, db=None: dict(REPORT)  # noqa: E731
         queue = list(runs) if runs is not None else [same, same]
 
-        def next_run(capsa, env, work, model):
+        def next_run(capsa, env, work, model, db=None):
             """The real ask writes the run's document under the work directory; a run that is refused writes none."""
             document = queue.pop(0)(capsa, env, work, model)
             out = work / "out" / model
