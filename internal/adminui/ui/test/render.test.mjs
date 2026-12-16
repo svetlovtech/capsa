@@ -252,15 +252,15 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // The figures over the stage are the frame's, read as the canvas's name reads
   // them — one reading of one frame, in the render that draws the scrubber.
   // A delete reaches no figure: it is a write undone, and the hollow stands for it.
-  assert.deepEqual(bundle.replayFigures(null), { writes: 0, searches: 0, empty: 0 })
+  assert.deepEqual(bundle.replayFigures(null), { writes: 0, searches: 0, reads: 0, empty: 0 })
   const stepped = newFrame({ nodes: [{ path: 'notes/a' }, { path: 'notes/b' }] })
   applyEvent({}, stepped, { kind: 'write', star: 0, version: 2 })
-  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 0, empty: 0 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 0, reads: 0, empty: 0 })
   applyEvent({}, stepped, { kind: 'delete', star: 1 })
-  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 0, empty: 0 }, 'a delete is in no figure')
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 0, reads: 0, empty: 0 }, 'a delete is in no figure')
   applyEvent({}, stepped, { kind: 'search', results: 2 })
   applyEvent({}, stepped, { kind: 'search', results: 0 })
-  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 2, empty: 1 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 2, reads: 0, empty: 1 })
   assert.equal(bundle.replayFigures(stepped), stepped.counts, 'the figures are the frame\u2019s own counts, not a copy')
   assert.equal((replay.match(/figuresOf\(frame\)/g) || []).length, 1)
   assert.match(replay, /\$\{figures\.writes\} writes, \$\{figures\.searches\} searches/)

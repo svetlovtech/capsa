@@ -57,7 +57,7 @@ test('the screen opens on the frame before the first event: its counters at zero
   const m = model()
   const frame = frameAfter(m, OPEN)
   assert.equal(OPEN, -1)
-  assert.deepEqual(frame.counts, { writes: 0, searches: 0, empty: 0 })
+  assert.deepEqual(frame.counts, { writes: 0, searches: 0, reads: 0, empty: 0 })
   assert.equal(frame.k, -1, 'no event is stepped')
   assert.deepEqual([...frame.visible], [0, 0, 0, 1])
   // And play from there steps the first event.

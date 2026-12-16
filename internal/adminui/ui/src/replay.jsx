@@ -66,7 +66,7 @@ const drawnCount = (frame) => frame.visible.reduce((sum, v) => sum + v, 0)
 // scrubber — a figure is what the frame drawn beside it says, and a step of
 // the clock moves them together. A delete is in no figure: it is a write
 // undone, and the hollow stands for it.
-const ZERO = { writes: 0, searches: 0, empty: 0 }
+const ZERO = { writes: 0, searches: 0, reads: 0, empty: 0 }
 const figuresOf = (frame) => (frame ? frame.counts : ZERO)
 export { figuresOf }
 
