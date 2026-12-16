@@ -706,7 +706,8 @@ func (s *Server) fitSearch(out *searchOutput) {
 // title that is never empty, projected to the keys keep names.
 func hitViews(hits []service.Hit, keep map[string]bool) []hitView {
 	out := make([]hitView, 0, len(hits))
-	for _, h := range hits {
+	for i := range hits {
+		h := hits[i]
 		h.Title = titleOf(h.Title, h.Path)
 		out = append(out, hitView{Hit: h, keep: keep})
 	}

@@ -53,15 +53,15 @@ func TestSearchAnswersListing(t *testing.T) {
 		assert.NotContains(t, h, fieldText)
 	}
 	// The same search, the same hits in the same order: the projection is a view.
-	var paths []string
-	for _, hit := range listing["hits"].([]any) {
-		paths = append(paths, hit.(map[string]any)[fieldPath].(string))
+	pathsOf := func(answer map[string]any) []string {
+		t.Helper()
+		paths := make([]string, 0, len(answer["hits"].([]any)))
+		for _, hit := range answer["hits"].([]any) {
+			paths = append(paths, hit.(map[string]any)[fieldPath].(string))
+		}
+		return paths
 	}
-	var named []string
-	for _, hit := range passage["hits"].([]any) {
-		named = append(named, hit.(map[string]any)[fieldPath].(string))
-	}
-	assert.Equal(t, paths, named)
+	assert.Equal(t, pathsOf(listing), pathsOf(passage))
 }
 
 // A title is never empty in an answer of memory_search, memory_get and memory_list: the frontmatter's,
@@ -112,8 +112,10 @@ func TestTitleOfTheViews(t *testing.T) {
 
 		assert.Equal(t, c.want, viewOf(&service.ConceptView{Path: c.path, Title: c.title}).Title, "memory_get")
 
+		var row service.ReadRow
+		row.ConceptSummary = store.ConceptSummary{BundleID: opsBundle, Path: c.path, Title: c.title}
 		page := listPage(New(nil, &Options{}), &listInput{Bundle: opsBundle, Fields: []string{fieldPath, fieldTitle}},
-			&service.ReadPage{Concepts: []service.ReadRow{{ConceptSummary: store.ConceptSummary{BundleID: opsBundle, Path: c.path, Title: c.title}}}})
+			&service.ReadPage{Concepts: []service.ReadRow{row}})
 		require.Len(t, page.Concepts, 1)
 		raw, err = json.Marshal(page.Concepts[0])
 		require.NoError(t, err)
