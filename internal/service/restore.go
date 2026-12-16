@@ -1,0 +1,52 @@
+package service
+
+import (
+	"context"
+	"errors"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// RestoreConcept brings a concept back from the trash: the column cleared, the version grown by one, and an
+// audit row concept.restore in the same request. The token's bundle restriction holds as on every write — a base
+// it is not given answers as an unknown one — and the base's policy stands before anything is asked of it: a
+// read_only base refuses the restore, as every write but the import's. A path that is not in the trash answers as
+// an unknown one; a path that is live answers the write's conflict. The concept is answered as it stands.
+func (s *Service) RestoreConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
+	if err := ValidatePath(conceptPath); err != nil {
+		return nil, err
+	}
+	if err := mayWrite(tok); err != nil {
+		return nil, err
+	}
+	p := NormalizePath(conceptPath)
+	// A restore creates no bundle: an unknown slug stays unknown.
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := bundlePolicy(tok, b); err != nil {
+		return nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	audit := store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: store.ActionConceptRestore}
+	c, err := repo.RestoreConcept(ctx, b.ID, p, audit)
+	if errors.Is(err, store.ErrMoved) {
+		// The base moved while the request waited at its row: nothing landed here, and the registry names the
+		// database now. The restore runs there, once.
+		var current *store.Bundle
+		if current, repo, err = s.movedTo(ctx, b); err != nil {
+			return nil, err
+		}
+		b = current
+		c, err = repo.RestoreConcept(ctx, b.ID, p, audit)
+	}
+	if err != nil {
+		// The store's answer as it is worded: a prefix would bury a conflict.
+		return nil, err
+	}
+	return s.view(ctx, s.storedBundleOf(ctx, slug, b), c)
+}

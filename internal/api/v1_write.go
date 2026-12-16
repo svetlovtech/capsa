@@ -112,6 +112,21 @@ func (h *Handler) deprecateConcept(w http.ResponseWriter, r *http.Request) {
 	respond(w, v, err)
 }
 
+// restoreConcept brings a concept back from the trash and answers it as it
+// stands: live again, its version grown by one. The base is a stored one —
+// the restore creates none — and the token's restriction holds on it as on
+// every write. A path not in the trash is 404, as an unknown one; a path
+// that is live is 409.
+func (h *Handler) restoreConcept(w http.ResponseWriter, r *http.Request) {
+	slug, conceptPath := r.PathValue("slug"), r.PathValue("path")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	v, err := h.svc.RestoreConcept(r.Context(), actorToken(r), slug, conceptPath)
+	respond(w, v, err)
+}
+
 // expectedVersionOption is a write's expected_version in the service's
 // terms: absent is no check, 0 creates only, n must be the stored version;
 // a negative one is refused as invalid.

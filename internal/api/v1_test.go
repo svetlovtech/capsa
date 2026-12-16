@@ -101,6 +101,8 @@ func TestV1Routes(t *testing.T) {
 		"GET /bundles/{slug}/files/{sha256}": http.StatusBadRequest,
 		// a task that is done is neither open nor in progress: an invalid request
 		"POST /bundles/{slug}/tasks/cancel": http.StatusBadRequest,
+		// the seeded concept is live: a restore is the write's conflict
+		"POST /bundles/{slug}/restore/{path...}": http.StatusConflict,
 	}
 	for _, rt := range (&Handler{}).routes() {
 		if !rt.v1 {
@@ -230,6 +232,7 @@ func TestV1BundleRestriction(t *testing.T) {
 		"PATCH /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}/concepts/{path...}",
 		"GET /bundles/{slug}/versions/{path...}", "GET /bundles/{slug}/version/{n}/{path...}", "GET /bundles/{slug}/chunks/{path...}",
 		"GET /bundles/{slug}/succession/{path...}",
+		"POST /bundles/{slug}/restore/{path...}",
 		"GET /bundles/{slug}/export", "POST /bundles/{slug}/import",
 		"PUT /bundles/{slug}/files/{path...}", "GET /bundles/{slug}/files/{sha256}",
 		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene", "GET /bundles/{slug}/review",
@@ -240,7 +243,7 @@ func TestV1BundleRestriction(t *testing.T) {
 	} {
 		assert.True(t, walked[name], "%s was walked", name)
 	}
-	assert.Len(t, walked, 29, "every route of /api/v1 that takes a slug is in the list above")
+	assert.Len(t, walked, 30, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
@@ -270,7 +273,7 @@ func TestV1Index(t *testing.T) {
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 17, 16}, {"reader", f.reader, 17, 0}, {"writer", f.writer, 0, 16}, {"other", f.other, 17, 16}} {
+	}{{"full", f.full, 17, 17}, {"reader", f.reader, 17, 0}, {"writer", f.writer, 0, 17}, {"other", f.other, 17, 17}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)

@@ -222,6 +222,11 @@ func (h *Handler) routes() []route {
 			refuses: "a hash that is not 64 lower-case hex characters"}),
 		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, &opDoc{summary: "A concept's whole file, stored", kind: kindConcepts, status: http.StatusCreated,
 			body: reflect.TypeFor[conceptPutBody](), answer: reflect.TypeFor[conceptPutView]()}),
+		// The restore names its kind before the path, as the versions and the chunks do: the mux cannot follow a
+		// {path...} wildcard with a literal.
+		both("POST", "/bundles/{slug}/restore/{path...}", store.ScopeWrite, h.restoreConcept, &opDoc{summary: "A concept brought back from the trash: live and readable again, its version grown by one", kind: kindConcepts,
+			answer:  reflect.TypeFor[*service.ConceptView](),
+			refuses: "404 a path not in the trash, as an unknown one; 409 a path that is live; 403 a read_only base"}),
 		// A concept's versions and chunks are named by the path after the kind:
 		// the mux cannot follow a {path...} wildcard with a literal. One
 		// version is the singular, its number before the path.
