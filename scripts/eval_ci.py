@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""The public set asked of the search on a runner, and the gate of the tree (Python 3.11+).
+
+    python3 scripts/eval_ci.py measure MODEL [MODEL ...]   the candidates on the set: the recall of each and its minutes; no gate is asked
+    python3 scripts/eval_ci.py gate                        the set asked under CAPSA_EMBEDDINGS_MODEL and judged against the baseline
+    python3 scripts/eval_ci.py baseline [--note TEXT]      the same run, written as the baseline's document: its header, then the run's
+
+SciFact is built by scripts/public_benchmark.py from the archive it pins, imported by `capsa eval run`
+and asked of the vector search. The model is an open one served by an Ollama at
+CAPSA_EMBEDDINGS_BASE_URL: no paid provider and no key. The gate is the CLI's own — `capsa eval compare
+--gate` over the baseline and the gate file under eval/ — and this script judges nothing. PostgreSQL
+comes from the image EVAL_PG_IMAGE names, as scripts/smoke.sh starts it; a server CAPSA_DATABASE_URL
+names is used as it is.
+"""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+SET = "scifact"
+SPLIT = Path("eval/splits") / f"{SET}.json"
+GATE = Path("eval/gates") / f"ci-{SET}.json"
+BASELINE = Path("eval/baselines") / f"{SET}-vector.json"
+MODE = "vector"
+DB = "capsa"
+# The three extensions are created at the first start of an empty data directory; pg_textsearch must be
+# preloaded before a server can create it, so the line goes on the server's command line.
+PG_INIT = (
+    "CREATE EXTENSION IF NOT EXISTS vector;\n"
+    "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;\n"
+    "CREATE EXTENSION IF NOT EXISTS pg_textsearch;\n"
+)
+PG_COMMAND = (
+    "printf '" + PG_INIT + "' > /docker-entrypoint-initdb.d/capsa-extensions.sql; "
+    "exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch,pg_stat_statements"
+)
+
+# steps is the job told step by step: a name and the seconds it took, printed and summarized.
+steps = []
+
+
+def step(name, seconds):
+    steps.append((name, seconds))
+    print(f"{name}: {seconds:.0f} s", flush=True)
+
+
+def summary(title):
+    """The steps as a table in the job's summary, when a runner gives one."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    rows = [f"| step | seconds |", "|---|---:|"] + [
+        f"| {name} | {seconds:.0f} |" for name, seconds in steps
+    ]
+    whole = sum(seconds for _, seconds in steps)
+    with open(path, "a", encoding="utf-8") as out:
+        out.write(
+            f"## {title}\n\n"
+            + "\n".join(rows)
+            + f"\n| **whole** | **{whole:.0f}** |\n\n"
+        )
+
+
+def run(args, env=None, stdout=subprocess.DEVNULL):
+    return subprocess.run(args, check=True, env=env, stdout=stdout).returncode
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Database:
+    """The server the run writes into: a container of the image, started here, or one CAPSA_DATABASE_URL named."""
+
+    def __init__(self, url, container=None):
+        self.url, self.container = url, container
+
+    @classmethod
+    def start(cls, image):
+        if os.environ.get("CAPSA_DATABASE_URL"):
+            return cls(os.environ["CAPSA_DATABASE_URL"])
+        if not image:
+            sys.exit(
+                "EVAL_PG_IMAGE names the database image, or CAPSA_DATABASE_URL a server"
+            )
+        container = f"capsa-eval-{os.getpid()}"
+        port = free_port()
+        run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--rm",
+                "--name",
+                container,
+                "-p",
+                f"127.0.0.1:{port}:5432",
+                "-e",
+                f"POSTGRES_DB={DB}",
+                "-e",
+                "POSTGRES_USER=capsa",
+                "-e",
+                "POSTGRES_PASSWORD=capsa",
+                image,
+                "/bin/bash",
+                "-c",
+                PG_COMMAND,
+            ]
+        )
+        ready = [
+            "docker",
+            "exec",
+            container,
+            "pg_isready",
+            "-U",
+            "capsa",
+            "-h",
+            "127.0.0.1",
+        ]
+        deadline = time.monotonic() + 120
+        while (
+            subprocess.run(
+                ready, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            ).returncode
+            != 0
+        ):
+            if time.monotonic() > deadline:
+                sys.exit(f"the database container did not answer in 120 s")
+            time.sleep(1)
+        # The first start runs the init script after the server is first ready and restarts it: one
+        # more second, then the extensions are there.
+        time.sleep(2)
+        return cls(
+            f"postgres://capsa:capsa@127.0.0.1:{port}/{DB}?sslmode=disable", container
+        )
+
+    def empty(self):
+        """A fresh database for the next model: a vector another model made is never ranked."""
+        if self.container:
+            run(
+                [
+                    "docker",
+                    "exec",
+                    self.container,
+                    "dropdb",
+                    "--if-exists",
+                    "-U",
+                    "capsa",
+                    DB,
+                ]
+            )
+            run(["docker", "exec", self.container, "createdb", "-U", "capsa", DB])
+
+    def close(self):
+        if self.container:
+            subprocess.run(
+                ["docker", "rm", "-f", self.container],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+
+def ollama(method, path, body=None, timeout=1800):
+    """A call of Ollama's own API: the base URL without its `/v1`."""
+    base = os.environ.get("CAPSA_EMBEDDINGS_BASE_URL", "").rstrip("/")
+    if not base:
+        sys.exit("CAPSA_EMBEDDINGS_BASE_URL names the Ollama that serves the model")
+    base = base[:-3] if base.endswith("/v1") else base
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(
+        base + path,
+        data=data,
+        method=method,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read() or b"{}")
+
+
+def wait_for_ollama():
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            ollama("GET", "/api/tags", timeout=10)
+            return
+        except (urllib.error.URLError, OSError, ValueError):
+            if time.monotonic() > deadline:
+                sys.exit("Ollama did not answer in 300 s")
+            time.sleep(2)
+
+
+def pull(model):
+    answer = ollama("POST", "/api/pull", {"model": model, "stream": False})
+    if isinstance(answer, dict) and answer.get("error"):
+        sys.exit(f"pull {model}: {answer['error']}")
+
+
+def prepare(work):
+    run(
+        [
+            sys.executable,
+            "scripts/public_benchmark.py",
+            "prepare",
+            "--out",
+            str(work / "set"),
+            "--dataset",
+            SET,
+            "--cache",
+            str(work / "archives"),
+        ]
+    )
+
+
+def doctor(capsa, env):
+    run([capsa, "doctor", "--fix"], env=env)
+
+
+def ask(capsa, env, work, model):
+    """One run of the set under the model: the report of `capsa eval run`, under the split and the gate file."""
+    out = work / "out" / model
+    began = time.monotonic()
+    run(
+        [
+            capsa,
+            "eval",
+            "run",
+            "--corpus",
+            str(work / "set" / SET / "corpus"),
+            "--questions",
+            str(work / "set" / SET / "questions.json"),
+            "--slug",
+            SET,
+            "--mode",
+            MODE,
+            "--rerank",
+            "none",
+            "--split",
+            str(SPLIT),
+            "--gate",
+            str(GATE),
+            "-o",
+            str(out),
+        ],
+        env=env,
+    )
+    step(f"ask ({model})", time.monotonic() - began)
+    return json.loads((out / "last.json").read_text(encoding="utf-8"))
+
+
+def figures(report):
+    whole, hold = report["metrics"], report["split"]["holdout"]
+    imp, corpus = report["import"], report["corpus"]
+    return (
+        f"R@5 {whole['R@5']:.3f}, MRR@10 {whole['MRR@10']:.3f}; holdout R@5 {hold['R@5']:.3f}, MRR@10 {hold['MRR@10']:.3f}; "
+        f"{corpus['files']} files, {corpus['concepts']} concepts, {imp['embedded']} chunks embedded, "
+        f"{imp['failed']} failed, {corpus['pending_chunks']} pending; import {imp['wall_s']:.0f} s; "
+        f"search p50 {report['search_p50_ms']:.0f} ms"
+    )
+
+
+def environment(db, model):
+    env = dict(
+        os.environ,
+        CAPSA_DATABASE_URL=db.url,
+        CAPSA_EMBEDDINGS_MODEL=model,
+        CAPSA_EMBEDDINGS_QUERY_INSTRUCTION="",
+    )
+    env.pop("ENV_FILE", None)
+    return env
+
+
+def header(report, note):
+    """What the baseline is: the set, the model, the day, the runner and the job's time — a gate's figures, never the benchmark's."""
+    cpus = os.cpu_count()
+    return {
+        "set": SET,
+        "arm": MODE,
+        "model": report["arm"]["configuration"].get("CAPSA_EMBEDDINGS_MODEL"),
+        "day": report["at"][:10],
+        "runner": f"{os.environ.get('RUNNER_LABEL') or 'a local host'} ({cpus} CPUs)",
+        "job_seconds": round(sum(seconds for _, seconds in steps)),
+        "note": note,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    candidates = commands.add_parser(
+        "measure", help="the candidates measured on the set; no gate is asked"
+    )
+    candidates.add_argument("models", nargs="+", metavar="MODEL")
+    gate = commands.add_parser(
+        "gate", help="the set judged against the baseline by the CLI's gate"
+    )
+    base = commands.add_parser(
+        "baseline", help="the run written as the baseline's document"
+    )
+    base.add_argument(
+        "--note",
+        default="",
+        help="the bound's reason: the noise measured and the bound taken",
+    )
+    for command in (candidates, gate, base):
+        command.add_argument(
+            "--bin",
+            default=os.environ.get("CAPSA_BIN", "capsa"),
+            help="the capsa binary",
+        )
+        command.add_argument(
+            "--work",
+            type=Path,
+            default=Path(tempfile.gettempdir()) / "capsa-eval-ci",
+            help="where the set and the runs are written (the set's archive is kept there)",
+        )
+    args = parser.parse_args()
+    capsa, work = args.bin, args.work
+    work.mkdir(parents=True, exist_ok=True)
+
+    began = time.monotonic()
+    db = Database.start(os.environ.get("EVAL_PG_IMAGE"))
+    try:
+        step("database", time.monotonic() - began)
+        began = time.monotonic()
+        wait_for_ollama()
+        step("Ollama ready", time.monotonic() - began)
+        began = time.monotonic()
+        prepare(work)
+        step("the set built", time.monotonic() - began)
+
+        if args.command == "measure":
+            for model in args.models:
+                env = environment(db, model)
+                began = time.monotonic()
+                pull(model)
+                step(f"pull ({model})", time.monotonic() - began)
+                db.empty()
+                began = time.monotonic()
+                doctor(capsa, env)
+                step(f"doctor ({model})", time.monotonic() - began)
+                print(
+                    f"== {model}: {figures(ask(capsa, env, work, model))}", flush=True
+                )
+            summary(f"The candidates on {SET}")
+            return
+
+        model = os.environ.get("CAPSA_EMBEDDINGS_MODEL")
+        if not model:
+            sys.exit("CAPSA_EMBEDDINGS_MODEL names the model the gate asks under")
+        env = environment(db, model)
+        began = time.monotonic()
+        pull(model)
+        step(f"pull ({model})", time.monotonic() - began)
+        began = time.monotonic()
+        doctor(capsa, env)
+        step("doctor", time.monotonic() - began)
+        report = ask(capsa, env, work, model)
+        print(f"== {model}: {figures(report)}", flush=True)
+        if report["corpus"]["pending_chunks"] or report["import"]["failed"]:
+            sys.exit("chunks are without a vector: the run measures nothing")
+        if args.command == "baseline":
+            document = {
+                "schema": report["schema"],
+                "baseline": header(report, args.note),
+                **{k: v for k, v in report.items() if k != "schema"},
+            }
+            BASELINE.parent.mkdir(parents=True, exist_ok=True)
+            BASELINE.write_text(
+                json.dumps(document, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            print(f"== the baseline written: {BASELINE}")
+            summary(f"The baseline of {SET}")
+            return
+        began = time.monotonic()
+        compare = subprocess.run(
+            [
+                capsa,
+                "eval",
+                "compare",
+                str(BASELINE),
+                str(work / "out" / model / "last.json"),
+                "--split",
+                str(SPLIT),
+                "--gate",
+                str(GATE),
+            ],
+            env=env,
+        ).returncode
+        step("compare", time.monotonic() - began)
+        summary(f"{SET} asked of the {MODE} search ({model})")
+        sys.exit(compare)
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

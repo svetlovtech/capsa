@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "name": "ci-scifact-vector",
+  "set": "scifact",
+  "metric": "R@5",
+  "arm": "vector",
+  "max_drop_questions": 1,
+  "decision": "A drop of the holdout's R@5 by more than the threshold fails the workflow: the change that moved the search is read against its run before it merges, and the baseline is made again only by a run that was read by a person."
+}
