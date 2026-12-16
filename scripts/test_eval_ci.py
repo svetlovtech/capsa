@@ -314,7 +314,12 @@ class VerdictTest(TestCase):
                 "rank_changed": 4,
             }
         }
-        document = verdict(REPORT, "a-model", 1, comparison)
+        # The head is the job's, read from GITHUB_SHA: the test sets it, so that it stands whatever the caller
+        # exports, and without it the document names none.
+        with patch.dict("os.environ", {"GITHUB_SHA": "0123456789abcdef"}):
+            document = verdict(REPORT, "a-model", 1, comparison)
+        with patch.dict("os.environ", {}, clear=True):
+            green = verdict(REPORT, "a-model", 0, None)
         self.assertEqual(
             sorted(document),
             [
@@ -340,12 +345,14 @@ class VerdictTest(TestCase):
             ("red", "a-model", REPORT["at"], 2.0, 4),
         )
         self.assertIn("R@5 0.500", document["figures"])
-        self.assertEqual((document["schema"], document["head"]), (1, ""))
-        green = verdict(REPORT, "a-model", 0, None)
+        self.assertEqual(
+            (document["schema"], document["head"]), (1, "0123456789abcdef")
+        )
         self.assertEqual(
             (green["verdict"], green["drop_questions"], green["ranks_moved"]),
             ("green", None, None),
         )
+        self.assertEqual(green["head"], "")
 
 
 class WatchedTest(TestCase):
