@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
-import { paint, starState, unpixel, warmDue } from '../../src/graph3d/engine.js'
+import { paint, starState, unpixel, warmDue, warmDraws } from '../../src/graph3d/engine.js'
 import { mountEffects, newEffects, stepEffects } from '../../src/graph3d/effects.js'
 import { newEvents } from '../../src/replay-field.js' // a Replay's record, as its clock makes it
 
@@ -188,11 +188,79 @@ test('the warm frame is asked for at a rest alone and is warm once it drew: a Re
   assert.equal(warmDue(false, clock, 3, 3, { to: 1 }, null), false, 'a glide runs')
   assert.equal(warmDue(false, clock, 3, 3, null, { at: 1 }), false, 'an arrival runs')
   assert.equal(warmDue(true, clock, 3, 3, null, null), false, 'warm already')
-  // The frame asks through warmDue, and marks itself warm only after it drew: out of the view, hidden, or with
-  // a play begun since the frame that asked for it, it draws nothing and stays to be asked for again.
-  assert.match(engine, /if \(shown && warmDue\(warmed, clockState, head, posts\.length, glide, arrival\)\) \{\n(\s+\/\/[^\n]*\n)*\s+requestAnimationFrame\(warmFrame\)\n\s+\}/)
-  assert.match(engine, /const warmFrame = \(\) => \{\n\s+if \(!live \|\| !inView \|\| document\.hidden \|\| \(clockState && clockState\.playing\)\) return\n\s+shown\.warm\(\)\n\s+composer\.render\(\)\n\s+shown\.unwarm\(\)\n\s+warmed = true\n\s+\}/)
+  // The warm frame draws while the graph is live, its canvas in view, the tab shown and no Replay plays —
+  // a play may have begun since the frame that asked for it. Where it draws nothing, it is warm no sooner.
+  assert.equal(warmDraws(true, true, false, clock), true, 'in view, the Replay standing')
+  assert.equal(warmDraws(true, true, false, null), true, 'a graph with no Replay')
+  assert.equal(warmDraws(true, false, false, clock), false, 'out of the view')
+  assert.equal(warmDraws(true, true, true, clock), false, 'the tab hidden')
+  clock.playing = 1
+  assert.equal(warmDraws(true, true, false, clock), false, 'a play begun since the frame that asked for it')
+  clock.playing = 0
+  assert.equal(warmDraws(false, true, false, clock), false, 'the graph is gone')
+  // Neither decision reads the pointer over the canvas or the galaxy's turn: a turning frame and a frame under
+  // a pointer, a drag of a hand, are frames at rest — the turn holds under a pointer, the warm does not.
+  for (const name of ['warmDue', 'warmDraws']) {
+    const decision = engine.match(new RegExp(`export function ${name}\\([^\\n]*\\n[^}]*\\n\\}`))[0]
+    assert.doesNotMatch(decision, /pointer|down|turning|hovered/, `${name} reads nothing of the pointer or of the turn`)
+  }
+  // The engine's frames are wired so: a frame at rest that drew asks — after composer.render(), the turning
+  // frame's too, before its return — and nowhere else; the warm frame draws by warmDraws and is warm only after
+  // it drew, so out of the view, hidden, or with a play begun since the frame that asked for it, it is asked
+  // for again.
+  assert.equal((engine.match(/requestAnimationFrame\(warmFrame\)/g) || []).length, 1, 'the warm frame is asked for in one place alone')
+  assert.match(engine, /const askWarm = \(\) => \{\n\s+if \(shown && warmDue\(warmed, clockState, head, posts\.length, glide, arrival\)\) \{\n\s+requestAnimationFrame\(warmFrame\)\n\s+\}\n\s+\}/)
+  assert.equal((engine.match(/composer\.render\(\)\n\s+askWarm\(\)/g) || []).length, 2, 'asked after the two draws at rest alone: the turning frame\'s and the still one\'s')
+  assert.equal((engine.match(/\baskWarm\(\)/g) || []).length, 2, 'askWarm is called in the two branches alone')
+  assert.match(engine, /\} else if \(turning\(\)\) \{[\s\S]*?\n\s+composer\.render\(\)\n\s+askWarm\(\)\n\s+raf = requestAnimationFrame\(frame\)\n\s+return\n\s+\} else if/, 'a turning frame that drew asks before it returns')
+  assert.match(engine, /const frame = \(t\) => \{\n\s+raf = 0\n\s+if \(!live \|\| !inView \|\| document\.hidden\) return\n/, 'out of the view or hidden, a frame draws nothing and asks nothing')
+  assert.match(engine, /const io = new IntersectionObserver\(\(\[entry\]\) => \{\n\s+inView = entry\.isIntersecting\n\s+if \(inView\) need\(\)\n\s+\}\)/, 'the canvas back in view asks for a frame')
+  assert.match(engine, /const warmFrame = \(\) => \{\n\s+if \(!warmDraws\(live, inView, document\.hidden, clockState\)\) return\n\s+shown\.warm\(\)\n\s+composer\.render\(\)\n\s+shown\.unwarm\(\)\n\s+warmed = true\n\s+\}/)
   assert.equal((engine.match(/warmed = true/g) || []).length, 1, 'warm in one place alone: after the draw')
+})
+
+test('out of the view and back: under a play the canvas is warm at the first frame at rest after it, in a turn at the next frame, and a frame out of the view asks again', () => {
+  // The canvas's frames through the engine's two decisions alone, never its drawing. A frame is one word:
+  // `rest` or `turn` — a frame at rest, the galaxy still or turning of itself —, `play` — a frame while the
+  // Replay plays —, `pointer` — a frame at rest under a pointer or a drag of a hand —, `out` — the canvas
+  // out of the view —, `hidden` — the tab hidden. The frame that asked for the warm frame registers it first,
+  // so in the next frame it draws before the frame; a frame out of the view or hidden draws nothing.
+  const standing = newEvents(6, 2)
+  const playing = newEvents(6, 2)
+  playing.playing = 1
+  const walk = (frames) => {
+    let warmed = false
+    let asked = false
+    const told = []
+    frames.forEach((f, at) => {
+      if (asked) {
+        asked = false
+        if (warmDraws(true, f !== 'out', f === 'hidden', f === 'play' ? playing : standing)) {
+          warmed = true
+          told.push(`${at}: warm`)
+        } else {
+          told.push(`${at}: cold`)
+        }
+      }
+      if (f === 'out' || f === 'hidden') return
+      if (warmDue(warmed, f === 'play' ? playing : standing, 3, 3, null, null)) {
+        asked = true
+        told.push(`${at}: asks`)
+      }
+    })
+    return told
+  }
+  for (const [frames, told, what] of [
+    [['rest', 'rest', 'rest'], ['0: asks', '1: warm'], 'the first frame at rest asks, the next is warm, and warm asks no more'],
+    [['rest', 'out', 'rest', 'rest'], ['0: asks', '1: cold', '2: asks', '3: warm'], 'a frame out of the view draws nothing, and the next at rest asks again'],
+    [['rest', 'hidden', 'rest', 'rest'], ['0: asks', '1: cold', '2: asks', '3: warm'], 'a hidden tab draws nothing, and the next at rest asks again'],
+    [['rest', 'play', 'rest', 'rest'], ['0: asks', '1: cold', '2: asks', '3: warm'], 'a play begun since the frame that asked: no warm, and the first frame at rest after it asks'],
+    [['rest', 'out', 'out', 'play', 'play', 'play', 'rest', 'rest'], ['0: asks', '1: cold', '6: asks', '7: warm'], 'back in view under a play: no frame of the play asks, the first at rest after it does'],
+    [['rest', 'out', 'out', 'turn', 'turn', 'turn'], ['0: asks', '1: cold', '3: asks', '4: warm'], 'back in view in a turn: the turning frame asks, the next is warm'],
+    [['rest', 'out', 'out', 'pointer', 'pointer'], ['0: asks', '1: cold', '3: asks', '4: warm'], 'back in view under a pointer or a drag: the frame asks, the next is warm'],
+  ]) {
+    assert.deepEqual(walk(frames), told, what)
+  }
 })
 
 test('the sky is painted over the canvas\'s poster: the tokens carry it as a 2D context takes it, and the sky is asked for it', () => {

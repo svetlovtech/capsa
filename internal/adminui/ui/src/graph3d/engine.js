@@ -292,9 +292,20 @@ export function starState(st, draw) {
 // warmDue says whether a frame asks for the warm frame (createGraph): the
 // effects were not warmed yet, every post is applied and no glide and no
 // arrival run — a rest —, and no Replay plays. A Replay's record says whether
-// it plays; a graph with no Replay hands null.
+// it plays; a graph with no Replay hands null. The galaxy turning of itself
+// is a rest — a play, a glide and an arrival are what is not —, and so is the
+// pointer over the canvas: nothing of either is read here.
 export function warmDue(warmed, clock, head, posts, glide, arrival) {
   return !warmed && !(clock && clock.playing) && head >= posts && !glide && !arrival
+}
+
+// warmDraws says whether the warm frame draws now (createGraph): the graph is
+// live, its canvas in view, the tab shown and no Replay playing — a play may
+// have begun since the frame that asked for it. Where it draws nothing it is
+// warm no sooner, and the next frame at rest asks again. The turn is not read:
+// the warm frame draws over a turning galaxy as over a standing one.
+export function warmDraws(live, inView, hidden, clock) {
+  return live && inView && !hidden && !(clock && clock.playing)
 }
 
 // unpixel is where a point of the camera's own space stands in the scene —
@@ -940,6 +951,7 @@ export function createGraph(canvas, layer, options) {
       surround(t)
       stepReplay()
       composer.render()
+      askWarm()
       raf = requestAnimationFrame(frame)
       return
     } else if (selected >= 0 && motionOn) pulse = 0.5 - 0.5 * Math.cos((t * 2 * Math.PI) / PULSE_MS)
@@ -948,13 +960,20 @@ export function createGraph(canvas, layer, options) {
     surround(t)
     stepReplay()
     composer.render()
+    askWarm()
+    if (head < posts.length || glide || arrival || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
+  }
+  // askWarm asks for the warm frame after a frame at rest drew — the turning
+  // frame's too: the galaxy turning of itself is a rest for the warm (no play
+  // runs, no glide, no arrival), and a canvas back in view in a turn is warm
+  // at its next frame. The effects' programs are made once, in the frame after
+  // the first at rest (effects.js: warm). A Replay that plays is no rest: the
+  // warm is asked for again at the frame at rest that comes after the play.
+  // A frame that drew nothing asks nothing.
+  const askWarm = () => {
     if (shown && warmDue(warmed, clockState, head, posts.length, glide, arrival)) {
-      // The effects' programs are made once, in the frame after the first at
-      // rest (effects.js: warm). A Replay that plays is no rest: the warm is
-      // asked for again at the frame at rest that comes after the play.
       requestAnimationFrame(warmFrame)
     }
-    if (head < posts.length || glide || arrival || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
   }
   // warmFrame draws the effects shown and empty, once: their programs are
   // linked and read here, at the load — not at the first event of a play,
@@ -962,7 +981,7 @@ export function createGraph(canvas, layer, options) {
   // out of the view, hidden, or with a play begun since the frame that asked
   // for it, nothing is drawn, and the next frame at rest asks again.
   const warmFrame = () => {
-    if (!live || !inView || document.hidden || (clockState && clockState.playing)) return
+    if (!warmDraws(live, inView, document.hidden, clockState)) return
     shown.warm()
     composer.render()
     shown.unwarm()
