@@ -27,6 +27,86 @@ func Trash(t *testing.T, newStore Factory) {
 	t.Run("a Task in the trash is in no listing and no claim", func(t *testing.T) { aTaskInTheTrashIsInNoListingAndNoClaim(t, newStore) })
 	t.Run("a mark is written on no note in the trash", func(t *testing.T) { aMarkIsWrittenOnNoNoteInTheTrash(t, newStore) })
 	t.Run("a concept in the trash is no neighbour", func(t *testing.T) { aConceptInTheTrashIsNoNeighbour(t, newStore) })
+	t.Run("a delete puts one concept in the trash, under its version and its lease", func(t *testing.T) {
+		aDeletePutsOneConceptInTheTrash(t, newStore)
+	})
+}
+
+// A door's delete puts one concept in the trash: it answers as an unknown one, its audit row stands, and the
+// version the caller had read is judged — another version is the write's conflict, and a live lease keeps it.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aDeletePutsOneConceptInTheTrash(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	c, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "note", "note"), b, "seeder", store.WriteOptions{})
+	require.NoError(t, err)
+	audit := store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete}
+
+	// Another version than the stored one: the conflict, and nothing is written.
+	_, err = r.TrashConcept(ctx, b.ID, "note", store.WriteOptions{ExpectedVersion: c.Version + 1}, audit)
+	var conflict *store.VersionConflictError
+	require.ErrorAs(t, err, &conflict)
+	_, err = r.GetConcept(ctx, b.ID, "note")
+	require.NoError(t, err, "the concept stands: a refused delete writes nothing")
+	entries, err := r.AuditAfter(ctx, 0, 100)
+	require.NoError(t, err)
+	for _, e := range entries {
+		assert.NotEqual(t, store.ActionConceptDelete, e.Action, "a refused delete writes no row")
+	}
+
+	// The stored version: the trash.
+	gone, err := r.TrashConcept(ctx, b.ID, "note", store.WriteOptions{ExpectedVersion: c.Version}, audit)
+	require.NoError(t, err)
+	assert.True(t, gone.Trashed)
+	assert.Equal(t, c.Version, gone.Version, "the version does not grow on a delete")
+	_, err = r.GetConcept(ctx, b.ID, "note")
+	assert.ErrorIs(t, err, store.ErrNotFound, "a concept in the trash answers as an unknown one")
+	entries, err = r.AuditAfter(ctx, 0, 100)
+	require.NoError(t, err)
+	row := theAction(entries, store.ActionConceptDelete, "note")
+	require.NotNil(t, row, "the delete has its row")
+	assert.Equal(t, "admin:ada", row.Actor)
+
+	// Again: as an unknown one, and no second row. An unknown path and an unknown bundle the same way.
+	_, err = r.TrashConcept(ctx, b.ID, "note", store.WriteOptions{}, audit)
+	assert.ErrorIs(t, err, store.ErrNotFound, "a concept in the trash already")
+	_, err = r.TrashConcept(ctx, b.ID, "never", store.WriteOptions{}, audit)
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = r.TrashConcept(ctx, "ghost", "note", store.WriteOptions{}, audit)
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	entries, err = r.AuditAfter(ctx, 0, 100)
+	require.NoError(t, err)
+	count := 0
+	for _, e := range entries {
+		if e.Action == store.ActionConceptDelete {
+			count++
+		}
+	}
+	assert.Equal(t, 1, count)
+
+	// A Task a live lease sits on is kept, whoever holds it; the restore brings the note back.
+	task := seedTask(t, r, b, "task")
+	_, ok, err := r.ClaimTaskRowBy(ctx, task, "token-1", store.Claimant{Holder: "holder"}, testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = r.TrashConcept(ctx, b.ID, "task", store.WriteOptions{}, audit)
+	assert.ErrorIs(t, err, store.ErrLeaseHeld, "a live lease keeps the concept out of the trash")
+	_, err = r.GetConcept(ctx, b.ID, "task")
+	require.NoError(t, err)
+	_, err = restore(t, r, b, "note")
+	assert.NoError(t, err)
+}
+
+// theAction is the audit row of an action on a path among the entries: nil when none.
+func theAction(entries []store.AuditEntry, action, path string) *store.AuditEntry {
+	for i := range entries {
+		if entries[i].Action == action && entries[i].Path == path {
+			return &entries[i]
+		}
+	}
+	return nil
 }
 
 // putInTheTrash puts the concepts of the bundle an import gave, less the paths named, in the trash through the prune: one

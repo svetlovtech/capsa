@@ -103,6 +103,11 @@ type Store interface {
 	// ErrNotFound; a path that is live again answers VersionConflictError; a live lease on it, ErrLeaseHeld. An
 	// unknown bundle is ErrNotFound too.
 	RestoreConcept(ctx context.Context, bundleID, path string, audit AuditRow) (*Concept, error)
+	// TrashConcept puts a concept in the trash — a door's delete: deleted_at is set to the server's clock and
+	// the audit row is the request's last entry. ExpectedVersion, when positive, must be the stored version or
+	// VersionConflictError answers; a live lease on it refuses, whoever holds it (ErrLeaseHeld). A path that is
+	// not there, or is in the trash already, is ErrNotFound, as an unknown one. An unknown bundle is the same.
+	TrashConcept(ctx context.Context, bundleID, path string, o WriteOptions, audit AuditRow) (*Concept, error)
 	MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error)
 	UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error)
 	UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error)

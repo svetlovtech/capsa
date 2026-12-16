@@ -140,3 +140,113 @@ func (s *Store) RestoreConcept(ctx context.Context, bundleID, path string, audit
 	}
 	return c, nil
 }
+
+// opTrash is the operation every error of a delete carries.
+const opTrash = "trash concept"
+
+// putAway is the one statement that puts a concept in the trash: the column is set to the server's clock, under the
+// version the read saw, and a live lease on it refuses, whoever holds it. Nothing written answers errWriteAgain, a
+// write's round to take again — unless the concept is in the trash already, ErrNotFound, or a live lease holds it,
+// ErrLeaseHeld.
+func putAway(ctx context.Context, tx *sql.Tx, stored *store.Concept) error {
+	written, err := tx.ExecContext(ctx, `UPDATE concepts SET deleted_at = now()
+		WHERE id = $1 AND version = $2 AND deleted_at IS NULL AND (lease_token IS NULL OR lease_until <= now())`, stored.ID, stored.Version)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, err := written.RowsAffected(); err != nil || n == 0 {
+		var version int
+		var trashed, held bool
+		err := tx.QueryRowContext(ctx, `SELECT version, deleted_at IS NOT NULL, lease_token IS NOT NULL AND lease_until > now()
+			FROM concepts WHERE id = $1`, stored.ID).Scan(&version, &trashed, &held)
+		switch {
+		case errors.Is(err, sql.ErrNoRows), err == nil && trashed:
+			return store.ErrNotFound
+		case err != nil:
+			return mapErr(err)
+		case version != stored.Version:
+			return errWriteAgain
+		case held:
+			return store.ErrLeaseHeld
+		}
+		return errWriteAgain
+	}
+	return nil
+}
+
+// TrashConcept puts a concept in the trash in one request — a door's delete: deleted_at is set to the server's clock
+// and the audit row stands last in the same transaction, so a refused row takes nothing. The options carry the
+// expected version: one that is not the stored version is the write's conflict; the lease rule is the trash's own,
+// AnyLeaseRefuses — a concept a live lease sits on is not trashed, whoever holds it. A path that is not there, or is
+// in the trash already, answers ErrNotFound, as an unknown one. The concept's marks go with it; its row, its
+// versions, its chunks and its links stay, and the concept is answered as it stood, in the trash.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func (s *Store) TrashConcept(ctx context.Context, bundleID, path string, o store.WriteOptions, audit store.AuditRow) (*store.Concept, error) {
+	slug, err := s.bundleSlugByID(ctx, bundleID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", opTrash, err)
+	}
+	key := slug + "/" + path
+	o.AnyLeaseRefuses = true
+	var last error
+	var stored *store.Concept
+	err = nil
+	for range writeRounds {
+		err = s.transact(ctx, func(tx *sql.Tx) error {
+			// The write's side of a base's move: a base moved answers ErrMoved and nothing is trashed in the old.
+			if err := holdBase(ctx, tx, bundleID); err != nil {
+				return fmt.Errorf("%s: %w", opTrash, err)
+			}
+			read, trashed, held, err := storedUnderKey(ctx, tx, key)
+			if err != nil {
+				return fmt.Errorf("%s: %w", opTrash, err)
+			}
+			switch {
+			case read == nil || trashed:
+				return store.ErrNotFound
+			case o.ExpectedVersion > 0 && o.ExpectedVersion != read.Version:
+				// The version the caller had read is not the stored one: the write's conflict names the path.
+				return &store.VersionConflictError{Path: path, Stored: read.Version}
+			case held:
+				return store.ErrLeaseHeld
+			}
+			if err := putAway(ctx, tx, read); err != nil {
+				return fmt.Errorf("%s: %w", opTrash, err)
+			}
+			// The trashed concept's marks go with it: a restored concept is reviewed anew.
+			if err := clearReviewMarksOf(ctx, tx, bundleID, path); err != nil {
+				return err
+			}
+			detail := maps.Clone(audit.Extra)
+			if detail == nil {
+				detail = map[string]any{}
+			}
+			detail["deleted"], detail[detailChanged], detail["version"] = true, true, read.Version
+			if err := auditRow(ctx, tx, audit, &store.Bundle{ID: bundleID, Slug: slug}, path, detail); err != nil {
+				return err
+			}
+			read.Trashed = true
+			stored = read
+			return nil
+		})
+		if !errors.Is(err, errWriteAgain) && !race(err) {
+			break
+		}
+		// The concept moved on between the read and the statement, or the server made the request the victim of
+		// a cycle: read again, and sent again.
+		last = err
+	}
+	if err != nil {
+		if errors.Is(err, errWriteAgain) {
+			// The rounds are over and it moved on every time: nothing was written.
+			return nil, fmt.Errorf("%s: %w", opTrash, store.ErrConflict)
+		}
+		if race(err) {
+			return nil, fmt.Errorf("%s: %w", opTrash, last)
+		}
+		return nil, err
+	}
+	s.wakeFeed()
+	return stored, nil
+}
