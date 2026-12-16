@@ -80,13 +80,25 @@ func TestTheExportCarriesNoConceptOfTheTrash(t *testing.T) {
 				return storeOnDatabase(t, dsn, b.Database)
 			}
 
+			// A base in a database of its own leaves it behind on an adopted server: it is dropped when the test ends.
+			dropBase := func(slug string) {
+				t.Helper()
+				made, err := home.GetBundle(t.Context(), slug)
+				require.NoError(t, err)
+				if made.Database != "" {
+					dropDatabases(t, db, made.Database)
+				}
+			}
+
 			_, err = cliRun(t, "import", flagDir, smoke, flagSlug, tc.clean)
 			require.NoError(t, err)
+			dropBase(tc.clean)
 			cleanBefore := export(tc.clean)
 
 			// Another base loses a concept: the prune is the trash's door.
 			_, err = cliRun(t, "import", flagDir, smoke, flagSlug, tc.pruned)
 			require.NoError(t, err)
+			dropBase(tc.pruned)
 			_, err = cliRun(t, "import", flagDir, fewer, flagSlug, tc.pruned, "--prune", "--yes")
 			require.NoError(t, err)
 
