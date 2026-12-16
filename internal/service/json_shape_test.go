@@ -45,6 +45,7 @@ var neverJSON = map[string]string{
 	"store.DependencyEdge":   "a depends_on edge with its status; ListTasks folds it into TaskView",
 	"store.ChunkInput":       "a chunk to store, built by the service: its text goes to the embedding provider",
 	"store.ChunkKey":         "where a pass over the pending chunks resumes: a chunk's place, built by the service",
+	"store.LinkPos":          "where a page of a concept's links resumes — the way, the kind and the path of its last link; the tool builds it from its opaque cursor and no transport answers it",
 	"store.Filter":           "the parameters of the searches' WHERE clause, built by the service",
 	"store.TypedQuery":       "the page of a typed listing, built by the service",
 	"store.WriteOptions":     "the conditions of a concept write, built by the service",
