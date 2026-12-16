@@ -185,7 +185,8 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 // actor, the time and the size of each, never the content — one version is
 // getVersion. before is the lowest version the last page showed; limit 0 is
 // the default page. A bundle outside the token's restriction, or a concept
-// that is not there, answers 404, through the service.
+// that is not there, answers 404, through the service. While CAPSA_VERSIONS_KEEP
+// is set an old version may be gone, and the list is shorter by it.
 func (h *Handler) listVersions(w http.ResponseWriter, r *http.Request) {
 	out, err := h.svc.ConceptVersions(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"),
 		max(httpx.QueryInt(r, "before", 0), 0), httpx.QueryInt(r, "limit", 0))
@@ -193,7 +194,8 @@ func (h *Handler) listVersions(w http.ResponseWriter, r *http.Request) {
 }
 
 // getVersion answers one version of a concept as it was written. A number
-// that is no version answers 404, like a concept that is not there.
+// that is no version answers 404, like a concept that is not there — a version
+// the retention deleted while CAPSA_VERSIONS_KEEP was set among them.
 func (h *Handler) getVersion(w http.ResponseWriter, r *http.Request) {
 	n, err := strconv.Atoi(r.PathValue("n"))
 	if err != nil || n < 1 {

@@ -38,12 +38,13 @@ func (c Chunk) Input() string {
 // a code fence is not one). Small sections are packed in document order until they reach Min; a long
 // one is cut at paragraph boundaries outside code fences, an oversized paragraph at line boundaries.
 // A rune is never cut: one wider than Max is a piece of its own, so a chunk may be wider than Max by
-// less than one rune.
+// less than one rune. Every line end is read as a line feed before anything is cut, so no chunk carries a
+// carriage return.
 func ChunkBody(body string, opt ChunkOptions) []Chunk {
 	if opt.Min <= 0 || opt.Max <= opt.Min {
 		opt = DefaultChunkOptions()
 	}
-	sections := SplitSections(strings.ReplaceAll(body, "\r\n", "\n"))
+	sections := SplitSections(normaliseLineEnds(body))
 	pieces := make([]section, 0, len(sections.secs))
 	for _, s := range sections.secs {
 		pieces = append(pieces, splitLong(&s, opt.Max)...)
@@ -66,6 +67,31 @@ func ChunkBody(body string, opt ChunkOptions) []Chunk {
 		out = append(out, Chunk{Ord: len(out), Heading: heading, Text: strings.TrimSpace(text)})
 	}
 	return out
+}
+
+// normaliseLineEnds reads every line end of a text as a line feed, in one pass: a CRLF, and a lone
+// carriage return — the line break of a body written on an old Mac or by a tool that writes bare returns.
+// The pairs are not taken one at a time: of three returns before a line feed the first would stay on its
+// line. A text without a carriage return is given back as it is.
+func normaliseLineEnds(s string) string {
+	next := strings.IndexByte(s, '\r')
+	if next < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for next >= 0 {
+		b.WriteString(s[:next])
+		s = s[next:]
+		if len(s) > 1 && s[1] == '\n' {
+			s = s[1:]
+		}
+		b.WriteByte('\n')
+		s = s[1:]
+		next = strings.IndexByte(s, '\r')
+	}
+	b.WriteString(s)
+	return b.String()
 }
 
 // chunkIsFull says a chunk being packed takes no more pieces: it has reached Min, or the next piece

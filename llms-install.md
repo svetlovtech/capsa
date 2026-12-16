@@ -41,7 +41,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the environment first. All in one, `--apply` finds no client there: the answer's `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it, and `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the environment. All in one, `--apply` finds no client: its `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it, and `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {
@@ -72,14 +72,15 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb` — all in one, a directory mounted into the container. `pending_chunks` reaches 0 once an embeddings endpoint embeds the chunks; `capsa index` does, a changed model or width too. Through the client: `memory_search` before a guess and `memory_store` for a decision — a draft when its place is unsure.
+It becomes the bundle `kb` — all in one, a directory mounted into the container. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model or width too. Through the client: `memory_search` before a guess and `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
-- `memory_search` (`read`): finds by meaning or by words; answers titles and ids, passages by `fields: text`.
+- `memory_search` (`read`): finds by meaning or by words; titles and ids, passages by `fields: text`.
 - `memory_get` (`read`): a concept whole; `inspect: true` reads uncounted.
+- `memory_links` (`read`): a concept's links — titles and ids, both ways.
 - `memory_list` (`read`): lists a bundle's concepts.
-- `memory_changes` (`read`): the feed of every write.
+- `memory_changes` (`read`): every write's feed.
 - `memory_health` (`read`): a bundle's hygiene.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
 - `task_list` (`read`): lists a bundle's tasks.
@@ -92,7 +93,7 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 - `task_create` (`write`): creates a task.
 - `task_claim` (`write`): claims a task.
 - `task_update` (`write`): closes or reopens a task.
-- `task_note` (`write`): adds a note to a task.
+- `task_note` (`write`): notes a task.
 
 ## The skills
 

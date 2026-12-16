@@ -48,6 +48,21 @@ const getSchema = `{
   "additionalProperties": false
 }`
 
+// linksSchema is memory_links' input: a concept by its bundle and path, the way of its links — those that
+// leave it, those that reach it, or both — and a page. The page's bounds are the tool's: a hundred links.
+const linksSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "direction": {"type": "string", "enum": ["out", "in", "both"], "description": "out: the links the concept makes; in: the links that reach it; both, the default"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Links per page, 1 to 100; default 20"},
+    "cursor": {"type": "string", "description": "The previous page's next_cursor; absent: from the first link"}
+  },
+  "required": ["bundle", "path"],
+  "additionalProperties": false
+}`
+
 const listSchema = `{
   "type": "object",
   "properties": {
