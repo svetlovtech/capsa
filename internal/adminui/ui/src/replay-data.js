@@ -354,7 +354,10 @@ export const HIT = 1400
 const rank = (j, n) => j / Math.max(n - 1, 1)
 export const hitStagger = (n) => Math.min(90, 600 / Math.max(n, 1))
 export const hitLife = (j, n) => HIT * (1 - 0.65 * rank(j, n))
-export const hitAlpha = (j, n) => 0.95 - 0.55 * rank(j, n)
+// A hit a refined ask does not share with the earlier search keeps a share
+// DIM of its light: the shared ones keep theirs.
+export const DIM = 0.35
+export const hitAlpha = (j, n, dim = false) => (0.95 - 0.55 * rank(j, n)) * (dim ? DIM : 1)
 
 export function frameAt(model, k) {
   return resetFrame(model, newFrame(model), k)

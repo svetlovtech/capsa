@@ -12,7 +12,7 @@
 import * as THREE from 'three'
 import { TAU } from '../stars.js'
 import { BIRTH, CHANGE_MS, COMETS, DELETE, FLIGHT_MS, REFINED, REFINED_INK, THREADS, WRITE, haloAlpha, threadAlpha } from '../replay-field.js'
-import { hitLife } from '../replay-data.js'
+import { DIM, hitLife } from '../replay-data.js'
 
 export { HALO_ALPHA, HOP_FADE, REFINED, REFINED_INK, THREADS, THREAD_ALPHA, haloAlpha, threadAlpha } from '../replay-field.js' // the walk's arithmetic is the still's too, and the still never imports three
 
@@ -229,7 +229,7 @@ export function stepEffects(fx, st, now, scene) {
   if (st.halo) {
     fx.halo.alpha.fill(0)
     for (let i = 0; i < fx.n; i++) {
-      const alpha = haloAlpha(now - st.halo.at[i], st.k >= 0 && st.k >= st.halo.until[i])
+      const alpha = haloAlpha(now - st.halo.at[i], st.k >= 0 && st.k >= st.halo.until[i], Boolean(st.calm))
       const a = st.halo.actor[i] * 3
       if (!(alpha > 0) || a < 0 || !scene.actorColour) continue
       for (let c = 0; c < 3; c++) fx.halo.colour[i * 3 + c] = scene.actorColour[a + c]
@@ -271,7 +271,7 @@ export function stepEffects(fx, st, now, scene) {
     for (let i = 0; i < fx.n; i++) {
       const t = now - st.hit.at[i]
       if (t >= 0 && t < hitLife(st.hit.rank[i], st.hit.of[i])) {
-        fx.ray.alpha[i] = rayAlpha(t)
+        fx.ray.alpha[i] = rayAlpha(t) * (st.hit.dim && st.hit.dim[i] ? DIM : 1)
         on.ray = true
       } else fx.ray.alpha[i] = 0
     }

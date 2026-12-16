@@ -54,7 +54,7 @@ import { Row as JournalRow } from '../../src/journal.jsx'
 import { browseTo } from '../../src/reader.jsx'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
-import { ReplayFallback, figuresOf } from '../../src/replay.jsx'
+import { Caption, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
@@ -122,6 +122,9 @@ export function fallback(reason) {
 }
 export function replayFallback(reason) {
   return renderToString(createElement(ReplayFallback, { reason }))
+}
+export function caption(props) {
+  return renderToString(createElement(Caption, props)).replaceAll('<!-- -->', '')
 }
 export function replayFigures(frame) {
   return figuresOf(frame)
@@ -262,9 +265,44 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   applyEvent({}, stepped, { kind: 'search', results: 0 })
   assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 2, reads: 0, empty: 1 })
   assert.equal(bundle.replayFigures(stepped), stepped.counts, 'the figures are the frame\u2019s own counts, not a copy')
+  // A read is a figure of its own, REQUESTS, beside WRITES and SEARCHES: no write and no search.
+  applyEvent({}, stepped, { kind: 'read', star: 0 })
+  assert.deepEqual(bundle.replayFigures(stepped), { writes: 1, searches: 2, reads: 1, empty: 1 })
   assert.equal((replay.match(/figuresOf\(frame\)/g) || []).length, 1)
-  assert.match(replay, /\$\{figures\.writes\} writes, \$\{figures\.searches\} searches/)
+  assert.match(replay, /\$\{figures\.writes\} writes, \$\{figures\.reads\} requests, \$\{figures\.searches\} searches/)
   assert.match(replay, /<Figure term="Writes" value=\{figures\.writes\} \/>/)
+  assert.match(replay, /<Figure term="Requests" value=\{figures\.reads\} \/>/)
+  // The event in words over the stage: a document asked for, a read along a link, a search again
+  // refined — from identifiers alone, and a query's text on none of them.
+  const rpWalk = {
+    events: [
+      { kind: 'read', actor: 0, star: 0, path: 'notes/run', at: '2026-12-01T10:00:00Z', query: 'not kept' },
+      { kind: 'read', actor: 0, star: 1, path: 'notes/print', hop: { from: 0 }, at: '2026-12-01T10:00:20Z', query: 'not kept' },
+      { kind: 'search', actor: 0, mode: 'hybrid', results: 2, refined: { of: 2, shared: [0] }, at: '2026-12-01T10:01:00Z', query: 'not kept' },
+    ],
+    nodes: [
+      { path: 'notes/run', title: 'Getting started' },
+      { path: 'notes/print', title: '' },
+    ],
+    actors: [{ name: 'alpha' }],
+    born: new Int32Array([0]),
+  }
+  const words = [0, 1, 2].map((k) => bundle.caption({ model: rpWalk, k, ended: false, counts: stepped.counts }))
+  assert.match(words[0], /^<p class="replay-caption"><strong>Asked for<\/strong><span class="mono">Getting started<\/span> · alpha · <time /)
+  assert.match(words[1], /<strong>Read<\/strong><span class="mono">notes\/print — linked to Getting started<\/span> · alpha · <time /)
+  assert.match(words[2], /<strong>Searched again, refined<\/strong><span class="mono">hybrid · 2 answered<\/span> · alpha · <time /)
+  assert.equal(bundle.caption({ model: rpWalk, k: -1, ended: false, counts: stepped.counts }), '')
+  assert.doesNotMatch(words.join(' '), /not kept/)
+  // A journal row reaches the model by its key alone: its call's name, status and actor are never read.
+  const model_ = readFileSync(path.join(ui, 'src', 'replay-data.js'), 'utf8')
+  const fromRow = model_.indexOf('for (const r of reads.rows')
+  const journalLoop = model_.slice(fromRow, model_.indexOf('const key = (e) =>', fromRow))
+  assert.ok(fromRow > 0 && journalLoop.includes('r.target'))
+  assert.doesNotMatch(journalLoop, /r\.(name|status|actor|kind|ms|seq_[a-z]+)/)
+  // The walks are listed under the events: an agent, its span, its searches, its documents, its hops and its refined asks.
+  assert.match(replay, /<table className="table replay-walks">/)
+  for (const word of ['Agent', 'From', 'To', 'Searches', 'Documents', 'Hops', 'Refined asks']) assert.match(replay, new RegExp(`<th scope="col"[^>]*>\\s*${word}\\s*</th>`))
+  assert.match(replay, /\{w\.searches\}<\/td>\s*<td className="num">\{w\.reads\}<\/td>\s*<td className="num">\{w\.hops\}<\/td>\s*<td className="num">\{w\.refined\}<\/td>/)
   // In a browser the figures follow the frame: the clock's announce flushes the render where the step stands. A
   // render React may choose to defer stands behind a busy thread, and the stage — painted by the clock — ran ahead of
   // the strip beside it. Inside the loop a render's wake is the loop's own: no second loop begins beside the first.

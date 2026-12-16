@@ -55,9 +55,10 @@ export function newEvents(n, comets = COMETS) {
     k: OPEN,
     comets: { live: new Uint8Array(comets), event: new Int32Array(comets), star: new Int32Array(comets), search: new Uint8Array(comets), beam: new Uint8Array(comets), mark: new Float32Array(comets * 2), actor: new Int16Array(comets), start: new Float64Array(comets), end: new Float64Array(comets) },
     flare: { at: new Float64Array(n).fill(NEVER), kind: new Uint8Array(n) },
-    hit: { at: new Float64Array(n).fill(NEVER), rank: new Uint16Array(n), of: new Uint16Array(n) },
+    hit: { at: new Float64Array(n).fill(NEVER), rank: new Uint16Array(n), of: new Uint16Array(n), dim: new Uint8Array(n) },
     centre: NEVER,
     refined: 0,
+    calm: 0, // under reduced motion: a glow keeps until the walk's next event and never fades by the clock
     halo: { at: new Float64Array(n).fill(NEVER), actor: new Int16Array(n), until: new Int32Array(n).fill(-1) },
     thread: { live: new Uint8Array(THREADS), event: new Int32Array(THREADS), a: new Int32Array(THREADS), b: new Int32Array(THREADS), actor: new Int16Array(THREADS) },
     lit: new Uint8Array(n),
@@ -164,8 +165,11 @@ export const beamStar = (star, drawn) => (star >= 0 && drawn ? star : -1)
 // haloAlpha is the glow of a star a read asked for, t milliseconds after the
 // beam landed: it holds, fades over its last stretch and is gone by GLOW_MS —
 // and nothing once `past`, the walk's next event begun, whatever the clock.
-export function haloAlpha(t, past = false) {
-  if (past || !(t >= 0) || t >= GLOW_MS) return 0
+// Under reduced motion (calm) nothing fades: it keeps its alpha until then.
+export function haloAlpha(t, past = false, calm = false) {
+  if (past || !(t >= 0)) return 0
+  if (calm) return HALO_ALPHA
+  if (t >= GLOW_MS) return 0
   if (t < GLOW_HOLD) return HALO_ALPHA
   return HALO_ALPHA * (1 - (t - GLOW_HOLD) / (GLOW_MS - GLOW_HOLD))
 }
