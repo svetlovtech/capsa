@@ -145,6 +145,9 @@ type Store interface {
 	// named, a session's own rows and the rows of the bases it owns — in the one statement.
 	JournalPageIn(ctx context.Context, since int64, limit int, f *JournalFilter) (rows []JournalEntry, head int64, hasMore bool, err error)
 	PruneJournal(ctx context.Context, before time.Time, limit int) (int, error)
+	// PruneVersions deletes at most limit versions that stand under keep — every concept's newest keep versions
+	// stay — and answers how many it took. keep under 1 deletes nothing.
+	PruneVersions(ctx context.Context, keep, limit int) (int, error)
 	RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error)
 	CountLinks(ctx context.Context, bundleID string) (int, error)
 	SetNormalisedWords(on bool)

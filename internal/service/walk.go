@@ -39,6 +39,14 @@ func (s *Service) registryDatabases(ctx context.Context, bundleIDs []string) ([]
 //
 // run gets the store and the name of its database — "" the home's.
 func (s *Service) walkDatabases(ctx context.Context, pass string, run func(ctx context.Context, repo store.Store, database string) error) error {
+	return s.walkRegistry(ctx, pass, func(ctx context.Context, repo store.Store, row store.BundleDatabase) error {
+		return run(ctx, repo, row.Database)
+	})
+}
+
+// walkRegistry is walkDatabases with the registry's row handed to the pass beside the store — the base's slug and
+// its database — where a pass names the base in its answer. The home's row is the zero value.
+func (s *Service) walkRegistry(ctx context.Context, pass string, run func(ctx context.Context, repo store.Store, row store.BundleDatabase) error) error {
 	var rows []store.BundleDatabase
 	if s.baseStores != nil {
 		var err error
@@ -46,7 +54,7 @@ func (s *Service) walkDatabases(ctx context.Context, pass string, run func(ctx c
 			return err
 		}
 	}
-	if err := run(ctx, s.repo, ""); err != nil {
+	if err := run(ctx, s.repo, store.BundleDatabase{}); err != nil {
 		return err
 	}
 	for i := range rows {
@@ -62,7 +70,7 @@ func (s *Service) walkDatabases(ctx context.Context, pass string, run func(ctx c
 		if err != nil {
 			return err
 		}
-		err = run(ctx, repo, b.Database)
+		err = run(ctx, repo, rows[i])
 		done()
 		if err != nil {
 			return err

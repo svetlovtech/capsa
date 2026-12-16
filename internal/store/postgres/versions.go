@@ -136,6 +136,46 @@ func (s *Store) ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]
 	return bases, nil
 }
 
+// PruneVersions deletes at most limit versions that stand under keep, a concept at a time from its oldest: of
+// every concept the versions whose number is under version − keep + 1 go, and its newest keep stay, the current one
+// among them. Three stay besides, wherever they stand under the line: a version the newest an import wrote of its
+// concept — the next import decides by its content —, the version a review mark was left on, and a version a mark's
+// sources name. One statement, no audit row and no counter: a deleted version was not a change. keep under 1, or a
+// limit under 1, deletes nothing. The answer is how many went: a full page may leave more to the next pass.
+func (s *Store) PruneVersions(ctx context.Context, keep, limit int) (int, error) {
+	if keep < 1 || limit < 1 {
+		return 0, nil
+	}
+	out, err := s.db.ExecContext(ctx, pruneVersionsSQL, keep, limit)
+	if err != nil {
+		return 0, fmt.Errorf("prune versions: %w", mapErr(err))
+	}
+	gone, err := out.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("prune versions: %w", mapErr(err))
+	}
+	return int(gone), nil
+}
+
+// pruneVersionsSQL is the retention's one statement: the candidates ordered by the concept and its oldest first, cut
+// at a page. A concept with no version under the line gives none, and the walk of the index stops at the page.
+const pruneVersionsSQL = `DELETE FROM versions
+WHERE (concept_id, version) IN (
+	SELECT v.concept_id, v.version
+	FROM versions v
+	JOIN concepts c ON c.id = v.concept_id
+	WHERE v.version < c.version - $1 + 1
+	  AND NOT (v.imported AND NOT EXISTS (
+			SELECT 1 FROM versions i WHERE i.concept_id = v.concept_id AND i.imported AND i.version > v.version))
+	  AND NOT EXISTS (
+			SELECT 1 FROM review_marks m
+			WHERE m.bundle_id = c.bundle_id AND m.path = c.path AND m.note_version = v.version)
+	  AND NOT EXISTS (
+			SELECT 1 FROM review_marks m, jsonb_array_elements(m.sources) s
+			WHERE m.bundle_id = c.bundle_id AND s->>'path' = c.path AND (s->>'version')::integer = v.version)
+	ORDER BY v.concept_id, v.version
+	LIMIT $2)`
+
 // StoredHashes answers each concept of the bundle by path with its id and the content hash it stores: one read,
 // every row. An unknown bundle has none.
 func (s *Store) StoredHashes(ctx context.Context, bundleID string) (map[string]store.StoredConcept, error) {
