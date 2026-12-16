@@ -104,13 +104,14 @@ func scanReads(scan func(dest ...any) error) (int64, store.Reads, error) {
 }
 
 // ConceptReads returns the reads of each concept of the list that has a row, by its id. A concept without a row —
-// never read — is absent from the answer.
+// never read — is absent from the answer, and so is one in the trash.
 func (s *Store) ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]store.Reads, error) {
 	out := make(map[int64]store.Reads, len(conceptIDs))
 	if len(conceptIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+readsColumns+` FROM concept_reads WHERE concept_id = ANY($1)`, conceptIDs)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+readsColumns+` FROM concept_reads r
+	JOIN concepts c ON c.id = r.concept_id AND c.deleted_at IS NULL WHERE r.concept_id = ANY($1)`, conceptIDs)
 	if err != nil {
 		return nil, fmt.Errorf("concept reads: %w", mapErr(err))
 	}

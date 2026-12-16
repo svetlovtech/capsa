@@ -351,16 +351,16 @@ func Review(t *testing.T, newStore Factory) {
 		require.Len(t, page, 1)
 		require.NoError(t, mark(t, r, b, "notes/summary", page[0].Version, page[0].Sources))
 
-		// The source is pruned: its mark goes with it, and the source returning under the same path and the same
-		// version — written twice — is not reviewed on the strength of the old mark.
+		// The source is pruned: its mark goes with it, and the source returning under the same path — the row of the
+		// trash made live again by a write, at a version of its own — is not reviewed on the strength of the old
+		// mark.
 		gone, _, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"notes/summary"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), gone)
 		unseen := store.AuditRow{Actor: "admin:ada", Action: store.ActionReviewUnseen}
 		require.ErrorIs(t, r.ClearReviewMark(ctx, b.ID, "notes/summary", unseen), store.ErrNotFound, "the mark of a source that was deleted is gone")
-		for range rule.Version {
-			writeNote(t, r, b, "policy/rule")
-		}
+		back, _ := writeNote(t, r, b, "policy/rule")
+		require.Equal(t, rule.Version+1, back.Version, "the same row, live again at a new version")
 		// A write of a concept relinks the notes that name it, as the service does after its own: the pass is
 		// asked for the sources that name the recreated path.
 		edges, err := r.RelinkBundle(ctx, "kb", "policy/rule", func(store.RelinkSource) ([]store.LinkInput, error) {
@@ -369,8 +369,8 @@ func Review(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		require.Equal(t, 1, edges, "the note is linked to the recreated source again")
 		page, total := changeCandidates(t, r, b, "", 50)
-		require.Len(t, page, 1, "a source recreated at the version the mark kept is a change again")
-		assert.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: rule.Version}}, page[0].Sources)
+		require.Len(t, page, 1, "a source written again, at a version the mark never kept, is a change again")
+		assert.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: back.Version}}, page[0].Sources)
 		assert.Equal(t, 1, total)
 		rows, counts, err := r.ReviewMarkedStanding(ctx, b.ID, "", 50)
 		require.NoError(t, err)

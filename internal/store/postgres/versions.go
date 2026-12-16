@@ -19,9 +19,11 @@ import (
 var importActors = []string{"cli", "cli:init"}
 
 // ListVersions lists the versions of a concept, newest first: each the write that made it, its content as
-// written. A concept that is not there has none.
+// written. A concept that is not there has none; one in the trash keeps them and shows none — a restore brings
+// the concept back with the versions the retention left it.
 func (s *Store) ListVersions(ctx context.Context, conceptID int64) ([]store.Version, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT version, actor, data, created_at FROM versions WHERE concept_id = $1 ORDER BY version DESC`, conceptID)
+	rows, err := s.db.QueryContext(ctx, `SELECT version, actor, data, created_at FROM versions v WHERE v.concept_id = $1
+		AND EXISTS (SELECT 1 FROM concepts c WHERE c.id = v.concept_id AND c.deleted_at IS NULL) ORDER BY version DESC`, conceptID)
 	if err != nil {
 		return nil, fmt.Errorf("list versions: %w", mapErr(err))
 	}
@@ -72,7 +74,8 @@ func (s *Store) ListVersionsPage(ctx context.Context, conceptID int64, before, l
 // versionsPageHead is a page of the versions: the number, the actor, the size of the content, its hash and the
 // instant. The three bounds below are the page's: below a version, at most a count, both.
 const versionsPageHead = `SELECT version, actor, octet_length(data->>'content'), data->>'content_hash', created_at
-	FROM versions WHERE concept_id = $1`
+	FROM versions v WHERE v.concept_id = $1
+		AND EXISTS (SELECT 1 FROM concepts c WHERE c.id = v.concept_id AND c.deleted_at IS NULL)`
 
 const (
 	versionsPageAll     = versionsPageHead + ` ORDER BY version DESC`
@@ -81,11 +84,11 @@ const (
 	versionsPageBounded = versionsPageHead + ` AND version < $2 ORDER BY version DESC LIMIT $3`
 )
 
-// GetVersion returns one version of a concept, n, as it was written. A concept that is not there, or a version it
-// never had, is ErrNotFound.
+// GetVersion returns one version of a concept, n, as it was written. A concept that is not there, in the trash,
+// or a version it never had, is ErrNotFound.
 func (s *Store) GetVersion(ctx context.Context, conceptID int64, n int) (*store.Version, error) {
-	v, err := scanVersion(s.db.QueryRowContext(ctx,
-		`SELECT version, actor, data, created_at FROM versions WHERE concept_id = $1 AND version = $2`, conceptID, n).Scan)
+	v, err := scanVersion(s.db.QueryRowContext(ctx, `SELECT version, actor, data, created_at FROM versions v WHERE v.concept_id = $1 AND v.version = $2
+		AND EXISTS (SELECT 1 FROM concepts c WHERE c.id = v.concept_id AND c.deleted_at IS NULL)`, conceptID, n).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: version %d", store.ErrNotFound, n)
 	}

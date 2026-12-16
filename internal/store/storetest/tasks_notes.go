@@ -329,6 +329,6 @@ func taskDeleteDropsItsNotes(t *testing.T, r store.Store) {
 	assert.Equal(t, int64(0), held)
 	_, err = r.GetConceptOf(ctx, b, "tasks/one")
 	assert.ErrorIs(t, err, store.ErrNotFound, "the task is gone")
-	assert.Empty(t, notesOf(t, r, gone), "the notes went with the task")
+	assert.Empty(t, notesOf(t, r, gone), "a task in the trash shows no note")
 	assert.Len(t, notesOf(t, r, kept), 1, "the other task's journal stays")
 }

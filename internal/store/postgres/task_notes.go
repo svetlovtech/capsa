@@ -21,20 +21,24 @@ import (
 
 // noteColumns reads the journal of a task: the note, when it was written, who wrote it and the text. At the head
 // (the newest, newest first, at most $2), or below a note ($3 at most).
-const noteColumns = `SELECT id, at, COALESCE(data->>'actor', ''), data->>'text' FROM task_notes WHERE concept_id = $1`
+// A task in the trash has no journal to any reader: the notes stand, under the trash's one predicate.
+const noteColumns = `SELECT n.id, n.at, COALESCE(n.data->>'actor', ''), n.data->>'text'
+	FROM task_notes n JOIN concepts c ON c.id = n.concept_id AND c.deleted_at IS NULL WHERE n.concept_id = $1`
 
 const (
-	notesHead   = noteColumns + ` ORDER BY id DESC LIMIT $2`
-	notesBefore = noteColumns + ` AND id < $2 ORDER BY id DESC LIMIT $3`
+	notesHead   = noteColumns + ` ORDER BY n.id DESC LIMIT $2`
+	notesBefore = noteColumns + ` AND n.id < $2 ORDER BY n.id DESC LIMIT $3`
 )
 
 // noteCounts is how many notes each of the tasks carries; a task with no note has no row.
-const noteCounts = `SELECT concept_id, count(*) FROM task_notes WHERE concept_id = ANY($1::bigint[]) GROUP BY concept_id`
+const noteCounts = `SELECT n.concept_id, count(*) FROM task_notes n
+	JOIN concepts c ON c.id = n.concept_id AND c.deleted_at IS NULL WHERE n.concept_id = ANY($1::bigint[]) GROUP BY n.concept_id`
 
 // noteHeads is noteCounts carrying each task's newest note: the greatest id behind the task is its newest, since
 // the id is the journal's order.
 const noteHeads = `SELECT h.concept_id, h.n, n.id, n.at, COALESCE(n.data->>'actor', ''), n.data->>'text'
-	FROM (SELECT concept_id, count(*) AS n, max(id) AS id FROM task_notes WHERE concept_id = ANY($1::bigint[]) GROUP BY concept_id) h
+	FROM (SELECT n.concept_id, count(*) AS n, max(n.id) AS id FROM task_notes n
+		JOIN concepts c ON c.id = n.concept_id AND c.deleted_at IS NULL WHERE n.concept_id = ANY($1::bigint[]) GROUP BY n.concept_id) h
 	JOIN task_notes n ON n.id = h.id`
 
 // addNote appends a note to the journal of the task on the lane of taskLane, and reads the note back.

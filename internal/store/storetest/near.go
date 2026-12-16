@@ -57,8 +57,8 @@ func nearAsksPastItsOwnChunks(t *testing.T, r store.Store, count int) {
 	assert.InDelta(t, nearCos, edges[1].Score, 1e-6)
 }
 
-// nearDeleteTakesEdges: a deleted concept's edges go with it; the concept whose edge reached it is made still —
-// one neighbour fewer, not edges to make.
+// nearDeleteTakesEdges: a concept in the trash is nobody's neighbour; the concept whose edge reached it is made
+// still — one neighbour fewer, not edges to make.
 func nearDeleteTakesEdges(t *testing.T, r store.Store) {
 	t.Helper()
 	ctx := t.Context()

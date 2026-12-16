@@ -151,12 +151,12 @@ func Reads(t *testing.T, newStore Factory) {
 		assert.Equal(t, int(2), stored.Version, "the write stored a version")
 		assert.Equal(t, stood, readsOf(t, r, a), "an edit leaves the row as it stood")
 
-		// The prune's delete takes the row with the concept.
+		// A concept in the trash answers no reads of its own; the row of the other stands.
 		gone, kept, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"b"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), gone)
 		assert.Zero(t, kept)
-		assert.Equal(t, store.Reads{}, readsOf(t, r, a), "a deleted concept has no row")
+		assert.Equal(t, store.Reads{}, readsOf(t, r, a), "a concept in the trash has no reads to show")
 		assert.Equal(t, int64(1), readsOf(t, r, other).Opened, "the other's row stands")
 	})
 

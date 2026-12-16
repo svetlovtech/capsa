@@ -77,7 +77,7 @@ func TestTheLedgerBringsTheTrashColumnToADatabaseFromBeforeIt(t *testing.T) {
 
 // A concept in the trash is hidden from every read: a read by key answers ErrNotFound, as an unknown one, and a
 // listing, the word search, the links and the neighbours carry it no more; the others stand. The column is set by
-// hand: no door puts a concept in the trash yet.
+// a statement: the door that sets it — the import's prune — has its case in the store's suite.
 func TestATrashedConceptIsHiddenFromTheReads(t *testing.T) {
 	db := testdb.NewPG(t).DB(t)
 	for _, extension := range []string{VectorExt, TextSearchExt} {
