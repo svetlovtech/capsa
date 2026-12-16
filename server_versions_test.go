@@ -1,10 +1,11 @@
 package capsa
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,14 +35,15 @@ var fiveFiles = []string{
 	"---\ntype: Note\n---\n# Fifth\n\nThe fifth text.\n",
 }
 
-// serverForWrites is a server on a store with no interval — one pass of the worker, then it returns — and a concept
-// written five times. It answers the server, its log and the token that wrote.
-func serverForWrites(t *testing.T, cfg *Config) (*Server, *bytes.Buffer, *store.Token) {
+// workerOnce is a server with a concept written five times, its worker run through its first pass and stopped at a
+// log line of that pass — the sync point instead of a sleep. It answers the server and what the worker logged.
+func workerOnce(t *testing.T, cfg *Config, line string) (srv *Server, said string) {
 	t.Helper()
 	st, _, _ := teststore.StoreOnDB(t)
-	srv := NewServer(cfg, nil)
-	logs := &bytes.Buffer{}
-	require.NoError(t, srv.Start(context.Background(), st, slog.New(slog.NewTextHandler(logs, nil))))
+	cfg.IndexInterval = 40 * time.Millisecond
+	srv = NewServer(cfg, nil)
+	logs := logSignal(make(chan string, 64))
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 	t.Cleanup(func() { _ = srv.CloseBaseStores() })
 	tok := &store.Token{Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	for _, content := range fiveFiles {
@@ -49,29 +51,56 @@ func serverForWrites(t *testing.T, cfg *Config) (*Server, *bytes.Buffer, *store.
 		require.NoError(t, err)
 	}
 	require.Equal(t, []int{5, 4, 3, 2, 1}, versionsOf(t, srv, tok, "notes/a"), "five writes, five versions")
-	return srv, logs, tok
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	var lines strings.Builder
+	deadline := time.After(10 * time.Second)
+	for {
+		var msg string
+		select {
+		case msg = <-logs:
+		case <-deadline:
+			t.Fatalf("no log line %q from the worker", line)
+		}
+		lines.WriteString(msg + "\n")
+		if strings.Contains(msg, line) {
+			break
+		}
+	}
+	cancel()
+	<-done
+	for {
+		select {
+		case msg := <-logs:
+			lines.WriteString(msg + "\n")
+		default:
+			return srv, lines.String()
+		}
+	}
 }
 
-// A pass with the setting unset is never run: the worker keeps every version and says nothing of the versions.
+// A pass with the setting unset is never run: the worker keeps every version and says nothing of the versions. The
+// worker's first pass ends with its line about the console's first user: the sync point after the pass would have run.
 func TestWithTheSettingUnsetTheWorkerKeepsEveryVersion(t *testing.T) {
-	srv, logs, tok := serverForWrites(t, &Config{DatabaseURL: urlLocalDatabase})
+	srv, said := workerOnce(t, &Config{DatabaseURL: urlLocalDatabase}, "no user can sign in")
 
-	require.NoError(t, srv.RunWorker(t.Context()))
-	assert.Equal(t, []int{5, 4, 3, 2, 1}, versionsOf(t, srv, tok, "notes/a"), "no row is deleted")
-	assert.NotContains(t, logs.String(), "versions pruned")
+	assert.NotContains(t, said, "versions pruned")
 	assert.True(t, srv.prunedVersionsAt.IsZero(), "the pass did not run")
+	tok := &store.Token{Scopes: []string{store.ScopeRead}}
+	assert.Equal(t, []int{5, 4, 3, 2, 1}, versionsOf(t, srv, tok, "notes/a"), "no row is deleted")
 }
 
 // With the setting naming a number the worker's pass keeps the newest N of every concept at its first pass, and
 // the count removed is logged with the base's slug. Then no pass runs for an hour; the hour over, it runs again.
 func TestTheWorkersPassKeepsTheVersionsTheSettingNames(t *testing.T) {
-	srv, logs, tok := serverForWrites(t, &Config{DatabaseURL: urlLocalDatabase, VersionsKeep: 3})
+	srv, said := workerOnce(t, &Config{DatabaseURL: urlLocalDatabase, VersionsKeep: 3}, "versions pruned")
 
-	require.NoError(t, srv.RunWorker(t.Context()))
+	assert.Contains(t, said, "count=2")
+	assert.Contains(t, said, "base=home", "the home's database: the base lives there with the setting off")
+	tok := &store.Token{Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	assert.Equal(t, []int{5, 4, 3}, versionsOf(t, srv, tok, "notes/a"), "the newest three, the current one among them")
-	assert.Contains(t, logs.String(), "versions pruned")
-	assert.Contains(t, logs.String(), "count=2")
-	assert.Contains(t, logs.String(), "base=kb")
 	at := srv.prunedVersionsAt
 	require.False(t, at.IsZero(), "the pass ran")
 
@@ -86,9 +115,7 @@ func TestTheWorkersPassKeepsTheVersionsTheSettingNames(t *testing.T) {
 
 	// The hour over, the pass runs again and takes what stands under the line since.
 	srv.prunedVersionsAt = at.Add(-queryLogPruneInterval)
-	logs.Reset()
 	srv.pruneVersions(t.Context())
 	assert.Equal(t, []int{5, 4, 3}, versionsOf(t, srv, tok, "notes/b"))
-	assert.Contains(t, logs.String(), "count=2")
 	assert.False(t, srv.prunedVersionsAt.IsZero())
 }

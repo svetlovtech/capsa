@@ -15,10 +15,9 @@ var fiveBodies = []string{textOne, textTwo, textThree, textOne + "\nand more", t
 
 // fiveVersions writes a concept five times, each write another content, and answers its id and the five contents
 // as written.
-func fiveVersions(t *testing.T, r store.Store, b *store.Bundle, path string) (int64, []string) {
+func fiveVersions(t *testing.T, r store.Store, b *store.Bundle, path string) (id int64, contents []string) {
 	t.Helper()
-	contents := make([]string, 0, len(fiveBodies))
-	var id int64
+	contents = make([]string, 0, len(fiveBodies))
 	for _, body := range fiveBodies {
 		c := coreConcept(b.ID, path, body)
 		res, err := r.UpsertConceptIn(t.Context(), c, b, actorEditor, store.WriteOptions{})
