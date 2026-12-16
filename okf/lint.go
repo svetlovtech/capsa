@@ -284,7 +284,6 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	}
 	for _, c := range b.Concepts {
 		l.file(c.ID, c.Dir, []byte(c.Content), c)
-		l.singleFile(c.ID, c.Dir, []byte(c.Content))
 	}
 	for _, fe := range b.FileErrors {
 		l.file(ConceptID(fe.Path), path.Dir(fe.Path), fe.Content, nil)
@@ -309,7 +308,6 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
 	l := newLinter(opts, "")
 	l.file(id, dir, content, nil)
-	l.singleFile(id, dir, content)
 	return l.sortFindings()
 }
 
@@ -319,21 +317,14 @@ func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
 // nearest rank, whitespace-separated words of the body (2026-12-16).
 const longDocumentWords = 400
 
-// singleFile lints the rules that read one concept again after file's: the dates of record, the headings alike and the
-// length of a document. A file that did not read as a concept has its finding already and is not read again.
-func (l *linter) singleFile(id, dir string, raw []byte) {
-	if l.concepts[id] == nil {
-		return
-	}
-	d := l.openDoc(id+".md", dir, raw)
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(strings.Join(d.lines[1:d.close], "\n")+"\n"), &doc); err != nil || len(doc.Content) == 0 {
-		return
-	}
-	d.root = doc.Content[0]
+// whole lints the rules that read one concept as a whole once its frontmatter and its body are linted: a date of record
+// later than now, two headings of one body alike and the length of a document. It reads the document and the body scan
+// the first pass made — a file is opened, parsed and walked once by a lint, never twice —, so file calls it last with its
+// own; a file that did not read as a concept is never brought here.
+func (f *fileLint) whole() {
+	l, d := f.l, f.d
 	l.datedRecords(d)
-	sc := scanBody(d.bodyLines(), d.bodyLine())
-	l.alikeHeadings(d, sc)
+	l.alikeHeadings(d, f.sc)
 	if n := len(strings.Fields(d.body())); n > longDocumentWords {
 		l.emitf("CAPSA-I019", d.path, d.bodyLine(), "the body is %d words, over the %d a document is given: split it in concepts that each hold one thing, linked", n, longDocumentWords)
 	}
