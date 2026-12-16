@@ -331,7 +331,7 @@ func (h *Handler) routes() []route {
 		// it the concept goes to the trash and the answer is 204. Last, because a walk of the table's lines on
 		// the seeded base trashes the seeded concept here, and nothing after it reads that concept.
 		both("DELETE", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.deleteConcept, &opDoc{summary: "A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)", kind: kindConcepts,
-			answer: reflect.TypeFor[*service.ConceptView](),
+			answer: reflect.TypeFor[*service.ConceptView](), noContent: true,
 			query:  []queryDoc{{keySupersededBy, typeString, "the replacement's path — the concept is deprecated, kept and readable, with none when the value is empty; without the parameter the concept goes to the trash, and the answer has no body"}, {keyExpectedNumber, typeInteger, "the stored version the write expects, 1 or more; absent is no check"}}}),
 	}
 }
