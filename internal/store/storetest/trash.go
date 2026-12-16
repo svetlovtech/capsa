@@ -26,6 +26,7 @@ func Trash(t *testing.T, newStore Factory) {
 	t.Run("a write of a path in the trash makes it live", func(t *testing.T) { aWriteOfAPathInTheTrashMakesItLive(t, newStore) })
 	t.Run("a Task in the trash is in no listing and no claim", func(t *testing.T) { aTaskInTheTrashIsInNoListingAndNoClaim(t, newStore) })
 	t.Run("a mark is written on no note in the trash", func(t *testing.T) { aMarkIsWrittenOnNoNoteInTheTrash(t, newStore) })
+	t.Run("a Task in the trash is the janitor's neither", func(t *testing.T) { aTaskInTheTrashIsTheJanitorsNeither(t, newStore) })
 	t.Run("a concept in the trash is no neighbour", func(t *testing.T) { aConceptInTheTrashIsNoNeighbour(t, newStore) })
 	t.Run("the graph draws no edge to a concept in the trash", func(t *testing.T) {
 		theGraphDrawsNoEdgeToAConceptInTheTrash(t, newStore)
@@ -486,4 +487,34 @@ func aConceptInTheTrashWaitsForNoNormalisedWords(t *testing.T, newStore Factory)
 }
 
 // A Task in the trash is in neither of the janitor's lists, lease-less or with a lease that ran out: it is not
-// returned, and
+// returned, and takes no place of the batch — one a call, a live task of a higher id is returned alone. Brought
+// back, it is returned as any other.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aTaskInTheTrashIsTheJanitorsNeither(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	seedTaskStatus(t, r, b, "tasks/gone", okf.TaskInProgress)
+	dead := seedTaskStatus(t, r, b, "tasks/dead-gone", okf.TaskInProgress)
+	leaseRanOut(t, r, dead, tokenID(1), "dead-worker")
+	seedTaskStatus(t, r, b, "tasks/live", okf.TaskInProgress)
+	audit := store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete}
+	for _, path := range []string{"tasks/gone", "tasks/dead-gone"} {
+		_, err := r.TrashConcept(ctx, b.ID, path, store.WriteOptions{}, audit)
+		require.NoError(t, err)
+	}
+
+	stale, err := r.ExpireTaskLeases(ctx, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks/live"}, pathsOf(stale), "one a call: the live task, not a lower id in the trash")
+	stale, err = r.ExpireTaskLeases(ctx, 100)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks/live"}, pathsOf(stale))
+
+	_, err = restore(t, r, b, "tasks/dead-gone")
+	require.NoError(t, err)
+	stale, err = r.ExpireTaskLeases(ctx, 100)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"tasks/live", "tasks/dead-gone"}, pathsOf(stale), "brought back: its lease that ran out is cleared, and it is returned")
+}
