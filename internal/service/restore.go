@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -45,8 +46,8 @@ func (s *Service) RestoreConcept(ctx context.Context, tok *store.Token, slug, co
 		c, err = repo.RestoreConcept(ctx, b.ID, p, audit)
 	}
 	if err != nil {
-		// The store's answer as it is worded: a prefix would bury a conflict.
-		return nil, err
+		// Wrapped, and the store's answer is still read through it: a conflict is errors.As to its type.
+		return nil, fmt.Errorf("restore %s: %w", p, err)
 	}
 	return s.view(ctx, s.storedBundleOf(ctx, slug, b), c)
 }

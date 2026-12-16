@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,9 +26,9 @@ func Trash(t *testing.T, newStore Factory) {
 	t.Run("a Task in the trash is in no listing and no claim", func(t *testing.T) { aTaskInTheTrashIsInNoListingAndNoClaim(t, newStore) })
 }
 
-// trash puts the concepts of the bundle an import gave, less the paths named, in the trash through the prune: one
+// putInTheTrash puts the concepts of the bundle an import gave, less the paths named, in the trash through the prune: one
 // audit row each.
-func trash(t *testing.T, r store.Store, b *store.Bundle, paths ...string) {
+func putInTheTrash(t *testing.T, r store.Store, b *store.Bundle, paths ...string) {
 	t.Helper()
 	audit := store.AuditRow{Actor: "cli:import", Action: store.ActionConceptDelete}
 	gone, kept, err := r.DeleteConceptsNotIn(t.Context(), b.ID, paths, &audit)
@@ -40,7 +41,11 @@ func trash(t *testing.T, r store.Store, b *store.Bundle, paths ...string) {
 func restore(t *testing.T, r store.Store, b *store.Bundle, path string) (*store.Concept, error) {
 	t.Helper()
 	audit := store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptRestore}
-	return r.RestoreConcept(t.Context(), b.ID, path, audit)
+	c, err := r.RestoreConcept(t.Context(), b.ID, path, audit)
+	if err != nil {
+		return nil, fmt.Errorf("restore %s: %w", path, err)
+	}
+	return c, nil
 }
 
 // theRestoreAction is the audit row of a restore among the entries: nil when none.
@@ -73,7 +78,7 @@ func thePrunePutsAConceptInTheTrash(t *testing.T, newStore Factory) {
 	assert.Empty(t, native)
 	assert.Equal(t, 1, total)
 
-	trash(t, r, b, "native")
+	putInTheTrash(t, r, b, "native")
 
 	_, err = r.GetConcept(ctx, b.ID, "given")
 	assert.ErrorIs(t, err, store.ErrNotFound, "a concept in the trash answers as an unknown one")
@@ -112,7 +117,7 @@ func theRestoreBringsAConceptBack(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	_, err = r.UpsertConceptIn(ctx, c, b, "cli", store.WriteOptions{Imported: true, Links: []store.LinkInput{theLink("notes/kept")}})
 	require.NoError(t, err)
-	trash(t, r, b, "notes/kept")
+	putInTheTrash(t, r, b, "notes/kept")
 
 	back, err := restore(t, r, b, "notes/gone")
 	require.NoError(t, err)
@@ -166,7 +171,7 @@ func aRestoreOfALivePathIsTheWritesConflict(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/kept", "kept"), b, "agent", store.WriteOptions{})
 	require.NoError(t, err)
-	trash(t, r, b, "notes/kept")
+	putInTheTrash(t, r, b, "notes/kept")
 
 	// An import writes the path again: live, at a new version.
 	live, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true})
@@ -195,7 +200,7 @@ func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
 	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/kept", "kept"), b, "agent", store.WriteOptions{})
 	require.NoError(t, err)
 
-	trash(t, r, b, "notes/kept")
+	putInTheTrash(t, r, b, "notes/kept")
 	// The same content: live again, the version grown, the row written as of a changed write.
 	again, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true,
 		Audit: &store.AuditRow{Actor: "cli:import", Action: store.ActionConceptPut}})
@@ -211,7 +216,7 @@ func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
 	require.ErrorAs(t, err, &conflict, "and no longer in the trash: the path is live")
 
 	// Other content: the changed lane, on the row of the trash — an import's write, so the path is the prune's again.
-	trash(t, r, b, "notes/kept")
+	putInTheTrash(t, r, b, "notes/kept")
 	changed, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "two"), b, "cli", store.WriteOptions{Imported: true})
 	require.NoError(t, err)
 	require.True(t, changed.Changed)
@@ -221,7 +226,7 @@ func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
 	assert.Equal(t, coreConcept(b.ID, "notes/a", "two").Content, stored.Content)
 
 	// A creation alone is refused on a path in the trash, as on one that stands.
-	trash(t, r, b, "notes/kept")
+	putInTheTrash(t, r, b, "notes/kept")
 	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "agent", store.WriteOptions{MustNotExist: true})
 	require.ErrorAs(t, err, &conflict, "a creation alone")
 	_, err = r.GetConcept(ctx, b.ID, "notes/a")
@@ -242,7 +247,7 @@ func aTaskInTheTrashIsInNoListingAndNoClaim(t *testing.T, newStore Factory) {
 	_, err = noted(t, r, b, made.ID, "tasks/gone", tokenID(1), "a note")
 	require.NoError(t, err)
 
-	trash(t, r, b, "tasks/live")
+	putInTheTrash(t, r, b, "tasks/live")
 
 	typed, err := r.ListConceptsByType(ctx, "kb", okf.TaskType, store.TypedQuery{})
 	require.NoError(t, err)
