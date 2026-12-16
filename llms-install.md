@@ -4,7 +4,7 @@ capsa is a memory and knowledge base for AI agents. An agent searches it by mean
 
 Whoever reaches the database as capsa's role reads all, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
 
-The tables, search by meaning (pgvector) and search by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one capsa binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
+The tables, search by meaning (pgvector) and search by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
 
 ## Install
 
@@ -16,7 +16,7 @@ capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 
 `capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one.
 
-All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary and no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; this page's commands run in it through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
+All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary and no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; its commands run through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
 
 The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
 
@@ -31,7 +31,7 @@ capsa doctor
 capsa ready
 ```
 
-Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_FILE`; with `--home` elsewhere, begin each with `ENV_FILE=<env_file of the document>`.
+Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_FILE`; under `--home`, begin each with `ENV_FILE=<env_file of the document>`.
 
 `capsa doctor` answers `ready: true`; a `warn` row leaves it true and names what to run. A command that fails: [docs/troubleshooting.md](docs/troubleshooting.md).
 
@@ -41,7 +41,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with the token in it, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the client's environment first. All in one, `--apply` finds no client there: the answer's `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: there the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it, and `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the environment first. All in one, `--apply` finds no client there: the answer's `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it, and `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {
@@ -57,7 +57,7 @@ The answer carries the entry with the token in it, for `opencode`, `claude-code`
 
 ## Keep it safe
 
-Four lines close an install; [docs/hardening.md](docs/hardening.md) says what each protects and how to reach an agent from another machine.
+Four lines close an install; [docs/hardening.md](docs/hardening.md) says what each protects and how to reach it from another machine.
 
 - `docker compose ps`, `ss -ltn`: the console's port and the database's published one on `127.0.0.1` alone; a port elsewhere goes back to loopback or behind the guide's proxy.
 - `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply`: the least scopes, `--bundles` for one knowledge base.
@@ -76,7 +76,7 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 
 ## The tools
 
-- `memory_search` (`read`): finds by meaning or by words.
+- `memory_search` (`read`): finds by meaning or by words; answers a listing (titles, ids), passage only by `fields` naming `text`.
 - `memory_get` (`read`): returns a concept whole.
 - `memory_list` (`read`): lists a bundle's concepts.
 - `memory_changes` (`read`): the feed of every write.
