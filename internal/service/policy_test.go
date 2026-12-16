@@ -44,6 +44,8 @@ func TestAReadOnlyBundleIsWrittenByTheImportAlone(t *testing.T) {
 			return err
 		},
 		"deprecate":  func() error { _, err := svc.DeprecateConcept(t.Context(), tok, "kb", "notes/kept", ""); return err },
+		"delete":     func() error { return svc.TrashConcept(t.Context(), tok, "kb", "notes/kept") },
+		"restore":    func() error { _, err := svc.RestoreConcept(t.Context(), tok, "kb", "notes/kept"); return err },
 		"task":       func() error { _, err := svc.TaskCreate(t.Context(), tok, "kb", TaskInput{Title: "made"}); return err },
 		"claim":      func() error { _, err := svc.ClaimTask(t.Context(), tok, "kb", "tasks/t", ""); return err },
 		"claim next": func() error { _, err := svc.ClaimNextTask(t.Context(), tok, "kb", "", ""); return err },

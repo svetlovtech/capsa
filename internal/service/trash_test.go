@@ -81,3 +81,54 @@ func TestServiceRestoresAConcept(t *testing.T) {
 	_, err = f.svc.RestoreConcept(t.Context(), writer, "nowhere", notePath(1))
 	assert.ErrorIs(t, err, ErrNoBundle, "an unknown bundle")
 }
+
+// The delete through the service: a concept goes to the trash and its audit row stands in the same request; the
+// version the caller expected is judged — another one is the write's conflict, 0 is invalid — and the scope and
+// the token's restriction hold as on every write.
+func TestServicePutsAConceptInTheTrash(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	files := map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+
+	// Another version than the stored one is the write's conflict, and 0 is invalid: nothing is written.
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0), ExpectVersion(7)), store.ErrVersionConflict)
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0), MustNotExist()), ErrInvalidVersion, "0 creates only")
+	_, err = f.svc.GetConcept(t.Context(), writer, "kb", notePath(0))
+	require.NoError(t, err, "a refused delete writes nothing")
+
+	// The stored version: the trash. A read answers as an unknown one from then on, on the service's own reads.
+	require.NoError(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0), ExpectVersion(1)))
+	_, err = f.svc.GetConcept(t.Context(), writer, "kb", notePath(0))
+	assert.ErrorIs(t, err, store.ErrNotFound, "a concept in the trash answers as an unknown one")
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0)), store.ErrNotFound, "in the trash already")
+	deleted := 0
+	for _, e := range auditEntries(t, f.repo) {
+		if e.Action == store.ActionConceptDelete && e.Path == notePath(0) {
+			deleted++
+			assert.JSONEq(t, `{"expected_version": 1, "deleted": true, "changed": true, "version": 1}`, string(e.Detail))
+		}
+	}
+	assert.Equal(t, 1, deleted, "one row, in the same request")
+
+	// The scope, the restriction and the policy: as on every write. A live concept stands under a refused delete.
+	reader := token(t, f.svc, store.ScopeRead)
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), reader, "kb", notePath(1)), ErrForbidden, "no write scope")
+	_, err = f.svc.CreateBundle(t.Context(), "test", "other", "", "")
+	require.NoError(t, err)
+	_, restricted, err := f.svc.CreateToken(t.Context(), "test", "elsewhere", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
+	require.NoError(t, err)
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), restricted, "kb", notePath(1)), ErrNoBundle, "a base the token was not given")
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "nowhere", notePath(1)), ErrNoBundle, "an unknown bundle")
+	_, err = f.svc.GetConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+
+	// A Task a live lease sits on is not trashed, whoever holds it.
+	_, err = f.svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: "tasks/t", Title: "T", Body: "do it"})
+	require.NoError(t, err)
+	_, err = f.svc.ClaimTask(t.Context(), writer, "kb", "tasks/t", "")
+	require.NoError(t, err)
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", "tasks/t"), store.ErrLeaseHeld)
+}

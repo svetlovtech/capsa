@@ -87,12 +87,13 @@ func (h *Handler) editConcept(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// deprecateConcept marks a concept deprecated, as memory_deprecate does,
-// and answers it: the concept stays, readable. superseded_by and
-// expected_version are query parameters — a body on DELETE has no defined
-// semantics and some clients drop it. expected_version means what it means
-// everywhere but cannot be 0: a deprecation needs a stored version (400).
-func (h *Handler) deprecateConcept(w http.ResponseWriter, r *http.Request) {
+// deleteConcept is the route's two meanings. With superseded_by the concept is deprecated, as
+// memory_deprecate does, and answered: the concept stays, readable. Without the parameter it goes to the
+// trash — hidden from every read, restorable — and the answer is 204: nothing of it is shown. superseded_by
+// and expected_version are query parameters — a body on DELETE has no defined semantics and some clients
+// drop it. expected_version means what it means everywhere but cannot be 0: the route needs a stored
+// version (400).
+func (h *Handler) deleteConcept(w http.ResponseWriter, r *http.Request) {
 	slug, conceptPath := r.PathValue("slug"), r.PathValue("path")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -108,8 +109,16 @@ func (h *Handler) deprecateConcept(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	v, err := h.svc.DeprecateConcept(r.Context(), actorToken(r), slug, conceptPath, r.URL.Query().Get(keySupersededBy), opts...)
-	respond(w, v, err)
+	if r.URL.Query().Has(keySupersededBy) {
+		v, err := h.svc.DeprecateConcept(r.Context(), actorToken(r), slug, conceptPath, r.URL.Query().Get(keySupersededBy), opts...)
+		respond(w, v, err)
+		return
+	}
+	if err := h.svc.TrashConcept(r.Context(), actorToken(r), slug, conceptPath, opts...); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // restoreConcept brings a concept back from the trash and answers it as it

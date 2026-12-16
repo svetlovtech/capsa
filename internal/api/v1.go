@@ -323,13 +323,16 @@ func (h *Handler) routes() []route {
 			query: []queryDoc{{"since", typeInteger, "the cursor over one log; absent is a baseline at the head, 0 the beginning"}, {"cursor", typeString, "the last page's next_cursor when it is a text: a feed over several logs; not with since"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}).namesBundle(),
 		adminOnly("GET", "/audit", h.audit),
 		consoleOnly("GET", "/journal", store.ScopeRead, h.journal).byAdminBearer().unjournaled(),
-		// The two writes MCP has and the admin API has not: /api/v1 alone, their bodies the memory tools'
-		// inputs without the bundle.
+		// The edit is the write MCP has and the admin API has not: /api/v1 alone, its body the memory tool's
+		// input without the bundle.
 		v1Only("PATCH", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.editConcept, &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts,
 			body: reflect.TypeFor[conceptPatchBody](), answer: reflect.TypeFor[conceptEditView]()}),
-		v1Only("DELETE", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.deprecateConcept, &opDoc{summary: "A concept deprecated, kept and readable (memory_deprecate)", kind: kindConcepts,
+		// The delete is the table's last line: with superseded_by it is the deprecation, kept readable; without
+		// it the concept goes to the trash and the answer is 204. Last, because a walk of the table's lines on
+		// the seeded base trashes the seeded concept here, and nothing after it reads that concept.
+		both("DELETE", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.deleteConcept, &opDoc{summary: "A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)", kind: kindConcepts,
 			answer: reflect.TypeFor[*service.ConceptView](),
-			query:  []queryDoc{{keySupersededBy, typeString, "the replacement's path; empty: none"}, {keyExpectedNumber, typeInteger, "the stored version the write expects, 1 or more; absent is no check"}}}),
+			query:  []queryDoc{{keySupersededBy, typeString, "the replacement's path — the concept is deprecated, kept and readable, with none when the value is empty; without the parameter the concept goes to the trash, and the answer has no body"}, {keyExpectedNumber, typeInteger, "the stored version the write expects, 1 or more; absent is no check"}}}),
 	}
 }
 

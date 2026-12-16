@@ -715,7 +715,8 @@ paths:
                     type: string
     delete:
       operationId: delete-bundles-slug-concepts-path
-      summary: A concept deprecated, kept and readable (memory_deprecate)
+      summary: >-
+        A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)
       tags:
         - concepts
       security:
@@ -740,7 +741,7 @@ paths:
           in: query
           required: false
           description: >-
-            the replacement's path; empty: none
+            the replacement's path — the concept is deprecated, kept and readable, with none when the value is empty; without the parameter the concept goes to the trash, and the answer has no body
           schema:
             type: string
         - name: expected_version
@@ -751,7 +752,8 @@ paths:
             type: integer
       responses:
         "200":
-          description: A concept deprecated, kept and readable (memory_deprecate)
+          description: >-
+            A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)
           content:
             application/json:
               schema:

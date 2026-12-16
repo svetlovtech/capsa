@@ -103,6 +103,8 @@ func TestV1Routes(t *testing.T) {
 		"POST /bundles/{slug}/tasks/cancel": http.StatusBadRequest,
 		// the seeded concept is live: a restore is the write's conflict
 		"POST /bundles/{slug}/restore/{path...}": http.StatusConflict,
+		// without superseded_by the delete puts the seeded concept in the trash: no body
+		"DELETE /bundles/{slug}/concepts/{path...}": http.StatusNoContent,
 	}
 	for _, rt := range (&Handler{}).routes() {
 		if !rt.v1 {
@@ -135,6 +137,11 @@ func TestV1Routes(t *testing.T) {
 		}
 		if rt.doc.answer == nil {
 			continue // a file by its hash answers bytes; there is no schema to check against
+		}
+		if status == http.StatusNoContent {
+			// The trash answers no body; the scope alone is asked.
+			assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, f.reader, v1Body(rt)).status, "%s %s without the scope", rt.method, rt.pattern)
+			continue
 		}
 		derived, err := schemaType(rt.doc.answer)
 		require.NoError(t, err)
