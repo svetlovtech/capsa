@@ -93,7 +93,7 @@ func (s *Service) GetConcept(ctx context.Context, tok *store.Token, slug, concep
 // OpenConcept is a direct read at the HTTP doors — the GET of one concept on either: the concept
 // with its reads, the opening counted. memory_get counts its own opening through Opened, once the
 // call is one it answers. The reads the server makes on its own go through GetConcept and count
-// nothing.
+// nothing. A door that answers an inspected read goes through InspectConcept.
 func (s *Service) OpenConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
 	v, err := s.GetConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
@@ -103,14 +103,32 @@ func (s *Service) OpenConcept(ctx context.Context, tok *store.Token, slug, conce
 	return v, nil
 }
 
+// InspectConcept is a direct read that is a look, not a use: the concept with its reads as they
+// stand, no opening counted — the read of a curation that judges a bundle without skewing the
+// lists it sorts by. Every check is made as on any read: a foreign bundle answers as an unknown one.
+func (s *Service) InspectConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
+	v, err := s.GetConcept(ctx, tok, slug, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	s.Inspected(ctx, v)
+	return v, nil
+}
+
 // Opened answers the view with its concept's reads — this opening among them — and counts the
 // opening. A door calls it once its read is one it answers: every check is made, so a refused
 // request never reaches it. A failure of the count or of the read of the counts leaves the concept
 // answered, without its reads.
 func (s *Service) Opened(ctx context.Context, v *ConceptView) {
-	repo := s.storeOfView(v)
-	s.countReads(ctx, repo, []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
-	reads, err := repo.ConceptReads(ctx, []int64{v.id})
+	s.countReads(ctx, s.storeOfView(v), []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
+	s.Inspected(ctx, v)
+}
+
+// Inspected answers the view with its concept's reads as they stand: an inspected read counts no
+// opening and moves no stamp. A failure of the read of the counts leaves the concept answered,
+// without its reads.
+func (s *Service) Inspected(ctx context.Context, v *ConceptView) {
+	reads, err := s.storeOfView(v).ConceptReads(ctx, []int64{v.id})
 	if err != nil {
 		s.logger.Warn("capsa: concept reads not answered", "error", err)
 		return
