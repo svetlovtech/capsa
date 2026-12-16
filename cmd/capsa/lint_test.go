@@ -136,6 +136,9 @@ func TestLintFormats(t *testing.T) {
 						ShortDescription struct {
 							Text string `json:"text"`
 						} `json:"shortDescription"`
+						FullDescription struct {
+							Text string `json:"text"`
+						} `json:"fullDescription"`
 						DefaultConfiguration struct {
 							Level string `json:"level"`
 						} `json:"defaultConfiguration"`
@@ -170,9 +173,24 @@ func TestLintFormats(t *testing.T) {
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
 	assert.Equal(t, buildVersion(), driver.Version)
-	require.Len(t, driver.Rules, 56)
+	require.Len(t, driver.Rules, lintRules)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
 	assert.Equal(t, severityError, driver.Rules[0].DefaultConfiguration.Level)
+	// A rule of the driver is the registry's entry: its name, its description and the level of its severity.
+	byID := map[string]int{}
+	for i, r := range driver.Rules {
+		byID[r.ID] = i
+	}
+	for _, id := range lintRulesRead {
+		r := registryRule(t, id)
+		i, ok := byID[id]
+		require.True(t, ok, "%s is a rule of the driver", id)
+		sr := driver.Rules[i]
+		assert.Equal(t, r.Name, sr.Name, id)
+		assert.Equal(t, r.Description, sr.ShortDescription.Text, id)
+		assert.Equal(t, r.Description+" ("+r.Section+")", sr.FullDescription.Text, id)
+		assert.Equal(t, sarifLevelOf(r.Severity), sr.DefaultConfiguration.Level, id)
+	}
 	require.Len(t, log.Runs[0].Results, 19)
 	levels := map[string]string{severityError: severityError, "warning": "warning", "note": "note"}
 	for _, r := range log.Runs[0].Results {
@@ -271,19 +289,53 @@ func TestLintUsage(t *testing.T) {
 	assert.ErrorContains(t, err, cmdLint)
 }
 
+// lintRules is the count of the linter's registry, as its documents name it.
+const lintRules = 59
+
+// lintRulesRead are rules of the registry — a date of record in the future, two headings of one body alike and a
+// document too long — that every format is read for beside the count: an entry is compared with the registry's own.
+var lintRulesRead = []string{"OKF-W025", "OKF-W026", "CAPSA-I019"}
+
+func registryRule(t *testing.T, id string) okf.Rule {
+	t.Helper()
+	r, ok := okf.RuleByID(id)
+	require.True(t, ok, "%s is in the registry", id)
+	return r
+}
+
+// sarifLevelOf is the level SARIF gives a severity.
+func sarifLevelOf(s okf.Severity) string {
+	return map[okf.Severity]string{okf.SeverityError: "error", okf.SeverityWarning: "warning", okf.SeverityInfo: "note"}[s]
+}
+
 func TestLintRulesFlag(t *testing.T) {
 	out, err := cliRun(t, cmdLint, "--rules")
 	require.NoError(t, err)
 	assert.Regexp(t, `(?m)^OKF-E001 +error +§4, §11\.1 +The frontmatter block has no closing`, out)
 	assert.Contains(t, out, "CAPSA-W003 ")
-	assert.Equal(t, 56, strings.Count(out, "\n"))
+	assert.Equal(t, lintRules, strings.Count(out, "\n"), "one line a rule")
+	// The text: id, severity, section and description, as the registry says them.
+	lines := map[string]string{}
+	for line := range strings.SplitSeq(out, "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			lines[f[0]] = strings.Join(f, " ")
+		}
+	}
+	for _, id := range lintRulesRead {
+		r := registryRule(t, id)
+		require.Contains(t, lines, id)
+		assert.Equal(t, strings.Join([]string{r.ID, string(r.Severity), r.Section, r.Description}, " "), lines[id])
+	}
 
 	out, err = cliRun(t, cmdLint, "--rules", flagFormat, "json")
 	require.NoError(t, err)
-	var rules []map[string]any
+	var rules []okf.Rule
 	require.NoError(t, json.Unmarshal([]byte(out), &rules))
-	require.Len(t, rules, 56)
-	assert.Equal(t, "OKF-W006", rules[10]["ID"])
+	require.Len(t, rules, lintRules)
+	assert.Equal(t, "OKF-W006", rules[10].ID)
+	for _, id := range lintRulesRead {
+		assert.Contains(t, rules, registryRule(t, id), "%s as the registry says it", id)
+	}
 }
 
 // --fix is a dry run unless --yes: it says what would change and exits 1.

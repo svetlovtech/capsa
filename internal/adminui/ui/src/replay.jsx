@@ -22,7 +22,7 @@
 // and «Follow» frames the event's star with its neighbourhood as a star
 // opened is framed. The hubs' labels stand at rest and hide while the
 // events play.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { StarReader } from './map.jsx'
@@ -483,7 +483,10 @@ function Clock({ at }) {
 
 // EventRow is one event of the frame as a row: a write, a delete, a
 // search — and the rows that are the list's alone (a task's, an import's).
-function EventRow({ slug, e, model }) {
+// A row is its event's: the list moves by an event at a step and a row that
+// stays is not rendered again — its event, its base and its model are the
+// same objects.
+const EventRow = memo(function EventRow({ slug, e, model }) {
   const who = e.actor >= 0 ? model.actors[e.actor].name : null
   let what
   if (e.kind === 'write') {
@@ -523,7 +526,72 @@ function EventRow({ slug, e, model }) {
       <td>{what}</td>
     </tr>
   )
-}
+})
+
+// WalksTable is the walks of the window: made for the model alone. A step
+// of the clock changes nothing in it, so it is not rendered again at an
+// event while the window plays.
+const WalksTable = memo(function WalksTable({ walks, events, model }) {
+  return (
+    <div className="table-wrap">
+      <table className="table replay-walks">
+        <caption>
+          The walks of the window, oldest first — an agent, its span, its searches, the documents it asked for, its hops along the links and its refined asks
+          {model.walks.length > walks.length ? `; the newest ${walks.length} of ${model.walks.length}` : ''}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Agent</th>
+            <th scope="col">From</th>
+            <th scope="col">To</th>
+            <th scope="col" className="num">
+              Searches
+            </th>
+            <th scope="col" className="num">
+              Documents
+            </th>
+            <th scope="col" className="num">
+              Hops
+            </th>
+            <th scope="col" className="num">
+              Refined asks
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {walks.map((w) => (
+            <tr key={w.first}>
+              <td className="mono">{model.actors[w.actor].name}</td>
+              <td className="nowrap">
+                <When at={events[w.first].at} />
+              </td>
+              <td className="nowrap">
+                <When at={events[w.last].at} />
+              </td>
+              <td className="num">{w.searches}</td>
+              <td className="num">{w.reads}</td>
+              <td className="num">{w.hops}</td>
+              <td className="num">{w.refined}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+})
+
+// ReplayHelp is the paragraph under the stage. It speaks of the setting,
+// the engine and the bundle's tasks — none of which an event changes.
+const ReplayHelp = memo(function ReplayHelp({ reduced, engineOn, tasks }) {
+  return (
+    <p className="help">
+      Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor: a comet carries its event to a star, or to the centre for a search — there the concepts its row kept light up in their order, the first brightest and the longest, and a hollow ring is an empty answer. A straight thin stroke is an agent asking for a document: the star asked for glows in the agent’s colour until its next move, and when it reads on along a link, the link lights for a few events; a smaller, brighter pulse is a search the same agent refined. A star glows warm where the memory was written lately. The field turns slowly until it is touched;{' '}
+      {reduced ? 'under reduced motion it never turns' : 'Turn starts it again'}
+      {engineOn ? '. Drag orbits the galaxy, Shift-drag or the right button pans it, the wheel zooms, and Fit shows the whole of it again; Follow frames the star of each event with its neighbourhood while the window plays, and goes back to the whole when the play ends or a pause lasts' : ''}.
+      {tasks > 0 ? ` The ${tasks} tasks of the bundle are on the Board, and their rows are in the list alone.` : ''}
+    </p>
+  )
+})
 
 // Caption is the event in words over the stage: the event the clock is at —
 // what happened, to what, by whom and when — one line, replaced at each
@@ -656,6 +724,14 @@ function useClock(model, reduced, paintRef, places) {
   }
   const C = ref.current
   const E = C.ev
+  // The clock's play stands in its record too: the engine reads it there — it
+  // makes its effects' programs in a frame at rest alone (graph3d/engine.js:
+  // warmDue) — and reads it again in the frame it draws, so a play begun after
+  // that frame was asked for is seen.
+  const play = (on) => {
+    C.playing = on
+    E.playing = on ? 1 : 0
+  }
   // Under reduced motion a read's glow keeps until the walk's next event, and never fades by the clock.
   E.calm = reduced ? 1 : 0
   const { events, ends } = model
@@ -883,7 +959,7 @@ function useClock(model, reduced, paintRef, places) {
     // frame holds its two seconds with its glow cooling — reached by a play
     // or by a Next on the last event, never by a scrub.
     if (holdsOf(events.length, C.k, C.playing, C.lastBegun, live.indexOf(1) >= 0)) {
-      C.playing = false
+      play(false)
       C.lastBegun = false
       C.holdAt = now
     }
@@ -990,7 +1066,7 @@ function useClock(model, reduced, paintRef, places) {
     still()
     // A play at the end starts over.
     if (!C.playing && C.k + 1 >= events.length) drop(OPEN)
-    C.playing = !C.playing
+    play(!C.playing)
     if (C.playing) {
       unhold()
       C.next = null
@@ -1003,7 +1079,7 @@ function useClock(model, reduced, paintRef, places) {
   }
   const goTo = (k) => {
     still()
-    C.playing = false
+    play(false)
     drop(clamp(k, -1, events.length - 1))
     announce()
   }
@@ -1012,7 +1088,7 @@ function useClock(model, reduced, paintRef, places) {
     still()
     landAll(performance.now())
     unhold()
-    C.playing = false
+    play(false)
     C.k++
     // The last event, begun here: the end holds once its comet is down.
     C.lastBegun = C.k + 1 >= events.length
@@ -1068,7 +1144,7 @@ function useClock(model, reduced, paintRef, places) {
   useEffect(() => {
     const hidden = () => {
       if (document.hidden) {
-        C.playing = false
+        play(false)
         announce()
       }
     }
@@ -1208,6 +1284,7 @@ function Replay({ slug, admin }) {
   const [loading, setLoading] = useState(false)
   const [phase, setPhase] = useState(null) // the engine's layout: 'running', 'rest' or 'failed'
   const [turn, setTurn] = useState({ pressed: false, can: false })
+  const [schemeTick, setSchemeTick] = useState(0) // the scheme changed: the ring is painted again
   const reduced = useReducedMotion()
 
   const nodes = model ? model.nodes : []
@@ -1337,10 +1414,12 @@ function Replay({ slug, admin }) {
     const ro = new ResizeObserver(size)
     ro.observe(canvas)
     const dark = window.matchMedia('(prefers-color-scheme: dark)')
+    // The ring's colours are the scheme's: it is painted again when it changes.
     const changed = () => {
       paintOf.current = null
       ringPaint.current = null
       if (field.current) field.current.poster = null
+      setSchemeTick((t) => t + 1)
       clock0.wake()
     }
     dark.addEventListener('change', changed)
@@ -1351,7 +1430,10 @@ function Replay({ slug, admin }) {
   }, [Boolean(model)])
 
   // The actors' ring is painted on a change alone, into the canvas over the
-  // stage: after a render, and when its box changes.
+  // stage: when its box, its actors, the mark under the pointer or the scheme
+  // changes — a render the clock flushes at an event changes none of them, and
+  // asked for none. Its colours are read from the canvas at the paint, after
+  // the page's own paint of the scheme.
   useEffect(() => {
     const canvas = ringRef.current
     if (!canvas || !box.w || !model) return
@@ -1362,7 +1444,7 @@ function Replay({ slug, admin }) {
     if (canvas.height !== h) canvas.height = h
     if (!ringPaint.current) ringPaint.current = starPaint(canvas.getContext('2d'))
     drawRing(canvas, { ring, actors, under, ink: tokenOf(canvas, '--poster-ink'), muted: tokenOf(canvas, '--poster-muted'), body: tokenOf(canvas, '--font-body'), paint: ringPaint.current })
-  })
+  }, [ring, actors, under, box, model, schemeTick])
 
   // The still's layout: the house's own, in the module worker — the
   // positions at rest alone, posted once. Nothing is laid out in the page's
@@ -1547,8 +1629,12 @@ function Replay({ slug, admin }) {
   const listed = clock ? events.slice(Math.max(0, clock.applied - LISTED + 1), clock.applied + 1) : []
   const figures = figuresOf(frame)
   const label = `Replay of ${slug}, after event ${clock ? clock.applied + 1 : 0} of ${events.length}${at ? `, at ${new Date(at).toLocaleString()}` : ''}: ${frame ? drawnCount(frame) : 0} stars drawn, ${figures.writes} writes, ${figures.reads} requests, ${figures.searches} searches.`
-  // The walks of the window, oldest first: the newest LISTED at most.
-  const walks = model ? (model.walks || []).slice(-LISTED) : []
+  // The walks of the window, oldest first: the newest LISTED at most — the
+  // same array for the same model, so the table under the stage is held.
+  const walks = useMemo(() => (model ? (model.walks || []).slice(-LISTED) : []), [model])
+  // The opened star's lines are its own: made again for the star alone, not
+  // at an event — the reader is not rendered again while the window plays.
+  const lines = useMemo(() => (star ? linesOf(nodes, ends, selectedIndex) : null), [star, nodes, ends, selectedIndex])
   const preparing = three && (loading || phase === 'running' || phase === 'failed')
   return (
     <View title={`Replay · ${slug}`}>
@@ -1662,15 +1748,10 @@ function Replay({ slug, admin }) {
                     </p>
                   )}
                 </div>
-                {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={linesOf(nodes, ends, selectedIndex)} onClose={close} onOpen={setSelected} />}
+                {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />}
               </div>
               <Hover model={model} frame={frame} under={under} />
-              <p className="help">
-                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor: a comet carries its event to a star, or to the centre for a search — there the concepts its row kept light up in their order, the first brightest and the longest, and a hollow ring is an empty answer. A straight thin stroke is an agent asking for a document: the star asked for glows in the agent’s colour until its next move, and when it reads on along a link, the link lights for a few events; a smaller, brighter pulse is a search the same agent refined. A star glows warm where the memory was written lately. The field turns slowly until it is touched;{' '}
-                {reduced ? 'under reduced motion it never turns' : 'Turn starts it again'}
-                {engineOn ? '. Drag orbits the galaxy, Shift-drag or the right button pans it, the wheel zooms, and Fit shows the whole of it again; Follow frames the star of each event with its neighbourhood while the window plays, and goes back to the whole when the play ends or a pause lasts' : ''}.
-                {model.tasks > 0 ? ` The ${model.tasks} tasks of the bundle are on the Board, and their rows are in the list alone.` : ''}
-              </p>
+              <ReplayHelp reduced={reduced} engineOn={engineOn} tasks={model.tasks} />
               <div className="table-wrap">
                 <table className="table">
                   <caption>The last {listed.length} events of the frame, oldest first — the whole window holds {events.length}</caption>
@@ -1689,52 +1770,7 @@ function Replay({ slug, admin }) {
                   </tbody>
                 </table>
               </div>
-              {walks.length > 0 && model.cut && (
-                <div className="table-wrap">
-                  <table className="table replay-walks">
-                    <caption>
-                      The walks of the window, oldest first — an agent, its span, its searches, the documents it asked for, its hops along the links and its refined asks
-                      {model.walks.length > walks.length ? `; the newest ${walks.length} of ${model.walks.length}` : ''}
-                    </caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Agent</th>
-                        <th scope="col">From</th>
-                        <th scope="col">To</th>
-                        <th scope="col" className="num">
-                          Searches
-                        </th>
-                        <th scope="col" className="num">
-                          Documents
-                        </th>
-                        <th scope="col" className="num">
-                          Hops
-                        </th>
-                        <th scope="col" className="num">
-                          Refined asks
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {walks.map((w) => (
-                        <tr key={w.first}>
-                          <td className="mono">{model.actors[w.actor].name}</td>
-                          <td className="nowrap">
-                            <When at={events[w.first].at} />
-                          </td>
-                          <td className="nowrap">
-                            <When at={events[w.last].at} />
-                          </td>
-                          <td className="num">{w.searches}</td>
-                          <td className="num">{w.reads}</td>
-                          <td className="num">{w.hops}</td>
-                          <td className="num">{w.refined}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              {walks.length > 0 && model.cut && <WalksTable walks={walks} events={events} model={model} />}
             </>
           )}
         </>

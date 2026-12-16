@@ -246,6 +246,7 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	f := &fileLint{l: l, d: d, c: c, s: s, p: p, sc: scanBody(d.bodyLines(), d.bodyLine())}
 	f.frontmatter()
 	f.body()
+	f.whole()
 }
 
 // fileLint is one concept being linted.
