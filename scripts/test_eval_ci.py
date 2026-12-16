@@ -19,6 +19,7 @@ from eval_ci import (
     SET,
     SPLIT,
     VERDICT_ARTIFACT,
+    ENTRY,
     environment,
     figures,
     header,
@@ -36,6 +37,7 @@ REPORT = {
     "import": {"wall_s": 12.34, "embedded": 6000, "failed": 0},
     "metrics": {"R@5": 0.5, "MRR@10": 0.25},
     "search_p50_ms": 45.67,
+    "search_n": 300,
     "split": {"holdout": {"R@5": 0.5, "MRR@10": 0.25}},
 }
 
@@ -114,8 +116,13 @@ class ReportTest(TestCase):
                 "ranks_moved",
                 "runner",
                 "set",
+                "subset",
                 "width",
             ],
+        )
+        self.assertEqual(
+            head["subset"],
+            {"seed": "capsa-eval-scifact", "documents": 5183, "chunks": 6000, "questions": 300},
         )
         self.assertEqual(
             (head["set"], head["arm"], head["model"], head["day"]),
@@ -126,6 +133,80 @@ class ReportTest(TestCase):
         self.assertEqual(head["bound_questions"], bound)
         self.assertIsInstance(head["job_seconds"], int)
         self.assertIn("CPUs", head["runner"])
+
+
+class SubsetTest(TestCase):
+    """The part of the set the job asks: every document a question judges, the others by the seed, the index over
+    them alone and the questions as they were."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        whole = self.work / "set" / SET
+        (whole / "corpus").mkdir(parents=True)
+        self.names = [f"doc-{i:04x}.md" for i in range(12)]
+        for name in self.names:
+            (whole / "corpus" / name).write_text(f"# {name}\n", encoding="utf-8")
+        lines = ["---", 'okf_version: "0.3"', "title: SciFact", "---", "", "# SciFact", ""]
+        lines += [f"- [{name}]({name}) — a line" for name in self.names]
+        (whole / "corpus" / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.questions = [
+            {"id": "1", "question": "a", "category": "beir", "gold": [f"{SET}/{self.names[3]}"]},
+            {
+                "id": "2",
+                "question": "b",
+                "category": "beir",
+                "gold": [f"{SET}/{self.names[3]}", f"{SET}/{self.names[9]}"],
+            },
+            {"id": "3", "question": "c", "category": "beir", "gold": []},
+        ]
+        (whole / "questions.json").write_text(json.dumps(self.questions), encoding="utf-8")
+        patcher = patch.object(eval_ci, "SUBSET_DOCUMENTS", 6)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def kept(self):
+        corpus = eval_ci.asked(self.work) / "corpus"
+        return sorted(path.name for path in corpus.glob("doc-*.md"))
+
+    def test_every_judged_document_stays_and_the_count_is_the_constant(self):
+        self.assertEqual(eval_ci.subset(self.work), 6)
+        kept = self.kept()
+        self.assertEqual(len(kept), 6)
+        self.assertIn(self.names[3], kept, "judged by two questions")
+        self.assertIn(self.names[9], kept)
+
+    def test_the_sample_is_the_same_under_the_seed_and_another_under_another(self):
+        eval_ci.subset(self.work)
+        first = self.kept()
+        eval_ci.subset(self.work)
+        self.assertEqual(self.kept(), first)
+        with patch.object(eval_ci, "SUBSET_SEED", "another-seed"):
+            eval_ci.subset(self.work)
+        self.assertNotEqual(self.kept(), first)
+        self.assertEqual(len(self.kept()), 6)
+
+    def test_the_index_names_the_kept_documents_alone_and_the_questions_are_as_they_were(self):
+        eval_ci.subset(self.work)
+        part = eval_ci.asked(self.work)
+        lines = (part / "corpus" / "index.md").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[:7], ["---", 'okf_version: "0.3"', "title: SciFact", "---", "", "# SciFact", ""])
+        self.assertEqual([ENTRY.search(line).group(1) for line in lines[7:]], self.kept())
+        self.assertEqual(
+            json.loads((part / "questions.json").read_text(encoding="utf-8")), self.questions
+        )
+
+    def test_few_documents_beside_the_judged_ones_all_stay(self):
+        with patch.object(eval_ci, "SUBSET_DOCUMENTS", 50):
+            self.assertEqual(eval_ci.subset(self.work), 12)
+        self.assertEqual(self.kept(), self.names)
+
+    def test_a_part_made_before_is_made_again_not_added_to(self):
+        eval_ci.subset(self.work)
+        with patch.object(eval_ci, "SUBSET_DOCUMENTS", 9):
+            self.assertEqual(eval_ci.subset(self.work), 9)
+        self.assertEqual(len(self.kept()), 9)
 
 
 class NoiseTest(TestCase):
@@ -356,6 +437,7 @@ class FlowTest(TestCase):
             patch.object(eval_ci, "steps", []),
             patch.object(eval_ci, "wait_for_ollama"),
             patch.object(eval_ci, "prepare"),
+            patch.object(eval_ci, "subset", return_value=1200),
             patch.object(eval_ci, "pull"),
             patch.object(eval_ci, "width", return_value=768),
             patch.object(eval_ci, "doctor"),

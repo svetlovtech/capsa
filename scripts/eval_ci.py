@@ -7,8 +7,9 @@
                                                             first by the CLI's own gate is the noise of the runs; the first is written as
                                                             the baseline's document — its header, then the run's
 
-SciFact is built by scripts/public_benchmark.py from the archive it pins, imported by `capsa eval run`
-and asked of the vector search. The model is an open one served by an Ollama at
+SciFact is built by scripts/public_benchmark.py from the archive it pins; the job asks a fixed part of it
+(every question with the documents it judges, the other documents by a seed — subset), imported by
+`capsa eval run` and asked of the vector search. The model is an open one served by an Ollama at
 CAPSA_EMBEDDINGS_BASE_URL: no paid provider and no key. The gate is the CLI's own — `capsa eval compare
 --gate` over the baseline and the gate file under eval/ — and this script judges nothing. PostgreSQL
 comes from the image EVAL_PG_IMAGE names, as scripts/smoke.sh starts it; a server CAPSA_DATABASE_URL
@@ -16,8 +17,10 @@ names is used as it is.
 """
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -335,6 +338,58 @@ def prepare(work):
     )
 
 
+# The job asks a fixed part of SciFact: every question with the documents it judges, and of the other documents
+# as many as bring the count to SUBSET_DOCUMENTS — chosen once, by SUBSET_SEED over a document's name, and never
+# again: the baseline and a run ask the same documents. The whole set takes a small model the better part of an
+# hour on the runner's CPU, and this part stands under ten minutes. The part's recall is the gate's figure
+# alone — it names its part, its model and its day — and is no figure of the benchmark.
+PART = f"{SET}-part"
+SUBSET_SEED = "capsa-eval-scifact"
+SUBSET_DOCUMENTS = 1200
+# ENTRY is a document's line in the bundle's index: the path is what the line links to.
+ENTRY = re.compile(r"\]\((doc-[^)]+\.md)\)")
+
+
+def subset(work):
+    """The part of the set the job asks, from what prepare wrote: a directory beside the set's, with the documents
+    the questions judge, the others the seed names, the bundle's index over them alone and the questions as
+    they are. It answers how many documents the part has."""
+    whole = work / "set" / SET
+    questions = json.loads((whole / "questions.json").read_text(encoding="utf-8"))
+    judged = {Path(gold).name for question in questions for gold in question["gold"]}
+    corpus = whole / "corpus"
+    rest = sorted(path.name for path in corpus.glob("doc-*.md") if path.name not in judged)
+
+    def rank(name):
+        """A document's place in the sample: the seed's hash of its name, the same on every machine."""
+        return hashlib.sha256(f"{SUBSET_SEED}/{name}".encode("utf-8")).hexdigest()
+
+    rest.sort(key=rank)
+    kept = judged | set(rest[: max(0, SUBSET_DOCUMENTS - len(judged))])
+    part = asked(work)
+    if part.exists():
+        shutil.rmtree(part)
+    (part / "corpus").mkdir(parents=True)
+    for name in sorted(kept):
+        shutil.copyfile(corpus / name, part / "corpus" / name)
+    lines = (corpus / "index.md").read_text(encoding="utf-8").splitlines()
+    entries = [
+        line
+        for line in lines
+        if (entry := ENTRY.search(line)) is None or entry.group(1) in kept
+    ]
+    (part / "corpus" / "index.md").write_text(
+        "\n".join(entries) + "\n", encoding="utf-8", newline="\n"
+    )
+    shutil.copyfile(whole / "questions.json", part / "questions.json")
+    return len(kept)
+
+
+def asked(work):
+    """The part of the set the job asks: its directory under the work directory."""
+    return work / "set" / PART
+
+
 def doctor(capsa, env):
     run([capsa, "doctor", "--fix"], env=env)
 
@@ -349,9 +404,9 @@ def ask(capsa, env, work, model, db=None):
         "eval",
         "run",
         "--corpus",
-        str(work / "set" / SET / "corpus"),
+        str(asked(work) / "corpus"),
         "--questions",
-        str(work / "set" / SET / "questions.json"),
+        str(asked(work) / "questions.json"),
         "--slug",
         SET,
         "--mode",
@@ -433,12 +488,19 @@ def compare(capsa, env, before, after):
 
 
 def header(report, note, wide, heard):
-    """What the baseline is: the set, the model, the day, the runner, the job's time and the noise of two runs on
-    one head beside the gate's bound — a gate's figures, never the benchmark's."""
+    """What the baseline is: the set and the part of it the job asks — its seed, its documents, its chunks and
+    its questions —, the model, the day, the runner, the job's time and the noise of two runs on one head beside
+    the gate's bound — a gate's figures, never the benchmark's."""
     cpus = os.cpu_count()
     lost, moved = heard
     return {
         "set": SET,
+        "subset": {
+            "seed": SUBSET_SEED,
+            "documents": report["corpus"]["files"],
+            "chunks": report["import"]["embedded"],
+            "questions": report["search_n"],
+        },
         "arm": MODE,
         "model": report["arm"]["configuration"].get("CAPSA_EMBEDDINGS_MODEL"),
         "width": wide,
@@ -605,6 +667,13 @@ def main():
         began = time.monotonic()
         prepare(work)
         step("the set built", time.monotonic() - began)
+        began = time.monotonic()
+        documents = subset(work)
+        step("the part chosen", time.monotonic() - began)
+        print(
+            f"== the part of {SET} the job asks: {documents} documents, every question kept",
+            flush=True,
+        )
 
         if args.command == "measure":
             for model in args.models:
