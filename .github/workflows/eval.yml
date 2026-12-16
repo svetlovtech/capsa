@@ -87,9 +87,6 @@ jobs:
         ports:
           - 11434:11434
     env:
-      # The runner, for the baseline's header: its system and its architecture,
-      # as the job sees them.
-      RUNNER_LABEL: ${{ runner.os }} ${{ runner.arch }}
       CAPSA_EMBEDDINGS_BASE_URL: http://127.0.0.1:11434/v1
       # The model of the gate, an open one served by the Ollama above; the
       # baseline under eval/baselines/ names it and the reason of the choice.
@@ -133,12 +130,15 @@ jobs:
       # The baseline is made by the job itself: the run's document with its
       # header — the set, the model, the day, the runner, the job's time and
       # the bound's reason — kept as an artifact for a person to read and to
-      # commit. The job has the contents to read alone: it pushes nothing.
+      # commit. The job has the contents to read alone: it pushes nothing. The
+      # runner is named for the header from a step's env: a job's does not know
+      # the runner context.
       - name: The set asked, the baseline written
         if: github.event_name == 'workflow_dispatch' && inputs.models == '' && inputs.write-baseline
         env:
           CAPSA_BIN: /tmp/capsa
           NOTE: ${{ inputs.note }}
+          RUNNER_LABEL: ${{ runner.os }} ${{ runner.arch }}
         run: python3 scripts/eval_ci.py baseline --note "$NOTE"
 
       - name: Keep the baseline
