@@ -54,7 +54,7 @@ on:
         type: boolean
         default: false
       note:
-        description: With write-baseline, the bound's reason — the noise measured and the bound taken — for the baseline's header
+        description: With write-baseline, the baseline's note — why this model and not another, the noise measured and the bound taken
         type: string
         default: ""
       models:
@@ -88,8 +88,11 @@ jobs:
           - 11434:11434
     env:
       CAPSA_EMBEDDINGS_BASE_URL: http://127.0.0.1:11434/v1
-      # The model of the gate, an open one served by the Ollama above; the
-      # baseline under eval/baselines/ names it and the reason of the choice.
+      # The model of the gate, an open one served by the Ollama above: the
+      # smallest of the candidates measured whose context takes the set's
+      # chunks whole (a smaller one cuts every chunk). The baseline under
+      # eval/baselines/ names it; its note is the dispatch's, and says why
+      # this model and not another.
       # Its width is the model's own (scripts/eval_ci.py asks Ollama for it):
       # the client's default is another model's.
       CAPSA_EMBEDDINGS_MODEL: nomic-embed-text
