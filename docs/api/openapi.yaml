@@ -970,7 +970,7 @@ paths:
     get:
       operationId: get-bundles-slug-versions-path
       summary: >-
-        A concept's versions, newest first
+        A concept's versions, newest first; while CAPSA_VERSIONS_KEEP is set an old version may be gone
       tags:
         - concepts
       security:
@@ -1006,7 +1006,7 @@ paths:
       responses:
         "200":
           description: >-
-            A concept's versions, newest first
+            A concept's versions, newest first; while CAPSA_VERSIONS_KEEP is set an old version may be gone
           content:
             application/json:
               schema:
@@ -1046,7 +1046,8 @@ paths:
   /api/v1/bundles/{slug}/version/{n}/{path}:
     get:
       operationId: get-bundles-slug-version-n-path
-      summary: One version of a concept, as it was written
+      summary: >-
+        One version of a concept, as it was written; a version the retention deleted answers 404
       tags:
         - concepts
       security:
@@ -1076,7 +1077,8 @@ paths:
             type: string
       responses:
         "200":
-          description: One version of a concept, as it was written
+          description: >-
+            One version of a concept, as it was written; a version the retention deleted answers 404
           content:
             application/json:
               schema:
