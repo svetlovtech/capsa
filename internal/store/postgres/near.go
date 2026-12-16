@@ -200,6 +200,10 @@ func nearTargetsOf(rows *sql.Rows, src int64) (targets []nearTarget, read int, e
 
 // nearStatement is the pass's second statement for one concept: its text and its parameters. key is the vector the
 // first statement read, as the server printed it — nil when the concept has none — and own its chunk count.
+//
+// The key is asked whether it is the zero vector by the sum of its squares, in double precision: in float4 the
+// square of a tiny component underflows and that of a large one overflows, and the server refuses the statement
+// (SQLSTATE 22003). Every component a stored vector can hold squares in double precision.
 func (s *Store) nearStatement(c nearWaiting, model string, key sql.Null[string], own int) *stmt {
 	q := &stmt{args: []any{c.id, c.version, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType}}
 	k := q.param(keyOrNull(key))
@@ -217,7 +221,7 @@ ready AS (
 	FROM chunks k JOIN src ON k.concept_id = src.id
 ),
 keyed AS (
-	SELECT ` + vector + ` IS NOT NULL` + keyed + ` AND (SELECT sum(x * x) > 0 FROM unnest(` + k + `::vector::real[]) AS x) AS yes
+	SELECT ` + vector + ` IS NOT NULL` + keyed + ` AND (SELECT sum(x::double precision * x::double precision) > 0 FROM unnest(` + k + `::vector::real[]) AS x) AS yes
 ),
 hits AS (
 	SELECT t.id, 1 - (` + dist + `) AS score
