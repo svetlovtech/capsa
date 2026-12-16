@@ -332,6 +332,20 @@ service's decision.
 
 A column's comment in the migration names the query its index serves.
 
+### The versions' retention
+
+`PruneVersions` is one statement, and the only one that deletes a row of
+`versions` while its concept stands — a concept's or a bundle's own going takes
+them by the foreign key, and a base's move into a database of its own carries
+them over. Of every concept the versions under `version − N + 1` go, the oldest
+first by concept, cut at a page of a thousand: `CAPSA_VERSIONS_KEEP` names N,
+and unset or 0 deletes nothing. Three stay wherever they stand under that
+line — the newest version an import wrote of its concept, which the next import
+decides by; the version a review mark was left on; a version a mark's sources
+name. No audit row and no counter is written: a deleted version was not a
+change. The worker runs the statement in every database, the home's first and
+then every base's own.
+
 ### A base in a database of its own
 
 `CAPSA_DATABASE_PER_BASE` is `on` by default: a base made from now on lives
