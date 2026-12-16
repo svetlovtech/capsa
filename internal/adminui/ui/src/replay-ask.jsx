@@ -47,9 +47,13 @@ const AskRows = memo(function AskRows({ slug, rows, more, fetched }) {
                   {doc}
                 </Link>
               )}
-              {on && <span className="replay-ask-mark">fetched</span>}
-              {row.missing && <span className="replay-ask-mark">not in the graph</span>}
-              {row.gone && <span className="replay-ask-mark">deleted</span>}
+              {(on || row.missing || row.gone) && (
+                <span className="replay-ask-marks">
+                  {on && <span className="replay-ask-mark">fetched</span>}
+                  {row.missing && <span className="replay-ask-mark">not in the graph</span>}
+                  {row.gone && <span className="replay-ask-mark">deleted</span>}
+                </span>
+              )}
             </li>
           )
         })}

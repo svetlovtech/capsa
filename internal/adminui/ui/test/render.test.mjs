@@ -330,14 +330,30 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     tokens: [{ id: 't-alpha', name: 'alpha' }, { id: 't-beta', name: 'beta' }],
     now: Date.parse('2026-12-08T12:00:00Z'),
   })
-  const doc = (rank, title, path, extra = '') => `<li${extra}><span class="num replay-ask-rank">${rank}</span><a href="/admin/browse/notes/${path}" class="replay-ask-doc"><span class="replay-ask-title">${title}</span><span class="mono"><span class="replay-ask-seg">${path}</span></span></a>${extra ? '<span class="replay-ask-mark">fetched</span>' : ''}</li>`
+  const doc = (rank, title, path, extra = '') => `<li${extra}><span class="num replay-ask-rank">${rank}</span><a href="/admin/browse/notes/${path}" class="replay-ask-doc"><span class="replay-ask-title">${title}</span><span class="mono"><span class="replay-ask-seg">${path}</span></span></a>${extra ? '<span class="replay-ask-marks"><span class="replay-ask-mark">fetched</span></span>' : ''}</li>`
   const card0 = bundle.askCard('notes', rpAsk, 0, 0)
   assert.match(card0, /^<section class="replay-ask" aria-label="The search on stage"><p class="replay-ask-head"><strong>Asked<\/strong> <span class="replay-ask-q" title="an invented &lt;ask&gt; &amp; nothing more">an invented &lt;ask&gt; &amp; nothing more<\/span> · <span class="mono">word · 3 answered<\/span> · alpha · <time /)
-  assert.match(card0, new RegExp(`^.*<ol class="replay-ask-list">${doc(1, 'print', 'print')}${doc(2, 'Getting started', 'run')}<li><span class="num replay-ask-rank">3</span><span class="replay-ask-doc"><span class="replay-ask-title"></span><span class="mono"><span class="replay-ask-seg">vanished</span></span></span><span class="replay-ask-mark">not in the graph</span></li></ol>`))
+  assert.match(card0, new RegExp(`^.*<ol class="replay-ask-list">${doc(1, 'print', 'print')}${doc(2, 'Getting started', 'run')}<li><span class="num replay-ask-rank">3</span><span class="replay-ask-doc"><span class="replay-ask-title"></span><span class="mono"><span class="replay-ask-seg">vanished</span></span></span><span class="replay-ask-marks"><span class="replay-ask-mark">not in the graph</span></span></li></ol>`))
   assert.doesNotMatch(card0, /fetched|fts|style=|replay-ask-more/)
   const card1 = bundle.askCard('notes', rpAsk, 0, 1)
   assert.ok(card1.indexOf(doc(2, 'Getting started', 'run', ' class="is-fetched"')) > 0 && card1.indexOf(doc(1, 'print', 'print')) > 0, 'the walk\u2019s read marks its document fetched; another walk\u2019s read marks nothing')
   assert.equal((card1.match(/>fetched</g) || []).length, 1)
+  // A document asked for and then deleted says both, its marks together; a ghost links nothing.
+  const rpGone = bundle.askModel({
+    slug: 'notes',
+    bundleId: 'id-notes',
+    days: 0,
+    graph: { nodes: [{ ...node('ghost', 'Was here'), type: 'gone', ghost: true }], links: [], truncated: false },
+    changes: { rows: [], cut: false },
+    queries: { rows: [{ id: 6, created_at: '2026-12-01T10:02:00Z', tool: 'memory_search', query: 'an invented ask', mode: 'vector', results: 1, bundle: 'id-notes', token_id: 't-alpha', hits: ['notes/ghost'] }], cut: false },
+    journal: { rows: [askRead(3, '2026-12-01T10:02:20Z', 't-alpha', 'notes/ghost')], cut: false },
+    tokens: [{ id: 't-alpha', name: 'alpha' }],
+    now: Date.parse('2026-12-08T12:00:00Z'),
+  })
+  const cardGone = bundle.askCard('notes', rpGone, 0, 1)
+  assert.match(cardGone, /<span class="mono">vector · 1 answered<\/span>/)
+  assert.match(cardGone, /<li class="is-fetched"><span class="num replay-ask-rank">1<\/span><span class="replay-ask-doc"><span class="replay-ask-title">Was here<\/span><span class="mono"><span class="replay-ask-seg">ghost<\/span><\/span><\/span><span class="replay-ask-marks"><span class="replay-ask-mark">fetched<\/span><span class="replay-ask-mark">deleted<\/span><\/span><\/li><\/ol>/)
+  assert.doesNotMatch(cardGone, /<a /)
   // The rule of the page: the search on stage is the latest search at or before the event that landed in its walk.
   assert.deepEqual([0, 1, 2, 3].map((k) => bundle.searchStage(rpAsk, k)), [0, 0, -1, 0])
   // A journal row reaches the model by its key alone: its call's name, status and actor are never read.
