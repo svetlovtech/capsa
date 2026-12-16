@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 import { ARC, BEAM_ALPHA, BEAM_HEAD, CIRCLE, HALO, LIGHT, NEVER, PULSE_ALPHA, PULSE_MS, RAY_ALPHA, RAY_MS, REFINED, REFINED_INK, RING_ALPHA, RING_SIDES, RING_TO, SEGMENTS, SWELL, TAIL, TAIL_ALPHA, THREADS, beamInto, beamTailInto, cometInto, haloAlpha, newEffects, pulseAlpha, pulseOf, rayAlpha, ringAlpha, ringScale, stepEffects, swellOf, tailInto, threadAlpha, wayOf } from '../../src/graph3d/effects.js'
 import { BIRTH, CHANGE_MS, COMETS, DELETE, FLIGHT_MS, WRITE } from '../../src/replay-field.js'
 import { HIT } from '../../src/replay-data.js'
+import { mountEffects } from '../../src/graph3d/effects.js'
+import * as THREE from 'three'
 
 // The places are kept in float32: alike within its seven digits.
 const near = (a, b, what = '') => assert.ok(Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b)), `${what}${a} is not ${b}`)
@@ -302,4 +304,25 @@ test('a number interpolated into a shader is spelled as GLSL reads a float: it c
   }
   // The glow's own: three radii, and a float's spelling.
   assert.equal(HALO.toFixed(1), '3.0')
+})
+
+test('the effects warmed: every object is shown for one frame with nothing to draw, and what stood is put back', async () => {
+  // A program is read by the driver at its first use. The warm frame makes that use the load's: seven objects shown, each with
+  // nothing to draw, and then the flags and the ranges as they were.
+  const shared = { iPos: new THREE.InstancedBufferAttribute(new Float32Array(6 * 3), 3), iColor: new THREE.InstancedBufferAttribute(new Float32Array(6 * 3), 3), iSize: new THREE.InstancedBufferAttribute(new Float32Array(6), 1) }
+  const shown = mountEffects(newEffects(6, 2), new THREE.Scene(), shared)
+  const names = ['tail', 'ray', 'head', 'ring', 'pulse', 'halo', 'thread']
+  const was = names.map((k) => [shown[k].visible, shown[k].geometry.drawRange.start, shown[k].geometry.drawRange.count])
+  assert.ok(was.every(([v]) => v === false), 'nothing is shown before anything stands in it')
+  shown.warm()
+  for (const k of names) {
+    assert.equal(shown[k].visible, true, k)
+    assert.deepEqual([shown[k].geometry.drawRange.start, shown[k].geometry.drawRange.count], [0, 0], k)
+  }
+  shown.unwarm()
+  assert.deepEqual(names.map((k) => [shown[k].visible, shown[k].geometry.drawRange.start, shown[k].geometry.drawRange.count]), was)
+  // A second warm after the unwarm is the same frame again.
+  shown.warm()
+  shown.unwarm()
+  assert.deepEqual(names.map((k) => [shown[k].visible, shown[k].geometry.drawRange.start, shown[k].geometry.drawRange.count]), was)
 })

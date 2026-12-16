@@ -471,6 +471,8 @@ export function mountEffects(fx, scene, shared, ink = [1, 1, 1]) {
   halo.visible = false
   scene.add(halo)
   const thread = lines(fx.thread.place, fx.thread.colour, THREADS * 2, 1)
+  const objects = [tail, ray, head, ring, pulse, halo, thread]
+  const before = new Map()
   const out = {
     tail,
     ray,
@@ -479,6 +481,27 @@ export function mountEffects(fx, scene, shared, ink = [1, 1, 1]) {
     pulse,
     halo,
     thread,
+    // warm shows every object for one frame with nothing to draw, and unwarm
+    // puts back what stood. A program is linked and read by the driver at its
+    // first use: in the warm frame that is the load's, not the first event's —
+    // where the read stands before the first frames of a play.
+    warm: () => {
+      for (const m of objects) {
+        const r = m.geometry.drawRange
+        before.set(m, [m.visible, r.start, r.count])
+        m.visible = true
+        m.geometry.setDrawRange(0, 0)
+      }
+    },
+    unwarm: () => {
+      for (const m of objects) {
+        const was = before.get(m)
+        if (!was) continue
+        m.visible = was[0]
+        m.geometry.setDrawRange(was[1], was[2])
+      }
+      before.clear()
+    },
     // show draws what stands in the effects and hides the rest, and places
     // what the scene says: the rays from the centre, the pulse about it. The
     // engine calls it before a frame, once for what was written since the last.

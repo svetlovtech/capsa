@@ -360,6 +360,7 @@ export function createGraph(canvas, layer, options) {
   let draw = null // the draw's own: seen, grow, glow and warm, a star each
   let fx = null // the effects' arrays (effects.js), made with a graph
   let shown = null // the effects' objects, as the scene shows them
+  let warmed = false // the effects' programs were made in a frame of the load (warmFrame)
   let clockState = null // a Replay's clock (out.replay): what stands is stepped into the effects before every frame
   let actors = null // the actors whose colours were made: a new record of them is made again
   let actorColour = new Float32Array(0) // an actor's colour, three of the array, in linear light
@@ -939,7 +940,22 @@ export function createGraph(canvas, layer, options) {
     surround(t)
     stepReplay()
     composer.render()
+    if (shown && !warmed && !(clockState && clockState.playing) && head >= posts.length && !glide && !arrival) {
+      // The effects' programs are made once, in the frame after the first at
+      // rest (effects.js: warm).
+      warmed = true
+      requestAnimationFrame(warmFrame)
+    }
     if (head < posts.length || glide || arrival || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
+  }
+  // warmFrame draws the effects shown and empty, once: their programs are
+  // linked and read here, at the load — not at the first event of a play,
+  // where each read stands before a frame.
+  const warmFrame = () => {
+    if (!live || !inView || document.hidden) return
+    shown.warm()
+    composer.render()
+    shown.unwarm()
   }
   // turnBy is the turn's step: the camera about the centre of its linked
   // stars — the controls' target at rest — by the turn's share of `dt`, its
@@ -1135,6 +1151,7 @@ export function createGraph(canvas, layer, options) {
     if (shown) shown.dispose()
     fx = newEffects(n)
     shown = mountEffects(fx, scene, stars.attributes)
+    warmed = false
     stars.instanceCount = n
     wires.dispose()
     wires.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pairs.length * 6), 3))
