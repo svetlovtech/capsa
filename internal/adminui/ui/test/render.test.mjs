@@ -56,6 +56,8 @@ import { InspectSwitch } from '../../src/inspect.jsx'
 import { setInspect } from '../../src/inspect.js'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
+import AskCard from '../../src/replay-ask.jsx'
+import { askOf, buildReplay, searchOnStage } from '../../src/replay-data.js'
 import { Caption, Controls, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
@@ -138,6 +140,12 @@ export function caption(props) {
 export function replayFigures(frame) {
   return figuresOf(frame)
 }
+// The ask card of a search, as the screen draws it for the search and the count of the rows fetched so far; no effect runs.
+export function askCard(slug, model, search, fetched) {
+  return renderToString(createElement(AskCard, { slug, model, ask: askOf(model, search), fetched })).replaceAll('<!-- -->', '')
+}
+export const askModel = buildReplay
+export const searchStage = searchOnStage
 export function controls(props) {
   return renderToString(createElement(Controls, { slug: 'notes', at: null, ...props })).replaceAll('<!-- -->', '')
 }
@@ -285,7 +293,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(replay, /<Figure term="Writes" value=\{figures\.writes\} \/>/)
   assert.match(replay, /<Figure term="Requests" value=\{figures\.reads\} \/>/)
   // The event in words over the stage: a document asked for, a read along a link, a search again
-  // refined — from identifiers alone, and a query's text on none of them.
+  // refined — from identifiers alone, and a search says what was asked.
   const rpWalk = {
     events: [
       { kind: 'read', actor: 0, star: 0, path: 'notes/run', at: '2026-12-01T10:00:00Z', query: 'not kept' },
@@ -302,9 +310,36 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const words = [0, 1, 2].map((k) => bundle.caption({ model: rpWalk, k, ended: false, counts: stepped.counts }))
   assert.match(words[0], /^<p class="replay-caption"><strong>Asked for<\/strong><span class="mono">Getting started<\/span> · alpha · <time /)
   assert.match(words[1], /<strong>Read<\/strong><span class="mono">notes\/print — linked to Getting started<\/span> · alpha · <time /)
-  assert.match(words[2], /<strong>Searched again, refined<\/strong><span class="mono">word and vector · 2 answered<\/span> · alpha · <time /)
+  assert.match(words[2], /^<p class="replay-caption"><strong>Searched again, refined<\/strong><span class="replay-ask-said">«not kept»<\/span><span class="mono">word and vector · 2 answered<\/span> · alpha · <time /)
   assert.equal(bundle.caption({ model: rpWalk, k: -1, ended: false, counts: stepped.counts }), '')
-  assert.doesNotMatch(words.join(' '), /not kept/)
+  assert.doesNotMatch(words.slice(0, 2).join(' '), /not kept/, 'a read says no ask')
+  // The ask card: a search on stage shows what was asked — the whole text as a text node, and in the title —, the
+  // mode's word (never the log's own), how many were answered, by whom and when, and the documents by title and id,
+  // each a link to Browse with the path as segments. The rows the walk read after the search are «fetched»; a read of
+  // another walk marks nothing, and a hit the link graph does not hold is its path alone, marked.
+  const node = (path, title) => ({ path, type: 'Concept', title, status: 'stable', trust_tier: '', chunks: 1, version: 1 })
+  const askRead = (seq, at, token_id, target) => ({ seq, at, token_id, kind: 'api', name: 'memory_get', bundle: 'notes', target, status: '200', ms: 1 })
+  const rpAsk = bundle.askModel({
+    slug: 'notes',
+    bundleId: 'id-notes',
+    days: 0,
+    graph: { nodes: [node('run', 'Getting started'), node('print', '')], links: [], truncated: false },
+    changes: { rows: [], cut: false },
+    queries: { rows: [{ id: 5, created_at: '2026-12-01T10:01:00Z', tool: 'memory_search', query: 'an invented <ask> & nothing more', mode: 'fts', results: 3, bundle: 'id-notes', token_id: 't-alpha', hits: ['notes/print', 'notes/run', 'notes/vanished'] }], cut: false },
+    journal: { rows: [askRead(1, '2026-12-01T10:01:20Z', 't-alpha', 'notes/run'), askRead(2, '2026-12-01T10:01:40Z', 't-beta', 'notes/print')], cut: false },
+    tokens: [{ id: 't-alpha', name: 'alpha' }, { id: 't-beta', name: 'beta' }],
+    now: Date.parse('2026-12-08T12:00:00Z'),
+  })
+  const doc = (rank, title, path, extra = '') => `<li${extra}><span class="num replay-ask-rank">${rank}</span><a href="/admin/browse/notes/${path}" class="replay-ask-doc"><span class="replay-ask-title">${title}</span><span class="mono"><span class="replay-ask-seg">${path}</span></span></a>${extra ? '<span class="replay-ask-mark">fetched</span>' : ''}</li>`
+  const card0 = bundle.askCard('notes', rpAsk, 0, 0)
+  assert.match(card0, /^<section class="replay-ask" aria-label="The search on stage"><p class="replay-ask-head"><strong>Asked<\/strong> <span class="replay-ask-q" title="an invented &lt;ask&gt; &amp; nothing more">an invented &lt;ask&gt; &amp; nothing more<\/span> · <span class="mono">word · 3 answered<\/span> · alpha · <time /)
+  assert.match(card0, new RegExp(`^.*<ol class="replay-ask-list">${doc(1, 'print', 'print')}${doc(2, 'Getting started', 'run')}<li><span class="num replay-ask-rank">3</span><span class="replay-ask-doc"><span class="replay-ask-title"></span><span class="mono"><span class="replay-ask-seg">vanished</span></span></span><span class="replay-ask-mark">not in the graph</span></li></ol>`))
+  assert.doesNotMatch(card0, /fetched|fts|style=|replay-ask-more/)
+  const card1 = bundle.askCard('notes', rpAsk, 0, 1)
+  assert.ok(card1.indexOf(doc(2, 'Getting started', 'run', ' class="is-fetched"')) > 0 && card1.indexOf(doc(1, 'print', 'print')) > 0, 'the walk\u2019s read marks its document fetched; another walk\u2019s read marks nothing')
+  assert.equal((card1.match(/>fetched</g) || []).length, 1)
+  // The rule of the page: the search on stage is the latest search at or before the event that landed in its walk.
+  assert.deepEqual([0, 1, 2, 3].map((k) => bundle.searchStage(rpAsk, k)), [0, 0, -1, 0])
   // A journal row reaches the model by its key alone: its call's name, status and actor are never read.
   const model_ = readFileSync(path.join(ui, 'src', 'replay-data.js'), 'utf8')
   const fromRow = model_.indexOf('for (const r of reads.rows')
@@ -381,10 +416,15 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(rpNoAnswer, /<strong>No answer<\/strong><span class="mono">word and vector · 0 answered<\/span> · cli · <time /)
   assert.equal(bundle.caption({ model: rpModel, k: -1, ended: false, counts: stepped.counts }), '')
   assert.equal(bundle.caption({ model: rpModel, k: 1, ended: true, counts: { writes: 1, searches: 2 } }), '<p class="replay-caption is-end">The end of the window · 2 events · 1 writes · 2 searches</p>')
-  // A query's text is on no event the Replay builds: the model reads the mode,
-  // the count and the hits of a logged search, and nothing else of its row.
-  assert.doesNotMatch(readFileSync(path.join(ui, 'src', 'replay-data.js'), 'utf8'), /q\.(query|text)\b/)
-  assert.doesNotMatch(replay, /e\.query|e\.text|q\.query/)
+  // A search's event keeps its query's text — the log's `query`, read there alone — for the card under the stage and
+  // the caption: a text node of the page, and its whole text in the title attribute of the card alone.
+  const modelText = readFileSync(path.join(ui, 'src', 'replay-data.js'), 'utf8')
+  assert.equal((modelText.match(/q\.query\b/g) || []).length, 1, 'the query log\u2019s text is read in one place')
+  assert.doesNotMatch(modelText, /q\.text\b/)
+  assert.doesNotMatch(replay, /e\.query|e\.text|q\.query/, 'the query\u2019s text reaches the page through the card and the caption alone')
+  // The card is a memo component with the search's card and the count of fetched rows as its props, under the stage.
+  assert.match(replay, /const search = useMemo\(\(\) => \(model \? searchOnStage\(model, landed\) : -1\), \[model, landed\]\)/)
+  assert.match(replay, /\{ask && <ReplayAsk key=\{ask\.search\} slug=\{slug\} model=\{model\} ask=\{ask\} fetched=\{fetched\} \/>\}/)
 
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A

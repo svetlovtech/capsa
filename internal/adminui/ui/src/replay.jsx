@@ -26,6 +26,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { StarReader } from './map.jsx'
+import ReplayAsk from './replay-ask.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
@@ -35,7 +36,7 @@ import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
-import { HIT, endedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, walksOf } from './replay-data.js'
+import { ASKED, HIT, askOf, endedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, searchOnStage, walksOf } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -596,16 +597,17 @@ const ReplayHelp = memo(function ReplayHelp({ reduced, engineOn, tasks }) {
 // Caption is the event in words over the stage: the event the clock is at —
 // what happened, to what, by whom and when — one line, replaced at each
 // event. At the end of the window it says the end: how many events were
-// played and what the frame counts. Identifiers alone: a query's text is on
-// no event, and nothing here reads one.
+// played and what the frame counts. A search says what was asked: the first
+// words of its query, a text node — the card under the stage carries the whole.
 export function Caption({ model, k, ended, counts }) {
   if (ended) return <p className="replay-caption is-end">{endOf(model.events.length, counts)}</p>
   const e = k >= 0 ? model.events[k] : null
   if (!e) return null
-  const { verb, what, who } = captionOf(model, e, k)
+  const { verb, what, who, ask } = captionOf(model, e, k)
   return (
     <p className="replay-caption">
       <strong>{verb}</strong>
+      {ask && <span className="replay-ask-said">«{ask}»</span>}
       {what && <span className="mono">{what}</span>}
       {who ? ` · ${who}` : ''} · <When at={e.at} />
     </p>
@@ -1635,6 +1637,15 @@ function Replay({ slug, admin }) {
   // The opened star's lines are its own: made again for the star alone, not
   // at an event — the reader is not rendered again while the window plays.
   const lines = useMemo(() => (star ? linesOf(nodes, ends, selectedIndex) : null), [star, nodes, ends, selectedIndex])
+  // The search on stage is the latest search at or before the event that has
+  // landed, in its walk; at the end of the window it is the window's last
+  // search. The card's props change when that search changes and when a read
+  // of a listed document lands — fetched counts those — so under a search the
+  // card renders at its events alone, never per frame.
+  const landed = clock ? clock.applied : -1
+  const search = useMemo(() => (model ? searchOnStage(model, landed) : -1), [model, landed])
+  const ask = useMemo(() => (search >= 0 && model ? askOf(model, search) : null), [model, search])
+  const fetched = useMemo(() => (ask ? ask.rows.reduce((n, row) => n + (row.readAt >= 0 && row.readAt <= landed ? 1 : 0), 0) : 0), [ask, landed])
   const preparing = three && (loading || phase === 'running' || phase === 'failed')
   return (
     <View title={`Replay · ${slug}`}>
@@ -1751,6 +1762,7 @@ function Replay({ slug, admin }) {
                 {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />}
               </div>
               <Hover model={model} frame={frame} under={under} />
+              {ask && <ReplayAsk key={ask.search} slug={slug} model={model} ask={ask} fetched={fetched} />}
               <ReplayHelp reduced={reduced} engineOn={engineOn} tasks={model.tasks} />
               <div className="table-wrap">
                 <table className="table">

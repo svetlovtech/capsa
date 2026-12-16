@@ -2,8 +2,8 @@
 // of their time. A frame of the Replay is «the memory after event k», so
 // the screen needs one list: a write, a delete, a search — and the rows
 // that are the list's alone (a task's, an import's). What is read is
-// identifiers and counters. A query's text is on its row and is not kept
-// here: the Replay never draws it.
+// identifiers and counters, and — on a search alone — its query's text: for
+// the card under the stage and the caption, drawn nowhere else.
 import { api } from './api.js'
 import { hueOf } from './stars.js'
 
@@ -170,8 +170,13 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
     const t = ms(q.created_at)
     if (!(t >= from)) continue
     const prefix = `${slug}/`
-    const hits = (q.hits || []).filter((k) => k.startsWith(prefix)).map((k) => at.get(k.slice(prefix.length))).filter((i) => i !== undefined)
-    events.push({ t, at: q.created_at, kind: 'search', actor: actor(q.token_id ? names.get(q.token_id) || q.token_id : CONSOLE), mode: q.mode, results: q.results, hits, id: q.id })
+    // answered is the search's row among this base's documents, in its order: a star's index, or -1 for a concept the
+    // link graph does not hold — unlinked keeps the path of each, in its order. hits is the stars alone: what the field lights.
+    const keys = (q.hits || []).filter((k) => k.startsWith(prefix))
+    const answered = keys.map((k) => at.get(k.slice(prefix.length)) ?? -1)
+    const hits = answered.filter((i) => i >= 0)
+    const unlinked = keys.filter((k, j) => answered[j] < 0).map((k) => k.slice(prefix.length))
+    events.push({ t, at: q.created_at, kind: 'search', actor: actor(q.token_id ? names.get(q.token_id) || q.token_id : CONSOLE), mode: q.mode, results: q.results, hits, answered, unlinked, query: q.query || '', id: q.id })
   }
   // A read is a call that asked for one concept: the journal's row keeps the key of the concept its
   // read found — this base's alone, for a row of another base is none of the Replay's, as a call
@@ -290,6 +295,81 @@ export function walksOf(events, ends) {
   }
   for (const e of events) if (e.kind === 'read' && e.glowUntil === undefined) e.glowUntil = events.length
   return walks
+}
+
+// ASKED bounds the ask card's list: the first ASKED of a search's hits, and
+// how many more stand after them.
+export const ASKED = 20
+
+// searchOnStage is the search whose card stands under the stage while event
+// k is on stage: the latest search at or before it in the event's walk — none
+// (-1) for an event of no walk, one before the first search of its walk, or
+// before the first event; at the end of the window, k past its last event,
+// the window's last search. A search's card stays while the walk's next
+// events land, until another search of the walk or an event of another walk
+// comes on stage.
+export function searchOnStage(model, k) {
+  const { events, walks } = model
+  if (!(k >= 0) || events.length === 0) return -1
+  if (k >= events.length) {
+    for (let i = events.length - 1; i >= 0; i--) if (events[i].kind === 'search') return i
+    return -1
+  }
+  const walk = events[k].walk
+  if (walk === undefined) return -1
+  const first = walks && walks[walk] ? walks[walk].first : 0
+  for (let i = k; i >= first; i--) if (events[i].kind === 'search' && events[i].walk === walk) return i
+  return -1
+}
+
+const lastOf = (path) => String(path || '').split('/').pop() || ''
+
+// askOf is a search's card — what was asked and the documents the search was
+// answered with, in their order: search is the event's index, query its text.
+// A row is a hit: its rank; the concept's title from the link graph, or the
+// last segment of its path for one without a title; its path as its id; and
+// readAt, the event of the walk's first read of it after the search (-1: the
+// walk never read it), with its place among the rows the walk read by that
+// event (order) — «fetched» is marked once that event has landed. A read of
+// another walk, or one before the search, marks nothing. A hit whose concept
+// the link graph does not hold is a row of its path alone, marked missing; a
+// ghost — written in the window and gone since — is marked gone. The list is
+// bounded to the first ASKED hits; more says how many stand after them.
+export function askOf(model, i) {
+  const e = model.events[i]
+  if (!e || e.kind !== 'search') return null
+  const row = e.answered || e.hits || []
+  const rows = []
+  const listed = new Set()
+  let lost = 0
+  row.forEach((s, j) => {
+    if (s < 0) {
+      const path = (e.unlinked || [])[lost++]
+      if (rows.length < ASKED && path !== undefined) rows.push({ rank: j + 1, star: -1, path, title: '', missing: true, gone: false, readAt: -1, order: -1 })
+      return
+    }
+    if (rows.length >= ASKED) return
+    const n = model.nodes[s]
+    const hit = { rank: j + 1, star: s, path: n.path, title: n.title || lastOf(n.path), missing: false, gone: Boolean(n.ghost) || n.type === GONE, readAt: -1, order: -1 }
+    rows.push(hit)
+    listed.add(s)
+  })
+  const walk = model.walks && model.walks[e.walk]
+  if (walk) {
+    const first = new Map()
+    for (let r = i + 1; r <= walk.last; r++) {
+      const x = model.events[r]
+      if (x.kind !== 'read' || x.walk !== e.walk || !listed.has(x.star) || first.has(x.star)) continue
+      first.set(x.star, r)
+    }
+    const order = [...first.values()].sort((a, b) => a - b)
+    for (const hit of rows) {
+      if (!first.has(hit.star)) continue
+      hit.readAt = first.get(hit.star)
+      hit.order = order.indexOf(hit.readAt)
+    }
+  }
+  return { search: i, query: e.query || '', results: e.results, rows, more: Math.max(0, row.length - ASKED) }
 }
 
 // A frame is the memory after event k: which stars are drawn and which are
