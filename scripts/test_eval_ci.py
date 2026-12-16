@@ -9,7 +9,18 @@ from unittest import TestCase, main
 from unittest.mock import MagicMock, call, patch
 
 import eval_ci
-from eval_ci import BASELINE, GATE, MODE, SET, SPLIT, environment, figures, header, noise, width
+from eval_ci import (
+    BASELINE,
+    GATE,
+    MODE,
+    SET,
+    SPLIT,
+    environment,
+    figures,
+    header,
+    noise,
+    width,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT = {
@@ -79,8 +90,12 @@ class ReportTest(TestCase):
     def test_the_header_names_the_set_the_model_the_day_the_runner_and_the_job_s_time(
         self,
     ):
-        bound = json.loads((ROOT / GATE).read_text(encoding="utf-8"))["max_drop_questions"]
-        head = header(REPORT, "the noise measured: none; the bound is one question", 768, (0, 0))
+        bound = json.loads((ROOT / GATE).read_text(encoding="utf-8"))[
+            "max_drop_questions"
+        ]
+        head = header(
+            REPORT, "the noise measured: none; the bound is one question", 768, (0, 0)
+        )
         self.assertEqual(
             sorted(head),
             [
@@ -114,7 +129,10 @@ class NoiseTest(TestCase):
 
     def test_the_noise_is_read_from_the_gate_s_verdict_on_the_holdout(self):
         comparison = {
-            "holdout": {"gate": {"drop_questions": 1.0, "regression": False}, "rank_changed": 3}
+            "holdout": {
+                "gate": {"drop_questions": 1.0, "regression": False},
+                "rank_changed": 3,
+            }
         }
         self.assertEqual(noise(comparison), (1.0, 3))
         comparison["holdout"]["gate"]["drop_questions"] = -2
@@ -133,12 +151,21 @@ class WidthTest(TestCase):
             {"embedding_length": 1024},
         ):
             with self.subTest(info=tuple(info)):
-                with patch.object(eval_ci, "ollama", return_value={"model_info": info}) as ask:
+                with patch.object(
+                    eval_ci, "ollama", return_value={"model_info": info}
+                ) as ask:
                     self.assertEqual(width("a-model"), list(info.values())[0])
-                ask.assert_called_once_with("POST", "/api/show", {"model": "a-model"}, timeout=60)
+                ask.assert_called_once_with(
+                    "POST", "/api/show", {"model": "a-model"}, timeout=60
+                )
 
     def test_a_model_whose_width_ollama_does_not_name_ends_the_job(self):
-        for answer in ({}, {"model_info": {"general.name": "a-model"}}, {"model_info": None}, []):
+        for answer in (
+            {},
+            {"model_info": {"general.name": "a-model"}},
+            {"model_info": None},
+            [],
+        ):
             with self.subTest(answer=answer):
                 with patch.object(eval_ci, "ollama", return_value=answer):
                     with self.assertRaises(SystemExit):
@@ -146,7 +173,9 @@ class WidthTest(TestCase):
 
     def test_the_run_s_settings_ask_the_provider_for_the_model_s_own_width(self):
         db = eval_ci.Database("postgres://u:p@127.0.0.1:1/db")
-        with patch.dict("os.environ", {"ENV_FILE": "/a/file", "CAPSA_EMBEDDINGS_DIM": "1024"}):
+        with patch.dict(
+            "os.environ", {"ENV_FILE": "/a/file", "CAPSA_EMBEDDINGS_DIM": "1024"}
+        ):
             env = environment(db, "a-model", 768)
         self.assertEqual(env["CAPSA_EMBEDDINGS_DIM"], "768")
         self.assertEqual(env["CAPSA_EMBEDDINGS_MODEL"], "a-model")
@@ -169,7 +198,10 @@ class FlowTest(TestCase):
         database = MagicMock()
         database.start.return_value = self.db
         comparison = {
-            "holdout": {"gate": {"drop_questions": 1.0, "regression": False}, "rank_changed": 3}
+            "holdout": {
+                "gate": {"drop_questions": 1.0, "regression": False},
+                "rank_changed": 3,
+            }
         }
         # subprocess.run's answer: the comparison as the CLI wrote it and its exit code.
         self.answer = MagicMock(returncode=0, stderr="", stdout=json.dumps(comparison))
@@ -211,8 +243,13 @@ class FlowTest(TestCase):
             (out / "last.json").write_text(json.dumps(document), encoding="utf-8")
             return document
 
-        with patch.object(eval_ci, "ask", side_effect=next_run) as asked, patch.object(
-            sys, "argv", ["eval_ci.py", *words, "--bin", "/a/capsa", "--work", str(self.work)]
+        with (
+            patch.object(eval_ci, "ask", side_effect=next_run) as asked,
+            patch.object(
+                sys,
+                "argv",
+                ["eval_ci.py", *words, "--bin", "/a/capsa", "--work", str(self.work)],
+            ),
         ):
             try:
                 eval_ci.main()
@@ -224,7 +261,10 @@ class FlowTest(TestCase):
         asked, code = self.run_script("gate")
         self.assertEqual((asked.call_count, code), (1, 0))
         env = asked.call_args.args[1]
-        self.assertEqual((env["CAPSA_EMBEDDINGS_MODEL"], env["CAPSA_EMBEDDINGS_DIM"]), ("the-model", "768"))
+        self.assertEqual(
+            (env["CAPSA_EMBEDDINGS_MODEL"], env["CAPSA_EMBEDDINGS_DIM"]),
+            ("the-model", "768"),
+        )
         self.assertEqual(
             self.done.call_args.args[0][:4],
             ["/a/capsa", "eval", "compare", str(self.baseline)],
@@ -237,7 +277,10 @@ class FlowTest(TestCase):
     def test_the_baseline_is_asked_twice_and_names_the_noise_and_the_bound(self):
         second = dict(REPORT, at="2026-12-16T19:05:05Z")
         asked, _ = self.run_script(
-            "baseline", "--note", "two runs, one head", runs=[lambda *a, **k: dict(REPORT), lambda *a, **k: second]
+            "baseline",
+            "--note",
+            "two runs, one head",
+            runs=[lambda *a, **k: dict(REPORT), lambda *a, **k: second],
         )
         self.assertEqual(asked.call_count, 2)
         self.db.empty.assert_called_once()
@@ -245,7 +288,13 @@ class FlowTest(TestCase):
         head = document["baseline"]
         self.assertEqual(
             (head["noise_questions"], head["ranks_moved"], head["bound_questions"]),
-            (1.0, 3, json.loads((ROOT / GATE).read_text(encoding="utf-8"))["max_drop_questions"]),
+            (
+                1.0,
+                3,
+                json.loads((ROOT / GATE).read_text(encoding="utf-8"))[
+                    "max_drop_questions"
+                ],
+            ),
         )
         self.assertEqual(head["note"], "two runs, one head")
         self.assertEqual(document["at"], REPORT["at"])
@@ -257,17 +306,56 @@ class FlowTest(TestCase):
         self.assertIn("no baseline is written", str(code))
         self.assertFalse(self.baseline.exists())
 
-    def test_the_candidates_are_asked_each_under_its_own_width_and_a_refused_one_stops_none(self):
+    def test_the_candidates_are_asked_each_under_its_own_width_and_a_refused_one_stops_none(
+        self,
+    ):
         widths = {"one": 384, "two": 768}
+
         def refused(*args, **kwargs):
             raise subprocess.CalledProcessError(1, "capsa")
 
         with patch.object(eval_ci, "width", side_effect=lambda model: widths[model]):
             with patch("builtins.print") as printed:
-                asked, _ = self.run_script("measure", "one", "two", runs=[refused, lambda *a, **k: dict(REPORT)])
+                asked, _ = self.run_script(
+                    "measure",
+                    "one",
+                    "two",
+                    runs=[refused, lambda *a, **k: dict(REPORT)],
+                )
         self.assertEqual(asked.call_args_list[0].args[1]["CAPSA_EMBEDDINGS_DIM"], "384")
         self.assertEqual(asked.call_args_list[1].args[1]["CAPSA_EMBEDDINGS_DIM"], "768")
-        self.assertIn("== one: the run failed (1)", [c.args[0] for c in printed.call_args_list])
+        self.assertIn(
+            "== one: the run failed (1)", [c.args[0] for c in printed.call_args_list]
+        )
+        self.db.close.assert_called()
+
+    def test_a_run_that_fails_in_the_database_is_followed_by_what_the_database_says(
+        self,
+    ):
+        """The store answers a failed statement by its SQLSTATE alone; the job reads the server itself — the
+        vectors' counts and magnitudes, and the message of the pass's statement where it overflows."""
+
+        def refused(*args, **kwargs):
+            raise subprocess.CalledProcessError(1, "capsa")
+
+        self.db.sql.return_value = subprocess.CompletedProcess(
+            ["psql"],
+            0,
+            stdout="chunks | 7608 | 384 | 1.25 | 0\n",
+            stderr="ERROR:  value out of range: overflow\n",
+        )
+        with (
+            patch("builtins.print") as printed,
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            self.run_script("gate", runs=[refused])
+        self.assertEqual(self.db.sql.call_args.args, (eval_ci.DIAGNOSTIC,))
+        lines = [c.args[0] for c in printed.call_args_list]
+        self.assertIn(
+            "== the database after the failed run (counts and magnitudes)", lines
+        )
+        self.assertIn("chunks | 7608 | 384 | 1.25 | 0\n", lines)
+        self.assertIn("ERROR:  value out of range: overflow\n", lines)
         self.db.close.assert_called()
 
 

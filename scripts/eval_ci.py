@@ -185,6 +185,29 @@ class Database:
                 stdin_text=PG_INIT,
             )
 
+    def sql(self, text):
+        """A statement or more read from the server as it is, its messages included; nothing when the server is
+        not this job's container."""
+        if not self.container:
+            return None
+        return subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                self.container,
+                "psql",
+                "-U",
+                "capsa",
+                "-d",
+                DB,
+                "-q",
+            ],
+            input=text,
+            text=True,
+            capture_output=True,
+        )
+
     def close(self):
         if self.container:
             subprocess.run(
@@ -192,6 +215,34 @@ class Database:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+
+
+# What the database says of a run that failed in it: how many vectors stand, how wide and how large a component
+# is — counts and magnitudes alone, never a text. The second statement is the near pass's key (the mean of a
+# concept's vectors) with the sum the pass asks of it: where that sum overflows, the server's message is printed.
+DIAGNOSTIC = """
+SELECT 'chunks' AS what, count(*) AS n, max(wide) AS widest, max(biggest) AS largest, max(rest) AS restless
+FROM (SELECT vector_dims(embedding) AS wide,
+             (SELECT max(abs(x)) FROM unnest(embedding::real[]) AS x) AS biggest,
+             (SELECT count(*) FROM unnest(embedding::real[]) AS x WHERE x <> x OR x = 'Infinity'::real OR x = '-Infinity'::real) AS rest
+      FROM chunks WHERE embedding IS NOT NULL) AS s;
+SELECT 'keys' AS what, count(*) AS n, max(biggest) AS largest, max(square) AS largest_square
+FROM (SELECT (SELECT max(abs(x)) FROM unnest(avg(k.embedding)::text::vector::real[]) AS x) AS biggest,
+             (SELECT sum(x * x) FROM unnest(avg(k.embedding)::text::vector::real[]) AS x) AS square
+      FROM chunks k GROUP BY k.concept_id) AS s;
+"""
+
+
+def diagnose(db):
+    """Read the database after a run failed in it, and print what it says: the job's answer to a failure
+    the store reports by its SQLSTATE alone."""
+    answer = db.sql(DIAGNOSTIC)
+    if answer is None:
+        return
+    print("== the database after the failed run (counts and magnitudes)", flush=True)
+    print(answer.stdout, end="", flush=True)
+    if answer.stderr:
+        print(answer.stderr, end="", flush=True)
 
 
 def ollama(method, path, body=None, timeout=1800):
@@ -367,7 +418,9 @@ def header(report, note, wide, heard):
         "width": wide,
         "noise_questions": lost,
         "ranks_moved": moved,
-        "bound_questions": json.loads(GATE.read_text(encoding="utf-8"))["max_drop_questions"],
+        "bound_questions": json.loads(GATE.read_text(encoding="utf-8"))[
+            "max_drop_questions"
+        ],
         "day": report["at"][:10],
         "runner": f"{os.environ.get('RUNNER_LABEL') or 'a local host'} ({cpus} CPUs)",
         "job_seconds": round(sum(seconds for _, seconds in steps)),
@@ -438,6 +491,7 @@ def main():
                     # The provider's refusal is a measure too: a model that cannot take the set's
                     # chunks whole is no candidate. The next one is asked on a fresh database.
                     print(f"== {model}: the run failed ({err.returncode})", flush=True)
+                    diagnose(db)
                     continue
                 print(f"== {model}: {figures(report)}", flush=True)
             summary(f"The candidates on {SET}")
@@ -454,7 +508,11 @@ def main():
         began = time.monotonic()
         doctor(capsa, env)
         step("doctor", time.monotonic() - began)
-        report = ask(capsa, env, work, model)
+        try:
+            report = ask(capsa, env, work, model)
+        except subprocess.CalledProcessError:
+            diagnose(db)
+            raise
         print(f"== {model}: {figures(report)}", flush=True)
         if report["corpus"]["pending_chunks"] or report["import"]["failed"]:
             sys.exit("chunks are without a vector: the run measures nothing")
@@ -471,9 +529,13 @@ def main():
             step("doctor again", time.monotonic() - began)
             again = ask(capsa, env, work, model)
             if again["corpus"]["pending_chunks"] or again["import"]["failed"]:
-                sys.exit("chunks are without a vector in the second run: it measures nothing")
+                sys.exit(
+                    "chunks are without a vector in the second run: it measures nothing"
+                )
             print(f"== the second run: {figures(again)}", flush=True)
-            comparison, code = compare(capsa, env, first, work / "out" / model / "last.json")
+            comparison, code = compare(
+                capsa, env, first, work / "out" / model / "last.json"
+            )
             heard = noise(comparison)
             print(
                 f"== the noise of two runs on one head: {heard[0]:g} question(s) lost of the gate's metric "
