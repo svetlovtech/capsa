@@ -1,6 +1,7 @@
 """The CI script and the files it reads: the gate and, when it stands, the baseline. Run python3 scripts/test_eval_ci.py."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -117,7 +118,12 @@ class ReportTest(TestCase):
         )
         self.assertEqual(
             head["subset"],
-            {"seed": "capsa-eval-scifact", "documents": 5183, "chunks": 6000, "questions": 300},
+            {
+                "seed": "capsa-eval-scifact",
+                "documents": 5183,
+                "chunks": 6000,
+                "questions": 300,
+            },
         )
         self.assertEqual(
             (head["set"], head["arm"], head["model"], head["day"]),
@@ -128,6 +134,17 @@ class ReportTest(TestCase):
         self.assertEqual(head["bound_questions"], bound)
         self.assertIsInstance(head["job_seconds"], int)
         self.assertIn("CPUs", head["runner"])
+
+    def test_the_header_names_the_runner_the_job_gives_it(self):
+        """A job names its runner in RUNNER_LABEL; without one the header says a local host
+        and never a runner's name the job does not know."""
+        with patch.dict("os.environ", {"RUNNER_LABEL": "Linux X64"}):
+            named = header(REPORT, "", 768, (0, 0))["runner"]
+        with patch.dict("os.environ", {}, clear=False):
+            os.environ.pop("RUNNER_LABEL", None)
+            nameless = header(REPORT, "", 768, (0, 0))["runner"]
+        self.assertTrue(named.startswith("Linux X64 ("))
+        self.assertTrue(nameless.startswith("a local host ("))
 
 
 class SubsetTest(TestCase):
@@ -143,11 +160,26 @@ class SubsetTest(TestCase):
         self.names = [f"doc-{i:04x}.md" for i in range(12)]
         for name in self.names:
             (whole / "corpus" / name).write_text(f"# {name}\n", encoding="utf-8")
-        lines = ["---", 'okf_version: "0.3"', "title: SciFact", "---", "", "# SciFact", ""]
+        lines = [
+            "---",
+            'okf_version: "0.3"',
+            "title: SciFact",
+            "---",
+            "",
+            "# SciFact",
+            "",
+        ]
         lines += [f"- [{name}]({name}) — a line" for name in self.names]
-        (whole / "corpus" / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (whole / "corpus" / "index.md").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
         self.questions = [
-            {"id": "1", "question": "a", "category": "beir", "gold": [f"{SET}/{self.names[3]}"]},
+            {
+                "id": "1",
+                "question": "a",
+                "category": "beir",
+                "gold": [f"{SET}/{self.names[3]}"],
+            },
             {
                 "id": "2",
                 "question": "b",
@@ -156,7 +188,9 @@ class SubsetTest(TestCase):
             },
             {"id": "3", "question": "c", "category": "beir", "gold": []},
         ]
-        (whole / "questions.json").write_text(json.dumps(self.questions), encoding="utf-8")
+        (whole / "questions.json").write_text(
+            json.dumps(self.questions), encoding="utf-8"
+        )
         patcher = patch.object(eval_ci, "SUBSET_DOCUMENTS", 6)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -182,14 +216,22 @@ class SubsetTest(TestCase):
         self.assertNotEqual(self.kept(), first)
         self.assertEqual(len(self.kept()), 6)
 
-    def test_the_index_names_the_kept_documents_alone_and_the_questions_are_as_they_were(self):
+    def test_the_index_names_the_kept_documents_alone_and_the_questions_are_as_they_were(
+        self,
+    ):
         eval_ci.subset(self.work)
         part = eval_ci.asked(self.work)
         lines = (part / "corpus" / "index.md").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(lines[:7], ["---", 'okf_version: "0.3"', "title: SciFact", "---", "", "# SciFact", ""])
-        self.assertEqual([ENTRY.search(line).group(1) for line in lines[7:]], self.kept())
         self.assertEqual(
-            json.loads((part / "questions.json").read_text(encoding="utf-8")), self.questions
+            lines[:7],
+            ["---", 'okf_version: "0.3"', "title: SciFact", "---", "", "# SciFact", ""],
+        )
+        self.assertEqual(
+            [ENTRY.search(line).group(1) for line in lines[7:]], self.kept()
+        )
+        self.assertEqual(
+            json.loads((part / "questions.json").read_text(encoding="utf-8")),
+            self.questions,
         )
 
     def test_few_documents_beside_the_judged_ones_all_stay(self):
@@ -270,7 +312,10 @@ class VerdictTest(TestCase):
 
     def test_the_verdict_is_the_gate_s_exit_code_with_the_run_s_figures(self):
         comparison = {
-            "holdout": {"gate": {"drop_questions": 2.0, "regression": True}, "rank_changed": 4}
+            "holdout": {
+                "gate": {"drop_questions": 2.0, "regression": True},
+                "rank_changed": 4,
+            }
         }
         document = verdict(REPORT, "a-model", 1, comparison)
         self.assertEqual(
@@ -288,13 +333,22 @@ class VerdictTest(TestCase):
             ],
         )
         self.assertEqual(
-            (document["verdict"], document["model"], document["at"], document["drop_questions"], document["ranks_moved"]),
+            (
+                document["verdict"],
+                document["model"],
+                document["at"],
+                document["drop_questions"],
+                document["ranks_moved"],
+            ),
             ("red", "a-model", REPORT["at"], 2.0, 4),
         )
         self.assertIn("R@5 0.500", document["figures"])
         self.assertEqual((document["schema"], document["head"]), (1, ""))
         green = verdict(REPORT, "a-model", 0, None)
-        self.assertEqual((green["verdict"], green["drop_questions"], green["ranks_moved"]), ("green", None, None))
+        self.assertEqual(
+            (green["verdict"], green["drop_questions"], green["ranks_moved"]),
+            ("green", None, None),
+        )
 
 
 class NightTest(TestCase):
@@ -310,23 +364,40 @@ class NightTest(TestCase):
         self.runs = [
             {"databaseId": 3, "event": "schedule", "createdAt": "2026-12-16T02:17:00Z"},
             {"databaseId": 2, "event": "push", "createdAt": "2026-12-15T10:00:00Z"},
-            {"databaseId": 1, "event": "pull_request", "createdAt": "2026-12-15T09:00:00Z"},
+            {
+                "databaseId": 1,
+                "event": "pull_request",
+                "createdAt": "2026-12-15T09:00:00Z",
+            },
         ]
         self.kept = {
-            2: {"schema": 1, "verdict": "green", "head": "abcdef0123", "model": "a-model", "at": "2026-12-16T02:40:00Z", "figures": "R@5 0.500"}
+            2: {
+                "schema": 1,
+                "verdict": "green",
+                "head": "abcdef0123",
+                "model": "a-model",
+                "at": "2026-12-16T02:40:00Z",
+                "figures": "R@5 0.500",
+            }
         }
         self.asked = []
 
         def gh(args, env=None, capture_output=None, text=None, check=None):
             if args[:3] == ["gh", "run", "list"]:
-                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(self.runs), stderr="")
+                return subprocess.CompletedProcess(
+                    args, 0, stdout=json.dumps(self.runs), stderr=""
+                )
             run = int(args[3])
             self.asked.append(run)
             if run not in self.kept:
-                return subprocess.CompletedProcess(args, 1, stdout="", stderr="no artifact")
+                return subprocess.CompletedProcess(
+                    args, 1, stdout="", stderr="no artifact"
+                )
             into = Path(args[args.index("-D") + 1])
             into.mkdir(parents=True, exist_ok=True)
-            (into / "verdict.json").write_text(json.dumps(self.kept[run]), encoding="utf-8")
+            (into / "verdict.json").write_text(
+                json.dumps(self.kept[run]), encoding="utf-8"
+            )
             return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
         for patcher in (
@@ -338,9 +409,15 @@ class NightTest(TestCase):
 
     def read(self, now=NOW):
         read_night = eval_ci.night
-        with patch("builtins.print") as printed, patch.object(
-            sys, "argv", ["eval_ci.py", "night", "--work", str(self.work)]
-        ), patch.object(eval_ci, "night", side_effect=lambda work: read_night(work, now)):
+        with (
+            patch("builtins.print") as printed,
+            patch.object(
+                sys, "argv", ["eval_ci.py", "night", "--work", str(self.work)]
+            ),
+            patch.object(
+                eval_ci, "night", side_effect=lambda work: read_night(work, now)
+            ),
+        ):
             with self.assertRaises(SystemExit) as stopped:
                 eval_ci.main()
         return stopped.exception.code, [c.args[0] for c in printed.call_args_list]
@@ -378,10 +455,17 @@ class WatchedTest(TestCase):
     def child(self, code, looks):
         self.db = MagicMock()
         self.db.sql.side_effect = [
-            subprocess.CompletedProcess(["psql"], 0, stdout=text, stderr=text.strip() and "ERROR:  value out of range: overflow\n" or "")
+            subprocess.CompletedProcess(
+                ["psql"],
+                0,
+                stdout=text,
+                stderr=text.strip() and "ERROR:  value out of range: overflow\n" or "",
+            )
             for text in looks
         ]
-        wait = MagicMock(side_effect=[subprocess.TimeoutExpired("capsa", 10)] * len(looks) + [code])
+        wait = MagicMock(
+            side_effect=[subprocess.TimeoutExpired("capsa", 10)] * len(looks) + [code]
+        )
         popen = MagicMock(return_value=MagicMock(wait=wait))
         patcher = patch.object(eval_ci.subprocess, "Popen", popen)
         patcher.start()
@@ -391,11 +475,24 @@ class WatchedTest(TestCase):
         return answered, [c.args[0] for c in printed.call_args_list]
 
     def test_a_failed_run_prints_the_last_look_that_saw_a_vector(self):
-        code, lines = self.child(1, ["chunks | 10 | 384 | 1.25 | 0\n", "chunks | 0 |  |  |  \n", "chunks | 7608 | 384 | 9e+37 | 0\n"])
+        code, lines = self.child(
+            1,
+            [
+                "chunks | 10 | 384 | 1.25 | 0\n",
+                "chunks | 0 |  |  |  \n",
+                "chunks | 7608 | 384 | 9e+37 | 0\n",
+            ],
+        )
         self.assertEqual(code, 1)
         self.assertEqual(self.db.sql.call_count, 3)
         self.assertTrue(lines[0].endswith("(counts and magnitudes)"))
-        self.assertEqual(lines[1:], ["chunks | 7608 | 384 | 9e+37 | 0\n", "ERROR:  value out of range: overflow\n"])
+        self.assertEqual(
+            lines[1:],
+            [
+                "chunks | 7608 | 384 | 9e+37 | 0\n",
+                "ERROR:  value out of range: overflow\n",
+            ],
+        )
 
     def test_a_run_that_ends_well_or_whose_looks_saw_nothing_prints_nothing(self):
         code, lines = self.child(0, ["chunks | 7608 | 384 | 1.25 | 0\n"])
@@ -495,9 +592,14 @@ class FlowTest(TestCase):
         summary = (self.root / "summary.md").read_text(encoding="utf-8")
         self.assertIn("| compare | 0 |", summary)
         kept = json.loads(
-            (Path(tempfile.gettempdir()) / "capsa-eval-verdict.json").read_text(encoding="utf-8")
+            (Path(tempfile.gettempdir()) / "capsa-eval-verdict.json").read_text(
+                encoding="utf-8"
+            )
         )
-        self.assertEqual((kept["verdict"], kept["model"], kept["drop_questions"]), ("green", "the-model", 1.0))
+        self.assertEqual(
+            (kept["verdict"], kept["model"], kept["drop_questions"]),
+            ("green", "the-model", 1.0),
+        )
 
     def test_the_baseline_is_asked_twice_and_names_the_noise_and_the_bound(self):
         second = dict(REPORT, at="2026-12-16T19:05:05Z")

@@ -87,6 +87,9 @@ jobs:
         ports:
           - 11434:11434
     env:
+      # The runner, for the baseline's header: its system and its architecture,
+      # as the job sees them.
+      RUNNER_LABEL: ${{ runner.os }} ${{ runner.arch }}
       CAPSA_EMBEDDINGS_BASE_URL: http://127.0.0.1:11434/v1
       # The model of the gate, an open one served by the Ollama above; the
       # baseline under eval/baselines/ names it and the reason of the choice.
