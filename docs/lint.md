@@ -82,6 +82,8 @@ each edit is kept only when the result parses and holds the intended value.
 | `OKF-W022` | warning | §5.1 | Two sources entries share an id, so a footnote cannot tell them apart. |  |
 | `OKF-W023` | warning | §10.3 | An Attested Computation has neither a computation path nor a fenced block in its Computation section. |  |
 | `OKF-W024` | warning | §5.4 | `superseded_by` names the concept itself, or a chain of `superseded_by` that closes on itself: a consumer that follows it finds no replacement. The finding is on each deprecated concept whose chain reaches a loop — a concept that only leads into the loop, and is no member of it, among them — and names the chain from there. A chain that ends in a current concept is no finding. |  |
+| `OKF-W025` | warning | §5.1, §5.2 | `generated.at`, a `verified` event's `at` or a `sources` entry's `last_modified` is later than now (`LintOptions.Now`): a clock ahead, a year mistyped, or a record that was not made. The finding is on the date's line — on the line of the alias when the date, its event or its list is reached through a YAML alias — and names the key, the date and now's day. A full-date is a day: it is later only when now is a whole day before it. `stale_after` is a bound and is never reported; a timestamp of another form is `OKF-W002`'s alone. |  |
+| `OKF-W026` | warning | §4.2 | Two headings of one body have the same text once case and whitespace are normalised: a link's anchor and `memory_get`'s `section` cannot tell them apart. The finding is on the second and on every one after, and names the heading and the line of the first; a line inside a code fence is not a heading. A heading that looks like a secret — the patterns of `CAPSA-W007` — is never quoted: the finding names the two lines and the heading's length. |  |
 | `OKF-I001` | info | §4.1 | No title: capsa shows the filename. | `title` from the first heading, else the filename |
 | `OKF-I002` | info | §4.1 | No description: search snippets and index entries have nothing to show. | `description` from the first prose line |
 | `OKF-I003` | info | §5.2, §5.3 | No generated: the concept is unverified by construction. |  |
@@ -109,8 +111,9 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-I016` | info | capsa: hygiene | The title is one word: not distinctive beside its likes in search and the console. |  |
 | `CAPSA-I017` | info | capsa: hygiene | Two current concepts share a title once case and whitespace are normalised. |  |
 | `CAPSA-I018` | info | capsa: hygiene | A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import. |  |
+| `CAPSA-I019` | info | capsa: hygiene | The body is over 400 words: the 90th percentile of the words of a document's body on the public corpus, rounded to the next hundred. Split it in concepts that each hold one thing, linked. |  |
 
-56 rules: 5 errors, 32 warnings, 19 infos. `capsa lint --rules` prints the same
+59 rules: 5 errors, 34 warnings, 20 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
@@ -120,8 +123,8 @@ the statuses `open`, `in_progress`, `done`, `failed`, `cancelled`.
 
 A finding may quote a heading, a key, a link target, an actor string or a
 vocabulary value of the file it names — never body prose — and it goes back
-to the caller and never into a log line. The service logs the slug and the
-counts.
+to the caller and never into a log line. A heading that looks like a secret is
+never quoted. The service logs the slug and the counts.
 
 | Hygiene rule | What counts |
 | --- | --- |

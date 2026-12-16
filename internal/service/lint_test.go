@@ -396,5 +396,5 @@ func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 	require.NoError(t, err)
 	nb, err := f.repo.ListNeighbors(t.Context(), a.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []store.Neighbor{{Path: notePathB, Kind: "link", Out: true}}, nb)
+	assert.Equal(t, []store.Neighbor{{Path: notePathB, Type: f.get(t, notePathB).Type, Title: f.get(t, notePathB).Title, Kind: "link", Out: true}}, nb)
 }

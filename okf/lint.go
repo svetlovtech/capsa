@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -124,6 +125,10 @@ var registry = []Rule{
 		Description: "An Attested Computation has neither a computation path nor a fenced block in its Computation section."},
 	{ID: "OKF-W024", Name: "superseded-by-loop", Severity: SeverityWarning, Section: sectionStatus,
 		Description: "superseded_by names the concept itself, or a chain of superseded_by that closes on itself: a consumer that follows it finds no replacement."},
+	{ID: "OKF-W025", Name: "date-in-the-future", Severity: SeverityWarning, Section: "§5.1, §5.2",
+		Description: "generated.at, a verified event's at or a source's last_modified is later than now. stale_after, a bound, is never reported."},
+	{ID: "OKF-W026", Name: "heading-duplicate", Severity: SeverityWarning, Section: sectionBody,
+		Description: "Two headings of one body have the same text: a link's anchor and memory_get's section cannot tell them apart."},
 	{ID: "OKF-I001", Name: "title-missing", Severity: SeverityInfo, Section: "§4.1",
 		Description: "No title: capsa shows the filename. Fixable from the first heading, else the filename."},
 	{ID: "OKF-I002", Name: "description-missing", Severity: SeverityInfo, Section: "§4.1",
@@ -178,6 +183,8 @@ var registry = []Rule{
 		Description: "Two current concepts share a title once case and whitespace are normalised."},
 	{ID: "CAPSA-I018", Name: "manifest-unknown-key", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import."},
+	{ID: "CAPSA-I019", Name: "document-long", Severity: SeverityInfo, Section: sectionHygiene,
+		Description: "The body is over 400 words: a reader meets it in parts. Split it in concepts that each hold one thing, linked."},
 }
 
 // Rules lists the registry in id order; the copy is the caller's.
@@ -303,6 +310,135 @@ func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
 	l := newLinter(opts, "")
 	l.file(id, dir, content, nil)
 	return l.sortFindings()
+}
+
+// longDocumentWords is the bound of a document's words over which CAPSA-I019 is reported. OKF v0.3 names no bound. It is
+// the 90th percentile of the words of a document's body on the public corpus (svetlovtech/capsa-eval, tag v0.1.0, its
+// bundle of 5184 Markdown files), rounded to the next hundred: the median is 205 and the 90th percentile 310 by the
+// nearest rank, whitespace-separated words of the body (2026-12-16).
+const longDocumentWords = 400
+
+// whole lints the rules that read one concept as a whole once its frontmatter and its body are linted: a date of record
+// later than now, two headings of one body alike and the length of a document. It reads the document and the body scan
+// the first pass made — a file is opened, parsed and walked once by a lint, never twice —, so file calls it last with its
+// own; a file that did not read as a concept is never brought here.
+func (f *fileLint) whole() {
+	l, d := f.l, f.d
+	l.datedRecords(d)
+	l.alikeHeadings(d, f.sc)
+	if n := len(strings.Fields(d.body())); n > longDocumentWords {
+		l.emitf("CAPSA-I019", d.path, d.bodyLine(), "the body is %d words, over the %d a document is given: split it in concepts that each hold one thing, linked", n, longDocumentWords)
+	}
+}
+
+// datedRecords reports a date of record that is later than now (OKF-W025): the `at` of the `generated` event and of a
+// `verified` event (§5.2), and a source's last_modified (§5.1). stale_after is a bound and not a record: a future one is a
+// fresh concept, and OKF-I005 reads it. A timestamp of another form is OKF-W002's alone. An alias is read as the
+// consumer reads it — the event, the list or the date it stands for —, and the finding is on the alias-use line.
+func (l *linter) datedRecords(d *fileDoc) {
+	_, gv := d.key("generated")
+	l.recordDate(d, "generated.at", "§5.2", datedValue(gv).field("at"))
+	_, vv := d.key("verified")
+	for i, item := range datedValue(vv).entries() {
+		l.recordDate(d, fmt.Sprintf("verified[%d].at", i), "§5.2", item.field("at"))
+	}
+	_, sv := d.key("sources")
+	for i, item := range datedValue(sv).entries() {
+		l.recordDate(d, fmt.Sprintf("sources[%d].last_modified", i), "§5.1", item.field("last_modified"))
+	}
+}
+
+// dated is a value on the way to a date of record: node is the value as the consumer reads it — an alias is the
+// node it stands for —, and alias is the file line of the first alias met on the way, 0 when the value is written
+// in place.
+type dated struct {
+	node  *yaml.Node
+	alias int
+}
+
+// datedValue makes a node of the frontmatter a dated one: an alias is followed to the node it stands for.
+func datedValue(n *yaml.Node) dated {
+	v := dated{node: n}
+	for v.node != nil && v.node.Kind == yaml.AliasNode {
+		if v.alias == 0 {
+			v.alias = v.node.Line + 1 // the file line of the block's node (fileLine)
+		}
+		v.node = v.node.Alias
+	}
+	return v
+}
+
+// under is n below v: the first alias on the way is v's own when v came through one, else n's.
+func (v dated) under(n *yaml.Node) dated {
+	w := datedValue(n)
+	if v.alias != 0 {
+		w.alias = v.alias
+	}
+	return w
+}
+
+// field is the value of key k under a mapping.
+func (v dated) field(k string) dated { return v.under(sub(v.node, k)) }
+
+// entries lists the entries of a list value, each under v.
+func (v dated) entries() []dated {
+	ns := items(v.node)
+	out := make([]dated, len(ns))
+	for i, n := range ns {
+		out[i] = v.under(n)
+	}
+	return out
+}
+
+// recordDate reports one date of record that is later than now, on the line it is written on — the line of the
+// alias when the date is reached through one; section is the part of the spec the field comes from.
+func (l *linter) recordDate(d *fileDoc, field, section string, v dated) {
+	n := v.node
+	if n == nil || !timestampOK(n) {
+		return
+	}
+	t, ok := parseTime(n.Value)
+	if !ok || !laterThanNow(t, n.Value, l.now) {
+		return
+	}
+	line := v.alias
+	if line == 0 {
+		line = d.fileLine(n)
+	}
+	l.emitf("OKF-W025", d.path, line, "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (%s)", field, n.Value, l.now.Format("2006-01-02"), section)
+}
+
+// laterThanNow tells whether a date of record is later than now. A date-time is an instant. A full-date is a day that the
+// reader takes at its start in UTC: it is later only when now is a whole day before it, so a day written where it already
+// is tomorrow is not reported.
+func laterThanNow(t time.Time, asWritten string, now time.Time) bool {
+	if timestampDateRe.MatchString(strings.TrimSpace(asWritten)) {
+		now = now.Add(24 * time.Hour)
+	}
+	return t.After(now)
+}
+
+// alikeSays is what two headings alike cost a reader; it ends every message of OKF-W026.
+const alikeSays = ": a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)"
+
+// alikeHeadings reports every heading whose text a heading before it in the body already has (OKF-W026): the first of
+// alike headings stands, and a link's anchor and memory_get's section read the others ambiguously. A heading that
+// looks like a secret is never quoted — a message that copied it would carry a key into a report (CAPSA-W007 names
+// the line and the kind alone) —: the finding names the two lines and the heading's length.
+func (l *linter) alikeHeadings(d *fileDoc, sc *bodyScan) {
+	first := map[string]int{}
+	for _, h := range sc.headings {
+		k := strings.ToLower(strings.Join(strings.Fields(h.text), " "))
+		if line, ok := first[k]; ok {
+			if secretAt(h.text) != "" {
+				l.emitf("OKF-W026", d.path, h.line, "a heading that looks like a secret, %d characters, on line %d is already on line %d"+alikeSays, utf8.RuneCountInString(h.text), h.line, line)
+			} else {
+				l.emitf("OKF-W026", d.path, h.line, "the heading %q is already on line %d"+alikeSays, h.text, line)
+			}
+			continue
+		}
+		first[k] = h.line
+	}
 }
 
 // The key a Task's dependencies live under: concept ids, bundle-relative, without ".md".

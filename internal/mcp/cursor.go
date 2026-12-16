@@ -57,6 +57,14 @@ type cursor struct {
 	// binds the cursor to the reason it was answered for.
 	Review string `json:"r,omitempty"`
 	Place  int    `json:"pl,omitempty"`
+	// A page of a concept's links (memory_links; Listing is "links"). Concept names the concept whose
+	// links are walked and Direction the way asked for: the cursor is bound to both, so one sent
+	// with another is refused, not reinterpreted. Where it stopped: LinkOut the way of the last
+	// link, Kind its kind and After the path of the concept it leads to.
+	Concept   string `json:"e,omitempty"`
+	Direction string `json:"d,omitempty"`
+	Kind      string `json:"k,omitempty"`
+	LinkOut   bool   `json:"x,omitempty"`
 }
 
 // whereOf digests a listing's where — the keys sorted, as JSON writes a map —
