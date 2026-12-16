@@ -12,7 +12,8 @@ import (
 // audit row concept.restore in the same request. The token's bundle restriction holds as on every write — a base
 // it is not given answers as an unknown one — and the base's policy stands before anything is asked of it: a
 // read_only base refuses the restore, as every write but the import's. A path that is not in the trash answers as
-// an unknown one; a path that is live answers the write's conflict. The concept is answered as it stands.
+// an unknown one; a path that is live answers the write's conflict. The concept is answered as it stands, its
+// view saying a version was stored, as a changed write's does.
 func (s *Service) RestoreConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, err
@@ -58,5 +59,10 @@ func (s *Service) RestoreConcept(ctx context.Context, tok *store.Token, slug, co
 	}); err != nil {
 		s.logger.Warn("capsa: concept restored, the links into it wait for the next write of theirs or the relink pass", "path", oneLine(p), "error", oneLine(shortErr(err)))
 	}
-	return s.view(ctx, s.storedBundleOf(ctx, slug, b), c)
+	v, err := s.view(ctx, s.storedBundleOf(ctx, slug, b), c)
+	if v != nil {
+		// The restore stores a version, as a changed write does: the view says so.
+		v.Changed = true
+	}
+	return v, err
 }

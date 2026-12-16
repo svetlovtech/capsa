@@ -65,6 +65,7 @@ func TestServiceRestoresAConcept(t *testing.T) {
 	v, err := f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(1))
 	require.NoError(t, err)
 	assert.Equal(t, 2, v.Version)
+	assert.True(t, v.Changed, "the restore stores a version: the view says so, as a changed write's does")
 	assert.Contains(t, v.Content, "Text 001.")
 	restored := 0
 	for _, e := range auditEntries(t, f.repo) {
