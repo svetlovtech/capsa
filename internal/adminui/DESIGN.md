@@ -1212,10 +1212,15 @@ nothing flies or fades: an event lands at once and the star it reached keeps a
 light. Nothing is made in a frame's path: the effects' objects — the tails, the
 heads, the rings, the rays and the pulse — are made once for a graph and written
 into, and a frame makes no request and lays nothing out. The actors' ring is a
-canvas of its own over the stage, painted on a change alone. The figures, the
+canvas of its own over the stage, painted on a change alone — its box, its
+actors, the mark under the pointer, the scheme. The figures, the
 scrubber and the canvas's name are the frame's, drawn by the step that moves
 it: their render is flushed where the step stands, so a busy thread never holds
-them a frame behind the stage.
+them a frame behind the stage. That render reaches no list again: a row of the
+events is rendered again for another event alone, and the walks and the help
+paragraph for another model or setting. A shader of the engine takes every
+number as GLSL reads a float — the glow of a star a read asked for, three radii
+about it, is written `3.0`.
 
 **The pulse** (`/pulse`). Is the memory alive — who writes, when, how much — and
 what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request
