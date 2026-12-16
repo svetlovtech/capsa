@@ -324,16 +324,18 @@ test('the linked stars of a graph are those a line touches, by their index; an i
   assert.deepEqual(coreOf(null, 2), [])
 })
 
-test('what a camera following the action frames: a write’s or a delete’s star with its one-hop neighbours, a search — the linked stars; an import’s row, a star not in the graph and a search among islands frame nothing', () => {
+test('what a camera following the action frames: a write’s, a delete’s or a read’s star with its one-hop neighbours, a search — the linked stars; an import’s row, a star not in the graph and a search among islands frame nothing', () => {
   const { followOf, coreOf } = pace
   const ends = [[0, 1], [1, 2], [3, 4]]
   const core = coreOf(ends, 6)
   const has = (i) => i >= 0 && i < 6
   assert.deepEqual(followOf({ kind: 'write', star: 1 }, ends, core, has), [1, 0, 2])
   assert.deepEqual(followOf({ kind: 'delete', star: 3 }, ends, core, has), [3, 4])
+  assert.deepEqual(followOf({ kind: 'read', star: 1 }, ends, core, has), [1, 0, 2], 'a read is followed as a write is: its star with its neighbourhood')
   assert.deepEqual(followOf({ kind: 'search' }, ends, core, has), core)
   assert.deepEqual(followOf({ kind: 'write', star: 5 }, ends, core, has), [5], 'an island: its neighbourhood is the star alone')
   assert.strictEqual(followOf({ kind: 'write', star: -1 }, ends, core, has), null, 'a concept the graph does not hold')
+  assert.strictEqual(followOf({ kind: 'read', star: -1 }, ends, core, has), null, 'a read of a concept the graph does not hold')
   assert.strictEqual(followOf({ kind: 'write' }, ends, core, has), null, 'an event without a star')
   assert.strictEqual(followOf({ kind: 'search' }, [], [], has), null, 'a search with no linked stars')
   assert.strictEqual(followOf({ feed: 'bundle.import' }, ends, core, has), null, 'an import’s row')

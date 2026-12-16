@@ -154,14 +154,14 @@ export function coreOf(ends, n) {
   return out
 }
 
-// followOf is what a camera following the action frames: a write's or a
-// delete's star with its one-hop neighbours over the lines — as a star opened
-// is framed —, and a search's the linked stars' ball. An event of another
-// kind (an import's row, a task's), a star that is not in the graph (has says
-// of it) and a search with no linked stars frame nothing.
+// followOf is what a camera following the action frames: a write's, a
+// delete's or a read's star with its one-hop neighbours over the lines — as a
+// star opened is framed —, and a search's the linked stars' ball. An event of
+// another kind (an import's row, a task's), a star that is not in the graph
+// (has says of it) and a search with no linked stars frame nothing.
 export function followOf(e, ends, core, has) {
   if (!e) return null
-  if ((e.kind === 'write' || e.kind === 'delete') && has(e.star)) return reach(ends, e.star)
+  if ((e.kind === 'write' || e.kind === 'delete' || e.kind === 'read') && has(e.star)) return reach(ends, e.star)
   if (e.kind === 'search' && core.length) return core
   return null
 }
