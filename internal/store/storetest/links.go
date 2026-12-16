@@ -42,7 +42,7 @@ func Links(t *testing.T, newStore Factory) {
 		ctx := t.Context()
 		kb := seedBundle(t, r, "kb")
 		seedConcept(t, r, kb, &concept{path: pathC, typ: typeNote, content: "c\n"})
-		d := seedConcept(t, r, kb, &concept{path: pathD, typ: typeNote, content: "d\n"})
+		d := seedConcept(t, r, kb, &concept{path: pathD, typ: typeNote, title: "D of the suite", content: "d\n"})
 		a := seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\n[c](c) [d](d)\n",
 			links: []store.LinkInput{{Kind: kindLink, Path: pathC}, {Kind: kindSource, Path: pathD}}})
 
@@ -52,11 +52,11 @@ func Links(t *testing.T, newStore Factory) {
 
 		nb, err := r.ListNeighbors(ctx, a.ID)
 		require.NoError(t, err)
-		assert.Equal(t, []store.Neighbor{{Path: pathC, Kind: kindLink, Out: false}, {Path: pathC, Kind: kindLink, Out: true},
-			{Path: pathD, Kind: kindSource, Out: true}}, nb)
+		assert.Equal(t, []store.Neighbor{{Path: pathC, Type: typeNote, Kind: kindLink, Out: false}, {Path: pathC, Type: typeNote, Kind: kindLink, Out: true},
+			{Path: pathD, Type: typeNote, Title: "D of the suite", Kind: kindSource, Out: true}}, nb)
 		nb, err = r.ListNeighbors(ctx, c.ID)
 		require.NoError(t, err)
-		assert.Equal(t, []store.Neighbor{{Path: pathA, Kind: kindLink, Out: false}, {Path: pathA, Kind: kindLink, Out: true}}, nb)
+		assert.Equal(t, []store.Neighbor{{Path: pathA, Type: typeNote, Kind: kindLink, Out: false}, {Path: pathA, Type: typeNote, Kind: kindLink, Out: true}}, nb)
 
 		// The file of a is written again, with a link to itself.
 		a = seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\n[c](c) [d](d) [a](a)\n",
@@ -64,16 +64,76 @@ func Links(t *testing.T, newStore Factory) {
 		nb, err = r.ListNeighbors(ctx, a.ID)
 		require.NoError(t, err)
 		assert.Equal(t, []store.Neighbor{
-			{Path: pathA, Kind: kindLink, Out: false}, {Path: pathA, Kind: kindLink, Out: true},
-			{Path: pathC, Kind: kindLink, Out: false}, {Path: pathC, Kind: kindLink, Out: true}, {Path: pathD, Kind: kindSource, Out: true},
+			{Path: pathA, Type: typeNote, Kind: kindLink, Out: false}, {Path: pathA, Type: typeNote, Kind: kindLink, Out: true},
+			{Path: pathC, Type: typeNote, Kind: kindLink, Out: false}, {Path: pathC, Type: typeNote, Kind: kindLink, Out: true}, {Path: pathD, Type: typeNote, Title: "D of the suite", Kind: kindSource, Out: true},
 		}, nb, "a link to itself is both ways")
 
 		nb, err = r.ListNeighbors(ctx, d.ID)
 		require.NoError(t, err)
-		assert.Equal(t, []store.Neighbor{{Path: pathA, Kind: kindSource, Out: false}}, nb, "the link that reaches d, from a")
+		assert.Equal(t, []store.Neighbor{{Path: pathA, Type: typeNote, Kind: kindSource, Out: false}}, nb, "the link that reaches d, from a")
 		nb, err = r.ListNeighbors(ctx, goneID)
 		require.NoError(t, err)
 		assert.Empty(t, nb, "an unknown concept has no neighbours")
+	})
+
+	// A page of a concept's links is the same edges in the order a cursor walks: the links that leave
+	// the concept, by kind then by the path they lead to, and after them those that reach it. The
+	// direction keeps one way or both; total is what the direction names, wherever the page starts;
+	// a page starts after the position, and never returns a link twice.
+	t.Run("a page of a concept's links is ordered and walked by a position", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		seedConcept(t, r, kb, &concept{path: pathC, typ: typeNote, title: "C of the suite", content: "c\n"})
+		seedConcept(t, r, kb, &concept{path: pathD, typ: typeNote, content: "d\n"})
+		seedConcept(t, r, kb, &concept{path: pathB, typ: typeNote, content: "b\n"})
+		a := seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\n[b](b) [c](c) [d](d)\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathC}, {Kind: kindSource, Path: pathD}, {Kind: kindLink, Path: pathB}}})
+		// The file of c is written again, with a link back to a.
+		seedConcept(t, r, kb, &concept{path: pathC, typ: typeNote, title: "C of the suite", content: "---\ntype: Note\n---\n[a](a)\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathA}}})
+		toB := store.Neighbor{Path: pathB, Type: typeNote, Kind: kindLink, Out: true}
+		toD := store.Neighbor{Path: pathD, Type: typeNote, Kind: kindSource, Out: true}
+		toC := store.Neighbor{Path: pathC, Type: typeNote, Title: "C of the suite", Kind: kindLink, Out: true}
+		fromC := store.Neighbor{Path: pathC, Type: typeNote, Title: "C of the suite", Kind: kindLink, Out: false}
+
+		rows, total, err := r.ListLinks(ctx, a.ID, store.LinksBoth, nil, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{toB, toC, toD, fromC}, rows, "those that leave by kind, then by path; then those that reach")
+		assert.Equal(t, 4, total, "both ways")
+		rows, total, err = r.ListLinks(ctx, a.ID, store.LinksOut, nil, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{toB, toC, toD}, rows, "the links that leave alone")
+		assert.Equal(t, 3, total)
+		rows, total, err = r.ListLinks(ctx, a.ID, store.LinksIn, nil, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{fromC}, rows, "the links that reach alone")
+		assert.Equal(t, 1, total)
+
+		rows, total, err = r.ListLinks(ctx, a.ID, store.LinksBoth, nil, 2)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{toB, toC}, rows, "a page is at most its limit")
+		assert.Equal(t, 4, total, "and total is what the direction names, before the page")
+		afterC := &store.LinkPos{Out: true, Kind: kindLink, Path: pathC}
+		rows, total, err = r.ListLinks(ctx, a.ID, store.LinksBoth, afterC, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{toD, fromC}, rows, "the page after a position of the same way: past its kind and path, and the other way")
+		assert.Equal(t, 4, total, "wherever the page starts")
+		rows, total, err = r.ListLinks(ctx, a.ID, store.LinksBoth, &store.LinkPos{Out: false, Kind: kindLink, Path: pathC}, 10)
+		require.NoError(t, err)
+		assert.Empty(t, rows, "nothing stands after the last link")
+		assert.Equal(t, 4, total)
+
+		lonely := seedConcept(t, r, kb, &concept{path: "lonely", typ: typeNote, content: "no links here\n"})
+		rows, total, err = r.ListLinks(ctx, lonely.ID, store.LinksBoth, nil, 10)
+		require.NoError(t, err)
+		assert.Empty(t, rows, "a concept with no links has an empty page")
+		assert.Equal(t, []store.Neighbor{}, rows)
+		assert.Zero(t, total)
+		rows, total, err = r.ListLinks(ctx, goneID, store.LinksBoth, nil, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Neighbor{}, rows, "a concept gone has an empty page")
+		assert.Zero(t, total)
 	})
 
 	// The dependencies of tasks are their depends_on links alone, each with
@@ -169,10 +229,10 @@ func Links(t *testing.T, newStore Factory) {
 		assert.Equal(t, 2, edges, "a to b, b to c: nowhere is not an edge, c has no link")
 		nb, err := r.ListNeighbors(ctx, c.ID)
 		require.NoError(t, err)
-		assert.Equal(t, []store.Neighbor{{Path: pathB, Kind: kindLink, Out: false}}, nb, "only b reaches c: nowhere is no concept")
+		assert.Equal(t, []store.Neighbor{{Path: pathB, Type: typeNote, Kind: kindLink, Out: false}}, nb, "only b reaches c: nowhere is no concept")
 		nb, err = r.ListNeighbors(ctx, b.ID)
 		require.NoError(t, err)
-		assert.Equal(t, []store.Neighbor{{Path: pathA, Kind: kindLink, Out: false}, {Path: pathC, Kind: kindLink, Out: true}}, nb)
+		assert.Equal(t, []store.Neighbor{{Path: pathA, Type: typeNote, Kind: kindLink, Out: false}, {Path: pathC, Type: typeNote, Kind: kindLink, Out: true}}, nb)
 
 		edges, err = r.RelinkBundle(ctx, "kb", pathC, linksOfLine)
 		require.NoError(t, err)

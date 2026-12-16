@@ -110,6 +110,9 @@ type Store interface {
 	SearchGrep(ctx context.Context, needle string, f *Filter, limit int) ([]Hit, error)
 	EnsureSubstring(ctx context.Context) error
 	ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error)
+	// ListLinks is one page of a concept's links after a position, with how many the direction names
+	// before the page.
+	ListLinks(ctx context.Context, conceptID int64, dir LinkDirection, after *LinkPos, limit int) (rows []Neighbor, total int, err error)
 	ListDependsOn(ctx context.Context, conceptIDs []int64) ([]DependencyEdge, error)
 	ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]ConceptSummary, error)
 	ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
