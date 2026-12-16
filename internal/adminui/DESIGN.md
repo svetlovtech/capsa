@@ -1332,9 +1332,10 @@ page's thread and nothing is painted at rest.
 - Over the stage an event is said in words, one line replaced at each event, in the
   page's display type at an `h2`'s size on a wash of the poster: what happened —
   born, written, deleted, searched, or no answer to a search —, the concept's title
-  or its path, the actor and the time. Identifiers alone: a query's text is on no
-  event. A long title is cut with an ellipsis; the list under the stage has it
-  whole.
+  or its path, the actor and the time. A search says what was asked: the first
+  forty characters of its query, an ellipsis where it was cut, before the mode
+  and the count. A long title is cut with an ellipsis; the list under the stage
+  has it whole.
 - The end holds: when the last event lands the frame stays two seconds with its glow
   cooling, and the caption says «The end of the window · N events · M writes · K
   searches». Play at the end starts over. The end waits for the last landing: a Next on
@@ -1361,8 +1362,29 @@ page's thread and nothing is painted at rest.
 - A search is said in the console's words — «Searched · word · 8 answered», «vector»,
   and «word and vector» for the hybrid — never in the log's names; a reranker's
   `+rerank` says who ordered the answer and is no leg — the words are the base mode's.
-- No model is called and no embeddings are read. A query's text is never kept by
-  the screen and never drawn.
+- No model is called and no embeddings are read. A query's text is drawn in the
+  ask card and the caption alone — a text node, its whole text in the card's
+  `title` — and reaches no log, no error and no other screen of the Replay.
+- The ask card stands under the stage while a search is on stage: what capsa
+  sent and what the agent asked for, on one card. It is the latest search at or
+  before the event that landed, in that event's walk — a search's card stays
+  while the walk's next events land, until another search of the walk or an
+  event of another walk comes on stage; an event of no walk, or one before the
+  first search of its walk, has none, and at the end of the window the last
+  search's card stays beside the summary. The head is the ask — the whole text,
+  two lines at the most —, the mode's word, «N answered», the actor and the
+  time; under it the documents the search was answered with, in their order: the
+  rank, the title from the link graph (the last segment of the path for a
+  concept without one) and the path as its id, in segments as the Journal draws
+  it, the row a link to the concept in Browse. «fetched» marks a document the
+  same walk read after the search, as that read lands. A concept the link graph
+  does not hold — gone, or left out of a truncated graph — is a row of its path
+  alone, marked, and links nothing; a ghost is marked deleted. The list is
+  bounded to its first twenty hits, «+N more» after them; at 390 the card is the
+  stage's width and its list scrolls inside a bounded height. The card is a
+  memo component: it renders when the search on stage changes and when a read
+  of a listed document lands, never per frame; its one short fade is the page's
+  rule's, none under reduced motion.
 - A search is placed by the bundle's id, since that is what a logged search names;
   a row that searched every bundle is every screen's.
 - A search with no concept of its row in the frame lights the centre alone, with
