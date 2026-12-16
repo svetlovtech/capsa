@@ -69,8 +69,8 @@ var (
 var (
 	searchTool = &gomcp.Tool{
 		Name: "memory_search",
-		Description: "Call it first, at the start of any task: find concepts by meaning, in any language the embedding model covers; returns matching chunks with their path — memory_get reads the whole file. " +
-			"low_confidence=true: read the chunks before trusting them. A configured reranker may order the answer; reranker names it.",
+		Description: "Call it first, at the start of any task: find concepts by meaning, in any language the embedding model covers; answers a listing (title, id, where it matched), passage only through fields: text; memory_get reads the one you need. " +
+			"low_confidence=true: read before trusting. A reranker may reorder; reranker names it.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}
@@ -173,7 +173,7 @@ type searchInput struct {
 	// Where keeps the concepts whose frontmatter carries every named key with the value as its
 	// scalar text; absent is no filter.
 	Where map[string]string `json:"where"`
-	// Fields projects each hit to the named keys; empty is every key.
+	// Fields projects each hit to the named keys; empty is the listing — every key but the passage.
 	Fields []string `json:"fields"`
 }
 
@@ -191,7 +191,15 @@ func (h hitView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 }
 
 // hitKeys are a hit's keys: the schema's enum and what a projection may name.
-var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", "text", "score", fieldVersion}
+var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", fieldText, "score", fieldVersion}
+
+// fieldText is a hit's passage: the chunk the search matched.
+const fieldText = "text"
+
+// listingKeys are a hit's keys but the passage. A search asked for no `fields` answers them: an
+// agent chooses among the titles, the ids and where the match is, then reads the concepts it
+// needs — one memory_get each — instead of paying for eight passages to read two.
+var listingKeys = slices.DeleteFunc(slices.Clone(hitKeys), func(key string) bool { return key == fieldText })
 
 // projection is the `fields` argument turned into a set: nil for every key.
 func projection(fields []string) map[string]bool {
@@ -358,7 +366,7 @@ func viewOf(v *service.ConceptView) conceptOutput {
 	if v.Neighbors == nil {
 		neighbors = nil
 	}
-	return conceptOutput{Bundle: v.Bundle, Path: v.Path, Type: v.Type, Title: v.Title, Description: v.Description, Tags: v.Tags,
+	return conceptOutput{Bundle: v.Bundle, Path: v.Path, Type: v.Type, Title: titleOf(v.Title, v.Path), Description: v.Description, Tags: v.Tags,
 		Status: v.Status, TrustTier: v.TrustTier, Stale: v.Stale, StaleAfter: v.StaleAfter, SupersededBy: v.SupersededBy,
 		Version: v.Version, Content: v.Content, Neighbors: neighbors, Reads: v.Reads}
 }
@@ -613,15 +621,30 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
-	out = searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
-	keep := projection(in.Fields)
-	for i := range r.Hits {
-		out.Hits = append(out.Hits, hitView{Hit: r.Hits[i], keep: keep})
-	}
+	out = shapedSearch(r, in.Fields)
 	// The projection shrinks each hit before the budget is applied: more
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
 	return nil, out, nil
+}
+
+// SearchAnswer is a search's answer as memory_search shapes it, before the
+// byte budget: the service's result as the tool's document — the listing by
+// default (every key of a hit but the passage), the keys fields names when
+// they are given, and a title that is never empty. The console's copy of what
+// the agent gets is made by it too: one shaping, two doors.
+func SearchAnswer(r *service.Result, fields []string) any { return shapedSearch(r, fields) }
+
+// shapedSearch is the one shaping of a search's answer. No fields named is
+// the listing: every key but the passage, which comes when fields names text.
+func shapedSearch(r *service.Result, fields []string) searchOutput {
+	out := searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
+	keep := projection(fields)
+	if keep == nil {
+		keep = projection(listingKeys)
+	}
+	out.Hits = hitViews(r.Hits, keep)
+	return out
 }
 
 // createdRange reads a search's four bounds, created_after, created_before, updated_after and
@@ -649,39 +672,42 @@ func createdRange(tool string, after, before, updatedAfter, updatedBefore *strin
 // fitSearch brings a search answer within the byte budget: first every chunk text is shortened,
 // all to the same number of bytes, so every hit stays with its path and score; then hits go from
 // the end, counted in hits_dropped. A shortened text ends with a marker saying how many bytes
-// were left out, so a cut is never read for the end of a chunk.
+// were left out, so a cut is never read for the end of a chunk. A listing carries no passage to
+// shorten: its hits go from the end when their listing alone is over the budget.
 func (s *Server) fitSearch(out *searchOutput) {
 	if s.fits(out) {
 		return
 	}
 	out.Truncated = true
-	longest := 0
-	for i := range out.Hits {
-		longest = max(longest, len(out.Hits[i].Text))
-	}
-	shortened := func(n int) *searchOutput {
-		c := *out
-		c.Hits = append([]hitView(nil), out.Hits...)
-		for i := range c.Hits {
-			if left := len(c.Hits[i].Text) - n; left > 0 {
-				c.Hits[i].Text = cutMarker(left)
+	if carriesText(out.Hits) {
+		longest := 0
+		for i := range out.Hits {
+			longest = max(longest, len(out.Hits[i].Text))
+		}
+		shortened := func(n int) *searchOutput {
+			c := *out
+			c.Hits = append([]hitView(nil), out.Hits...)
+			for i := range c.Hits {
+				if left := len(c.Hits[i].Text) - n; left > 0 {
+					c.Hits[i].Text = cutMarker(left)
+				}
+			}
+			return &c
+		}
+		// The longest cap that fits: the answer only grows with it.
+		lo, hi := 0, longest
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if s.fits(shortened(mid)) {
+				lo = mid
+			} else {
+				hi = mid - 1
 			}
 		}
-		return &c
-	}
-	// The longest cap that fits: the answer only grows with it.
-	lo, hi := 0, longest
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if s.fits(shortened(mid)) {
-			lo = mid
-		} else {
-			hi = mid - 1
+		*out = *shortened(lo)
+		if s.fits(out) {
+			return
 		}
-	}
-	*out = *shortened(lo)
-	if s.fits(out) {
-		return
 	}
 	kept := fitRows(s, out.Hits, func(rows []hitView) any {
 		c := *out
@@ -690,6 +716,39 @@ func (s *Server) fitSearch(out *searchOutput) {
 	})
 	out.HitsDropped = len(out.Hits) - len(kept)
 	out.Hits = kept
+}
+
+// hitViews is the service's hits as the answer carries them: each with a
+// title that is never empty, projected to the keys keep names.
+func hitViews(hits []service.Hit, keep map[string]bool) []hitView {
+	out := make([]hitView, 0, len(hits))
+	for i := range hits {
+		h := hits[i]
+		h.Title = titleOf(h.Title, h.Path)
+		out = append(out, hitView{Hit: h, keep: keep})
+	}
+	return out
+}
+
+// carriesText says whether the answer's hits carry the passage: a projection
+// that keeps text — or no projection at all, the whole hit.
+func carriesText(hits []hitView) bool {
+	for i := range hits {
+		if hits[i].keep == nil || hits[i].keep[fieldText] {
+			return true
+		}
+	}
+	return false
+}
+
+// titleOf is a concept's title as an answer carries it: the frontmatter's,
+// else the last segment of the path — a title is never empty in an answer of
+// memory_search, memory_get and memory_list. The store's title is untouched.
+func titleOf(title, path string) string {
+	if notBlank(title) {
+		return title
+	}
+	return path[strings.LastIndex(path, "/")+1:]
 }
 
 // cutMarker ends a shortened text, saying how many bytes were left out.
@@ -972,6 +1031,7 @@ func listPage(s *Server, in *listInput, page *service.ReadPage) *listOutput {
 	rows := make([]rowView, 0, len(page.Concepts))
 	for i := range page.Concepts {
 		body := rowBody{ConceptSummary: page.Concepts[i].ConceptSummary}
+		body.Title = titleOf(body.Title, body.Path)
 		r := rowView{rowBody: body, keep: keep, next: page.Concepts[i].Cursor(q.Sort)}
 		if reads {
 			shown := page.Concepts[i].Reads
