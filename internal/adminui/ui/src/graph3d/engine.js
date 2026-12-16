@@ -24,6 +24,16 @@
 // stop to stop, a glide and a dwell at each, and ends by any input, by Esc or
 // at its end. Under reduced motion there is neither.
 //
+// A galaxy arrives (arrival.js). When the layout stands, the stars start at
+// the centre of the linked stars and travel to their places — the nearest
+// first, the farthest last, inside 1.2 seconds —, the lines fade in over the
+// last half and the names come after the landing; any input lands the galaxy
+// at once, and the turn at rest begins when the arrival is over. Behind the
+// galaxy a distant field of faint points turns with the camera at a tenth of
+// the orbit, so a drag reads as depth. While frames are drawn the named stars
+// breathe and the sky's dome turns by a degree a minute. Under reduced motion
+// none of it is: the galaxy stands whole at its first frame.
+//
 // Two things send the page back to the flat Map, each with its reason: a
 // browser that gives no WebGL 2 context, and a context lost after it was
 // made. A worker that fails is the third.
@@ -37,7 +47,8 @@ import { hueOf, radiusOf, RING } from '../stars.js'
 import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, maskIsInput, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, TURN_FRAME, TURN_LABEL_FRAME, turnable, turned, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { hazeOf, lightAt } from './explore.js'
-import { SKY_SIZE, skyOf, skyPaint } from './sky.js'
+import { SKY_SIZE, skyOf, skyOffset, skyPaint, skyTurn } from './sky.js'
+import { ARRIVAL_MS, arrivalStep, breath, FIELD_INK, FIELD_PARALLAX, FIELD_POINTS, FIELD_RADIUS, FIELD_SIZE, fieldCount, fieldPlaces, lineShare, planArrival } from './arrival.js'
 import { mountEffects, newEffects, stepEffects } from './effects.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
@@ -191,6 +202,28 @@ void main() {
   float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE} * vLit * vDim;
   gl_FragColor = vec4(vColor * a, a);
 }`
+// The distant field: faint points on a sphere beyond the galaxy, one object
+// made once at a load. A point is sized as the least star's would be at its
+// depth — a fifth of it at the rest view —, and one under a pixel keeps a
+// share of its ink, so it never flares to a whole pixel. The sky is behind it.
+const FIELD_VERTEX = /* glsl */ `
+uniform float uPx; // a point's diameter in the device's pixels at the fitted distance
+uniform float uField; // the field's radius in the scene
+varying float vShare;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = uPx * uField / max(-mv.z, 1e-6);
+  vShare = clamp(gl_PointSize, 0.0, 1.0);
+}`
+const FIELD_FRAGMENT = /* glsl */ `
+uniform vec3 uInk;
+varying float vShare;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  float a = (1.0 - smoothstep(0.0, 1.0, d)) * ${FIELD_INK} * vShare;
+  gl_FragColor = vec4(uInk * a, a);
+}`
 
 // linear is a colour of the canvas's tokens in the shader's space: OKLCH to
 // linear sRGB, clipped to the gamut. A hue is a type's place around the wheel.
@@ -290,6 +323,7 @@ export function createGraph(canvas, layer, options) {
     turn() {},
     tour() {},
     input() {},
+    land() {},
     state() {},
     replay() {},
     dispose() {},
@@ -355,6 +389,15 @@ export function createGraph(canvas, layer, options) {
   let hubs = [] // the stars by their links, the most linked first
   let sky = null // the base's sky, a texture made once at a graph's load
   let skyHue = 0 // its hue: a haze's is this turned by the golden angle a rank
+  let arrival = null // the arrival under way: the clock of its first frame and the places the stars travel to; null once landed
+  let arriveWanted = true // no input came before the layout's rest: the galaxy arrives; after one it stands whole
+  let start = null // where each star begins its travel, x y and z: made once for a graph
+  let lag = null // when each star's travel begins, in milliseconds: made once for a graph
+  let glow = null // what each star's halo is drawn at: the page's glow by the breathing of a named star
+  let labelled = null // the stars a label stands on: breathed while frames are drawn
+  let namedCount = 0
+  let driftAt = 0 // the clock of the last frame drawn: the sky turns between two of them
+  let driftDeg = 0 // how far the sky's dome has turned, in degrees
   let groups = [] // the constellations, as the page found them: the biggest first
   let names = null // their names by community, as the page read them from the hubs' titles
   let hazeGroups = [] // those of three stars and more, each with its ball and its place on the canvas
@@ -399,6 +442,21 @@ export function createGraph(canvas, layer, options) {
   hazeMesh.renderOrder = -1
   hazeMesh.visible = false
   scene.add(hazeMesh)
+  // The distant field: one object made once at a load, its one array written
+  // again for a base — the count by the stage — and out of the drawing until
+  // a graph stands. Drawn first of all the scene's own: the sky is the
+  // renderer's background, behind it.
+  const fieldGeometry = new THREE.BufferGeometry()
+  const fieldArray = new Float32Array(FIELD_POINTS * 3)
+  fieldGeometry.setAttribute('position', new THREE.BufferAttribute(fieldArray, 3))
+  const fieldUniform = { uPx: { value: 0 }, uField: { value: FIELD_RADIUS }, uInk: { value: tokens.ink } }
+  const fieldMaterial = new THREE.ShaderMaterial({ vertexShader: FIELD_VERTEX, fragmentShader: FIELD_FRAGMENT, uniforms: fieldUniform, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false })
+  const field = new THREE.Points(fieldGeometry, fieldMaterial)
+  field.frustumCulled = false
+  field.renderOrder = -2
+  field.visible = false
+  scene.add(field)
+  let fieldAt = '' // the count and the hue the places were last written for
   const wires = new THREE.BufferGeometry()
   const ink = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false })
   const linesMesh = new THREE.LineSegments(wires, ink)
@@ -445,7 +503,7 @@ export function createGraph(canvas, layer, options) {
   // relabel writes what stands over the canvas. The card first, then the
   // labels labels.js claims; what is not used is hidden.
   const relabel = () => {
-    if (!n || !atRest) return
+    if (!n || !atRest || arrival) return // the names come after the landing
     const title = (i) => nodes[i].title || nodes[i].path
     const over = quiet() ? -1 : hovered // the star the layer names as hovered
     // A constellation is named by its hub's title, as the page read it.
@@ -497,6 +555,12 @@ export function createGraph(canvas, layer, options) {
       place(s, l, l.kind === 'constellation' ? `${(names && names[l.community]) || title(l.hub)} · ${l.size}` : title(l.i))
     }
     for (let k = used; k < spans.length; k++) hide(k)
+    // The stars a label stands on breathe while frames are drawn; one that
+    // lost its label stands at its own glow again. The next frame writes both.
+    if (glow) for (let k = 0; k < namedCount; k++) glow[labelled[k]] = draw.glow[labelled[k]]
+    namedCount = 0
+    for (const l of labels) if (l.i !== undefined) labelled[namedCount++] = l.i
+    if (glow) stars.attributes.iGlow.needsUpdate = true
   }
   // kinOf is a star's neighbours over the lines on the canvas.
   const kinOf = (i) => {
@@ -541,7 +605,7 @@ export function createGraph(canvas, layer, options) {
   // the layout runs or a tour does.
   // free says whether the page lets the galaxy turn: at rest with its layout
   // shown, nothing opened, no search. The pointer is not the page's.
-  const free = () => turnable({ rest: atRest, shown: head >= posts.length, selected, chosen, match })
+  const free = () => turnable({ rest: atRest && !arrival, shown: head >= posts.length, selected, chosen, match })
   // reportTurn tells the page how «Turn» stands — pressed, and pressable:
   // where the page lets the galaxy turn, or under a tour, which a press ends.
   // Where the galaxy would not turn the page disables the button, so it is
@@ -565,6 +629,8 @@ export function createGraph(canvas, layer, options) {
   // control of the page: it ends the turn, «Turn» left unpressed, and a tour
   // where the input took it.
   const byInput = () => {
+    arriveWanted = false // an input before the layout's rest: the galaxy will stand whole at it
+    endArrival() // and under the arrival: the stars at their places at once
     const turned_ = turnedAt > 0 // the galaxy was turning: its names are placed once more where it stands
     turn.input()
     turnedAt = 0
@@ -706,6 +772,110 @@ export function createGraph(canvas, layer, options) {
     wires.attributes.color.needsUpdate = true
   }
 
+  // writeField writes the field's places for the base's hue at the count the
+  // stage allows, into the array made once: again when either changes.
+  const writeField = () => {
+    const count = fieldCount(width, window.devicePixelRatio || 1)
+    const at = `${count}:${skyHue}`
+    if (at === fieldAt) return
+    fieldAt = at
+    fieldPlaces(count, skyHue, fieldArray)
+    fieldGeometry.setDrawRange(0, count)
+    fieldGeometry.attributes.position.needsUpdate = true
+  }
+  // sizeField says how large a point of the field is: a fifth of the least
+  // star's radius at the rest view, in the device's pixels.
+  const sizeField = () => {
+    if (!n || !radii) return
+    let least = Infinity
+    for (let i = 0; i < n; i++) if (radii[i] < least) least = radii[i]
+    fieldUniform.uPx.value = Number.isFinite(least) ? (2 * FIELD_SIZE * least * scaleOf(height) * renderer.getPixelRatio()) / fit : 0
+  }
+  // placeField sets the field against the camera at a parallax: it follows
+  // nine tenths of the camera's orbit from the rest view and of the target's
+  // way, so it turns by a tenth of the orbit and reads as depth behind the
+  // galaxy. Its radius is the fitted distance's (refit).
+  const fieldBase = new THREE.Vector3()
+  const fieldDir = new THREE.Vector3()
+  const fieldQ = new THREE.Quaternion()
+  const restDir = new THREE.Vector3(0, Math.sin(VIEW_ELEVATION), Math.cos(VIEW_ELEVATION))
+  const placeField = () => {
+    if (!n) return
+    const follow = 1 - FIELD_PARALLAX
+    field.position.set(fieldBase.x + (controls.target.x - fieldBase.x) * follow, fieldBase.y + (controls.target.y - fieldBase.y) * follow, fieldBase.z + (controls.target.z - fieldBase.z) * follow)
+    fieldDir.copy(camera.position).sub(controls.target).normalize()
+    fieldQ.setFromUnitVectors(restDir, fieldDir)
+    field.quaternion.identity().slerp(fieldQ, follow)
+  }
+  // breathe draws the named stars' halos while frames are drawn: each at its
+  // own glow by a tenth more and less over four seconds, in the phase of its
+  // index. At rest no frame is asked for, and nothing breathes.
+  const breathe = (t) => {
+    if (!namedCount || !glow) return
+    for (let k = 0; k < namedCount; k++) {
+      const i = labelled[k]
+      glow[i] = draw.glow[i] * breath(i, n, t, motionOn)
+    }
+    stars.attributes.iGlow.needsUpdate = true
+  }
+  // drift turns the sky's dome while frames are drawn — a degree a minute of
+  // the time between two drawn frames (sky.js) — and never under reduced motion.
+  const drift = (t) => {
+    if (sky) {
+      if (driftAt) driftDeg = skyTurn(driftDeg, t - driftAt, motionOn)
+      sky.offset.x = skyOffset(driftDeg)
+    }
+    driftAt = t
+  }
+  // surround is what stands around the galaxy by the frame's clock, before a
+  // frame is drawn. At perfect rest no frame is asked for, so none of it moves.
+  const surround = (t) => {
+    placeField()
+    breathe(t)
+    drift(t)
+  }
+  // beginArrival starts the arrival at the layout's rest: the stars stand at
+  // their starts and travel to `places` — the worker's own array, kept —, the
+  // lines hidden, and the hazes, the names, the page's rest and the turn
+  // wait for the landing. Nothing begins under reduced motion, after an
+  // input, or on a quiet stage — the Replay's, whose still covers the engine
+  // until rest —: the galaxy stands whole, and false is answered. The arrays
+  // are made once for a graph.
+  const beginArrival = (places) => {
+    arrival = null
+    if (!motionOn || !arriveWanted || quiet() || !n) return false
+    if (!lag || lag.length !== n) {
+      start = new Float32Array(n * 3)
+      lag = new Float32Array(n)
+    }
+    planArrival(places, linkedCentre, start, lag)
+    arrivalStep(0, start, places, lag, positions)
+    stars.attributes.iPos.needsUpdate = true
+    ink.opacity = 0
+    hazeMesh.visible = false
+    arrival = { at: 0, places }
+    return true
+  }
+  // endArrival lands the galaxy — by the arrival's end and by any input: the
+  // stars at their places, the lines whole, the hazes shown, the layer and
+  // its names placed, the page told the graph is at rest, and the turn at
+  // rest free to begin.
+  const endArrival = () => {
+    if (!arrival) return
+    positions.set(arrival.places)
+    stars.attributes.iPos.needsUpdate = true
+    ink.opacity = 1
+    hazeMesh.visible = Boolean(haze) && haze.instanceCount > 0
+    arrival = null
+    curtain.rest()
+    showLayer()
+    projectAll()
+    rehover()
+    relabel()
+    options.onPhase('rest')
+    wake()
+    reportTurn()
+  }
   const frame = (t) => {
     raf = 0
     if (!live || !inView || document.hidden) return
@@ -730,6 +900,16 @@ export function createGraph(canvas, layer, options) {
         relabel()
         if (tour) restAt() // the tour stands at the stop it reached
       }
+    } else if (arrival) {
+      // The arrival: each star travels from its start toward its place, the
+      // lines fade in over the last half, and the last frame lands it.
+      if (!arrival.at) arrival.at = t
+      const ms = Math.min(t - arrival.at, ARRIVAL_MS)
+      arrivalStep(ms, start, arrival.places, lag, positions)
+      stars.attributes.iPos.needsUpdate = true
+      ink.opacity = lineShare(ms)
+      pulse = 0
+      if (ms >= ARRIVAL_MS) endArrival()
     } else if (turning()) {
       // The turn renders at most thirty frames a second — a frame that comes
       // sooner renders nothing — and the written layer is placed at most ten
@@ -748,6 +928,7 @@ export function createGraph(canvas, layer, options) {
         relabel()
         placedAt = t
       }
+      surround(t)
       stepReplay()
       composer.render()
       raf = requestAnimationFrame(frame)
@@ -755,9 +936,10 @@ export function createGraph(canvas, layer, options) {
     } else if (selected >= 0 && motionOn) pulse = 0.5 - 0.5 * Math.cos((t * 2 * Math.PI) / PULSE_MS)
     uniform.uPulse.value = pulse
     projectAll()
+    surround(t)
     stepReplay()
     composer.render()
-    if (head < posts.length || glide || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
+    if (head < posts.length || glide || arrival || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
   }
   // turnBy is the turn's step: the camera about the centre of its linked
   // stars — the controls' target at rest — by the turn's share of `dt`, its
@@ -788,6 +970,7 @@ export function createGraph(canvas, layer, options) {
     const shrink = Math.min(1, (300 / n) ** 0.25)
     for (let i = 0; i < n; i++) radii[i] = (radiusOf(nodes[i]) * STAR * shrink * fit) / scaleOf(height)
     stars.attributes.iSize.needsUpdate = true
+    sizeField() // the field is sized against the least star
   }
   // apply takes a post of the worker's: the stars move to its positions and
   // the lines' ink follows their lengths; at rest the graph is fitted, sized
@@ -816,6 +999,7 @@ export function createGraph(canvas, layer, options) {
       // fit alone read again above, and the screen held the last frame's
       // projection, a post or a pause old.
       projectAll()
+      if (beginArrival(post.positions)) return // the galaxy arrives: its rest is told when it lands
       curtain.rest()
       showLayer()
       relabel()
@@ -833,10 +1017,13 @@ export function createGraph(canvas, layer, options) {
   // beyond — in three quarters of the canvas's smaller dimension, from a
   // third of the way up from the plane: a view with depth. While the graph
   // assembles, the whole ball is kept in view from wherever the camera is.
-  const ball = () => (atRest ? ballOf(positions, island) : null)
+  const ball = () => (atRest ? ballOf(arrival ? arrival.places : positions, island) : null)
   const refit = (keep, frame = null) => {
     fit = frame ? framedDistance(frame.radius, width, height) : fitDistance(extent(positions), width / height)
     uniform.uFit.value = fit
+    field.scale.setScalar(FIELD_RADIUS * fit) // the field: three times the sky's radius, as the galaxy is framed
+    fieldUniform.uField.value = FIELD_RADIUS * fit
+    sizeField()
     const { near: lo, far: hi, min, max } = limitsOf(fit)
     camera.near = lo
     camera.far = hi
@@ -857,6 +1044,7 @@ export function createGraph(canvas, layer, options) {
       // it has from here wherever the camera is flown.
       camera.updateMatrixWorld()
       uniform.uRest.value.copy(camera.matrixWorldInverse)
+      fieldBase.copy(controls.target) // the field stands about the rest view's centre
     }
   }
 
@@ -864,6 +1052,10 @@ export function createGraph(canvas, layer, options) {
     nodes = list
     n = nodes.length
     paintSky(slug)
+    arrival = null
+    arriveWanted = true
+    namedCount = 0
+    writeField()
     atRest = false
     moved = false
     hovered = -1
@@ -875,6 +1067,8 @@ export function createGraph(canvas, layer, options) {
     posts = []
     head = 0
     clock = 0
+    ink.opacity = 1
+    field.visible = n > 0
     if (!n) return
     const pairs32 = new Int32Array(ends.length * 2)
     ends.forEach(([a, b], i) => pairs32.set([a, b], i * 2))
@@ -929,9 +1123,14 @@ export function createGraph(canvas, layer, options) {
     // into by out.state. And the effects' objects over the graph's arrays,
     // out of the drawing until something stands in them.
     draw = { seen: new Float32Array(n).fill(1), grow: new Float32Array(n).fill(1), glow: new Float32Array(n).fill(1), warm: new Float32Array(n) }
+    // The halo each star is drawn at is the page's glow (draw.glow) by the breathing of a named star, written while frames are drawn; and the stars a label stands on, at most n. Its name is not `named`: relabel has a star of its own so called, and a name shadowed there threw at every landing.
+    glow = new Float32Array(n).fill(1)
+    labelled = new Int32Array(n)
+    start = null // the arrival's arrays are made at the rest, once for a graph
+    lag = null
     stars.setAttribute('iSeen', new THREE.InstancedBufferAttribute(draw.seen, 1))
     stars.setAttribute('iGrow', new THREE.InstancedBufferAttribute(draw.grow, 1))
-    stars.setAttribute('iGlow', new THREE.InstancedBufferAttribute(draw.glow, 1))
+    stars.setAttribute('iGlow', new THREE.InstancedBufferAttribute(glow, 1))
     stars.setAttribute('iWarm', new THREE.InstancedBufferAttribute(draw.warm, 1))
     if (shown) shown.dispose()
     fx = newEffects(n)
@@ -980,8 +1179,11 @@ export function createGraph(canvas, layer, options) {
     skyPaint(ctx, canvas.width, canvas.height, skyOf(slug), tokens.poster)
     sky = new THREE.CanvasTexture(canvas)
     sky.colorSpace = THREE.SRGBColorSpace
+    sky.wrapS = THREE.MirroredRepeatWrapping // the dome's turn slides the texture beside its mirror: no seam is seen
     scene.background = sky
     skyHue = skyOf(slug).hue
+    driftDeg = 0 // a base's dome starts where its sky was painted
+    driftAt = 0
   }
   out.lines = (list, isNear) => {
     pairs = list
@@ -1129,6 +1331,7 @@ export function createGraph(canvas, layer, options) {
   // button: pressed, it would stand over a galaxy that stands still.
   out.turn = () => {
     if (!motionOn || !n) return
+    endArrival() // a control lands the galaxy, and the turn begins where it stands
     if (tour) endTour(false)
     const pressed = free() ? turn.press() : turn.input()
     reportTurn()
@@ -1137,6 +1340,10 @@ export function createGraph(canvas, layer, options) {
     wake()
   }
   out.input = byInput
+  // out.land ends the arrival where it stands — the stars at their places —
+  // and nothing else: for a page whose own controls take an input the canvas
+  // never sees. The turn and a tour are not the page's to end by it.
+  out.land = endArrival
   // out.state is the state a page gives its stars — what its frame says of
   // each: seen, hollow, grow, glow and warm, a star each, any of them absent
   // (at rest). Called between two frames, never in one: the arrays are
@@ -1147,6 +1354,7 @@ export function createGraph(canvas, layer, options) {
     frameState = st
     if (!n || !draw) return
     const seen = starState(st, draw)
+    glow.set(draw.glow) // the halos at the page's own: a frame writes the breathing again
     for (const name of ['iSeen', 'iGrow', 'iGlow', 'iWarm']) stars.attributes[name].needsUpdate = true
     relight()
     if (seen) relabel()
@@ -1254,6 +1462,7 @@ export function createGraph(canvas, layer, options) {
   }
   out.zoom = (f) => {
     if (!n) return
+    endArrival() // a control lands the galaxy
     if (tour) endTour(false) // a control takes the camera: the tour ends where it stands
     endGlide()
     moved = true
@@ -1268,6 +1477,7 @@ export function createGraph(canvas, layer, options) {
   }
   out.orbit = (dx, dy) => {
     if (!n) return
+    endArrival() // a control lands the galaxy
     endGlide()
     moved = true
     offset.copy(camera.position).sub(controls.target)
@@ -1283,6 +1493,7 @@ export function createGraph(canvas, layer, options) {
   }
   out.pan = (dx, dy) => {
     if (!n) return
+    endArrival() // a control lands the galaxy
     endGlide()
     moved = true
     const unit = (2 * Math.tan(((FOV / 2) * Math.PI) / 180) * camera.position.distanceTo(controls.target)) / height
@@ -1296,6 +1507,7 @@ export function createGraph(canvas, layer, options) {
   out.motion = (on) => {
     motionOn = on
     turnedAt = 0
+    if (!on) endArrival() // under reduced motion a galaxy stands whole
     if (!on && tour) endTour(false) // under reduced motion no tour runs: its dwell and its glide end with it
     need()
     wake()
@@ -1307,6 +1519,7 @@ export function createGraph(canvas, layer, options) {
     renderer.setSize(width, height, false)
     composer.setSize(width, height)
     camera.aspect = width / height
+    writeField()
     if (n) refit(moved, ball())
     need()
   }
@@ -1404,6 +1617,8 @@ export function createGraph(canvas, layer, options) {
     if (haze) haze.dispose()
     if (shown) shown.dispose()
     hazeMaterial.dispose()
+    fieldGeometry.dispose()
+    fieldMaterial.dispose()
     if (sky) sky.dispose()
     material.dispose()
     ink.dispose()

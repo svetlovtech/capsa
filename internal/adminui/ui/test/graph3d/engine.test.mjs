@@ -121,6 +121,56 @@ test('a quiet hover names no card and dims nothing: the option is read wherever 
   assert.match(engine, /\* \(over >= 0 \|\| hood\(\) \|\| picked\(\) \? 0\.1 : 1\)/)
 })
 
+test('a galaxy arrives and lands: its rest is told at the landing, any input lands it, nothing moves at perfect rest, and under reduced motion it never begins', () => {
+  // It begins at the layout's rest, after the galaxy is fitted, sized and lit — and before its names, its layer and the page's rest.
+  assert.match(engine, /if \(beginArrival\(post\.positions\)\) return \/\/ the galaxy arrives: its rest is told when it lands\n      curtain\.rest\(\)/)
+  assert.match(engine, /if \(!motionOn \|\| !arriveWanted \|\| quiet\(\) \|\| !n\) return false/)
+  assert.match(engine, /ink\.opacity = lineShare\(ms\)/)
+  assert.match(engine, /if \(ms >= ARRIVAL_MS\) endArrival\(\)/)
+  assert.match(engine, /hazeMesh\.visible = Boolean\(haze\) && haze\.instanceCount > 0\n    arrival = null\n    curtain\.rest\(\)/)
+  // Any input lands it: the canvas's own, a control of the page — the turn, the zoom, the orbit and the pan — and reduced motion switched on.
+  assert.match(engine, /arriveWanted = false \/\/ an input before the layout\'s rest: the galaxy will stand whole at it\n    endArrival\(\) \/\/ and under the arrival: the stars at their places at once/)
+  assert.equal((engine.match(/endArrival\(\) \/\/ /g) || []).length, 6, 'the input, the turn, the zoom, the orbit, the pan and reduced motion')
+  assert.match(engine, /out\.land = endArrival/)
+  assert.match(engine, /land\(\) \{\},/, 'a page without WebGL 2 calls it unharmed')
+  // At perfect rest no frame is asked for: the arrival asks while it lasts and never after; the names and the turn wait for its end.
+  assert.match(engine, /if \(head < posts\.length \|\| glide \|\| arrival \|\| \(selected >= 0 && motionOn\)\) raf = requestAnimationFrame\(frame\)/)
+  assert.match(engine, /const need = \(\) => \{\n    if \(live && inView && !document\.hidden && !raf\) raf = requestAnimationFrame\(frame\)\n  \}/)
+  assert.match(engine, /const free = \(\) => turnable\(\{ rest: atRest && !arrival, shown: head >= posts\.length, selected, chosen, match \}\)/)
+  assert.match(engine, /if \(!n \|\| !atRest \|\| arrival\) return \/\/ the names come after the landing/)
+  assert.match(engine, /options\.onPhase\('rest'\)\n    wake\(\)\n    reportTurn\(\)\n  \}/)
+  // Nothing in a frame's path is made: the arrays of a graph are made once — the arrival's two at its rest, the breathing's two with the graph — and the field's one at a load.
+  assert.match(engine, /if \(!lag \|\| lag\.length !== n\) \{\n      start = new Float32Array\(n \* 3\)\n      lag = new Float32Array\(n\)\n    \}/)
+  assert.match(engine, /glow = new Float32Array\(n\)\.fill\(1\)\n    labelled = new Int32Array\(n\)/)
+  // The stars a label stands on are kept under a name of their own: relabel names a star `named` — a number —, and an array of
+  // that name was shadowed there and threw at every landing in a browser, where no test of the source could see it.
+  assert.match(engine, /for \(const l of labels\) if \(l\.i !== undefined\) labelled\[namedCount\+\+\] = l\.i/)
+  assert.doesNotMatch(engine, /named\[/, 'nothing is indexed under the name relabel gives a star')
+  assert.match(engine, /const fieldArray = new Float32Array\(FIELD_POINTS \* 3\)/)
+  assert.match(engine, /stars\.setAttribute\('iGlow', new THREE\.InstancedBufferAttribute\(glow, 1\)\)/)
+  assert.match(engine, /glow\.set\(draw\.glow\) \/\/ the halos at the page\'s own: a frame writes the breathing again/)
+  // The scene gained one object — the field, made once and drawn first of the scene's own — and keeps what it drew.
+  assert.match(engine, /const field = new THREE\.Points\(fieldGeometry, fieldMaterial\)\n  field\.frustumCulled = false\n  field\.renderOrder = -2\n  field\.visible = false\n  scene\.add\(field\)/)
+  assert.equal((engine.match(/scene\.add\(/g) || []).length, 4, 'the stars, the hazes, the lines and the field')
+  assert.equal((engine.match(/fieldGeometry\.dispose\(\)\n    fieldMaterial\.dispose\(\)/g) || []).length, 1, 'disposed on unmount')
+  assert.match(engine, /field\.scale\.setScalar\(FIELD_RADIUS \* fit\)/)
+  assert.match(engine, /sky\.wrapS = THREE\.MirroredRepeatWrapping/)
+  // A frame's path: the arrival's step, the field's place, the breathing and the drift make nothing.
+  const body = (from, to) => engine.slice(engine.indexOf(from), engine.indexOf(to))
+  for (const [from, to, what] of [
+    ['const placeField = () => {', '  // breathe draws', 'the field'],
+    ['const breathe = (t) => {', '  // drift turns', 'the breathing'],
+    ['const drift = (t) => {', '  // surround is', 'the drift'],
+    ['const endArrival = () => {', '  const frame = (t) => {', 'the landing'],
+    ['const frame = (t) => {', '  // turnBy is', 'the frame'],
+  ]) {
+    const path = body(from, to)
+    assert.ok(path.length > 100, what)
+    assert.doesNotMatch(path, /new [A-Z]|\[\.\.\.|\.map\(|\.filter\(|\.slice\(|Array\.from/, `${what} makes nothing that grows with the frames`)
+  }
+  assert.equal((engine.match(/surround\(t\)\n\s+stepReplay\(\)/g) || []).length, 2, 'every drawing of a frame draws the field, the breathing and the drift first')
+})
+
 test('the sky is painted over the canvas\'s poster: the tokens carry it as a 2D context takes it, and the sky is asked for it', () => {
   const had = { cs: globalThis.getComputedStyle, doc: globalThis.document }
   // A 1-pixel context that answers the poster's bytes, and a canvas that gives it.
