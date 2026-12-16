@@ -52,6 +52,8 @@ import { MissList } from '../../src/misses.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { Row as JournalRow } from '../../src/journal.jsx'
 import { browseTo } from '../../src/reader.jsx'
+import { InspectSwitch } from '../../src/inspect.jsx'
+import { setInspect } from '../../src/inspect.js'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import { Caption, Controls, ReplayFallback, figuresOf } from '../../src/replay.jsx'
@@ -84,6 +86,13 @@ export function readerTitled(body) {
   return renderToString(createElement(Reader, { body, slug: 'notes', path: 'notes/plain', title: 'Plain' }))
 }
 export const answer = sourceAnswer
+// The switch «Inspect», as a page draws it with the switch on or off; the state is the page's memory, so it is put back.
+export function inspectSwitch(on) {
+  setInspect(on)
+  const html = renderToString(createElement(InspectSwitch))
+  setInspect(false)
+  return html.replaceAll('<!-- -->', '')
+}
 export const nameOf = sourceName
 export function render(me, route) {
   const [pathname, search = ''] = route.split('?')
@@ -703,4 +712,17 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(readOne, /function publish\(slug, board, err, asked\) \{[\s\S]*?\[slug\]: asked \}[\s\S]*?setAsks\(nextAsks\)/)
   assert.match(readOne, /stuckLanes\(answers\.map\(\(slug\) => \(\{ slug, board: boards\[slug\] \}\)\), \(slug\) => asks\[slug\]\)/)
   assert.match(readOne, /handle=\{tableApi\}\s+stuck=\{stuck\}/)
+  // The switch «Inspect» names what it does only while it is on: a badge then, and never a word of it while it is off.
+  const off = bundle.inspectSwitch(false)
+  assert.equal(off, '<label class="inspect-switch" title="Inspect: reads are not counted"><input type="checkbox" role="switch"/>Inspect</label>')
+  assert.equal(bundle.inspectSwitch(true), '<label class="inspect-switch" title="Inspect: reads are not counted"><input type="checkbox" role="switch" checked=""/>Inspect</label><p class="chip inspect-badge" role="status">Inspect: reads are not counted</p>')
+  // What the reader and the search ask of the server, read in their source: a route's first render
+  // is its loading, so no render reaches the request. The address each asks for is made by withInspect
+  // from the switch's state — `inspect=true` while it is on, and nothing added while it is off.
+  const pane = source('browse.jsx')
+  const paneRead = pane.slice(pane.indexOf('function ConceptPane('), pane.indexOf('const lease = useFetch('))
+  assert.match(paneRead, /const inspect = useInspect\(\)\n\s+const q = useFetch\(withInspect\(`\$\{apiBase\(slug\)\}\/concepts\/\$\{encKey\(path\)\}`, inspect\), refreshKey\)/)
+  const search = source('search.jsx')
+  assert.match(search, /api\.get\(withInspect\(`\/api\/admin\/search\?\$\{params\}&mode=\$\{id\}`, inspect\)\)/)
+  assert.doesNotMatch(search + pane, /inspect=false/)
 })
