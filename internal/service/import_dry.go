@@ -117,8 +117,9 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 	plan := &ImportPlan{ImportStats: *r.st, DryRun: true, Record: r.record}
 	var created, updated, unchanged, kept, conflicts, left []string
 	for i, row := range rows {
-		// A file that says what its concept stores is sent and changes nothing: no lease refuses it.
-		if s, ok := stored[row.Path]; ok && !fileDiffers(s, row) {
+		// A file that says what its concept stores is sent and changes nothing: no lease refuses it. A concept
+		// in the trash is the exception: the same file makes it live again, an update.
+		if s, ok := stored[row.Path]; ok && !s.Trashed && !fileDiffers(s, row) {
 			unchanged = append(unchanged, row.Path)
 			continue
 		}

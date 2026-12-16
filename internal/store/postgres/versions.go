@@ -179,10 +179,11 @@ WHERE (concept_id, version) IN (
 	ORDER BY v.concept_id, v.version
 	LIMIT $2)`
 
-// StoredHashes answers each concept of the bundle by path with its id and the content hash it stores: one read,
-// every row. An unknown bundle has none.
+// StoredHashes answers each concept of the bundle by path with its id, the content hash it stores and whether it
+// stands in the trash: one read, every row — a concept in the trash among them, since an import's file of its path
+// is written. An unknown bundle has none.
 func (s *Store) StoredHashes(ctx context.Context, bundleID string) (map[string]store.StoredConcept, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, path, content_hash FROM concepts WHERE bundle_id = $1`, bundleID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, path, content_hash, deleted_at IS NOT NULL FROM concepts WHERE bundle_id = $1`, bundleID)
 	if err != nil {
 		return nil, fmt.Errorf("stored hashes: %w", mapErr(err))
 	}
@@ -191,7 +192,7 @@ func (s *Store) StoredHashes(ctx context.Context, bundleID string) (map[string]s
 	for rows.Next() {
 		var c store.StoredConcept
 		var path string
-		if err := rows.Scan(&c.ID, &path, &c.Hash); err != nil {
+		if err := rows.Scan(&c.ID, &path, &c.Hash, &c.Trashed); err != nil {
 			return nil, fmt.Errorf("stored hashes: %w", mapErr(err))
 		}
 		out[path] = c
