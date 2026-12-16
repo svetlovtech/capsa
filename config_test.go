@@ -36,6 +36,7 @@ const (
 	envTaskLeaseSeconds         = "CAPSA_TASK_LEASE_SECONDS"
 	envQueryLogRetentionDays    = "CAPSA_QUERYLOG_RETENTION_DAYS"
 	envJournalRetentionDays     = "CAPSA_JOURNAL_RETENTION_DAYS"
+	envVersionsKeep             = "CAPSA_VERSIONS_KEEP"
 	envRerankBaseURL            = "CAPSA_RERANK_BASE_URL"
 	envRerankAPI                = "CAPSA_RERANK_API"
 	envMCPMaxResultBytes        = "CAPSA_MCP_MAX_RESULT_BYTES"
@@ -84,7 +85,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
 	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_INDEX_BUILD_MEM",
-	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays,
+	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
 
@@ -607,6 +608,35 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: maxQueryLogRetentionDays}).Validate())
 	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: -1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
 	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: maxQueryLogRetentionDays + 1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
+}
+
+// The versions kept of a concept are a number: unset or 0 keeps every version — the default, a pass that never
+// runs —, a thousand is the most, and outside or a word is refused.
+func TestVersionsKeepConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envDatabaseURL, urlLocalDatabase)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Zero(t, cfg.VersionsKeep, "unset keeps every version: the default")
+	for _, tt := range []struct {
+		env  string
+		want int
+	}{{"0", 0}, {"3", 3}, {"1000", maxVersionsKeep}} {
+		t.Setenv(envVersionsKeep, tt.env)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, cfg.VersionsKeep, "CAPSA_VERSIONS_KEEP=%s", tt.env)
+	}
+	for _, keep := range []string{"-1", "1001"} {
+		assert.Contains(t, refusal(t, map[string]string{envVersionsKeep: keep}), "CAPSA_VERSIONS_KEEP must be from 0 to 1000")
+	}
+	assert.Contains(t, refusal(t, map[string]string{envVersionsKeep: "x"}), msgNotAnInteger)
+
+	// A Config built by hand: zero keeps every version, and outside is refused.
+	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase}).Validate(), "the zero value keeps every version")
+	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase, VersionsKeep: maxVersionsKeep}).Validate())
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, VersionsKeep: -1}).Validate(), "CAPSA_VERSIONS_KEEP must be from 0 to 1000")
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, VersionsKeep: maxVersionsKeep + 1}).Validate(), "CAPSA_VERSIONS_KEEP must be from 0 to 1000")
 }
 
 // An embeddings request's time is a length too: zero or a negative one is refused, and both endpoints get the value.
