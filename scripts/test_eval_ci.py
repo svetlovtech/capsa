@@ -6,7 +6,7 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 import eval_ci
-from eval_ci import BASELINE, GATE, MODE, SET, SPLIT, environment, figures, header, width
+from eval_ci import BASELINE, GATE, MODE, SET, SPLIT, environment, figures, header, noise, width
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT = {
@@ -76,18 +76,46 @@ class ReportTest(TestCase):
     def test_the_header_names_the_set_the_model_the_day_the_runner_and_the_job_s_time(
         self,
     ):
-        head = header(REPORT, "the noise measured: none; the bound is one question", 768)
+        bound = json.loads((ROOT / GATE).read_text(encoding="utf-8"))["max_drop_questions"]
+        head = header(REPORT, "the noise measured: none; the bound is one question", 768, (0, 0))
         self.assertEqual(
             sorted(head),
-            ["arm", "day", "job_seconds", "model", "note", "runner", "set", "width"],
+            [
+                "arm",
+                "bound_questions",
+                "day",
+                "job_seconds",
+                "model",
+                "noise_questions",
+                "note",
+                "ranks_moved",
+                "runner",
+                "set",
+                "width",
+            ],
         )
         self.assertEqual(
             (head["set"], head["arm"], head["model"], head["day"]),
             (SET, MODE, "a-model", "2026-12-16"),
         )
         self.assertEqual(head["width"], 768)
+        self.assertEqual((head["noise_questions"], head["ranks_moved"]), (0, 0))
+        self.assertEqual(head["bound_questions"], bound)
         self.assertIsInstance(head["job_seconds"], int)
         self.assertIn("CPUs", head["runner"])
+
+
+class NoiseTest(TestCase):
+    """The noise of two runs on one head is the gate's own figure: what the second lost of the gate's metric
+    over the holdout, and how many ranks moved."""
+
+    def test_the_noise_is_read_from_the_gate_s_verdict_on_the_holdout(self):
+        comparison = {
+            "holdout": {"gate": {"drop_questions": 1.0, "regression": False}, "rank_changed": 3}
+        }
+        self.assertEqual(noise(comparison), (1.0, 3))
+        comparison["holdout"]["gate"]["drop_questions"] = -2
+        self.assertEqual(noise(comparison)[0], -2)
 
 
 class WidthTest(TestCase):

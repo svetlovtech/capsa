@@ -3,7 +3,9 @@
 
     python3 scripts/eval_ci.py measure MODEL [MODEL ...]   the candidates on the set: the recall of each and its minutes; no gate is asked
     python3 scripts/eval_ci.py gate                        the set asked under CAPSA_EMBEDDINGS_MODEL and judged against the baseline
-    python3 scripts/eval_ci.py baseline [--note TEXT]      the same run, written as the baseline's document: its header, then the run's
+    python3 scripts/eval_ci.py baseline [--note TEXT]      the set asked twice on one head, each time on a fresh database: the second against the
+                                                            first by the CLI's own gate is the noise of the runs; the first is written as
+                                                            the baseline's document — its header, then the run's
 
 SciFact is built by scripts/public_benchmark.py from the archive it pins, imported by `capsa eval run`
 and asked of the vector search. The model is an open one served by an Ollama at
@@ -16,6 +18,7 @@ names is used as it is.
 import argparse
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -317,14 +320,54 @@ def environment(db, model, wide):
     return env
 
 
-def header(report, note, wide):
-    """What the baseline is: the set, the model, the day, the runner and the job's time — a gate's figures, never the benchmark's."""
+def noise(comparison):
+    """What the gate said of the second run against the first: the questions the second lost of the gate's metric
+    over the holdout (negative: it gained), and the questions whose rank moved at all."""
+    verdict = comparison["holdout"]["gate"]
+    return verdict["drop_questions"], comparison["holdout"]["rank_changed"]
+
+
+def compare(capsa, env, before, after):
+    """`capsa eval compare --split --gate --json` of one run's document against another's: the comparison as the
+    CLI wrote it, and its exit code — the gate's verdict."""
+    began = time.monotonic()
+    done = subprocess.run(
+        [
+            capsa,
+            "eval",
+            "compare",
+            str(before),
+            str(after),
+            "--split",
+            str(SPLIT),
+            "--gate",
+            str(GATE),
+            "--json",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if done.stderr:
+        print(done.stderr, end="", flush=True)
+    step("compare", time.monotonic() - began)
+    document = json.loads(done.stdout) if done.stdout.strip() else None
+    return document, done.returncode
+
+
+def header(report, note, wide, heard):
+    """What the baseline is: the set, the model, the day, the runner, the job's time and the noise of two runs on
+    one head beside the gate's bound — a gate's figures, never the benchmark's."""
     cpus = os.cpu_count()
+    lost, moved = heard
     return {
         "set": SET,
         "arm": MODE,
         "model": report["arm"]["configuration"].get("CAPSA_EMBEDDINGS_MODEL"),
         "width": wide,
+        "noise_questions": lost,
+        "ranks_moved": moved,
+        "bound_questions": json.loads(GATE.read_text(encoding="utf-8"))["max_drop_questions"],
         "day": report["at"][:10],
         "runner": f"{os.environ.get('RUNNER_LABEL') or 'a local host'} ({cpus} CPUs)",
         "job_seconds": round(sum(seconds for _, seconds in steps)),
@@ -381,7 +424,6 @@ def main():
 
         if args.command == "measure":
             for model in args.models:
-                env = environment(db, model)
                 began = time.monotonic()
                 pull(model)
                 step(f"pull ({model})", time.monotonic() - began)
@@ -404,7 +446,6 @@ def main():
         model = os.environ.get("CAPSA_EMBEDDINGS_MODEL")
         if not model:
             sys.exit("CAPSA_EMBEDDINGS_MODEL names the model the gate asks under")
-        env = environment(db, model)
         began = time.monotonic()
         pull(model)
         step(f"pull ({model})", time.monotonic() - began)
@@ -418,9 +459,36 @@ def main():
         if report["corpus"]["pending_chunks"] or report["import"]["failed"]:
             sys.exit("chunks are without a vector: the run measures nothing")
         if args.command == "baseline":
+            # The job runs twice on one head, the second time on a fresh database, so that every vector is
+            # made again: the difference of the two is the noise of a run, and the CLI's own gate says
+            # whether the second stands within the bound against the first — above it, no baseline is
+            # written: the gate file's threshold is raised first.
+            first = work / "out" / model / "first.json"
+            shutil.copyfile(work / "out" / model / "last.json", first)
+            db.empty()
+            began = time.monotonic()
+            doctor(capsa, env)
+            step("doctor again", time.monotonic() - began)
+            again = ask(capsa, env, work, model)
+            if again["corpus"]["pending_chunks"] or again["import"]["failed"]:
+                sys.exit("chunks are without a vector in the second run: it measures nothing")
+            print(f"== the second run: {figures(again)}", flush=True)
+            comparison, code = compare(capsa, env, first, work / "out" / model / "last.json")
+            heard = noise(comparison)
+            print(
+                f"== the noise of two runs on one head: {heard[0]:g} question(s) lost of the gate's metric "
+                f"over the holdout, {heard[1]} rank(s) moved",
+                flush=True,
+            )
+            if code != 0:
+                sys.exit(
+                    f"the second run does not stand within the gate's bound against the first (compare exited {code}): "
+                    "no baseline is written — the threshold is read again"
+                )
+            summary(f"The baseline of {SET}: two runs")
             document = {
                 "schema": report["schema"],
-                "baseline": header(report, args.note, wide),
+                "baseline": header(report, args.note, wide, heard),
                 **{k: v for k, v in report.items() if k != "schema"},
             }
             BASELINE.parent.mkdir(parents=True, exist_ok=True)
@@ -429,26 +497,10 @@ def main():
                 encoding="utf-8",
             )
             print(f"== the baseline written: {BASELINE}")
-            summary(f"The baseline of {SET}")
             return
-        began = time.monotonic()
-        compare = subprocess.run(
-            [
-                capsa,
-                "eval",
-                "compare",
-                str(BASELINE),
-                str(work / "out" / model / "last.json"),
-                "--split",
-                str(SPLIT),
-                "--gate",
-                str(GATE),
-            ],
-            env=env,
-        ).returncode
-        step("compare", time.monotonic() - began)
-        summary(f"{SET} asked of the {MODE} search ({model})")
-        sys.exit(compare)
+        summary(f"{SET} asked of the {MODE} search ({model}), the second step's table is the gate's")
+        _, code = compare(capsa, env, BASELINE, work / "out" / model / "last.json")
+        sys.exit(code)
     finally:
         db.close()
 
