@@ -724,6 +724,14 @@ function useClock(model, reduced, paintRef, places) {
   }
   const C = ref.current
   const E = C.ev
+  // The clock's play stands in its record too: the engine reads it there — it
+  // makes its effects' programs in a frame at rest alone (graph3d/engine.js:
+  // warmDue) — and reads it again in the frame it draws, so a play begun after
+  // that frame was asked for is seen.
+  const play = (on) => {
+    C.playing = on
+    E.playing = on ? 1 : 0
+  }
   // Under reduced motion a read's glow keeps until the walk's next event, and never fades by the clock.
   E.calm = reduced ? 1 : 0
   const { events, ends } = model
@@ -951,7 +959,7 @@ function useClock(model, reduced, paintRef, places) {
     // frame holds its two seconds with its glow cooling — reached by a play
     // or by a Next on the last event, never by a scrub.
     if (holdsOf(events.length, C.k, C.playing, C.lastBegun, live.indexOf(1) >= 0)) {
-      C.playing = false
+      play(false)
       C.lastBegun = false
       C.holdAt = now
     }
@@ -1058,7 +1066,7 @@ function useClock(model, reduced, paintRef, places) {
     still()
     // A play at the end starts over.
     if (!C.playing && C.k + 1 >= events.length) drop(OPEN)
-    C.playing = !C.playing
+    play(!C.playing)
     if (C.playing) {
       unhold()
       C.next = null
@@ -1071,7 +1079,7 @@ function useClock(model, reduced, paintRef, places) {
   }
   const goTo = (k) => {
     still()
-    C.playing = false
+    play(false)
     drop(clamp(k, -1, events.length - 1))
     announce()
   }
@@ -1080,7 +1088,7 @@ function useClock(model, reduced, paintRef, places) {
     still()
     landAll(performance.now())
     unhold()
-    C.playing = false
+    play(false)
     C.k++
     // The last event, begun here: the end holds once its comet is down.
     C.lastBegun = C.k + 1 >= events.length
@@ -1136,7 +1144,7 @@ function useClock(model, reduced, paintRef, places) {
   useEffect(() => {
     const hidden = () => {
       if (document.hidden) {
-        C.playing = false
+        play(false)
         announce()
       }
     }

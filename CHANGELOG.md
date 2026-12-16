@@ -9,7 +9,7 @@
 - **adminui** — the Replay takes a cinematic pace: the window plays in about a minute by default — the speeds are half the pace, the pace and four times it, each named by its events a second, with the window's length said in words —, each event is said in words over the stage, the end holds two seconds and says so, «Follow» frames each event's star with its neighbourhood on the engine and is not there under reduced motion, the hubs' labels hide while the events play, and a card of `/replay`'s gallery carries a cover: the base's sky under its stars and three comets over them.
 ### Changed
 
-- **adminui** — the Replay and the Graph make their effects' programs at the load: the frame after the first at rest shows the comets, the rings, the rays, the pulse, the glows and the threads once with nothing to draw, so a program is linked and read by the driver then — not at the first event of a play, where each read stood before a frame.
+- **adminui** — the Replay and the Graph make their effects' programs at the load: the frame after the first at rest — one where no play runs — shows the comets, the rings, the rays, the pulse, the glows and the threads once with nothing to draw, so a program is linked and read by the driver then — not at the first event of a play, where each read stood before a frame.
 - **adminui** — the Replay renders less at an event: the render the clock flushes at every event reaches the figures, the scrubber and the caption alone — a row of the events list is rendered again only for another event, the walks and the help paragraph only for another model or setting, and the actors' ring is painted when its box, its actors, the mark under the pointer or the scheme changes, not after every commit.
 
 ### Fixed

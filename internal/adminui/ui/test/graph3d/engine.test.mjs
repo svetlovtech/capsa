@@ -4,8 +4,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
-import { paint, starState, unpixel } from '../../src/graph3d/engine.js'
+import { paint, starState, unpixel, warmDue } from '../../src/graph3d/engine.js'
 import { mountEffects, newEffects, stepEffects } from '../../src/graph3d/effects.js'
+import { newEvents } from '../../src/replay-field.js' // a Replay's record, as its clock makes it
 
 const engine = readFileSync(new URL('../../src/graph3d/engine.js', import.meta.url), 'utf8')
 
@@ -174,6 +175,24 @@ test('a galaxy arrives and lands: its rest is told at the landing, any input lan
     assert.doesNotMatch(path, /new [A-Z]|\[\.\.\.|\.map\(|\.filter\(|\.slice\(|Array\.from/, `${what} makes nothing that grows with the frames`)
   }
   assert.equal((engine.match(/surround\(t\)\n\s+stepReplay\(\)/g) || []).length, 2, 'every drawing of a frame draws the field, the breathing and the drift first')
+})
+
+test('the warm frame is asked for at a rest alone and is warm once it drew: a Replay that plays is no rest, and a frame out of the view draws nothing', () => {
+  const clock = newEvents(6, 2)
+  assert.equal(warmDue(false, clock, 3, 3, null, null), true, 'the frame after the first at rest, a Replay standing')
+  assert.equal(warmDue(false, null, 3, 3, null, null), true, 'a graph with no Replay')
+  clock.playing = 1
+  assert.equal(warmDue(false, clock, 3, 3, null, null), false, 'a play runs: no warm frame')
+  clock.playing = 0
+  assert.equal(warmDue(false, clock, 2, 3, null, null), false, 'a post is not applied yet')
+  assert.equal(warmDue(false, clock, 3, 3, { to: 1 }, null), false, 'a glide runs')
+  assert.equal(warmDue(false, clock, 3, 3, null, { at: 1 }), false, 'an arrival runs')
+  assert.equal(warmDue(true, clock, 3, 3, null, null), false, 'warm already')
+  // The frame asks through warmDue, and marks itself warm only after it drew: out of the view, hidden, or with
+  // a play begun since the frame that asked for it, it draws nothing and stays to be asked for again.
+  assert.match(engine, /if \(shown && warmDue\(warmed, clockState, head, posts\.length, glide, arrival\)\) \{\n(\s+\/\/[^\n]*\n)*\s+requestAnimationFrame\(warmFrame\)\n\s+\}/)
+  assert.match(engine, /const warmFrame = \(\) => \{\n\s+if \(!live \|\| !inView \|\| document\.hidden \|\| \(clockState && clockState\.playing\)\) return\n\s+shown\.warm\(\)\n\s+composer\.render\(\)\n\s+shown\.unwarm\(\)\n\s+warmed = true\n\s+\}/)
+  assert.equal((engine.match(/warmed = true/g) || []).length, 1, 'warm in one place alone: after the draw')
 })
 
 test('the sky is painted over the canvas\'s poster: the tokens carry it as a 2D context takes it, and the sky is asked for it', () => {

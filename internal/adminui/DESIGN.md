@@ -1220,9 +1220,12 @@ them a frame behind the stage. That render reaches no list again: a row of the
 events is rendered again for another event alone, and the walks and the help
 paragraph for another model or setting. A shader of the engine takes every
 number as GLSL reads a float — the glow of a star a read asked for, three radii
-about it, is written `3.0`. The frame after the first at rest shows the effects
-once with nothing to draw: a program is linked and read by the driver at its
-first use, and that use is the load's, not the first event's of a play.
+about it, is written `3.0`. The frame after the first at rest — one where no
+play runs: the Replay's clock says so in the record it hands the engine —
+shows the effects once with nothing to draw: a program is linked and read by
+the driver at its first use, and that use is the load's, not the first event's
+of a play. A frame out of the view draws nothing, and the next at rest asks
+again.
 
 **The pulse** (`/pulse`). Is the memory alive — who writes, when, how much — and
 what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request

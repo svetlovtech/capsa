@@ -320,6 +320,13 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // the scheme — and never because a render stood: each paint after a commit read the page's style again.
   assert.match(replay, /\}, \[ring, actors, under, box, model, schemeTick\]\)/)
   assert.match(replay, /ringPaint\.current = null\n\s+if \(field\.current\) field\.current\.poster = null\n\s+setSchemeTick\(\(t\) => t \+ 1\)/)
+  // The clock's play is written into its record at every change, in one place: the engine reads it there — it makes
+  // its effects' programs in a frame at rest alone (graph3d/engine.js: warmDue) — and reads it again in the frame
+  // it draws, so a play begun after that frame was asked for is seen.
+  assert.match(replay, /const play = \(on\) => \{\s*C\.playing = on\s*E\.playing = on \? 1 : 0\s*\}/)
+  assert.equal((replay.match(/C\.playing = /g) || []).length, 1, 'the play is written in one place alone')
+  assert.equal((replay.match(/\bplay\(false\)/g) || []).length, 4, 'the end, a step, a scrub and a hidden tab stand the clock')
+  assert.equal((replay.match(/\bplay\(!C\.playing\)/g) || []).length, 1, 'the control turns the play')
   assert.equal((replay.match(/setStamp\(/g) || []).length, 1, 'the stamp is asked for in announce alone')
   assert.match(replay, /if \(C\.inside\) \{\s*C\.again = true\s*return\s*\}/)
   // The Replay's controls at the cinematic pace: three speeds — half the pace,

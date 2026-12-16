@@ -289,6 +289,14 @@ export function starState(st, draw) {
   return seen
 }
 
+// warmDue says whether a frame asks for the warm frame (createGraph): the
+// effects were not warmed yet, every post is applied and no glide and no
+// arrival run — a rest —, and no Replay plays. A Replay's record says whether
+// it plays; a graph with no Replay hands null.
+export function warmDue(warmed, clock, head, posts, glide, arrival) {
+  return !warmed && !(clock && clock.playing) && head >= posts && !glide && !arrival
+}
+
 // unpixel is where a point of the camera's own space stands in the scene —
 // cx and cy across its view, d in front of it —, read through the camera's
 // own matrix (e: its elements, in column order) and written into out. Nothing
@@ -360,7 +368,7 @@ export function createGraph(canvas, layer, options) {
   let draw = null // the draw's own: seen, grow, glow and warm, a star each
   let fx = null // the effects' arrays (effects.js), made with a graph
   let shown = null // the effects' objects, as the scene shows them
-  let warmed = false // the effects' programs were made in a frame of the load (warmFrame)
+  let warmed = false // the effects' programs were made in a frame of the load (warmFrame), set once that frame drew
   let clockState = null // a Replay's clock (out.replay): what stands is stepped into the effects before every frame
   let actors = null // the actors whose colours were made: a new record of them is made again
   let actorColour = new Float32Array(0) // an actor's colour, three of the array, in linear light
@@ -940,22 +948,25 @@ export function createGraph(canvas, layer, options) {
     surround(t)
     stepReplay()
     composer.render()
-    if (shown && !warmed && !(clockState && clockState.playing) && head >= posts.length && !glide && !arrival) {
+    if (shown && warmDue(warmed, clockState, head, posts.length, glide, arrival)) {
       // The effects' programs are made once, in the frame after the first at
-      // rest (effects.js: warm).
-      warmed = true
+      // rest (effects.js: warm). A Replay that plays is no rest: the warm is
+      // asked for again at the frame at rest that comes after the play.
       requestAnimationFrame(warmFrame)
     }
     if (head < posts.length || glide || arrival || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
   }
   // warmFrame draws the effects shown and empty, once: their programs are
   // linked and read here, at the load — not at the first event of a play,
-  // where each read stands before a frame.
+  // where each read stands before a frame. The frame is warm once it drew:
+  // out of the view, hidden, or with a play begun since the frame that asked
+  // for it, nothing is drawn, and the next frame at rest asks again.
   const warmFrame = () => {
-    if (!live || !inView || document.hidden) return
+    if (!live || !inView || document.hidden || (clockState && clockState.playing)) return
     shown.warm()
     composer.render()
     shown.unwarm()
+    warmed = true
   }
   // turnBy is the turn's step: the camera about the centre of its linked
   // stars — the controls' target at rest — by the turn's share of `dt`, its
@@ -1454,7 +1465,8 @@ export function createGraph(canvas, layer, options) {
   // out.replay is a page's clock: what stands in it is stepped into the
   // effects before every frame — comets, the change each star is under, the
   // stars a search's row lit and the pulse —, and a frame is asked for. null
-  // takes it away. The clock is the page's own; nothing here steps it.
+  // takes it away. The clock is the page's own; nothing here steps it. The
+  // record says whether the clock plays: the warm frame waits for a rest.
   out.replay = (st) => {
     clockState = st
     need()
