@@ -3,8 +3,10 @@
 import json
 from pathlib import Path
 from unittest import TestCase, main
+from unittest.mock import patch
 
-from eval_ci import BASELINE, GATE, MODE, SET, SPLIT, figures, header
+import eval_ci
+from eval_ci import BASELINE, GATE, MODE, SET, SPLIT, environment, figures, header, width
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORT = {
@@ -74,17 +76,52 @@ class ReportTest(TestCase):
     def test_the_header_names_the_set_the_model_the_day_the_runner_and_the_job_s_time(
         self,
     ):
-        head = header(REPORT, "the noise measured: none; the bound is one question")
+        head = header(REPORT, "the noise measured: none; the bound is one question", 768)
         self.assertEqual(
             sorted(head),
-            ["arm", "day", "job_seconds", "model", "note", "runner", "set"],
+            ["arm", "day", "job_seconds", "model", "note", "runner", "set", "width"],
         )
         self.assertEqual(
             (head["set"], head["arm"], head["model"], head["day"]),
             (SET, MODE, "a-model", "2026-12-16"),
         )
+        self.assertEqual(head["width"], 768)
         self.assertIsInstance(head["job_seconds"], int)
         self.assertIn("CPUs", head["runner"])
+
+
+class WidthTest(TestCase):
+    """A model is asked for the width it has: the client's default is another model's, and a model asked
+    for a wider vector refuses every text."""
+
+    def test_the_width_is_read_whatever_architecture_names_it(self):
+        for info in (
+            {"bert.embedding_length": 384, "general.name": "all-minilm"},
+            {"nomic-bert.embedding_length": 768, "bert.embedding_length": 768},
+            {"gemma3.embedding_length": 768},
+            {"embedding_length": 1024},
+        ):
+            with self.subTest(info=tuple(info)):
+                with patch.object(eval_ci, "ollama", return_value={"model_info": info}) as ask:
+                    self.assertEqual(width("a-model"), list(info.values())[0])
+                ask.assert_called_once_with("POST", "/api/show", {"model": "a-model"}, timeout=60)
+
+    def test_a_model_whose_width_ollama_does_not_name_ends_the_job(self):
+        for answer in ({}, {"model_info": {"general.name": "a-model"}}, {"model_info": None}, []):
+            with self.subTest(answer=answer):
+                with patch.object(eval_ci, "ollama", return_value=answer):
+                    with self.assertRaises(SystemExit):
+                        width("a-model")
+
+    def test_the_run_s_settings_ask_the_provider_for_the_model_s_own_width(self):
+        db = eval_ci.Database("postgres://u:p@127.0.0.1:1/db")
+        with patch.dict("os.environ", {"ENV_FILE": "/a/file", "CAPSA_EMBEDDINGS_DIM": "1024"}):
+            env = environment(db, "a-model", 768)
+        self.assertEqual(env["CAPSA_EMBEDDINGS_DIM"], "768")
+        self.assertEqual(env["CAPSA_EMBEDDINGS_MODEL"], "a-model")
+        self.assertEqual(env["CAPSA_DATABASE_URL"], db.url)
+        self.assertEqual(env["CAPSA_EMBEDDINGS_QUERY_INSTRUCTION"], "")
+        self.assertNotIn("ENV_FILE", env)
 
 
 if __name__ == "__main__":

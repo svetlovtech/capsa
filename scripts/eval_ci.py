@@ -226,6 +226,20 @@ def pull(model):
         sys.exit(f"pull {model}: {answer['error']}")
 
 
+def width(model):
+    """How wide the model's vectors are, as Ollama says of the model it serves. The client asks the provider
+    for that width and no other (CAPSA_EMBEDDINGS_DIM): its own default is another model's, and a model
+    asked for a wider vector than it has refuses every text."""
+    answer = ollama("POST", "/api/show", {"model": model}, timeout=60)
+    info = answer.get("model_info") if isinstance(answer, dict) else None
+    info = info if isinstance(info, dict) else {}
+    for key, value in info.items():
+        if key == "embedding_length" or key.endswith(".embedding_length"):
+            if isinstance(value, int) and value > 0:
+                return value
+    sys.exit(f"{model}: Ollama does not say how wide its vectors are")
+
+
 def prepare(work):
     run(
         [
@@ -289,24 +303,28 @@ def figures(report):
     )
 
 
-def environment(db, model):
+def environment(db, model, wide):
+    """The process's settings for one model: the server, the model and its width — a vector's identity
+    carries its width, and the indexes are built at it."""
     env = dict(
         os.environ,
         CAPSA_DATABASE_URL=db.url,
         CAPSA_EMBEDDINGS_MODEL=model,
+        CAPSA_EMBEDDINGS_DIM=str(wide),
         CAPSA_EMBEDDINGS_QUERY_INSTRUCTION="",
     )
     env.pop("ENV_FILE", None)
     return env
 
 
-def header(report, note):
+def header(report, note, wide):
     """What the baseline is: the set, the model, the day, the runner and the job's time — a gate's figures, never the benchmark's."""
     cpus = os.cpu_count()
     return {
         "set": SET,
         "arm": MODE,
         "model": report["arm"]["configuration"].get("CAPSA_EMBEDDINGS_MODEL"),
+        "width": wide,
         "day": report["at"][:10],
         "runner": f"{os.environ.get('RUNNER_LABEL') or 'a local host'} ({cpus} CPUs)",
         "job_seconds": round(sum(seconds for _, seconds in steps)),
@@ -367,6 +385,7 @@ def main():
                 began = time.monotonic()
                 pull(model)
                 step(f"pull ({model})", time.monotonic() - began)
+                env = environment(db, model, width(model))
                 db.empty()
                 began = time.monotonic()
                 doctor(capsa, env)
@@ -389,6 +408,8 @@ def main():
         began = time.monotonic()
         pull(model)
         step(f"pull ({model})", time.monotonic() - began)
+        wide = width(model)
+        env = environment(db, model, wide)
         began = time.monotonic()
         doctor(capsa, env)
         step("doctor", time.monotonic() - began)
@@ -399,7 +420,7 @@ def main():
         if args.command == "baseline":
             document = {
                 "schema": report["schema"],
-                "baseline": header(report, args.note),
+                "baseline": header(report, args.note, wide),
                 **{k: v for k, v in report.items() if k != "schema"},
             }
             BASELINE.parent.mkdir(parents=True, exist_ok=True)

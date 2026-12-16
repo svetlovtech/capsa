@@ -71,7 +71,8 @@ jobs:
   gate:
     name: Eval — SciFact on the vector search
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Sixty minutes for a run that judges; a dispatch that measures candidates asks each of them in turn.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 150 || 60 }}
     permissions:
       contents: read
     services:
@@ -85,7 +86,9 @@ jobs:
       CAPSA_EMBEDDINGS_BASE_URL: http://127.0.0.1:11434/v1
       # The model of the gate, an open one served by the Ollama above; the
       # baseline under eval/baselines/ names it and the reason of the choice.
-      CAPSA_EMBEDDINGS_MODEL: nomic-embed-text
+      # Its width is the model's own (scripts/eval_ci.py asks Ollama for it):
+      # the client's default is another model's.
+      CAPSA_EMBEDDINGS_MODEL: all-minilm
       # A batch of sixty-four texts on a runner's CPU is slower than on a
       # server's: the client's timeout is the job's, not a server's.
       CAPSA_EMBEDDINGS_TIMEOUT_SECONDS: "120"
