@@ -159,3 +159,31 @@ func TestThePassNamesEachBaseAndSaysWhenMoreStand(t *testing.T) {
 	require.ErrorContains(t, err, "the versions' prune")
 	assert.ErrorContains(t, err, "b: the statement failed")
 }
+
+// An import after a pass: the newest version an import wrote stays under the line, so a concept edited in capsa
+// since answers `kept` when its file comes again — never a conflict, which `--yes` would store over the edit.
+func TestAnImportAfterThePassAnswersKeptNeverConflict(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	tok := &store.Token{Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	const path = "notes/a"
+	dir := writeFiles(t, map[string]string{path + ".md": fiveFiles[0]})
+	_, err := f.svc.ImportBundle(ctx, "import", dir, f.slug, false, false)
+	require.NoError(t, err)
+	for _, content := range fiveFiles[1:] {
+		_, _, err := f.svc.PutConcept(ctx, tok, f.slug, path, content)
+		require.NoError(t, err)
+	}
+
+	gone, more, err := f.svc.PruneVersions(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, gone, 1)
+	assert.Equal(t, 2, gone[0].Count, "versions 2 and 3 went; version 1, the import's, stays")
+	assert.False(t, more)
+	assert.Equal(t, []int{5, 4, 1}, versionNumbers(t, f.svc, tok, f.slug, path), "the current one, the newest under keep, and the import's own")
+
+	st, err := f.svc.ImportBundle(ctx, "import", dir, f.slug, false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.Kept, "the concept changed in capsa and its file did not")
+	assert.Zero(t, st.Conflicts)
+}
