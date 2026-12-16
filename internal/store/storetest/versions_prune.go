@@ -60,6 +60,9 @@ func VersionsPrune(t *testing.T, newStore Factory) {
 		theNewestAnImportWroteStays(t, newStore)
 	})
 	t.Run("a deleted concept's versions are none of the pass's", func(t *testing.T) { aDeletedConceptsVersionsAreNoneOfThePass(t, newStore) })
+	t.Run("the review's version below the one that stands is empty once the pass took it", func(t *testing.T) {
+		theReviewsVersionBelowIsEmptyOnceThePassTookIt(t, newStore)
+	})
 }
 
 // A concept written five times keeps five versions while no pass runs — and while keep is under 1, which deletes
@@ -238,4 +241,35 @@ func aDeletedConceptsVersionsAreNoneOfThePass(t *testing.T, newStore Factory) {
 	n, err := r.PruneVersions(ctx, 1, store.VersionPrunePage)
 	require.NoError(t, err)
 	assert.Zero(t, n, "none of the pass's")
+}
+
+// The review reads the content before a change from the newest version below the one that stands, an import's left
+// out. Once the pass took that version — keep 1 leaves the current one alone, and an import's own — the candidate
+// stands with no version below, as a note of imports alone has: no error, and no content read in its place.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theReviewsVersionBelowIsEmptyOnceThePassTookIt(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	b := seedBundle(t, r, "kb")
+	writeNote(t, r, b, "policy/rule")
+	writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "notes/summary", theLink("policy/rule"))
+	first, _ := writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+	second, _ := writeNote(t, r, b, "notes/summary", theLink("policy/rule"))
+	time.Sleep(aMillisecond)
+	writeNote(t, r, b, "policy/rule")
+
+	page, _ := changeCandidates(t, r, b, "", 50)
+	require.Len(t, page, 1)
+	require.Equal(t, first.Version, page[0].PriorVersion, "the content before the change is a stored version")
+
+	n, err := r.PruneVersions(t.Context(), 1, store.VersionPrunePage)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "the two writes went; the current one and the import's own stay")
+
+	page, total := changeCandidates(t, r, b, "", 50)
+	require.Len(t, page, 1)
+	assert.Equal(t, 1, total)
+	assert.Equal(t, second.Version, page[0].Version, "the one that stands is not the pass's")
+	assert.Zero(t, page[0].PriorVersion, "the version below went, and none is read in its place")
+	assert.Empty(t, page[0].PriorContent)
 }

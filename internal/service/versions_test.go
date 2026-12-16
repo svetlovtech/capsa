@@ -187,3 +187,34 @@ func TestAnImportAfterThePassAnswersKeptNeverConflict(t *testing.T) {
 	assert.Equal(t, 1, st.Kept, "the concept changed in capsa and its file did not")
 	assert.Zero(t, st.Conflicts)
 }
+
+// The succession with a version gone: the walk reads each step's decision from the version that wrote it and asks
+// for no version a listing did not answer, so its answer is the same once the pass took the versions under them.
+func TestTheSuccessionAnswersTheSameWithAGoneVersion(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	tok := &store.Token{Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	rule := func(text string) string { return "---\ntype: Rule\ntitle: " + text + "\n---\n" + text + "\n" }
+	for _, p := range []string{"rules/current", "rules/mid", "rules/old"} {
+		_, _, err := f.svc.PutConcept(ctx, tok, f.slug, p, rule(p+" one"))
+		require.NoError(t, err)
+	}
+	_, _, err := f.svc.PutConcept(ctx, tok, f.slug, "rules/old", rule("rules/old two"))
+	require.NoError(t, err)
+	for _, step := range [][2]string{{"rules/old", "rules/mid"}, {"rules/mid", "rules/current"}} {
+		_, err := f.svc.DeprecateConcept(ctx, tok, f.slug, step[0], step[1])
+		require.NoError(t, err)
+	}
+	before, err := f.svc.Succession(ctx, tok, f.slug, "rules/old")
+	require.NoError(t, err)
+	require.Len(t, before.Steps, 2)
+
+	gone, _, err := f.svc.PruneVersions(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, gone, 1)
+	assert.Equal(t, 3, gone[0].Count, "the writes under the decisions went: two of the old, one of the middle")
+
+	after, err := f.svc.Succession(ctx, tok, f.slug, "rules/old")
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the walk answers as it did with every version kept")
+}
