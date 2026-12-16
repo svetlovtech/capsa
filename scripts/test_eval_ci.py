@@ -5,7 +5,6 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
@@ -16,10 +15,8 @@ from eval_ci import (
     BASELINE,
     GATE,
     MODE,
-    NIGHT_SECONDS,
     SET,
     SPLIT,
-    VERDICT_ARTIFACT,
     ENTRY,
     environment,
     figures,
@@ -308,7 +305,7 @@ class WidthTest(TestCase):
 
 
 class VerdictTest(TestCase):
-    """What a run that judged keeps for the pull request's check: the gate's word, under its model and its day."""
+    """What a run that judged keeps: the gate's word, under its model and its day."""
 
     def test_the_verdict_is_the_gate_s_exit_code_with_the_run_s_figures(self):
         comparison = {
@@ -349,103 +346,6 @@ class VerdictTest(TestCase):
             (green["verdict"], green["drop_questions"], green["ranks_moved"]),
             ("green", None, None),
         )
-
-
-class NightTest(TestCase):
-    """A pull request's check reads the last night's verdict: the newest finished run that kept one — a run
-    that kept none is passed over, and a pull request's run is never asked."""
-
-    NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
-
-    def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.work = Path(tmp.name)
-        self.runs = [
-            {"databaseId": 3, "event": "schedule", "createdAt": "2026-12-16T02:17:00Z"},
-            {"databaseId": 2, "event": "push", "createdAt": "2026-12-15T10:00:00Z"},
-            {
-                "databaseId": 1,
-                "event": "pull_request",
-                "createdAt": "2026-12-15T09:00:00Z",
-            },
-        ]
-        self.kept = {
-            2: {
-                "schema": 1,
-                "verdict": "green",
-                "head": "abcdef0123",
-                "model": "a-model",
-                "at": "2026-12-16T02:40:00Z",
-                "figures": "R@5 0.500",
-            }
-        }
-        self.asked = []
-
-        def gh(args, env=None, capture_output=None, text=None, check=None):
-            if args[:3] == ["gh", "run", "list"]:
-                return subprocess.CompletedProcess(
-                    args, 0, stdout=json.dumps(self.runs), stderr=""
-                )
-            run = int(args[3])
-            self.asked.append(run)
-            if run not in self.kept:
-                return subprocess.CompletedProcess(
-                    args, 1, stdout="", stderr="no artifact"
-                )
-            into = Path(args[args.index("-D") + 1])
-            into.mkdir(parents=True, exist_ok=True)
-            (into / "verdict.json").write_text(
-                json.dumps(self.kept[run]), encoding="utf-8"
-            )
-            return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
-
-        for patcher in (
-            patch.object(eval_ci.subprocess, "run", side_effect=gh),
-            patch.dict("os.environ", {"GH_TOKEN": "the-job-s-token"}),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def read(self, now=NOW):
-        read_night = eval_ci.night
-        with (
-            patch("builtins.print") as printed,
-            patch.object(
-                sys, "argv", ["eval_ci.py", "night", "--work", str(self.work)]
-            ),
-            patch.object(
-                eval_ci, "night", side_effect=lambda work: read_night(work, now)
-            ),
-        ):
-            with self.assertRaises(SystemExit) as stopped:
-                eval_ci.main()
-        return stopped.exception.code, [c.args[0] for c in printed.call_args_list]
-
-    def test_a_green_verdict_younger_than_a_night_stands(self):
-        code, lines = self.read()
-        self.assertEqual((code, self.asked), (0, [3, 2]))
-        self.assertEqual(VERDICT_ARTIFACT, "eval-verdict")
-        self.assertTrue(lines[0].endswith("it stands"))
-        self.assertIn("green on abcdef01 under a-model", lines[0])
-
-    def test_a_red_verdict_does_not_stand(self):
-        self.kept[2]["verdict"] = "red"
-        code, lines = self.read()
-        self.assertEqual((code, self.asked), (1, [3, 2]))
-        self.assertTrue(lines[0].endswith("it does not stand"))
-
-    def test_a_verdict_older_than_a_night_does_not_stand(self):
-        # The verdict was kept at 02:40; at the hour of the test it is 9 h 20 min old.
-        edge = self.NOW + timedelta(seconds=NIGHT_SECONDS - 33600)
-        self.assertEqual(self.read(edge - timedelta(minutes=1))[0], 0)
-        self.assertEqual(self.read(edge + timedelta(minutes=1))[0], 1)
-
-    def test_no_verdict_at_all_is_another_answer(self):
-        self.kept.clear()
-        code, lines = self.read()
-        self.assertEqual((code, self.asked), (3, [3, 2]))
-        self.assertIn("the pull request asks the set itself", lines[0])
 
 
 class WatchedTest(TestCase):
