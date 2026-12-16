@@ -203,13 +203,18 @@ func nearTargetsOf(rows *sql.Rows, src int64) (targets []nearTarget, read int, e
 //
 // The key is asked whether it is the zero vector by the sum of its squares, in double precision: in float4 the
 // square of a tiny component underflows and that of a large one overflows, and the server refuses the statement
-// (SQLSTATE 22003). Every component a stored vector can hold squares in double precision.
+// (SQLSTATE 22003). Every component a stored vector can hold squares in double precision. The key is then made
+// a unit vector in double precision before the distance is taken, by pgvector's l2_normalize: the sum of the
+// squares and the division are its own, in double precision. The cosine distance over vector accumulates the
+// squared norms in float4: the norm of a key with a large component overflows there, and every neighbour got the
+// score 0 (measured 2026-12-16 on pgvector 0.8.7, where l2_normalize makes [1, 1e30, 0] into [1e-30, 1, 0]).
 func (s *Store) nearStatement(c nearWaiting, model string, key sql.Null[string], own int) *stmt {
 	q := &stmt{args: []any{c.id, c.version, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType}}
 	k := q.param(keyOrNull(key))
-	dist, wide, keyed, vector := `k.embedding <=> `+k+`::vector`, ``, ``, k+`::vector`
+	// dist is taken from the unit key of the CTE `unit` — m.key — never from the key as it was read.
+	dist, wide, keyed, vector := `k.embedding <=> m.key`, ``, ``, k+`::vector`
 	if s.dim > 0 {
-		dist = fmt.Sprintf(`k.embedding::vector(%d) <=> %s::vector`, s.dim, k)
+		dist = fmt.Sprintf(`k.embedding::vector(%d) <=> m.key`, s.dim)
 		wide = fmt.Sprintf(` AND vector_dims(k.embedding) = %d`, s.dim)
 		keyed = fmt.Sprintf(` AND vector_dims(%s::vector) = %d`, k, s.dim)
 	}
@@ -221,14 +226,20 @@ ready AS (
 	FROM chunks k JOIN src ON k.concept_id = src.id
 ),
 keyed AS (
-	SELECT ` + vector + ` IS NOT NULL` + keyed + ` AND (SELECT sum(x::double precision * x::double precision) > 0 FROM unnest(` + k + `::vector::real[]) AS x) AS yes
+	SELECT ` + vector + ` IS NOT NULL` + keyed + ` AS stands,
+		(SELECT sum(x::double precision * x::double precision) FROM unnest(` + k + `::vector::real[]) AS x) AS square
+),
+unit AS (
+	SELECT l2_normalize(` + k + `::vector) AS key
+	FROM keyed m
+	WHERE m.stands AND m.square > 0
 ),
 hits AS (
 	SELECT t.id, 1 - (` + dist + `) AS score
-	FROM keyed m CROSS JOIN src s
+	FROM unit m CROSS JOIN src s
 	JOIN concepts t ON t.bundle_id = s.bundle_id
 	JOIN chunks k ON k.concept_id = t.id
-	WHERE m.yes AND t.status = ANY($4::text[]) AND t.type <> $5 AND k.embedding IS NOT NULL AND k.embedding_model = $3` + wide + `
+	WHERE t.status = ANY($4::text[]) AND t.type <> $5 AND k.embedding IS NOT NULL AND k.embedding_model = $3` + wide + `
 	ORDER BY ` + dist + `
 	LIMIT ` + strconv.Itoa(own+nearAsk) + `
 ),
