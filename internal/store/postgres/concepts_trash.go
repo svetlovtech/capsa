@@ -227,7 +227,7 @@ func (s *Store) TrashConcept(ctx context.Context, bundleID, path string, o store
 				return store.ErrNotFound
 			case o.ExpectedVersion > 0 && o.ExpectedVersion != read.Version:
 				// The version the caller had read is not the stored one: the write's conflict names the path.
-				return &store.VersionConflictError{Path: path, Stored: read.Version}
+				return &store.VersionConflictError{Path: path, Stored: read.Version, Expected: o.ExpectedVersion}
 			case held:
 				return store.ErrLeaseHeld
 			}

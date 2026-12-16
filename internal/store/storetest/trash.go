@@ -54,6 +54,8 @@ func aDeletePutsOneConceptInTheTrash(t *testing.T, newStore Factory) {
 	_, err = r.TrashConcept(ctx, b.ID, "note", store.WriteOptions{ExpectedVersion: c.Version + 1}, audit)
 	var conflict *store.VersionConflictError
 	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, c.Version+1, conflict.Expected, "the conflict names the version the caller had read")
+	assert.EqualError(t, err, fmt.Sprintf("%v: note is at version %d, not %d", store.ErrVersionConflict, c.Version, c.Version+1))
 	_, err = r.GetConcept(ctx, b.ID, "note")
 	require.NoError(t, err, "the concept stands: a refused delete writes nothing")
 	entries, err := r.AuditAfter(ctx, 0, 100)
@@ -482,3 +484,6 @@ func aConceptInTheTrashWaitsForNoNormalisedWords(t *testing.T, newStore Factory)
 	require.NoError(t, err)
 	assert.Zero(t, waiting)
 }
+
+// A Task in the trash is in neither of the janitor's lists, lease-less or with a lease that ran out: it is not
+// returned, and
