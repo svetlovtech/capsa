@@ -260,11 +260,32 @@ type ChunkKey struct {
 	Ord       int
 }
 
-// Neighbor is a concept one edge away.
+// Neighbor is a concept one edge away: its path, its title and its type as the store holds them, the kind
+// of the link and whether the link leaves the concept (Out) or reaches it.
 type Neighbor struct {
-	Path string `json:"path"`
-	Kind string `json:"kind"`
-	Out  bool   `json:"out"`
+	Path  string `json:"path"`
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	Kind  string `json:"kind"`
+	Out   bool   `json:"out"`
+}
+
+// LinkDirection names which of a concept's links a page holds: those that leave it, those that reach
+// it, or both.
+type LinkDirection string
+
+const (
+	LinksOut  LinkDirection = "out"
+	LinksIn   LinkDirection = "in"
+	LinksBoth LinkDirection = "both"
+)
+
+// LinkPos is where a page of a concept's links stopped: the way, the kind and the path of its last
+// link. The next page starts after it, in the order of the links.
+type LinkPos struct {
+	Out  bool
+	Kind string
+	Path string
 }
 
 // ConceptContent is a concept's identity plus its whole file, what the

@@ -269,13 +269,18 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Equal(t, []string{taskPathC, taskPathDep, taskPathDeployThing, workPathB}, pages, "path order, two per page, the cursor continues after the last one")
 
 	// The listing: depends_on one way, blocks the other — computed, never stored.
+	// A neighbour carries the title and the type of the concept it leads to.
+	nbOf := func(path, kind string, out bool) store.Neighbor {
+		v := mustGet(t, svc, reader, "kb", path)
+		return store.Neighbor{Path: path, Type: v.Type, Title: v.Title, Kind: kind, Out: out}
+	}
 	assert.ElementsMatch(t, []store.Neighbor{
-		{Path: taskPathDeployThing, Kind: okf.EdgeDependsOn, Out: true}, // b waits for a
-		{Path: taskPathC, Kind: okf.EdgeDependsOn, Out: false},          // c waits for b: b blocks c
+		nbOf(taskPathDeployThing, okf.EdgeDependsOn, true), // b waits for a
+		nbOf(taskPathC, okf.EdgeDependsOn, false),          // c waits for b: b blocks c
 	}, mustGet(t, svc, reader, "kb", workPathB).Neighbors)
 	assert.ElementsMatch(t, []store.Neighbor{
-		{Path: taskPathDep, Kind: okf.EdgeDependsOn, Out: true},
-		{Path: workPathB, Kind: okf.EdgeDependsOn, Out: false},
+		nbOf(taskPathDep, okf.EdgeDependsOn, true),
+		nbOf(workPathB, okf.EdgeDependsOn, false),
 	}, mustGet(t, svc, reader, "kb", taskPathDeployThing).Neighbors)
 }
 
