@@ -1203,7 +1203,9 @@ answer. The camera is the Graph's — a drag orbits, Shift-drag or the right but
 pans, the wheel zooms, «Fit» shows the whole galaxy again — and the pointer does
 not turn it: a star under it stands still, is named by the engine's picking, and a
 click opens the reader beside the stage. The hover is quiet here: no card, nothing
-dimmed; the page writes its line under the stage. The turn at rest is the engine's
+dimmed; the page writes its line under the stage. The hubs' labels are the Graph's:
+they stand at rest and hide while the events play — a comet and a star's change are
+the picture then. The turn at rest is the engine's
 — one turn in four minutes until the first input, «Turn» again — and a comet's end
 is its star's place at every frame, so the turn never misses. Under reduced motion
 nothing flies or fades: an event lands at once and the star it reached keeps a
@@ -1294,6 +1296,44 @@ page's thread and nothing is painted at rest.
   button is not there.
 - The clock walks the events, not the hours: the frame is «the memory after event
   k», and the date beside the scrubber is that event's.
+- The pace is cinematic: the window plays in about a minute. The events a second
+  are the greater of one and the count of the events over sixty — fifty events at
+  one a second, two thousand at thirty-three — and that is the default speed; the
+  control offers its half, it and four times it, each named by its events a second,
+  and says the window's length at the speed chosen in words: about a minute, two
+  minutes, a quarter of a minute.
+- Over the stage an event is said in words, one line replaced at each event, in the
+  page's display type at an `h2`'s size on a wash of the poster: what happened —
+  born, written, deleted, searched, or no answer to a search —, the concept's title
+  or its path, the actor and the time. Identifiers alone: a query's text is on no
+  event. A long title is cut with an ellipsis; the list under the stage has it
+  whole.
+- The end holds: when the last event lands the frame stays two seconds with its glow
+  cooling, and the caption says «The end of the window · N events · M writes · K
+  searches». Play at the end starts over. The end waits for the last landing: a Next on
+  the last event, or a pause in its flight, says the event in words until its comet is
+  down — under reduced motion, where an event lands at once, at once. A Next on the
+  last event ends the window as a play does: the hold begins at its landing, and a
+  camera that followed goes home. A scrub to the last event holds nothing — its frame
+  is the scrubber's, and the camera stays.
+- The frame at rest is the in-order one, as the scrubber builds it. At the top speed,
+  where the 96 comets are all in flight, an event lands at once; a write or a delete
+  whose comet lands after a later event of its star changes no star — the star stays
+  hollow, or written — and a landing after any later event, a feed row's too, is out
+  of order: the frame is built again in order, in one pass, when the last comet lands
+  at rest. The comets and the flares are kept.
+- «Follow», beside «Turn», is the engine's alone and off by default: on, the camera
+  glides to each event's star with its neighbourhood — as a star opened is framed,
+  without the reader — and a search frames the centre; it returns to the rest view
+  when the play ends — by a Next on the last event too — or a pause lasts two seconds.
+  A clock that is replaced takes its pending return with it: nothing reframes the
+  engine that comes next. The glide is the engine's own, 700 ms. Under reduced motion
+  the toggle is not there, and nothing follows; on the still's field it is not there
+  either. When the preference turns on while it follows, it goes off: the camera is
+  back at the rest view and the return of a pause is forgotten.
+- A search is said in the console's words — «Searched · word · 8 answered», «vector»,
+  and «word and vector» for the hybrid — never in the log's names; a reranker's
+  `+rerank` says who ordered the answer and is no leg — the words are the base mode's.
 - No model is called and no embeddings are read. A query's text is never kept by
   the screen and never drawn.
 - A search is placed by the bundle's id, since that is what a logged search names;
@@ -1307,6 +1347,11 @@ page's thread and nothing is painted at rest.
   nothing fades. A hidden tab pauses the clock.
 - The list under the canvas is the same frame as text: the last twenty events,
   oldest first, so the screen reads without a canvas.
+
+- A card of `/replay`'s gallery carries a cover — the Replay's own mark: the base's
+  sky under its stars and three comets on their way to three stars, in colours made
+  from the sky's hue — drawn by the still's painter through one flag of its state
+  (`cover`, the base's name); a card of `/map` is unchanged.
 
 Its empty states: a log with no event says «No event in the window»; a bundle with
 no current or deprecated concept says there is nothing to draw and where its tasks

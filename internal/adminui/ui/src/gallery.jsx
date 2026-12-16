@@ -21,8 +21,10 @@ const withLayout = (s, slug, value) => ({ ...s, layouts: new Map(s.layouts).set(
 const gone = (map, slug) => new Map([...map].filter(([key]) => key !== slug))
 
 // Gallery is the grid of cards, in the order the list answers. into is the
-// way into a base — a function of its slug; the Map's by default.
-export function Gallery({ bundles, me, into = toMap }) {
+// way into a base — a function of its slug; the Map's by default. cover is
+// the Replay's: a card's still carries a cover — the base's sky under its
+// stars and three comets over them (graph3d/still.js, paintStill).
+export function Gallery({ bundles, me, into = toMap, cover = false }) {
   const cards = useMemo(() => cardsOf(bundles, me), [bundles, me])
   const [st, setSt] = useState({ reads: new Map(), layouts: new Map() })
   const queue = useRef(null)
@@ -123,7 +125,7 @@ export function Gallery({ bundles, me, into = toMap }) {
     <ul className="gallery" aria-label="Bases">
       {cards.map((card, index) => (
         <li key={card.slug}>
-          <Card card={card} index={index} watch={watch} onRetry={retry} read={st.reads.get(card.slug)} layout={st.layouts.get(card.slug)} into={into} />
+          <Card card={card} index={index} watch={watch} onRetry={retry} read={st.reads.get(card.slug)} layout={st.layouts.get(card.slug)} into={into} cover={cover} />
         </li>
       ))}
     </ul>
@@ -132,8 +134,9 @@ export function Gallery({ bundles, me, into = toMap }) {
 
 // Card is one base: the still, its name, its slug and its line. The whole
 // card is the way into the base — and a failed card is not a link, for a
-// button never stands inside one.
-export function Card({ card, index, watch, onRetry, read, layout, into = toMap }) {
+// button never stands inside one. With cover the still is a cover of the
+// base's own; without it, the Map's.
+export function Card({ card, index, watch, onRetry, read, layout, into = toMap, cover = false }) {
   const canvas = useRef(null)
   const angle = useRef(REST)
   const raf = useRef(0)
@@ -180,7 +183,7 @@ export function Card({ card, index, watch, onRetry, read, layout, into = toMap }
     }
     const m = model.current
     stillOf(positions, m.islands, m.radii, width, height, angle.current, m.screen)
-    paintStill(ctx, { nodes, ends: m.ends, screen: m.screen, fit: m.fit, width, height, dpr })
+    paintStill(ctx, { nodes, ends: m.ends, screen: m.screen, fit: m.fit, width, height, dpr, cover: cover ? card.slug : undefined })
   }
 
   // The canvas's bitmap follows its box; a change repaints. The dark scheme

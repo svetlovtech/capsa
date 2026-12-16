@@ -54,7 +54,7 @@ import { Row as JournalRow } from '../../src/journal.jsx'
 import { browseTo } from '../../src/reader.jsx'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
-import { ReplayFallback, figuresOf } from '../../src/replay.jsx'
+import { Caption, Controls, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
@@ -125,6 +125,12 @@ export function replayFallback(reason) {
 }
 export function replayFigures(frame) {
   return figuresOf(frame)
+}
+export function controls(props) {
+  return renderToString(createElement(Controls, { slug: 'notes', at: null, ...props })).replaceAll('<!-- -->', '')
+}
+export function caption(props) {
+  return renderToString(createElement(Caption, props)).replaceAll('<!-- -->', '')
 }
 `
 
@@ -271,6 +277,54 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(replay, /flushSync\(\(\) => setStamp\(\(n\) => n \+ 1\)\)/)
   assert.equal((replay.match(/setStamp\(/g) || []).length, 1, 'the stamp is asked for in announce alone')
   assert.match(replay, /if \(C\.inside\) \{\s*C\.again = true\s*return\s*\}/)
+  // The Replay's controls at the cinematic pace: three speeds — half the pace,
+  // the pace and four times it — each named by its events a second, and the
+  // window's length in words under them; «Follow» beside «Turn» on the engine.
+  const rpClock = { playing: false, k: -1, speed: 1, turning: false, followOn: false, prev() {}, next() {}, toggle() {}, turn() {}, setSpeed() {}, follow() {} }
+  const rpOnEngine = { reduced: false, engine: true, pressed: false, can: true, fit() {} }
+  const rpControls = bundle.controls({ clock: rpClock, events: new Array(53).fill(0), ...rpOnEngine })
+  assert.match(rpControls, /aria-pressed="false">Follow<\/button>/)
+  assert.ok(rpControls.indexOf('Fit</button>') < rpControls.indexOf('Follow</button>') && rpControls.indexOf('Follow</button>') < rpControls.indexOf('Turn</button>'), 'beside Turn')
+  assert.equal((rpControls.match(/type="radio"/g) || []).length, 3)
+  assert.match(rpControls, /one every two seconds/)
+  assert.match(rpControls, /4 a second/)
+  assert.doesNotMatch(rpControls, /8 a second|32 a second/)
+  assert.match(rpControls, /<p class="replay-length">The window plays in about a minute<\/p>/)
+  const rpMany = bundle.controls({ clock: { ...rpClock, speed: 33 }, events: new Array(2000).fill(0), ...rpOnEngine })
+  assert.match(rpMany, /16\.5 a second/)
+  assert.match(rpMany, /33 a second/)
+  assert.match(rpMany, /132 a second/)
+  assert.match(rpMany, /The window plays in about a minute/)
+  assert.match(bundle.controls({ clock: { ...rpClock, speed: 16.5 }, events: new Array(2000).fill(0), ...rpOnEngine }), /The window plays in two minutes/)
+  assert.match(bundle.controls({ clock: { ...rpClock, speed: 132 }, events: new Array(2000).fill(0), ...rpOnEngine }), /The window plays in a quarter of a minute/)
+  // Without the engine there is no «Follow» — nothing follows on the still's
+  // field — and under reduced motion neither «Follow» nor «Turn».
+  const rpStill = bundle.controls({ clock: rpClock, events: new Array(53).fill(0), reduced: false, engine: false, pressed: false, can: true, fit() {} })
+  assert.doesNotMatch(rpStill, /Follow|Fit/)
+  assert.match(rpStill, /Turn<\/button>/)
+  const rpCalm = bundle.controls({ clock: rpClock, events: new Array(53).fill(0), reduced: true, engine: true, pressed: false, can: true, fit() {} })
+  assert.doesNotMatch(rpCalm, /Follow|Turn/)
+  // The event in words over the stage: the kind, the concept's title or its
+  // path, the actor and the time — and at the end of the window the end.
+  // The words below are invented.
+  const rpEvents = [
+    { kind: 'write', star: 0, path: 'notes/a', actor: 0, at: '2026-12-01T10:00:00Z' },
+    { kind: 'search', mode: 'hybrid', results: 0, actor: 1, at: '2026-12-01T10:01:00Z' },
+  ]
+  const rpModel = { events: rpEvents, nodes: [{ path: 'notes/a', title: 'Getting started' }], actors: [{ name: 'alpha' }, { name: 'cli' }], born: new Int32Array([0]) }
+  const rpBorn = bundle.caption({ model: rpModel, k: 0, ended: false, counts: stepped.counts })
+  assert.match(rpBorn, /^<p class="replay-caption"><strong>Born<\/strong>/)
+  assert.match(rpBorn, /Getting started/)
+  assert.match(rpBorn, / · alpha · <time /)
+  const rpNoAnswer = bundle.caption({ model: rpModel, k: 1, ended: false, counts: stepped.counts })
+  assert.match(rpNoAnswer, /<strong>No answer<\/strong><span class="mono">word and vector · 0 answered<\/span> · cli · <time /)
+  assert.equal(bundle.caption({ model: rpModel, k: -1, ended: false, counts: stepped.counts }), '')
+  assert.equal(bundle.caption({ model: rpModel, k: 1, ended: true, counts: { writes: 1, searches: 2 } }), '<p class="replay-caption is-end">The end of the window · 2 events · 1 writes · 2 searches</p>')
+  // A query's text is on no event the Replay builds: the model reads the mode,
+  // the count and the hits of a logged search, and nothing else of its row.
+  assert.doesNotMatch(readFileSync(path.join(ui, 'src', 'replay-data.js'), 'utf8'), /q\.(query|text)\b/)
+  assert.doesNotMatch(replay, /e\.query|e\.text|q\.query/)
+
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A
   // layout that failed says «Not drawn» alone: a worker's message is not shown.

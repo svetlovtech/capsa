@@ -6,6 +6,7 @@
 // screen keeps the arrays and writes into them; a frame makes nothing.
 import { TAU, clamp } from './stars.js'
 import { VIEW_ELEVATION } from './graph3d/view.js'
+import { reach } from './graph3d/explore.js'
 
 export const OPEN = -1 // the frame the screen opens on: before the first event, the counters at zero
 export const TURN_MS = 240000 // a turn of the field at rest: four minutes
@@ -38,8 +39,101 @@ export function newEvents(n, comets = COMETS) {
     hit: { at: new Float64Array(n).fill(NEVER), rank: new Uint16Array(n), of: new Uint16Array(n) },
     centre: NEVER,
     lit: new Uint8Array(n),
+    // The newest event that has landed on each star: a landing a later one
+    // has outrun changes no star (landEvent).
+    landed: new Int32Array(n).fill(-1),
     stars: { seen: new Uint8Array(n), hollow: new Uint8Array(n), grow: new Float32Array(n), glow: new Float32Array(n), warm: new Float32Array(n) },
   }
+}
+
+// The pace of the Replay's clock: the window plays in about a minute. The
+// events a second are the greater of one and the count of the events over
+// sixty, rounded — fifty events play at one a second, two thousand at
+// thirty-three. A control offers half the pace, the pace and four times it;
+// the middle one is the default. The length of the window at a speed is said
+// in words, for the line under the control.
+export const MINUTE = 60
+export const paceOf = (n) => Math.max(1, Math.round(n / MINUTE))
+export const speedsOf = (n) => {
+  const pace = paceOf(n)
+  return [pace / 2, pace, pace * 4]
+}
+export const lengthOf = (n, speed) => (n > 0 && speed > 0 ? n / speed : 0)
+const COUNTS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const count = (n) => COUNTS[n] || String(n)
+
+// saidOf is a length in seconds as a line says it: the near minute's share,
+// about a minute, then whole minutes and hours in words.
+export function saidOf(seconds) {
+  if (!(seconds > 0)) return 'nothing to play'
+  if (seconds < 22.5) return 'a quarter of a minute'
+  if (seconds < 45) return 'half a minute'
+  if (seconds < 100) return 'about a minute'
+  if (seconds < 45 * MINUTE) return `${count(Math.round(seconds / MINUTE))} minutes`
+  const hours = Math.round(seconds / 3600)
+  return hours === 1 ? 'about an hour' : `${count(hours)} hours`
+}
+
+// nameOf is a speed as the control names it: by its events a second; under
+// one, as one event in so many seconds.
+export const nameOf = (speed) => (speed < 1 ? `one every ${count(Math.round(1 / speed))} seconds` : `${speed} a second`)
+
+// captionOf is an event in words, for the line over the stage: what happened
+// — born, written, deleted, searched, or no answer to a search; a row of the
+// feed that is none of these is named by its kind —, to what (a concept's
+// title, or its path; a search's mode in the console's words and how many it
+// answered) and by whom (an actor's name). The time is the event's own: the
+// page writes it. Identifiers alone — a query's text is on no event, and
+// nothing here reads one. i is the event's index in the window, born the
+// event each star is born at.
+// A search's mode as the Search page names its legs: the log's `fts` is the
+// word search, and the hybrid is both legs. A reranker's suffix (`+rerank`)
+// says who ordered the answer, not a leg: the words are the base mode's.
+const MODES = { fts: 'word', word: 'word', vector: 'vector', hybrid: 'word and vector' }
+const modeOf = (mode) => {
+  const asWritten = String(mode || '')
+  return MODES[asWritten.split('+')[0]] || asWritten
+}
+export function captionOf(model, e, i) {
+  const actor = e.actor >= 0 && model.actors ? model.actors[e.actor] : null
+  const who = actor ? actor.name : ''
+  if (e.kind === 'write' || e.kind === 'delete') {
+    const node = model.nodes ? model.nodes[e.star] : null
+    const born = model.born && i === model.born[e.star]
+    return { verb: e.kind === 'delete' ? 'Deleted' : born ? 'Born' : 'Written', what: (node && (node.title || node.path)) || e.path || '', who }
+  }
+  if (e.kind === 'search') return { verb: e.results ? 'Searched' : 'No answer', what: [modeOf(e.mode), `${e.results} answered`].filter(Boolean).join(' · '), who }
+  return { verb: e.feed || e.kind, what: e.path || '', who }
+}
+
+// endOf is the line at the end of the window, held while the last frame
+// stands: how many events were played, and the frame's searches and writes.
+export const endOf = (events, counts) => `The end of the window · ${events} events · ${counts.writes} writes · ${counts.searches} searches`
+
+// coreOf is the linked stars of a graph — those a line touches — by their
+// index: the ball the rest view frames, and what a camera following the
+// Replay's action frames when a search lands at the centre.
+export function coreOf(ends, n) {
+  const linked = new Uint8Array(n)
+  for (const [a, b] of ends || []) {
+    if (a < n) linked[a] = 1
+    if (b < n) linked[b] = 1
+  }
+  const out = []
+  for (let i = 0; i < n; i++) if (linked[i]) out.push(i)
+  return out
+}
+
+// followOf is what a camera following the action frames: a write's or a
+// delete's star with its one-hop neighbours over the lines — as a star opened
+// is framed —, and a search's the linked stars' ball. An event of another
+// kind (an import's row, a task's), a star that is not in the graph (has says
+// of it) and a search with no linked stars frame nothing.
+export function followOf(e, ends, core, has) {
+  if (!e) return null
+  if ((e.kind === 'write' || e.kind === 'delete') && has(e.star)) return reach(ends, e.star)
+  if (e.kind === 'search' && core.length) return core
+  return null
 }
 
 // A star's change after an event lands on it.
@@ -116,6 +210,45 @@ export function tailOf(p, x0, y0, x1, y1) {
 // pulseOf is how far the pulse at the centre has reached, t milliseconds
 // after a search landed there.
 export const pulseOf = (t) => PULSE_FROM + (PULSE_TO - PULSE_FROM) * clamp(t / PULSE_MS, 0, 1)
+
+// The cover's strokes: three comets over a still, the Replay's own mark on a
+// card of its gallery. Each leaves from above the field — where the actors'
+// ring stands on the stage — and is on its way to a star before the camera:
+// the stars are taken by their index, a sixth, a half and five sixths of the
+// way through them, the next before the camera where that one is not, so the
+// same still gives the same strokes. Their colours are the base's sky hue
+// turned by a third and by two thirds. Pure: the screen's places are read,
+// nothing is drawn. A still with no star before the camera has no stroke: its
+// end is left off the canvas.
+export const COVER = 3
+export const COVER_WAY = 0.8 // how far each comet has gone, as a share of its way
+export const COVER_HEAD = 2.4 // its head's radius on a card, in pixels
+export const COVER_LINE = 1.5 // its stroke's width on a card, in pixels; its alpha at the head is a comet's tail's
+const COVER_LIFT = [0.36, 0.46, 0.4] // each comet's start: this share of the height above its star …
+const COVER_SIDE = [-1, 1, -1] // … and this share of a tenth of the width beside it
+export function coverOf(screen, n, width, height, hue, out = null) {
+  const c = out || { from: new Float32Array(COVER * 2), to: new Float32Array(COVER * 2), hue: new Float32Array(COVER) }
+  for (let j = 0; j < COVER; j++) {
+    let i = Math.floor((n * (2 * j + 1)) / (2 * COVER))
+    for (let tries = 0; tries < n && !(screen[i * 4 + 3] > 0); tries++) i = (i + 1) % n
+    if (!(n > 0) || !(screen[i * 4 + 3] > 0)) {
+      c.to[2 * j] = -1
+      c.to[2 * j + 1] = -1
+      c.from[2 * j] = -1
+      c.from[2 * j + 1] = -1
+      c.hue[j] = hue
+      continue
+    }
+    const x = screen[i * 4]
+    const y = screen[i * 4 + 1]
+    c.to[2 * j] = x
+    c.to[2 * j + 1] = y
+    c.from[2 * j] = clamp(x + (COVER_SIDE[j] * width) / 10, 8, width - 8)
+    c.from[2 * j + 1] = clamp(y - height * COVER_LIFT[j], 9, height - 9)
+    c.hue[j] = (hue + 60 + (120 * j)) % 360
+  }
+  return c
+}
 
 // hitAt is the star under a point of the canvas, by the places the still
 // projected — four a star: x, y, the radius and the distance from the
