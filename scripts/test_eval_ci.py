@@ -67,12 +67,7 @@ class FilesTest(TestCase):
         self.assertTrue(gate["name"] and gate["decision"])
 
     def test_the_baseline_when_it_stands_names_the_gate_s_set_and_model(self):
-        path = ROOT / BASELINE
-        if not path.exists():
-            self.skipTest(
-                "the baseline is made by the job and committed after its first run"
-            )
-        baseline = json.loads(path.read_text(encoding="utf-8"))
+        baseline = json.loads((ROOT / BASELINE).read_text(encoding="utf-8"))
         head = baseline["baseline"]
         self.assertEqual((head["set"], head["arm"]), (SET, MODE))
         self.assertEqual(
