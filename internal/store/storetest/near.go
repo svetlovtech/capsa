@@ -26,6 +26,7 @@ func Near(t *testing.T, factory Factory) {
 	}
 	t.Run("a delete takes the edges of both ends", func(t *testing.T) { nearDeleteTakesEdges(t, factory(t)) })
 	t.Run("a mean of vectors that cancel is no key", func(t *testing.T) { nearCancelledMeanIsNoKey(t, factory(t)) })
+	t.Run("a key of a component float4 cannot square is a key", func(t *testing.T) { nearTinyComponentIsAKey(t, factory(t)) })
 }
 
 // nearAsksPastItsOwnChunks: a concept's own chunks come first in its search, so the search asks for its own chunk
@@ -326,4 +327,28 @@ func nearCancelledMeanIsNoKey(t *testing.T, r store.Store) {
 	// A concept whose mean cancels is made with no edge of its own, and is a neighbour by its best chunk.
 	assert.Equal(t, "cancel", edges[1].Path)
 	assert.InDelta(t, nearCos, edges[1].Score, 1e-5)
+}
+
+// nearTinyComponentIsAKey: a key is asked whether it is the zero vector by the sum of its squares, in double
+// precision. In float4 the square of a component this small underflows, and the server refused the statement —
+// SQLSTATE 22003 — so the pass stopped for every concept of the page. The key keeps its direction.
+func nearTinyComponentIsAKey(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "near")
+	seedNearThree(t, r, b)
+	k := chunkedWrite(t, r, b, "k", "k", &store.WriteOptions{}, "k")
+	key := axisVector(0)
+	key[1] = 1e-25
+	seedVectorsOf(t, r, k.ID, k.Version, modelNear, key)
+
+	made, _, err := r.NearPass(ctx, modelNear, "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, 4, made)
+	edges, pending, err := r.NearOf(ctx, k.ID, modelNear, 0)
+	require.NoError(t, err)
+	assert.False(t, pending)
+	require.Len(t, edges, 3)
+	assert.Equal(t, "a", edges[0].Path)
+	assert.InDelta(t, 1, edges[0].Score, 1e-6)
 }

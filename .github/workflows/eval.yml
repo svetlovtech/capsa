@@ -1,0 +1,161 @@
+# The public set asked of the search, and the gate of the tree. SciFact is
+# built from the archive scripts/public_benchmark.py pins — a fixed part of it:
+# every question with the documents it judges, the other documents by a seed —
+# imported and asked of the vector search under an open model — an Ollama in
+# the runner, no paid provider and no key — and `capsa eval compare --gate`
+# sets the run against the baseline under eval/: a drop of recall is a red
+# check. The job runs on a pull request that changes what can move a recall, on
+# a push to main on the same paths and every night (the cron is UTC: 02:17),
+# and by hand: a dispatch with `write-baseline` makes the baseline again — an
+# artifact to commit — and one with `models` measures candidates, the recall of
+# each and its minutes, asking no gate. The gate is the CLI's own: nothing else
+# is judged here. Every step's seconds are in the job's summary
+# (scripts/eval_ci.py).
+name: Eval
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/eval.yml
+      - scripts/eval_ci.py
+      - scripts/public_benchmark.py
+      - scripts/eval_split.py
+      - eval/**
+      - cmd/capsa/eval*.go
+      - internal/eval/**
+      - internal/store/**
+      - internal/service/**
+      - internal/embed/**
+      - okf/**
+      - config.go
+      - Dockerfile.db
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/eval.yml
+      - scripts/eval_ci.py
+      - scripts/public_benchmark.py
+      - scripts/eval_split.py
+      - eval/**
+      - cmd/capsa/eval*.go
+      - internal/eval/**
+      - internal/store/**
+      - internal/service/**
+      - internal/embed/**
+      - okf/**
+      - config.go
+      - Dockerfile.db
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      write-baseline:
+        description: Run the set and write the baseline as an artifact instead of judging the run
+        type: boolean
+        default: false
+      note:
+        description: With write-baseline, the baseline's note — why this model and not another, the noise measured and the bound taken
+        type: string
+        default: ""
+      models:
+        description: Candidates to measure, apart by spaces (a model of Ollama's library); no gate is asked
+        type: string
+        default: ""
+
+# Nothing is granted by default: the job declares what it needs.
+permissions: {}
+
+concurrency:
+  # The candidates' measure is a group of its own: it is long, and it neither cancels a run that judges nor is
+  # cancelled by one.
+  group: eval-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && inputs.models != '' && '-candidates' || '' }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Eval — SciFact on the vector search
+    runs-on: ubuntu-latest
+    # Sixty minutes for a run that judges; a dispatch that measures candidates asks each of them in turn.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 150 || 60 }}
+    permissions:
+      contents: read
+    services:
+      ollama:
+        # Ollama 0.40.22. Its digest on Docker Hub, looked up on 2026-12-16:
+        # sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
+        image: ollama/ollama:0.40.22
+        ports:
+          - 11434:11434
+    env:
+      CAPSA_EMBEDDINGS_BASE_URL: http://127.0.0.1:11434/v1
+      # The model of the gate, an open one served by the Ollama above: the
+      # smallest of the candidates measured whose context takes the set's
+      # chunks whole (a smaller one cuts every chunk). The baseline under
+      # eval/baselines/ names it; its note is the dispatch's, and says why
+      # this model and not another.
+      # Its width is the model's own (scripts/eval_ci.py asks Ollama for it):
+      # the client's default is another model's.
+      CAPSA_EMBEDDINGS_MODEL: nomic-embed-text
+      # A batch of sixty-four texts on a runner's CPU is slower than on a
+      # server's: the client's timeout is the job's, not a server's.
+      CAPSA_EMBEDDINGS_TIMEOUT_SECONDS: "120"
+      # The database image, as docker-compose.yml pins it: by its digest,
+      # never a moving tag. The job starts it with the command the compose
+      # file gives (scripts/eval_ci.py).
+      EVAL_PG_IMAGE: ghcr.io/svetlovtech/capsa-pg@sha256:c1b6c601b1d5aa64476d9f9f439f26125406e117710986ec35f267a2dbab3add
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build capsa
+        run: |
+          go build -o /tmp/capsa ./cmd/capsa
+          /tmp/capsa version
+
+      # The candidates, by a dispatch alone: the recall of each on the set and
+      # its minutes, printed and summarized; no gate is asked and nothing is
+      # judged. Through env, never inline in run: the list is a stranger's text.
+      - name: The candidates measured
+        if: github.event_name == 'workflow_dispatch' && inputs.models != ''
+        env:
+          CAPSA_BIN: /tmp/capsa
+          MODELS: ${{ inputs.models }}
+        run: |
+          read -r -a models <<< "$MODELS"
+          python3 scripts/eval_ci.py measure "${models[@]}"
+
+      # The baseline is made by the job itself: the run's document with its
+      # header — the set, the model, the day, the runner, the job's time and
+      # the bound's reason — kept as an artifact for a person to read and to
+      # commit. The job has the contents to read alone: it pushes nothing. The
+      # runner is named for the header from a step's env: a job's does not know
+      # the runner context.
+      - name: The set asked, the baseline written
+        if: github.event_name == 'workflow_dispatch' && inputs.models == '' && inputs.write-baseline
+        env:
+          CAPSA_BIN: /tmp/capsa
+          NOTE: ${{ inputs.note }}
+          RUNNER_LABEL: ${{ runner.os }} ${{ runner.arch }}
+        run: python3 scripts/eval_ci.py baseline --note "$NOTE"
+
+      - name: Keep the baseline
+        if: github.event_name == 'workflow_dispatch' && inputs.models == '' && inputs.write-baseline
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-baseline
+          path: eval/baselines/
+          retention-days: 14
+
+      # The gate: the run of the head against the baseline, by the CLI's own
+      # `compare --gate`. Its exit code is the job's.
+      - name: The set asked, the gate judged
+        if: github.event_name != 'workflow_dispatch' || (inputs.models == '' && !inputs.write-baseline)
+        env:
+          CAPSA_BIN: /tmp/capsa
+        run: python3 scripts/eval_ci.py gate
