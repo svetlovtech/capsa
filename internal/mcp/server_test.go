@@ -414,9 +414,10 @@ func TestMemoryTools(t *testing.T) {
 	require.Len(t, hits, 1)
 	hit := hits[0].(map[string]any)
 	assert.Equal(t, "hosts/contabo-main", hit[keyPath])
-	for _, key := range []string{keyBundle, keyPath, keyType, keyTitle, keyStatus, "trust_tier", "heading", "text", "score", keyVersion} {
+	for _, key := range []string{keyBundle, keyPath, keyType, keyTitle, keyStatus, "trust_tier", "heading", "score", keyVersion} {
 		assert.Contains(t, hit, key, "a hit carries %s", key)
 	}
+	assert.NotContains(t, hit, fieldText, "the passage comes when fields names it")
 	// One object, two serializations: the text is the compact JSON of
 	// structuredContent — what OpenCode's Code Mode hands the model's code.
 	env, text := e.call(toolMemorySearch, `{"query":"порт","bundle":"ops"}`)
@@ -641,13 +642,15 @@ func TestSearchFields(t *testing.T) {
 	assert.Equal(t, string(svcRaw), string(raw))
 	assert.Contains(t, string(raw), `"stale":false`)
 
-	full := e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8}`)
+	// Every key named is the whole hit; named none is the listing (TestSearchAnswersListing).
+	every := `,"fields":["` + strings.Join(hitKeys, `","`) + `"]`
+	full := e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8`+every+`}`)
 	fullText := compact(t, full)
 	require.Len(t, full["hits"].([]any), 8)
 	assert.Contains(t, fullText, `"description":"note 000"`, "every key by default")
 	// A hit on the wire is the service's hit, every key and value: the SDK encodes the object itself
 	// (its keys sorted).
-	env2, rawAnswer := e.call(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":1}`)
+	env2, rawAnswer := e.call(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":1`+every+`}`)
 	var first struct {
 		Hits []json.RawMessage `json:"hits"`
 	}
@@ -711,7 +714,7 @@ func TestSearchFields(t *testing.T) {
 	assert.NotEmpty(t, cut["hits"].([]any))
 	// With fewer bytes per hit, more hits fit than with every key.
 	fullCut := te.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8}`)
-	t.Logf("memory_search under a 900-byte budget, 8 hits asked: every key %d hits (%d B, truncated %v); path+text %d hits (%d B)",
+	t.Logf("memory_search under a 900-byte budget, 8 hits asked: the listing %d hits (%d B, truncated %v); path+text %d hits (%d B)",
 		len(fullCut["hits"].([]any)), len(compact(t, fullCut)), fullCut["truncated"] == true, len(cut["hits"].([]any)), len(compact(t, cut)))
 	assert.LessOrEqual(t, len(fullCut["hits"].([]any)), len(cut["hits"].([]any)), "a projection lets more hits fit the budget")
 }
@@ -861,10 +864,10 @@ func TestByteBudget(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","prefix":"other","cursor":`+js(cursor)+`}`), "another listing")
 	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","cursor":"not-a-cursor"}`), "another listing")
 
-	// A search over the long file: five chunks, too much for the budget. The texts are shortened first,
-	// every hit kept; when even the metadata of five hits does not fit, hits go from the end and the
-	// answer says how many.
-	search := e.must(toolMemorySearch, `{"query":"line with quotes","bundle":"ops","limit":5}`)
+	// A search over the long file with every key named: five chunks, too much for the budget. The texts are
+	// shortened first, every hit kept; when even the metadata of five hits does not fit, hits go from the
+	// end and the answer says how many.
+	search := e.must(toolMemorySearch, `{"query":"line with quotes","bundle":"ops","limit":5,"fields":["`+strings.Join(hitKeys, `","`)+`"]}`)
 	assert.Equal(t, true, search["truncated"])
 	assert.LessOrEqual(e.t, len(compact(t, search)), 700, "the answer is within the budget")
 	assert.Positive(t, search["hits_dropped"])
