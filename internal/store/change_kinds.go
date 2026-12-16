@@ -10,7 +10,7 @@ const (
 	ActionConceptEdit      = "concept.edit"
 	ActionConceptDeprecate = "concept.deprecate"
 	ActionConceptDelete    = "concept.delete"
-	ActionConceptRestore = "concept.restore"
+	ActionConceptRestore   = "concept.restore"
 
 	ActionTaskCreate   = "task.create"
 	ActionTaskClaim    = "task.claim"
