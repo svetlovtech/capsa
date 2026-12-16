@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+from datetime import datetime, timezone
 import urllib.request
 from pathlib import Path
 
@@ -34,6 +35,8 @@ GATE = Path("eval/gates") / f"ci-{SET}.json"
 BASELINE = Path("eval/baselines") / f"{SET}-vector.json"
 MODE = "vector"
 DB = "capsa"
+# The workflow this script is the job of: its name as `gh run list` takes it.
+WORKFLOW = "eval.yml"
 # The three extensions are created at the first start of an empty data directory; pg_textsearch must be
 # preloaded before a server can create it, so the line goes on the server's command line.
 PG_INIT = (
@@ -428,6 +431,99 @@ def header(report, note, wide, heard):
     }
 
 
+# A run that judges keeps its verdict — the gate's word on the head, its model, its figures and its day — as the
+# artifact a pull request's check reads when the job stands over ten minutes and moves to the night: the artifact's
+# name, the document's name in it, and how long a verdict stands (a day and two hours: the cron's hour may slip).
+VERDICT_ARTIFACT = "eval-verdict"
+VERDICT_FILE = "verdict.json"
+NIGHT_SECONDS = 26 * 3600
+
+
+def verdict(report, model, code, comparison):
+    """What a run that judged keeps: a gate's figures under its model and its day, never the benchmark's."""
+    return {
+        "schema": 1,
+        "verdict": "green" if code == 0 else "red",
+        "head": os.environ.get("GITHUB_SHA", ""),
+        "model": model,
+        "at": report["at"],
+        "figures": figures(report),
+        "drop_questions": comparison["holdout"]["gate"]["drop_questions"]
+        if comparison
+        else None,
+        "ranks_moved": comparison["holdout"]["rank_changed"] if comparison else None,
+        "job_seconds": round(sum(seconds for _, seconds in steps)),
+    }
+
+
+def night(work, now=None):
+    """The last night's verdict, as a pull request's check reads it: the newest of the workflow's finished runs
+    that kept one. Exits 0 when it is green and younger than a night, 1 when it is red or stale, and 3 when none
+    stands — the pull request then asks the set itself. The workflow's runs are read with the job's own token,
+    which reads and pushes nothing."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        sys.exit("GH_TOKEN names the job's token, which reads the workflow's artifacts")
+    env = dict(os.environ, GH_TOKEN=token)
+    listing = subprocess.run(
+        [
+            "gh",
+            "run",
+            "list",
+            "--workflow",
+            WORKFLOW,
+            "--status",
+            "completed",
+            "--limit",
+            "20",
+            "--json",
+            "databaseId,event",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    for run in json.loads(listing.stdout):
+        if run["event"] == "pull_request":
+            continue
+        into = work / "night" / str(run["databaseId"])
+        taken = subprocess.run(
+            [
+                "gh",
+                "run",
+                "download",
+                str(run["databaseId"]),
+                "-n",
+                VERDICT_ARTIFACT,
+                "-D",
+                str(into),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if taken.returncode != 0:
+            # A run that kept no verdict: a candidate measured, a baseline written.
+            continue
+        document = json.loads((into / VERDICT_FILE).read_text(encoding="utf-8"))
+        then = datetime.fromisoformat(document["at"].replace("Z", "+00:00"))
+        age = ((now or datetime.now(timezone.utc)) - then).total_seconds()
+        stood = document["verdict"] == "green" and age <= NIGHT_SECONDS
+        print(
+            f"== the last verdict of a night: {document['verdict']} on {document['head'][:8]} under "
+            f"{document['model']} ({document['figures']}); {age / 3600:.1f} hours old — "
+            + ("it stands" if stood else "it does not stand"),
+            flush=True,
+        )
+        sys.exit(0 if stood else 1)
+    print(
+        "== no verdict of a night stands: the pull request asks the set itself",
+        flush=True,
+    )
+    sys.exit(3)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -448,6 +544,15 @@ def main():
         default="",
         help="the bound's reason: the noise measured and the bound taken",
     )
+    dark = commands.add_parser(
+        "night", help="the last night's verdict, as a pull request's check reads it"
+    )
+    dark.add_argument(
+        "--work",
+        type=Path,
+        default=Path(tempfile.gettempdir()) / "capsa-eval-ci",
+        help="where the verdicts are downloaded",
+    )
     for command in (candidates, gate, base):
         command.add_argument(
             "--bin",
@@ -461,8 +566,11 @@ def main():
             help="where the set and the runs are written (the set's archive is kept there)",
         )
     args = parser.parse_args()
-    capsa, work = args.bin, args.work
+    work = args.work
     work.mkdir(parents=True, exist_ok=True)
+    if args.command == "night":
+        night(work)
+    capsa = args.bin
 
     began = time.monotonic()
     db = Database.start(os.environ.get("EVAL_PG_IMAGE"))
@@ -560,8 +668,11 @@ def main():
             )
             print(f"== the baseline written: {BASELINE}")
             return
-        _, code = compare(capsa, env, BASELINE, work / "out" / model / "last.json")
+        comparison, code = compare(capsa, env, BASELINE, work / "out" / model / "last.json")
         summary(f"{SET} asked of the {MODE} search ({model})")
+        kept = Path(tempfile.gettempdir()) / "capsa-eval-verdict.json"
+        kept.write_text(json.dumps(verdict(report, model, code, comparison), indent=2) + "\n", encoding="utf-8")
+        print(f"== the verdict kept: {kept}")
         sys.exit(code)
     finally:
         db.close()
