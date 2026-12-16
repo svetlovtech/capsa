@@ -81,6 +81,15 @@ var (
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
+	// linksTool is memory_links: the graph's door, beside memory_get — what is linked to a concept, by
+	// title and id, both ways.
+	linksTool = &gomcp.Tool{
+		Name: "memory_links",
+		Description: "To walk the graph, list what is linked to a concept, by title and id, both ways: the links that leave it, then those that reach it, each with its kind; direction keeps one way. " +
+			"One hop alone, no content — memory_get reads a linked one. Follow next_cursor.",
+		Annotations: &readOnly,
+		InputSchema: json.RawMessage(linksSchema),
+	}
 	listTool = &gomcp.Tool{
 		Name: "memory_list",
 		Description: "To see what a folder holds, list a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps the named keys. " +
@@ -343,12 +352,14 @@ type nearEdgeView struct {
 	Score float32 `json:"score"`
 }
 
-// neighborView is a concept one link away: its path, the link's kind, and
-// whether the link leaves this concept (out true) or enters it.
+// neighborView is a concept one link away: its path, title and type, the link's kind, and whether the
+// link leaves this concept (out true) or enters it.
 type neighborView struct {
-	Path string `json:"path"`
-	Kind string `json:"kind"`
-	Out  bool   `json:"out"`
+	Path  string `json:"path"`
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	Kind  string `json:"kind"`
+	Out   bool   `json:"out"`
 }
 
 // newView is viewOf's value behind a pointer, for window.
@@ -361,7 +372,7 @@ func newView(v *service.ConceptView) *conceptOutput {
 func viewOf(v *service.ConceptView) conceptOutput {
 	neighbors := make([]neighborView, 0, len(v.Neighbors))
 	for _, n := range v.Neighbors {
-		neighbors = append(neighbors, neighborView{Path: n.Path, Kind: n.Kind, Out: n.Out})
+		neighbors = append(neighbors, neighborView{Path: n.Path, Title: titleOf(n.Title, n.Path), Type: n.Type, Kind: n.Kind, Out: n.Out})
 	}
 	if v.Neighbors == nil {
 		neighbors = nil
