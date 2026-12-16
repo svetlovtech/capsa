@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -332,23 +333,67 @@ func (f *fileLint) whole() {
 
 // datedRecords reports a date of record that is later than now (OKF-W025): the `at` of the `generated` event and of a
 // `verified` event (§5.2), and a source's last_modified (§5.1). stale_after is a bound and not a record: a future one is a
-// fresh concept, and OKF-I005 reads it. A timestamp of another form is OKF-W002's alone.
+// fresh concept, and OKF-I005 reads it. A timestamp of another form is OKF-W002's alone. An alias is read as the
+// consumer reads it — the event, the list or the date it stands for —, and the finding is on the alias-use line.
 func (l *linter) datedRecords(d *fileDoc) {
 	_, gv := d.key("generated")
-	l.recordDate(d, "generated.at", "§5.2", sub(gv, "at"), d.keyLine("generated"))
+	l.recordDate(d, "generated.at", "§5.2", datedValue(gv).field("at"))
 	_, vv := d.key("verified")
-	for i, item := range items(vv) {
-		l.recordDate(d, fmt.Sprintf("verified[%d].at", i), "§5.2", sub(item, "at"), d.fileLine(item))
+	for i, item := range datedValue(vv).entries() {
+		l.recordDate(d, fmt.Sprintf("verified[%d].at", i), "§5.2", item.field("at"))
 	}
 	_, sv := d.key("sources")
-	for i, item := range items(sv) {
-		l.recordDate(d, fmt.Sprintf("sources[%d].last_modified", i), "§5.1", sub(item, "last_modified"), d.fileLine(item))
+	for i, item := range datedValue(sv).entries() {
+		l.recordDate(d, fmt.Sprintf("sources[%d].last_modified", i), "§5.1", item.field("last_modified"))
 	}
 }
 
-// recordDate reports one date of record that is later than now, on the line it is written on; section is the part of
-// the spec the field comes from.
-func (l *linter) recordDate(d *fileDoc, field, section string, n *yaml.Node, fallback int) {
+// dated is a value on the way to a date of record: node is the value as the consumer reads it — an alias is the
+// node it stands for —, and alias is the file line of the first alias met on the way, 0 when the value is written
+// in place.
+type dated struct {
+	node  *yaml.Node
+	alias int
+}
+
+// datedValue makes a node of the frontmatter a dated one: an alias is followed to the node it stands for.
+func datedValue(n *yaml.Node) dated {
+	v := dated{node: n}
+	for v.node != nil && v.node.Kind == yaml.AliasNode {
+		if v.alias == 0 {
+			v.alias = v.node.Line + 1 // the file line of the block's node (fileLine)
+		}
+		v.node = v.node.Alias
+	}
+	return v
+}
+
+// under is n below v: the first alias on the way is v's own when v came through one, else n's.
+func (v dated) under(n *yaml.Node) dated {
+	w := datedValue(n)
+	if v.alias != 0 {
+		w.alias = v.alias
+	}
+	return w
+}
+
+// field is the value of key k under a mapping.
+func (v dated) field(k string) dated { return v.under(sub(v.node, k)) }
+
+// entries lists the entries of a list value, each under v.
+func (v dated) entries() []dated {
+	ns := items(v.node)
+	out := make([]dated, len(ns))
+	for i, n := range ns {
+		out[i] = v.under(n)
+	}
+	return out
+}
+
+// recordDate reports one date of record that is later than now, on the line it is written on — the line of the
+// alias when the date is reached through one; section is the part of the spec the field comes from.
+func (l *linter) recordDate(d *fileDoc, field, section string, v dated) {
+	n := v.node
 	if n == nil || !timestampOK(n) {
 		return
 	}
@@ -356,7 +401,11 @@ func (l *linter) recordDate(d *fileDoc, field, section string, n *yaml.Node, fal
 	if !ok || !laterThanNow(t, n.Value, l.now) {
 		return
 	}
-	l.emitf("OKF-W025", d.path, nodeLine(d, n, fallback), "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (%s)", field, n.Value, l.now.Format("2006-01-02"), section)
+	line := v.alias
+	if line == 0 {
+		line = d.fileLine(n)
+	}
+	l.emitf("OKF-W025", d.path, line, "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (%s)", field, n.Value, l.now.Format("2006-01-02"), section)
 }
 
 // laterThanNow tells whether a date of record is later than now. A date-time is an instant. A full-date is a day that the
@@ -369,14 +418,23 @@ func laterThanNow(t time.Time, asWritten string, now time.Time) bool {
 	return t.After(now)
 }
 
+// alikeSays is what two headings alike cost a reader; it ends every message of OKF-W026.
+const alikeSays = ": a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)"
+
 // alikeHeadings reports every heading whose text a heading before it in the body already has (OKF-W026): the first of
-// alike headings stands, and a link's anchor and memory_get's section read the others ambiguously.
+// alike headings stands, and a link's anchor and memory_get's section read the others ambiguously. A heading that
+// looks like a secret is never quoted — a message that copied it would carry a key into a report (CAPSA-W007 names
+// the line and the kind alone) —: the finding names the two lines and the heading's length.
 func (l *linter) alikeHeadings(d *fileDoc, sc *bodyScan) {
 	first := map[string]int{}
 	for _, h := range sc.headings {
 		k := strings.ToLower(strings.Join(strings.Fields(h.text), " "))
 		if line, ok := first[k]; ok {
-			l.emitf("OKF-W026", d.path, h.line, "the heading %q is already on line %d: a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)", h.text, line)
+			if secretAt(h.text) != "" {
+				l.emitf("OKF-W026", d.path, h.line, "a heading that looks like a secret, %d characters, on line %d is already on line %d"+alikeSays, utf8.RuneCountInString(h.text), h.line, line)
+			} else {
+				l.emitf("OKF-W026", d.path, h.line, "the heading %q is already on line %d"+alikeSays, h.text, line)
+			}
 			continue
 		}
 		first[k] = h.line
