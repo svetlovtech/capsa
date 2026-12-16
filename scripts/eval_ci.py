@@ -69,8 +69,11 @@ def summary(title):
         )
 
 
-def run(args, env=None, stdout=subprocess.DEVNULL):
-    return subprocess.run(args, check=True, env=env, stdout=stdout).returncode
+def run(args, env=None, stdin_text=None):
+    """A command the job stands or falls with: its output is the job's log."""
+    return subprocess.run(
+        args, check=True, env=env, input=stdin_text, text=True
+    ).returncode
 
 
 def free_port():
@@ -160,6 +163,24 @@ class Database:
                 ]
             )
             run(["docker", "exec", self.container, "createdb", "-U", "capsa", DB])
+            # The extensions were created in the first database alone: a fresh one gets them again.
+            run(
+                [
+                    "docker",
+                    "exec",
+                    "-i",
+                    self.container,
+                    "psql",
+                    "-U",
+                    "capsa",
+                    "-d",
+                    DB,
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-q",
+                ],
+                stdin_text=PG_INIT,
+            )
 
     def close(self):
         if self.container:
@@ -350,9 +371,14 @@ def main():
                 began = time.monotonic()
                 doctor(capsa, env)
                 step(f"doctor ({model})", time.monotonic() - began)
-                print(
-                    f"== {model}: {figures(ask(capsa, env, work, model))}", flush=True
-                )
+                try:
+                    report = ask(capsa, env, work, model)
+                except subprocess.CalledProcessError as err:
+                    # The provider's refusal is a measure too: a model that cannot take the set's
+                    # chunks whole is no candidate. The next one is asked on a fresh database.
+                    print(f"== {model}: the run failed ({err.returncode})", flush=True)
+                    continue
+                print(f"== {model}: {figures(report)}", flush=True)
             summary(f"The candidates on {SET}")
             return
 
