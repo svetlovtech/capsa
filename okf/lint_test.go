@@ -654,7 +654,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 56)
+	require.Len(t, rules, 59)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)
@@ -750,4 +750,131 @@ func requireCaseSensitive(t *testing.T) {
 	if string(text) == "upper" {
 		t.Skip("two files cannot differ by case alone on this filesystem: the second replaced the first")
 	}
+}
+
+// lintOne lints one file through LintContent and lists the findings of one rule, as "line: message".
+func lintOne(t *testing.T, content, rule string) []string {
+	t.Helper()
+	var out []string
+	for _, f := range LintContent("concepts/one", "concepts", []byte(content), LintOptions{Now: lintNow}) {
+		if f.Rule == rule {
+			out = append(out, strconv.Itoa(f.Line)+": "+f.Message)
+		}
+	}
+	return out
+}
+
+// laterSays is the end of a date's message.
+const laterSays = ", later than now (2026-12-02): a clock ahead, a year mistyped, or a record that was not made (§5.2)"
+
+// datedFM is a concept whose generated and verified events share one `at`: generated on line 5, verified on line 6.
+func datedFM(at string) string {
+	return "type: Fact\ntitle: A dated fact\ndescription: When it was made.\n" +
+		"generated: { by: human:alice, at: " + at + " }\nverified: { by: human:bob, at: " + at + " }\n"
+}
+
+// A date of record in the future (OKF-W025) is read against Now, never against the wall clock.
+func TestLintDateIntheFuture(t *testing.T) {
+	cases := []struct {
+		name string
+		fm   string
+		want []string
+	}{
+		{name: "dated now", fm: datedFM(`"2026-12-02T12:00:00Z"`)},
+		{name: "a second before now", fm: datedFM(`"2026-12-02T11:59:59Z"`)},
+		{name: "a second after now", fm: datedFM(`"2026-12-02T12:00:01Z"`),
+			want: []string{"5: generated.at is 2026-12-02T12:00:01Z" + laterSays, "6: verified[0].at is 2026-12-02T12:00:01Z" + laterSays}},
+		{name: "the day of now, a full-date", fm: datedFM(`2026-12-02`)},
+		{name: "tomorrow, a full-date: a day is given its whole length", fm: datedFM(`2026-12-03`)},
+		{name: "two days ahead, a full-date", fm: datedFM(`2026-12-04`),
+			want: []string{"5: generated.at is 2026-12-04" + laterSays, "6: verified[0].at is 2026-12-04" + laterSays}},
+		{name: "another offset, the same instant as now", fm: datedFM(`"2026-12-02T15:00:00+03:00"`)},
+		{name: "of another form: OKF-W002's alone", fm: datedFM(`June the first`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, lintOne(t, concept(tc.fm, "# A dated fact\n\nWhen it was made.\n"), "OKF-W025"))
+		})
+	}
+	t.Run("of another form is OKF-W002's", func(t *testing.T) {
+		assert.Len(t, lintOne(t, concept(datedFM(`June the first`), "# A dated fact\n\nWhen it was made.\n"), "OKF-W002"), 2)
+	})
+}
+
+// stale_after is a bound, not a record: one ahead is a fresh concept, and neither OKF-W025 nor OKF-I005 speaks of it.
+func TestLintStaleAfterAheadIsNoRecord(t *testing.T) {
+	content := concept(cleanFM+"stale_after: 2999-01-01\n", "# Deploy\n\nRun the playbook.\n")
+	assert.Empty(t, lintOne(t, content, "OKF-W025"))
+	assert.Empty(t, lintOne(t, content, "OKF-I005"))
+}
+
+// A source's last_modified is a date of record too, reported on its own line.
+func TestLintDateIntheFutureSource(t *testing.T) {
+	content := concept("type: Fact\ntitle: A sourced fact\ndescription: Where it came from.\nsources:\n  - id: s1\n    resource: https://example.com/a\n    last_modified: 2030-01-05\n", "# A sourced fact\n\nA claim.\n")
+	assert.Equal(t, []string{"8: sources[0].last_modified is 2030-01-05" + laterSays}, lintOne(t, content, "OKF-W025"))
+}
+
+// Two headings of one body with the same text (OKF-W026): the second and every one after are reported, the first stands,
+// and a code fence hides its lines. The body starts on line 6.
+func TestLintHeadingsAlike(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "unique", body: "# Parts\n\n## Steps\n\nDo it.\n\n## Checks\n\nLook.\n"},
+		{name: "alike inside a code fence", body: "# Parts\n\n```text\n## Same\n## Same\n```\n\n## Real\n\nText.\n"},
+		{name: "alike, one case apart, with more spaces", body: "# Parts\n\n## Steps\n\nDo it.\n\n##   steps\n\nAgain.\n\n## Steps\n\nOnce more.\n",
+			want: []string{"12: the heading \"steps\" is already on line 8: a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)",
+				"16: the heading \"Steps\" is already on line 8: a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, lintOne(t, concept("type: Fact\ntitle: Parts of a fact\ndescription: The parts.\n", tc.body), "OKF-W026"))
+		})
+	}
+}
+
+// A document too long (CAPSA-I019) is over the bound, never at it. The heading is four words of the body.
+func TestLintDocumentLong(t *testing.T) {
+	const heading = "# A long fact\n\n"
+	words := func(n int) string { return strings.TrimSpace(strings.Repeat("word ", n)) }
+	cases := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "one word under the bound", body: words(longDocumentWords - 5)},
+		{name: "at the bound", body: words(longDocumentWords - 4)},
+		{name: "one word over the bound", body: words(longDocumentWords - 3),
+			want: []string{"6: the body is 401 words, over the 400 a document is given: split it in concepts that each hold one thing, linked"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, lintOne(t, concept("type: Fact\ntitle: A long fact\ndescription: Long.\n", heading+tc.body+"\n"), "CAPSA-I019"))
+		})
+	}
+}
+
+// A conformant bundle lints to zero errors with every rule on: the smoke fixtures.
+func TestLintSmokeFixturesAreConformant(t *testing.T) {
+	b, err := ScanBundle(filepath.Join("..", "testdata", "smoke"))
+	require.NoError(t, err)
+	rep, err := LintBundle(b, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	assert.Zero(t, rep.Errors, "conformant")
+}
+
+// The public corpus (svetlovtech/capsa-eval) lints to zero errors with every rule on; OKF_EVAL_CORPUS names its bundle,
+// and without it the test skips on purpose: the material is not in the tree.
+func TestLintPublicCorpusConformant(t *testing.T) {
+	root := os.Getenv("OKF_EVAL_CORPUS")
+	if root == "" {
+		t.Skip("OKF_EVAL_CORPUS names no bundle")
+	}
+	b, err := ScanBundleWith(root, ScanBundleOptions{Lenient: true})
+	require.NoError(t, err)
+	rep, err := LintBundle(b, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	assert.Zero(t, rep.Errors, "conformant")
 }

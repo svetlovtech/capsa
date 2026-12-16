@@ -124,6 +124,10 @@ var registry = []Rule{
 		Description: "An Attested Computation has neither a computation path nor a fenced block in its Computation section."},
 	{ID: "OKF-W024", Name: "superseded-by-loop", Severity: SeverityWarning, Section: sectionStatus,
 		Description: "superseded_by names the concept itself, or a chain of superseded_by that closes on itself: a consumer that follows it finds no replacement."},
+	{ID: "OKF-W025", Name: "date-in-the-future", Severity: SeverityWarning, Section: "§5.1, §5.2",
+		Description: "generated.at, a verified event's at or a source's last_modified is later than now. stale_after, a bound, is never reported."},
+	{ID: "OKF-W026", Name: "heading-duplicate", Severity: SeverityWarning, Section: sectionBody,
+		Description: "Two headings of one body have the same text: a link's anchor and memory_get's section cannot tell them apart."},
 	{ID: "OKF-I001", Name: "title-missing", Severity: SeverityInfo, Section: "§4.1",
 		Description: "No title: capsa shows the filename. Fixable from the first heading, else the filename."},
 	{ID: "OKF-I002", Name: "description-missing", Severity: SeverityInfo, Section: "§4.1",
@@ -178,6 +182,8 @@ var registry = []Rule{
 		Description: "Two current concepts share a title once case and whitespace are normalised."},
 	{ID: "CAPSA-I018", Name: "manifest-unknown-key", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import."},
+	{ID: "CAPSA-I019", Name: "document-long", Severity: SeverityInfo, Section: sectionHygiene,
+		Description: "The body is over 400 words: a reader meets it in parts. Split it in concepts that each hold one thing, linked."},
 }
 
 // Rules lists the registry in id order; the copy is the caller's.
@@ -278,6 +284,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	}
 	for _, c := range b.Concepts {
 		l.file(c.ID, c.Dir, []byte(c.Content), c)
+		l.singleFile(c.ID, c.Dir, []byte(c.Content))
 	}
 	for _, fe := range b.FileErrors {
 		l.file(ConceptID(fe.Path), path.Dir(fe.Path), fe.Content, nil)
@@ -302,7 +309,86 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
 	l := newLinter(opts, "")
 	l.file(id, dir, content, nil)
+	l.singleFile(id, dir, content)
 	return l.sortFindings()
+}
+
+// longDocumentWords is the bound of a document's words over which CAPSA-I019 is reported. OKF v0.3 names no bound. It is
+// the 90th percentile of the words of a document's body on the public corpus (svetlovtech/capsa-eval, tag v0.1.0, its
+// bundle of 5184 Markdown files), rounded to the next hundred: the median is 205 and the 90th percentile 310 by the
+// nearest rank, whitespace-separated words of the body (2026-12-16).
+const longDocumentWords = 400
+
+// singleFile lints the rules that read one concept again after file's: the dates of record, the headings alike and the
+// length of a document. A file that did not read as a concept has its finding already and is not read again.
+func (l *linter) singleFile(id, dir string, raw []byte) {
+	if l.concepts[id] == nil {
+		return
+	}
+	d := l.openDoc(id+".md", dir, raw)
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(strings.Join(d.lines[1:d.close], "\n")+"\n"), &doc); err != nil || len(doc.Content) == 0 {
+		return
+	}
+	d.root = doc.Content[0]
+	l.datedRecords(d)
+	sc := scanBody(d.bodyLines(), d.bodyLine())
+	l.alikeHeadings(d, sc)
+	if n := len(strings.Fields(d.body())); n > longDocumentWords {
+		l.emitf("CAPSA-I019", d.path, d.bodyLine(), "the body is %d words, over the %d a document is given: split it in concepts that each hold one thing, linked", n, longDocumentWords)
+	}
+}
+
+// datedRecords reports a date of record that is later than now (OKF-W025): the `at` of the `generated` event and of a
+// `verified` event (§5.2), and a source's last_modified (§5.1). stale_after is a bound and not a record: a future one is a
+// fresh concept, and OKF-I005 reads it. A timestamp of another form is OKF-W002's alone.
+func (l *linter) datedRecords(d *fileDoc) {
+	_, gv := d.key("generated")
+	l.recordDate(d, "generated.at", sub(gv, "at"), d.keyLine("generated"))
+	_, vv := d.key("verified")
+	for i, item := range items(vv) {
+		l.recordDate(d, fmt.Sprintf("verified[%d].at", i), sub(item, "at"), d.fileLine(item))
+	}
+	_, sv := d.key("sources")
+	for i, item := range items(sv) {
+		l.recordDate(d, fmt.Sprintf("sources[%d].last_modified", i), sub(item, "last_modified"), d.fileLine(item))
+	}
+}
+
+// recordDate reports one date of record that is later than now, on the line it is written on.
+func (l *linter) recordDate(d *fileDoc, field string, n *yaml.Node, fallback int) {
+	if n == nil || !timestampOK(n) {
+		return
+	}
+	t, ok := parseTime(n.Value)
+	if !ok || !laterThanNow(t, n.Value, l.now) {
+		return
+	}
+	l.emitf("OKF-W025", d.path, nodeLine(d, n, fallback), "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (§5.2)", field, n.Value, l.now.Format("2006-01-02"))
+}
+
+// laterThanNow tells whether a date of record is later than now. A date-time is an instant. A full-date is a day that the
+// reader takes at its start in UTC: it is later only when now is a whole day before it, so a day written where it already
+// is tomorrow is not reported.
+func laterThanNow(t time.Time, asWritten string, now time.Time) bool {
+	if timestampDateRe.MatchString(strings.TrimSpace(asWritten)) {
+		now = now.Add(24 * time.Hour)
+	}
+	return t.After(now)
+}
+
+// alikeHeadings reports every heading whose text a heading before it in the body already has (OKF-W026): the first of
+// alike headings stands, and a link's anchor and memory_get's section read the others ambiguously.
+func (l *linter) alikeHeadings(d *fileDoc, sc *bodyScan) {
+	first := map[string]int{}
+	for _, h := range sc.headings {
+		k := strings.ToLower(strings.Join(strings.Fields(h.text), " "))
+		if line, ok := first[k]; ok {
+			l.emitf("OKF-W026", d.path, h.line, "the heading %q is already on line %d: a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)", h.text, line)
+			continue
+		}
+		first[k] = h.line
+	}
 }
 
 // The key a Task's dependencies live under: concept ids, bundle-relative, without ".md".
