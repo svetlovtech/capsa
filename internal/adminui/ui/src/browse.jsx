@@ -20,6 +20,8 @@ import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { CONTEXT, diffLines, rowsOf } from './diff.js'
 import * as walker from './walker.js'
+import { InspectSwitch, useInspect } from './inspect.jsx'
+import { withInspect } from './inspect.js'
 import './browse.css'
 import './walker.css'
 
@@ -894,7 +896,10 @@ function WalkerLine({ place, slug }) {
 // may is whether the session stores in the bundle (access.js): the editor, and
 // so the Edit button, are a writer's; a reader is told in a line who stores.
 function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSaved, notice, may, why }) {
-  const q = useFetch(`${apiBase(slug)}/concepts/${encKey(path)}`, refreshKey)
+  // Inspect: the concept is asked with `inspect=true` while the switch is on —
+  // read as it stands, counted nowhere — and asked again when the switch moves.
+  const inspect = useInspect()
+  const q = useFetch(withInspect(`${apiBase(slug)}/concepts/${encKey(path)}`, inspect), refreshKey)
   const lease = useFetch(q.data?.type === 'Task' ? `${apiBase(slug)}/lease/${encKey(path)}` : null)
   // A deprecated concept's facts read its succession: the walk to what
   // replaces it. A current concept asks for none — it gains nothing.
@@ -959,6 +964,7 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
               Edit
             </button>
           )}
+          <InspectSwitch />
         </div>
       </header>
       {!may && <p className="state">{why}</p>}

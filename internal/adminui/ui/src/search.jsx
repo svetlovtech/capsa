@@ -9,6 +9,8 @@ import { defaultChoice } from './status-lines.js'
 import Misses from './misses.jsx'
 import { MISS_DAYS, askOf, takeAsk } from './misses-data.js'
 import * as walker from './walker.js'
+import { InspectSwitch, useInspect } from './inspect.jsx'
+import { withInspect } from './inspect.js'
 
 // The search playground: the query an agent sent, run leg by leg — the
 // vectors and the words — with every hit's score, its source and the search's
@@ -198,6 +200,8 @@ export default function SearchScreen({ me }) {
   const [replayError, setReplayError] = useState(null)
   // denied: a row was asked of a session that is not answered the query log.
   const [denied, setDenied] = useState(false)
+  // Inspect is the console's one switch (inspect.js): read at the render the search runs in.
+  const inspect = useInspect()
 
   // base is the base the search is of: the picker's for a search of the
   // user's own, and a row's own for a row of the list under the hits — never
@@ -212,7 +216,8 @@ export default function SearchScreen({ me }) {
     await Promise.all(
       chosen.map(async (id) => {
         try {
-          const result = await api.get(`/api/admin/search?${params}&mode=${id}`)
+          // Inspect: not logged and counted as no show while the switch is on.
+          const result = await api.get(withInspect(`/api/admin/search?${params}&mode=${id}`, inspect))
           if (request !== replay.current) return
           setAnswers((a) => ({ ...a, [id]: { status: 'done', result } }))
         } catch (err) {
@@ -350,6 +355,7 @@ export default function SearchScreen({ me }) {
             </select>
           </label>
           <BundlePicker value={bundle} onChange={setBundle} bundles={bundles} />
+          <InspectSwitch />
           <button type="submit" className="btn btn-primary" disabled={!text.trim() || !legs.length}>
             {icon('search')}Search
           </button>

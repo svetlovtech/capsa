@@ -454,6 +454,13 @@ paths:
             the concept's path under the bundle
           schema:
             type: string
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the concept with its reads as they stand, no opening counted and no row in the journal; false or absent: the opening is counted. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: >-
@@ -1353,6 +1360,13 @@ paths:
             the same two shapes: last changed in the store at or before it; any other value is refused
           schema:
             type: string
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the search is not logged and counts no show, and no row is written in the journal; false or absent: as any search. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: A search, the answer memory_search gives

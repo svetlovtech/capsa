@@ -96,8 +96,9 @@ type Query struct {
 	// Where keeps the concepts whose frontmatter carries every named key with the value as its scalar
 	// text; nil is no filter.
 	Where map[string]string `json:"where,omitempty"`
-	// Unlogged leaves the query log alone: a search the server made on its own is not one an agent asked
-	// for. No transport sets it.
+	// Unlogged leaves the query log alone and counts no show: a search the server made on its own is not
+	// one an agent asked for, and a search asked with inspect=true over the HTTP API is a look, not a use.
+	// No tool sets it.
 	Unlogged bool `json:"-"`
 	// Door is the transport the search came through, for its count: one of DoorMCP, DoorAdmin and DoorAPI — a name of
 	// the code, never of a request. No transport reads it from one.

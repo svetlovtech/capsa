@@ -279,6 +279,64 @@ func TestGetCountsAnOpeningAfterItsChecks(t *testing.T) {
 	assert.Equal(t, float64(2), opened(), "the refused calls counted nothing: one call of the test's own since the first")
 }
 
+// memory_get with inspect: true is a look, not a use: the concept is answered with its reads as they
+// stand — no opening counted, no stamp moved — and the journal keeps no row of the call, a section
+// and a version alike and a read that finds nothing alike. Without the argument a call counts one
+// opening and is a row; another tool's row is as before. A token without the read scope is refused
+// with the scope it needs, an inspected call alike — and the gate's refusal is a row, as any.
+func TestGetInspectedCountsNoOpeningAndLeavesNoRow(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\n## One\n\nFirst.\n")
+	reads := func(m map[string]any) map[string]any {
+		r, ok := m["reads"].(map[string]any)
+		require.True(t, ok, "memory_get answers reads: %v", m["reads"])
+		return r
+	}
+	rows := func() []store.JournalEntry {
+		page, err := f.svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		return page.Journal
+	}
+	before := reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`))
+	require.Contains(t, before, "last_opened_at")
+	require.Equal(t, float64(1), before["opened"])
+	had := len(rows())
+
+	for _, args := range []string{``, `,"section":"One"`, `,"version":1`, `,"near":true`} {
+		assert.Equal(t, before, reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true`+args+`}`)), args)
+	}
+	assert.Len(t, rows(), had, "an inspected call leaves no row")
+
+	// A read that finds nothing is refused as on any call, and inspected it leaves no row either.
+	assert.Contains(t, e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/ghost","inspect":true}`), "not found")
+	assert.Len(t, rows(), had)
+	assert.Equal(t, before, reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)), "nothing moved")
+
+	// inspect: false and an absent argument are to-day's: one opening, one row.
+	after := reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":false}`))
+	assert.Equal(t, float64(2), after["opened"])
+	assert.Equal(t, float64(3), reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`))["opened"])
+	kept := rows()
+	require.Len(t, kept, had+2, "two calls of to-day's are two rows")
+	assert.Equal(t, store.JournalAnswered, kept[len(kept)-1].Status)
+	assert.Equal(t, opsBundle+"/notes/a", kept[len(kept)-1].Target, "the row keeps the key of the concept the read found")
+
+	// Another tool's row is as before.
+	e.must(toolMemoryList, `{"bundle":"ops"}`)
+	require.Len(t, rows(), had+3, "memory_list's call is a row")
+
+	// The scope it needs, an inspected call alike.
+	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), `this token (write-only) has no "read" scope`)
+	all := rows()
+	require.Len(t, all, had+4, "the gate's refusal is a row, as any")
+	assert.Equal(t, store.JournalRefused, all[len(all)-1].Status)
+	assert.Equal(t, toolMemoryGet, all[len(all)-1].Name)
+	assert.Equal(t, float64(3), reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`))["opened"], "no call since moved a count")
+}
+
 // A cursor made before the sort was carried names no sort: it is the path listing's, the listing's
 // default then and now, and it continues that listing — with no sort given and with the path named.
 // On any other listing it is refused, as a cursor of another listing is.

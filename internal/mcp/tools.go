@@ -275,6 +275,9 @@ type getInput struct {
 	Section string `json:"section"`
 	// Version is the version of the file read; 0 is the latest.
 	Version int `json:"version"`
+	// Inspect is a look, not a use: the reads are answered as they stand, no opening is counted and
+	// the journal keeps no row of the call.
+	Inspect bool `json:"inspect"`
 }
 
 // conceptOutput is a concept as the service returns it, with the content window of the byte budget.
@@ -698,6 +701,9 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if res != nil {
 		return res, out, nil
 	}
+	if in.Inspect {
+		markUnjournaled(ctx) // after the scope's gate: its refusal is a row, an inspected call leaves none
+	}
 	if in.Section != "" && !notBlank(in.Section) {
 		return invalid("memory_get", "section is a heading of the file, as it is written"), out, nil
 	}
@@ -729,8 +735,13 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		base.Near, base.NearPending = nearViews(edges), pending
 	}
 	// Every check is made and the call is answered: its opening is counted here and nowhere earlier,
-	// so an offset past the end and a failed near pass count nothing.
-	s.svc.Opened(ctx, v)
+	// so an offset past the end and a failed near pass count nothing. An inspected call counts none:
+	// its reads are answered as they stand.
+	if in.Inspect {
+		s.svc.Inspected(ctx, v)
+	} else {
+		s.svc.Opened(ctx, v)
+	}
 	base.Reads = v.Reads
 	out = s.concept(base, text, in.Offset, in.Limit)
 	return nil, out, nil

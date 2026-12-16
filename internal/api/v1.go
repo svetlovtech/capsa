@@ -212,7 +212,8 @@ func (h *Handler) routes() []route {
 				{"unshown", typeBoolean, "only the concepts never in a search's answer: true"},
 				{paramLimit, typeInteger, "0: the default, on a listing by reads"},
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another listing is refused"}}}),
-		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, &opDoc{summary: "One concept's current file", kind: kindConcepts, answer: reflect.TypeFor[*service.ConceptView]()}),
+		both("GET", "/bundles/{slug}/concepts/{path...}", store.ScopeRead, h.getConcept, &opDoc{summary: "One concept's current file", kind: kindConcepts, answer: reflect.TypeFor[*service.ConceptView](),
+			query: []queryDoc{{paramInspect, typeBoolean, "true: a look, not a use — the concept with its reads as they stand, no opening counted and no row in the journal; false or absent: the opening is counted. Any other value is refused"}}}),
 		// A file goes in by its name and comes back by its hash: the source as written, its text a Document (files.go).
 		both("PUT", "/bundles/{slug}/files/{path...}", store.ScopeWrite, h.putFile, &opDoc{summary: "A file stored as written under the bundle, its text read without a model and stored as a Document", kind: "bundles",
 			status: http.StatusCreated, answer: reflect.TypeFor[*service.File](), bytesDoc: fileBodyDoc,
@@ -238,7 +239,8 @@ func (h *Handler) routes() []route {
 			query: []queryDoc{{"q", typeString, queryDescription()}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "hybrid (the default: both searches, fused by reciprocal rank), vector or word; empty is the default"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
 				{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
 				{paramCreatedAfter, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused"}, {paramCreatedBefore, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused"},
-				{paramUpdatedAfter, typeString, "the same two shapes: last changed in the store at or after it; any other value is refused"}, {paramUpdatedBefore, typeString, "the same two shapes: last changed in the store at or before it; any other value is refused"}}}).namesBundle(),
+				{paramUpdatedAfter, typeString, "the same two shapes: last changed in the store at or after it; any other value is refused"}, {paramUpdatedBefore, typeString, "the same two shapes: last changed in the store at or before it; any other value is refused"},
+				{paramInspect, typeBoolean, "true: a look, not a use — the search is not logged and counts no show, and no row is written in the journal; false or absent: as any search. Any other value is refused"}}}).namesBundle(),
 		adminOnly("GET", "/status", h.status),
 		adminOnly("GET", "/usage", h.usage),
 		// The release check: what the last check read, and one asked now.
