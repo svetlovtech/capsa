@@ -1,9 +1,12 @@
 """The CI script and the files it reads: the gate and, when it stands, the baseline. Run python3 scripts/test_eval_ci.py."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase, main
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 import eval_ci
 from eval_ci import BASELINE, GATE, MODE, SET, SPLIT, environment, figures, header, noise, width
@@ -150,6 +153,122 @@ class WidthTest(TestCase):
         self.assertEqual(env["CAPSA_DATABASE_URL"], db.url)
         self.assertEqual(env["CAPSA_EMBEDDINGS_QUERY_INSTRUCTION"], "")
         self.assertNotIn("ENV_FILE", env)
+
+
+class FlowTest(TestCase):
+    """The three commands end to end over fakes: no server, no Ollama and no capsa is asked."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.work = self.root / "work"
+        self.baseline = self.root / "baselines" / "scifact-vector.json"
+        self.db = MagicMock()
+        self.db.url = "postgres://u:p@127.0.0.1:1/db"
+        database = MagicMock()
+        database.start.return_value = self.db
+        comparison = {
+            "holdout": {"gate": {"drop_questions": 1.0, "regression": False}, "rank_changed": 3}
+        }
+        # subprocess.run's answer: the comparison as the CLI wrote it and its exit code.
+        self.answer = MagicMock(returncode=0, stderr="", stdout=json.dumps(comparison))
+        self.done = MagicMock(return_value=self.answer)
+        for patcher in (
+            patch.object(eval_ci, "Database", database),
+            patch.object(eval_ci, "BASELINE", self.baseline),
+            patch.object(eval_ci, "steps", []),
+            patch.object(eval_ci, "wait_for_ollama"),
+            patch.object(eval_ci, "prepare"),
+            patch.object(eval_ci, "pull"),
+            patch.object(eval_ci, "width", return_value=768),
+            patch.object(eval_ci, "doctor"),
+            patch.object(eval_ci.subprocess, "run", self.done),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.environ = patch.dict(
+            "os.environ",
+            {
+                "CAPSA_EMBEDDINGS_MODEL": "the-model",
+                "CAPSA_EMBEDDINGS_DIM": "1024",
+                "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
+            },
+        )
+        self.environ.start()
+        self.addCleanup(self.environ.stop)
+
+    def run_script(self, *words, runs=None):
+        """main() under its fakes: every run of the set answers the next document of runs."""
+        same = lambda capsa, env, work, model: dict(REPORT)  # noqa: E731
+        queue = list(runs) if runs is not None else [same, same]
+
+        def next_run(capsa, env, work, model):
+            """The real ask writes the run's document under the work directory; a run that is refused writes none."""
+            document = queue.pop(0)(capsa, env, work, model)
+            out = work / "out" / model
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "last.json").write_text(json.dumps(document), encoding="utf-8")
+            return document
+
+        with patch.object(eval_ci, "ask", side_effect=next_run) as asked, patch.object(
+            sys, "argv", ["eval_ci.py", *words, "--bin", "/a/capsa", "--work", str(self.work)]
+        ):
+            try:
+                eval_ci.main()
+            except SystemExit as stopped:
+                return asked, stopped.code
+        return asked, None
+
+    def test_the_gate_asks_once_and_exits_by_the_cli_s_verdict(self):
+        asked, code = self.run_script("gate")
+        self.assertEqual((asked.call_count, code), (1, 0))
+        env = asked.call_args.args[1]
+        self.assertEqual((env["CAPSA_EMBEDDINGS_MODEL"], env["CAPSA_EMBEDDINGS_DIM"]), ("the-model", "768"))
+        self.assertEqual(
+            self.done.call_args.args[0][:4],
+            ["/a/capsa", "eval", "compare", str(self.baseline)],
+        )
+        self.db.empty.assert_not_called()
+        self.assertFalse(self.baseline.exists())
+        summary = (self.root / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("| compare | 0 |", summary)
+
+    def test_the_baseline_is_asked_twice_and_names_the_noise_and_the_bound(self):
+        second = dict(REPORT, at="2026-12-16T19:05:05Z")
+        asked, _ = self.run_script(
+            "baseline", "--note", "two runs, one head", runs=[lambda *a, **k: dict(REPORT), lambda *a, **k: second]
+        )
+        self.assertEqual(asked.call_count, 2)
+        self.db.empty.assert_called_once()
+        document = json.loads(self.baseline.read_text(encoding="utf-8"))
+        head = document["baseline"]
+        self.assertEqual(
+            (head["noise_questions"], head["ranks_moved"], head["bound_questions"]),
+            (1.0, 3, json.loads((ROOT / GATE).read_text(encoding="utf-8"))["max_drop_questions"]),
+        )
+        self.assertEqual(head["note"], "two runs, one head")
+        self.assertEqual(document["at"], REPORT["at"])
+
+    def test_no_baseline_is_written_when_the_second_run_falls_outside_the_bound(self):
+        self.answer.returncode = 1
+        asked, code = self.run_script("baseline")
+        self.assertEqual(asked.call_count, 2)
+        self.assertIn("no baseline is written", str(code))
+        self.assertFalse(self.baseline.exists())
+
+    def test_the_candidates_are_asked_each_under_its_own_width_and_a_refused_one_stops_none(self):
+        widths = {"one": 384, "two": 768}
+        def refused(*args, **kwargs):
+            raise subprocess.CalledProcessError(1, "capsa")
+
+        with patch.object(eval_ci, "width", side_effect=lambda model: widths[model]):
+            with patch("builtins.print") as printed:
+                asked, _ = self.run_script("measure", "one", "two", runs=[refused, lambda *a, **k: dict(REPORT)])
+        self.assertEqual(asked.call_args_list[0].args[1]["CAPSA_EMBEDDINGS_DIM"], "384")
+        self.assertEqual(asked.call_args_list[1].args[1]["CAPSA_EMBEDDINGS_DIM"], "768")
+        self.assertIn("== one: the run failed (1)", [c.args[0] for c in printed.call_args_list])
+        self.db.close.assert_called()
 
 
 if __name__ == "__main__":

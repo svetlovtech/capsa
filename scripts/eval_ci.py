@@ -498,8 +498,8 @@ def main():
             )
             print(f"== the baseline written: {BASELINE}")
             return
-        summary(f"{SET} asked of the {MODE} search ({model}), the second step's table is the gate's")
         _, code = compare(capsa, env, BASELINE, work / "out" / model / "last.json")
+        summary(f"{SET} asked of the {MODE} search ({model})")
         sys.exit(code)
     finally:
         db.close()
