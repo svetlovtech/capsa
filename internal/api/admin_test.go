@@ -1373,3 +1373,30 @@ func TestAdminInspectedReadCountsNothing(t *testing.T) {
 	shown := reads(call(t, h, methodGET, adminPath+"?inspect=true", door, ""))
 	assert.Equal(t, float64(1), shown["shown_word"], "and counts a show")
 }
+
+// A neighbour on the HTTP doors: the GET of one concept answers each neighbour with its title and its
+// type beside its path, its kind and its way — in that order — on /api/admin and on /api/v1 alike.
+func TestAdminConceptAnswersTitledNeighbors(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"Operations"}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	for _, f := range []struct{ path, file string }{
+		{"notes/b", "---\ntype: Note\ntitle: B\n---\nB.\n"},
+		{"notes/a", "---\ntype: Note\ntitle: A\n---\nA, see [B](/notes/b.md).\n"},
+	} {
+		_, _, err = svc.PutConcept(t.Context(), tok, slugOps, f.path, f.file)
+		require.NoError(t, err)
+	}
+	// One token for both doors: /api/v1 asks the read scope of its own, and the admin door admits it.
+	door, _, err := svc.CreateToken(t.Context(), nameTest, "doors", []string{store.ScopeRead, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	want := `{"path":"notes/b","title":"B","type":"Note","kind":"link","out":true}`
+	for _, path := range []string{"/api/admin/bundles/ops/concepts/notes/a", "/api/v1/bundles/ops/concepts/notes/a"} {
+		r := call(t, h, methodGET, path, door, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		assert.Equal(t, []any{map[string]any{"path": "notes/b", "title": "B", "type": "Note", "kind": "link", "out": true}}, r.obj()["neighbors"], path)
+		assert.Contains(t, r.raw, want, "%s: path, title, type, kind, out", path)
+	}
+}

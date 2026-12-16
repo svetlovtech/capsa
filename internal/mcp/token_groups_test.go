@@ -98,7 +98,7 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	plain, lean, err := f.svc.CreateTokenWithGroups(t.Context(), testCompany, "lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{GroupCore, GroupTasks})
 	require.NoError(t, err)
 	assert.Equal(t, []string{GroupCore, GroupTasks}, lean.ToolGroups)
-	core := []string{toolMemorySearch, toolMemoryGet, toolMemoryEdit, toolMemoryStore}
+	core := []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore}
 	tasks := []string{toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote}
 	e := f.endpoint(t, plain)
 	assert.Equal(t, slices.Concat(core, tasks, []string{toolMemoryWhoami}), mustNames(t, e), "the core tools, the tasks, memory_whoami last")
@@ -116,12 +116,11 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	readPlain, _, err := f.svc.CreateTokenWithGroups(t.Context(), testCompany, "reader-lean", []string{store.ScopeRead}, nil, []string{GroupCore})
 	require.NoError(t, err)
 	reader := f.endpoint(t, readPlain)
-	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryWhoami}, mustNames(t, reader))
+	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryWhoami}, mustNames(t, reader))
 	assert.Contains(t, reader.fails(toolMemoryStore, `{"bundle":"ops","path":"x","content":"c"}`), `this token (reader-lean) has no "write" scope`)
 
-	// A token without the field sees the installation's: sixteen tools,
-	// as before the token carried a group.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 16)
+	// A token without the field sees the installation's: seventeen tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 17)
 
 	// The installation's groups are met with the token's: a group the
 	// installation leaves out is on no token's listing.

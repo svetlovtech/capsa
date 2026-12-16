@@ -273,7 +273,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.Empty(t, deps, "x-capsa-depends-on from the directory's file is not stored")
 	nb, err := repo.ListNeighbors(t.Context(), held.ID)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []store.Neighbor{{Path: "notes/fact", Kind: okf.EdgeLink, Out: true}, {Path: "notes/fact", Kind: okf.EdgeLink, Out: false}}, nb,
+	assert.ElementsMatch(t, []store.Neighbor{{Path: "notes/fact", Type: "Note", Title: "Fact", Kind: okf.EdgeLink, Out: true}, {Path: "notes/fact", Type: "Note", Title: "Fact", Kind: okf.EdgeLink, Out: false}}, nb,
 		"the stored file's links, both ways")
 
 	// The rows: the import stored nothing, so it is no change and writes no row of its own, as the

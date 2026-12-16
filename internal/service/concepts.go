@@ -90,6 +90,50 @@ func (s *Service) GetConcept(ctx context.Context, tok *store.Token, slug, concep
 	return s.view(ctx, b, c)
 }
 
+// LinksPage is one page of what is linked to a concept: the concepts one edge away — each with its
+// path, title, type, the kind of its link and whether it leaves the concept or reaches it — how many
+// the direction names before the page, and whether a page follows.
+type LinksPage struct {
+	Links   []store.Neighbor `json:"links"`
+	Total   int              `json:"total"`
+	HasMore bool             `json:"has_more"`
+}
+
+// ConceptLinks is one page of a concept's links, both ways or one — a direction not given is both —
+// after the position a cursor names: no content is answered, and nothing is counted — a link is
+// neither a read of a concept nor a show of its text. The order and the position are the store's
+// (ListLinks). An unknown concept, and a base the token may not read, answer as GetConcept answers
+// them.
+func (s *Service) ConceptLinks(ctx context.Context, tok *store.Token, slug, conceptPath string, dir store.LinkDirection, after *store.LinkPos, limit int) (*LinksPage, error) {
+	if dir == "" {
+		dir = store.LinksBoth
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	c, err := repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	rows, total, err := repo.ListLinks(ctx, c.ID, dir, after, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("links of %s: %w", c.Path, err)
+	}
+	page := &LinksPage{Links: rows, Total: total}
+	if len(rows) > limit {
+		page.Links, page.HasMore = rows[:limit], true
+	}
+	return page, nil
+}
+
 // OpenConcept is a direct read at the HTTP doors — the GET of one concept on either: the concept
 // with its reads, the opening counted. memory_get counts its own opening through Opened, once the
 // call is one it answers. The reads the server makes on its own go through GetConcept and count

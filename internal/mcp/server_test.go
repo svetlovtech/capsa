@@ -235,7 +235,7 @@ var bare = map[string]bool{
 
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
-	toolMemorySearch: true, toolMemoryGet: true, toolMemoryList: true, toolMemoryChanges: true,
+	toolMemorySearch: true, toolMemoryGet: true, toolMemoryLinks: true, toolMemoryList: true, toolMemoryChanges: true,
 	toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true,
 }
 
@@ -244,10 +244,10 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
-		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
+		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
+		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
-		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
+		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -473,15 +473,15 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryWhoami}
+	memory := []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryWhoami}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only":    {GroupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:8:8]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
-		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
-		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:9:9]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
+		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
+		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -502,8 +502,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, sixteen tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 16)
+	// Nothing given: every group, seventeen tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 17)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -526,7 +526,7 @@ func mustNames(t *testing.T, e *endpoint) []string {
 	return names
 }
 
-// A neighbour is named as the contract names it — path, kind, out — in the answer and in the output
+// A neighbour is named as the contract names it — path, title, type, kind, out — in the answer and in the output
 // schema. memory_list pages through the service: a page of the limit, a cursor bound to its listing,
 // no row twice and none left out — across more pages than one service page.
 func TestListPagesThroughTheService(t *testing.T) {
@@ -579,8 +579,9 @@ func TestNeighborsAreSnakeCase(t *testing.T) {
 		if path == other {
 			other = "hosts/a"
 		}
-		assert.Equal(t, map[string]any{keyPath: other, keyKind: "link", "out": out}, neighbors[0], "out: the link leaves %s", path)
-		for _, key := range []string{"Path", "Kind", "Out"} {
+		assert.Equal(t, map[string]any{keyPath: other, keyTitle: strings.ToUpper(other[len(other)-1:]), keyType: "Host", keyKind: "link", "out": out},
+			neighbors[0], "out: the link leaves %s", path)
+		for _, key := range []string{"Path", "Title", "Type", "Kind", "Out"} {
 			assert.NotContains(t, neighbors[0], key)
 		}
 	}
@@ -591,7 +592,8 @@ func TestNeighborsAreSnakeCase(t *testing.T) {
 			continue
 		}
 		items := tool.OutputSchema["properties"].(map[string]any)["neighbors"].(map[string]any)["items"].(map[string]any)
-		assert.Equal(t, map[string]any{keyPath: map[string]any{keyType: "string"}, keyKind: map[string]any{keyType: "string"}, "out": map[string]any{keyType: "boolean"}},
+		assert.Equal(t, map[string]any{keyPath: map[string]any{keyType: "string"}, keyTitle: map[string]any{keyType: "string"},
+			keyType: map[string]any{keyType: "string"}, keyKind: map[string]any{keyType: "string"}, "out": map[string]any{keyType: "boolean"}},
 			items["properties"])
 	}
 	// A concept with no links carries no neighbours at all.
@@ -991,7 +993,7 @@ func TestHealthTool(t *testing.T) {
 
 	// A read tool at its house place: after okf_lint, before the tasks.
 	_, listing := e.rpc("tools/list", "")
-	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
+	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
 		mustNames(t, e))
 	for _, tool := range listing.Result.Tools {
 		if tool.Name != toolMemoryHealth {
@@ -2135,7 +2137,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 16, "the writer's tools")
+			require.Len(t, tools.Tools, 17, "the writer's tools")
 			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)
