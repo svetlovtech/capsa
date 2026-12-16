@@ -95,11 +95,38 @@ func encodeConceptReadsCursor(next store.ReadCursor, q store.ReadQuery) string {
 }
 
 // getConcept answers one concept with its reads: the GET of one concept on either door is a direct
-// read, and its opening is counted. The concept the read found is the journal's key, whatever the answer.
+// read, and its opening is counted. With inspect=true the read is a look, not a use: the reads are
+// answered as they stand, no opening is counted and the journal keeps no row. The concept the read
+// found is the journal's key, whatever the answer.
 func (h *Handler) getConcept(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.OpenConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
+	inspect, ok := queryInspect(w, r)
+	if !ok {
+		return
+	}
+	if inspect {
+		markUnjournaled(r)
+	}
+	slug, conceptPath := r.PathValue("slug"), r.PathValue("path")
+	var out *service.ConceptView
+	var err error
+	if inspect {
+		out, err = h.svc.InspectConcept(r.Context(), adminToken(r), slug, conceptPath)
+	} else {
+		out, err = h.svc.OpenConcept(r.Context(), adminToken(r), slug, conceptPath)
+	}
 	readFound(r, out)
 	respond(w, out, err)
+}
+
+// queryInspect reads inspect: absent or false is a read of to-day, true an inspected one — a look, not
+// a use. Any other value is refused as a 400 naming the parameter, never its value.
+func queryInspect(w http.ResponseWriter, r *http.Request) (inspect, ok bool) {
+	v := r.URL.Query().Get(paramInspect)
+	if v != "" && v != "true" && v != "false" {
+		httpx.WriteError(w, http.StatusBadRequest, "inspect: true or false")
+		return false, false
+	}
+	return v == "true", true
 }
 
 // putConcept stores a concept's whole file, the way the console's editor

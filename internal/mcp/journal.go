@@ -14,7 +14,8 @@ import (
 
 // The journal: every call of a tool is one row, with identifiers alone — the token, the tool's name, the slug
 // the call names, the outcome and the wall time. The recorder is one receiving middleware, the outermost of
-// the chain, so a call a gate refuses is a row too: a scope's refusal never reaches a tool's handler.
+// the chain, so a call a gate refuses is a row too: a scope's refusal never reaches a tool's handler. A call
+// its handler marks as unjournaled — an inspected read — is the one exception: no row is written for it.
 
 // unknownTool is what a row names when the call names no tool of the catalog: the name a client sends is
 // its own text, and a row holds identifiers alone.
@@ -30,11 +31,15 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			if !is || call.Params == nil || tok == nil {
 				return next(ctx, method, req)
 			}
-			started, target := new(bool), new(string)
+			started, target, unjournaled := new(bool), new(string), new(bool)
 			start := time.Now()
-			ctx = context.WithValue(context.WithValue(ctx, startedKey{}, started), targetKey{}, target)
+			ctx = context.WithValue(context.WithValue(context.WithValue(ctx, startedKey{}, started), targetKey{}, target),
+				unjournaledKey{}, unjournaled)
 			res, err := next(ctx, method, req)
 			s.svc.TokenUsed(ctx, tok)
+			if *unjournaled {
+				return res, err // an inspected call: the token's use is noted, and the journal keeps no row
+			}
 			name := unknownTool
 			if slices.Contains(listed, call.Params.Name) || skippedTool(skipped, call.Params.Name) {
 				name = call.Params.Name
@@ -115,6 +120,19 @@ func bundleArg(args json.RawMessage, tool string, bounds argumentBounds) string 
 		return ""
 	}
 	return slug
+}
+
+// unjournaledKey is where the recorder keeps the mark a handler leaves on a call the journal is
+// not told of: raised through markUnjournaled, read by the recorder after the call.
+type unjournaledKey struct{}
+
+// markUnjournaled tells the recorder that the call leaves no row: an inspected read, a look and not
+// a use. The token's use is noted as on every call, and a call the gates refused before its handler
+// is a row as before. Without a recorder nothing is marked.
+func markUnjournaled(ctx context.Context) {
+	if mark, is := ctx.Value(unjournaledKey{}).(*bool); is {
+		*mark = true
+	}
 }
 
 // targetKey is where the recorder keeps the key of the concept a call's read found: the handler of a read

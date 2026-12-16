@@ -1279,3 +1279,97 @@ func TestAdminTokenNameTakenIs409(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Len(t, r.obj()["tokens"], 2, "the admin's and the agent's: no third")
 }
+
+// An inspected read over the HTTP doors: the GET of one concept with inspect=true answers the concept
+// with its reads as they stand — no opening counted, no row in the journal — on /api/admin and on /api/v1
+// alike; inspect=false and an absent parameter are to-day's, and another value is a 400. The search with
+// inspect=true is not logged and counts no show, and leaves no row in the journal either.
+func TestAdminInspectedReadCountsNothing(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"Operations"}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, "notes/a", "---\ntype: Note\n---\nA note with the word quuxbow in it.\n")
+	require.NoError(t, err)
+	// One token for both doors: /api/v1 asks the read scope of its own, and the admin door admits it.
+	door, _, err := svc.CreateToken(t.Context(), nameTest, "doors", []string{store.ScopeRead, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	reads := func(r resp) map[string]any {
+		m, ok := r.obj()["reads"].(map[string]any)
+		require.True(t, ok, "the GET answers reads: %s", r.raw)
+		return m
+	}
+	searchRows := func() int {
+		page, err := svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		n := 0
+		for _, row := range page.Journal {
+			if row.Name == "GET /api/admin/search" || row.Name == "GET /api/v1/search" {
+				n++
+			}
+		}
+		return n
+	}
+	logged := func() int {
+		r := call(t, h, methodGET, "/api/admin/queries?limit=50", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		q, _ := r.obj()["queries"].([]any)
+		return len(q)
+	}
+	const adminPath, v1Path = "/api/admin/bundles/ops/concepts/notes/a", "/api/v1/bundles/ops/concepts/notes/a"
+
+	// The concept: an inspected GET counts nothing on either door.
+	before := reads(call(t, h, methodGET, adminPath, door, ""))
+	require.Contains(t, before, "last_opened_at")
+	require.Equal(t, float64(1), before["opened"])
+	page, err := svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	had := len(page.Journal)
+	for _, path := range []string{adminPath + "?inspect=true", v1Path + "?inspect=true"} {
+		r := call(t, h, methodGET, path, door, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		assert.Equal(t, before, reads(r), "the reads as they stand: %s", path)
+	}
+	page, err = svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	assert.Len(t, page.Journal, had, "an inspected call leaves no row in the journal")
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ops/concepts/notes/gone?inspect=true", door, "").status, "a concept that is not stored is 404, as on any read")
+	page, err = svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	assert.Len(t, page.Journal, had, "and inspected it leaves no row either")
+
+	// inspect=false and an absent parameter are to-day's; another value is a 400.
+	for _, suffix := range []string{"?inspect=false", ""} {
+		r := call(t, h, methodGET, v1Path+suffix, door, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+	}
+	assert.Equal(t, float64(4), reads(call(t, h, methodGET, adminPath, door, ""))["opened"], "each counts an opening")
+	page, err = svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	assert.Len(t, page.Journal, had+3, "and leaves a row")
+	for _, path := range []string{adminPath + "?inspect=maybe", "/api/v1/search?q=quuxbow&inspect=maybe"} {
+		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, path, door, "").status, path)
+	}
+
+	// The search: not logged, no show counted, no row in the journal.
+	hadLog, hadSearch := logged(), searchRows()
+	for _, path := range []string{"/api/admin/search?q=quuxbow&inspect=true", "/api/v1/search?q=quuxbow&inspect=true"} {
+		r := call(t, h, methodGET, path, door, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		hits, ok := r.obj()["hits"].([]any)
+		require.True(t, ok, r.raw)
+		assert.Len(t, hits, 1, "answered as any search: %s", path)
+	}
+	assert.Equal(t, hadLog, logged(), "an inspected search is not logged")
+	assert.Equal(t, hadSearch, searchRows(), "and leaves no row in the journal")
+	stand := reads(call(t, h, methodGET, adminPath+"?inspect=true", door, ""))
+	assert.Equal(t, float64(0), stand["shown_word"], "no show is counted")
+	assert.NotContains(t, stand, "last_shown_at")
+	r = call(t, h, methodGET, "/api/admin/search?q=quuxbow", door, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, hadLog+1, logged(), "a search of to-day's is logged")
+	assert.Equal(t, hadSearch+1, searchRows(), "and is a row")
+	shown := reads(call(t, h, methodGET, adminPath+"?inspect=true", door, ""))
+	assert.Equal(t, float64(1), shown["shown_word"], "and counts a show")
+}

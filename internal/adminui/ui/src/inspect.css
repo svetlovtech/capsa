@@ -1,0 +1,24 @@
+/* The switch «Inspect» — a look, not a use. The label is the target: 24px at
+   least by the base rule of styles.css, here said for a class of its own. */
+.inspect-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  margin: 0;
+  font-size: var(--type-control);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.inspect-switch input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+/* The badge: on the page only while the switch is on. */
+.inspect-badge {
+  margin: 0;
+  font-weight: 600;
+}

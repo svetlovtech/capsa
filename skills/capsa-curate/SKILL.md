@@ -10,7 +10,9 @@ Nothing is written before the user answers that list. The arguments of every
 tool are in [docs/mcp.md](../../docs/mcp.md) §6. A `read` token makes the
 plan; `read,write` does what the user approves. Memory is stored while a
 session lives, with capsa's tools ([capsa-checkpoint](../capsa-checkpoint/SKILL.md)),
-never a file to import later; a draft it leaves is tidied here.
+never a file to import later; a draft it leaves is tidied here. Every `memory_get` of
+this pass carries `inspect: true` (§6): the pass reads a bundle to judge it, and its
+reads must not count as use.
 
 Tick a box when the call answered and its answer was read.
 
@@ -26,14 +28,14 @@ Tick a box when the call answered and its answer was read.
 
 Each candidate of the review — the answer of §1, asked once — is read by the first reason it carries:
 
-- [ ] `stale`: `memory_get` of the concept.
+- [ ] `stale`: `memory_get` of the concept, with `inspect: true`.
   - A proposed refresh when its subject moved on: the new facts, and the concept stored again whole.
   - A proposed deprecation when its subject is over. In doubt, ask the user.
-- [ ] `shared_title`: `memory_get` of both.
+- [ ] `shared_title`: `memory_get` of both, each with `inspect: true`.
   - The proposed merge names the concept that stays, the sections it gains from the other, and the one that is deprecated, pointing to it with `superseded_by`.
 - [ ] `superseded_loop`, `links_to_deprecated`, `dangling_link`: the candidate carries no path but its own. `okf_lint` with `bundle` and that `path` names the chain, the deprecated target or the missing one in its finding's `message`.
   - A loop is broken at the concept whose `superseded_by` is wrong. A link to the deprecated is moved to its replacement, or the deprecated concept is made current again: the agent's call. A missing target is wanted by name: `memory_search` with it, `bundle` and `stale: "exclude"` — a hit takes the link's place, and with none the plan proposes a draft for what nobody has written.
-- [ ] `island`: `memory_get` with `near: true` — the concept and its three nearest, with their titles. The one it belongs beside is among them, by title and path. `memory_search` with `query` (its own `title`), `bundle` and `fields: ["path", "title", "type", "score"]` only when the three say nothing of it or `near_pending` stands. A concept that stands alone is not a defect.
+- [ ] `island`: `memory_get` with `near: true` and `inspect: true` — the concept and its three nearest, with their titles. The one it belongs beside is among them, by title and path. `memory_search` with `query` (its own `title`), `bundle` and `fields: ["path", "title", "type", "score"]` only when the three say nothing of it or `near_pending` stands. A concept that stands alone is not a defect.
 - [ ] The line edits: `okf_lint` with `bundle` and `fix: "dry_run"` answers in `fixes` what `fix: "apply"` would store.
 
 ## 3. The plan
@@ -55,8 +57,8 @@ approves those alone.
 
 ## 4. What is written
 
-- [ ] Each approved line, with `expected_version` from a `memory_get` read just before the write.
-  - A version conflict: `memory_get` again, the change again, at most three times; then the line is left, and the report says so.
+- [ ] Each approved line, with `expected_version` from a `memory_get` read just before the write, with `inspect: true`.
+  - A version conflict: `memory_get` again, inspected, the change again, at most three times; then the line is left, and the report says so.
 - [ ] `okf_lint` with `fix: "apply"` only after a yes to every line edit of the dry run: the call takes the whole bundle. A yes to some alone: no `apply`; each is written to its concept by `memory_store`, whole, with that line edited.
 - [ ] `memory_health` with `bundle` again: its figures beside the first ones say what the pass changed.
 
@@ -67,7 +69,7 @@ path), left (by path, and why: not approved, a conflict, a lease).
 
 ## 6. The reads
 
-`memory_get` answers a concept's `reads`, and a row of `memory_list` carries them on the lists below. They are counts of use: a rare read is a question to the agent, never a deletion, and no line of the plan names a concept for its counts alone.
+`memory_get` answers a concept's `reads`, and a row of `memory_list` carries them on the lists below. They are counts of use: a rare read is a question to the agent, never a deletion, and no line of the plan names a concept for its counts alone. Every `memory_get` of this pass carries `inspect: true`: the concept is answered with its reads as they stand, no opening is counted and the journal keeps no row of the call, so the lists below stay whole while the pass reads them.
 
 | The list | `memory_list` | What it may find |
 | --- | --- | --- |
@@ -76,7 +78,7 @@ path), left (by path, and why: not approved, a conflict, a lease).
 | Shown, never opened | `"unopened": true` | what an answer offers and the agent passes over: a candidate for the irrelevant, or a title that misleads |
 | The least read lately | `"sort": "last_read"` | the stale: ascending is the default, so the least read is first |
 
-`use` weighs a direct read like one first place, and `rank_weight` is the mean place of the shows. Read them together, then read the concept (`memory_get`) before a line of the plan names it: a count says what happened, never why.
+`use` weighs a direct read like one first place, and `rank_weight` is the mean place of the shows. Read them together, then read the concept (`memory_get` with `inspect: true`) before a line of the plan names it: a count says what happened, never why.
 
 ## Rules
 

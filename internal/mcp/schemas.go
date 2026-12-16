@@ -41,7 +41,8 @@ const getSchema = `{
     "offset": {"type": "integer", "minimum": 0, "description": "Byte offset; next_offset of a trimmed answer"},
     "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes"},
     "section": {"type": "string", "minLength": 1, "description": "One section by its heading, e.g. Rollback, or Parent > Child; offset and limit are the section's"},
-    "version": {"type": "integer", "minimum": 1, "description": "The file as this version wrote it, under the concept's fields as they stand; the answer adds latest_version and current"}
+    "version": {"type": "integer", "minimum": 1, "description": "The file as this version wrote it, under the concept's fields as they stand; the answer adds latest_version and current"},
+    "inspect": {"type": "boolean", "description": "A look, not a use: the reads are answered as they stand, no opening is counted and the journal keeps no row — a curation's read"}
   },
   "required": ["bundle", "path"],
   "additionalProperties": false

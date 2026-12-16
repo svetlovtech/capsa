@@ -84,21 +84,21 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 19 518 | 19 518 |
-| `all` | `write` | 16 | 32 599 | 32 599 |
-| `all` | `all` | 16 | 32 599 | 32 599 |
-| `memory` | `read` | 5 | 12 206 | 12 206 |
-| `memory` | `write` | 9 | 18 997 | 18 997 |
-| `memory` | `all` | 9 | 18 997 | 18 997 |
-| `memory+lint` | `read` | 7 | 17 929 | 17 929 |
-| `memory+lint` | `write` | 11 | 24 720 | 24 720 |
-| `memory+lint` | `all` | 11 | 24 720 | 24 720 |
-| `memory+tasks` | `read` | 6 | 13 795 | 13 795 |
-| `memory+tasks` | `write` | 14 | 26 876 | 26 876 |
-| `memory+tasks` | `all` | 14 | 26 876 | 26 876 |
-| `core` | `read` | 3 | 7 511 | 7 511 |
-| `core` | `write` | 5 | 11 994 | 11 994 |
-| `core` | `all` | 5 | 11 994 | 11 994 |
+| `all` | `read` | 8 | 19 693 | 19 693 |
+| `all` | `write` | 16 | 32 774 | 32 774 |
+| `all` | `all` | 16 | 32 774 | 32 774 |
+| `memory` | `read` | 5 | 12 381 | 12 381 |
+| `memory` | `write` | 9 | 19 172 | 19 172 |
+| `memory` | `all` | 9 | 19 172 | 19 172 |
+| `memory+lint` | `read` | 7 | 18 104 | 18 104 |
+| `memory+lint` | `write` | 11 | 24 895 | 24 895 |
+| `memory+lint` | `all` | 11 | 24 895 | 24 895 |
+| `memory+tasks` | `read` | 6 | 13 970 | 13 970 |
+| `memory+tasks` | `write` | 14 | 27 051 | 27 051 |
+| `memory+tasks` | `all` | 14 | 27 051 | 27 051 |
+| `core` | `read` | 3 | 7 686 | 7 686 |
+| `core` | `write` | 5 | 12 169 | 12 169 |
+| `core` | `all` | 5 | 12 169 | 12 169 |
 | — | `instructions` | — | 1 336 | 
 | — | `instructions, four rules` | — | 1 080 | 
 | — | `instructions, three rules` | — | 794 | 
@@ -196,7 +196,7 @@ filter is the scan's end.
 
 **A search answers a listing.** A hit of `memory_search` carries its title, its id (the `path`), its type, where it matched (the `heading`), its description, whether the concept is current (`status`, `stale`) and its `score` — and not the passage. An agent chooses among them and reads the documents it needs, one `memory_get` each, instead of paying for eight passages to read two; a listing fits the byte budget where passages were cut. The passage is one argument away: `fields` naming `text`, as in `{"query": "where the backups are kept", "bundle": "ops", "fields": ["title", "path", "text"]}`. A title is never empty in an answer of `memory_search`, `memory_get` and `memory_list`: the frontmatter's, else the last segment of the path.
 
-| `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1) | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?, reads?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. `reads` is the concept's counts of use (below); each call is one opening, this one included. |
+| `memory_get` | read | `bundle`, `path` (required), `near`, `offset`, `limit`, `section` (a heading, as `memory_edit` names one: `Rollback`, or `Restore > Backup` when the text appears twice), `version` (minimum 1), `inspect` | `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, near?, near_pending?, truncated, next_offset?, content_bytes?, section?, next_section?, latest_version?, current?, neighbors_total?, reads?}`; a neighbour is `{path, kind, out}` — `out` true when the link leaves the concept. `near: true` adds `near`, the concept's three nearest of its bundle by their vectors, the nearest first — `{path, title, score}` — or `near_pending: true` while the pass has not made them. With neither `section` nor `version`: the file as it stands. With `section` (`{"bundle": "ops", "path": "runbooks/restore", "section": "Rollback"}`): the section's text alone — `section` is the heading as the file writes it and `next_section` the heading that follows it, absent at the last. With `version` (`"version": 1`): the file as it was written then, under the concept's fields as they stand — `version` is the one read, `latest_version` the concept's, `current` false when they differ. Both given: that version's section. `reads` is the concept's counts of use (below); each call is one opening, this one included. With `inspect: true` (`{"bundle": "ops", "path": "runbooks/restore", "inspect": true}`) the call is a look, not a use: the concept is answered with its `reads` as they stand, no opening is counted and the journal keeps no row of it — a file, a version and a section are inspected alike, and a call the scope refused is a row as before. |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `where` (an object of strings, as `memory_search` takes it, with the same bounds), `fields[]` (the row's keys), `sort` (`path`, the default; `use`; `opened`; `shown`, the two legs together; `last_read`, the later of the two stamps), `order` (`asc`, `desc`; the default: `asc` for `path` and `last_read`, `desc` for the other three), `unopened` (never opened directly), `unshown` (never in a search's answer) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}`, with `reads` on a list by reads and wherever `fields` names it. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search`. The cursor carries the four inputs with the listing's other filters: one sent with another of them is refused. |
 | `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`; or `items` (1–16 of `{path, content, expected_version}`) — a call gives one shape or the other | `{bundle, path, version, created, status, trust_tier, changed, lint?, near?}`; a list answers `{bundle, stored[…], truncated?}`. `expected_version`: absent is no check; `0` creates only; `n` must be the stored version, else a conflict naming both. A retried write of the content already stored is a no-op success (`changed: false`). `lint` is what the linter found in the file as stored, `{errors, warnings}`; the write is never refused for it. `near`, on a create alone: `{mode, fallback_reason?, truncated?, related[{path, type, title, status, trust_tier, score}]}` — up to three nearest concepts of the bundle; a mirror, not a gate. What has no place yet is stored `status: draft` (§6b). `items` stores up to 16 concepts in ONE request, all or nothing: each item under its own `expected_version` as the single write is, a path named twice refused, and one refused item — a version conflict, a lease another token holds on a Task, an invalid path, a file that is not OKF, a base the token may not write — stores none of them. `stored` holds an item's answer as the single write gives it; one whose content is unchanged says `changed: false`, whatever its neighbours did. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. Deprecating what is deprecated already changes nothing. |
@@ -227,7 +227,7 @@ in either log. The same page cut by the byte budget answers the position after t
 answer with the concept in it: once a search for each concept of the answer, however many of its chunks are in it, by the leg
 that placed the hit — `shown_vector` or `shown_word` — and `shown_w` sums each show as `1000 / log2(rank + 1)` for its place in
 the answer from 1. An **opening** is a direct read: one `memory_get` call — a file, a version, a section alike — or a `GET` of one
-concept on either HTTP door. `rank_weight` is `shown_w / (1000 × (shown_vector + shown_word))`, to three decimals: one when the
+concept on either HTTP door. **An inspected read counts nothing and leaves no row**: `memory_get` with `inspect: true` is a look, not a use — the concept is answered with its counts as they stand, no opening is counted and the journal keeps no row of the call; the GET of a concept on either HTTP door with `?inspect=true` is the same, and a search with `?inspect=true` is neither logged nor a show. The console's switch «Inspect» — on the reader and on the Search page — asks the same of its reads. It is the read of a curation, so that the four lists below are not skewed by the very cleanup that reads them. `rank_weight` is `shown_w / (1000 × (shown_vector + shown_word))`, to three decimals: one when the
 concept was always first, a half at the third place. `use` is `opened + shown_w / 1000`, to three decimals: a direct read weighs
 like one first place. **`use` is a key to sort by and never a verdict**: every input of it stands in the same object. Not counted:
 an unlogged search (the server's own, an eval's), a refused request, and every read the server makes on its own — an edit's, an
