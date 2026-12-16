@@ -24,11 +24,12 @@ const fillRanks = `UPDATE concepts SET rank = floor(extract(epoch FROM created_a
 // put: the holder writes freely; another token's lease, ran out or not, refuses. setRank is the same lane written for
 // an UPDATE, where the target needs no name.
 const taskLane = ` FROM concepts WHERE concepts.id = $1 AND concepts.type = 'Task' AND concepts.bundle_id = $2 AND concepts.path = $3
+	AND concepts.deleted_at IS NULL
 	AND (concepts.lease_token IS NULL OR concepts.lease_token = $4)`
 
 // setRank is the reorder.
 const setRank = `UPDATE concepts SET rank = $5 WHERE concepts.id = $1 AND concepts.type = 'Task' AND concepts.bundle_id = $2
-	AND concepts.path = $3 AND (concepts.lease_token IS NULL OR concepts.lease_token = $4)`
+	AND concepts.path = $3 AND concepts.deleted_at IS NULL AND (concepts.lease_token IS NULL OR concepts.lease_token = $4)`
 
 // renumberOne gives a task the rank it takes while the rank is the one that was read, or while it has none. A move
 // that read no rank takes the rank it sends as nothing: a task whose rank is 0 keeps it.
@@ -42,7 +43,7 @@ func laneRefused(ctx context.Context, tx *sql.Tx, conceptID int64, bundleID, pat
 		l                    leaseRow
 	)
 	err := tx.QueryRowContext(ctx, `SELECT c.type = 'Task', c.bundle_id = $2, c.path = $3, `+leaseColumns+`
-		FROM concepts c WHERE c.id = $1`, conceptID, bundleID, path).Scan(l.scan(&isTask, &inBundle, &at)...)
+		FROM concepts c WHERE c.id = $1 AND c.deleted_at IS NULL`, conceptID, bundleID, path).Scan(l.scan(&isTask, &inBundle, &at)...)
 	switch {
 	case errors.Is(err, sql.ErrNoRows), err == nil && (!isTask || !inBundle || !at), err == nil && (l.token.String == "" || l.token.String == tokenID):
 		return store.ErrNotFound
