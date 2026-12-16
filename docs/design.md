@@ -464,9 +464,15 @@ one, an audit row in the same transaction. Every read of the store stands
 under one predicate, `deleted_at IS NULL`, and a document in the trash answers
 as an unknown one on every door and in every tool — 404, never a sign that
 something stands there. The passes are not reads: the retention of the
-versions and a base's move treat a document in the trash as any other. The
-door that trashes is the import's prune, under the rules of its write: the
-expected version, and a live lease that keeps a Task. An import writes the
+versions and a base's move treat a document in the trash as any other. Two
+doors trash a document, each under the rules of its write: the expected
+version, and a live lease that keeps a Task. One is the import's prune. The
+other is `DELETE /bundles/{slug}/concepts/{path}` on both HTTP doors, and the
+route has two meanings: with `superseded_by` it deprecates, as `memory_deprecate`
+does — the document stays, readable, and a value left empty means no
+replacement; without the parameter it puts the document in the trash and
+answers 204. Before, the route deprecated with no replacement; the documents
+deleted that way are gone for good — nothing was kept to bring back. An import writes the
 file of a document in the trash as any file — the same content as a changed
 one — and the document is live again; the export of a base carries none of
 them, so a base with nothing in its trash exports as it did. `POST

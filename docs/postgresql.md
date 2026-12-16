@@ -310,11 +310,33 @@ service's decision.
   three of its identity. They are empty while nobody holds the task.
 - A concept's tags are in its `data` as its file names them, a name twice kept
   twice. `concept_tags` holds each name once: a filter by a tag reads it.
+- **The trash (`0025_trash.sql`).** `concepts.deleted_at` is the instant a
+  delete put a concept in the trash, NULL for a live one. A delete takes
+  nothing: the row, the versions, the chunks and the links stay, and a restore
+  clears the column alone. Every read of the store stands under one predicate,
+  `deleted_at IS NULL`, and a concept in the trash answers `ErrNotFound`, as an
+  unknown one; only a write reads the stored row in the trash or live. No index
+  was added: no read of the step needed one by its measure. Two doors trash a
+  concept, each in one transaction with its audit row `concept.delete` last —
+  a refused row takes the delete back with it: the import's prune
+  (`DeleteConceptsNotIn`: one transaction a concept, under the version its read
+  saw) and a door's delete (`TrashConcept`: `UPDATE concepts SET deleted_at =
+  now()` under the version the read saw, the expected version when the caller
+  sent one, and a live lease that refuses whoever holds it). The concept's
+  review marks go with it, in the same transaction.
+- **The restore's request.** `RestoreConcept` brings a concept back in one
+  transaction: `UPDATE concepts SET deleted_at = NULL, version = version + 1`
+  under the version the read saw, with the audit row `concept.restore` last. A
+  path that is not in the trash — an unknown one, or one in the trash no
+  longer — is `ErrNotFound`; a path that is live again is the write's
+  `VersionConflictError`; a live lease on it, `ErrLeaseHeld`. A write of a path
+  in the trash makes it live as it writes. Nothing purges the trash: the purge
+  by days is not built.
 
 | Table | What a statement filters, orders or guards by | Indexes |
 | --- | --- | --- |
 | `bundles` | `id`, `slug` | `bundles_by_slug` (unique) |
-| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
+| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, `deleted_at`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
 | `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model` |
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
