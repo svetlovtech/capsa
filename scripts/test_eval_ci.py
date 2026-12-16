@@ -355,6 +355,17 @@ class VerdictTest(TestCase):
         self.assertEqual(green["head"], "")
 
 
+class DatabaseTest(TestCase):
+    """A server the environment names is used as it is, and nothing of it is emptied."""
+
+    def test_nothing_of_a_database_the_environment_names_is_emptied_or_read(self):
+        adopted = eval_ci.Database("postgres://u:p@127.0.0.1:1/db")
+        with patch.object(eval_ci.subprocess, "run") as ran:
+            adopted.empty()
+            self.assertIsNone(adopted.sql(eval_ci.DIAGNOSTIC))
+        ran.assert_not_called()
+
+
 class WatchedTest(TestCase):
     """A command the job stands or falls with is looked at while it runs: a failed run leaves no chunk to
     read after it, so the last look that saw a vector is printed with the failure."""
@@ -421,6 +432,7 @@ class FlowTest(TestCase):
         self.db.url = "postgres://u:p@127.0.0.1:1/db"
         database = MagicMock()
         database.start.return_value = self.db
+        self.databases = database
         comparison = {
             "holdout": {
                 "gate": {"drop_questions": 1.0, "regression": False},
@@ -532,6 +544,19 @@ class FlowTest(TestCase):
         )
         self.assertEqual(head["note"], "two runs, one head")
         self.assertEqual(document["at"], REPORT["at"])
+
+    def test_the_baseline_is_refused_on_a_database_the_environment_names(self):
+        """The noise of two runs is read from vectors made again. On a server CAPSA_DATABASE_URL names the first
+        run's vectors would stand under the second, and nothing of that server is ever emptied: the baseline is
+        refused before a container is started."""
+        with patch.dict(
+            "os.environ", {"CAPSA_DATABASE_URL": "postgres://u:p@127.0.0.1:1/adopted"}
+        ):
+            asked, code = self.run_script("baseline")
+        self.assertEqual(asked.call_count, 0)
+        self.assertIn("nothing of that server is ever emptied", str(code))
+        self.databases.start.assert_not_called()
+        self.db.empty.assert_not_called()
 
     def test_no_baseline_is_written_when_the_second_run_falls_outside_the_bound(self):
         self.answer.returncode = 1

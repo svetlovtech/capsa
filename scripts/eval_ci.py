@@ -13,7 +13,7 @@ SciFact is built by scripts/public_benchmark.py from the archive it pins; the jo
 CAPSA_EMBEDDINGS_BASE_URL: no paid provider and no key. The gate is the CLI's own — `capsa eval compare
 --gate` over the baseline and the gate file under eval/ — and this script judges nothing. PostgreSQL
 comes from the image EVAL_PG_IMAGE names, as scripts/smoke.sh starts it; a server CAPSA_DATABASE_URL
-names is used as it is.
+names is used as it is by `measure` and `gate`, and never emptied: the baseline is refused on it.
 """
 
 import argparse
@@ -154,7 +154,9 @@ class Database:
         )
 
     def empty(self):
-        """A fresh database for the next model: a vector another model made is never ranked."""
+        """A fresh database for the next model or run, in the job's own container alone: a vector another model made
+        is never ranked, and a run's noise is read from vectors made again. A server the environment named is not
+        this job's to empty: nothing is done to it, ever."""
         if self.container:
             run(
                 [
@@ -575,7 +577,12 @@ def main():
     work = args.work
     work.mkdir(parents=True, exist_ok=True)
     capsa = args.bin
-
+    if args.command == "baseline" and os.environ.get("CAPSA_DATABASE_URL"):
+        sys.exit(
+            "the baseline asks the set twice, each time on a disposable database the job starts: on a server "
+            "CAPSA_DATABASE_URL names the first run's vectors would stand under the second, and nothing of that "
+            "server is ever emptied — unset CAPSA_DATABASE_URL; the job starts a container of EVAL_PG_IMAGE"
+        )
     began = time.monotonic()
     db = Database.start(os.environ.get("EVAL_PG_IMAGE"))
     try:
