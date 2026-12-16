@@ -39,7 +39,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 | Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries`, `/queries/misses` |
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
-| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
+| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed, the query log and the journal; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users; `/plugins` — Plugins | is it healthy; a token; a bundle; who signs in as what; which plugin is on | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users`; `/plugins` |
 | API | `/api` — API | what a route of the HTTP API takes and answers; send a call | `/api/openapi.json`, the document as the server answers it; the call goes to `/api/admin` with the session |
 
@@ -1255,6 +1255,8 @@ page's thread and nothing is painted at rest.
 | a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | a comet from the actor's mark to the star: a head in the actor's colour, a tail fading behind it; the star flares as the comet lands — it swells and a ring leaves it — and is born at its first write, growing from nothing |
 | a delete | the change feed: `concept.delete` | a comet, then the star shrinks to nothing and leaves its hollow ring |
 | a search | the query log: `created_at`, `hits`, `results` | a comet from the asking token's mark to the centre — where the rest view's camera looks; a pulse leaves it, and there the concepts its row kept light up in their order, the first brightest and the longest, each with its ray and its ring |
+| a read | the journal: `at`, `token_id`, `target` — the key of the concept its read found | a beam from the asking token's mark straight to the concept's star, and the star glows in the actor's colour; to the centre alone when the star is not drawn |
+| a hop, a refined ask | the link graph's links; the earlier search's hits of the same walk | a thread along the link, fading over the four events after; a smaller, brighter pulse, the hits the two searches do not share dimmed |
 | a task's row, an import | the change feed | the list alone |
 
 - An event is drawn to be seen over the galaxy: a comet's head is three and a
@@ -1286,6 +1288,29 @@ page's thread and nothing is painted at rest.
   nothing fades. A hidden tab pauses the clock.
 - The list under the canvas is the same frame as text: the last twenty events,
   oldest first, so the screen reads without a canvas.
+- An agent's walk is drawn over the same events. A read — a call that asked for
+  one document, kept by the journal as the key of the concept its read found —
+  is an event of the model, counted in REQUESTS beside WRITES and SEARCHES: no
+  write and no search. It is a beam, a thin bright stroke from the actor's mark
+  straight to the star asked for (the arc toward the camera is a comet's, a
+  write's), and to the centre when the frame has not drawn the star — born
+  later, or gone. The star lights in the actor's colour and keeps a soft glow
+  until the walk's next event or five seconds of the clock, whichever comes
+  first. A walk is a token's events with gaps under five minutes. When the same
+  token reads a concept linked to one it read before in the same walk, the link
+  between the two stars lights: a thread brighter than the lines, fading over
+  the four events after. A search by the same token after an earlier one in the
+  walk is a refined ask — a smaller, brighter pulse — and the hits it shares
+  with the earlier search keep their light while the rest dim.
+- The journal is read as the feed is: by its cursor, oldest first, twenty pages
+  at most, the pages that end at the head when more wait. A session it is not
+  answered to plays no read, and one line says so.
+- The event is said in words over the stage — asked for a document, read along a
+  link, searched again refined —, identifiers alone: a query's text is on no
+  event. Under the events' list a line a walk: the agent, its span, its
+  searches, its documents, its hops and its refined asks — the newest twenty.
+- Under reduced motion a read lights its star and a hop its link with no flight,
+  as the events do: the glow keeps until the walk's next event and does not fade.
 
 Its empty states: a log with no event says «No event in the window»; a bundle with
 no current or deprecated concept says there is nothing to draw and where its tasks
