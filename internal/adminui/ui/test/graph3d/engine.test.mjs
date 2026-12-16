@@ -53,14 +53,14 @@ test('with no state the draw is at rest, and the shaders read the state as facto
   assert.match(engine, /dim\[i\] = lit\[i\] < 0\.5 \|\| \(frameState && frameState\.seen && !frameState\.seen\[i\]\) \? 1 : 0/)
 })
 
-test('the effects add five objects to the scene, each out of the drawing until something stands in it, over the arrays made once', () => {
+test('the effects add seven objects to the scene, each out of the drawing until something stands in it, over the arrays made once', () => {
   const scene = new THREE.Scene()
   scene.add(new THREE.Object3D()) // what the scene drew before
   const before = scene.children.length
   const fx = newEffects(228)
   const shared = { iPos: new THREE.InstancedBufferAttribute(new Float32Array(228 * 3), 3), iColor: new THREE.InstancedBufferAttribute(new Float32Array(228 * 3), 3), iSize: new THREE.InstancedBufferAttribute(new Float32Array(228), 1) }
   const shown = mountEffects(fx, scene, shared, [0.9, 0.9, 0.9])
-  assert.equal(scene.children.length, before + 5)
+  assert.equal(scene.children.length, before + 7)
   shown.show()
   assert.equal(scene.children.filter((o) => o.visible).length, 1, 'with nothing written the scene draws what it drew')
   assert.equal(scene.children.filter((o) => o.visible)[0].type, 'Object3D')
@@ -73,6 +73,11 @@ test('the effects add five objects to the scene, each out of the drawing until s
   assert.equal(shown.ring.geometry.attributes.iPos.itemSize, 3, 'a ring stands where its star stands')
   assert.equal(shown.ring.geometry.attributes.iColor.itemSize, 3, 'in its colour')
   assert.equal(shown.ring.geometry.attributes.iSize.itemSize, 1, 'at its size')
+  // The walk's: the glow of a star a read asked for stands where its star stands, a thread over its own arrays.
+  assert.equal(shown.halo.geometry.attributes.iPos, shown.ring.geometry.attributes.iPos, 'a glow stands where its star stands')
+  assert.equal(shown.halo.geometry.attributes.iColor.array, fx.halo.colour)
+  assert.equal(shown.thread.geometry.attributes.position.array, fx.thread.place)
+  assert.equal(shown.thread.geometry.attributes.color.array, fx.thread.colour)
   assert.equal(shown.tail.geometry.drawRange.count, 96 * 12 * 2)
   assert.equal(shown.ray.geometry.instanceCount, 228)
   for (const o of [shown.tail, shown.ray, shown.head, shown.ring, shown.pulse]) assert.equal(o.frustumCulled, false)

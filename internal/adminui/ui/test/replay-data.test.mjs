@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CONSOLE, GONE, HIT, NO_ACTOR, applyEvent, buildReplay, endedOf, frameAt, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, newFrame, resetFrame } from '../src/replay-data.js'
+import { applyEvent, buildReplay, CONSOLE, endedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, WALK_GAP, walksOf } from '../src/replay-data.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -50,7 +50,7 @@ const rows = {
 test('the events stand in the order of their time, a kind each', () => {
   const m = buildReplay({ ...rows, now: NOW })
   assert.deepEqual(m.events.map((e) => e.feed || e.kind), ['bundle.import', 'concept.put', 'concept.put', 'concept.edit', 'search', 'concept.delete', 'search', 'task.claim', 'search'])
-  assert.deepEqual(m.cut, { changes: false, queries: true })
+  assert.deepEqual(m.cut, { changes: false, queries: true, journal: false })
   // A link to a path outside the link graph is not a line; two links between two stars are two lines.
   assert.deepEqual(m.ends, [
     [0, 1],
@@ -100,15 +100,15 @@ test('a frame is the memory after an event: what is drawn, what is a hollow ring
   // Before the first event: the stars the feed has no row for.
   const start = frameAt(m, -1)
   assert.deepEqual([...start.visible], [0, 0, 1, 0])
-  assert.deepEqual(start.counts, { writes: 0, searches: 0, empty: 0 })
+  assert.deepEqual(start.counts, { writes: 0, searches: 0, reads: 0, empty: 0 })
   // After the delete (the fifth event): a hollow ring stays.
   const cut = frameAt(m, 5)
   assert.deepEqual([...cut.visible], [1, 1, 1, 1])
   assert.deepEqual([...cut.hollow], [0, 0, 0, 1])
-  assert.deepEqual(cut.counts, { writes: 3, searches: 1, empty: 0 })
+  assert.deepEqual(cut.counts, { writes: 3, searches: 1, reads: 0, empty: 0 })
   // At the end: three searches, one of them empty; a star's version is its last write's.
   const end = frameAt(m, m.events.length - 1)
-  assert.deepEqual(end.counts, { writes: 3, searches: 3, empty: 1 })
+  assert.deepEqual(end.counts, { writes: 3, searches: 3, reads: 0, empty: 1 })
   assert.deepEqual([...end.version], [3, 3, 2, 3])
   assert.deepEqual([...end.written], [1, 3, -1, 5])
   // A write after a delete lights the star again.
@@ -141,7 +141,7 @@ test('the actors are named once, each with its events counted, and a write witho
 
 test('the cuts of the two listings are said, and the link graph says what it left out', () => {
   const m = buildReplay({ ...rows, changes: { rows: [], cut: true }, graph: { ...graph, truncated: true, left_out: 40 } })
-  assert.deepEqual(m.cut, { changes: true, queries: true })
+  assert.deepEqual(m.cut, { changes: true, queries: true, journal: false })
   assert.equal(m.truncated, true)
   assert.equal(m.leftOut, 40)
 })
@@ -171,7 +171,7 @@ test('a frame is stepped forward one event at a time, and reset to any event, ma
 test('before the logs are read the model is empty, and its frame is made without an error', () => {
   const f = frameAt({ nodes: [], events: [], born: [] }, -1)
   assert.equal(f.k, -1)
-  assert.deepEqual(f.counts, { writes: 0, searches: 0, empty: 0 })
+  assert.deepEqual(f.counts, { writes: 0, searches: 0, reads: 0, empty: 0 })
   assert.equal(f.visible.length, 0)
 })
 
@@ -276,4 +276,142 @@ test('a search lights its row in order: the first is the brightest and the longe
     assert.ok((n - 1) * hitStagger(n) <= 600)
   }
   assert.equal(hitStagger(3), 90)
+})
+
+// A journal row: a call that read one concept, by its key. The rows are fictional.
+const row = (seq, when, target, token = 't-agent') => ({ seq, at: when, token_id: token, actor: 'api:agent one', kind: 'api', name: 'GET /api/v1/bundles/{slug}/concepts/{path}', bundle: 'guide', target, status: '200', ms: 3 })
+const T0 = Date.parse(at(3))
+const when = (seconds) => new Date(T0 + seconds * 1000).toISOString()
+const none = { rows: [], cut: false }
+
+// answered stands in for the API: the pages of the journal by the cursor they are asked after.
+const answered = (pages) => {
+  const asked = []
+  globalThis.fetch = async (url) => {
+    asked.push(String(url))
+    const raw = new URL(String(url), 'http://console').searchParams.get('since')
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(pages(raw === null ? null : Number(raw))) }
+  }
+  return asked
+}
+
+test('the journal is read by its cursor, oldest first, to the head: from the beginning while it fits, else from the pages that end at the head', async (t) => {
+  const saved = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = saved
+  })
+  // Five rows in two pages: the head is read once, then the second page is asked after the first's last row.
+  let asked = answered((since) =>
+    since === 0 ? { journal: [row(1, when(0), 'guide/run'), row(2, when(10), 'other/x'), row(3, when(20), '')], next: 3, has_more: true } : { journal: [row(4, when(30), 'guide/print'), row(5, when(40), 'guide/nowhere')], next: 5, has_more: false },
+  )
+  const whole = await readJournal('guide')
+  assert.deepEqual(asked, ['/api/admin/journal?since=0&bundle=guide&limit=1000', '/api/admin/journal?bundle=guide&limit=1000', '/api/admin/journal?since=3&bundle=guide&limit=1000'])
+  assert.equal(whole.cut, false)
+  assert.equal(whole.rows.length, 5)
+  // A journal past twenty pages: the head is read once, and the pages are the twenty that end at it.
+  asked = answered((since) => (since === null ? { journal: [], next: 30000, has_more: false } : { journal: [row(since, when(0), 'guide/run')], next: since + 1000, has_more: true }))
+  const cut = await readJournal('guide')
+  assert.equal(asked[1], '/api/admin/journal?bundle=guide&limit=1000', 'the baseline: no rows, the head')
+  assert.equal(asked[2], '/api/admin/journal?since=10000&bundle=guide&limit=1000')
+  assert.equal(asked.length, 21, 'the first page, the head and nineteen more')
+  assert.equal(cut.cut, true)
+  assert.equal(cut.rows.length, 19, 'the first page, before the head’s twenty, is left out')
+})
+
+test('a read is a journal row that read a concept of this base: another base’s row and a row with no target are none; a concept not in the link graph is a star of none', () => {
+  const journal = { cut: false, rows: [row(1, when(0), 'guide/run'), row(2, when(10), 'other/x'), row(3, when(20), ''), row(4, when(30), 'guide/print', 't-second'), row(5, when(40), 'guide/nowhere')] }
+  const m = buildReplay({ ...rows, journal, now: NOW })
+  const reads = m.events.filter((e) => e.kind === 'read')
+  assert.deepEqual(
+    reads.map((e) => [m.actors[e.actor].name, e.path, e.star, e.key]),
+    [
+      ['agent one', 'run', 0, 'guide/run'],
+      ['second agent', 'print', 1, 'guide/print'],
+      ['agent one', 'nowhere', -1, 'guide/nowhere'],
+    ],
+  )
+  // The reads are events of the window beside the writes and the searches, and no ghost is made for one.
+  assert.equal(m.nodes.filter((n) => n.ghost).length, 1)
+  assert.equal(m.cut.journal, false)
+  // The frame counts a read apart from the writes and the searches.
+  const end = frameAt(m, m.events.length - 1)
+  assert.equal(end.counts.reads, 3)
+  assert.equal(end.counts.writes, 3)
+  assert.equal(end.counts.searches, 3)
+  const first = m.events.findIndex((e) => e.kind === 'read')
+  assert.deepEqual(frameAt(m, first - 1).counts, { writes: 3, searches: 0, reads: 0, empty: 0 })
+  assert.deepEqual(frameAt(m, first).counts, { writes: 3, searches: 0, reads: 1, empty: 0 })
+  // A row before the window is no event.
+  const day = buildReplay({ ...rows, journal, days: 1, now: NOW })
+  assert.equal(day.events.filter((e) => e.kind === 'read').length, 0)
+})
+
+test('a walk is a token’s events with gaps under five minutes: a hop is found by a link and by the same token, and none across walks', () => {
+  assert.equal(WALK_GAP, 300000)
+  // The link graph: run and print are linked both ways; tasks/one stands alone.
+  const journal = { cut: false, rows: [row(1, when(0), 'guide/run'), row(2, when(60), 'guide/print'), row(3, when(120), 'guide/tasks/one'), row(4, when(60), 'guide/run', 't-second'), row(5, when(421), 'guide/print')] }
+  const m = buildReplay({ ...rows, changes: none, queries: none, journal, now: NOW })
+  const reads = m.events.filter((e) => e.kind === 'read')
+  assert.deepEqual(
+    reads.map((e) => [e.path, e.walk, e.hop || null, e.glowUntil]),
+    [
+      ['run', 0, null, 1],
+      ['print', 0, { from: 0, link: 0 }, 3],
+      ['run', 1, null, 5],
+      ['tasks/one', 0, null, 5],
+      ['print', 2, null, 5],
+    ],
+  )
+  assert.deepEqual(
+    m.walks.map((w) => [m.actors[w.actor].name, w.first, w.last, w.reads, w.hops, w.searches, w.refined]),
+    [
+      ['agent one', 0, 3, 3, 1, 0, 0],
+      ['second agent', 2, 2, 1, 0, 0, 0],
+      ['agent one', 4, 4, 1, 0, 0, 0],
+    ],
+  )
+})
+
+test('a refined ask is a search by the same token after an earlier one in its walk, keeping the hits the two share', () => {
+  const queries = {
+    cut: false,
+    rows: [
+      { ...search(11, 3, { bundle: 'id-guide', token_id: 't-agent', hits: ['guide/run', 'guide/print'], results: 2 }), created_at: when(0) },
+      { ...search(12, 3, { bundle: 'id-guide', token_id: 't-agent', hits: ['guide/print', 'guide/nowhere'], results: 2 }), created_at: when(30) },
+      { ...search(13, 9, { bundle: 'id-guide', token_id: 't-agent', hits: ['guide/print'], results: 1 }), created_at: when(400) },
+      { ...search(14, 9, { bundle: 'id-guide', token_id: 't-second', hits: ['guide/print'], results: 1 }), created_at: when(410) },
+    ],
+  }
+  const m = buildReplay({ ...rows, changes: none, queries, now: NOW })
+  const [first, again, later, other] = m.events
+  assert.equal(first.refined, undefined)
+  assert.deepEqual(again.refined, { of: 0, shared: [0] }, 'print is the one hit both kept')
+  assert.equal(later.refined, undefined, 'a gap over five minutes is another walk')
+  assert.equal(other.refined, undefined, 'another token is another walk')
+  assert.deepEqual(
+    m.walks.map((w) => [m.actors[w.actor].name, w.searches, w.refined]),
+    [
+      ['agent one', 2, 1],
+      ['agent one', 1, 0],
+      ['second agent', 1, 0],
+    ],
+  )
+  // A walk of writes alone is no walk of the list.
+  const writes = walksOf([{ t: 0, kind: 'write', actor: 0, star: 0 }, { t: 1, kind: 'delete', actor: 0, star: 0 }, { t: 2, kind: 'row', actor: -1 }], [])
+  assert.deepEqual(writes, [])
+})
+
+test('a journal the session is not answered leaves no read, and the model says so', async (t) => {
+  const saved = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = saved
+  })
+  globalThis.fetch = async (url) => {
+    const u = String(url)
+    if (!u.includes('/journal')) return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(u.includes('/graph') ? { nodes: [], links: [] } : u.includes('/queries') ? { queries: [], has_more: false } : u.includes('/changes') ? { changes: [], has_more: false } : u.includes('/tokens') ? { tokens: [] } : []) }
+    return { ok: false, status: 403, headers: { get: () => null }, text: async () => '{"detail":"no"}' }
+  }
+  const m = await loadReplay('guide', 30)
+  assert.equal(m.noJournal, true)
+  assert.deepEqual(m.events, [])
 })

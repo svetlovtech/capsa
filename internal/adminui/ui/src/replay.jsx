@@ -34,8 +34,8 @@ import { FLOOR, REST, frameOf, paintStill, sizesOf, stillOf } from './graph3d/st
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
-import { BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, NEVER, OPEN, TAIL_ALPHA, WARM, WRITE, captionOf, coreOf, endOf, flareOf, followOf, hitAt, lengthOf, nameOf, newEvents, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, turnOf, warmthOf } from './replay-field.js'
-import { HIT, endedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, resetFrame } from './replay-data.js'
+import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
+import { HIT, endedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, walksOf } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -56,8 +56,9 @@ const HOLD_MS = 2000
 const CENTRE = 700
 const RAY = 260
 // A comet on the still: its head, and its tail in this many strokes, each
-// fainter.
+// fainter. A beam — a read's — is thinner, with a smaller head.
 const HEAD = 3.5
+const BEAM_HEAD = HEAD * 0.6
 const STROKES = 4
 // At most thirty paints a second while something moves; nothing at rest.
 const GAP = 1000 / 30
@@ -76,7 +77,7 @@ const drawnCount = (frame) => frame.visible.reduce((sum, v) => sum + v, 0)
 // scrubber — a figure is what the frame drawn beside it says, and a step of
 // the clock moves them together. A delete is in no figure: it is a write
 // undone, and the hollow stands for it.
-const ZERO = { writes: 0, searches: 0, empty: 0 }
+const ZERO = { writes: 0, searches: 0, reads: 0, empty: 0 }
 const figuresOf = (frame) => (frame ? frame.counts : ZERO)
 export { figuresOf }
 
@@ -239,7 +240,7 @@ function drawEvents(canvas, r) {
   if (w < 1 || h < 1) return
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  const { screen, frame, under, selected, ev, centreKind, centreCount, nodes, actors, now, lit } = r
+  const { screen, frame, under, selected, ev, centreKind, centreCount, nodes, actors, now, lit, reduced, k } = r
   const { visible } = frame
   const { ink, muted, body, paint, accent } = r.tokens
   const X = (i) => screen[i * 4]
@@ -263,11 +264,11 @@ function drawEvents(canvas, r) {
   if (centreKind && ev.centre > NEVER) {
     const t = now - ev.centre
     if (t < 500) {
-      ctx.globalAlpha = 1 - t / 500
+      ctx.globalAlpha = pulseInk(t, Boolean(ev.refined))
       ctx.strokeStyle = ink
       ctx.lineWidth = 1.5
       ctx.beginPath()
-      ctx.arc(cx, cy, pulseOf(t), 0, TAU)
+      ctx.arc(cx, cy, pulseOf(t, Boolean(ev.refined)), 0, TAU)
       ctx.stroke()
     }
     const p = clamp(t / CENTRE, 0, 1)
@@ -329,7 +330,7 @@ function drawEvents(canvas, r) {
           ctx.stroke()
           ctx.lineWidth = 2
         }
-        ctx.globalAlpha = hitAlpha(ev.hit.rank[i], size) * (1 - q)
+        ctx.globalAlpha = hitAlpha(ev.hit.rank[i], size, Boolean(ev.hit.dim[i])) * (1 - q)
         ctx.strokeStyle = colour
         ctx.beginPath()
         ctx.arc(X(i), Y(i), Math.max(7, rOf(i) + 3 + 5 * q), 0, TAU)
@@ -354,15 +355,52 @@ function drawEvents(canvas, r) {
     }
   }
 
+  // The glow of a star a read asked for, in the actor's colour — until the
+  // walk's next event or five seconds, whichever comes first —, and the
+  // threads along the links hops took, fading over the four events after.
+  ctx.lineWidth = 1.5
+  const halo = ev.halo.at
+  for (let i = 0; i < visible.length; i++) {
+    if (!(halo[i] > NEVER) || !before(i)) continue
+    const a = haloAlpha(now - halo[i], k >= ev.halo.until[i], reduced)
+    if (!(a > 0)) continue
+    const colour = paint.colour(paint.light.stable, paint.chroma, actors[ev.halo.actor[i]].hue)
+    ctx.fillStyle = colour
+    ctx.strokeStyle = colour
+    ctx.globalAlpha = a * 0.3
+    ctx.beginPath()
+    ctx.arc(X(i), Y(i), rOf(i) * 3, 0, TAU)
+    ctx.fill()
+    ctx.globalAlpha = a
+    ctx.beginPath()
+    ctx.arc(X(i), Y(i), rOf(i) * 2, 0, TAU)
+    ctx.stroke()
+  }
+  ctx.lineWidth = 2
+  const th = ev.thread
+  for (let j = 0; j < THREADS; j++) {
+    if (!th.live[j]) continue
+    const a = threadAlpha(k - th.event[j])
+    if (!(a > 0) || !before(th.a[j]) || !before(th.b[j])) continue
+    ctx.globalAlpha = a
+    ctx.strokeStyle = paint.colour(paint.light.stable, paint.chroma, actors[th.actor[j]].hue)
+    ctx.beginPath()
+    ctx.moveTo(X(th.a[j]), Y(th.a[j]))
+    ctx.lineTo(X(th.b[j]), Y(th.b[j]))
+    ctx.stroke()
+  }
+
   // The comets in flight: an event on its way from an actor's mark to a
   // star, or to the centre — a head in the actor's colour and a tail behind
-  // it. A comet's end is its star's place read now, so a turn never misses.
-  ctx.lineWidth = 1.5
+  // it. A comet's end is its star's place read now, so a turn never misses. A
+  // beam — a read's — is straight to the star asked for, thinner and with a
+  // smaller head, and to the centre for a concept the frame does not draw.
   ctx.lineCap = 'round'
   const c = ev.comets
   for (let j = 0; j < c.live.length; j++) {
     if (!c.live[j]) continue
-    const to = c.search[j] ? [cx, cy] : before(c.star[j]) ? [X(c.star[j]), Y(c.star[j])] : null
+    const beam = Boolean(c.beam[j])
+    const to = c.search[j] || (beam && c.star[j] < 0) ? [cx, cy] : before(c.star[j]) ? [X(c.star[j]), Y(c.star[j])] : null
     if (!to) continue
     const p = ease(clamp((now - c.start[j]) / (c.end[j] - c.start[j]), 0, 1))
     const x = c.mark[2 * j] + (to[0] - c.mark[2 * j]) * p
@@ -370,10 +408,11 @@ function drawEvents(canvas, r) {
     const [tx, ty] = tailOf(p, c.mark[2 * j], c.mark[2 * j + 1], to[0], to[1])
     const colour = c.actor[j] >= 0 ? paint.colour(paint.light.stable, paint.chroma, actors[c.actor[j]].hue) : accent
     ctx.strokeStyle = colour
+    ctx.lineWidth = beam ? BEAM_WIDTH : 1.5
     for (let s = 0; s < STROKES; s++) {
       const a = s / STROKES
       const b = (s + 1) / STROKES
-      ctx.globalAlpha = TAIL_ALPHA * (1 - (s + 0.5) / STROKES)
+      ctx.globalAlpha = (beam ? 1 : TAIL_ALPHA) * (1 - (s + 0.5) / STROKES)
       ctx.beginPath()
       ctx.moveTo(tx + (x - tx) * a, ty + (y - ty) * a)
       ctx.lineTo(tx + (x - tx) * b, ty + (y - ty) * b)
@@ -382,9 +421,10 @@ function drawEvents(canvas, r) {
     ctx.globalAlpha = 1
     ctx.fillStyle = colour
     ctx.beginPath()
-    ctx.arc(x, y, HEAD, 0, TAU)
+    ctx.arc(x, y, beam ? BEAM_HEAD : HEAD, 0, TAU)
     ctx.fill()
   }
+  ctx.lineWidth = 1.5
   ctx.globalAlpha = 1
   ctx.lineCap = 'butt'
 }
@@ -456,10 +496,20 @@ function EventRow({ slug, e, model }) {
       </>
     )
   } else if (e.kind === 'delete') what = <span className="mono">{e.path}</span>
-  else if (e.kind === 'search') {
+  else if (e.kind === 'read') {
+    const earlier = e.hop ? model.nodes[e.hop.from] : null
     what = (
       <>
-        <span className="mono">{e.mode}</span> · <span className="num">{e.results}</span> answered · <Link to="/logs">Activity</Link>
+        <Link className="mono" to={browseTo(slug, e.path)}>
+          {e.path}
+        </Link>
+        {e.hop ? ` — linked to ${earlier && (earlier.title || earlier.path)}` : ''}
+      </>
+    )
+  } else if (e.kind === 'search') {
+    what = (
+      <>
+        <span className="mono">{e.mode}</span> · <span className="num">{e.results}</span> answered{e.refined ? ' · refined' : ''} · <Link to="/logs">Activity</Link>
       </>
     )
   } else what = e.path ? <span className="mono">{e.path}</span> : '—'
@@ -606,7 +656,9 @@ function useClock(model, reduced, paintRef, places) {
   }
   const C = ref.current
   const E = C.ev
-  const { events } = model
+  // Under reduced motion a read's glow keeps until the walk's next event, and never fades by the clock.
+  E.calm = reduced ? 1 : 0
+  const { events, ends } = model
 
   // The figures, the scrubber and the canvas's name are the frame's, and they
   // stand in the page where the step stands: the render announce asks for is
@@ -628,6 +680,9 @@ function useClock(model, reduced, paintRef, places) {
     const since = now - HIT
     const at = E.hit.at
     for (let i = 0; i < at.length; i++) if (at[i] > since) return true
+    // A read's glow, while the walk's next event has not begun and its time is not out.
+    const glow = E.halo.at
+    for (let i = 0; i < glow.length; i++) if (glow[i] > NEVER && C.k < E.halo.until[i] && now - glow[i] < GLOW_MS) return true
     return false
   }
   // reach lights what a search answered: its stars that are in the frame,
@@ -637,19 +692,26 @@ function useClock(model, reduced, paintRef, places) {
   const reach = (e, at) => {
     const n = e.hits.length
     const stagger = hitStagger(n)
+    // A refined ask: the hits it shares with the earlier search keep their
+    // light, the rest dim — and under reduced motion only the shared keep a light.
+    const shared = e.refined ? e.refined.shared : null
     let seen = 0
     for (let j = 0; j < n; j++) {
       const i = e.hits[j]
       if (!C.frame.visible[i]) continue
-      if (reduced) E.lit[i] = 1
-      else {
+      const keep = !shared || shared.includes(j)
+      if (reduced) {
+        if (keep) E.lit[i] = 1
+      } else {
         E.hit.at[i] = at + seen * stagger
         E.hit.rank[i] = j
         E.hit.of[i] = n
+        E.hit.dim[i] = keep ? 0 : 1
       }
       seen++
     }
     E.centre = at
+    E.refined = shared ? 1 : 0
     C.centreKind = !e.results ? EMPTY : seen ? 0 : COUNT
     C.centreCount = e.results
   }
@@ -657,8 +719,33 @@ function useClock(model, reduced, paintRef, places) {
   // a light until the next event.
   const light = (e) => {
     E.lit.fill(0)
-    if (e.star !== undefined) E.lit[e.star] = 1
+    if (e.star >= 0) E.lit[e.star] = 1
     if (e.kind === 'search') reach(e, NEVER)
+  }
+  // asked is a read landed: the star it asked for keeps a glow in the
+  // actor's colour until the walk's next event, and a hop lights the link
+  // between the two stars — a thread, fading over the four events after. The
+  // clock may have moved past the read while its beam flew, so both count
+  // from the later of the read and its landing. A thread whose fade is over
+  // gives its slot; none, the first does.
+  const asked = (e, who, now, i) => {
+    const at = Math.max(i, C.k)
+    if (e.star >= 0) {
+      E.halo.at[e.star] = now
+      E.halo.actor[e.star] = who
+      E.halo.until[e.star] = Math.max(e.glowUntil ?? events.length, at + 1)
+    }
+    if (e.hop === undefined) return
+    const t = E.thread
+    let j = 0
+    while (j < THREADS && t.live[j] && C.k - t.event[j] < HOP_FADE) j++
+    if (j >= THREADS) j = 0
+    const [a, b] = ends[e.hop.link]
+    t.live[j] = 1
+    t.event[j] = at
+    t.a[j] = a
+    t.b[j] = b
+    t.actor[j] = e.actor
   }
   // apply lands an event at once — under reduced motion, or when no comet
   // is free: the frame steps, and the star it reached is the newest landed.
@@ -679,6 +766,7 @@ function useClock(model, reduced, paintRef, places) {
     const e = events[i]
     if (landEvent(model, C.frame, e, i, E.landed)) C.disordered = true
     if (c.search[j]) return reach(e, now)
+    if (c.beam[j]) return asked(e, c.actor[j], now, c.event[j])
     if (c.star[j] < 0 || reduced) return
     E.flare.at[c.star[j]] = now
     E.flare.kind[c.star[j]] = e.kind === 'delete' ? DELETE : model.born[c.star[j]] === i ? BIRTH : WRITE
@@ -688,7 +776,7 @@ function useClock(model, reduced, paintRef, places) {
   // star, or the centre for a search. The end is read at every paint, so
   // only where it leaves is kept. A free slot is taken; none, and the event
   // lands at once.
-  const launch = (i, now, from, star, search = false) => {
+  const launch = (i, now, from, star, search = false, beam = false) => {
     const c = E.comets
     const j = c.live.indexOf(0)
     if (j < 0 || !from) return false
@@ -696,6 +784,7 @@ function useClock(model, reduced, paintRef, places) {
     c.event[j] = i
     c.star[j] = star
     c.search[j] = search ? 1 : 0
+    c.beam[j] = beam ? 1 : 0
     c.mark[2 * j] = from[0]
     c.mark[2 * j + 1] = from[1]
     c.actor[j] = from[3]
@@ -743,6 +832,8 @@ function useClock(model, reduced, paintRef, places) {
   // under reduced motion, when no comet is free, or when it has nowhere to go.
   const begin = (i, now) => {
     const e = events[i]
+    // The record's count is the newest event begun: a glow's end and a thread's fade count from it.
+    E.k = i
     followTo(e)
     // A search's comet reaches the centre, and what it answered lights then.
     if (e.kind === 'search') {
@@ -750,6 +841,15 @@ function useClock(model, reduced, paintRef, places) {
       if (!launch(i, now, places.current.from(e), -1, true)) {
         apply(i, e)
         reach(e, now)
+      }
+      return
+    }
+    // A read is a beam: straight to the star asked for — or to the centre
+    // when the frame does not draw it —, and the star glows when it lands.
+    if (e.kind === 'read') {
+      if (reduced || !launch(i, now, places.current.from(e), beamStar(e.star, Boolean(places.current.star(e.star))), false, true)) {
+        apply(i, e)
+        asked(e, e.actor, now, i)
       }
       return
     }
@@ -854,6 +954,11 @@ function useClock(model, reduced, paintRef, places) {
     E.flare.kind.fill(0)
     E.hit.at.fill(NEVER)
     E.centre = NEVER
+    E.refined = 0
+    E.halo.at.fill(NEVER)
+    E.halo.until.fill(-1)
+    E.thread.live.fill(0)
+    E.k = k
     E.landed.fill(-1)
     C.disordered = false
     resetFrame(model, C.frame, k)
@@ -861,6 +966,10 @@ function useClock(model, reduced, paintRef, places) {
     C.centreKind = 0
     // The frame is already after event k: under reduced motion only its
     // light is marked, and the event is not stepped a second time.
+    if (reduced && k >= 0) {
+      light(events[k])
+      if (events[k].kind === 'read') asked(events[k], events[k].actor, performance.now(), k)
+    }
     if (reduced && k >= 0) light(events[k])
     // A frame the scrubber or a button went to is followed as an event is;
     // the frame before the first event takes a following camera home.
@@ -1180,6 +1289,8 @@ function Replay({ slug, admin }) {
       actors,
       now,
       lit: clock0.E.lit,
+      reduced,
+      k: clock0.k,
       tokens: { ink: tokenOf(canvas, '--poster-ink'), muted: tokenOf(canvas, '--poster-muted'), body: tokenOf(canvas, '--font-body'), paint: paintOf.current, accent: paintOf.current.accent },
     })
   }
@@ -1435,7 +1546,9 @@ function Replay({ slug, admin }) {
   const at = clock && clock.applied >= 0 ? events[clock.applied].at : null
   const listed = clock ? events.slice(Math.max(0, clock.applied - LISTED + 1), clock.applied + 1) : []
   const figures = figuresOf(frame)
-  const label = `Replay of ${slug}, after event ${clock ? clock.applied + 1 : 0} of ${events.length}${at ? `, at ${new Date(at).toLocaleString()}` : ''}: ${frame ? drawnCount(frame) : 0} stars drawn, ${figures.writes} writes, ${figures.searches} searches.`
+  const label = `Replay of ${slug}, after event ${clock ? clock.applied + 1 : 0} of ${events.length}${at ? `, at ${new Date(at).toLocaleString()}` : ''}: ${frame ? drawnCount(frame) : 0} stars drawn, ${figures.writes} writes, ${figures.reads} requests, ${figures.searches} searches.`
+  // The walks of the window, oldest first: the newest LISTED at most.
+  const walks = model ? (model.walks || []).slice(-LISTED) : []
   const preparing = three && (loading || phase === 'running' || phase === 'failed')
   return (
     <View title={`Replay · ${slug}`}>
@@ -1466,7 +1579,12 @@ function Replay({ slug, admin }) {
               The query log is the whole installation&apos;s, a user is not answered it: the writes alone are played here.
             </p>
           )}
-          {(model.cut.changes || model.cut.queries || model.truncated) && (
+          {model.noJournal && (
+            <p className="state">
+              The journal is not answered to this session: the documents asked for are not played here.
+            </p>
+          )}
+          {((model.cut && (model.cut.changes || model.cut.queries || model.cut.journal)) || model.truncated) && (
             <p className="state">
               Played on the newest the logs answer at once
               {model.truncated ? ` — and the ${nodes.length} most linked of ${nodes.length + model.leftOut} stars; ${model.leftOut} are left out` : ''}.
@@ -1492,6 +1610,7 @@ function Replay({ slug, admin }) {
                 <Clock at={at} />
                 <dl className="replay-counts">
                   <Figure term="Writes" value={figures.writes} />
+                  <Figure term="Requests" value={figures.reads} />
                   <Figure term="Searches" value={figures.searches} />
                   <Figure term="Empty answers" value={figures.empty} />
                 </dl>
@@ -1547,7 +1666,7 @@ function Replay({ slug, admin }) {
               </div>
               <Hover model={model} frame={frame} under={under} />
               <p className="help">
-                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor: a comet carries its event to a star, or to the centre for a search — there the concepts its row kept light up in their order, the first brightest and the longest, and a hollow ring is an empty answer. A star glows warm where the memory was written lately. The field turns slowly until it is touched;{' '}
+                Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor: a comet carries its event to a star, or to the centre for a search — there the concepts its row kept light up in their order, the first brightest and the longest, and a hollow ring is an empty answer. A straight thin stroke is an agent asking for a document: the star asked for glows in the agent’s colour until its next move, and when it reads on along a link, the link lights for a few events; a smaller, brighter pulse is a search the same agent refined. A star glows warm where the memory was written lately. The field turns slowly until it is touched;{' '}
                 {reduced ? 'under reduced motion it never turns' : 'Turn starts it again'}
                 {engineOn ? '. Drag orbits the galaxy, Shift-drag or the right button pans it, the wheel zooms, and Fit shows the whole of it again; Follow frames the star of each event with its neighbourhood while the window plays, and goes back to the whole when the play ends or a pause lasts' : ''}.
                 {model.tasks > 0 ? ` The ${model.tasks} tasks of the bundle are on the Board, and their rows are in the list alone.` : ''}
@@ -1570,6 +1689,52 @@ function Replay({ slug, admin }) {
                   </tbody>
                 </table>
               </div>
+              {walks.length > 0 && model.cut && (
+                <div className="table-wrap">
+                  <table className="table replay-walks">
+                    <caption>
+                      The walks of the window, oldest first — an agent, its span, its searches, the documents it asked for, its hops along the links and its refined asks
+                      {model.walks.length > walks.length ? `; the newest ${walks.length} of ${model.walks.length}` : ''}
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Agent</th>
+                        <th scope="col">From</th>
+                        <th scope="col">To</th>
+                        <th scope="col" className="num">
+                          Searches
+                        </th>
+                        <th scope="col" className="num">
+                          Documents
+                        </th>
+                        <th scope="col" className="num">
+                          Hops
+                        </th>
+                        <th scope="col" className="num">
+                          Refined asks
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {walks.map((w) => (
+                        <tr key={w.first}>
+                          <td className="mono">{model.actors[w.actor].name}</td>
+                          <td className="nowrap">
+                            <When at={events[w.first].at} />
+                          </td>
+                          <td className="nowrap">
+                            <When at={events[w.last].at} />
+                          </td>
+                          <td className="num">{w.searches}</td>
+                          <td className="num">{w.reads}</td>
+                          <td className="num">{w.hops}</td>
+                          <td className="num">{w.refined}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </>
           )}
         </>

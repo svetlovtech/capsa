@@ -3,12 +3,12 @@
 // and the hit test on the places the still projected. Run by `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BIRTH, CHANGE_MS, COOL, COMETS, DELETE, FLARE, FLIGHT_MS, NEVER, OPEN, PULSE_FROM, PULSE_TO, RING_ALPHA, TAIL, TURN_MS, WARM, WRITE, flareOf, glowOf, hitAt, newEvents, pulseOf, ringOf, tailOf, turnOf, warmthOf } from '../src/replay-field.js'
+import { BIRTH, CHANGE_MS, COOL, COMETS, DELETE, FLARE, FLIGHT_MS, GLOW_HOLD, GLOW_MS, HALO_ALPHA, HOP_FADE, NEVER, OPEN, PULSE_FROM, PULSE_TO, REFINED, REFINED_INK, RING_ALPHA, TAIL, THREAD_ALPHA, THREADS, TURN_MS, WARM, WRITE, beamOf, beamStar, captionOf, flareOf, glowOf, haloAlpha, hitAt, newEvents, pulseInk, pulseOf, ringOf, tailOf, threadAlpha, turnOf, warmthOf } from '../src/replay-field.js'
 import { VIEW_ELEVATION } from '../src/graph3d/view.js'
 import { REST } from '../src/graph3d/still.js'
 import * as pace from '../src/replay-field.js'
 import { applyEvent, newFrame, resetFrame } from '../src/replay-data.js'
-const { captionOf, endOf } = pace
+const { endOf } = pace
 
 const near = (a, b, what = '') => assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)), `${what}${a} is not ${b}`)
 
@@ -59,7 +59,7 @@ test('the screen opens on the frame before the first event: its counters at zero
   const m = model()
   const frame = frameAfter(m, OPEN)
   assert.equal(OPEN, -1)
-  assert.deepEqual(frame.counts, { writes: 0, searches: 0, empty: 0 })
+  assert.deepEqual(frame.counts, { writes: 0, searches: 0, reads: 0, empty: 0 })
   assert.equal(frame.k, -1, 'no event is stepped')
   assert.deepEqual([...frame.visible], [0, 0, 0, 1])
   // And play from there steps the first event.
@@ -158,6 +158,76 @@ test('the pace is one for the still and the engine, and the clock keeps its even
   assert.deepEqual([c.live, c.mark, c.start], before)
 })
 
+test('a beam is straight from the mark to the star, its stroke a quarter of the way behind its head; a star the frame does not draw sends it to the centre', () => {
+  const out = new Float32Array(4)
+  assert.equal(beamOf(0, 2, 3, 12, 8, out), out, 'written into the array it is given')
+  assert.deepEqual([...out], [2, 3, 2, 3], 'at its mark, with no stroke behind it')
+  beamOf(1, 2, 3, 12, 8, out)
+  assert.deepEqual([...out], [12, 8, 9.5, 6.75], 'on its star, the stroke a quarter of the way back')
+  beamOf(0.5, 2, 3, 12, 8, out)
+  assert.deepEqual([...out], [7, 5.5, 4.5, 4.25])
+  // Every point is on the one line: the head's way and the stroke's are the same slope.
+  near((out[1] - out[3]) / (out[0] - out[2]), 0.5)
+  near((out[3] - 3) / (out[2] - 2), 0.5)
+  beamOf(1, 2, 3, 0, 0, out)
+  assert.deepEqual([...out.slice(0, 2)], [0, 0], 'to the centre when the centre is where it goes')
+  // Where it goes is the star's when the frame draws the star, and the centre's (-1) when it does not, or when the link graph does not hold the concept.
+  assert.equal(beamStar(3, true), 3)
+  assert.equal(beamStar(3, false), -1)
+  assert.equal(beamStar(-1, true), -1)
+})
+
+test('the glow of a read’s star holds four seconds, fades over the last one and is gone by five — and at once when the walk’s next event begins, whatever the clock', () => {
+  assert.equal(GLOW_MS, 5000)
+  assert.equal(GLOW_HOLD, 4000)
+  assert.equal(haloAlpha(-1), 0)
+  assert.equal(haloAlpha(0), HALO_ALPHA)
+  assert.equal(haloAlpha(GLOW_HOLD), HALO_ALPHA)
+  near(haloAlpha(GLOW_HOLD + 500), HALO_ALPHA / 2)
+  assert.equal(haloAlpha(GLOW_MS), 0)
+  assert.equal(haloAlpha(60000), 0)
+  assert.equal(haloAlpha(100, true), 0)
+  assert.equal(haloAlpha(GLOW_HOLD + 250, true), 0)
+})
+
+test('a thread along a link is brightest at its hop and fades to nothing over the four events after', () => {
+  assert.equal(HOP_FADE, 4)
+  assert.equal(threadAlpha(0), THREAD_ALPHA)
+  assert.equal(threadAlpha(1), THREAD_ALPHA * 0.75)
+  assert.equal(threadAlpha(2), THREAD_ALPHA * 0.5)
+  assert.equal(threadAlpha(3), THREAD_ALPHA * 0.25)
+  assert.equal(threadAlpha(4), 0)
+  assert.equal(threadAlpha(-1), 0)
+  // The record keeps a thread a slot, made once and never again.
+  const ev = newEvents(3, 4)
+  assert.equal(ev.thread.live.length, THREADS)
+  assert.equal(ev.comets.beam.length, 4)
+  assert.equal(ev.k, OPEN)
+  assert.equal(ev.halo.at.length, 3)
+  assert.equal(ev.refined, 0)
+})
+
+test('a refined ask’s pulse at the centre is the smaller and the brighter', () => {
+  assert.equal(pulseOf(250, true), pulseOf(250) * REFINED)
+  assert.equal(pulseInk(0), 1)
+  assert.equal(pulseInk(0, true), 1, 'past nothing')
+  near(pulseInk(250, true), pulseInk(250) * REFINED_INK)
+  assert.equal(pulseInk(600, true), 0)
+})
+
+test('an event in words: a document asked for, a read along a link, a search again refined — identifiers alone, and a query’s text on none', () => {
+  const model = { nodes: [{ path: 'run', title: 'Run it' }, { path: 'print', title: '' }, { path: 'gone/before' }], actors: [{ name: 'agent one' }], born: new Int32Array([0, 1, -1]) }
+  assert.deepEqual(captionOf(model, { kind: 'read', actor: 0, star: 0, path: 'run' }, 3), { verb: 'Asked for', what: 'Run it', who: 'agent one' })
+  assert.deepEqual(captionOf(model, { kind: 'read', actor: 0, star: 1, path: 'print', hop: { from: 0 } }, 4), { verb: 'Read', what: 'print — linked to Run it', who: 'agent one' })
+  assert.deepEqual(captionOf(model, { kind: 'search', actor: 0, mode: 'hybrid', results: 2, refined: { of: 2, shared: [0] }, query: 'not kept' }, 5), { verb: 'Searched again, refined', what: 'word and vector · 2 answered', who: 'agent one' }, 'the mode is said in the console’s words')
+  // A concept the link graph does not hold is asked for by its path.
+  assert.deepEqual(captionOf(model, { kind: 'read', actor: 0, star: -1, path: 'gone/before' }, 6), { verb: 'Asked for', what: 'gone/before', who: 'agent one' })
+  // The writes and a plain search, as before.
+  assert.deepEqual(captionOf(model, { kind: 'write', actor: 0, star: 0, path: 'run' }, 0), { verb: 'Born', what: 'Run it', who: 'agent one' })
+  assert.deepEqual(captionOf(model, { kind: 'search', actor: 0, mode: 'fts', results: 0 }, 1), { verb: 'No answer', what: 'word · 0 answered', who: 'agent one' })
+  assert.equal(JSON.stringify([captionOf(model, { kind: 'search', actor: 0, mode: 'fts', results: 1, query: 'never drawn' }, 1)]).includes('never drawn'), false)
+})
+
 test('the pace is the window in about a minute: fifty events at one a second, two thousand at thirty-three, never under one; the speeds are its half, it and four times it', () => {
   const { paceOf, speedsOf, lengthOf } = pace
   assert.equal(pace.MINUTE, 60)
@@ -254,16 +324,18 @@ test('the linked stars of a graph are those a line touches, by their index; an i
   assert.deepEqual(coreOf(null, 2), [])
 })
 
-test('what a camera following the action frames: a write’s or a delete’s star with its one-hop neighbours, a search — the linked stars; an import’s row, a star not in the graph and a search among islands frame nothing', () => {
+test('what a camera following the action frames: a write’s, a delete’s or a read’s star with its one-hop neighbours, a search — the linked stars; an import’s row, a star not in the graph and a search among islands frame nothing', () => {
   const { followOf, coreOf } = pace
   const ends = [[0, 1], [1, 2], [3, 4]]
   const core = coreOf(ends, 6)
   const has = (i) => i >= 0 && i < 6
   assert.deepEqual(followOf({ kind: 'write', star: 1 }, ends, core, has), [1, 0, 2])
   assert.deepEqual(followOf({ kind: 'delete', star: 3 }, ends, core, has), [3, 4])
+  assert.deepEqual(followOf({ kind: 'read', star: 1 }, ends, core, has), [1, 0, 2], 'a read is followed as a write is: its star with its neighbourhood')
   assert.deepEqual(followOf({ kind: 'search' }, ends, core, has), core)
   assert.deepEqual(followOf({ kind: 'write', star: 5 }, ends, core, has), [5], 'an island: its neighbourhood is the star alone')
   assert.strictEqual(followOf({ kind: 'write', star: -1 }, ends, core, has), null, 'a concept the graph does not hold')
+  assert.strictEqual(followOf({ kind: 'read', star: -1 }, ends, core, has), null, 'a read of a concept the graph does not hold')
   assert.strictEqual(followOf({ kind: 'write' }, ends, core, has), null, 'an event without a star')
   assert.strictEqual(followOf({ kind: 'search' }, [], [], has), null, 'a search with no linked stars')
   assert.strictEqual(followOf({ feed: 'bundle.import' }, ends, core, has), null, 'an import’s row')
