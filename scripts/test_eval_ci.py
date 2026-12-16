@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, call, patch
 import eval_ci
 from eval_ci import (
     BASELINE,
+    DB,
     GATE,
     MODE,
     SET,
@@ -356,7 +357,8 @@ class VerdictTest(TestCase):
 
 
 class DatabaseTest(TestCase):
-    """A server the environment names is used as it is, and nothing of it is emptied."""
+    """A server the environment names is used as it is and never emptied; the database a bundle's chunks are in
+    is read from the home's registry."""
 
     def test_nothing_of_a_database_the_environment_names_is_emptied_or_read(self):
         adopted = eval_ci.Database("postgres://u:p@127.0.0.1:1/db")
@@ -364,6 +366,38 @@ class DatabaseTest(TestCase):
             adopted.empty()
             self.assertIsNone(adopted.sql(eval_ci.DIAGNOSTIC))
         ran.assert_not_called()
+        self.assertEqual(adopted.where(SET), DB)
+
+    def test_a_statement_names_its_database_its_variables_and_a_flat_answer(self):
+        job = eval_ci.Database("postgres://u:p@127.0.0.1:1/db", "a-container")
+        with patch.object(eval_ci.subprocess, "run") as ran:
+            job.sql("SELECT 1;")
+            home = ran.call_args.args[0]
+            job.sql("SELECT :'slug';", name="b_scifact_1", variables={"slug": SET}, flat=True)
+        self.assertEqual(home, ["docker", "exec", "-i", "a-container", "psql", "-U", "capsa", "-d", "capsa", "-q"])
+        self.assertEqual(
+            ran.call_args.args[0],
+            ["docker", "exec", "-i", "a-container", "psql", "-U", "capsa", "-d", "b_scifact_1", "-q", "-v", "slug=scifact", "-At"],
+        )
+
+    def test_the_set_s_database_is_the_one_the_registry_names_and_the_home_s_otherwise(self):
+        """An installation's bases may live in a database each: the set's chunks are where its row says. A row
+        that names none, no row yet and a refused read all say the home's."""
+        job = eval_ci.Database("postgres://u:p@127.0.0.1:1/db", "a-container")
+        read = job.sql = MagicMock()
+        for answer, base in (
+            (MagicMock(returncode=0, stdout="b_scifact_7f3a\n"), "b_scifact_7f3a"),
+            (MagicMock(returncode=0, stdout=f"{DB}\n"), DB),
+            (MagicMock(returncode=0, stdout=""), DB),
+            (MagicMock(returncode=1, stdout="", stderr="no such table"), DB),
+        ):
+            with self.subTest(stdout=answer.stdout, returncode=answer.returncode):
+                read.return_value = answer
+                self.assertEqual(job.where(SET), base)
+                self.assertIn("FROM bundles WHERE slug = :'slug'", read.call_args.args[0])
+                self.assertEqual(
+                    read.call_args.kwargs, {"variables": {"home": DB, "slug": SET}, "flat": True}
+                )
 
 
 class WatchedTest(TestCase):
@@ -403,6 +437,8 @@ class WatchedTest(TestCase):
         )
         self.assertEqual(code, 1)
         self.assertEqual(self.db.sql.call_count, 3)
+        # Every look reads the set's own database, as the registry names it.
+        self.assertEqual(self.db.sql.call_args.kwargs, {"name": self.db.where.return_value})
         self.assertTrue(lines[0].endswith("(counts and magnitudes)"))
         self.assertEqual(
             lines[1:],
@@ -603,12 +639,14 @@ class FlowTest(TestCase):
             stdout="chunks | 7608 | 384 | 1.25 | 0\n",
             stderr="ERROR:  value out of range: overflow\n",
         )
+        self.db.where.return_value = "b_scifact_7f3a"
         with (
             patch("builtins.print") as printed,
             self.assertRaises(subprocess.CalledProcessError),
         ):
             self.run_script("gate", runs=[refused])
-        self.assertEqual(self.db.sql.call_args.args, (eval_ci.DIAGNOSTIC,))
+        self.db.where.assert_called_once_with(SET)
+        self.db.sql.assert_called_once_with(eval_ci.DIAGNOSTIC, name="b_scifact_7f3a")
         lines = [c.args[0] for c in printed.call_args_list]
         self.assertIn(
             "== the database after the failed run (counts and magnitudes)", lines

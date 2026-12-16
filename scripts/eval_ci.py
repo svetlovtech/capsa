@@ -190,11 +190,15 @@ class Database:
                 stdin_text=PG_INIT,
             )
 
-    def sql(self, text):
-        """A statement or more read from the server as it is, its messages included; nothing when the server is
-        not this job's container."""
+    def sql(self, text, name=DB, variables=None, flat=False):
+        """A statement or more read from a database of the server as it is, its messages included: name is the
+        database (the home's unless a base's own is named), a variable is psql's, read in the statement as
+        `:'name'`, and flat is the answer as tuples alone. Nothing when the server is not this job's container."""
         if not self.container:
             return None
+        flags = []
+        for key, value in (variables or {}).items():
+            flags += ["-v", f"{key}={value}"]
         return subprocess.run(
             [
                 "docker",
@@ -205,13 +209,28 @@ class Database:
                 "-U",
                 "capsa",
                 "-d",
-                DB,
+                name,
                 "-q",
+                *flags,
+                *(["-At"] if flat else []),
             ],
             input=text,
             text=True,
             capture_output=True,
         )
+
+    def where(self, slug):
+        """The database a bundle's chunks are in, as the home's registry says it: the base's own when its row
+        names one — an installation's bases may live in a database each (CAPSA_DATABASE_PER_BASE) —, else the
+        home's: the row names none, or stands not yet."""
+        answer = self.sql(
+            "SELECT coalesce(database, :'home') FROM bundles WHERE slug = :'slug';",
+            variables={"home": DB, "slug": slug},
+            flat=True,
+        )
+        if answer is None or answer.returncode != 0:
+            return DB
+        return answer.stdout.strip() or DB
 
     def close(self):
         if self.container:
@@ -250,7 +269,7 @@ def watched(args, env, db):
             code = child.wait(timeout=10)
             break
         except subprocess.TimeoutExpired:
-            answer = db.sql(DIAGNOSTIC)
+            answer = db.sql(DIAGNOSTIC, name=db.where(SET))
             if answer is not None and "| 0 |" not in answer.stdout:
                 last = answer
     if code != 0 and last is not None:
@@ -265,8 +284,9 @@ def watched(args, env, db):
 
 
 def diagnose(db):
-    """Read the database after a run failed in it, and print what it says: what stands after the failure."""
-    answer = db.sql(DIAGNOSTIC)
+    """Read the database after a run failed in it — the set's own database, as the registry names it —, and print
+    what it says: what stands after the failure."""
+    answer = db.sql(DIAGNOSTIC, name=db.where(SET))
     if answer is None:
         return
     print("== the database after the failed run (counts and magnitudes)", flush=True)
