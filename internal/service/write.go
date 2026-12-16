@@ -193,7 +193,9 @@ func (s *Service) metConcept(ctx context.Context, repo store.Store, b *store.Bun
 	case fresh(b):
 		stored, err = repo.GetConcept(ctx, b.ID, p)
 	default:
-		stored, err = repo.GetConceptOf(ctx, b, p)
+		// A write meets a concept in the trash too: a write of its path makes it live again, and an unchecked
+		// write must reach the store with the row's version — a creation alone is still refused there.
+		stored, err = repo.StoredConceptOf(ctx, b, p)
 	}
 	switch {
 	case err == nil:

@@ -49,5 +49,14 @@ func (s *Service) RestoreConcept(ctx context.Context, tok *store.Token, slug, co
 		// Wrapped, and the store's answer is still read through it: a conflict is errors.As to its type.
 		return nil, fmt.Errorf("restore %s: %w", p, err)
 	}
+	// A path back in the store is as one a write created: the concepts whose file links to it are linked again.
+	// A source rewritten or relinked while the concept was in the trash lost the edge, which its file still
+	// names. A failure is a warning: the next write of the source, or the relink pass, makes it.
+	m := bundleManifest(b)
+	if _, err := repo.RelinkBundle(ctx, b.Slug, p, func(src store.RelinkSource) ([]store.LinkInput, error) {
+		return linksOfStored(src, m)
+	}); err != nil {
+		s.logger.Warn("capsa: concept restored, the links into it wait for the next write of theirs or the relink pass", "path", oneLine(p), "error", oneLine(shortErr(err)))
+	}
 	return s.view(ctx, s.storedBundleOf(ctx, slug, b), c)
 }

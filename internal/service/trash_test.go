@@ -172,3 +172,63 @@ func TestExportSinceWritesAConceptBroughtBack(t *testing.T) {
 	assert.Equal(t, noteAt(1), string(body))
 }
 
+// An unchecked write of a path in the trash makes the concept live again, as the store's lanes do: the write's
+// read meets the row in the trash and carries its version. A creation alone is still refused, and a read of the
+// path still answers as an unknown one.
+func TestAWriteOfAPathInTheTrashMakesItLive(t *testing.T) {
+	f := newServiceFixture(t)
+	reader := token(t, f.svc, store.ScopeRead)
+	writer := token(t, f.svc, store.ScopeWrite)
+	files := map[string]string{notePath(0) + ".md": noteAt(0)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	err = f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0))
+	require.NoError(t, err)
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(0))
+	assert.ErrorIs(t, err, store.ErrNotFound, "in the trash")
+
+	// No expected version: the write meets the row and lands over it.
+	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", notePath(0), noteAt(0))
+	require.NoError(t, err, "an unchecked write of a path in the trash")
+	v, err := f.svc.GetConcept(t.Context(), reader, "kb", notePath(0))
+	require.NoError(t, err, "live again")
+	assert.Equal(t, 2, v.Version)
+
+	// A creation alone is refused on a path in the trash, as on one that stands.
+	err = f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0))
+	require.NoError(t, err)
+	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", notePath(0), noteAt(0), MustNotExist())
+	var conflict *store.VersionConflictError
+	assert.ErrorAs(t, err, &conflict, "a creation alone")
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(0))
+	assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+}
+
+// A source rewritten while its target was in the trash loses the edge, which its file still names: the restore
+// links the source again, and the two are neighbours as before.
+func TestARestoreLinksAgainWhatLinksToTheConcept(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	source := "---\ntype: Note\ntitle: The source\n---\nSee [the target](n001.md).\n"
+	files := map[string]string{notePath(0) + ".md": source, notePath(1) + ".md": noteAt(1)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	links := func() int {
+		page, err := f.svc.ConceptLinks(t.Context(), writer, "kb", notePath(0), store.LinksOut, nil, 10)
+		require.NoError(t, err)
+		return page.Total
+	}
+	require.Equal(t, 1, links(), "the source links to the target")
+
+	err = f.svc.TrashConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", notePath(0), source)
+	require.NoError(t, err, "the source is written again over the trash: no edge reaches the target")
+	assert.Zero(t, links())
+
+	_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+	assert.Equal(t, 1, links(), "the restore links the source again")
+}

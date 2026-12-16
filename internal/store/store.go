@@ -92,6 +92,10 @@ type Store interface {
 	ListChunksOf(ctx context.Context, conceptID int64, after, limit int, model string) ([]ChunkSummary, error)
 	GetConcept(ctx context.Context, bundleID, path string) (*Concept, error)
 	GetConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error)
+	// StoredConceptOf is the concept as it stands under its path, live or in the trash — the pre-read of a write
+	// alone, since a write of a path in the trash makes it live again. No other read sees a concept in the trash:
+	// everywhere else it answers as an unknown one, as here when nothing stands under the key.
+	StoredConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error)
 	// NearestPaths answers the paths of a bundle's concepts nearest to a path, most similar first and then by
 	// path, at most n. Every concept of the bundle is a candidate, a deprecated one and a Task among them, and
 	// nothing of a concept is read but its path, as it is stored. A path unlike any answers none (nil): the

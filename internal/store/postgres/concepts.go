@@ -137,6 +137,19 @@ func (s *Store) GetConceptOf(ctx context.Context, b *store.Bundle, path string) 
 	return s.conceptByKey(ctx, b.Slug+"/"+path)
 }
 
+// StoredConceptOf is the concept as it stands under its key, live or in the trash, with Trashed said: the
+// pre-read of a write alone (StoredConceptOf on store.Store).
+func (s *Store) StoredConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
+	c, _, _, err := storedUnderKey(ctx, s.db, b.Slug+"/"+path)
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	if c == nil {
+		return nil, store.ErrNotFound
+	}
+	return c, nil
+}
+
 // conceptByKey reads one concept by its key, its tags with it: they are in its row. One that is not there is ErrNotFound.
 func (s *Store) conceptByKey(ctx context.Context, key string) (*store.Concept, error) {
 	c, err := scanConcept(s.db.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1 AND c.deleted_at IS NULL`, key).Scan)
