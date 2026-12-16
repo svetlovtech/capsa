@@ -95,6 +95,8 @@ type Server struct {
 	prunedAt time.Time
 	// prunedJournalAt: when the worker last ran the journal's retention; the worker's goroutine alone touches it.
 	prunedJournalAt time.Time
+	// prunedVersionsAt: when the worker last ran the versions' retention; the worker's goroutine alone touches it.
+	prunedVersionsAt time.Time
 	// feed is the change feed's wake: the repository pings it after a write that carried audit rows,
 	// and the event streams (docs/mcp.md §6a) read the feed on it.
 	feed *feedsignal.Signal
@@ -452,7 +454,8 @@ func (s *Server) CloseBaseStores() error {
 // done: the janitors always — the lease one only while the tasks plugin is on
 // —, the plugins' rows read again, the normalised words of the chunks that
 // wait for them, the pending chunks and the near edges when there is a
-// provider, and the query log's fold and retention. The first pass runs at start, so a
+// provider, and the fold and the retentions — the query log's, the journal's, and the versions' when a setting
+// names how many are kept. The first pass runs at start, so a
 // restart releases what ran out while the server was down. The
 // release check runs beside it on a schedule of its own — a minute after the
 // start, then once a day — in a goroutine that ends with the same ctx.
@@ -472,6 +475,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		s.foldQueryLog(ctx)
 		s.pruneQueryLog(ctx)
 		s.pruneJournal(ctx)
+		s.pruneVersions(ctx)
 		s.reloadPlugins(ctx)
 		if first {
 			s.relinkOnce(ctx)
@@ -556,6 +560,36 @@ func (s *Server) pruneJournal(ctx context.Context) {
 	}
 	if more {
 		s.prunedJournalAt = time.Time{} // expired rows still stand: the next pass of the worker goes on
+	}
+}
+
+// pruneVersions is the versions' retention, run only while CAPSA_VERSIONS_KEEP names a number: one statement in each
+// database — the home's and every base's — deleting at most a page, and never more often than once an hour after a
+// pass; a pass that came back full goes on at the worker's next pass, and the hour's wait begins once no version
+// stands to go. With the setting unset or 0 the pass does not run and no row is deleted. A failure is one line and
+// never stops the worker.
+func (s *Server) pruneVersions(ctx context.Context) {
+	keep := s.cfg.VersionsKeep
+	if keep <= 0 || (!s.prunedVersionsAt.IsZero() && time.Since(s.prunedVersionsAt) < queryLogPruneInterval) {
+		return
+	}
+	s.prunedVersionsAt = time.Now()
+	gone, more, err := s.svc.PruneVersions(ctx, keep)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: pruning the versions", "error", err)
+		}
+		return
+	}
+	for _, g := range gone {
+		base := g.Slug
+		if base == "" {
+			base = "home" // the home's database, where many bases stand: the count is the database's
+		}
+		s.logger.Info("capsa: versions pruned", "count", g.Count, "base", base)
+	}
+	if more {
+		s.prunedVersionsAt = time.Time{} // versions still stand to go: the next pass of the worker goes on
 	}
 }
 
