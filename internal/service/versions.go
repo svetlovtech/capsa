@@ -12,8 +12,8 @@ import (
 // VersionPrune is one database's count of a pass of the versions' retention: the slug of the base its database
 // holds — "" on the home's, where many stand — and how many versions went.
 type VersionPrune struct {
-	Slug  string
-	Count int
+	Slug  string `json:"slug"`
+	Count int    `json:"count"`
 }
 
 // PruneVersions is the versions' retention, the journal's twin: on the home's store and then on the store of every
