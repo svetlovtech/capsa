@@ -235,7 +235,7 @@ var bare = map[string]bool{
 
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
-	toolMemorySearch: true, toolMemoryGet: true, toolMemoryList: true, toolMemoryChanges: true,
+	toolMemorySearch: true, toolMemoryGet: true, toolMemoryLinks: true, toolMemoryList: true, toolMemoryChanges: true,
 	toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true,
 }
 
