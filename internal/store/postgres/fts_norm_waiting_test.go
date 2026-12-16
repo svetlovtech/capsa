@@ -129,3 +129,65 @@ func TestAChunkWrittenOffIsNotSeenWhileNoChunkWaits(t *testing.T) {
 	assert.Equal(t, []string{"on/one"}, paths(s, onCase), "the column again")
 	assert.Equal(t, []string{"off/two"}, paths(s, offWord))
 }
+
+// A concept in the trash is not counted among the chunks that wait for their normalised words, and the search keeps
+// the answer that none does. Brought back — by the restore, and by a write of what it holds, alone or in a list —
+// its chunks wait again from the next search: the commit expires the answer, and the chunk is found through its
+// text until the pass has made its words. Here the answer would stand for an hour, as thirty seconds do in a serve.
+func TestABroughtBackConceptWaitsAgain(t *testing.T) {
+	const asWritten = "резервная"
+	s, db := wordsStore(t)
+	s.normRefresh = time.Hour
+	ctx := t.Context()
+	other, err := New(ctx, db)
+	require.NoError(t, err)
+	s.SetNormalisedWords(true)
+	other.SetNormalisedWords(false)
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	in := &store.Filter{BundleID: b.ID}
+	hits := func(query string) []store.Hit {
+		t.Helper()
+		h, err := s.SearchFTS(ctx, query, in, 10)
+		require.NoError(t, err)
+		return h
+	}
+	// The other process has the setting off: its write leaves the column empty.
+	c := &store.Concept{BundleID: b.ID, Path: "off/one", Type: "Note", Status: "stable", Content: "off/one", ContentHash: "off/one"}
+	off := store.WriteOptions{Imported: true, Chunks: []store.ChunkInput{{Ord: 0, Heading: "H", Text: "Резервная копия"}}}
+	away := func() {
+		// The trash, then the answer that no chunk waits — kept while the concept is away.
+		_, err := s.TrashConcept(ctx, b.ID, c.Path, store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+		require.NoError(t, err)
+		n, err := s.CountChunksWithoutNorm(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		assert.False(t, s.normWaiting.Load())
+		assert.Positive(t, s.normChecked.Load(), "the answer has stood since a statement made it")
+	}
+
+	_, err = other.UpsertConceptIn(ctx, c, b, "cli", off)
+	require.NoError(t, err)
+	assert.Empty(t, hits(asWritten), "the window: the answer stands, and the column is read")
+	away()
+
+	_, err = s.RestoreConcept(ctx, b.ID, c.Path, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptRestore})
+	require.NoError(t, err)
+	assert.Zero(t, s.normChecked.Load(), "the commit that brings the concept back expires the answer")
+	assert.Len(t, hits(asWritten), 1, "found through its text while its words wait")
+	assert.True(t, s.normWaiting.Load())
+	away()
+
+	res, err := s.UpsertConceptIn(ctx, c, b, "cli", off)
+	require.NoError(t, err)
+	assert.True(t, res.Changed, "a write of what the concept holds brings it back")
+	assert.Zero(t, s.normChecked.Load())
+	assert.Len(t, hits(asWritten), 1)
+	away()
+
+	_, refused, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: c, Options: off}}, b, "cli")
+	require.NoError(t, err)
+	assert.Equal(t, -1, refused)
+	assert.Zero(t, s.normChecked.Load())
+	assert.Len(t, hits(asWritten), 1)
+}

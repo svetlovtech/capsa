@@ -197,12 +197,13 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 	} else if w == nil {
 		return made, res, nil
 	}
+	var revived bool
 	if w != nil {
 		// The bundle is the transaction's to make when it is a draft: a copy of the pointer keeps the caller's.
 		target := b
 		var read int
 		var werr error
-		res, read, werr = s.writeIn(ctx, tx, w.Concept, &target, b.CreatedAt.IsZero(), actor, w.Options, handoff)
+		res, read, revived, werr = s.writeIn(ctx, tx, w.Concept, &target, b.CreatedAt.IsZero(), actor, w.Options, handoff)
 		if errors.Is(werr, errWriteAgain) {
 			werr = &store.VersionConflictError{Path: w.Concept.Path, Stored: read, Expected: w.Options.ExpectedVersion}
 		}
@@ -217,6 +218,9 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 	}
 	if audited {
 		s.wakeFeed()
+	}
+	if revived {
+		s.broughtBack()
 	}
 	return made, res, nil
 }

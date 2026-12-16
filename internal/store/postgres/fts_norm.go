@@ -220,6 +220,16 @@ func (s *Store) refreshNormWaiting(ctx context.Context) {
 	s.normWaiting.Store(waiting)
 }
 
+// broughtBack follows the commit that makes a concept in the trash live again — the restore, and a write of what
+// the concept holds. Its chunks count again among those that wait for their normalised words, and the answer the
+// word search kept, that none does, would stand for normRefresh: the next search asks again, and reads the text
+// while the pass has not made their words. A store keeps the answer for its searches under the setting alone.
+func (s *Store) broughtBack() {
+	if s.norm {
+		s.normChecked.Store(0)
+	}
+}
+
 // CountChunksWithoutNorm is how many chunks of the whole database wait for its normalised words under the store's
 // rule: those a write left while the normalisation was off, and those made by another rule — the pass has reached
 // neither. The live concepts' alone, as the fill reads them: a concept in the trash is not counted, and is again

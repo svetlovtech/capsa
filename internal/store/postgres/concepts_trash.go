@@ -158,6 +158,7 @@ func (s *Store) RestoreConcept(ctx context.Context, bundleID, path string, audit
 		return nil, err
 	}
 	s.wakeFeed()
+	s.broughtBack()
 	return out, nil
 }
 
