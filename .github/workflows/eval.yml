@@ -64,7 +64,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: eval-${{ github.ref }}
+  # The candidates' measure is a group of its own: it is long, and it neither cancels a run that judges nor is
+  # cancelled by one.
+  group: eval-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && inputs.models != '' && '-candidates' || '' }}
   cancel-in-progress: true
 
 jobs:
