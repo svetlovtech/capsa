@@ -45,6 +45,7 @@ const (
 	// The tools' names, as the catalog and the calls say them.
 	toolMemorySearch    = "memory_search"
 	toolMemoryGet       = "memory_get"
+	toolMemoryLinks     = "memory_links"
 	toolMemoryList      = "memory_list"
 	toolMemoryChanges   = "memory_changes"
 	toolMemoryWhoami    = "memory_whoami"

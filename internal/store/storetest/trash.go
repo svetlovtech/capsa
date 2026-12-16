@@ -26,6 +26,7 @@ func Trash(t *testing.T, newStore Factory) {
 	t.Run("a write of a path in the trash makes it live", func(t *testing.T) { aWriteOfAPathInTheTrashMakesItLive(t, newStore) })
 	t.Run("a Task in the trash is in no listing and no claim", func(t *testing.T) { aTaskInTheTrashIsInNoListingAndNoClaim(t, newStore) })
 	t.Run("a mark is written on no note in the trash", func(t *testing.T) { aMarkIsWrittenOnNoNoteInTheTrash(t, newStore) })
+	t.Run("a concept in the trash is no neighbour", func(t *testing.T) { aConceptInTheTrashIsNoNeighbour(t, newStore) })
 }
 
 // putInTheTrash puts the concepts of the bundle an import gave, less the paths named, in the trash through the prune: one
@@ -297,4 +298,29 @@ func aMarkIsWrittenOnNoNoteInTheTrash(t *testing.T, newStore Factory) {
 	rows := len(reviewAuditRows(t, r))
 	assert.ErrorIs(t, mark(note.Version), store.ErrNotFound, "a note in the trash is an unknown one to a mark")
 	assert.Len(t, reviewAuditRows(t, r), rows, "and the mark writes no row")
+}
+
+// A concept in the trash is no neighbour: what is read beside an edge — a concept's neighbours and a page of its
+// links — names the live concepts alone, and the page's count with them.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aConceptInTheTrashIsNoNeighbour(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	writeNoteAs(t, r, b, &store.WriteOptions{Imported: true}, "policy/gone")
+	live, _ := writeNote(t, r, b, "policy/live", theLink("policy/gone"))
+	nb, err := r.ListNeighbors(ctx, live.ID)
+	require.NoError(t, err)
+	require.Len(t, nb, 1, "the link stands before the delete")
+
+	putInTheTrash(t, r, b, "policy/live")
+
+	nb, err = r.ListNeighbors(ctx, live.ID)
+	require.NoError(t, err)
+	assert.Empty(t, nb, "a concept in the trash is no neighbour")
+	rows, total, err := r.ListLinks(ctx, live.ID, store.LinksBoth, nil, 10)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "and is in no page of the links")
+	assert.Zero(t, total, "the page's count names the live links alone")
 }
