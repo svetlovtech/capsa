@@ -119,11 +119,11 @@ varying float vWarm;
 void main() {
   float size = iLit >= 0.8 ? 1.0 : iLit >= 0.3 ? 0.6667 : 0.3333;
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
-  mv.xy += position.xy * iSize * ${QUAD} * size * iGrow;
+  mv.xy += position.xy * iSize * ${QUAD.toFixed(1)} * size * iGrow;
   gl_Position = projectionMatrix * mv;
   // A star a page's frame has not seen is sent outside the clip volume.
   if (iSeen < 0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-  vUv = position.xy * ${QUAD};
+  vUv = position.xy * ${QUAD.toFixed(1)};
   vColor = iColor;
   vFlag = iFlag;
   vLit = iLit;
@@ -199,7 +199,7 @@ varying float vLit;
 varying float vDim;
 void main() {
   float d = length(vUv);
-  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE} * vLit * vDim;
+  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE.toFixed(1)} * vLit * vDim;
   gl_FragColor = vec4(vColor * a, a);
 }`
 // The distant field: faint points on a sphere beyond the galaxy, one object
@@ -221,7 +221,7 @@ uniform vec3 uInk;
 varying float vShare;
 void main() {
   float d = length(gl_PointCoord - 0.5) * 2.0;
-  float a = (1.0 - smoothstep(0.0, 1.0, d)) * ${FIELD_INK} * vShare;
+  float a = (1.0 - smoothstep(0.0, 1.0, d)) * ${FIELD_INK.toFixed(1)} * vShare;
   gl_FragColor = vec4(uInk * a, a);
 }`
 

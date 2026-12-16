@@ -335,10 +335,10 @@ varying vec2 vUv;
 varying vec4 vColor;
 void main() {
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
-  mv.xy += position.xy * iSize * ${HALO};
+  mv.xy += position.xy * iSize * ${HALO.toFixed(1)};
   gl_Position = projectionMatrix * mv;
   vUv = position.xy;
-  vColor = vec4(iColor * iAlpha * ${LIGHT}, iAlpha);
+  vColor = vec4(iColor * iAlpha * ${LIGHT.toFixed(1)}, iAlpha);
 }`
 const QUAD = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]
 
@@ -356,7 +356,7 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
   mv.xy += position.xy * iSize * iScale;
   gl_Position = projectionMatrix * mv;
-  vColor = vec4(iColor * iAlpha * ${LIGHT}, iAlpha);
+  vColor = vec4(iColor * iAlpha * ${LIGHT.toFixed(1)}, iAlpha);
 }`
 const RING_FRAGMENT = /* glsl */ `
 varying vec4 vColor;
@@ -390,7 +390,7 @@ uniform vec3 uCentre;
 varying vec4 vColor;
 void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(mix(uCentre, iPos, position.x), 1.0);
-  vColor = vec4(iColor * iAlpha * ${LIGHT}, iAlpha);
+  vColor = vec4(iColor * iAlpha * ${LIGHT.toFixed(1)}, iAlpha);
 }`
 
 // mountEffects adds the effects' objects to the scene, over the arrays of fx

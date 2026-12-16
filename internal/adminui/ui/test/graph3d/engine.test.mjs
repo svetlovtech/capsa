@@ -39,7 +39,7 @@ test('with no state the draw is at rest, and the shaders read the state as facto
   for (const a of Object.values(draw)) assert.ok(a.buffer instanceof ArrayBuffer && a.length === 228)
   assert.deepEqual([...draw.seen].slice(0, 3), [1, 1, 1])
   // The radius is multiplied by the change and the seen flag, the halo by the glow, and the colour is mixed with a warm white by `warm`: at one and at zero each is an identity.
-  assert.match(engine, /mv\.xy \+= position\.xy \* iSize \* \$\{QUAD\} \* size \* iGrow;/)
+  assert.match(engine, /mv\.xy \+= position\.xy \* iSize \* \$\{QUAD\.toFixed\(1\)\} \* size \* iGrow;/)
   assert.match(engine, /if \(iSeen < 0\.5\) gl_Position = vec4\(0\.0, 0\.0, 2\.0, 1\.0\);/)
   assert.match(engine, /vec3 own = mix\(vColor, vec3\(1\.0, 0\.93, 0\.82\), vWarm\);/)
   assert.match(engine, /\) \* vGlow;/)

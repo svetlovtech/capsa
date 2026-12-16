@@ -3,8 +3,9 @@
 // fade; and the arrays the scene keeps, written into and never made again.
 // Run by `npm test`.
 import test from 'node:test'
+import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { ARC, BEAM_ALPHA, BEAM_HEAD, CIRCLE, LIGHT, NEVER, PULSE_ALPHA, PULSE_MS, RAY_ALPHA, RAY_MS, REFINED, REFINED_INK, RING_ALPHA, RING_SIDES, RING_TO, SEGMENTS, SWELL, TAIL, TAIL_ALPHA, THREADS, beamInto, beamTailInto, cometInto, haloAlpha, newEffects, pulseAlpha, pulseOf, rayAlpha, ringAlpha, ringScale, stepEffects, swellOf, tailInto, threadAlpha, wayOf } from '../../src/graph3d/effects.js'
+import { ARC, BEAM_ALPHA, BEAM_HEAD, CIRCLE, HALO, LIGHT, NEVER, PULSE_ALPHA, PULSE_MS, RAY_ALPHA, RAY_MS, REFINED, REFINED_INK, RING_ALPHA, RING_SIDES, RING_TO, SEGMENTS, SWELL, TAIL, TAIL_ALPHA, THREADS, beamInto, beamTailInto, cometInto, haloAlpha, newEffects, pulseAlpha, pulseOf, rayAlpha, ringAlpha, ringScale, stepEffects, swellOf, tailInto, threadAlpha, wayOf } from '../../src/graph3d/effects.js'
 import { BIRTH, CHANGE_MS, COMETS, DELETE, FLIGHT_MS, WRITE } from '../../src/replay-field.js'
 import { HIT } from '../../src/replay-data.js'
 
@@ -289,4 +290,16 @@ test('a clock reaches the scene with a walk in it: a beam straight to its star, 
   stepEffects(fx, {}, 9000, scene)
   assert.deepEqual(fx.on, { head: false, tail: false, ring: false, ray: false, pulse: false, halo: false, thread: false })
   assert.deepEqual([fx.head.place, fx.tail.place, fx.halo.colour, fx.halo.alpha, fx.thread.place, fx.thread.colour], kept, 'the same arrays: nothing is made')
+})
+
+test('a number interpolated into a shader is spelled as GLSL reads a float: it converts nothing', () => {
+  // The read's glow took a whole number where a float was meant — `vec2 * float * 3` — and its vertex shader compiled
+  // on no engine: the glow never drew, and the renderer said so at the program's first use. Every number a shader of the
+  // engine takes is written through toFixed, whatever its constant looks like.
+  for (const file of readdirSync(new URL('../../src/graph3d/', import.meta.url)).filter((f) => f.endsWith('.js'))) {
+    const src = readFileSync(new URL(`../../src/graph3d/${file}`, import.meta.url), 'utf8')
+    for (const m of src.matchAll(/\/\* glsl \*\/ `([^`]*)`/g)) for (const k of m[1].matchAll(/\$\{([^}]*)\}/g)) assert.match(k[1], /\.toFixed\(\d\)$/, `${file}: \${${k[1]}}`)
+  }
+  // The glow's own: three radii, and a float's spelling.
+  assert.equal(HALO.toFixed(1), '3.0')
 })
