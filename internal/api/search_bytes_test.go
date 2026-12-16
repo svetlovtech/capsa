@@ -127,6 +127,9 @@ func TestSearchAnswerBytes(t *testing.T) {
 	n, text, toolText := agent("memory_search (the server's choice)", `{"name":"memory_search","arguments":{"query":"`+query+`","bundle":"smoke"}}`)
 	require.Positive(t, n, "the fake provider answers and the stub ranks")
 	agent("memory_search, fields path and score", `{"name":"memory_search","arguments":{"query":"`+query+`","bundle":"smoke","fields":["path","score"]}}`)
+	// The passage, asked for by name: what the listing saves an agent who reads titles first.
+	_, passage, _ := agent("memory_search, fields title, path and text", `{"name":"memory_search","arguments":{"query":"`+query+`","bundle":"smoke","fields":["title","path","text"]}}`)
+	assert.Less(t, text, passage, "the answer with no fields is the listing: it costs less than the passage")
 
 	// The screen's requests, the same arguments; the hit count is the
 	// agent's when neither names a leg.
@@ -154,6 +157,12 @@ func TestSearchAnswerBytes(t *testing.T) {
 
 	// The explanation is beside the answer: the view is the tool's answer
 	// with a little on each hit, never a second one. The agent's copy is
-	// counted apart — it is the agent's bytes, shown as they are.
-	assert.Less(t, wide, 2*text+200, "the playground's own part stays under twice the agent's text")
+	// counted apart — it is the agent's bytes, shown as they are. The page's
+	// hits carry the passage, so the part is measured against the agent's
+	// answer that names it: 2 692 B against 1 620 B on 2026-12-16 (the
+	// bound: 3 440). It was measured against the agent's whole text while
+	// that carried the passages — 2 362 B with every key named; the search
+	// answers a listing now, 988 B here, and the page's part did not shrink
+	// with it.
+	assert.Less(t, wide, 2*passage+200, "the playground's own part stays under twice the agent's text")
 }
