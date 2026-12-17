@@ -108,11 +108,11 @@ func (c *countedConn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sq
 // are near-identical, every chunk with one vector of the fake's. Of every fifty, one is of the type Rare, one
 // carries the tag few and one the frontmatter key tier = x; the rest are Notes. It answers the query's vector and
 // the bundle's id.
-func filteredChunks(t *testing.T, s *Store, n int) (query []float32, bundle string) {
-	t.Helper()
-	ctx := t.Context()
+func filteredChunks(tb testing.TB, s *Store, n int) (query []float32, bundle string) {
+	tb.Helper()
+	ctx := tb.Context()
 	kb, err := s.UpsertBundle(ctx, "kb", "kb", "", "0.3", json.RawMessage(`{}`))
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	fake := embedtest.NewFake(s.dim)
 	texts := make([]string, n)
 	for i := range texts {
@@ -121,7 +121,7 @@ func filteredChunks(t *testing.T, s *Store, n int) (query []float32, bundle stri
 			(i*7+9)%311, (i*7+10)%311, (i*7+11)%311)
 	}
 	vecs, err := fake.Embed(ctx, texts, embed.Document)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	for i, text := range texts {
 		c := &store.Concept{BundleID: kb.ID, Path: fmt.Sprintf("notes/%04d", i), Type: "Note",
 			Status: okf.StatusStable, Frontmatter: json.RawMessage(`{"type":"Note"}`), Content: "---\ntype: Note\n---\nbody\n",
@@ -136,13 +136,13 @@ func filteredChunks(t *testing.T, s *Store, n int) (query []float32, bundle stri
 		}
 		res, err := s.UpsertConceptIn(ctx, c, kb, "ann",
 			store.WriteOptions{Chunks: []store.ChunkInput{{Ord: 0, Text: text}}})
-		require.NoError(t, err)
+		require.NoError(tb, err)
 		m, err := s.SetChunkEmbeddings(ctx, res.ID, res.Version, "fake", []int{0}, [][]float32{vecs[i]})
-		require.NoError(t, err)
-		require.Equal(t, 1, m)
+		require.NoError(tb, err)
+		require.Equal(tb, 1, m)
 	}
 	qv, err := fake.Embed(ctx, []string{"note 003 017"}, embed.Query)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return qv[0], kb.ID
 }
 
@@ -188,10 +188,11 @@ func (st *stmt) count(ctx context.Context, q querier) (int64, error) {
 	return kept, err
 }
 
-// timed runs what is given n times and answers its p50 and its p95. The figures are read by a person from the test's
-// log; no timing is asserted, since a slow machine can break one.
-func timed(t *testing.T, n int, what func()) (p50, p95 time.Duration) {
-	t.Helper()
+// timed runs what is given n times and answers its p50 and its p95. The figures are read by a person — from the
+// benchmarks of a short answer's statements and from the test's log; no timing is asserted, since a slow machine
+// can break one.
+func timed(tb testing.TB, n int, what func()) (p50, p95 time.Duration) {
+	tb.Helper()
 	times := make([]time.Duration, 0, n)
 	for range n {
 		start := time.Now()

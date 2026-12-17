@@ -13,20 +13,20 @@ import (
 
 // opened is a database of the test's with both extensions and the schema, and a store on it: the schema's own
 // width, the vector index built with it.
-func opened(t *testing.T) (*Store, *sql.DB) {
-	t.Helper()
-	return openOn(t, testdb.NewPG(t).DB(t))
+func opened(tb testing.TB) (*Store, *sql.DB) {
+	tb.Helper()
+	return openOn(tb, testdb.NewPG(tb).DB(tb))
 }
 
 // openOn is opened, on the database given.
-func openOn(t *testing.T, db *sql.DB) (*Store, *sql.DB) {
-	t.Helper()
+func openOn(tb testing.TB, db *sql.DB) (*Store, *sql.DB) {
+	tb.Helper()
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
-		require.NoError(t, err)
+		_, err := db.ExecContext(tb.Context(), `CREATE EXTENSION `+extension)
+		require.NoError(tb, err)
 	}
-	s, err := New(t.Context(), db)
-	require.NoError(t, err)
+	s, err := New(tb.Context(), db)
+	require.NoError(tb, err)
 	return s, db
 }
 

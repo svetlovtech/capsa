@@ -6,9 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/pgvector/pgvector-go"
 	"github.com/stretchr/testify/require"
@@ -47,174 +45,53 @@ func (s *Store) exactFromConcepts(query []float32, f *store.Filter) *stmt {
 	return q
 }
 
-// head is the first lines of a plan without the sort keys — a query vector stands in one, whole.
-func head(plan string, n int) string {
-	var lines []string
-	for line := range strings.SplitSeq(plan, "\n") {
-		if strings.Contains(line, "Sort Key") {
-			continue
-		}
-		if lines = append(lines, line); len(lines) == n {
-			break
-		}
-	}
-	return strings.Join(lines, "\n")
+// vectorTransaction is a read-only transaction with the search's three settings set in it, as the store opens for a
+// search: a statement of the search is asked in it, one at a time.
+func vectorTransaction(tb testing.TB, db *sql.DB) *sql.Tx {
+	tb.Helper()
+	ctx := tb.Context()
+	conn, err := db.Conn(ctx)
+	require.NoError(tb, err)
+	tb.Cleanup(func() { _ = conn.Close() })
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	require.NoError(tb, err)
+	tb.Cleanup(func() { _ = tx.Rollback() })
+	require.NoError(tb, setVectorSettings(ctx, tx))
+	return tx
 }
 
-// The count and the exact statement in the shapes of a filter, at two thousand chunks: the count as it stood with
-// the width and the store's without it, the exact statement from the chunks and from the concepts, and the index
-// statement alone — each in the search's transaction, under four filters — and the whole search through the store
-// beside one index scan alone. The figures are logged and asserted by none: a slow machine can break a timing. The
-// ones read stand in the comment of searchVectors and in docs/postgresql.md, with their day.
-func TestAShortAnswerByTheFilterTimed(t *testing.T) {
+// Each statement of a search the filter keeps short answers over two thousand chunks, in the four shapes of a
+// filter: the index statement alone, the count as it stood with the width and the store's without it — the same
+// number — the exact statement from the chunks and from the concepts, and the whole search through the store. It is
+// what the stands asserted before they became benchmarks (search_count_bench_test.go): their figures are read from
+// those now, and nothing of the base of fifty thousand chunks runs in the suite.
+func TestTheStatementsAnswerInEachShape(t *testing.T) {
 	s, db := opened(t)
 	ctx := t.Context()
 	qv, bundle := filteredChunks(t, s, 2000)
 	_, err := db.ExecContext(ctx, `ANALYZE chunks, concepts, bundles, tags, concept_tags`)
 	require.NoError(t, err)
+	tx := vectorTransaction(t, db)
 	filters := shortAnswerFilters(bundle)
-	conn, err := db.Conn(ctx)
-	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	require.NoError(t, setVectorSettings(ctx, tx))
 	for _, name := range slices.Sorted(maps.Keys(filters)) {
 		f := filters[name]
 		wide, err := s.countWithWidth(f).count(ctx, tx)
-		require.NoError(t, err)
+		require.NoError(t, err, "%s: the count with the width", name)
 		kept, err := s.vectorCountStatement(f, nil).count(ctx, tx)
-		require.NoError(t, err)
+		require.NoError(t, err, "%s: the count", name)
 		require.Equal(t, wide, kept, "%s: the width leaves the count where it stands", name)
-		answered := map[string]int{}
-		i50, i95 := timed(t, 100, func() {
-			hits, err := s.vectorStatement(qv, f, nil, 100).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered["index"] = len(hits)
-		})
-		w50, w95 := timed(t, 100, func() {
-			_, err := s.countWithWidth(f).count(ctx, tx)
-			require.NoError(t, err)
-		})
-		c50, c95 := timed(t, 100, func() {
-			_, err := s.vectorCountStatement(f, nil).count(ctx, tx)
-			require.NoError(t, err)
-		})
-		e50, e95 := timed(t, 100, func() {
-			hits, err := s.vectorExactStatement(qv, f, nil, 100).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered["exact"] = len(hits)
-		})
-		m50, m95 := timed(t, 100, func() {
-			hits, err := s.exactFromConcepts(qv, f).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered["from concepts"] = len(hits)
-		})
-		t.Logf("%s: the filter keeps %d; the index alone answers %d, p50 %v p95 %v; the count with the width p50 %v p95 %v; "+
-			"the count p50 %v p95 %v; the exact answers %d, p50 %v p95 %v; from the concepts answers %d, p50 %v p95 %v",
-			name, kept, answered["index"], i50, i95, w50, w95, c50, c95, answered["exact"], e50, e95, answered["from concepts"], m50, m95)
 		for _, statement := range []struct {
 			name string
 			q    *stmt
 		}{
-			{"count", s.vectorCountStatement(f, nil)},
-			{"exact statement from the concepts", s.exactFromConcepts(qv, f)},
+			{"the index statement", s.vectorStatement(qv, f, nil, standLimit)},
+			{"the exact statement", s.vectorExactStatement(qv, f, nil, standLimit)},
+			{"the exact statement from the concepts", s.exactFromConcepts(qv, f)},
 		} {
-			plan, err := explain(ctx, tx, statement.q)
-			require.NoError(t, err)
-			t.Logf("the %s's plan, %s:\n%s", statement.name, name, head(plan, 12))
+			_, err := statement.q.hits(ctx, tx, "probe")
+			require.NoError(t, err, "%s: %s", name, statement.name)
 		}
-	}
-	require.NoError(t, tx.Rollback())
-	for _, name := range slices.Sorted(maps.Keys(filters)) {
-		answered := 0
-		s50, s95 := timed(t, 300, func() {
-			hits, err := s.SearchVector(ctx, qv, filters[name], 100)
-			require.NoError(t, err)
-			answered = len(hits)
-		})
-		t.Logf("%s: through the store %d hits, p50 %v p95 %v", name, answered, s50, s95)
-	}
-}
-
-// The count and the exact statement on the largest base a direct insert makes in a minute: fifty thousand chunks
-// of the fake's vectors, the vector index built in bulk behind them. The count with the width and without, the
-// exact statement from the chunks and from the concepts — thirty asks of the index statement and of the count, ten
-// of the rest, under three filters: the bundle alone, a type and a where that keep a thousand each — and a hundred
-// asks through the store, so the suite's time stays bounded. Logged, with the plans' first lines: a person reads
-// whether a bound is wanted. Nothing is asserted but the counts.
-func TestTheCountAndTheExactStatementOnALargeBase(t *testing.T) {
-	s, db := opened(t)
-	ctx := t.Context()
-	qv, bundle := directChunks(t, s, db, 50000, 1000)
-	start := time.Now()
-	_, err := db.ExecContext(ctx, vectorIndexDefinition(s.dim))
-	require.NoError(t, err)
-	t.Logf("the index built over fifty thousand vectors in %v", time.Since(start))
-	_, err = db.ExecContext(ctx, `ANALYZE chunks, concepts, bundles`)
-	require.NoError(t, err)
-	conn, err := db.Conn(ctx)
-	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	require.NoError(t, setVectorSettings(ctx, tx))
-	for _, name := range []string{"bundle", "type", "where"} {
-		f := shortAnswerFilters(bundle)[name]
-		wide, err := s.countWithWidth(f).count(ctx, tx)
-		require.NoError(t, err)
-		kept, err := s.vectorCountStatement(f, nil).count(ctx, tx)
-		require.NoError(t, err)
-		require.Equal(t, wide, kept, "%s: the width leaves the count where it stands", name)
-		answered := map[string]int{}
-		i50, i95 := timed(t, 30, func() {
-			hits, err := s.vectorStatement(qv, f, nil, 100).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered["index"] = len(hits)
-		})
-		w50, w95 := timed(t, 10, func() {
-			_, err := s.countWithWidth(f).count(ctx, tx)
-			require.NoError(t, err)
-		})
-		c50, c95 := timed(t, 30, func() {
-			_, err := s.vectorCountStatement(f, nil).count(ctx, tx)
-			require.NoError(t, err)
-		})
-		e50, e95 := timed(t, 10, func() {
-			hits, err := s.vectorExactStatement(qv, f, nil, 100).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered["exact"] = len(hits)
-		})
-		m50, m95 := timed(t, 30, func() {
-			hits, err := s.exactFromConcepts(qv, f).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered["from concepts"] = len(hits)
-		})
-		t.Logf("%s: the filter keeps %d; the index alone answers %d, p50 %v p95 %v; the count with the width p50 %v p95 %v; "+
-			"the count p50 %v p95 %v; the exact answers %d, p50 %v p95 %v; from the concepts answers %d, p50 %v p95 %v",
-			name, kept, answered["index"], i50, i95, w50, w95, c50, c95, answered["exact"], e50, e95, answered["from concepts"], m50, m95)
-		for _, statement := range []struct {
-			name string
-			q    *stmt
-		}{
-			{"count", s.vectorCountStatement(f, nil)},
-			{"exact statement from the concepts", s.exactFromConcepts(qv, f)},
-		} {
-			plan, err := explain(ctx, tx, statement.q)
-			require.NoError(t, err)
-			t.Logf("the %s's plan, %s:\n%s", statement.name, name, head(plan, 12))
-		}
-	}
-	require.NoError(t, tx.Rollback())
-	for _, name := range []string{"bundle", "type", "where"} {
-		answered := 0
-		s50, s95 := timed(t, 100, func() {
-			hits, err := s.SearchVector(ctx, qv, shortAnswerFilters(bundle)[name], 100)
-			require.NoError(t, err)
-			answered = len(hits)
-		})
-		t.Logf("%s: through the store %d hits, p50 %v p95 %v", name, answered, s50, s95)
+		_, err = s.SearchVector(ctx, qv, f, standLimit)
+		require.NoError(t, err, "%s: through the store", name)
 	}
 }

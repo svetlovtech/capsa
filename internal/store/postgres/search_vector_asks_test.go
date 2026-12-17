@@ -91,13 +91,13 @@ func shortAnswerFilters(bundle string) map[string]*store.Filter {
 // vector index, which the insert would build row by row — as a store's write never would: for the measure of a
 // large base alone. Of every fifty, one is of the type Rare and one carries the frontmatter key tier = x. It
 // answers the query's vector and the bundle's id.
-func directChunks(t *testing.T, s *Store, db *sql.DB, n, batch int) (query []float32, bundle string) {
-	t.Helper()
-	ctx := t.Context()
+func directChunks(tb testing.TB, s *Store, db *sql.DB, n, batch int) (query []float32, bundle string) {
+	tb.Helper()
+	ctx := tb.Context()
 	kb, err := s.UpsertBundle(ctx, "big", "big", "", "0.3", json.RawMessage(`{}`))
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	_, err = db.ExecContext(ctx, `DROP INDEX IF EXISTS `+vectorIndex)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	fake := embedtest.NewFake(s.dim)
 	for start := 0; start < n; start += batch {
 		m := min(batch, n-start)
@@ -107,8 +107,8 @@ func directChunks(t *testing.T, s *Store, db *sql.DB, n, batch int) (query []flo
 			texts[i] = fmt.Sprintf("note %06d %04d %04d %04d %04d %04d", g, (g*7+1)%1009, (g*7+2)%1009, (g*7+3)%1009, (g*7+4)%1009, (g*7+5)%1009)
 		}
 		vecs, err := fake.Embed(ctx, texts, embed.Document)
-		require.NoError(t, err)
-		ids := directConcepts(t, db, kb.ID, start, m)
+		require.NoError(tb, err)
+		ids := directConcepts(tb, db, kb.ID, start, m)
 		var text strings.Builder
 		args := make([]any, 0, 3*m)
 		text.WriteString(`INSERT INTO chunks (concept_id, ord, text, embedding, embedding_model, pending, data) VALUES `)
@@ -120,29 +120,29 @@ func directChunks(t *testing.T, s *Store, db *sql.DB, n, batch int) (query []flo
 			args = append(args, id, texts[i], pgvector.NewVector(vecs[i]).String())
 		}
 		_, err = db.ExecContext(ctx, text.String(), args...)
-		require.NoError(t, err)
+		require.NoError(tb, err)
 	}
 	qv, err := fake.Embed(ctx, []string{"note 000000 0001 0002 0003"}, embed.Query)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return qv[0], kb.ID
 }
 
 // directConcepts inserts m concepts of the large base, the first numbered start, and answers their ids in order.
-func directConcepts(t *testing.T, db *sql.DB, bundle string, start, m int) []int64 {
-	t.Helper()
-	rows, err := db.QueryContext(t.Context(), `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, data,
+func directConcepts(tb testing.TB, db *sql.DB, bundle string, start, m int) []int64 {
+	tb.Helper()
+	rows, err := db.QueryContext(tb.Context(), `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, data,
 			created_at, updated_at)
 			SELECT $1, 'notes/'||g, 'big/notes/'||g, CASE WHEN g % 50 = 0 THEN 'Rare' ELSE 'Note' END, 'stable', 1, 'h',
 			CASE WHEN g % 50 = 2 THEN '{"type":"Note","frontmatter":"{\"type\":\"Note\",\"tier\":\"x\"}"}' ELSE '{"type":"Note"}' END::jsonb,
 			now(), now() FROM generate_series($2::bigint, $3::bigint) g RETURNING id`, bundle, start, start+m-1)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	defer func() { _ = rows.Close() }()
 	ids := make([]int64, 0, m)
 	for rows.Next() {
 		var id int64
-		require.NoError(t, rows.Scan(&id))
+		require.NoError(tb, rows.Scan(&id))
 		ids = append(ids, id)
 	}
-	require.NoError(t, rows.Err())
+	require.NoError(tb, rows.Err())
 	return ids
 }
