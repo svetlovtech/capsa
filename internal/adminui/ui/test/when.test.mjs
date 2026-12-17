@@ -164,6 +164,10 @@ export const made = () => intlMade().length
 export const stamps = () => intlMade().filter((options) => options.timeStyle === 'long').length
 `
 
+// A digit of any script: the stamp's are Arabic-Indic where the locale is
+// Arabic (`LC_ALL=ar_EG.UTF-8`), which `\d` does not accept.
+const DIGIT = /\p{Decimal_Number}/u
+
 // The stamp in a markup's title.
 const title = (markup) => / title="([^"]*)"/.exec(markup)?.[1]
 
@@ -197,8 +201,8 @@ test('When shows what it showed when every render made its own formatter', async
     assert.ok(fresh.startsWith('<time class="when'), name)
     assert.ok(fresh.includes('>' + word + '</time>'), name)
     // The stamp is in the title, the instant in the attribute.
-    const stamp = / title="([^"]*)"/.exec(fresh)
-    assert.ok(stamp && stamp[1].length > 0 && /\d/.test(stamp[1]), name + ' has a stamp')
+    const stamp = title(fresh)
+    assert.ok(stamp && stamp.length > 0 && DIGIT.test(stamp), name + ' has a stamp')
     assert.match(fresh, / dateTime="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d\d\dZ"/, name)
   }
 })
@@ -238,3 +242,8 @@ test('a zone changed in the browser is the zone of the next render', async (t) =
   assert.equal(made(), seen)
 })
 
+test('a stamp is known by a digit of any script', () => {
+  assert.ok(DIGIT.test('Dec 17, 2026, 4:00:00 AM UTC'))
+  assert.ok(DIGIT.test('\u0661\u0667'), 'Arabic-Indic digits')
+  assert.ok(!DIGIT.test('Dec'))
+})
