@@ -62,19 +62,19 @@ test('the trail is walked back and forward, a branch drops what stood after it, 
 
 test('the address carries the star, Near and the hops — read, written and dropped', () => {
   // The kinds the legend keeps pressed are the same place's (legend.test.mjs).
-  assert.deepEqual(readPlace('?star=ops%2Fdeploy&near=1&hop=1'), { star: 'ops/deploy', near: true, hop: 1, kinds: [] })
-  assert.deepEqual(readPlace('?star=a%20b&hop=2'), { star: 'a b', near: false, hop: 2, kinds: [] })
-  assert.deepEqual(readPlace('?hop=3'), { star: '', near: false, hop: 0, kinds: [] }, 'a hop out of its bounds is 0')
-  assert.deepEqual(readPlace('?hop=0&near=0'), { star: '', near: false, hop: 0, kinds: [] })
-  assert.deepEqual(readPlace(''), { star: '', near: false, hop: 0, kinds: [] })
+  assert.deepEqual(readPlace('?star=ops%2Fdeploy&near=1&hop=1'), { star: 'ops/deploy', near: true, hop: 1, to: '', kinds: [] })
+  assert.deepEqual(readPlace('?star=a%20b&hop=2'), { star: 'a b', near: false, hop: 2, to: '', kinds: [] })
+  assert.deepEqual(readPlace('?hop=3'), { star: '', near: false, hop: 0, to: '', kinds: [] }, 'a hop out of its bounds is 0')
+  assert.deepEqual(readPlace('?hop=0&near=0'), { star: '', near: false, hop: 0, to: '', kinds: [] })
+  assert.deepEqual(readPlace(''), { star: '', near: false, hop: 0, to: '', kinds: [] })
   assert.equal(placeSearch({ star: 'ops/deploy', near: true, hop: 1 }), 'star=ops%2Fdeploy&near=1&hop=1')
   assert.equal(placeSearch({ star: 'a b', near: false, hop: 2 }), 'star=a+b&hop=2')
   assert.equal(placeSearch({ star: '', near: false, hop: 0 }), '', 'a default place writes nothing')
   assert.equal(placeSearch({ star: '', near: false, hop: 3 }), '', 'a hop out of its bounds writes nothing')
-  assert.deepEqual(readPlace(placeSearch({ star: 'a/b', near: true, hop: 2 })), { star: 'a/b', near: true, hop: 2, kinds: [] }, 'what is written is read back')
+  assert.deepEqual(readPlace(placeSearch({ star: 'a/b', near: true, hop: 2 })), { star: 'a/b', near: true, hop: 2, to: '', kinds: [] }, 'what is written is read back')
   const paths = nodes.map((n) => n.path)
   assert.equal(keptPlace(readPlace('?star=ops%2Fdeploy'), paths).star, 'ops/deploy')
-  assert.deepEqual(keptPlace(readPlace('?star=gone&hop=1'), paths), { star: '', near: false, hop: 1, kinds: [] }, 'a star the base lacks is dropped, the rest stands')
+  assert.deepEqual(keptPlace(readPlace('?star=gone&hop=1'), paths), { star: '', near: false, hop: 1, to: '', kinds: [] }, 'a star the base lacks is dropped, the rest stands')
 })
 
 test('a star the base does not draw and a kind it lacks are dropped from the address together, in one place', () => {
@@ -88,6 +88,25 @@ test('a star the base does not draw and a kind it lacks are dropped from the add
   const whole = readPlace('?star=a&kind=Note,Decision&near=1')
   assert.equal(prunedPlace(whole, base), whole, 'a place the base keeps is itself')
   assert.deepEqual(prunedPlace(readPlace('?kind=Task'), []), { ...readPlace('?kind=Task'), kinds: [] }, 'with no star drawn every kind is dropped')
+})
+
+test('the address carries the second star of a path — written beside the star opened, read, and dropped when not drawn', () => {
+  assert.equal(placeSearch({ star: 'a', to: 'ops/deploy', near: false, hop: 1, kinds: [] }), 'star=a&to=ops%2Fdeploy&hop=1', 'after the star opened')
+  assert.equal(readPlace('?star=a&to=b%20c').to, 'b c')
+  assert.equal(readPlace('?star=a').to, '', 'no second star: none')
+  assert.deepEqual(readPlace(placeSearch({ star: 'a', to: 'b/c', near: false, hop: 0, kinds: [] })), { star: 'a', to: 'b/c', near: false, hop: 0, kinds: [] }, 'what is written is read back')
+  const base = [{ path: 'a', type: 'Note' }, { path: 'b', type: 'Decision' }]
+  const both = readPlace('?star=a&to=b&hop=1')
+  assert.equal(prunedPlace(both, base), both, 'two stars drawn: the place is itself')
+  const far = readPlace('?star=a&to=gone&hop=1')
+  assert.deepEqual(prunedPlace(far, base), { ...far, to: '' }, 'a second star the base does not draw is dropped, the rest stands')
+  assert.deepEqual(keptPlace(far, ['a']), { ...far, to: '' }, 'and kept the same way')
+  assert.equal(keptPlace(both, ['a', 'b']), both)
+  const none = readPlace('?to=b&hop=1')
+  assert.deepEqual(prunedPlace(none, base), { ...none, star: 'b', to: '' }, 'a path asked from no opened star opens the star chosen for it')
+  const lost = readPlace('?to=gone')
+  assert.deepEqual(prunedPlace(lost, base), { ...lost, star: '', to: '' }, 'a star chosen and not drawn opens nothing')
+  assert.deepEqual(prunedPlace(readPlace('?star=gone&to=b'), base), { ...readPlace('?star=gone&to=b'), star: 'b', to: '' }, 'the star opened gone, the path is gone with it and its other end is opened')
 })
 
 test('a flight frames a star and its one-hop neighbours; an opened star lights its neighbourhood at one hop and at two', () => {
