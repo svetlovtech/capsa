@@ -101,6 +101,21 @@ export function captionOf(kinds) {
     : `The stars of the kinds ${listed(kinds)} as the API answers them, with their counts`
 }
 
+// pathSaid is what the caption under the canvas says of a path between two
+// stars: the hops counted when it is found; «no path within N hops» when the
+// walk was ended by its bound — never «no path», and with the map cut, that
+// the base holds more than it draws, for a path may run through a star left
+// out. A second star the map does not draw is named: no path was walked.
+export function pathSaid(found, { hops = 0, bound, truncated = false, drawn = 0, total = 0, undrawn = false } = {}) {
+  if (found) return hops === 0 ? 'the same star' : `${hops} ${hops === 1 ? 'hop' : 'hops'}, within ${bound}`
+  const cut = undrawn
+    ? ' — the second star is not among the stars the map draws'
+    : truncated
+      ? ` — the map draws ${drawn} of ${total} stars, and a path may run through one left out`
+      : ''
+  return `No path within ${bound} hops${cut}`
+}
+
 // hubsOf is the most linked stars of a graph: eight at the most, the most
 // linked first, ties in path order; a star with no line is no hub. Each
 // carries its index and its count of links.

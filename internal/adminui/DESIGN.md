@@ -1023,6 +1023,32 @@ take the same rule. A star drawn dim is named by no label — the opened star
 alone is named whatever dims it, after Back as after Forward. The flat Map
 takes the same masks — the search, the hops, a constellation — and its view
 does not move: the flight is the 3D view's.
+**Two stars chosen give the shortest path between them.** `Path to` beside
+the finder lists the stars drawn as the finder does, and its choice stands in
+the address as `to`, beside `star`: the path survives a reload and is shared
+as every place is. The path is the shortest along the links the page holds —
+breadth-first, each line walked both ways, a tie in the order of the lines —
+looked for within eight hops (`PATH_HOPS`). A path found is named «N hops,
+within 8»; one not found «No path within 8 hops», never «no path», for the map
+may be cut and the bound ends the walk — with the map cut, the caption says
+so. Its stars and its lines are lit whole, as a constellation chosen lights
+its stars, and the rest is at a tenth: in 3D by the focus a constellation
+takes, flying to its stars unless motion is reduced; on the flat Map with its
+lines and its second end's ring in the accent, its key in the legend the
+accent's dot. A caption under the canvas counts the hops and names each of
+its stars as a link that opens it — a long title wraps where it must, and a
+star without a title is its path, each segment a box that cannot break
+inside — a hyphen in a segment is no break — so the path breaks after its
+slashes alone: the caption is never wider than the page. Near edges are not links: under Near no path is
+walked, and the control says so.
+The bound is eight, and it stands by a measurement (2026-12-17): on a
+base of 2 300 concepts whose map draws the 2 000 most linked, joined by
+5 114 lines, a thousand pairs taken by a seed have their shortest path at
+six hops at the longest — 1, 31, 238, 499, 222 and 9 pairs at one to six
+hops — and no two stars drawn stand more than seven apart. On the public
+corpus (capsa-eval `v0.1.0`, SciFact: 5 183 documents, no link among
+them) no two stars are joined at any bound, and it moves nothing. The
+bound moves only by a measurement written here.
 **The finder lists, the trail walks, the address remembers.** `Find` keeps
 dimming the stars that do not match and lists up to eight under the box, the
 title and the path, the most linked first, ties in path order: ↑ and ↓ move

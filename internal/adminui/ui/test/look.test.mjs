@@ -282,6 +282,59 @@ test('the tour’s caption keeps its counts under a long title: the title is cut
   assert.match(source('map.jsx'), /<p className="graph-caption" role="status">\s*<strong>\{stop\.title\}<\/strong> — \{stop\.line\}\s*<\/p>/, 'the counts follow the title as text of their own')
 })
 
+test('the legend’s key of a path is the accent’s dot: its rule stands after .map-key, whose ink won when it stood before', () => {
+  const css = source('map.css')
+  assert.match(rule(css, '.map-key-path'), /background: var\(--color-accent\)/)
+  assert.ok(css.indexOf('\n.map-key-path {') > css.indexOf('\n.map-key {'), 'after the key’s own rule, of the same weight')
+  assert.match(source('map.jsx'), /<span className="map-key map-key-path" aria-hidden="true" \/>/, 'the key is a .map-key with the path’s class beside')
+})
+
+test('a path’s caption is never wider than the page: a title wraps where it must, and a star without a title is its path — breaking between its segments alone, a wide one scrolling inside its own hop, which the caption never clips', () => {
+  const css = source('map.css')
+  // The run of the hops may be narrower than what it says: a flex item shrinks to the caption.
+  const run = rule(css, '.map-path > span')
+  assert.match(run, /min-width: 0/)
+  assert.match(run, /max-width: 100%/)
+  assert.match(rule(css, '.map-path-hop'), /overflow-wrap: anywhere/, 'a long title wraps')
+  // A path breaks between its segments alone, as the reader’s does (.map-reader-path), and a wide one
+  // scrolls inside the hop — the hop is the scroll container, so its own ring is cut by nothing.
+  const path = rule(css, '.map-path-hop.is-path')
+  assert.match(path, /max-width: 100%/)
+  assert.match(path, /overflow-x: auto/)
+  assert.match(path, /overflow-wrap: normal/)
+  assert.match(path, /word-break: normal/)
+  assert.doesNotMatch(rule(css, '.map-path'), /overflow/, 'the caption is no scroll container: a hop’s ring is whole')
+  assert.match(source('map.jsx'), /const hopClass = \(star\) => `map-path-hop\$\{star\.title \? '' : ' is-path'\}`/, 'the class is the star’s: a path only where no title is')
+  // A path is its segments, each a box that cannot break inside: the break stands after a slash alone, whatever rule
+  // the browser has for a hyphen or a dot in a segment (measured in headless Chromium at 390, 2026-12-17).
+  const seg = rule(css, '.map-path-seg')
+  assert.match(seg, /display: inline-block/, 'a segment is a box')
+  assert.match(seg, /white-space: nowrap/, 'and nothing breaks inside it')
+  assert.match(seg, /text-decoration: inherit/, 'the hop’s underline reaches its segments: a decoration is not drawn in a box')
+  const page = source('map.jsx')
+  assert.match(page, /\{i > 0 && '\/'\}\s*<span className="map-path-seg">\{seg\}<\/span>/, 'the slash stands between the boxes, so a break is after it')
+  assert.match(page, /const hopSaid = \(star\) => star\.title \|\| pathSegments\(star\.path\)/, 'a hop says the title, or the path as its segments')
+  assert.match(page, /onClick=\{\(\) => openStar\(nodes\[toIndex\]\.path\)\}>\s*\{hopSaid\(nodes\[toIndex\]\)\}/, 'the second end of a path that was not found says its path as its segments too')
+})
+
+test('a title without a break wraps in the reader’s head, as it does in the caption: the heading may be narrower than what it says and the page is not widened (the head is no scroll container)', () => {
+  const css = source('map.css')
+  const head = rule(css, '.map-reader-head > h2')
+  assert.match(head, /min-width: 0/)
+  assert.match(head, /overflow-wrap: anywhere/)
+  assert.doesNotMatch(rule(css, '.map-reader-head'), /overflow/, 'the head is no scroll container')
+  assert.match(source('map.jsx'), /<h2 id="map-reader-title" tabIndex=\{-1\} ref=\{heading\}>/, 'the heading is the reader’s own')
+})
+
+test('a path cleared while the galaxy assembles takes no flight when the galaxy comes to rest', () => {
+  const page = source('map.jsx')
+  assert.match(page, /else pathFlight\.current = now\.path\.stars\n\s+\} else \{\n(?:\s+\/\/[^\n]*\n)+\s+pathFlight\.current = null\n\s+\}/, 'the flight queued is dropped with the path')
+})
+
+test('Esc in the «Path to» box closes its list and clears its query alone: the document’s handler leaves the box to its own', () => {
+  assert.match(source('map.jsx'), /e\.key === 'Escape' && t !== findRef\.current && t !== toRef\.current/, 'the document’s Esc leaves the «Path to» box to its own handler')
+})
+
 test('«Turn» is disabled where the galaxy would not turn, and disabled it takes no hover colour', () => {
   const css = source('map.css')
   const disabled = rule(css, '.graph-controls button:disabled')
