@@ -829,14 +829,29 @@ and `hnsw.max_scan_tuples = 20000` (where that scan ends, so a filter that
 keeps nothing does not walk the whole index). The score is `1 −` the cosine
 distance. The order among equal scores is set in Go: the nearest first, among
 equals the older concept, then the chunk's place. When the index answers fewer
-rows than the limit asks, the store asks the same question once more as an
-exact scan — the distance of the column as it stands, an expression the index
-does not hold, so the chunks the filter keeps are read and sorted — and answers
-that: a full answer is one statement, the short case alone is two. The index
-can be short with nothing to filter out: its graph over near-identical vectors
-is not always whole from its entry point, and over sixty such chunks its scan
-answered 33 to 36 where two hundred were asked, whatever the width of its
-candidates (2026-12-17).
+rows than the limit asks, a count decides what the short answer is: one
+statement asks how many chunks the filter keeps — the search's own `WHERE`,
+the distance and the order left out. The count keeps no more than were
+answered: the answer is complete and nothing more runs, as it always is under a
+type, a tag or a `where` that keeps few. It keeps more: the store asks the same
+question once more as an exact scan — the distance of the column as it
+stands, an expression the index does not hold, so the chunks the filter keeps
+are read and sorted — and answers that. A full answer is one statement, a
+short answer by the filter is two, and a completion is three. The index can be
+short with nothing to filter out: its graph over near-identical vectors is not
+always whole from its entry point, and over sixty such chunks its scan answered
+33 to 36 where two hundred were asked, whatever the width of its candidates
+(2026-12-17).
+
+The count is cheaper than the exact statement and not cheap: its plan reads the
+chunks by a sequential scan and the width of every vector it meets — a
+vector stands outside its row and is read with its width whole — so it
+walks what the exact statement walks, without the distances. Measured on the
+test server, with a fake's vectors (2026-12-17): over two thousand chunks the
+count took 9 to 16 ms, p50, beside the exact statement's 14 to 33 ms; over
+fifty thousand, 371 to 562 ms beside 475 to 1130 ms — the least under a
+type that keeps a thousand, the most under no filter at all. A full answer pays
+none of it.
 
 The bound is of the tuples the scan visits, and the filter stands behind the
 index in the plan: when the tuples nearest the query belong to other bundles —
