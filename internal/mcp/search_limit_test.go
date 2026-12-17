@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -127,6 +128,80 @@ func TestTwentyHitsWithinTheBudget(t *testing.T) {
 	assert.LessOrEqual(t, jsonBytes(over), s.opts.MaxResultBytes)
 	t.Logf("a hit's listing of %d B: the twenty stay whole (%d B); of %d B: %d of the twenty are dropped",
 		jsonBytes(fits)/searchDefaultLimit, jsonBytes(fits), overBytes, over.HitsDropped)
+}
+
+// The same twenty with the four keys of a real shape — a snippet at its cap of characters, three tags, a
+// stamp — stay whole under the default budget. Over it, a listing loses its snippets' length before its
+// hits: every snippet is clipped to one cap, the longest that fits, and the twenty stay; and the cap is
+// never under one character — a hit keeps its key — before the hits go.
+func TestListingWithSnippetsFitsTheBudget(t *testing.T) {
+	snippet := service.ClipSnippet(strings.Repeat("слово ", 60), service.SnippetMaxRunes)
+	answer := func(description string) *searchOutput {
+		out := &searchOutput{}
+		for i := range searchDefaultLimit {
+			h := service.Hit{Bundle: opsBundle, Path: "notes/" + pad(i), Type: typeNote, Title: "A title of the concept", Description: description,
+				Status: statusStable, TrustTier: tierUnverified, Heading: "Where it matched", Text: strings.Repeat("слово ", 400), Score: 0.5, Version: 1,
+				Snippet: snippet, Links: 2, Tags: []string{"one", "two", "three"}, Updated: "2026-12-17T12:00:00.123Z"}
+			out.Hits = append(out.Hits, hitView{Hit: h, keep: projection(listingKeys)})
+		}
+		return out
+	}
+	s := New(nil, &Options{})
+	room := s.opts.MaxResultBytes / searchDefaultLimit
+
+	plain := answer("Its description")
+	s.fitSearch(plain)
+	require.False(t, plain.Truncated, "twenty hits with their four keys are within the budget")
+	require.Len(t, plain.Hits, searchDefaultLimit)
+	t.Logf("a listing of twenty hits with a snippet of %d characters, three tags and a stamp: %d B of %d B",
+		utf8.RuneCountInString(snippet), jsonBytes(plain), s.opts.MaxResultBytes)
+
+	// Over the budget by the description alone: the snippets are clipped to one cap, the longest that
+	// fits, and no hit goes.
+	over := answer(strings.Repeat("d", room-400))
+	s.fitSearch(over)
+	assert.True(t, over.Truncated, "the answer was cut")
+	require.Len(t, over.Hits, searchDefaultLimit, "clipped first: every hit stays")
+	assert.Zero(t, over.HitsDropped)
+	assert.LessOrEqual(t, jsonBytes(over), s.opts.MaxResultBytes)
+	kept := over.Hits[0].Snippet
+	capOf := utf8.RuneCountInString(kept)
+	assert.Less(t, capOf, service.SnippetMaxRunes, "the cap is under the snippet's own")
+	assert.True(t, s.fits(over), "the cap fits")
+	for i, h := range over.Hits {
+		assert.Equal(t, kept, h.Snippet, "hit %d: every snippet is clipped to the same cap", i)
+		assert.Equal(t, snippet[:len(kept)-len("…")]+"…", h.Snippet, "hit %d: a clipped snippet is the line's beginning and an ellipsis", i)
+	}
+	// The cap is the longest that fits: every clip of the line longer than the kept one does not. (A clip
+	// ends at a word boundary, so a cap a character or two longer can give the same clip: those fit too.)
+	last := ""
+	for n := capOf + 1; n <= service.SnippetMaxRunes; n++ {
+		longer := service.ClipSnippet(snippet, n)
+		if longer == kept || longer == last {
+			continue
+		}
+		last = longer
+		c := *over
+		c.Hits = slices.Clone(over.Hits)
+		for i := range c.Hits {
+			c.Hits[i].Snippet = longer
+		}
+		assert.False(t, s.fits(&c), "a clip of %d characters does not fit", utf8.RuneCountInString(longer))
+	}
+
+	// A listing so large that no snippet fits: the cap stops at one character — the ellipsis, the key kept —
+	// and then the hits go from the end.
+	huge := answer(strings.Repeat("d", room))
+	s.fitSearch(huge)
+	assert.True(t, huge.Truncated)
+	assert.Positive(t, huge.HitsDropped, "the hits go from the end")
+	assert.Equal(t, searchDefaultLimit, len(huge.Hits)+huge.HitsDropped, "the count says how many went")
+	assert.LessOrEqual(t, jsonBytes(huge), s.opts.MaxResultBytes)
+	for i, h := range huge.Hits {
+		assert.Equal(t, "…", h.Snippet, "hit %d: the cap is never under one character", i)
+	}
+	t.Logf("a listing of twenty at %d B a hit: the snippets are clipped to %d characters and the twenty stay (%d B); at %d B a hit: to one character, and %d of the twenty are dropped",
+		jsonBytes(over)/searchDefaultLimit, capOf, jsonBytes(over), room, huge.HitsDropped)
 }
 
 // TestSearchAnswerBytesOnSmoke measures, through tools/call, what one memory_search with no limit
