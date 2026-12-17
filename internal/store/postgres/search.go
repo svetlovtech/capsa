@@ -100,7 +100,7 @@ func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []stri
 	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, q.param(pgvector.NewVector(query).String()))
 	score := `1 - ` + distance
 	model := q.param(f.EmbeddingModel)
-	q.sql = hitColumns + score + hitFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
+	q.sql = hitColumns + score + rankedFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
 		` AND (k.embedding_model = ` + model
 	if s.dim == store.FirstVectorDim {
 		// A vector of the time before the model was kept is ranked at the first width alone.
@@ -182,7 +182,7 @@ func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter)
 	q := &stmt{}
 	query := q.param(s.normWords(text))
 	similarity := `word_similarity(` + query + `, k.text_norm)`
-	q.sql = hitColumns + similarity + hitFrom + ` WHERE ` + query + ` <% k.text_norm`
+	q.sql = hitColumns + similarity + rankedFrom + ` WHERE ` + query + ` <% k.text_norm`
 	q.filter(f, allowed)
 	q.add(` ORDER BY ` + similarity + ` DESC LIMIT ` + strconv.Itoa(similarLimit))
 	hits, err := s.similarStatement(ctx, q)
@@ -223,17 +223,25 @@ func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, a
 	q := &stmt{}
 	query, index := q.param(asked), q.param(indexName)
 	rank := column + ` <@> to_bm25query(` + query + `, ` + index + `)`
-	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + hitFrom + ` WHERE true`
+	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + rankedFrom + ` WHERE true`
 	q.filter(f, allowed)
 	q.add(` ORDER BY ` + rank + ` LIMIT ` + q.param(limit))
 	return q
 }
 
-// hitColumns and hitFrom are what each search reads of a hit: the chunk's, its concept's and its bundle's slug.
+// hitColumns, hitFrom and rankedFrom are what a search reads of a hit — the chunk's, its concept's and its bundle's slug — and the join
+// that gives it: a chunk, its concept (one in the trash is not joined) and its bundle. hitFrom is a join the planner orders as it will: the
+// grep's, whose order no index serves. rankedFrom is for the searches an index orders — the vector search, the word search and the similar
+// words: the chunk leads and its concept is read by its key behind it. Its subquery stands as one — OFFSET 0 keeps the planner from
+// flattening it into a join it may turn around — because `deleted_at` is a column the statistics do not know until the table is analysed
+// again: a live concept is estimated as one row, and the planner would begin from the concepts, read the chunks through their key and sort
+// them, the index serving nothing of the order. The plan tests pin the vector search's walk of its index.
 const (
 	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
 	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, `
-	hitFrom = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id`
+	hitFrom    = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id AND c.deleted_at IS NULL`
+	rankedFrom = ` FROM chunks k JOIN LATERAL (SELECT ` + conceptColumns + ` FROM concepts c
+		WHERE c.id = k.concept_id AND c.deleted_at IS NULL OFFSET 0) c ON true JOIN bundles b ON b.id = c.bundle_id`
 )
 
 // hits runs the statement, whose last column is the score, and reads one hit a row.

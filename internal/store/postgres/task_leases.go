@@ -12,7 +12,7 @@ import (
 )
 
 // leaseOfTask is a lease as a read answers it: the task, the seven columns, and whether the lease is live now.
-const leaseOfTask = `SELECT c.id, ` + leaseColumns + `, c.lease_until > now() FROM concepts c WHERE `
+const leaseOfTask = `SELECT c.id, ` + leaseColumns + `, c.lease_until > now() FROM concepts c WHERE c.deleted_at IS NULL AND `
 
 const oneLease = leaseOfTask + `c.id = $1 AND c.lease_token IS NOT NULL`
 

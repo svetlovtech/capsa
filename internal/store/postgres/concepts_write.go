@@ -148,14 +148,18 @@ func (s *Store) writeConcept(ctx context.Context, c *store.Concept, b *store.Bun
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, err error) {
+	var revived bool
 	err = s.transact(ctx, func(tx *sql.Tx) error {
-		res, read, err = s.writeIn(ctx, tx, c, &b, draft, actor, o, handoff)
+		res, read, revived, err = s.writeIn(ctx, tx, c, &b, draft, actor, o, handoff)
 		return err
 	})
 	if o.Audit != nil {
 		// A refused write carries its audit row too (the row is the request's last entry, under
 		// the same condition), so it changed the feed as a landed write did.
 		s.wakeFeed()
+	}
+	if err == nil && revived {
+		s.broughtBack()
 	}
 	return res, read, err
 }
@@ -164,10 +168,11 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 // (UpsertConceptsIn). The bundle as it stands when the write returns is *bp: a draft is made by the first
 // write of the transaction, and the next ones write into it. Everything else is as alone: the write's
 // guards refuse it under the caller's roof, and nothing of it stands when a later write of the same
-// transaction does.
+// transaction does. revived says the write made a concept in the trash live again: the caller acts on it
+// once the transaction committed.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, err error) {
+func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, revived bool, err error) {
 	b := *bp
 	defer func() { *bp = b }()
 	key := b.Slug + "/" + c.Path
@@ -192,29 +197,29 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		case err == nil:
 			b, stands = &store.Bundle{ID: id, Slug: b.Slug}, true
 		case !errors.Is(err, sql.ErrNoRows):
-			return res, read, fmt.Errorf("upsert concept: %w", mapErr(err))
+			return res, read, false, fmt.Errorf("upsert concept: %w", mapErr(err))
 		}
 	}
 	if stands {
 		// The base stands: the write holds its registry's row to its end, and answers ErrMoved when a move took the base.
 		if err := holdBase(ctx, tx, b.ID); err != nil {
-			return res, read, fmt.Errorf("upsert concept: %w", err)
+			return res, read, false, fmt.Errorf("upsert concept: %w", err)
 		}
 	}
 	{
 		stored, chunks, err := readStored(ctx, tx, key)
 		if err != nil {
-			return res, read, fmt.Errorf("upsert concept: %w", err)
+			return res, read, false, fmt.Errorf("upsert concept: %w", err)
 		}
 		if handoff != "" && stored == nil {
 			// A handoff goes with the write that changes a stored task: nothing under the key leaves none.
-			return res, read, fmt.Errorf("upsert concept: the task of the handoff is not there: %w", store.ErrNotFound)
+			return res, read, false, fmt.Errorf("upsert concept: the task of the handoff is not there: %w", store.ErrNotFound)
 		}
 		switch {
 		case stored == nil && o.ExpectedVersion > 0:
-			return res, read, &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
+			return res, read, false, &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
 		case stored != nil && o.MustNotExist:
-			return res, read, &store.VersionConflictError{Path: c.Path, Stored: stored.Version, MustNotExist: true}
+			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: stored.Version, MustNotExist: true}
 		}
 		if stored != nil {
 			read = stored.Version
@@ -225,32 +230,44 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			// The create lane: nothing under the key, and a bundle to hang it in.
 			made, bundle, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, s.writeRule())
 			if err != nil {
-				return res, read, err
+				return res, read, false, err
 			}
 			id, b = made, bundle
 		case stored.ContentHash == c.ContentHash && o.ExpectedVersion > 0 && read < o.ExpectedVersion:
-			return res, read, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
-		case stored.ContentHash == c.ContentHash:
+			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+		case stored.ContentHash == c.ContentHash && !stored.Trashed:
 			// Unchanged, at or past the version the caller read: nothing is written but the row.
 			if o.Audit != nil {
 				if err := auditRow(ctx, tx, *o.Audit, b, c.Path, writeDetail(o, false, false, read, c.ContentHash)); err != nil {
-					return res, read, fmt.Errorf("upsert concept: %w", err)
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
 			}
 			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read}
-			return res, read, nil
+			return res, read, false, nil
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
-			return res, read, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+		case stored.Trashed && stored.ContentHash == c.ContentHash:
+			// A write of what a concept in the trash holds makes it live again: the version grows, the chunks,
+			// the links and the near edges stand as they were, and the row is written as of a changed write.
+			if err := liveAgain(ctx, tx, stored, o); err != nil {
+				return res, read, false, err
+			}
+			revived = true
+			// The version it is brought back to has its row, as a changed write's does.
+			if err := writeVersionRow(ctx, tx, stored.ID, stored.Version+1, actor, o.Imported, c); err != nil {
+				return res, read, false, err
+			}
+			id = stored.ID
 		default:
 			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.writeRule()); err != nil {
-				return res, read, err
+				return res, read, false, err
 			}
 			id = stored.ID
 			if handoff != "" {
 				// After the version, before the audit row: the write's guards are the note's.
 				note, err := addHandoff(ctx, tx, id, o.Audit.TokenID, handoff)
 				if err != nil {
-					return res, read, fmt.Errorf("upsert concept: %w", err)
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
 				left = note
 			}
@@ -261,12 +278,12 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		}
 		if o.Audit != nil {
 			if err := auditRow(ctx, tx, *o.Audit, b, c.Path, writeDetail(o, created, true, version, c.ContentHash)); err != nil {
-				return res, read, fmt.Errorf("upsert concept: %w", err)
+				return res, read, false, fmt.Errorf("upsert concept: %w", err)
 			}
 		}
 		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left}
 	}
-	return res, read, nil
+	return res, read, revived, nil
 }
 
 // UpsertConceptsIn is UpsertConceptIn for a list: every concept with what hangs under it and its own audit
@@ -318,10 +335,11 @@ func (s *Store) UpsertConceptsIn(ctx context.Context, ws []store.ConceptWrite, b
 // read met, for the conflict the list answers when every round moved on.
 func (s *Store) writeListOnce(ctx context.Context, ws []store.ConceptWrite, b *store.Bundle, draft bool, actor string, texts []string) (res []store.UpsertConceptResult, at, saw int, err error) {
 	res, at = make([]store.UpsertConceptResult, len(ws)), -1
+	var revived bool
 	err = s.transact(ctx, func(tx *sql.Tx) error {
 		for i := range ws {
-			r, read, err := s.writeIn(ctx, tx, ws[i].Concept, &b, draft, actor, ws[i].Options, texts[i])
-			res[i] = r
+			r, read, back, err := s.writeIn(ctx, tx, ws[i].Concept, &b, draft, actor, ws[i].Options, texts[i])
+			res[i], revived = r, revived || back
 			if err != nil {
 				at, saw = i, read
 			}
@@ -331,6 +349,9 @@ func (s *Store) writeListOnce(ctx context.Context, ws []store.ConceptWrite, b *s
 		}
 		return nil
 	})
+	if err == nil && revived {
+		s.broughtBack()
+	}
 	return res, at, saw, err
 }
 
@@ -424,7 +445,9 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	// A task whose file names no rank keeps the stored one, and takes its created_at when it has none. A concept of
 	// another type carries no rank, whatever it carried as a task.
 	args := []any{c.Type, c.Status, c.ContentHash, stored.Version + 1, key, raw, isTask, rank, stored.CreatedAt.UnixMilli(), stored.ID, stored.Version}
+	// A changed write of a path in the trash makes the concept live again: the column is cleared with the rest.
 	query := `UPDATE concepts SET type = $1, status = $2, content_hash = $3, version = $4, near_queued = $5, updated_at = now(), data = $6::jsonb,
+		deleted_at = NULL,
 		rank = CASE WHEN NOT $7 THEN NULL WHEN $8::bigint IS NOT NULL THEN $8::bigint ELSE COALESCE(rank, $9::bigint) END
 		WHERE id = $10 AND version = $11`
 	rule, token, guarded := leaseRule(o, len(args)+1)
@@ -484,12 +507,20 @@ func writeUnder(ctx context.Context, tx *sql.Tx, id int64, slug string, version 
 	if err := writeTags(ctx, tx, id, c.Tags); err != nil {
 		return fmt.Errorf("upsert concept: %w", err)
 	}
+	return writeVersionRow(ctx, tx, id, version, actor, o.Imported, c)
+}
+
+// writeVersionRow is the concept's version as a row: its content and hash under a number, the actor that made it and
+// whether an import wrote it. Every write that moves a concept to a version writes the row — a version the concept
+// stands at with no row of its own is read as one it never had, and the retention keeps none of a concept whose
+// newest row stands below its version.
+func writeVersionRow(ctx context.Context, tx *sql.Tx, id int64, version int, actor string, imported bool, c *store.Concept) error {
 	data, err := json.Marshal(versionData{Content: c.Content, ContentHash: c.ContentHash}) //nolint:errchkjson // strings
 	if err != nil {
 		return fmt.Errorf("upsert concept: %w", err)
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO versions (concept_id, version, actor, imported, data, created_at)
-		VALUES ($1, $2, $3, $4, $5::jsonb, now())`, id, version, actor, o.Imported, data)
+		VALUES ($1, $2, $3, $4, $5::jsonb, now())`, id, version, actor, imported, data)
 	if err != nil {
 		return fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
@@ -537,14 +568,12 @@ type chunkRow struct {
 	heading, text string
 }
 
-// readStored reads the concept under the key with its chunks. A concept that is not there is nil, not an error.
+// readStored reads the concept under the key with its chunks, in the trash or live: a write reads what stands,
+// and a path in the trash becomes live again. A concept that is not there is nil, not an error.
 func readStored(ctx context.Context, q querier, key string) (*store.Concept, []chunkRow, error) {
-	c, err := scanConcept(q.QueryRowContext(ctx, `SELECT `+conceptColumns+` FROM concepts c WHERE c.key = $1`, key).Scan)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, mapErr(err)
+	c, _, _, err := storedUnderKey(ctx, q, key)
+	if err != nil || c == nil {
+		return nil, nil, err
 	}
 	rows, err := q.QueryContext(ctx, `SELECT ord, text, data->>'heading' FROM chunks WHERE concept_id = $1 ORDER BY ord`, c.ID)
 	if err != nil {
@@ -675,7 +704,7 @@ func writeLinks(ctx context.Context, tx *sql.Tx, id int64, slug string, links []
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO links (src_id, dst_id, kind)
-		SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target`, id, targets, kinds)
+		SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target AND t.deleted_at IS NULL`, id, targets, kinds)
 	return mapErr(err)
 }
 

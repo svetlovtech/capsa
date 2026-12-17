@@ -57,13 +57,16 @@ func TestPruneKeepsWhatALiveLeaseHoldsAndWhatNoImportGave(t *testing.T) {
 	_, err = s.GetConcept(ctx, b.ID, "a")
 	require.ErrorIs(t, err, store.ErrNotFound)
 
-	// Everything under a deleted concept went with it, and each has its row.
-	var chunks, versions, rows int
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM chunks), (SELECT count(*) FROM versions), (SELECT count(*) FROM audit_log)`).
-		Scan(&chunks, &versions, &rows))
-	assert.Equal(t, 1, chunks, "the held task's chunk stays; a's and the free task's went")
-	assert.Equal(t, 1, versions, "the held task's stays; a's and the free task's went")
-	assert.Equal(t, 2, rows, "a row per deleted concept")
+	// A delete takes nothing: what hangs under a trashed concept stays in place, and each has its row. The column
+	// alone says it is in the trash.
+	var chunks, versions, rows, inTrash int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM chunks), (SELECT count(*) FROM versions), (SELECT count(*) FROM audit_log),
+		(SELECT count(*) FROM concepts WHERE deleted_at IS NOT NULL)`).
+		Scan(&chunks, &versions, &rows, &inTrash))
+	assert.Equal(t, 3, chunks, "a's, the free task's and the held task's: a delete takes none")
+	assert.Equal(t, 3, versions, "the versions stay in place too")
+	assert.Equal(t, 2, rows, "a row per trashed concept")
+	assert.Equal(t, 2, inTrash, "a and the free task are in the trash; the held task is live")
 	type entry struct {
 		Path   string
 		Detail []byte

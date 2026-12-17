@@ -133,6 +133,15 @@ type movedOnRead struct {
 }
 
 func (s *movedOnRead) GetConceptOf(ctx context.Context, b *store.Bundle, _ string) (*store.Concept, error) {
+	return s.atRead(ctx, b)
+}
+
+// StoredConceptOf is a write's pre-read: the move happens there, as at the read it stands beside.
+func (s *movedOnRead) StoredConceptOf(ctx context.Context, b *store.Bundle, _ string) (*store.Concept, error) {
+	return s.atRead(ctx, b)
+}
+
+func (s *movedOnRead) atRead(ctx context.Context, b *store.Bundle) (*store.Concept, error) {
 	if s.moved {
 		return nil, store.ErrNotFound
 	}

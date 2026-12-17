@@ -92,12 +92,26 @@ type Store interface {
 	ListChunksOf(ctx context.Context, conceptID int64, after, limit int, model string) ([]ChunkSummary, error)
 	GetConcept(ctx context.Context, bundleID, path string) (*Concept, error)
 	GetConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error)
+	// StoredConceptOf is the concept as it stands under its path, live or in the trash — the pre-read of a write
+	// alone, since a write of a path in the trash makes it live again. No other read sees a concept in the trash:
+	// everywhere else it answers as an unknown one, as here when nothing stands under the key.
+	StoredConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error)
 	// NearestPaths answers the paths of a bundle's concepts nearest to a path, most similar first and then by
 	// path, at most n. Every concept of the bundle is a candidate, a deprecated one and a Task among them, and
 	// nothing of a concept is read but its path, as it is stored. A path unlike any answers none (nil): the
 	// similarity must stand above a floor. n at or below zero, and an empty path, answer none.
 	NearestPaths(ctx context.Context, bundleID, path string, n int) ([]NearPath, error)
 	DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (gone, kept int64, err error)
+	// RestoreConcept brings a concept back from the trash: deleted_at is cleared, the version grows by one, and
+	// the audit row is the request's last entry. A path that is not in the trash — an unknown one — is
+	// ErrNotFound; a path that is live again answers VersionConflictError; a live lease on it, ErrLeaseHeld. An
+	// unknown bundle is ErrNotFound too.
+	RestoreConcept(ctx context.Context, bundleID, path string, audit AuditRow) (*Concept, error)
+	// TrashConcept puts a concept in the trash — a door's delete: deleted_at is set to the server's clock and
+	// the audit row is the request's last entry. ExpectedVersion, when positive, must be the stored version or
+	// VersionConflictError answers; a live lease on it refuses, whoever holds it (ErrLeaseHeld). A path that is
+	// not there, or is in the trash already, is ErrNotFound, as an unknown one. An unknown bundle is the same.
+	TrashConcept(ctx context.Context, bundleID, path string, o WriteOptions, audit AuditRow) (*Concept, error)
 	MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error)
 	UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error)
 	UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error)

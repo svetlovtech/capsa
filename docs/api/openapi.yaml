@@ -715,7 +715,8 @@ paths:
                     type: string
     delete:
       operationId: delete-bundles-slug-concepts-path
-      summary: A concept deprecated, kept and readable (memory_deprecate)
+      summary: >-
+        A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)
       tags:
         - concepts
       security:
@@ -740,7 +741,7 @@ paths:
           in: query
           required: false
           description: >-
-            the replacement's path; empty: none
+            the replacement's path — the concept is deprecated, kept and readable, with none when the value is empty; without the parameter the concept goes to the trash, and the answer has no body
           schema:
             type: string
         - name: expected_version
@@ -751,7 +752,8 @@ paths:
             type: integer
       responses:
         "200":
-          description: A concept deprecated, kept and readable (memory_deprecate)
+          description: >-
+            A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)
           content:
             application/json:
               schema:
@@ -844,6 +846,8 @@ paths:
                         type: number
                   changed:
                     type: boolean
+        "204":
+          description: 'No content: the operation answered and carries no body'
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -967,6 +971,137 @@ paths:
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, a hash that is not 64 lower-case hex characters, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/restore/{path}:
+    post:
+      operationId: post-bundles-slug-restore-path
+      summary: >-
+        A concept brought back from the trash: live and readable again, its version grown by one
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the concept's path under the bundle
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            A concept brought back from the trash: live and readable again, its version grown by one
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  description:
+                    type: string
+                  tags:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  status:
+                    type: string
+                  trust_tier:
+                    type: string
+                  stale:
+                    type: boolean
+                  stale_after:
+                    type:
+                      - "null"
+                      - string
+                  superseded_by:
+                    type: string
+                  version:
+                    type: integer
+                  content:
+                    type: string
+                  neighbors:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        title:
+                          type: string
+                        type:
+                          type: string
+                        kind:
+                          type: string
+                        out:
+                          type: boolean
+                  source:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      sha256:
+                        type: string
+                      reader:
+                        type: string
+                  reads:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      shown_vector:
+                        type: integer
+                      shown_word:
+                        type: integer
+                      shown_w:
+                        type: integer
+                      opened:
+                        type: integer
+                      last_shown_at:
+                        type:
+                          - "null"
+                          - string
+                      last_opened_at:
+                        type:
+                          - "null"
+                          - string
+                      rank_weight:
+                        type: number
+                      use:
+                        type: number
+                  changed:
+                    type: boolean
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 a path not in the trash, as an unknown one; 409 a path that is live; 403 a read_only base, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
           content:
             application/json:
               schema:

@@ -33,8 +33,10 @@ const normWordsIndex = "chunks_by_norm_words"
 const normRefreshEvery = 30 * time.Second
 
 // aChunkWaits is the one statement the store knows a waiting chunk by — no normalised words, or words made by
-// another rule than the store's: it stops at the first.
-const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks WHERE text_norm IS NULL OR norm_rule <> $1)`
+// another rule than the store's: it stops at the first. It asks of the live concepts alone, as the fill does: a
+// chunk of the trash is nobody's to make, and is counted again when its concept is brought back.
+const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks k JOIN concepts c ON c.id = k.concept_id AND c.deleted_at IS NULL
+	WHERE k.text_norm IS NULL OR k.norm_rule <> $1)`
 
 // pageOfConcepts is the concepts of one page of a fill: their keys after the cursor, in key order.
 const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDER BY c.key LIMIT $2`
@@ -43,7 +45,7 @@ const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDE
 // another rule's: their concept, ordinal, heading and text.
 const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'heading', ''), k.text
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id
-	WHERE c.id = ANY($1::bigint[]) AND (k.text_norm IS NULL OR k.norm_rule <> $2)
+	WHERE c.id = ANY($1::bigint[]) AND c.deleted_at IS NULL AND (k.text_norm IS NULL OR k.norm_rule <> $2)
 	ORDER BY c.key, k.ord`
 
 // setTextNormSQL is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
@@ -218,12 +220,24 @@ func (s *Store) refreshNormWaiting(ctx context.Context) {
 	s.normWaiting.Store(waiting)
 }
 
+// broughtBack follows the commit that makes a concept in the trash live again — the restore, and a write of what
+// the concept holds. Its chunks count again among those that wait for their normalised words, and the answer the
+// word search kept, that none does, would stand for normRefresh: the next search asks again, and reads the text
+// while the pass has not made their words. A store keeps the answer for its searches under the setting alone.
+func (s *Store) broughtBack() {
+	if s.norm {
+		s.normChecked.Store(0)
+	}
+}
+
 // CountChunksWithoutNorm is how many chunks of the whole database wait for its normalised words under the store's
 // rule: those a write left while the normalisation was off, and those made by another rule — the pass has reached
-// neither. The store keeps the same answer for its searches.
+// neither. The live concepts' alone, as the fill reads them: a concept in the trash is not counted, and is again
+// when it is brought back. The store keeps the same answer for its searches.
 func (s *Store) CountChunksWithoutNorm(ctx context.Context) (int, error) {
 	var n int64
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE text_norm IS NULL OR norm_rule <> $1`, int16(s.normRule)).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id AND c.deleted_at IS NULL
+		WHERE k.text_norm IS NULL OR k.norm_rule <> $1`, int16(s.normRule)).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count the chunks without normalised words: %w", mapErr(err))
 	}
 	s.normChecked.Store(time.Now().UnixNano())

@@ -31,8 +31,8 @@ var reviewEdgeKinds = []string{okf.EdgeLink, okf.EdgeSource, okf.EdgeResource}
 // a concept that is gone stands in no row of concepts. The join is one step deep, so a cycle ends by construction.
 const reviewJoinSQL = `FROM concepts n
 	CROSS JOIN LATERAL (SELECT DISTINCT l.dst_id FROM links l WHERE l.src_id = n.id AND l.kind = ANY($1::text[])) t
-	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2
-	WHERE n.bundle_id = $3 AND n.status = ANY($4::text[]) AND n.type <> $2 AND n.id <> s.id`
+	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2 AND s.deleted_at IS NULL
+	WHERE n.bundle_id = $3 AND n.deleted_at IS NULL AND n.status = ANY($4::text[]) AND n.type <> $2 AND n.id <> s.id`
 
 // reviewCandidatesSQL names, once, the candidates of a base: the join aggregated, one row a note with the
 // sources that changed as a mark keeps them.
@@ -199,9 +199,9 @@ func (s *Store) SetReviewMark(ctx context.Context, m *store.ReviewMark, audit st
 
 // reviewMarkTx is the transaction of a mark, from its first statement to its last. The base's registry row is
 // held first (holdBase). The note's path is looked up in the base before anything is written: a path of another
-// base, or none, is ErrNotFound and writes no row. The revisions follow the house's rule of a write: the note's
-// version is compared with what stands, and the note's changed sources are read again by the candidate's own
-// query and digested (store.ReviewDigest); one that moved since the candidate was answered is
+// base, none, or a note in the trash is ErrNotFound and writes no row. The revisions follow the house's rule of a
+// write: the note's version is compared with what stands, and the note's changed sources are read again by the
+// candidate's own query and digested (store.ReviewDigest); one that moved since the candidate was answered is
 // ErrVersionConflict — nothing is written; the same revisions, written again, succeed. The note's row and every
 // source's row are held FOR SHARE from their read to the commit: a delete or a write of one of them waits for
 // this transaction, and a mark that comes after either reads what stands — the source gone, or at another
@@ -216,7 +216,7 @@ func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, audit st
 		return err
 	}
 	var standing int
-	err = tx.QueryRowContext(ctx, `SELECT version FROM concepts WHERE bundle_id = $1 AND path = $2 FOR SHARE`, m.BundleID, m.Path).Scan(&standing)
+	err = tx.QueryRowContext(ctx, `SELECT version FROM concepts WHERE bundle_id = $1 AND path = $2 AND deleted_at IS NULL FOR SHARE`, m.BundleID, m.Path).Scan(&standing)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.ErrNotFound
 	}
