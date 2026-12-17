@@ -55,7 +55,10 @@ func (s *Store) SearchVector(ctx context.Context, query []float32, f *store.Filt
 // What the vector search's transaction sets: how wide the index's list of candidates is, the scan that goes on past
 // the first candidates until the filter is satisfied — in the exact order of the distance — and where that scan
 // ends, so a filter that keeps nothing does not walk the whole index. The end is of tuples visited: a filter that
-// keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own.
+// keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own —
+// and so can the index itself, whose graph is not always whole from its entry point. An answer shorter than the
+// limit is completed by the exact statement (vectorExactStatement) when a count says the filter keeps more chunks
+// than were answered — in that case alone.
 const (
 	vectorEFSearch       = `SET LOCAL hnsw.ef_search = 100`
 	vectorIterativeScan  = `SET LOCAL hnsw.iterative_scan = strict_order`
@@ -78,6 +81,36 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 	if err != nil {
 		return nil, err
 	}
+	if len(hits) >= limit {
+		return hits, mapErr(tx.Commit())
+	}
+	// The index answered fewer rows than were asked for. Two things make an answer short: the filter keeps fewer
+	// chunks than the limit — a type, a tag, a where — or the index's graph does not reach all it keeps: over sixty
+	// near-identical vectors its scan answers 33 to 36 of them where two hundred are asked, whatever the width of
+	// its candidate list (2026-12-17; the tests beside). A count decides between the two before anything dearer runs:
+	// it keeps no more than were answered, the answer is complete and nothing more runs — a search whose filter keeps
+	// few stays one index scan and one count; it keeps more, the exact statement runs, certain, in that case alone.
+	//
+	// The count reads plain columns alone and asks the width of no vector: a vector is read whole for its width, and
+	// a count that asked it of every chunk walked the base. So it may count one chunk more than a search ranks — one
+	// of another width, which the search's predicate keeps out — never one less; the exact statement keeps its whole
+	// predicate and answers without that chunk. By the store's benchmarks, with the fake's vectors (2026-12-17),
+	// p50: over two thousand chunks the count took 1 to 5 ms by the filter — 9 to 17 ms while it read the width —
+	// and over fifty thousand, 11 to 29 ms under a type and a where that keep a thousand, 45 ms under no filter —
+	// 364 to 474 ms before. A full answer pays none of it. The exact statement begins from the chunks: read from
+	// the concepts the filter keeps, it is better by a sixth to a fifth under a filter that keeps a thousand and
+	// worse by a fifth under none, over fifty thousand (docs/postgresql.md) — not taken.
+	count := s.vectorCountStatement(f, allowed)
+	var kept int64
+	if err = tx.QueryRowContext(ctx, count.sql, count.args...).Scan(&kept); err != nil {
+		return nil, fmt.Errorf("vector search: %w", mapErr(err))
+	}
+	if kept <= int64(len(hits)) {
+		return hits, mapErr(tx.Commit())
+	}
+	if hits, err = s.vectorExactStatement(query, f, allowed, limit).hits(ctx, tx, "vector search"); err != nil {
+		return nil, err
+	}
 	return hits, mapErr(tx.Commit())
 }
 
@@ -91,24 +124,65 @@ func setVectorSettings(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// vectorStatement is the statement of the vector search, on the store's width. The index is over the expression the
-// order names, under the predicate the WHERE repeats: a vector stands, is as wide, and was made by the configured
-// model — or, at the first width, by no recorded model. The filter stands before the order, and the score is
-// 1 − the cosine distance.
+// vectorStatement is the statement of the vector search: the index serves its order.
 func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
+	return s.vectorQuery(false, query, f, allowed, limit)
+}
+
+// vectorExactStatement is the statement that completes a short answer: the same question, read as an exact scan.
+// Its distance is asked of the column as it stands against a query of the store's width — not of the column cast
+// to the width, the expression the index holds — so no plan serves the order from the index: the chunks the
+// filter keeps are read and sorted, and the nearest of them answer. The predicate keeps every vector as wide as
+// the query, so the distance is the index statement's, to the digit.
+func (s *Store) vectorExactStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
+	return s.vectorQuery(true, query, f, allowed, limit)
+}
+
+// vectorQuery is the statement of the vector search, on the store's width: by the index (exact false), or as an
+// exact scan (exact true). The index is over the expression the order names, under the predicate the WHERE
+// repeats: a vector stands, is as wide, and was made by the configured model — or, at the first width, by no
+// recorded model. The filter stands before the order, and the score is 1 − the cosine distance.
+func (s *Store) vectorQuery(exact bool, query []float32, f *store.Filter, allowed []string, limit int) *stmt {
 	q := &stmt{}
-	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, q.param(pgvector.NewVector(query).String()))
-	score := `1 - ` + distance
+	vector := q.param(pgvector.NewVector(query).String())
+	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, vector)
+	if exact {
+		distance = `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)
+	}
+	q.sql = hitColumns + `1 - ` + distance + rankedFrom
+	s.vectorPredicate(q, f, allowed, true)
+	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
+	return q
+}
+
+// vectorPredicate appends the WHERE of the vector search, shared by its three statements: a vector stands, was
+// made by the configured model — or, at the first width, by no recorded model — and the filter stands before any
+// order. With the width, a vector is as wide as the store's; the count alone leaves it out.
+func (s *Store) vectorPredicate(q *stmt, f *store.Filter, allowed []string, width bool) {
 	model := q.param(f.EmbeddingModel)
-	q.sql = hitColumns + score + rankedFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
-		` AND (k.embedding_model = ` + model
+	q.add(` WHERE k.embedding IS NOT NULL`)
+	if width {
+		q.add(` AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim))
+	}
+	q.add(` AND (k.embedding_model = ` + model)
 	if s.dim == store.FirstVectorDim {
 		// A vector of the time before the model was kept is ranked at the first width alone.
 		q.add(` OR k.embedding_model IS NULL`)
 	}
 	q.add(`)`)
 	q.filter(f, allowed)
-	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
+}
+
+// vectorCountStatement is the count that decides whether a short answer is completed: how many chunks the filter
+// keeps under count(*) — the WHERE of the vector search with the distance and the order left out, and the width
+// left out alone: the width of a vector is read with the vector whole, and a count that asks it of every chunk
+// walks the base. So the count reads plain columns — a vector stands, the model, the filter — and may count one
+// chunk more than a search ranks: a vector of another width, which the search's predicate keeps out. It
+// overcounts only upwards, never under: the exact statement, which keeps its whole predicate, answers without
+// that chunk. Its join is the one the planner orders as it will.
+func (s *Store) vectorCountStatement(f *store.Filter, allowed []string) *stmt {
+	q := &stmt{sql: `SELECT count(*)` + hitFrom}
+	s.vectorPredicate(q, f, allowed, false)
 	return q
 }
 

@@ -828,7 +828,44 @@ candidates until the filter is satisfied, in the exact order of the distance)
 and `hnsw.max_scan_tuples = 20000` (where that scan ends, so a filter that
 keeps nothing does not walk the whole index). The score is `1 −` the cosine
 distance. The order among equal scores is set in Go: the nearest first, among
-equals the older concept, then the chunk's place.
+equals the older concept, then the chunk's place. When the index answers fewer
+rows than the limit asks, a count decides what the short answer is: one
+statement asks how many chunks the filter keeps — the search's own `WHERE`,
+the distance and the order left out. The count keeps no more than were
+answered: the answer is complete and nothing more runs, as it always is under a
+type, a tag or a `where` that keeps few. It keeps more: the store asks the same
+question once more as an exact scan — the distance of the column as it
+stands, an expression the index does not hold, so the chunks the filter keeps
+are read and sorted — and answers that. A full answer is one statement, a
+short answer by the filter is two, and a completion is three. The index can be
+short with nothing to filter out: its graph over near-identical vectors is not
+always whole from its entry point, and over sixty such chunks its scan answered
+33 to 36 where two hundred were asked, whatever the width of its candidates
+(2026-12-17).
+
+The count reads plain columns alone — that a vector stands, the model, the
+filter — and asks the width of no vector: a vector stands outside its row and
+is read whole for its width, and a count that asked it of every chunk walked
+the base. It may count one chunk more than a search ranks — a vector of
+another width, which the search's predicate keeps out — never one less: the
+exact statement, which keeps its whole predicate, answers without that chunk.
+Measured by the store's benchmarks — `go test ./internal/store/postgres/
+-run '^$' -bench 'BenchmarkAShortAnswerByTheFilter2000$' -benchtime 100x`, and
+the same with `50000` at `-benchtime 30x`, without `-race` and by no suite —
+with a fake's vectors (2026-12-17), p50: over two thousand chunks the count
+took 1 to 5 ms, by the filter — 9 to 17 ms while it read the width — and over
+fifty thousand, 11 ms under a type and 29 ms under a `where` that keep a
+thousand each, 45 ms under no filter — 364 to 474 ms before. A search the
+filter keeps short is the index scan and that. The exact statement begins from
+the chunks: it reads every vector of the bundles allowed whole, for its width,
+then for its distance — 0.95 s over fifty thousand chunks under no filter,
+0.49 to 0.50 s under a filter that keeps a thousand. Read from the concepts
+instead — the concepts the filter keeps, as a materialized CTE, then their
+chunks — it took 0.39 to 0.42 s under a filter that keeps a thousand, better
+by a sixth to a fifth, and 1.15 s under no filter: worse by a fifth where the
+filter keeps everything, since every concept is looked up by its key where one
+sequential scan reads the same rows in passing. The store keeps the statement
+from the chunks. A full answer pays none of this.
 
 The bound is of the tuples the scan visits, and the filter stands behind the
 index in the plan: when the tuples nearest the query belong to other bundles —
