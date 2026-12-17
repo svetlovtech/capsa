@@ -15,7 +15,12 @@ import (
 // width, the vector index built with it.
 func opened(t *testing.T) (*Store, *sql.DB) {
 	t.Helper()
-	db := testdb.NewPG(t).DB(t)
+	return openOn(t, testdb.NewPG(t).DB(t))
+}
+
+// openOn is opened, on the database given.
+func openOn(t *testing.T, db *sql.DB) (*Store, *sql.DB) {
+	t.Helper()
 	for _, extension := range []string{"vector", "pg_textsearch"} {
 		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
 		require.NoError(t, err)

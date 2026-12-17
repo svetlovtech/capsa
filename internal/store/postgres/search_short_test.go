@@ -91,10 +91,11 @@ func TestTheIndexScanAnswersShortOverNearIdenticalVectors(t *testing.T) {
 }
 
 // The store completes a short answer: sixty near-identical chunks, fifty asked, answer fifty every time over
-// indexes made again, with the index scan the plan the sessions take. The database refuses the sequential scan for
-// its sessions to come, and the pool keeps none open, so every statement of the store runs under that refusal.
+// indexes made again, with the index scan the plan the sessions take — in three statements each: the index,
+// the count that says sixty and the exact statement. The database refuses the sequential scan for its sessions to
+// come, and the pool keeps none open, so every statement of the store runs under that refusal.
 func TestTheVectorSearchCompletesAShortAnswer(t *testing.T) {
-	s, db := opened(t)
+	s, db, seen := openedCounted(t)
 	ctx := t.Context()
 	var name string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT current_database()`).Scan(&name))
@@ -118,6 +119,12 @@ func TestTheVectorSearchCompletesAShortAnswer(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, hits, 50, "fifty asked of sixty are answered, however short the index's scan is")
 	}
+	require.Equal(t, [3]int64{20, 20, 20}, seen.read(), "each search: the index statement, the count and the exact statement")
+
+	// What the count said in each, asked once more outside the searches: sixty stand, more than the index answers.
+	kept, err := s.vectorCountStatement(f, nil).count(ctx, s.db)
+	require.NoError(t, err)
+	require.Equal(t, int64(60), kept, "the count says sixty: more stand than the index answered")
 
 	// The plan a session takes for the index statement is the index scan: without it the test would pass with no
 	// completion.
@@ -128,6 +135,10 @@ func TestTheVectorSearchCompletesAShortAnswer(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	require.NoError(t, setVectorSettings(ctx, tx))
+	short, err := s.vectorStatement(qv, f, nil, 50).hits(ctx, tx, "probe")
+	require.NoError(t, err)
+	require.Less(t, len(short), 50, "the index answers fewer than fifty under the plan the sessions take")
+	t.Logf("the index statement answered %d of sixty where fifty were asked; the count said sixty", len(short))
 	plan, err := explain(ctx, tx, s.vectorStatement(qv, f, nil, 50))
 	require.NoError(t, err)
 	require.Contains(t, plan, "Index Scan using "+vectorIndex+" on chunks k")
