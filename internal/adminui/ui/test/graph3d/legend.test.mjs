@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, matchOf, readKinds, saidOf, sentences, writeKinds } from '../../src/graph3d/legend.js'
+import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, matchOf, pathSaid, readKinds, saidOf, sentences, writeKinds } from '../../src/graph3d/legend.js'
 import { placeSearch, rawOf, readPlace, searchOf } from '../../src/graph3d/explore.js'
 
 const star = (path, type, links = 0, title = '') => ({ path, title, type, links_in: links, links_out: 0 })
@@ -137,4 +137,17 @@ test('the constellations are listed by size, ten at the most, a tie in the order
   assert.deepEqual(listOf([]), [])
   assert.equal(found.length, 5, 'the list given is not changed')
   assert.equal(found[0].id, 0)
+})
+
+test('the caption of a path counts the hops when it is found and never says «no path» when it is not', () => {
+  assert.equal(pathSaid(true, { hops: 3, bound: 8 }), '3 hops, within 8')
+  assert.equal(pathSaid(true, { hops: 1, bound: 8 }), '1 hop, within 8')
+  assert.equal(pathSaid(true, { hops: 0, bound: 8 }), 'the same star')
+  assert.equal(pathSaid(false, { bound: 8 }), 'No path within 8 hops', 'the bound ended the walk')
+  assert.equal(
+    pathSaid(false, { bound: 8, truncated: true, drawn: 5000, total: 5183 }),
+    'No path within 8 hops — the map draws 5000 of 5183 stars, and a path may run through one left out',
+    'the map cut: said beside the bound',
+  )
+  assert.notEqual(pathSaid(false, { bound: 8, truncated: true, drawn: 2000, total: 3000 }), 'No path', 'never «no path» alone')
 })
