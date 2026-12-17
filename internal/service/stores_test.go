@@ -25,7 +25,7 @@ import (
 // countedStore stands for a database of a base in the tests of the registry: it counts its closes, and nothing else
 // is asked of it.
 type countedStore struct {
-	store.Store
+	listingStore
 	closeCount int
 }
 
@@ -107,7 +107,7 @@ func TestTheRegistryKeepsSixteenStoresAndClosesTheLeastRecentlyUsed(t *testing.T
 // walk with the bundles it was narrowed to, the closes. The home's answers the registry — by its databases and as
 // the listing —, takes the query log and says of a database that it stands.
 type baseStore struct {
-	store.Store
+	listingStore
 	bundle    string
 	rows      []store.BundleWithCount
 	ticks     []store.ChangeTick
@@ -839,7 +839,7 @@ func TestWithTheSettingOffEveryStoreIsTheHome(t *testing.T) {
 // wokenStore stands for a database of a base in the tests of the wake: it keeps the signal it was given, and
 // nothing else is asked of it.
 type wokenStore struct {
-	store.Store
+	listingStore
 	wake *feedsignal.Signal
 }
 

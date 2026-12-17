@@ -200,10 +200,20 @@ func (h hitView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 }
 
 // hitKeys are a hit's keys: the schema's enum and what a projection may name.
-var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", fieldText, "score", fieldVersion}
+var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", fieldText, "score", fieldVersion,
+	fieldSnippet, fieldLinks, fieldTags, fieldUpdated}
 
 // fieldText is a hit's passage: the chunk the search matched.
 const fieldText = "text"
+
+// The four keys beside the passage: a line or two of the chunk about the match (snippet), the concept's links both
+// ways (links), its tags (tags) and the time of its last change (updated).
+const (
+	fieldSnippet = "snippet"
+	fieldLinks   = "links"
+	fieldTags    = "tags"
+	fieldUpdated = "updated"
+)
 
 // listingKeys are a hit's keys but the passage. A search asked for no `fields` answers them: an
 // agent chooses among the titles, the ids and where the match is, then reads the concepts it
@@ -696,8 +706,9 @@ func createdRange(tool string, after, before, updatedAfter, updatedBefore *strin
 // fitSearch brings a search answer within the byte budget: first every chunk text is shortened,
 // all to the same number of bytes, so every hit stays with its path and score; then hits go from
 // the end, counted in hits_dropped. A shortened text ends with a marker saying how many bytes
-// were left out, so a cut is never read for the end of a chunk. A listing carries no passage to
-// shorten: its hits go from the end when their listing alone is over the budget.
+// were left out, so a cut is never read for the end of a chunk. A listing over the budget loses its
+// snippets' length first — clipped, all to one cap of characters, never under one —; its hits go from
+// the end when the listing alone is over it.
 func (s *Server) fitSearch(out *searchOutput) {
 	if s.fits(out) {
 		return
@@ -733,6 +744,41 @@ func (s *Server) fitSearch(out *searchOutput) {
 			return
 		}
 	}
+	// A listing over the budget loses its snippets' length before its hits: every snippet longer than one cap
+	// in characters is clipped to it, all to the same cap — the longest that fits, so a hit that has room
+	// keeps its two hundred — and a clipped snippet ends with an ellipsis, as a cut one does. The cap is never
+	// under one character: a hit keeps its key.
+	if carriesSnippet(out.Hits) {
+		longest := 0
+		for i := range out.Hits {
+			longest = max(longest, utf8.RuneCountInString(out.Hits[i].Snippet))
+		}
+		shortened := func(n int) *searchOutput {
+			c := *out
+			c.Hits = append([]hitView(nil), out.Hits...)
+			for i := range c.Hits {
+				if utf8.RuneCountInString(c.Hits[i].Snippet) > n {
+					c.Hits[i].Snippet = service.ClipSnippet(c.Hits[i].Snippet, n)
+				}
+			}
+			return &c
+		}
+		// The longest cap that fits, read from the largest down to one: a clip's size does not grow with its
+		// cap — a cut text ends in an ellipsis of three bytes and a whole one does not — so a search by halves
+		// could step over the cap that fits and cut more than the budget asks. At most SnippetMaxRunes
+		// candidates, and the first that fits ends the search.
+		capThatFits := 1
+		for n := longest; n >= 1; n-- {
+			if s.fits(shortened(n)) {
+				capThatFits = n
+				break
+			}
+		}
+		*out = *shortened(capThatFits)
+		if s.fits(out) {
+			return
+		}
+	}
 	kept := fitRows(s, out.Hits, func(rows []hitView) any {
 		c := *out
 		c.Hits = rows
@@ -742,6 +788,17 @@ func (s *Server) fitSearch(out *searchOutput) {
 	out.Hits = kept
 }
 
+// carriesSnippet says whether the answer's hits carry a snippet: a projection
+// that keeps it, and a hit whose chunk gave one.
+func carriesSnippet(hits []hitView) bool {
+	for i := range hits {
+		if (hits[i].keep == nil || hits[i].keep[fieldSnippet]) && hits[i].Snippet != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // hitViews is the service's hits as the answer carries them: each with a
 // title that is never empty, projected to the keys keep names.
 func hitViews(hits []service.Hit, keep map[string]bool) []hitView {
@@ -749,6 +806,9 @@ func hitViews(hits []service.Hit, keep map[string]bool) []hitView {
 	for i := range hits {
 		h := hits[i]
 		h.Title = titleOf(h.Title, h.Path)
+		if h.Tags == nil {
+			h.Tags = []string{} // an answer's tags are an array, empty when the concept has none
+		}
 		out = append(out, hitView{Hit: h, keep: keep})
 	}
 	return out

@@ -698,7 +698,7 @@ func TestSearchFields(t *testing.T) {
 	for _, tool := range env.Result.Tools {
 		if tool.Name == toolMemorySearch {
 			items := tool.OutputSchema["properties"].(map[string]any)["hits"].(map[string]any)["items"].(map[string]any)
-			assert.Len(t, items["properties"], 12, "every key of a hit")
+			assert.Len(t, items["properties"], len(hitKeys), "every key of a hit")
 			assert.NotContains(t, items, "required")
 		}
 	}
