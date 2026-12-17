@@ -119,6 +119,15 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      one rule, `plugin.Resolve`; a process holds the answer in memory, reads the
      table at the first ask and once a tick, never on a request. A task stays a
      concept ([docs/plugins.md](docs/plugins.md)).
+ 9. **A deleted concept is in the trash.** A delete hides a concept and takes
+     nothing: `concepts.deleted_at` names the instant, and every read of the
+     store stands under the one predicate `deleted_at IS NULL` — a concept in
+     the trash answers `ErrNotFound` on every door and in every tool, as an
+     unknown one, and in the searches an index orders its concept is read
+     behind its chunk, so the index serves the order. Its row, its versions,
+     its chunks and its links stay: `POST /bundles/{slug}/restore/{path}` on
+     both HTTP doors brings it back, and a write of its path makes it live.
+     Nothing purges the trash.
 
 ## 1. What capsa is
 

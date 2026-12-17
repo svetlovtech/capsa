@@ -103,6 +103,11 @@ type Concept struct {
 	CreatedBy      string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	// Trashed says the concept stands in the trash. Only a write's own read of
+	// the stored row sees it: every read skips a concept in the trash, which
+	// answers ErrNotFound as an unknown one. A write of its path makes it live
+	// again.
+	Trashed bool
 	// Rank is a Task's place in the board's order — the file's
 	// `x-capsa-rank` when it carries an integer (okf.RankKey), and nil when
 	// it carries none: the write then gives a new task its `created_at` and
@@ -436,7 +441,7 @@ type Change struct {
 	// At is when the change was written.
 	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
-	// concept.delete, task.create, task.claim, task.complete, task.fail,
+	// concept.delete, concept.restore, task.create, task.claim, task.complete, task.fail,
 	// task.release, bundle.import, bundle.delete, bundle.migrate,
 	// plugin.enable, plugin.disable —
 	// and, for a row of a past build only, skill.put, skill.replace_files

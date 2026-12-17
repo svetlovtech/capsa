@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
@@ -103,6 +104,23 @@ func TestOpenAPIDocumentNamesTheArchiveOfABundle(t *testing.T) {
 	require.NotContains(t, content, mimeJSON)
 }
 
+// A delete answers 204 with no body when it puts a concept in the trash, and
+// the concept when it deprecates it: the document declares both answers.
+func TestOpenAPIDocumentNamesTheEmptyAnswerOfADelete(t *testing.T) {
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	path, _ := doc["paths"].(map[string]any)["/api/v1/bundles/{slug}/concepts/{path}"].(map[string]any)
+	del, _ := path["delete"].(map[string]any)
+	require.NotNil(t, del)
+	responses, _ := del["responses"].(map[string]any)
+	empty, ok := responses["204"].(map[string]any)
+	require.True(t, ok, "the trash's answer is declared")
+	assert.NotContains(t, empty, "content", "and carries no body")
+	kept, ok := responses["200"].(map[string]any)
+	require.True(t, ok, "the deprecation's answer is declared")
+	assert.Contains(t, kept, "content", "and carries the concept")
+}
+
 // TestRouteTable pins the table against the two APIs: every line is under
 // /api/admin; a line of /api/v1 carries the least scope that fits it —
 // read for a read, write for a write — and a document with an answer; a
@@ -162,8 +180,8 @@ func TestRouteTable(t *testing.T) {
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	require.Equal(t, 33, v1, "the lines of /api/v1")
-	require.Len(t, ids, 33, "an operation id a line")
+	require.Equal(t, 34, v1, "the lines of /api/v1")
+	require.Len(t, ids, 34, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.

@@ -450,6 +450,35 @@ the listing answered beside the content that was linted, never a read after
 the lint. The answers are as they were — the shape, the order and the figures
 — and only the time changed.
 
+**A delete puts a document in the trash, and a column says so (2026-12-16).** A
+mistaken delete was the one write nobody could undo: it took the row, the
+versions, the chunks and the links, and an import of the same file built a
+new concept with no history. So a delete hides a document and takes nothing.
+The column `concepts.deleted_at` names the instant of the delete and is NULL
+for a live document — not a status, which is OKF's own and which a restore
+would have to give back the one it had; not a copy in another table, which
+would take the versions, the chunks and the links apart from the document
+they belong to. The row, the versions, the chunks and the links stay in
+place, so a restore is one request: the column cleared, the version grown by
+one, an audit row in the same transaction. Every read of the store stands
+under one predicate, `deleted_at IS NULL`, and a document in the trash answers
+as an unknown one on every door and in every tool — 404, never a sign that
+something stands there. The passes are not reads: the retention of the
+versions and a base's move treat a document in the trash as any other. Two
+doors trash a document, each under the rules of its write: the expected
+version, and a live lease that keeps a Task. One is the import's prune. The
+other is `DELETE /bundles/{slug}/concepts/{path}` on both HTTP doors, and the
+route has two meanings: with `superseded_by` it deprecates, as `memory_deprecate`
+does — the document stays, readable, and a value left empty means no
+replacement; without the parameter it puts the document in the trash and
+answers 204. Before, the route deprecated with no replacement; the documents
+deleted that way are gone for good — nothing was kept to bring back. An import writes the
+file of a document in the trash as any file — the same content as a changed
+one — and the document is live again; the export of a base carries none of
+them, so a base with nothing in its trash exports as it did. `POST
+/bundles/{slug}/restore/{path}` brings one back on both HTTP doors. Nothing
+purges the trash yet.
+
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP

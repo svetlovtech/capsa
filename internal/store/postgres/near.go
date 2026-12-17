@@ -336,8 +336,8 @@ func (s *Store) NearOf(ctx context.Context, conceptID int64, model string, limit
 	q := `SELECT c.near_queued IS NOT NULL OR c.near_model IS DISTINCT FROM $2, t.path, t.data->>'title', e.score
 		FROM concepts c
 		LEFT JOIN near_edges e ON e.src_id = c.id AND e.embedding_model = $2
-		LEFT JOIN concepts t ON t.id = e.dst_id AND t.status = ANY($3::text[]) AND t.type <> $4
-		WHERE c.id = $1
+		LEFT JOIN concepts t ON t.id = e.dst_id AND t.status = ANY($3::text[]) AND t.type <> $4 AND t.deleted_at IS NULL
+		WHERE c.id = $1 AND c.deleted_at IS NULL
 		ORDER BY e.score DESC, t.path`
 	args := []any{conceptID, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType}
 	if limit > 0 {

@@ -74,6 +74,7 @@ func TestTheVectorSearchWalksItsIndexUnderItsSettings(t *testing.T) {
 	defer func() { _ = conn.Close() }()
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }() // before any assertion can end the test with the transaction open
 	require.NoError(t, setVectorSettings(ctx, tx))
 	for setting, want := range map[string]string{
 		"hnsw.ef_search":       "100",

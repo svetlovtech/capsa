@@ -47,7 +47,7 @@ func keyAfterPrefix(prefix string) string {
 // listingQuery is a listing's statement: the columns it reads, the condition that names the bundle's rows (its
 // parameters first), then the type, the statuses and the where keys, in the order of the keys.
 func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string, where map[string]string) (query string, args []any) {
-	query = `SELECT ` + columns + `, c.key FROM concepts c WHERE ` + keyCond
+	query = `SELECT ` + columns + `, c.key FROM concepts c WHERE (` + keyCond + `) AND c.deleted_at IS NULL`
 	args = keys
 	wheres := make([]string, 0, len(where))
 	if typ != "" {

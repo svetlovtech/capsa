@@ -59,7 +59,7 @@ func VersionsPrune(t *testing.T, newStore Factory) {
 	t.Run("the newest version an import wrote stays, and the import's base is the same", func(t *testing.T) {
 		theNewestAnImportWroteStays(t, newStore)
 	})
-	t.Run("a deleted concept's versions are none of the pass's", func(t *testing.T) { aDeletedConceptsVersionsAreNoneOfThePass(t, newStore) })
+	t.Run("a trashed concept's versions are the pass's as any concept's", func(t *testing.T) { aTrashedConceptsVersionsAreThePasssAsAnyConcepts(t, newStore) })
 	t.Run("the review's version below the one that stands is empty once the pass took it", func(t *testing.T) {
 		theReviewsVersionBelowIsEmptyOnceThePassTookIt(t, newStore)
 	})
@@ -221,26 +221,33 @@ func theNewestAnImportWroteStays(t *testing.T, newStore Factory) {
 		"the import's hash stands: the next import decides by it as it did")
 }
 
-// A concept gone takes its versions along, as it always did: the pass finds none of it and deletes nothing.
+// A concept in the trash shows no version, and the pass treats its versions as any concept's: nothing below the
+// line is kept for the trash's sake, and the current one stays.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aDeletedConceptsVersionsAreNoneOfThePass(t *testing.T, newStore Factory) {
+func aTrashedConceptsVersionsAreThePasssAsAnyConcepts(t *testing.T, newStore Factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	id, _ := fiveVersions(t, r, b, "gone")
 	_, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "gone", textThree), b, "cli", store.WriteOptions{Imported: true})
 	require.NoError(t, err)
+	before, err := r.ListVersions(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, len(fiveBodies)+1)
 	gone, _, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"a"}, nil)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, gone)
 
 	versions, err := r.ListVersions(ctx, id)
 	require.NoError(t, err)
-	assert.Empty(t, versions, "its versions went with the concept")
+	assert.Empty(t, versions, "a concept in the trash shows none of its versions")
 	n, err := r.PruneVersions(ctx, 1, store.VersionPrunePage)
 	require.NoError(t, err)
-	assert.Zero(t, n, "none of the pass's")
+	assert.Equal(t, len(before)-1, n, "the versions below the current one are the pass's, as of any concept")
+	n, err = r.PruneVersions(ctx, 1, store.VersionPrunePage)
+	require.NoError(t, err)
+	assert.Zero(t, n, "and the current one stays")
 }
 
 // The review reads the content before a change from the newest version below the one that stands, an import's left

@@ -23,9 +23,10 @@ import (
 const nextReady = `WITH next AS (
 	SELECT c.id FROM concepts c
 	WHERE c.bundle_id = $1 AND c.type = 'Task' AND c.status IN ('open', 'stable') AND starts_with(c.path, $8)
+	  AND c.deleted_at IS NULL
 	  AND (c.lease_token IS NULL OR c.lease_until <= now())
 	  AND NOT EXISTS (SELECT 1 FROM links l JOIN concepts d ON d.id = l.dst_id
-	                   WHERE l.src_id = c.id AND l.kind = 'depends_on' AND d.status <> 'done')
+	                   WHERE l.src_id = c.id AND l.kind = 'depends_on' AND d.deleted_at IS NULL AND d.status <> 'done')
 	ORDER BY c.rank, c.path LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 UPDATE concepts SET ` + claimSets + ` FROM next WHERE concepts.id = next.id AND ` + claimable + `

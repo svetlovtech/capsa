@@ -310,11 +310,40 @@ service's decision.
   three of its identity. They are empty while nobody holds the task.
 - A concept's tags are in its `data` as its file names them, a name twice kept
   twice. `concept_tags` holds each name once: a filter by a tag reads it.
+- **The trash (`0025_trash.sql`).** `concepts.deleted_at` is the instant a
+  delete put a concept in the trash, NULL for a live one. A delete takes
+  nothing: the row, the versions, the chunks and the links stay, and a restore
+  clears the column alone. Every read of the store stands under one predicate,
+  `deleted_at IS NULL`, and a concept in the trash answers `ErrNotFound`, as an
+  unknown one; only a write reads the stored row in the trash or live. No index
+  was added: no read of the step needed one by its measure. Two doors trash a
+  concept, each in one transaction with its audit row `concept.delete` last —
+  a refused row takes the delete back with it: the import's prune
+  (`DeleteConceptsNotIn`: one transaction a concept, under the version its read
+  saw) and a door's delete (`TrashConcept`: `UPDATE concepts SET deleted_at =
+  now()` under the version the read saw, the expected version when the caller
+  sent one, and a live lease that refuses whoever holds it). The concept's
+  review marks go with it, in the same transaction. In the statements an index
+  orders — the vector search, the word search and the similar words — the
+  chunk leads and its concept is read by its key behind it, through a
+  subquery the planner keeps as one (`rankedFrom`): `deleted_at` is a column
+  the statistics do not know until the table is analysed again, a live
+  concept is estimated as one row, and the planner would begin from the
+  concepts, read the chunks through their key and sort them — the index
+  serving nothing of the order.
+- **The restore's request.** `RestoreConcept` brings a concept back in one
+  transaction: `UPDATE concepts SET deleted_at = NULL, version = version + 1`
+  under the version the read saw, with the audit row `concept.restore` last. A
+  path that is not in the trash — an unknown one, or one in the trash no
+  longer — is `ErrNotFound`; a path that is live again is the write's
+  `VersionConflictError`; a live lease on it, `ErrLeaseHeld`. A write of a path
+  in the trash makes it live as it writes. Nothing purges the trash: the purge
+  by days is not built.
 
 | Table | What a statement filters, orders or guards by | Indexes |
 | --- | --- | --- |
 | `bundles` | `id`, `slug` | `bundles_by_slug` (unique) |
-| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
+| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, `deleted_at`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
 | `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model` |
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
@@ -784,7 +813,9 @@ A chunk is ranked only when the configured model made its vector. At the
 first width (1024) a vector of no recorded model is ranked too: it was made
 before the model was kept. The statement joins the chunk to its concept and
 its bundle, keeps the concepts the filter keeps, and orders by the distance of
-the same expression the index is over:
+the same expression the index is over. The join's order is the statement's:
+the chunk leads and its concept is read by its key behind it (§4, the trash),
+so the index serves the order whatever the statistics say of a concept:
 
 ```sql
 ORDER BY k.embedding::vector(n) <=> $1::vector LIMIT $2
@@ -805,8 +836,9 @@ a token restricted to a small bundle — the statement answers fewer rows than
 the limit asks, or none. How a restriction and this bound behave together is
 measured at one scale, 5,758 chunks; nothing is claimed at a greater one.
 
-The plan is the planner's. On a small installation it may choose an exact scan
-with a sort over the index; nothing is forced either way.
+The scan of the chunks is the planner's. On a small installation it may
+choose an exact scan with a sort over the index; forced is the join's order
+alone, never the scan.
 
 ### The index of the vector search: its build's memory
 
@@ -992,7 +1024,9 @@ of the concepts the filter keeps, and no search of the product calls it:
 
 ### The plans
 
-The plan is the planner's on every statement, and nothing is forced. On the
+The plan is the planner's on every statement, and one thing is forced: the
+join's order of the searches an index orders, where the chunk leads (The
+vector search). On the
 suite's data — a few dozen chunks of 1024 dimensions, read with
 `EXPLAIN (ANALYZE, BUFFERS)` on 2026-12-10 — each statement takes this shape:
 

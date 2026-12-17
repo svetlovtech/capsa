@@ -67,6 +67,9 @@ type opDoc struct {
 	// body under the client's Content-Type, a GET answers them under the blob's type — application/octet-stream
 	// in the document, whichever the blob's.
 	bytesDoc string
+	// noContent says the operation answers 204 with no body beside its answer: a line whose answer depends on a
+	// parameter and carries nothing when the parameter is absent.
+	noContent bool
 }
 
 // queryDoc is one query parameter a handler reads.
@@ -218,9 +221,13 @@ func operationBody(rt *route) (*yaml.Node, error) {
 	), nil
 }
 
+// noContentDoc is the description of an answer with no body (opDoc.noContent).
+const noContentDoc = "No content: the operation answered and carries no body"
+
 // operationResponses is the operation's answers: the line's status (200
-// when it names none) with the answer's type as a JSON Schema, and the
-// default — the body of every error. An export alone answers the archive.
+// when it names none) with the answer's type as a JSON Schema, a 204 with no
+// body when the line declares one (opDoc.noContent), and the default — the
+// body of every error. An export alone answers the archive.
 func operationResponses(rt *route) (*yaml.Node, error) {
 	if rt.doc.archive && rt.method == http.MethodGet {
 		return binaryAnswer(rt), nil
@@ -239,10 +246,14 @@ func operationResponses(rt *route) (*yaml.Node, error) {
 	if status == 0 {
 		status = 200
 	}
-	responses := ymap(nodePair{strconv.Itoa(status), ymap(
+	answers := []nodePair{{strconv.Itoa(status), ymap(
 		nodePair{keyDescription, ystr(rt.doc.summary)},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})},
-	)})
+	)}}
+	if rt.doc.noContent {
+		answers = append(answers, nodePair{"204", ymap(nodePair{keyDescription, ystr(noContentDoc)})})
+	}
+	responses := ymap(answers...)
 	put(responses, "default", ymap(
 		nodePair{keyDescription, ystr(errorDescription(rt.doc))},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
