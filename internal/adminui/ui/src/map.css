@@ -139,6 +139,17 @@
   color: var(--color-fg);
   font: var(--type-control) var(--font-body);
 }
+/* A path's caption is never wider than the page. Its hops are one run of text
+   that may be narrower than what it says, and a title wraps where it must. A
+   star without a title is its path, which breaks between its segments alone —
+   as the reader's path does — and a segment wider than the caption scrolls
+   inside its own hop, whose ring nothing clips: the caption is no scroll
+   container. The hop is the top of its line, so a path of several lines is
+   read from its first. */
+.map-path > span {
+  min-width: 0;
+  max-width: 100%;
+}
 .map-path-hop {
   padding: 0;
   border: 0;
@@ -148,7 +159,16 @@
   text-decoration: underline;
   text-decoration-thickness: from-font;
   text-underline-offset: 0.15em;
+  overflow-wrap: anywhere;
   cursor: pointer;
+}
+.map-path-hop.is-path {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .map-path-hop:disabled {
   color: var(--color-muted);

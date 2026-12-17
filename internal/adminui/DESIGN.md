@@ -1034,9 +1034,12 @@ may be cut and the bound ends the walk — with the map cut, the caption says
 so. Its stars and its lines are lit whole, as a constellation chosen lights
 its stars, and the rest is at a tenth: in 3D by the focus a constellation
 takes, flying to its stars unless motion is reduced; on the flat Map with its
-lines and its second end's ring in the accent. A caption under the canvas
-counts the hops and names each of its stars as a link that opens it. Near
-edges are not links: under Near no path is walked, and the control says so.
+lines and its second end's ring in the accent, its key in the legend the
+accent's dot. A caption under the canvas counts the hops and names each of
+its stars as a link that opens it — a long title wraps where it must, and a
+star without a title is its path, breaking between its segments: the caption
+is never wider than the page. Near edges are not links: under Near no path is
+walked, and the control says so.
 The bound is eight, and it stands by a measurement (2026-12-17): on a
 base of 2 300 concepts whose map draws the 2 000 most linked, joined by
 5 114 lines, a thousand pairs taken by a seed have their shortest path at

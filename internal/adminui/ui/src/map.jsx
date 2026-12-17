@@ -39,6 +39,9 @@ const apiConcept = (slug, path) => `${apiBase(slug)}/concepts/${String(path).spl
 const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name).trim()
 // field reads a view's field under both key shapes the API answers with.
 const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go] : obj ? obj[json] : undefined)
+// A hop of a path's caption shows a star's title, or its path when it has
+// none — a path breaks between its segments alone, as the reader's does.
+const hopClass = (star) => `map-path-hop${star.title ? '' : ' is-path'}`
 
 // drawMap paints the flat map: the lines, the stubs that leave the view, the
 // stars with their rings, and — under the pointer — a star's
@@ -1448,7 +1451,7 @@ function StarMap({ slug }) {
                         {k > 0 && ' → '}
                         <button
                           type="button"
-                          className="map-path-hop"
+                          className={hopClass(nodes[i])}
                           aria-label={`${k === 0 ? 'From' : k === lit.stars.length - 1 ? 'to' : 'via'} ${nodes[i].title || nodes[i].path}`}
                           onClick={() => openStar(nodes[i].path)}
                         >
@@ -1464,11 +1467,11 @@ function StarMap({ slug }) {
               ) : (
                 <span>
                   {pathSaid(false, { bound: PATH_HOPS, truncated: Boolean(g.truncated), drawn: nodes.length, total: g.total })} from{' '}
-                  <button type="button" className="map-path-hop" onClick={() => openStar(star.path)}>
+                  <button type="button" className={hopClass(star)} onClick={() => openStar(star.path)}>
                     {star.title || star.path}
                   </button>{' '}
                   to{' '}
-                  <button type="button" className="map-path-hop" onClick={() => openStar(nodes[toIndex].path)}>
+                  <button type="button" className={hopClass(nodes[toIndex])} onClick={() => openStar(nodes[toIndex].path)}>
                     {nodes[toIndex].title || nodes[toIndex].path}
                   </button>{' '}
                   along the links ·{' '}

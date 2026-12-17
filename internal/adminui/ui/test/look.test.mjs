@@ -289,6 +289,24 @@ test('the legend’s key of a path is the accent’s dot: its rule stands after 
   assert.match(source('map.jsx'), /<span className="map-key map-key-path" aria-hidden="true" \/>/, 'the key is a .map-key with the path’s class beside')
 })
 
+test('a path’s caption is never wider than the page: a title wraps where it must, and a star without a title is its path — breaking between its segments alone, a wide one scrolling inside its own hop, which the caption never clips', () => {
+  const css = source('map.css')
+  // The run of the hops may be narrower than what it says: a flex item shrinks to the caption.
+  const run = rule(css, '.map-path > span')
+  assert.match(run, /min-width: 0/)
+  assert.match(run, /max-width: 100%/)
+  assert.match(rule(css, '.map-path-hop'), /overflow-wrap: anywhere/, 'a long title wraps')
+  // A path breaks between its segments alone, as the reader’s does (.map-reader-path), and a wide one
+  // scrolls inside the hop — the hop is the scroll container, so its own ring is cut by nothing.
+  const path = rule(css, '.map-path-hop.is-path')
+  assert.match(path, /max-width: 100%/)
+  assert.match(path, /overflow-x: auto/)
+  assert.match(path, /overflow-wrap: normal/)
+  assert.match(path, /word-break: normal/)
+  assert.doesNotMatch(rule(css, '.map-path'), /overflow/, 'the caption is no scroll container: a hop’s ring is whole')
+  assert.match(source('map.jsx'), /const hopClass = \(star\) => `map-path-hop\$\{star\.title \? '' : ' is-path'\}`/, 'the class is the star’s: a path only where no title is')
+})
+
 test('«Turn» is disabled where the galaxy would not turn, and disabled it takes no hover colour', () => {
   const css = source('map.css')
   const disabled = rule(css, '.graph-controls button:disabled')
