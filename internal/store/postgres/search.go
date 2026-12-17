@@ -91,12 +91,15 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 	// it keeps no more than were answered, the answer is complete and nothing more runs — a search whose filter keeps
 	// few stays one index scan and one count; it keeps more, the exact statement runs, certain, in that case alone.
 	//
-	// The count is cheaper than the exact statement and not cheap: its plan reads the chunks by a sequential scan and
-	// the width of every vector it meets — a vector stands outside its row, and its width is read with it whole — so
-	// it walks what the exact statement walks, without the distances. On the test server, with the fake's vectors
-	// (2026-12-17): over two thousand chunks the count took 9 to 16 ms, p50, beside the exact statement's 14 to
-	// 33 ms; over fifty thousand, 371 to 562 ms beside 475 to 1130 ms — the least under a type that keeps a
-	// thousand, the most under no filter at all. A full answer pays none of it.
+	// The count reads plain columns alone and asks the width of no vector: a vector is read whole for its width, and
+	// a count that asked it of every chunk walked the base. So it may count one chunk more than a search ranks — one
+	// of another width, which the search's predicate keeps out — never one less; the exact statement keeps its whole
+	// predicate and answers without that chunk. On the test server, with the fake's vectors (2026-12-17), p50: over
+	// two thousand chunks the count took 1 to 5 ms by the filter — 9 to 16 ms while it read the width — and over
+	// fifty thousand, 12 to 31 ms under a type and a where that keep a thousand, 43 ms under no filter — 371 to
+	// 562 ms before. A full answer pays none of it. The exact statement begins from the chunks: read from the
+	// concepts the filter keeps, it is better by a sixth under a filter that keeps a thousand and worse by a sixth
+	// under none, over fifty thousand (docs/postgresql.md) — not taken.
 	count := s.vectorCountStatement(f, allowed)
 	var kept int64
 	if err = tx.QueryRowContext(ctx, count.sql, count.args...).Scan(&kept); err != nil {
@@ -147,18 +150,21 @@ func (s *Store) vectorQuery(exact bool, query []float32, f *store.Filter, allowe
 		distance = `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)
 	}
 	q.sql = hitColumns + `1 - ` + distance + rankedFrom
-	s.vectorPredicate(q, f, allowed)
+	s.vectorPredicate(q, f, allowed, true)
 	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
 	return q
 }
 
-// vectorPredicate appends the WHERE of the vector search, shared by its three statements: a vector stands, is as
-// wide as the store's, and was made by the configured model — or, at the first width, by no recorded model — and
-// the filter stands before any order.
-func (s *Store) vectorPredicate(q *stmt, f *store.Filter, allowed []string) {
+// vectorPredicate appends the WHERE of the vector search, shared by its three statements: a vector stands, was
+// made by the configured model — or, at the first width, by no recorded model — and the filter stands before any
+// order. With the width, a vector is as wide as the store's; the count alone leaves it out.
+func (s *Store) vectorPredicate(q *stmt, f *store.Filter, allowed []string, width bool) {
 	model := q.param(f.EmbeddingModel)
-	q.add(` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
-		` AND (k.embedding_model = ` + model)
+	q.add(` WHERE k.embedding IS NOT NULL`)
+	if width {
+		q.add(` AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim))
+	}
+	q.add(` AND (k.embedding_model = ` + model)
 	if s.dim == store.FirstVectorDim {
 		// A vector of the time before the model was kept is ranked at the first width alone.
 		q.add(` OR k.embedding_model IS NULL`)
@@ -168,12 +174,15 @@ func (s *Store) vectorPredicate(q *stmt, f *store.Filter, allowed []string) {
 }
 
 // vectorCountStatement is the count that decides whether a short answer is completed: how many chunks the filter
-// keeps — the WHERE of the vector search, the distance and the order left out — under count(*). Its join is the one
-// the planner orders as it will: no order is served here, so a filter that keeps few may be walked from its own
-// side — the concepts of one type — and not from every chunk of the bundles allowed.
+// keeps under count(*) — the WHERE of the vector search with the distance and the order left out, and the width
+// left out alone: the width of a vector is read with the vector whole, and a count that asks it of every chunk
+// walks the base. So the count reads plain columns — a vector stands, the model, the filter — and may count one
+// chunk more than a search ranks: a vector of another width, which the search's predicate keeps out. It
+// overcounts only upwards, never under: the exact statement, which keeps its whole predicate, answers without
+// that chunk. Its join is the one the planner orders as it will.
 func (s *Store) vectorCountStatement(f *store.Filter, allowed []string) *stmt {
 	q := &stmt{sql: `SELECT count(*)` + hitFrom}
-	s.vectorPredicate(q, f, allowed)
+	s.vectorPredicate(q, f, allowed, false)
 	return q
 }
 
