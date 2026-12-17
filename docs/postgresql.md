@@ -850,9 +850,9 @@ the base. It may count one chunk more than a search ranks — a vector of
 another width, which the search's predicate keeps out — never one less: the
 exact statement, which keeps its whole predicate, answers without that chunk.
 Measured on the test server, with a fake's vectors (2026-12-17), p50: over two
-thousand chunks the count took 1 to 5 ms, by the filter — 9 to 16 ms while it
+thousand chunks the count took 1 to 5 ms, by the filter — 10 to 19 ms while it
 read the width — and over fifty thousand, 12 ms under a type and 31 ms under a
-`where` that keep a thousand each, 43 ms under no filter — 371 to 562 ms
+`where` that keep a thousand each, 43 ms under no filter — 386 to 527 ms
 before. A search the filter keeps short is the index scan and that. The exact
 statement begins from the chunks: it reads every vector of the bundles allowed
 whole, for its width, then for its distance — 1.0 s over fifty thousand chunks
