@@ -659,7 +659,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 60)
+	require.Len(t, rules, 61)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)
