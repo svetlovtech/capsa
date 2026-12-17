@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,13 +20,15 @@ import (
 func TestSearchAnswersListing(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
-	f.put(t, opsBundle, "runbooks/restore-backup", "---\ntype: Note\ndescription: From the nightly copy\n---\n# Keep\n\nThe backups are kept on the second disk.\n")
+	f.put(t, opsBundle, "runbooks/restore-backup", "---\ntype: Note\ndescription: From the nightly copy\ntags: [backup]\n---\n# Keep\n\nThe backups are kept on the second disk.\n")
 
 	// The default: the listing, in the type's order, with no passage.
 	raw, err := project(service.Hit{Bundle: opsBundle, Path: "x", Type: typeNote, Title: "T", Description: "D", Status: statusStable,
-		TrustTier: tierUnverified, Stale: true, Heading: "H", Text: "the passage", Score: 0.5, Version: 2}, hitKeys, projection(listingKeys))
+		TrustTier: tierUnverified, Stale: true, Heading: "H", Text: "the passage", Score: 0.5, Version: 2,
+		Snippet: "a line", Links: 2, Tags: []string{"t"}, Updated: "2026-12-17T10:00:00Z"}, hitKeys, projection(listingKeys))
 	require.NoError(t, err)
-	assert.Equal(t, `{"bundle":"ops","path":"x","type":"Note","title":"T","description":"D","status":"stable","trust_tier":"unverified","stale":true,"heading":"H","score":0.5,"version":2}`, string(raw))
+	assert.Equal(t, `{"bundle":"ops","path":"x","type":"Note","title":"T","description":"D","status":"stable","trust_tier":"unverified","stale":true,"heading":"H","score":0.5,"version":2,`+
+		`"snippet":"a line","links":2,"tags":["t"],"updated":"2026-12-17T10:00:00Z"}`, string(raw))
 	assert.Equal(t, slices.DeleteFunc(slices.Clone(hitKeys), func(key string) bool { return key == fieldText }), listingKeys)
 
 	listing := e.must(toolMemorySearch, `{"query":"where the backups are kept","bundle":"ops"}`)
@@ -34,8 +37,25 @@ func TestSearchAnswersListing(t *testing.T) {
 		assert.Equal(t, slices.Sorted(slices.Values(listingKeys)), slices.Sorted(maps.Keys(hit.(map[string]any))), "every key but the passage")
 		assert.NotContains(t, hit, fieldText, "no passage unless fields names it")
 		assert.Contains(t, hit, "heading", "where it matched")
+		h := hit.(map[string]any)
+		assert.Contains(t, h[fieldSnippet], "backups are kept", "the line of the chunk about the match")
+		assert.Equal(t, float64(0), h[fieldLinks], "a concept without links")
+		assert.Equal(t, []any{"backup"}, h[fieldTags], "the tags in their order")
+		_, err := time.Parse(time.RFC3339Nano, h[fieldUpdated].(string))
+		assert.NoError(t, err, "the time of the last change, RFC 3339")
 	}
 	assert.NotContains(t, listing, "truncated", "a listing is not cut")
+
+	// The four keys named alone answer alone.
+	for fields, keys := range map[string][]string{
+		`["snippet"]`: {fieldSnippet}, `["links","tags","updated"]`: {fieldLinks, fieldTags, fieldUpdated},
+	} {
+		alone := e.must(toolMemorySearch, `{"query":"where the backups are kept","bundle":"ops","fields":`+fields+`}`)
+		require.NotEmpty(t, alone["hits"].([]any))
+		for _, hit := range alone["hits"].([]any) {
+			assert.ElementsMatch(t, keys, slices.Collect(maps.Keys(hit.(map[string]any))), "exactly the keys named")
+		}
+	}
 
 	// The passage, with exactly the keys named.
 	passage := e.must(toolMemorySearch, `{"query":"where the backups are kept","bundle":"ops","fields":["title","path","text"]}`)
@@ -62,6 +82,20 @@ func TestSearchAnswersListing(t *testing.T) {
 		return paths
 	}
 	assert.Equal(t, pathsOf(listing), pathsOf(passage))
+}
+
+// A concept without tags has no tags key — never an empty array — and without links answers zero; its keys beside the
+// passage are the four the listing carries.
+func TestSearchListingKeysOfAPlainConcept(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "runbooks/plain", "---\ntype: Note\n---\n# Plain\n\nThe backups are checked each morning.\n")
+	answer := e.must(toolMemorySearch, `{"query":"checked each morning","bundle":"ops"}`)
+	require.Len(t, answer["hits"].([]any), 1)
+	h := answer["hits"].([]any)[0].(map[string]any)
+	assert.NotContains(t, h, fieldTags, "no tags: no key")
+	assert.Equal(t, float64(0), h[fieldLinks])
+	assert.Equal(t, "The backups are checked each morning.", h[fieldSnippet])
 }
 
 // A title is never empty in an answer of memory_search, memory_get and memory_list: the frontmatter's,

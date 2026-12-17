@@ -83,13 +83,22 @@ func holdsTerm(line string, terms map[string]struct{}) bool {
 	return false
 }
 
-// clipSnippet is a line within SnippetMaxRunes characters: whole when it fits, else its beginning to the last word
-// boundary before the bound, the ellipsis in the bound's place — never a character in two.
-func clipSnippet(line string) string {
-	if utf8.RuneCountInString(line) <= SnippetMaxRunes {
+// clipSnippet is a line within SnippetMaxRunes characters (ClipSnippet).
+func clipSnippet(line string) string { return ClipSnippet(line, SnippetMaxRunes) }
+
+// ClipSnippet is a line within n characters: whole when it fits, else its beginning to the last word boundary
+// before the bound, the ellipsis in the bound's place — never a character in two. n of one is the ellipsis alone,
+// and nothing is left under it.
+func ClipSnippet(line string, n int) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n == 1:
+		return ellipsis
+	case utf8.RuneCountInString(line) <= n:
 		return line
 	}
-	head := string([]rune(line)[:SnippetMaxRunes-1])
+	head := string([]rune(line)[:n-1])
 	if i := strings.LastIndexAny(head, " \n"); i > 0 {
 		head = head[:i]
 	}

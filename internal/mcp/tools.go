@@ -200,10 +200,20 @@ func (h hitView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 }
 
 // hitKeys are a hit's keys: the schema's enum and what a projection may name.
-var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", fieldText, "score", fieldVersion}
+var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", fieldText, "score", fieldVersion,
+	fieldSnippet, fieldLinks, fieldTags, fieldUpdated}
 
 // fieldText is a hit's passage: the chunk the search matched.
 const fieldText = "text"
+
+// The four keys beside the passage: a line or two of the chunk about the match (snippet), the concept's links both
+// ways (links), its tags (tags) and the time of its last change (updated).
+const (
+	fieldSnippet = "snippet"
+	fieldLinks   = "links"
+	fieldTags    = "tags"
+	fieldUpdated = "updated"
+)
 
 // listingKeys are a hit's keys but the passage. A search asked for no `fields` answers them: an
 // agent chooses among the titles, the ids and where the match is, then reads the concepts it
@@ -733,6 +743,38 @@ func (s *Server) fitSearch(out *searchOutput) {
 			return
 		}
 	}
+	// A listing over the budget loses its snippets' length before its hits: every snippet longer than one cap
+	// in characters is clipped to it, all to the same cap — the longest that fits, so a hit that has room
+	// keeps its two hundred — and a clipped snippet ends with an ellipsis, as a cut one does.
+	if carriesSnippet(out.Hits) {
+		longest := 0
+		for i := range out.Hits {
+			longest = max(longest, utf8.RuneCountInString(out.Hits[i].Snippet))
+		}
+		shortened := func(n int) *searchOutput {
+			c := *out
+			c.Hits = append([]hitView(nil), out.Hits...)
+			for i := range c.Hits {
+				if utf8.RuneCountInString(c.Hits[i].Snippet) > n {
+					c.Hits[i].Snippet = service.ClipSnippet(c.Hits[i].Snippet, n)
+				}
+			}
+			return &c
+		}
+		lo, hi := 0, longest
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if s.fits(shortened(mid)) {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		*out = *shortened(lo)
+		if s.fits(out) {
+			return
+		}
+	}
 	kept := fitRows(s, out.Hits, func(rows []hitView) any {
 		c := *out
 		c.Hits = rows
@@ -740,6 +782,17 @@ func (s *Server) fitSearch(out *searchOutput) {
 	})
 	out.HitsDropped = len(out.Hits) - len(kept)
 	out.Hits = kept
+}
+
+// carriesSnippet says whether the answer's hits carry a snippet: a projection
+// that keeps it, and a hit whose chunk gave one.
+func carriesSnippet(hits []hitView) bool {
+	for i := range hits {
+		if (hits[i].keep == nil || hits[i].keep[fieldSnippet]) && hits[i].Snippet != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // hitViews is the service's hits as the answer carries them: each with a
