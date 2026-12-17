@@ -1195,8 +1195,10 @@ function StarMap({ slug }) {
     writePlace({ to: nodes[i].path === placeRef.current.star ? '' : nodes[i].path })
   }
   // The «Path to» keys: the arrows move the choice, Enter takes it, Esc
-  // closes the list and clears its query.
+  // closes the list and clears its query. An Enter that ends an input method's
+  // composition takes nothing — the guard the palette's keys have.
   const toKey = (e) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       if (!toMatches.length) return
@@ -1209,8 +1211,10 @@ function StarMap({ slug }) {
     }
   }
   // The finder's keys: the arrows move the choice, Enter opens it, Esc closes
-  // the list and clears the query. Typing alone moves nothing.
+  // the list and clears the query. Typing alone moves nothing. An Enter that
+  // ends an input method's composition opens nothing.
   const finderKey = (e) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       if (!matches.length) return

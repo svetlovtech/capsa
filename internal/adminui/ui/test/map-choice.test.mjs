@@ -87,3 +87,58 @@ test('a constellation chosen replaces a path active: the path leaves the address
   assert.deepEqual(light({ path: null, constellation: g, calm: true }, lit), [[...g.stars]], 'the constellation is lit')
   assert.deepEqual(light({ path: lit, constellation: g, calm: true }, lit), [], 'a path left in the address stays the focus: the constellation lights nothing')
 })
+
+test('an Enter that ends an input method’s composition chooses no destination and opens no star: the «Path to» list', () => {
+  const called = []
+  const toKey = piece('const toKey = (e) => {', {
+    toMatches: ['notes/x', 'notes/y'],
+    toChoice: 1,
+    setToChoice: (c) => called.push(['choice', c]),
+    pickTo: (i) => called.push(['pick', i]),
+    setToListing: (v) => called.push(['listing', v]),
+    setToQuery: (q) => called.push(['query', q]),
+  }, 'toKey')
+  const event = (key, extra = {}) => ({ key, nativeEvent: {}, preventDefault: () => called.push(['default', 'prevented']), ...extra })
+  // The composition's confirmation: by the flag, and by the key code a browser sends for it.
+  for (const e of [event('Enter', { nativeEvent: { isComposing: true } }), event('Enter', { keyCode: 229 })]) {
+    toKey(e)
+    assert.deepEqual(called, [], 'the Enter of a composition takes nothing')
+  }
+  // No key of the list moves under a composition — the guard is the palette's, before every key.
+  for (const e of [event('ArrowDown', { nativeEvent: { isComposing: true } }), event('ArrowUp', { keyCode: 229 }), event('Escape', { keyCode: 229 })]) toKey(e)
+  assert.deepEqual(called, [])
+  // An Enter of the keyboard takes the row highlighted.
+  toKey(event('Enter'))
+  assert.deepEqual(called, [['pick', 'notes/y']])
+})
+
+test('an Enter that ends an input method’s composition chooses no destination and opens no star: the finder', () => {
+  const called = []
+  const finderKey = piece('const finderKey = (e) => {', {
+    matches: [4, 6],
+    choice: 0,
+    setChoice: (c) => called.push(['choice', c]),
+    pick: (i) => called.push(['open', i]),
+    setListing: (v) => called.push(['listing', v]),
+    setQuery: (q) => called.push(['query', q]),
+  }, 'finderKey')
+  const event = (key, extra = {}) => ({ key, nativeEvent: {}, preventDefault: () => called.push(['default', 'prevented']), ...extra })
+  for (const e of [event('Enter', { nativeEvent: { isComposing: true } }), event('Enter', { keyCode: 229 })]) {
+    finderKey(e)
+    assert.deepEqual(called, [], 'the Enter of a composition opens nothing')
+  }
+  for (const e of [event('ArrowDown', { nativeEvent: { isComposing: true } }), event('ArrowUp', { keyCode: 229 }), event('Escape', { keyCode: 229 })]) finderKey(e)
+  assert.deepEqual(called, [])
+  finderKey(event('Enter'))
+  assert.deepEqual(called, [['open', 4]])
+})
+
+test('the palette’s guard is the one both lists have: the composition read from the event, or its key code, before any key', () => {
+  const guard = /if \(e(?:vent)?\.nativeEvent\.isComposing \|\| e(?:vent)?\.keyCode === 229\) return\n/
+  for (const [file, name] of [['map.jsx', 'const toKey = (e) => {'], ['map.jsx', 'const finderKey = (e) => {'], ['palette.jsx', 'function onKeyDown(event) {']]) {
+    const text = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
+    const at = text.indexOf(`\n  ${name}\n`)
+    assert.ok(at >= 0, `${name} is in ${file}`)
+    assert.match(text.slice(at + name.length + 2, at + name.length + 140), guard, `${name} begins with the guard`)
+  }
+})
