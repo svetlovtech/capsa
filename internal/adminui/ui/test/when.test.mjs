@@ -1,12 +1,14 @@
 // When's markup is what it was when every render made its own formatter — the
 // function of before is kept in the entry as a copy, WhenOld — and the stamp's
-// formatter is the module's one: a hundred renders make none. Run by `npm
-// test`. The clock is fixed for every comparison: `ago` reads `Date.now()` as
-// a page renders, never the runner's wall clock. The bundle is Vite's own
-// build of a virtual entry, written under node_modules — where its bare
-// imports resolve — and removed afterwards. The spy on Intl.DateTimeFormat is
-// a module of its own, imported first, so it stands before any source
-// evaluates.
+// formatter is one under an offset of the browser's zone: a hundred renders
+// make none more, and a zone changed makes its own at the next render. Run by
+// `npm test`. The clock is fixed for every comparison: `ago` reads
+// `Date.now()` as a page renders, never the runner's wall clock. The bundle is
+// Vite's own build of a virtual entry, written under node_modules — where its
+// bare imports resolve — and removed afterwards. The spy on Intl.DateTimeFormat
+// is a module of its own, imported first, so it stands before any source
+// evaluates. A zone is set for the test process — `TZ`, put back after each
+// read — as the browser's zone changes.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -127,10 +129,43 @@ export function hundred(at, props) {
   }
 }
 
+// A read with the process in a zone — the browser's zone, changed — and the
+// zone put back after it.
+function inZone(zone, read) {
+  const had = process.env.TZ
+  process.env.TZ = zone
+  try {
+    return read()
+  } finally {
+    if (had === undefined) delete process.env.TZ
+    else process.env.TZ = had
+  }
+}
+
+// When's markup for a time under a zone, the clock fixed.
+export const under = (zone, at) =>
+  inZone(zone, () => {
+    const real = Date.now
+    Date.now = () => NOW
+    try {
+      return html(When, { at })
+    } finally {
+      Date.now = real
+    }
+  })
+
+// The stamp of a time under a zone, read the way of before: a formatter at
+// the call.
+export const stampOf = (zone, at) =>
+  inZone(zone, () => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' }))
+
 // How many formatters were made: all of them, and the stamp's ones alone.
 export const made = () => intlMade().length
 export const stamps = () => intlMade().filter((options) => options.timeStyle === 'long').length
 `
+
+// The stamp in a markup's title.
+const title = (markup) => / title="([^"]*)"/.exec(markup)?.[1]
 
 async function bundle(t) {
   const dir = mkdtempSync(path.join(ui, 'node_modules', '.when-'))
@@ -162,21 +197,44 @@ test('When shows what it showed when every render made its own formatter', async
     assert.ok(fresh.startsWith('<time class="when'), name)
     assert.ok(fresh.includes('>' + word + '</time>'), name)
     // The stamp is in the title, the instant in the attribute.
-    const title = / title="([^"]*)"/.exec(fresh)
-    assert.ok(title && title[1].length > 0 && /\d/.test(title[1]), name + ' has a stamp')
+    const stamp = / title="([^"]*)"/.exec(fresh)
+    assert.ok(stamp && stamp[1].length > 0 && /\d/.test(stamp[1]), name + ' has a stamp')
     assert.match(fresh, / dateTime="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d\d\dZ"/, name)
   }
 })
 
-test('the stamp\'s formatter is the module\'s one: a hundred renders make none', async (t) => {
+test('the stamp\'s formatter is one under an offset: a hundred renders make none more', async (t) => {
   const { hundred, made, stamps } = await bundle(t)
-  // One for the module, made at its load.
+  // None at the load: the first render under an offset makes it.
+  assert.equal(stamps(), 0)
+  assert.ok(hundred(new Date(0).toISOString()) > 0)
   assert.equal(stamps(), 1)
   const before = made()
-  assert.ok(hundred(new Date(0).toISOString()) > 0)
   assert.ok(hundred(new Date(0).toISOString(), { className: 'figure-age' }) > 0)
   assert.ok(hundred(null, { none: 'never', className: 'figure-age' }) > 0)
   assert.ok(hundred('not a time') > 0)
   assert.equal(made(), before)
   assert.equal(stamps(), 1)
 })
+
+test('a zone changed in the browser is the zone of the next render', async (t) => {
+  const { under, stampOf, made, stamps, NOW } = await bundle(t)
+  const at = new Date(NOW).toISOString()
+  // None at the load; the first render under an offset makes the formatter.
+  assert.equal(stamps(), 0)
+  const utc = under('UTC', at)
+  assert.equal(made(), 1)
+  assert.equal(title(utc), stampOf('UTC', at))
+  // Under another zone the next render is in it, by a formatter of its own.
+  const before = made()
+  const kolkata = under('Asia/Kolkata', at)
+  assert.equal(made(), before + 1)
+  assert.equal(title(kolkata), stampOf('Asia/Kolkata', at))
+  assert.notEqual(title(kolkata), title(utc))
+  // While the offsets repeat no formatter is made — in either zone.
+  const seen = made()
+  for (let i = 0; i < 100; i++) assert.equal(under('Asia/Kolkata', at), kolkata)
+  for (let i = 0; i < 100; i++) assert.equal(under('UTC', at), utc)
+  assert.equal(made(), seen)
+})
+

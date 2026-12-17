@@ -131,10 +131,27 @@ export function ago(at, now = Date.now()) {
 }
 
 // The stamp of the title — the day in the browser's words and zone — is one
-// formatter for the module, made at its load: a render only asks it to format
-// where `toLocaleString` made one at every call. A locale changed in the
-// browser is read at the next load, as every module constant is.
-const STAMP = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' })
+// formatter for each offset of the browser's zone, kept by the module: a
+// render reads the zone's offset at the rendered instant (a cheap call, no
+// formatter in it) and takes the formatter of that offset, made at the first
+// render under it, where `toLocaleString` made one at every call. A zone
+// changed in the browser shows another offset at the next render and gets
+// its own formatter; no formatter is made while the offsets repeat. The same
+// offset is the same wall time, so one formatter serves every zone of that
+// offset — one under another name keeps the first zone's title. A locale
+// changed in the browser is read at the next load, as every module constant
+// is.
+const STAMPS = new Map()
+
+function stamp(d) {
+  const offset = d.getTimezoneOffset()
+  let formatter = STAMPS.get(offset)
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' })
+    STAMPS.set(offset, formatter)
+  }
+  return formatter.format(d)
+}
 
 // When is one stamp told one way on every screen: the age in the body, the
 // stamp in the title, in the browser's zone. An absent or an unparsable time
@@ -145,7 +162,7 @@ export function When({ at, none = '—', className }) {
   if (word === null) return className ? <span className={className}>{none}</span> : none
   const d = new Date(at)
   return (
-    <time className={className ? `when ${className}` : 'when'} dateTime={d.toISOString()} title={STAMP.format(d)}>
+    <time className={className ? `when ${className}` : 'when'} dateTime={d.toISOString()} title={stamp(d)}>
       {word}
     </time>
   )
