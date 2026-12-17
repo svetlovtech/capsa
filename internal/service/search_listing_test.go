@@ -216,8 +216,8 @@ func TestASearchReadsItsQuerysTermsOnce(t *testing.T) {
 // hitByPath is a page's hits by their path.
 func hitByPath(hits []Hit) map[string]Hit {
 	out := make(map[string]Hit, len(hits))
-	for _, h := range hits {
-		out[h.Path] = h
+	for i := range hits {
+		out[hits[i].Path] = hits[i]
 	}
 	return out
 }
