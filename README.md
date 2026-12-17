@@ -322,7 +322,7 @@ One private corpus, measured on PostgreSQL through the product — one `memory_s
 | By words with `CAPSA_FTS_NORM=0`: BM25 over a chunk's text as it was written | 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |
 | By words, the default: BM25 over the normalised words, an English word reduced to its stem | 30.0 % | 52.9 % | 60.0 % | 64.3 % | 0.427 |
 
-No figure of the vector search or of the hybrid, the default, stands in the benchmark on this store yet: each is added when it is measured through the product.
+On the private corpus no figure of the vector search or of the hybrid, the default, stands in the benchmark yet — each is added when it is measured through the product — and on the part of SciFact the CI gate asks both stand, measured through the product on 2026-12-17: [the hybrid's arms on a public set's part](docs/benchmark.md#the-hybrids-arms-on-a-public-sets-part-2026-12-17).
 
 One public corpus is published as a bundle anyone can clone and measure through the product: SciFact, as [`scripts/public_benchmark.py prepare`](scripts/public_benchmark.py) writes it — [svetlovtech/capsa-eval](https://github.com/svetlovtech/capsa-eval).
 

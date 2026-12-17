@@ -354,8 +354,8 @@ Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
 The store on PostgreSQL is measured the same way, and its figures stand in the
 same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 with
-`CAPSA_FTS_NORM=0`, and 60.0 % and 0.427 under the default (2026-12-12); no
-figure of the vector search stands there yet. A
+`CAPSA_FTS_NORM=0`, and 60.0 % and 0.427 under the default (2026-12-12), and
+the vector search's on the part of SciFact the CI gate asks — R@5 86.7 % (2026-12-17). A
 number is written only after it is measured, with its day and its conditions,
 and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
 `capsa eval run` writes the JSON that `capsa eval compare` sets against the last
