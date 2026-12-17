@@ -1138,9 +1138,22 @@ function StarMap({ slug }) {
     const step = trailForward(trailRef.current)
     if (step) show(step.star, step.trail, true)
   }
+  // clearPath is the path's end: the second star leaves the address.
+  const clearPath = () => {
+    scene.current?.input?.()
+    setMissed(null)
+    writePlace({ to: '' })
+  }
   // chooseConstellation frames a constellation and lights its stars, until
   // All or Esc; the camera returns to the whole galaxy when it is cleared.
+  // A path active is cleared by the choice, as by hand: left in the address,
+  // it would stay the scene's focus — the path's key stands before a
+  // constellation's —, its stars lit while the legend named the constellation.
+  // The flight a path queued for the graph's rest is dropped first: the
+  // constellation's frame lands the graph, and the landing would take it.
   const chooseConstellation = (g) => {
+    if (placeRef.current.to) clearPath()
+    pathFlight.current = null
     setConstellation(g)
     scene.current?.frame?.([...g.stars])
   }
@@ -1180,12 +1193,6 @@ function StarMap({ slug }) {
     scene.current?.input?.()
     setMissed(null)
     writePlace({ to: nodes[i].path === placeRef.current.star ? '' : nodes[i].path })
-  }
-  // clearPath is the path's end: the second star leaves the address.
-  const clearPath = () => {
-    scene.current?.input?.()
-    setMissed(null)
-    writePlace({ to: '' })
   }
   // The «Path to» keys: the arrows move the choice, Enter takes it, Esc
   // closes the list and clears its query.

@@ -1,0 +1,89 @@
+// The Map's choices, run as the page makes them — run by `npm test`. No gate
+// renders a page in a browser, and the server renderer runs no handler; so a
+// handler is read out of the page's source and run with stand-ins for what it
+// reads — the address, the scene, the setters — and the test reads what the
+// stand-ins were asked. A path is the address's second star: `asked` needs it.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+
+const page = readFileSync(new URL('../src/map.jsx', import.meta.url), 'utf8')
+
+// piece gives a function of the component's body as the page wrote it — from
+// the line that opens with the marker to the line that closes it at the
+// component's indentation — over stand-ins for its names, and named when the
+// test keeps it. An effect is run at once: `useEffect` is a stand-in that
+// calls it.
+function piece(marker, standIns, name) {
+  const at = page.indexOf(`\n  ${marker}`)
+  assert.ok(at >= 0, `${marker} is in the Map`)
+  const lines = page.slice(at + 1).split('\n')
+  const close = lines.findIndex((line, k) => k > 0 && (line === '  }' || line === '  })'))
+  assert.ok(close > 0, `${marker} closes at the component's indentation`)
+  const text = lines.slice(0, close + 1).join('\n')
+  const names = [...Object.keys(standIns), 'useEffect']
+  const values = [...Object.values(standIns), (fn) => fn()]
+  return new Function(...names, name ? `${text}\nreturn ${name}` : text)(...values)
+}
+
+test('a path is the address’s second star: none in the address, no path is asked or lit', () => {
+  assert.match(page, /const toIndex = place\.to \? nodes\.findIndex\(\(n\) => n\.path === place\.to\) : -1/)
+  assert.match(page, /const asked = selectedIndex >= 0 && toIndex >= 0 && !showNear/)
+  assert.match(page, /const path = useMemo\(\(\) => \(asked \? pathOf\(ends, selectedIndex, toIndex\) : null\)/)
+})
+
+test('a constellation chosen replaces a path active: the path leaves the address, and its queued flight, before the constellation is framed', () => {
+  const asked = []
+  const log = []
+  const flight = { current: [0, 3, 4] } // a path's stars, queued while the graph assembles
+  const address = { star: 'notes/a', to: 'notes/b' }
+  const scene = {
+    current: {
+      input: () => asked.push('input'),
+      // The frame lands the graph, and the landing takes a queued flight.
+      frame: (stars) => log.push(`frame ${stars.join(' ')} with the queue ${flight.current === null ? 'empty' : 'kept'}`),
+    },
+  }
+  const stands = {
+    scene,
+    pathFlight: flight,
+    placeRef: { current: address },
+    writePlace: (patch) => asked.push(patch),
+    setMissed: (m) => asked.push(['missed', m]),
+    setConstellation: (g) => log.push(`constellation ${g.id}`),
+  }
+  // The path's own clearing stands in the choice: what it writes is the page's.
+  const clearPath = piece('const clearPath = () => {', stands, 'clearPath')
+  const chooseConstellation = piece('const chooseConstellation = (g) => {', { ...stands, clearPath }, 'chooseConstellation')
+  const g = { id: 'community', stars: [2, 5] }
+  chooseConstellation(g)
+  assert.deepEqual(asked, ['input', ['missed', null], { to: '' }], 'the second star leaves the address, as by hand: the path is gone')
+  assert.equal(flight.current, null, 'the flight queued for the path is dropped')
+  assert.deepEqual(log, ['constellation community', 'frame 2 5 with the queue empty'], 'the constellation is framed after the path is no more')
+
+  // With no path active the choice writes no address.
+  asked.length = 0
+  address.to = ''
+  flight.current = null
+  chooseConstellation(g)
+  assert.deepEqual(asked, [], 'no path, no write')
+
+  // What the scene lights after the choice: the run of the page that gives the
+  // scene its focus takes the path first and a constellation after it. With
+  // the path gone from the address the constellation is the focus; left in it,
+  // the path would stand as the focus and the constellation light nothing.
+  const light = (now, focusedOn) => {
+    const calls = []
+    piece('useEffect(() => {\n    const now = latest.current', {
+      latest: { current: now },
+      scene: { current: { lines() {}, match() {}, select() {}, focus: (stars) => calls.push(stars), frame() {} } },
+      focused: { current: focusedOn },
+      pathFlight: flight,
+      phaseAt: { current: 'rest' },
+    })
+    return calls
+  }
+  const lit = { stars: [0, 3, 4] }
+  assert.deepEqual(light({ path: null, constellation: g, calm: true }, lit), [[...g.stars]], 'the constellation is lit')
+  assert.deepEqual(light({ path: lit, constellation: g, calm: true }, lit), [], 'a path left in the address stays the focus: the constellation lights nothing')
+})
