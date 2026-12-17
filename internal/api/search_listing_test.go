@@ -68,7 +68,9 @@ func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 			assert.Equal(t, []string{"run", "ops"}, tags, "/api/v1: the tags in their order")
 		case "howto/ship":
 			assert.Equal(t, "Про [деплой порта](harbor.md).", hit["snippet"])
-			assert.Nil(t, tags, "/api/v1: a concept without tags has no key")
+			assert.Contains(t, hit, "tags", "/api/v1: the key is in every hit")
+			assert.Empty(t, tags, "/api/v1: a concept without tags answers an empty array")
+			assert.NotNil(t, tags, "/api/v1: never null")
 		}
 		assert.Equal(t, want, links, "/api/v1: "+at+": a link both ways is counted at each end")
 		assert.False(t, updated.IsZero(), "/api/v1: "+at+": the time of the last change")
@@ -83,6 +85,7 @@ func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 		assert.Equal(t, linksOf(at), links, "the admin view: "+at)
 		assert.False(t, updated.IsZero(), "the admin view: "+at)
 		assert.Contains(t, hit, "snippet", "the admin view: "+at)
+		assert.Contains(t, hit, "tags", "the admin view: "+at+": the key is in every hit")
 	}
 	var agent struct {
 		Hits []map[string]any `json:"hits"`
