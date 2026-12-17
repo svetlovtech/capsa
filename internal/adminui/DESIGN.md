@@ -1037,7 +1037,14 @@ takes, flying to its stars unless motion is reduced; on the flat Map with its
 lines and its second end's ring in the accent. A caption under the canvas
 counts the hops and names each of its stars as a link that opens it. Near
 edges are not links: under Near no path is walked, and the control says so.
-The bound is eight at first, and it moves only by a measurement written here.
+The bound is eight, and it stands by a measurement (2026-12-17): on a
+base of 2 300 concepts whose map draws the 2 000 most linked, joined by
+5 114 lines, a thousand pairs taken by a seed have their shortest path at
+six hops at the longest — 1, 31, 238, 499, 222 and 9 pairs at one to six
+hops — and no two stars drawn stand more than seven apart. On the public
+corpus (capsa-eval `v0.1.0`, SciFact: 5 183 documents, no link among
+them) no two stars are joined at any bound, and it moves nothing. The
+bound moves only by a measurement written here.
 **The finder lists, the trail walks, the address remembers.** `Find` keeps
 dimming the stars that do not match and lists up to eight under the box, the
 title and the path, the most linked first, ties in path order: ↑ and ↓ move
