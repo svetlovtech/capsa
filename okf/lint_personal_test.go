@@ -11,8 +11,12 @@ import (
 
 // kindsOf lists the kinds a line looks like, in the order of the line.
 func kindsOf(line string) []string {
-	var out []string
-	for _, m := range personalIn(line) {
+	ms := personalIn(line)
+	if len(ms) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ms))
+	for _, m := range ms {
 		out = append(out, m.kind)
 	}
 	return out
@@ -100,14 +104,17 @@ func TestPersonalFindingNamesThePlaceAndNoValue(t *testing.T) {
 		"\n" +
 		"The card is 4111 1111 1111 1111.\n"
 	findings := LintContent("notes/x", "notes", []byte(raw), LintOptions{})
-	var got []string
+	var got, kinds []string
 	for _, f := range findings {
 		if f.Rule == RulePersonal {
 			require.Equal(t, SeverityWarning, f.Severity)
 			require.Empty(t, f.Fix)
+			kinds = append(kinds, personalKindOf(&f))
 			got = append(got, fmt.Sprintf("%d: %s", f.Line, f.Message))
 		}
 	}
+	assert.Equal(t, []string{kindPhone, kindEmail, kindPassport, kindCard}, kinds)
+	assert.Equal(t, "", personalKindOf(&Finding{Rule: RuleSecret, Message: "this line looks like a JWT"}))
 	require.Len(t, got, 4)
 	assert.Contains(t, got[0], "3: ")
 	assert.Contains(t, got[0], "`title` looks like a phone number")

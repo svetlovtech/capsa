@@ -202,7 +202,7 @@ type digitRun struct {
 func digitRuns(line string) []digitRun {
 	var out []digitRun
 	for i := 0; i < len(line); {
-		if !isDigit(line[i]) && !(line[i] == '+' && i+1 < len(line) && isDigit(line[i+1])) {
+		if !isDigit(line[i]) && (line[i] != '+' || i+1 >= len(line) || !isDigit(line[i+1])) {
 			i++
 			continue
 		}
@@ -489,7 +489,7 @@ func snilsCheck(digits string) bool {
 		return false
 	}
 	sum := 0
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		sum += int(digits[i]-'0') * (9 - i)
 	}
 	check := 0
