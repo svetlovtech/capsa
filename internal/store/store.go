@@ -164,6 +164,14 @@ type Store interface {
 	PruneVersions(ctx context.Context, keep, limit int) (int, error)
 	RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error)
 	CountLinks(ctx context.Context, bundleID string) (int, error)
+	// ConceptMeta reads the tags and the time of the last change of the concepts named by their keys (`slug/path`):
+	// one row for each that stands and is not in the trash. One request for a whole page, whatever its size.
+	// No keys is no statement: an empty answer.
+	ConceptMeta(ctx context.Context, keys []string) ([]ConceptMeta, error)
+	// LinkCounts reads how many links each concept named by its keys has, both ways — an edge that leaves it and one
+	// that reaches it, to a concept that is not in the trash —; a concept without links is a row of zero, and a key
+	// that is not there answers no row. One request. No keys is no statement: an empty answer.
+	LinkCounts(ctx context.Context, keys []string) ([]LinkCount, error)
 	SetNormalisedWords(on bool)
 	SetWake(s *feedsignal.Signal)
 	// Close releases the store's connections to the database: a process's end.
