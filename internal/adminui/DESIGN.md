@@ -1329,6 +1329,19 @@ page's thread and nothing is painted at rest.
   control offers its half, it and four times it, each named by its events a second,
   and says the window's length at the speed chosen in words: about a minute, two
   minutes, a quarter of a minute.
+- A control «Agent» stands in the row of the Window select: «all agents» — the
+  default — or one of the model's actors, the busiest first: a token by its
+  name, and two entries of their own — the console's own searches and the
+  writes without an actor. With one chosen the stage's timeline is that
+  agent's events alone: the clock walks them, the figures count them, the
+  caption and the ask card keep their rules among them, and the ring shows that
+  agent's mark alone. The filter is the model's, never the scene's: the galaxy,
+  its layout and the engine stand as they were — a star another agent wrote in
+  the window is drawn from the first frame, as one written before it. No read
+  is added and none is asked again: the events are in memory after the load,
+  and the choice lives in the page's memory — no storage, no address. A window
+  that does not carry the agent chosen shows «all agents». On a narrow page
+  the row wraps and each select takes a line of its own.
 - Over the stage an event is said in words, one line replaced at each event, in the
   page's display type at an `h2`'s size on a wash of the poster: what happened —
   born, written, deleted, searched, or no answer to a search —, the concept's title
