@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MATCHES, alightOf, hazeOf, keptPlace, lightAt, lightOf, matchesOf, newTrail, placeSearch, prunedPlace, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
+import { MATCHES, PATH_HOPS, alightOf, hazeOf, keptPlace, lightAt, lightOf, matchesOf, newTrail, pathOf, placeSearch, prunedPlace, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
+import { chance } from './graphs.js'
 
 const star = (path, title, links = 0, type = 'Concept') => ({ path, title, type, links_in: links, links_out: 0 })
 // Twelve stars: three whose title or path holds «deploy», two of them linked alike.
@@ -130,4 +131,86 @@ test('a haze is whole, the share of its stars that match under a search, out und
   assert.equal(hazeOf([1, 3], { chosen }), 0, 'the others are out')
   assert.equal(hazeOf([0, 2], { chosen, match: [false, true, false, true] }), 1, 'its own stands whatever the search')
   assert.equal(hazeOf([], { match: [] }), 0)
+})
+
+test('the shortest path is the fewest hops along the lines, each walked both ways, a tie in the order of the lines', () => {
+  // 0 — 1 — 2 — 3 the long way, 0 — 4 — 3 the short one, 5 hung off 3.
+  const pairs = [[0, 1], [1, 2], [2, 3], [0, 4], [4, 3], [3, 5]]
+  assert.deepEqual(pathOf(pairs, 0, 3), { stars: [0, 4, 3], lines: [[0, 4], [4, 3]] }, 'the shorter of two')
+  assert.deepEqual(pathOf(pairs, 3, 0), { stars: [3, 4, 0], lines: [[4, 3], [0, 4]] }, 'walked back: the lines as they are written')
+  assert.deepEqual(pathOf(pairs, 5, 1), { stars: [5, 3, 2, 1], lines: [[3, 5], [2, 3], [1, 2]] }, 'a line written to the star is walked from it')
+  assert.deepEqual(pathOf(pairs, 2, 2), { stars: [2], lines: [] }, 'a star to itself is a path of no line')
+  // Two ways of two hops: the one whose line comes first in the order of the lines.
+  const tie = [[0, 1], [0, 2], [1, 3], [2, 3]]
+  assert.deepEqual(pathOf(tie, 0, 3).stars, [0, 1, 3], 'the first line wins the tie')
+  assert.deepEqual(pathOf([[0, 2], [0, 1], [1, 3], [2, 3]], 0, 3).stars, [0, 2, 3], 'and the other order the other')
+})
+
+test('a star not drawn is said so, and a star not reached within the bound is said so — never «no path»', () => {
+  const pairs = Array.from({ length: 9 }, (_, k) => [k, k + 1]) // a chain of ten stars
+  assert.equal(PATH_HOPS, 8, 'the bound stands at eight until a measurement moves it')
+  assert.deepEqual(pathOf(pairs, 0, 9, 9), { stars: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], lines: pairs }, 'a path of exactly the bound is found')
+  assert.deepEqual(pathOf(pairs, 0, 9), { stars: null, lines: null, reason: 'bound' }, 'one hop more than the bound is not, by the default bound')
+  assert.deepEqual(pathOf(pairs, 0, 8), { stars: [0, 1, 2, 3, 4, 5, 6, 7, 8], lines: pairs.slice(0, 8) }, 'eight hops are within eight')
+  assert.deepEqual(pathOf(pairs, 0, 10), { stars: null, lines: null, reason: 'bound' }, 'a star with no line is drawn, and alone: the bound ended the walk')
+  assert.deepEqual(pathOf(pairs, -1, 3), { stars: null, lines: null, reason: 'not drawn' }, 'the star opened is not drawn')
+  assert.deepEqual(pathOf(pairs, 0, -1), { stars: null, lines: null, reason: 'not drawn' }, 'the second star is not drawn')
+  assert.deepEqual(pathOf(pairs, 1.5, 3), { stars: null, lines: null, reason: 'not drawn' })
+  assert.deepEqual(pathOf([], 0, 0), { stars: [0], lines: [] }, 'no line at all: a star to itself')
+  assert.deepEqual(pathOf([], 0, 1), { stars: null, lines: null, reason: 'bound' })
+})
+
+test('a path lights its stars alone — beside the opened star\'s hops, a constellation and a search', () => {
+  const pairs = [[0, 1], [1, 2], [2, 3], [0, 4], [4, 3], [3, 5]]
+  const path = pathOf(pairs, 0, 3)
+  const at = (what) => [...what].map((v) => Math.round(v * 100) / 100) // a Float32Array, read to a hundredth
+  assert.deepEqual(at(lightOf(6, pairs, { path })), [1, 0.1, 0.1, 1, 1, 0.1], 'the stars of the path lit, the rest at a tenth')
+  assert.deepEqual(at(lightOf(6, pairs, { path, selected: 0, hops: 2 })), [1, 0.1, 0.1, 1, 1, 0.1], 'not the opened star\'s neighbourhood: a path is the choice')
+  assert.deepEqual(at(lightOf(6, pairs, { path, chosen: [1, 2] })), [1, 0.1, 0.1, 1, 1, 0.1], 'not a constellation\'s')
+  assert.deepEqual(at(lightOf(6, pairs, { path: pathOf(pairs, 0, -1) })), [1, 1, 1, 1, 1, 1], 'no path asked of, nothing is dimmed')
+})
+
+// A thousand pairs over a graph of five thousand stars and fifteen thousand
+// lines — both ends chosen by a seeded source — every answer walked back.
+// The worst time is printed only when asked for: a slow machine must not fail
+// a test. CAPSA_LAYOUT_TIME=1 npm test.
+const timed = process.env.CAPSA_LAYOUT_TIME === '1'
+test('a thousand pairs over five thousand stars are answered, the worst time printed', { skip: !timed && 'set CAPSA_LAYOUT_TIME=1 to measure' }, () => {
+  const rand = chance(5000)
+  const seen = new Set()
+  const pairs = []
+  while (pairs.length < 15000) {
+    const a = Math.floor(rand() * 5000)
+    const b = Math.floor(rand() * 5000)
+    if (a === b) continue
+    const key = a < b ? a * 5000 + b : b * 5000 + a
+    if (seen.has(key)) continue
+    seen.add(key)
+    pairs.push([a, b])
+  }
+  const joined = new Set(pairs.map(([a, b]) => (a < b ? a * 5000 + b : b * 5000 + a)))
+  const lengths = new Map()
+  let worst = 0
+  let none = 0
+  for (let k = 0; k < 1000; k++) {
+    const from = Math.floor(rand() * 5000)
+    const to = Math.floor(rand() * 5000)
+    const at = performance.now()
+    const p = pathOf(pairs, from, to)
+    worst = Math.max(worst, performance.now() - at)
+    if (!p.stars) {
+      none++
+      continue
+    }
+    assert.equal(p.stars[0], from)
+    assert.equal(p.stars[p.stars.length - 1], to)
+    assert.equal(new Set(p.stars).size, p.stars.length, 'a star once in a path')
+    for (let i = 1; i < p.stars.length; i++) {
+      const a = p.stars[i - 1]
+      const b = p.stars[i]
+      assert.ok(joined.has(a < b ? a * 5000 + b : b * 5000 + a), 'every hop is a line')
+    }
+    lengths.set(p.stars.length - 1, (lengths.get(p.stars.length - 1) || 0) + 1)
+  }
+  console.log(`node ${process.version}; the worst of a thousand pairs ${worst.toFixed(2)} ms; ${none} not reached within ${PATH_HOPS}; the hops: ${[...lengths].sort((a, b) => a[0] - b[0]).map(([h, c]) => `${h}:${c}`).join(' ')}`)
 })
