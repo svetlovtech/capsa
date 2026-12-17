@@ -18,7 +18,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
 import { merge } from '../src/board-data.js'
-import { agentModel, applyEvent, buildReplay, frameAt, newFrame } from '../src/replay-data.js'
+import { agentModel, applyEvent, buildReplay, frameAt, newFrame, NO_AGENT } from '../src/replay-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -56,7 +56,7 @@ import { InspectSwitch } from '../../src/inspect.jsx'
 import { setInspect } from '../../src/inspect.js'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
-import { AgentSelect, Caption, Controls, ReplayFallback, figuresOf } from '../../src/replay.jsx'
+import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
@@ -140,6 +140,9 @@ export function replayFigures(frame) {
 }
 export function agentSelect(props) {
   return renderToString(createElement(AgentSelect, props)).replaceAll('<!-- -->', '')
+}
+export function hover(props) {
+  return renderToString(createElement(Hover, props)).replaceAll('<!-- -->', '')
 }
 export function controls(props) {
   return renderToString(createElement(Controls, { slug: 'notes', at: null, ...props })).replaceAll('<!-- -->', '')
@@ -401,10 +404,10 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     { name: 'no actor', events: 1, hue: 50 },
   ]
   const agentHtml = (value) => bundle.agentSelect({ choices: agents, value, onChange() {} })
-  assert.match(agentHtml('all agents'), /^<label class="replay-window replay-agent">Agent <select><option value="all agents" selected="">all agents<\/option><option value="alpha">alpha<\/option>/)
+  assert.match(agentHtml(NO_AGENT), /^<label class="replay-window replay-agent">Agent <select><option value="" selected="">all agents<\/option><option value="alpha">alpha<\/option>/)
   assert.match(agentHtml('beta'), /<option value="alpha">alpha<\/option><option value="beta" selected="">beta<\/option>/)
-  assert.equal((agentHtml('all agents').match(/<option /g) || []).length, 6, '«all agents» and the five actors')
-  assert.ok(agentHtml('all agents').indexOf('alpha</option>') < agentHtml('all agents').indexOf('gamma</option>') && agentHtml('all agents').indexOf('gamma</option>') < agentHtml('all agents').indexOf('the console</option>') && agentHtml('all agents').indexOf('the console</option>') < agentHtml('all agents').indexOf('no actor</option>'), 'the busiest first, as the model lists them')
+  assert.equal((agentHtml(NO_AGENT).match(/<option /g) || []).length, 6, '«all agents» and the five actors')
+  assert.ok(agentHtml(NO_AGENT).indexOf('alpha</option>') < agentHtml(NO_AGENT).indexOf('gamma</option>') && agentHtml(NO_AGENT).indexOf('gamma</option>') < agentHtml(NO_AGENT).indexOf('the console</option>') && agentHtml(NO_AGENT).indexOf('the console</option>') < agentHtml(NO_AGENT).indexOf('no actor</option>'), 'the busiest first, as the model lists them')
   const rpAgents = buildReplay({
     slug: 'notes',
     bundleId: 'id-notes',
@@ -426,7 +429,17 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // The control stands in the row of the Window select, on the engine and off it alike, and the row wraps: at 390 each takes a line of its own.
   const row = replay.slice(replay.indexOf('className="state-actions replay-filters"'))
   assert.ok(row.indexOf('Window') < row.indexOf('<AgentSelect ') && row.indexOf('<AgentSelect ') < row.indexOf('</div>'), 'beside the Window select')
-  assert.match(row, /<AgentSelect choices=\{choices\} value=\{choice\} onChange=\{setAgent\} \/>/)
+  assert.match(row, /<AgentSelect choices=\{choices\} value=\{choice\} onChange=\{chooseAgent\} \/>/)
+  // A token may be called «all agents»: it is one actor, and the option of no agent is empty.
+  const named = bundle.agentSelect({ choices: [{ name: 'all agents', events: 9, hue: 10 }], value: NO_AGENT, onChange() {} })
+  assert.match(named, /^<label class="replay-window replay-agent">Agent <select><option value="" selected="">all agents<\/option><option value="all agents">all agents<\/option><\/select>/)
+  assert.match(bundle.agentSelect({ choices: [{ name: 'all agents', events: 9, hue: 10 }], value: 'all agents', onChange() {} }), /<option value="">all agents<\/option><option value="all agents" selected="">all agents<\/option>/)
+  // A pointer left over an actor of the window when the keyboard chooses one agent: the hover is let go in the same render, and a model with fewer actors renders the hint — never a throw.
+  assert.match(replay, /const chooseAgent = \(name\) => \{\s*setUnder\(null\)\s*setAgent\(name\)\s*\}/, 'the choice lets the hover go')
+  const hint = '<p class="replay-hover">Hover a star for its path and its last write, an actor for its name; click a star to read the concept here.</p>'
+  assert.equal(bundle.hover({ model: one, frame: frameAt(one, 0), under: { kind: 'actor', i: 0 } }), '<p class="replay-hover"><strong class="mono">beta</strong> — <span class="num">1</span> events</p>')
+  assert.equal(bundle.hover({ model: one, frame: frameAt(one, 0), under: { kind: 'actor', i: 2 } }), hint)
+  assert.equal(bundle.hover({ model: one, frame: frameAt(one, 0), under: null }), hint)
   const replayCss = readFileSync(path.join(ui, 'src', 'replay.css'), 'utf8')
   assert.match(replayCss, /\.state-actions\.replay-filters \{\n  flex-wrap: wrap;/)
   assert.match(replayCss, /\.replay-window\.replay-agent select \{[^}]*max-width: 100%;/)
