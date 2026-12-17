@@ -991,3 +991,16 @@ func TestLintTimestampThroughAlias(t *testing.T) {
 	})
 }
 
+// A concept written with bare returns lints as its twin of line feeds: the linter reads a line end as the parser
+// does, in one pass.
+func TestLintBareReturns(t *testing.T) {
+	cr := "---\rtype: Note\rtitle: A note\rdescription: What it says.\rgenerated: { by: human:bob, at: June the first }\r---\r\r# A note\r\rText.\r"
+	var a, b []string
+	for content, out := range map[string]*[]string{cr: &a, strings.ReplaceAll(cr, "\r", "\n"): &b} {
+		for _, f := range LintContent("concepts/one", "concepts", []byte(content), LintOptions{Now: lintNow}) {
+			*out = append(*out, strconv.Itoa(f.Line)+":"+f.Rule)
+		}
+	}
+	assert.Equal(t, []string{"5:OKF-W002"}, b)
+	assert.Equal(t, b, a)
+}

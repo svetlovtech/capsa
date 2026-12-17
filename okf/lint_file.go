@@ -11,7 +11,7 @@ import (
 )
 
 // fileDoc is one file opened for linting. Its lines are read as ParseConcept reads them (byte order mark
-// stripped, CRLF normalized); the frontmatter is kept twice, as the YAML tree (a file line for every key) and
+// stripped, every line end a line feed); the frontmatter is kept twice, as the YAML tree (a file line for every key) and
 // as the decoded mapping (the values as the consumer reads them).
 type fileDoc struct {
 	path, dir      string
@@ -47,7 +47,7 @@ func (l *linter) openDoc(p, dir string, raw []byte) *fileDoc {
 	if strings.Contains(text, "\r\n") {
 		d.bomOrCRLF = strings.TrimSpace(d.bomOrCRLF + " and uses CRLF line endings")
 	}
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	norm := normaliseLineEnds(text)
 	d.lines = strings.Split(norm, "\n")
 	if sp, ok := findFrontmatter(norm); ok {
 		d.hasFrontmatter = true
