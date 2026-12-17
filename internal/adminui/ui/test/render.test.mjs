@@ -18,7 +18,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
 import { merge } from '../src/board-data.js'
-import { applyEvent, newFrame } from '../src/replay-data.js'
+import { agentModel, applyEvent, buildReplay, frameAt, newFrame } from '../src/replay-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -56,7 +56,7 @@ import { InspectSwitch } from '../../src/inspect.jsx'
 import { setInspect } from '../../src/inspect.js'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
-import { Caption, Controls, ReplayFallback, figuresOf } from '../../src/replay.jsx'
+import { AgentSelect, Caption, Controls, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
@@ -137,6 +137,9 @@ export function caption(props) {
 }
 export function replayFigures(frame) {
   return figuresOf(frame)
+}
+export function agentSelect(props) {
+  return renderToString(createElement(AgentSelect, props)).replaceAll('<!-- -->', '')
 }
 export function controls(props) {
   return renderToString(createElement(Controls, { slug: 'notes', at: null, ...props })).replaceAll('<!-- -->', '')
@@ -385,6 +388,49 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // the count and the hits of a logged search, and nothing else of its row.
   assert.doesNotMatch(readFileSync(path.join(ui, 'src', 'replay-data.js'), 'utf8'), /q\.(query|text)\b/)
   assert.doesNotMatch(replay, /e\.query|e\.text|q\.query/)
+
+  // The filter by agent: «all agents» — the default — or one of the model’s
+  // actors, the busiest first; the console’s own searches and the writes
+  // without an actor are entries of their own. The choice is the model’s: the
+  // caption names the agent chosen and the strip counts its events alone.
+  const agents = [
+    { name: 'alpha', events: 4, hue: 10 },
+    { name: 'beta', events: 4, hue: 20 },
+    { name: 'gamma', events: 2, hue: 30 },
+    { name: 'the console', events: 1, hue: 40 },
+    { name: 'no actor', events: 1, hue: 50 },
+  ]
+  const agentHtml = (value) => bundle.agentSelect({ choices: agents, value, onChange() {} })
+  assert.match(agentHtml('all agents'), /^<label class="replay-window replay-agent">Agent <select><option value="all agents" selected="">all agents<\/option><option value="alpha">alpha<\/option>/)
+  assert.match(agentHtml('beta'), /<option value="alpha">alpha<\/option><option value="beta" selected="">beta<\/option>/)
+  assert.equal((agentHtml('all agents').match(/<option /g) || []).length, 6, '«all agents» and the five actors')
+  assert.ok(agentHtml('all agents').indexOf('alpha</option>') < agentHtml('all agents').indexOf('gamma</option>') && agentHtml('all agents').indexOf('gamma</option>') < agentHtml('all agents').indexOf('the console</option>') && agentHtml('all agents').indexOf('the console</option>') < agentHtml('all agents').indexOf('no actor</option>'), 'the busiest first, as the model lists them')
+  const rpAgents = buildReplay({
+    slug: 'notes',
+    bundleId: 'id-notes',
+    days: 0,
+    graph: { nodes: [{ path: 'notes/run', type: 'Concept', title: 'Getting started', version: 1 }], links: [], truncated: false },
+    changes: { rows: [{ at: '2026-12-01T10:00:00Z', kind: 'concept.put', actor: 'api:alpha', path: 'notes/run', version: 2 }], cut: false },
+    queries: { rows: [{ id: 1, created_at: '2026-12-01T10:01:00Z', token_id: 't-beta', mode: 'hybrid', results: 2, bundle: 'id-notes' }], cut: false },
+    tokens: [{ id: 't-alpha', name: 'alpha' }, { id: 't-beta', name: 'beta' }],
+    now: Date.parse('2026-12-02T00:00:00Z'),
+  })
+  const one = agentModel(rpAgents, 'beta')
+  const allEnd = bundle.replayFigures(frameAt(rpAgents, 1))
+  const oneEnd = bundle.replayFigures(frameAt(one, 0))
+  assert.deepEqual([allEnd.writes, allEnd.searches, allEnd.reads, allEnd.empty], [1, 1, 0, 0], 'the strip counts the window')
+  assert.deepEqual([oneEnd.writes, oneEnd.searches, oneEnd.reads, oneEnd.empty], [0, 1, 0, 0], 'the strip counts the agent alone')
+  assert.match(bundle.caption({ model: rpAgents, k: 0, ended: false, counts: allEnd }), /<strong>Born<\/strong><span class="mono">Getting started<\/span> · alpha · <time /)
+  assert.match(bundle.caption({ model: one, k: 0, ended: false, counts: oneEnd }), /<strong>Searched<\/strong><span class="mono">word and vector · 2 answered<\/span> · beta · <time /)
+  assert.equal(bundle.caption({ model: one, k: 0, ended: true, counts: oneEnd }), '<p class="replay-caption is-end">The end of the window · 1 events · 0 writes · 1 searches</p>')
+  // The control stands in the row of the Window select, on the engine and off it alike, and the row wraps: at 390 each takes a line of its own.
+  const row = replay.slice(replay.indexOf('className="state-actions replay-filters"'))
+  assert.ok(row.indexOf('Window') < row.indexOf('<AgentSelect ') && row.indexOf('<AgentSelect ') < row.indexOf('</div>'), 'beside the Window select')
+  assert.match(row, /<AgentSelect choices=\{agentChoices\(q\.data\)\} value=\{choice\} onChange=\{setAgent\} \/>/)
+  const replayCss = readFileSync(path.join(ui, 'src', 'replay.css'), 'utf8')
+  assert.match(replayCss, /\.state-actions\.replay-filters \{\n  flex-wrap: wrap;/)
+  assert.match(replayCss, /\.replay-window\.replay-agent select \{[^}]*max-width: 100%;/)
+  assert.match(replay, /const model = useMemo\(\(\) => agentModel\(q\.data, agent\), \[q\.data, agent\]\)/, 'the filter is the model’s, made for the choice alone')
 
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A
