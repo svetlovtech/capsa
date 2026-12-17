@@ -36,7 +36,7 @@ import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
-import { ASKED, HIT, askOf, endedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, searchOnStage, walksOf } from './replay-data.js'
+import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, searchLanded, walksOf } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -1639,13 +1639,17 @@ function Replay({ slug, admin }) {
   const lines = useMemo(() => (star ? linesOf(nodes, ends, selectedIndex) : null), [star, nodes, ends, selectedIndex])
   // The search on stage is the latest search at or before the event that has
   // landed, in its walk; at the end of the window it is the window's last
-  // search. The card's props change when that search changes and when a read
-  // of a listed document lands — fetched counts those — so under a search the
+  // search. The card's «fetched» marks are the reads that have landed — the
+  // frame's own record of them, never its count, which a row applied while a
+  // read's beam is in flight steps past the read. The card's props change
+  // when the search changes and when a read lands, so under a search the
   // card renders at its events alone, never per frame.
-  const landed = clock ? clock.applied : -1
-  const search = useMemo(() => (model ? searchOnStage(model, landed) : -1), [model, landed])
+  const applied = clock ? clock.applied : -1
+  const ended = Boolean(clock && clock.ended)
+  const landings = frame ? frame.landings : -1
+  const search = useMemo(() => (model ? searchLanded(model, applied, ended) : -1), [model, applied, ended])
   const ask = useMemo(() => (search >= 0 && model ? askOf(model, search) : null), [model, search])
-  const fetched = useMemo(() => (ask ? ask.rows.reduce((n, row) => n + (row.readAt >= 0 && row.readAt <= landed ? 1 : 0), 0) : 0), [ask, landed])
+  const fetched = useMemo(() => (ask && frame ? fetchedOf(ask, frame) : null), [ask, frame, landings])
   const preparing = three && (loading || phase === 'running' || phase === 'failed')
   return (
     <View title={`Replay · ${slug}`}>

@@ -18,7 +18,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
 import { merge } from '../src/board-data.js'
-import { applyEvent, newFrame } from '../src/replay-data.js'
+import { applyEvent, frameAt, newFrame } from '../src/replay-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -57,7 +57,7 @@ import { setInspect } from '../../src/inspect.js'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import AskCard from '../../src/replay-ask.jsx'
-import { askOf, buildReplay, searchOnStage } from '../../src/replay-data.js'
+import { askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
 import { Caption, Controls, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
@@ -140,12 +140,14 @@ export function caption(props) {
 export function replayFigures(frame) {
   return figuresOf(frame)
 }
-// The ask card of a search, as the screen draws it for the search and the count of the rows fetched so far; no effect runs.
-export function askCard(slug, model, search, fetched) {
-  return renderToString(createElement(AskCard, { slug, model, ask: askOf(model, search), fetched })).replaceAll('<!-- -->', '')
+// The ask card of a search, as the screen draws it for the search and the frame of the clock: a row is «fetched» whose read has landed. No effect runs.
+export function askCard(slug, model, search, frame) {
+  const ask = askOf(model, search)
+  return renderToString(createElement(AskCard, { slug, model, ask, fetched: fetchedOf(ask, frame) })).replaceAll('<!-- -->', '')
 }
 export const askModel = buildReplay
 export const searchStage = searchOnStage
+export const searchLandedAt = searchLanded
 export function controls(props) {
   return renderToString(createElement(Controls, { slug: 'notes', at: null, ...props })).replaceAll('<!-- -->', '')
 }
@@ -313,10 +315,11 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(words[2], /^<p class="replay-caption"><strong>Searched again, refined<\/strong><span class="replay-ask-said">«not kept»<\/span><span class="mono">word and vector · 2 answered<\/span> · alpha · <time /)
   assert.equal(bundle.caption({ model: rpWalk, k: -1, ended: false, counts: stepped.counts }), '')
   assert.doesNotMatch(words.slice(0, 2).join(' '), /not kept/, 'a read says no ask')
-  // The ask card: a search on stage shows what was asked — the whole text as a text node, and in the title —, the
-  // mode's word (never the log's own), how many were answered, by whom and when, and the documents by title and id,
-  // each a link to Browse with the path as segments. The rows the walk read after the search are «fetched»; a read of
-  // another walk marks nothing, and a hit the link graph does not hold is its path alone, marked.
+  // The ask card: a search on stage shows what was asked — the whole text as a text node, and in the title, cut at
+  // two lines —, and on a line of its own the mode's word (never the log's own), how many were answered, by whom and
+  // when; under them the documents by title and id, each a link to Browse with the path as segments while the link
+  // graph holds the concept and it is not deleted. The rows whose read has landed are «fetched»; a read of another
+  // walk marks nothing, and a hit the link graph does not hold is its path alone, marked, without a link.
   const node = (path, title) => ({ path, type: 'Concept', title, status: 'stable', trust_tier: '', chunks: 1, version: 1 })
   const askRead = (seq, at, token_id, target) => ({ seq, at, token_id, kind: 'api', name: 'memory_get', bundle: 'notes', target, status: '200', ms: 1 })
   const rpAsk = bundle.askModel({
@@ -331,11 +334,11 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     now: Date.parse('2026-12-08T12:00:00Z'),
   })
   const doc = (rank, title, path, extra = '') => `<li${extra}><span class="num replay-ask-rank">${rank}</span><a href="/admin/browse/notes/${path}" class="replay-ask-doc"><span class="replay-ask-title">${title}</span><span class="mono"><span class="replay-ask-seg">${path}</span></span></a>${extra ? '<span class="replay-ask-marks"><span class="replay-ask-mark">fetched</span></span>' : ''}</li>`
-  const card0 = bundle.askCard('notes', rpAsk, 0, 0)
-  assert.match(card0, /^<section class="replay-ask" aria-label="The search on stage"><p class="replay-ask-head"><strong>Asked<\/strong> <span class="replay-ask-q" title="an invented &lt;ask&gt; &amp; nothing more">an invented &lt;ask&gt; &amp; nothing more<\/span> · <span class="mono">word · 3 answered<\/span> · alpha · <time /)
+  const card0 = bundle.askCard('notes', rpAsk, 0, frameAt(rpAsk, 0))
+  assert.match(card0, /^<section class="replay-ask" aria-label="The search on stage"><p class="replay-ask-head"><span class="replay-ask-q" title="an invented &lt;ask&gt; &amp; nothing more"><strong>Asked<\/strong> an invented &lt;ask&gt; &amp; nothing more<\/span><span class="replay-ask-meta"><span class="mono">word · 3 answered<\/span> · alpha · <time /)
   assert.match(card0, new RegExp(`^.*<ol class="replay-ask-list">${doc(1, 'print', 'print')}${doc(2, 'Getting started', 'run')}<li><span class="num replay-ask-rank">3</span><span class="replay-ask-doc"><span class="replay-ask-title"></span><span class="mono"><span class="replay-ask-seg">vanished</span></span></span><span class="replay-ask-marks"><span class="replay-ask-mark">not in the graph</span></span></li></ol>`))
   assert.doesNotMatch(card0, /fetched|fts|style=|replay-ask-more/)
-  const card1 = bundle.askCard('notes', rpAsk, 0, 1)
+  const card1 = bundle.askCard('notes', rpAsk, 0, frameAt(rpAsk, 1))
   assert.ok(card1.indexOf(doc(2, 'Getting started', 'run', ' class="is-fetched"')) > 0 && card1.indexOf(doc(1, 'print', 'print')) > 0, 'the walk\u2019s read marks its document fetched; another walk\u2019s read marks nothing')
   assert.equal((card1.match(/>fetched</g) || []).length, 1)
   // A document asked for and then deleted says both, its marks together; a ghost links nothing.
@@ -350,12 +353,20 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     tokens: [{ id: 't-alpha', name: 'alpha' }],
     now: Date.parse('2026-12-08T12:00:00Z'),
   })
-  const cardGone = bundle.askCard('notes', rpGone, 0, 1)
+  const cardGone = bundle.askCard('notes', rpGone, 0, frameAt(rpGone, 1))
   assert.match(cardGone, /<span class="mono">vector · 1 answered<\/span>/)
   assert.match(cardGone, /<li class="is-fetched"><span class="num replay-ask-rank">1<\/span><span class="replay-ask-doc"><span class="replay-ask-title">Was here<\/span><span class="mono"><span class="replay-ask-seg">ghost<\/span><\/span><\/span><span class="replay-ask-marks"><span class="replay-ask-mark">fetched<\/span><span class="replay-ask-mark">deleted<\/span><\/span><\/li><\/ol>/)
   assert.doesNotMatch(cardGone, /<a /)
   // The rule of the page: the search on stage is the latest search at or before the event that landed in its walk.
   assert.deepEqual([0, 1, 2, 3].map((k) => bundle.searchStage(rpAsk, k)), [0, 0, -1, 0])
+  // At the end of the window the selector is given the end, so the last search's card stays beside the summary.
+  assert.deepEqual([bundle.searchLandedAt(rpAsk, 2, false), bundle.searchLandedAt(rpAsk, 2, true)], [-1, 0])
+  // The ask is cut at two lines with an ellipsis — the whole text is in the title —, and the line under it never
+  // breaks a time in two.
+  const askCss = readFileSync(path.join(ui, 'src', 'replay.css'), 'utf8')
+  assert.match(askCss, /\.replay-ask-q \{\n  display: -webkit-box;\n  -webkit-box-orient: vertical;\n  -webkit-line-clamp: 2;\n  overflow: hidden;\n/)
+  assert.match(askCss, /\.replay-ask-meta \{\n  display: block;\n\}/)
+  assert.match(askCss, /\.replay-ask-meta \.when \{\n  white-space: nowrap;\n\}/)
   // A journal row reaches the model by its key alone: its call's name, status and actor are never read.
   const model_ = readFileSync(path.join(ui, 'src', 'replay-data.js'), 'utf8')
   const fromRow = model_.indexOf('for (const r of reads.rows')
@@ -438,8 +449,10 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal((modelText.match(/q\.query\b/g) || []).length, 1, 'the query log\u2019s text is read in one place')
   assert.doesNotMatch(modelText, /q\.text\b/)
   assert.doesNotMatch(replay, /e\.query|e\.text|q\.query/, 'the query\u2019s text reaches the page through the card and the caption alone')
-  // The card is a memo component with the search's card and the count of fetched rows as its props, under the stage.
-  assert.match(replay, /const search = useMemo\(\(\) => \(model \? searchOnStage\(model, landed\) : -1\), \[model, landed\]\)/)
+  // The card is a memo component with the search's card and, per row, whether its read has landed as its props, under the stage: the
+  // frame's own record of the reads that landed, never its count.
+  assert.match(replay, /const search = useMemo\(\(\) => \(model \? searchLanded\(model, applied, ended\) : -1\), \[model, applied, ended\]\)/)
+  assert.match(replay, /const fetched = useMemo\(\(\) => \(ask && frame \? fetchedOf\(ask, frame\) : null\), \[ask, frame, landings\]\)/)
   assert.match(replay, /\{ask && <ReplayAsk key=\{ask\.search\} slug=\{slug\} model=\{model\} ask=\{ask\} fetched=\{fetched\} \/>\}/)
 
   // A card of the gallery whose read failed: what capsa answered — the status

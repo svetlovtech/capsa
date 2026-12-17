@@ -266,8 +266,24 @@
   overflow-wrap: anywhere;
 }
 
+/* The ask: two lines at the most, the rest cut with an ellipsis — the whole
+   text is in the title — so a long ask never pushes the answer list down. */
 .replay-ask-q {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-weight: 600;
+}
+
+/* The line under the ask — the mode, the count, the actor and the time —
+   breaks between its words at the most; a time is said in one piece. */
+.replay-ask-meta {
+  display: block;
+}
+
+.replay-ask-meta .when {
+  white-space: nowrap;
 }
 
 .replay-ask-list {

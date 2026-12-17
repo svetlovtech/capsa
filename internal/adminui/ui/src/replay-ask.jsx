@@ -25,14 +25,14 @@ const segments = (p) =>
     ))
 
 // AskRows is the search's documents — the first ASKED of them — and how many
-// more stand after them. fetched is how many of them the walk has read so far:
-// the first fetched of the rows by the event of their read are marked.
+// more stand after them. fetched says, for each row, whether its read has
+// landed: those rows are marked.
 const AskRows = memo(function AskRows({ slug, rows, more, fetched }) {
   return (
     <>
       <ol className="replay-ask-list">
-        {rows.map((row) => {
-          const on = row.order >= 0 && row.order < fetched
+        {rows.map((row, j) => {
+          const on = Boolean(fetched[j])
           const doc = (
             <>
               <span className="replay-ask-title">{row.title}</span>
@@ -64,17 +64,23 @@ const AskRows = memo(function AskRows({ slug, rows, more, fetched }) {
 })
 
 // ReplayAsk is the card of one search: the ask — two lines at the most, the
-// whole text in its title —, the mode's word and how many were answered (the
-// caption's words, so a mode is never said as the log writes it), by whom and
-// when, and under them the documents. ask is the model's (askOf).
+// whole text in its title —, and under it a line of its own: the mode's word
+// and how many were answered (the caption's words, so a mode is never said as
+// the log writes it), by whom and when; under them the documents. ask is the
+// model's (askOf).
 const ReplayAsk = memo(function ReplayAsk({ slug, model, ask, fetched }) {
   const e = model.events[ask.search]
   const { what, who } = captionOf(model, e, ask.search)
   return (
     <section className="replay-ask" aria-label="The search on stage">
       <p className="replay-ask-head">
-        <strong>Asked</strong> <span className="replay-ask-q" title={ask.query}>{ask.query}</span> · <span className="mono">{what}</span>
-        {who ? ` · ${who}` : ''} · <When at={e.at} />
+        <span className="replay-ask-q" title={ask.query}>
+          <strong>Asked</strong> {ask.query}
+        </span>
+        <span className="replay-ask-meta">
+          <span className="mono">{what}</span>
+          {who ? ` · ${who}` : ''} · <When at={e.at} />
+        </span>
       </p>
       <AskRows slug={slug} rows={ask.rows} more={ask.more} fetched={fetched} />
     </section>

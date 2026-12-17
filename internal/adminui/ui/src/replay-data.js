@@ -322,6 +322,13 @@ export function searchOnStage(model, k) {
   return -1
 }
 
+// searchLanded is the search on stage once the frame has taken applied
+// events. At the end of the window — ended, as the caption over the stage
+// says it — it is the window's last search: the last walk's card stays beside
+// the summary when the window ends with a row of another kind, which on
+// stage has no card.
+export const searchLanded = (model, applied, ended) => searchOnStage(model, ended ? model.events.length : applied)
+
 const lastOf = (path) => String(path || '').split('/').pop() || ''
 
 // askOf is a search's card — what was asked and the documents the search was
@@ -329,8 +336,9 @@ const lastOf = (path) => String(path || '').split('/').pop() || ''
 // A row is a hit: its rank; the concept's title from the link graph, or the
 // last segment of its path for one without a title; its path as its id; and
 // readAt, the event of the walk's first read of it after the search (-1: the
-// walk never read it), with its place among the rows the walk read by that
-// event (order) — «fetched» is marked once that event has landed. A read of
+// walk never read it). A read finds its row by the star for a concept the
+// link graph holds and by the path for one it does not — the row and the
+// read are without a star both, and the same document still. A read of
 // another walk, or one before the search, marks nothing. A hit whose concept
 // the link graph does not hold is a row of its path alone, marked missing; a
 // ghost — written in the window and gone since — is marked gone. The list is
@@ -340,43 +348,50 @@ export function askOf(model, i) {
   if (!e || e.kind !== 'search') return null
   const row = e.answered || e.hits || []
   const rows = []
-  const listed = new Set()
   let lost = 0
   row.forEach((s, j) => {
     if (s < 0) {
       const path = (e.unlinked || [])[lost++]
-      if (rows.length < ASKED && path !== undefined) rows.push({ rank: j + 1, star: -1, path, title: '', missing: true, gone: false, readAt: -1, order: -1 })
+      if (rows.length < ASKED && path !== undefined) rows.push({ rank: j + 1, star: -1, path, title: '', missing: true, gone: false, readAt: -1 })
       return
     }
     if (rows.length >= ASKED) return
     const n = model.nodes[s]
-    const hit = { rank: j + 1, star: s, path: n.path, title: n.title || lastOf(n.path), missing: false, gone: Boolean(n.ghost) || n.type === GONE, readAt: -1, order: -1 }
-    rows.push(hit)
-    listed.add(s)
+    rows.push({ rank: j + 1, star: s, path: n.path, title: n.title || lastOf(n.path), missing: false, gone: Boolean(n.ghost) || n.type === GONE, readAt: -1 })
   })
   const walk = model.walks && model.walks[e.walk]
   if (walk) {
+    const listed = new Set(rows.filter((hit) => !hit.missing).map((hit) => `s${hit.star}`))
+    for (const hit of rows) if (hit.missing) listed.add(`p${hit.path}`)
     const first = new Map()
     for (let r = i + 1; r <= walk.last; r++) {
       const x = model.events[r]
-      if (x.kind !== 'read' || x.walk !== e.walk || !listed.has(x.star) || first.has(x.star)) continue
-      first.set(x.star, r)
+      if (x.kind !== 'read' || x.walk !== e.walk) continue
+      const key = x.star >= 0 ? `s${x.star}` : `p${x.path}`
+      if (!listed.has(key) || first.has(key)) continue
+      first.set(key, r)
     }
-    const order = [...first.values()].sort((a, b) => a - b)
     for (const hit of rows) {
-      if (!first.has(hit.star)) continue
-      hit.readAt = first.get(hit.star)
-      hit.order = order.indexOf(hit.readAt)
+      const at = first.get(hit.missing ? `p${hit.path}` : `s${hit.star}`)
+      if (at !== undefined) hit.readAt = at
     }
   }
   return { search: i, query: e.query || '', results: e.results, rows, more: Math.max(0, row.length - ASKED) }
 }
 
+// fetchedOf says for each of a card's rows whether its read has landed — the
+// frame's record of the reads that have landed, by the event of the row's
+// read.
+export const fetchedOf = (ask, frame) => ask.rows.map((row) => row.readAt >= 0 && frame.fetched[row.readAt] === 1)
+
 // A frame is the memory after event k: which stars are drawn and which are
 // hollow rings (deleted, and not written since), the version of each star
-// and the event of its last write (-1: before the log), and the frame's
-// counts. A star the feed has no row for in the window is drawn at every
-// frame. k is -1 before the first event.
+// and the event of its last write (-1: before the log), the frame's
+// counts, and which reads have landed — for the ask card's «fetched» marks,
+// which are each read's landing and never the frame's count: a row applied
+// while a read's beam is in flight steps the count past the read. A star the
+// feed has no row for in the window is drawn at every frame. k is -1 before
+// the first event.
 //
 // The clock makes a frame once (newFrame) and moves it: applyEvent steps it
 // forward by one event, resetFrame makes it the frame after any k again — a
@@ -384,7 +399,7 @@ export function askOf(model, i) {
 // history. Both fill the arrays in place; nothing is made while the clock
 // runs.
 export function newFrame(model) {
-  const { nodes } = model
+  const { nodes, events } = model
   return {
     k: -1,
     visible: new Uint8Array(nodes.length),
@@ -392,18 +407,25 @@ export function newFrame(model) {
     version: new Int32Array(nodes.length),
     written: new Int32Array(nodes.length),
     counts: { writes: 0, searches: 0, reads: 0, empty: 0 },
+    // fetched, for each event, is whether it is a read that has landed;
+    // landings is grown at each change of it.
+    fetched: new Uint8Array((events || []).length),
+    landings: 0,
   }
 }
 
 export function resetFrame(model, frame, k) {
   const { nodes, events, born } = model
-  const { visible, version, written, counts } = frame
+  const { visible, version, written, counts, fetched } = frame
   written.fill(-1)
   counts.writes = counts.searches = counts.reads = counts.empty = 0
   for (let i = 0; i < nodes.length; i++) {
     visible[i] = born[i] < 0 ? 1 : 0
     version[i] = nodes[i].version || 0
   }
+  fetched.fill(0)
+  for (let i = 0; i <= k && i < events.length; i++) if (events[i].kind === 'read') fetched[i] = 1
+  frame.landings++
   frame.k = -1
   for (let i = 0; i <= k && i < events.length; i++) applyEvent(model, frame, events[i])
   return frame
@@ -450,6 +472,10 @@ export function landEvent(model, frame, e, i, landed) {
   const outrun = s !== undefined && landed[s] > i
   if (s !== undefined && landed[s] < i) landed[s] = i
   applyEvent(model, frame, e, outrun)
+  if (e.kind === 'read' && !frame.fetched[i]) {
+    frame.fetched[i] = 1
+    frame.landings++
+  }
   return i < frame.k
 }
 
