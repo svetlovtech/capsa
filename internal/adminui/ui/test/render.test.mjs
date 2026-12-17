@@ -452,7 +452,9 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // The card is a memo component with the search's card and, per row, whether its read has landed as its props, under the stage: the
   // frame's own record of the reads that landed, never its count.
   assert.match(replay, /const search = useMemo\(\(\) => \(model \? searchLanded\(model, applied, ended\) : -1\), \[model, applied, ended\]\)/)
-  assert.match(replay, /const fetched = useMemo\(\(\) => \(ask && frame \? fetchedOf\(ask, frame\) : null\), \[ask, frame, landings\]\)/)
+  assert.match(replay, /const fetched = useMemo\(\(\) => \{[\s\S]*?fetchedOf\(ask, frame\)[\s\S]*?\}, \[ask, frame, landings\]\)/)
+  // The same array stands while no mark moved, so the rows — a memo component — render when a mark moves alone.
+  assert.match(replay, /if \(next && last && next\.length === last\.length && next\.every\(\(on, j\) => on === last\[j\]\)\) return last\n\s+lastFetched\.current = next/)
   assert.match(replay, /\{ask && <ReplayAsk key=\{ask\.search\} slug=\{slug\} model=\{model\} ask=\{ask\} fetched=\{fetched\} \/>\}/)
 
   // A card of the gallery whose read failed: what capsa answered — the status

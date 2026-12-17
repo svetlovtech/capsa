@@ -1649,7 +1649,15 @@ function Replay({ slug, admin }) {
   const landings = frame ? frame.landings : -1
   const search = useMemo(() => (model ? searchLanded(model, applied, ended) : -1), [model, applied, ended])
   const ask = useMemo(() => (search >= 0 && model ? askOf(model, search) : null), [model, search])
-  const fetched = useMemo(() => (ask && frame ? fetchedOf(ask, frame) : null), [ask, frame, landings])
+  // The same array stands while no mark moved: the rows are a memo component.
+  const lastFetched = useRef(null)
+  const fetched = useMemo(() => {
+    const next = ask && frame ? fetchedOf(ask, frame) : null
+    const last = lastFetched.current
+    if (next && last && next.length === last.length && next.every((on, j) => on === last[j])) return last
+    lastFetched.current = next
+    return next
+  }, [ask, frame, landings])
   const preparing = three && (loading || phase === 'running' || phase === 'failed')
   return (
     <View title={`Replay · ${slug}`}>
