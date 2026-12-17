@@ -4,9 +4,9 @@ Every figure the README's «Quality and cost» quotes is held here with its day 
 
 ## What these figures are
 
-One kind of figure stands here, and it says who measured it and what a reader can check.
+Two kinds of figure stand here, and each says who measured it and what a reader can check.
 
-**The private corpus, through the product.** Measured by the authors on PostgreSQL, retrieval alone: the word search, [below](#the-word-search-through-the-product-2026-12-11). The corpus and its questions are not published, and nobody outside has reproduced these figures. No figure of the vector search or of the hybrid stands here yet, and none of a public set does; each is added when it is measured through the product, with its day and its conditions.
+**The private corpus, through the product.** Measured by the authors on PostgreSQL, retrieval alone: the word search, [below](#the-word-search-through-the-product-2026-12-11). The corpus and its questions are not published, and nobody outside has reproduced these figures. No figure of the vector search or of the hybrid stands here on the private corpus, and none of a public set's whole; each is added when it is measured through the product, with its day and its conditions. The part of SciFact the CI gate asks has [a section of its own](#the-hybrids-arms-on-a-public-sets-part-2026-12-17).
 
 **The answer's quality.** No figure is published: what is measured is retrieval, and nothing is promised about how well a conversation is answered.
 

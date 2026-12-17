@@ -564,9 +564,11 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   `CAPSA_HARNESS` and `CAPSA_MACHINE` of its environment as the three headers of who is working.
   The token is in the environment of the bridge, which every child process of the client reads: the
   bridge gets the least token that suffices.
-- The vector indexes are pgvector's; no recall of the vector search measured
-  through the product stands in [the benchmark](docs/benchmark.md) yet, and no
-  figure for pgvector's indexes does.
+- The vector indexes are pgvector's; one recall of the vector search measured
+  through the product stands in [the benchmark](docs/benchmark.md), on the part
+  of SciFact the CI gate asks — R@5 86.7 % (2026-12-17,
+  [the section](docs/benchmark.md#the-hybrids-arms-on-a-public-sets-part-2026-12-17)) —
+  and none on a private corpus, and no figure for pgvector's indexes does.
   `CAPSA_VECTOR_EF_SEARCH` is no setting.
 - A vector another *known* model made is never ranked; one with no recorded
   model keeps being ranked and is pending. Do not re-import — `capsa index` is
