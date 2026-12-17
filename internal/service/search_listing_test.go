@@ -139,7 +139,7 @@ func TestSearchHitCarriesTheListingKeys(t *testing.T) {
 	assert.Equal(t, []string{"second", "first"}, a.Tags, "the tags in their order")
 	assert.Equal(t, 2, a.Links, "one link out, one in")
 	assert.Equal(t, 2, b.Links, "one link out, one in")
-	assert.Nil(t, c.Tags, "a concept without tags answers none")
+	assert.Equal(t, []string{}, c.Tags, "a concept without tags answers an empty list, never nil — the key is an array")
 	assert.Equal(t, 0, c.Links, "a concept without links answers zero")
 	assert.Equal(t, listingQuery+": the first line.", a.Snippet, "the first line that holds a term of the query")
 	assert.Contains(t, c.Snippet, listingQuery+", third.")

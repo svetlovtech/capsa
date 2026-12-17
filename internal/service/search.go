@@ -120,12 +120,13 @@ type Hit struct {
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
 	// Snippet is one or two lines of the chunk about the match, made of the chunk's text by no model
-	// (Snippet); absent when the chunk is empty.
-	Snippet string `json:"snippet,omitempty"`
+	// (Snippet); empty when the chunk is. The key is always in a hit, as links, tags and updated are.
+	Snippet string `json:"snippet"`
 	// Links is how many links the concept has in the link graph, both ways: 0 when it has none.
 	Links int `json:"links"`
-	// Tags is the concept's tags as its file names them; nil when it has none.
-	Tags []string `json:"tags,omitempty"`
+	// Tags is the concept's tags as its file names them; an empty list when it has none — never nil in an
+	// answer, so the key is an array.
+	Tags []string `json:"tags"`
 	// Updated is the time of the concept's last change, RFC 3339 — the figure memory_list and the change feed
 	// answer.
 	Updated string `json:"updated"`

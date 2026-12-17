@@ -84,8 +84,8 @@ func TestSearchAnswersListing(t *testing.T) {
 	assert.Equal(t, pathsOf(listing), pathsOf(passage))
 }
 
-// A concept without tags has no tags key — never an empty array — and without links answers zero; its keys beside the
-// passage are the four the listing carries.
+// A concept without tags answers an empty array — the key is always in a hit — and without links answers zero; its keys
+// beside the passage are the four the listing carries.
 func TestSearchListingKeysOfAPlainConcept(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
@@ -93,7 +93,9 @@ func TestSearchListingKeysOfAPlainConcept(t *testing.T) {
 	answer := e.must(toolMemorySearch, `{"query":"checked each morning","bundle":"ops"}`)
 	require.Len(t, answer["hits"].([]any), 1)
 	h := answer["hits"].([]any)[0].(map[string]any)
-	assert.NotContains(t, h, fieldTags, "no tags: no key")
+	assert.Equal(t, []any{}, h[fieldTags], "no tags: an empty array")
+	assert.Contains(t, h, fieldSnippet, "the key is in the hit")
+	assert.Contains(t, h, fieldUpdated, "the key is in the hit")
 	assert.Equal(t, float64(0), h[fieldLinks])
 	assert.Equal(t, "The backups are checked each morning.", h[fieldSnippet])
 }
@@ -188,6 +190,16 @@ func TestSearchAnswerIsTheToolsShaping(t *testing.T) {
 		hit(1, []string{fieldTitle, fieldPath, fieldText}), "exactly the keys named")
 	// Every key named: the hit whole, and its empty description left out as the type's omitempty does.
 	assert.Len(t, hit(1, slices.Clone(hitKeys)), len(hitKeys)-1)
+	// The four keys beside the passage are in every hit of the listing, whatever the concept has: no tags is an
+	// empty array, no links zero, and the snippet and the stamp are strings — empty when there is nothing to say.
+	listing := hit(1, nil)
+	for _, key := range []string{fieldSnippet, fieldLinks, fieldTags, fieldUpdated} {
+		assert.Contains(t, listing, key, "%s: always in a hit", key)
+	}
+	assert.Equal(t, []any{}, listing[fieldTags], "no tags: an empty array, never null")
+	assert.Equal(t, float64(0), listing[fieldLinks])
+	assert.IsType(t, "", listing[fieldSnippet])
+	assert.IsType(t, "", listing[fieldUpdated])
 }
 
 // A listing has no passage to shorten: it is cut only when the listing alone is over the budget,

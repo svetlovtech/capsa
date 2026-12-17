@@ -114,6 +114,9 @@ func ClipSnippet(line string, n int) string {
 func (s *Service) listing(ctx context.Context, st *searchState, res *Result, text string) error {
 	for i := range res.Hits {
 		res.Hits[i].Snippet = Snippet(res.Hits[i].Text, text)
+		if res.Hits[i].Tags == nil {
+			res.Hits[i].Tags = []string{} // a hit's tags are an array, empty when the concept has none
+		}
 	}
 	// The page's concepts, once each, by the store that holds them: the hits of the concept by its key.
 	one := map[string][]int{}
@@ -184,7 +187,10 @@ func (s *Service) readListing(ctx context.Context, repo store.Store, at map[stri
 	}
 	for _, m := range meta {
 		for _, i := range at[m.Key] {
-			res.Hits[i].Tags, res.Hits[i].Updated = m.Tags, m.UpdatedAt.Format(time.RFC3339Nano)
+			if m.Tags != nil {
+				res.Hits[i].Tags = m.Tags
+			}
+			res.Hits[i].Updated = m.UpdatedAt.Format(time.RFC3339Nano)
 		}
 	}
 	for _, c := range counts {

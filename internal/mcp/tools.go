@@ -804,6 +804,9 @@ func hitViews(hits []service.Hit, keep map[string]bool) []hitView {
 	for i := range hits {
 		h := hits[i]
 		h.Title = titleOf(h.Title, h.Path)
+		if h.Tags == nil {
+			h.Tags = []string{} // an answer's tags are an array, empty when the concept has none
+		}
 		out = append(out, hitView{Hit: h, keep: keep})
 	}
 	return out
