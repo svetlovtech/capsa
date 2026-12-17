@@ -284,11 +284,11 @@ test('the card of a search: its rows by rank, titled from the link graph or by t
   // other token's read mark nothing.
   const run = card.rows.filter((r) => r.path === 'run')
   assert.ok(run.length > 1)
-  for (const r of run) assert.equal(r.readAt, i + 2)
-  assert.equal(card.rows[1].readAt, i + 3)
+  for (const r of run) assert.deepEqual(r.reads, [i + 2])
+  assert.deepEqual(card.rows[1].reads, [i + 3])
   // A hit the link graph does not hold is a row without a star, and so is its read: the walk's read of it after the
   // search finds the row by its path, and a read before the search marks nothing.
-  assert.deepEqual([card.rows[2].readAt, card.rows[3].readAt], [i + 4, -1])
+  assert.deepEqual([card.rows[2].reads, card.rows[3].reads], [[i + 4], []])
   assert.equal(m.events[i + 4].star, -1, 'the read of a concept the graph does not hold has no star')
   assert.deepEqual([m.events[i + 1].path, m.events[i + 2].path, m.events[i + 3].path, m.events[i + 4].path], ['run', 'run', 'print', 'vanished'])
 })
@@ -323,7 +323,7 @@ test('a «fetched» mark waits for its read to land, and at the end of the windo
   ]
   const m = { events, nodes: [{ path: 'notes/run', title: 'Run it', version: 1 }], actors: [{ name: 'alpha' }], walks: [{ first: 0, last: 2 }], born: new Int32Array([-1]), ends: [] }
   const ask = askOf(m, 0)
-  assert.equal(ask.rows[0].readAt, 1)
+  assert.deepEqual(ask.rows[0].reads, [1])
   // The search lands; the read\u2019s beam is in flight; the row — of no star — lands at once.
   const f = newFrame(m)
   const landed = new Int32Array(m.nodes.length).fill(-1)
@@ -347,6 +347,72 @@ test('a «fetched» mark waits for its read to land, and at the end of the windo
   assert.equal(searchLanded(m, 2, true), 0)
   assert.equal(searchLanded(m, 1, true), 0)
   assert.equal(searchLanded({ events: [], walks: [] }, 0, true), -1)
+})
+
+test('a document is «fetched» when any read of it has landed: the first matching read in flight — the comet slots taken — and a later one landed', () => {
+  // The events of the case: a search, two reads of its first hit by the star and two of its second by the path. The words are invented.
+  const at = (m) => new Date(Date.UTC(2026, 11, 6, 6, m)).toISOString()
+  const read = (m, star, path) => ({ kind: 'read', actor: 0, walk: 0, star, path, at: at(m) })
+  const events = [
+    { kind: 'search', actor: 0, walk: 0, mode: 'fts', results: 2, hits: [0, -1], answered: [0, -1], unlinked: ['notes/vanished'], query: 'an invented ask', at: at(0) },
+    read(1, 0, 'notes/run'),
+    read(2, 0, 'notes/run'),
+    read(3, -1, 'notes/vanished'),
+    read(4, -1, 'notes/vanished'),
+  ]
+  const m = { events, nodes: [{ path: 'notes/run', title: 'Run it', version: 1 }], actors: [{ name: 'alpha' }], walks: [{ first: 0, last: 4 }], born: new Int32Array([-1]), ends: [] }
+  const ask = askOf(m, 0)
+  assert.deepEqual(ask.rows.map((r) => r.reads), [[1, 2], [3, 4]], 'every read of the walk after the search, by the star and by the path alike')
+  const f = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  landEvent(m, f, events[0], 0, landed)
+  assert.deepEqual(fetchedOf(ask, f), [false, false], 'while every matching read is in flight nothing is fetched')
+  // The first read of each took a comet; the second of each finds every slot taken and lands at once.
+  landEvent(m, f, events[2], 2, landed)
+  landEvent(m, f, events[4], 4, landed)
+  assert.deepEqual(fetchedOf(ask, f), [true, true], 'a later read of each has landed: the marks stand')
+  // The first beams land: nothing moves.
+  landEvent(m, f, events[1], 1, landed)
+  landEvent(m, f, events[3], 3, landed)
+  assert.deepEqual(fetchedOf(ask, f), [true, true])
+  // A scrub makes the frame again: after the search alone, after the star's second read, after them all.
+  resetFrame(m, f, 0)
+  assert.deepEqual(fetchedOf(ask, f), [false, false])
+  resetFrame(m, f, 2)
+  assert.deepEqual(fetchedOf(ask, f), [true, false])
+  resetFrame(m, f, 4)
+  assert.deepEqual(fetchedOf(ask, f), [true, true])
+})
+
+test('the card is the search of the event that landed last, never of the count: a search B in flight while a task\u2019s row lands at once — B\u2019s card waits for B\u2019s landing', () => {
+  // The events of the case: two searches of a walk and a task's row. The words are invented.
+  const at = (m) => new Date(Date.UTC(2026, 11, 6, 6, m)).toISOString()
+  const search = (query, m) => ({ kind: 'search', actor: 0, walk: 0, mode: 'fts', results: 1, hits: [0], answered: [0], unlinked: [], query, at: at(m) })
+  const events = [search('an invented ask', 0), search('a refined ask', 1), { kind: 'row', actor: -1, path: '', at: at(2) }]
+  const m = { events, nodes: [{ path: 'notes/run', title: 'Run it', version: 1 }], actors: [{ name: 'alpha' }], walks: [{ first: 0, last: 2 }], born: new Int32Array([-1]), ends: [] }
+  const f = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  assert.equal(f.event, -1, 'before the first event')
+  // A lands; B's comet is in flight; the row — of no star — lands at once.
+  landEvent(m, f, events[0], 0, landed)
+  assert.equal(searchLanded(m, f.event, false), 0, 'A is on stage')
+  assert.equal(askOf(m, searchLanded(m, f.event, false)).query, 'an invented ask')
+  landEvent(m, f, events[2], 2, landed)
+  assert.equal(f.k, 1, 'the frame has taken two events: its count stands for B by number')
+  assert.equal(searchOnStage(m, f.k), 1)
+  assert.equal(searchLanded(m, f.event, false), -1, 'and by the event that landed — the row, of no walk — there is no card: B\u2019s card waits')
+  // B lands.
+  landEvent(m, f, events[1], 1, landed)
+  assert.equal(searchLanded(m, f.event, false), 1, 'B\u2019s card')
+  assert.equal(askOf(m, searchLanded(m, f.event, false)).query, 'a refined ask')
+  assert.equal(searchLanded(m, f.event, true), 1, 'at the end of the window the last search\u2019s card stays beside the summary')
+  // A scrub makes the frame again: the event it stands after is the one that landed.
+  resetFrame(m, f, 0)
+  assert.equal(searchLanded(m, f.event, false), 0)
+  resetFrame(m, f, 1)
+  assert.equal(searchLanded(m, f.event, false), 1)
+  resetFrame(m, f, -1)
+  assert.equal(f.event, -1)
 })
 
 test('the window has ended when the clock stands still after its last event and nothing is in flight; a Next on the last event waits for its landing, and under reduced motion nothing waits', () => {

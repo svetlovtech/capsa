@@ -450,8 +450,9 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(modelText, /q\.text\b/)
   assert.doesNotMatch(replay, /e\.query|e\.text|q\.query/, 'the query\u2019s text reaches the page through the card and the caption alone')
   // The card is a memo component with the search's card and, per row, whether its read has landed as its props, under the stage: the
-  // frame's own record of the reads that landed, never its count.
-  assert.match(replay, /const search = useMemo\(\(\) => \(model \? searchLanded\(model, applied, ended\) : -1\), \[model, applied, ended\]\)/)
+  // frame's own record of the reads that landed and of the event that landed last, never the counts.
+  assert.match(replay, /const landed = frame \? frame\.event : -1\n\s+const search = useMemo\(\(\) => \(model \? searchLanded\(model, landed, ended\) : -1\), \[model, landed, ended\]\)/)
+  assert.doesNotMatch(replay, /searchLanded\(model, applied/)
   assert.match(replay, /const fetched = useMemo\(\(\) => \{[\s\S]*?fetchedOf\(ask, frame\)[\s\S]*?\}, \[ask, frame, landings\]\)/)
   // The same array stands while no mark moved, so the rows — a memo component — render when a mark moves alone.
   assert.match(replay, /if \(next && last && next\.length === last\.length && next\.every\(\(on, j\) => on === last\[j\]\)\) return last\n\s+lastFetched\.current = next/)

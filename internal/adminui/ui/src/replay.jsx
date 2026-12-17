@@ -1637,17 +1637,18 @@ function Replay({ slug, admin }) {
   // The opened star's lines are its own: made again for the star alone, not
   // at an event — the reader is not rendered again while the window plays.
   const lines = useMemo(() => (star ? linesOf(nodes, ends, selectedIndex) : null), [star, nodes, ends, selectedIndex])
-  // The search on stage is the latest search at or before the event that has
-  // landed, in its walk; at the end of the window it is the window's last
-  // search. The card's «fetched» marks are the reads that have landed — the
-  // frame's own record of them, never its count, which a row applied while a
-  // read's beam is in flight steps past the read. The card's props change
+  // The search on stage is the latest search at or before the event that
+  // landed last, in its walk; at the end of the window it is the window's
+  // last search. It is the frame's own record of the event, never its count,
+  // which a row applied while a search's comet is in flight steps to the
+  // search, whose card waits for its landing. The card's «fetched» marks are
+  // the reads that have landed — by the same rule. The card's props change
   // when the search changes and when a read lands, so under a search the
   // card renders at its events alone, never per frame.
-  const applied = clock ? clock.applied : -1
   const ended = Boolean(clock && clock.ended)
   const landings = frame ? frame.landings : -1
-  const search = useMemo(() => (model ? searchLanded(model, applied, ended) : -1), [model, applied, ended])
+  const landed = frame ? frame.event : -1
+  const search = useMemo(() => (model ? searchLanded(model, landed, ended) : -1), [model, landed, ended])
   const ask = useMemo(() => (search >= 0 && model ? askOf(model, search) : null), [model, search])
   // The same array stands while no mark moved: the rows are a memo component.
   const lastFetched = useRef(null)
