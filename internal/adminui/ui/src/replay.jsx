@@ -36,7 +36,7 @@ import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
-import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, searchLanded, walksOf } from './replay-data.js'
+import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -431,10 +431,14 @@ function drawEvents(canvas, r) {
 }
 
 // Hover says what is under the pointer, as text under the canvas.
-function Hover({ model, frame, under }) {
-  if (!under) return <p className="replay-hover">Hover a star for its path and its last write, an actor for its name; click a star to read the concept here.</p>
+const HOVER_HINT = 'Hover a star for its path and its last write, an actor for its name; click a star to read the concept here.'
+export function Hover({ model, frame, under }) {
+  if (!under) return <p className="replay-hover">{HOVER_HINT}</p>
   if (under.kind === 'actor') {
     const a = model.actors[under.i]
+    // An actor the pointer rested on may be gone with the model — one agent
+    // chosen, the window changed: the hint stands in its place.
+    if (!a) return <p className="replay-hover">{HOVER_HINT}</p>
     return (
       <p className="replay-hover">
         <strong className="mono">{a.name}</strong> — <span className="num">{a.events}</span> events
@@ -1259,17 +1263,56 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
   )
 }
 
+// AgentSelect is the filter by agent, beside the Window select: «all agents»
+// — the default — or one of the model's actors, the busiest first: a token by
+// its name, the console's own searches, the writes without an actor. The
+// choice is the page's memory — no storage, no address — and the model of it
+// is the Replay's alone: the reads are the window's, whatever is chosen.
+export const AgentSelect = memo(function AgentSelect({ choices, value, onChange }) {
+  return (
+    <label className="replay-window replay-agent">
+      Agent{' '}
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value={NO_AGENT}>{ALL_AGENTS}</option>
+        {choices.map((a) => (
+          <option key={a.name} value={a.name}>
+            {a.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+})
+
 // Replay is /replay/<slug>: the stage — the engine's once its layout is at
 // rest, the still's field until then and wherever WebGL 2 is refused or lost
 // —, its clock and controls, the list.
 function Replay({ slug, admin }) {
   const [days, setDays] = useState(30)
+  // The agent chosen is the page's memory, as the Window is; a window that
+  // does not carry it shows «all agents».
+  const [agent, setAgent] = useState(NO_AGENT)
   const q = useReplay(slug, days, admin)
-  const model = q.data
+  // The filter is the model's, made for the choice alone: the window's model
+  // with one actor's events alone, in their order — and with «all agents» that
+  // model itself. The clock is made for the model it is given, so the choice
+  // begins the window again; the field, its layout and the engine stand.
+  const model = useMemo(() => agentModel(q.data, agent), [q.data, agent])
+  // The choices are the window's actors, made for its model alone — a stable
+  // prop for the control while the clock renders at an event.
+  const choices = useMemo(() => agentChoices(q.data), [q.data])
+  const choice = choices.some((a) => a.name === agent) ? agent : NO_AGENT
   const [layout, setLayout] = useState(null) // { positions }: the still's stars at rest, or { failed }
   const [layTick, setLayTick] = useState(0)
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [under, setUnder] = useState(null)
+  // A choice made by the keyboard leaves the pointer where it rested — over
+  // an actor of the window: it is let go in the same render as the model of
+  // one actor comes, whose actors are fewer.
+  const chooseAgent = (name) => {
+    setUnder(null)
+    setAgent(name)
+  }
   const [selected, setSelected] = useState(null)
   const canvasRef = useRef(null) // the still's canvas
   const stageRef = useRef(null) // the engine's canvas, over the still's
@@ -1668,7 +1711,7 @@ function Replay({ slug, admin }) {
       {!model && !q.error && <Loading what="the logs of the bundle" />}
       {model && (
         <>
-          <div className="state-actions">
+          <div className="state-actions replay-filters">
             <label className="replay-window">
               Window{' '}
               <select
@@ -1683,6 +1726,7 @@ function Replay({ slug, admin }) {
                 <option value={0}>all</option>
               </select>
             </label>
+            <AgentSelect choices={choices} value={choice} onChange={chooseAgent} />
           </div>
           {model.noSearches && (
             <p className="state">

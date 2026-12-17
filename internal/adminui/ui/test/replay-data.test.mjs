@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf } from '../src/replay-data.js'
+import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf, agentChoices, agentModel, NO_AGENT } from '../src/replay-data.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -585,4 +585,177 @@ test('a journal the session is not answered leaves no read, and the model says s
   const m = await loadReplay('guide', 30)
   assert.equal(m.noJournal, true)
   assert.deepEqual(m.events, [])
+})
+
+test('a token called «all agents» is one actor — the choice of no agent is empty; a star the agent deletes before it writes is drawn from the first frame', () => {
+  const m = buildReplay({
+    ...rows,
+    changes: { rows: [change('concept.put', 'run', 1, 'all agents'), change('concept.delete', 'print', 2, 'beta'), change('concept.put', 'print', 3, 'beta'), change('concept.put', 'run', 4, 'beta'), change('concept.delete', 'run', 5, 'beta')], cut: false },
+    queries: { rows: [], cut: false },
+    journal: { rows: [], cut: false },
+    tokens: [{ id: 't-a', name: 'all agents' }, { id: 't-b', name: 'beta' }],
+    now: NOW,
+  })
+  // The words of the default are a token’s name like any other: the actor is one, and no actor is the empty choice.
+  assert.deepEqual(agentChoices(m).map((a) => a.name), ['beta', 'all agents'])
+  assert.equal(agentModel(m, ''), m)
+  assert.equal(agentModel(m, NO_AGENT), m)
+  const named = agentModel(m, 'all agents')
+  assert.notEqual(named, m)
+  assert.deepEqual(named.events.map((e) => [e.kind, e.actor, e.path]), [['write', 0, 'run']])
+  // print: deleted by the agent before it wrote it — it existed from the first frame, hollow from the delete on, whole after the write.
+  // run: written by the agent, born at its write, hollow after its delete — the window’s rule is its own and stands.
+  const beta = agentModel(m, 'beta')
+  assert.deepEqual(beta.events.map((e) => e.kind), ['delete', 'write', 'write', 'delete'])
+  assert.deepEqual([beta.born[0], beta.born[1]], [2, -1])
+  assert.deepEqual([beta.lastWrite[0], beta.lastWrite[1]], [3, 1])
+  assert.deepEqual([frameAt(beta, -1).visible[0], frameAt(beta, -1).visible[1]], [0, 1])
+  assert.deepEqual([frameAt(beta, 0).hollow[1], frameAt(beta, 1).hollow[1]], [1, 0])
+  assert.deepEqual([frameAt(beta, 2).visible[0], frameAt(beta, 2).hollow[0], frameAt(beta, 3).hollow[0]], [1, 0, 1])
+  assert.ok(m.born[1] >= 0, 'in the window print is born at its first row, the delete')
+})
+
+test('one agent’s model is the window’s with its events alone in their order; «all agents» is the window’s model itself', () => {
+  const journal = { cut: false, rows: [row(1, when(60), 'guide/run', 't-alpha'), row(2, when(150), 'guide/run', 't-beta'), row(3, when(240), 'guide/print', 't-alpha'), row(4, when(300), 'guide/print', 't-beta')] }
+  const m = buildReplay({
+    ...rows,
+    changes: { rows: [change('concept.put', 'run', 1, 'api:alpha'), change('concept.edit', 'print', 2, 'beta'), change('concept.put', 'tasks/one', 3, ''), change('task.claim', 'tasks/one', 4, 'api:gamma'), change('bundle.import', '', 5, 'cli:user')], cut: false },
+    queries: { rows: [search(9, 5, { bundle: 'id-guide', token_id: 't-alpha', hits: ['guide/run'], results: 1 }), search(8, 5, { results: 0 }), search(7, 4, { bundle: 'id-guide', token_id: 't-beta', results: 0 }), search(6, 3, { bundle: 'id-guide', token_id: 't-gamma', results: 2 })], cut: false },
+    tokens: [{ id: 't-alpha', name: 'alpha' }, { id: 't-beta', name: 'beta' }, { id: 't-gamma', name: 'gamma' }],
+    journal,
+    now: NOW,
+  })
+  // The choices are the actors busiest first, the window’s order among equals; the console’s searches and the writes without an actor are entries of their own.
+  assert.deepEqual(
+    agentChoices(m).map((a) => [a.name, a.events]),
+    [
+      ['alpha', 4],
+      ['beta', 4],
+      ['gamma', 2],
+      [NO_ACTOR, 1],
+      ['cli:user', 1],
+      [CONSOLE, 1],
+    ]
+  )
+  assert.equal(agentModel(m, NO_AGENT), m, '«all agents» — no agent — is the model as it stands')
+  assert.equal(agentModel(m, 'nobody'), m, 'a name the window does not carry')
+  const alpha = agentModel(m, 'alpha')
+  assert.equal(alpha.nodes, m.nodes, 'the field is the window’s own')
+  assert.equal(alpha.ends, m.ends)
+  assert.deepEqual(alpha.actors.map((a) => a.name), ['alpha'])
+  assert.equal(alpha.agent, 'alpha')
+  // Its events alone, in their order, each the ring’s one mark.
+  assert.deepEqual(
+    alpha.events.map((e) => [e.kind, e.actor, e.star ?? -1]),
+    [
+      ['write', 0, 0],
+      ['read', 0, 0],
+      ['read', 0, 1],
+      ['search', 0, -1],
+    ]
+  )
+  // The walk is made among its own events: the glow of a read ends at the agent’s next event, and the hop is its own.
+  assert.deepEqual(
+    alpha.walks.map((w) => [w.reads, w.searches, w.hops]),
+    [
+      [2, 0, 1],
+      [0, 1, 0],
+    ]
+  )
+  assert.equal(alpha.events[1].glowUntil, 2, 'in the agent’s model: the next event of its walk, the other agent’s read between them left out')
+  assert.equal(alpha.events[2].hop.from, 0)
+  assert.equal(m.events.filter((e) => e.kind === 'read')[0].glowUntil, 6)
+  // The strip counts the agent’s alone.
+  assert.deepEqual(frameAt(alpha, alpha.events.length - 1).counts, { writes: 1, searches: 1, reads: 2, empty: 0 })
+  const beta = agentModel(m, 'beta')
+  assert.deepEqual(
+    beta.events.map((e) => [e.kind, e.actor]),
+    [
+      ['write', 0],
+      ['read', 0],
+      ['read', 0],
+      ['search', 0],
+    ]
+  )
+  assert.deepEqual(frameAt(beta, beta.events.length - 1).counts, { writes: 1, searches: 1, reads: 2, empty: 1 })
+  assert.deepEqual(frameAt(agentModel(m, CONSOLE), 0).counts, { writes: 0, searches: 1, reads: 0, empty: 1 })
+  assert.deepEqual(frameAt(agentModel(m, NO_ACTOR), 0).counts, { writes: 1, searches: 0, reads: 0, empty: 0 })
+  assert.deepEqual(agentModel(m, CONSOLE).events.map((e) => e.kind), ['search'])
+  // A star another agent wrote is drawn from the first frame, as one written before the window; the agent’s own is born at its write.
+  assert.ok(m.born[1] >= 0, 'in the window print is born at beta’s write')
+  assert.equal(alpha.born[1], -1)
+  assert.equal(alpha.lastWrite[1], -1)
+  assert.equal(alpha.born[0], 0)
+  assert.deepEqual(
+    [frameAt(alpha, -1).visible[0], frameAt(alpha, -1).visible[1]],
+    [0, 1]
+  )
+  assert.deepEqual(
+    [frameAt(m, -1).visible[0], frameAt(m, -1).visible[1]],
+    [0, 0]
+  )
+  // The window’s model is not written into.
+  assert.equal(m.actors.length, 6)
+  assert.deepEqual(
+    m.events.filter((e) => e.kind === 'read').map((e) => m.actors[e.actor].name),
+    ['alpha', 'beta', 'alpha', 'beta']
+  )
+  assert.equal(agentModel(null, 'alpha'), null)
+  assert.deepEqual(agentChoices(null), [])
+})
+
+test('with one agent chosen the card follows that agent\u2019s events alone: its search is fetched by its own later read, another agent\u2019s search at the same tick is never the card of its stage, and at the end its last search stays beside the summary', () => {
+  const when = (h, m = 0, s = 0) => new Date(Date.UTC(2026, 11, 6, h, m, s)).toISOString()
+  const n = (path, title) => ({ path, type: 'Concept', title, status: 'stable', chunks: 1, version: 1 })
+  const nodes = [n('run', 'Run it'), n('print', 'Print')]
+  const read = (seq, path, token, at) => ({ seq, at, token_id: token, actor: 'api:x', kind: 'api', name: 'memory_get', bundle: 'guide', target: `guide/${path}`, status: '200', ms: 1 })
+  const q = (id, token, hits) => ({ id, created_at: when(6), tool: 'memory_search', query: 'an invented ask', mode: 'fts', results: hits.length, bundle: 'id-guide', token_id: token, hits: hits.map((hit) => `guide/${hit}`) })
+  const tokens = [
+    { id: 't-agent', name: 'agent one' },
+    { id: 't-other', name: 'other' },
+  ]
+  // Both agents search at the same tick, for the same two documents; agent one reads one of them a minute later, the other never does.
+  const journal = { rows: [read(1, 'run', 't-agent', when(6, 1))], cut: false }
+  const m = buildReplay({ ...rows, graph: { nodes, links: [], truncated: false }, changes: { rows: [], cut: false }, tokens, journal, queries: { rows: [q(9, 't-agent', ['run', 'print']), q(8, 't-other', ['print', 'run'])], cut: false }, now: NOW })
+  const of = (model, name) => model.events.findIndex((e) => e.kind === 'search' && model.actors[e.actor].name === name)
+  const first = of(m, 'agent one')
+  const second = of(m, 'other')
+  const r = m.events.findIndex((e) => e.kind === 'read')
+  assert.deepEqual(m.events.map((e) => e.kind), ['search', 'search', 'read'])
+  assert.notEqual(first, second)
+  assert.equal(m.events[first].at, m.events[second].at, 'the two searches are at one tick')
+  // With all agents each search is its own card on its tick, and agent one\u2019s search is back on stage at its read.
+  assert.deepEqual([first, second, r].map((k) => searchOnStage(m, k)), [first, second, first])
+  assert.deepEqual(askOf(m, second).rows.map((row) => row.path), ['print', 'run'])
+  assert.deepEqual([askOf(m, second).rows[0].reads, askOf(m, second).rows[1].reads], [[], []], 'another agent\u2019s read marks nothing')
+  const a = agentModel(m, 'agent one')
+  // The chosen agent\u2019s timeline is its search and its read: the card is its search on both, and fetched after the read.
+  assert.deepEqual(a.events.map((e) => [e.kind, e.actor]), [
+    ['search', 0],
+    ['read', 0],
+  ])
+  assert.deepEqual([searchOnStage(a, -1), searchOnStage(a, 0), searchOnStage(a, 1)], [-1, 0, 0])
+  assert.equal(searchLanded(a, 1, true), 0, 'at the end of the window the agent\u2019s last search stays beside the summary')
+  assert.equal(searchLanded(a, 1, false), 0)
+  const ask = askOf(a, 0)
+  assert.deepEqual(ask.rows.map((row) => [row.path, row.reads]), [
+    ['run', [1]],
+    ['print', []],
+  ])
+  assert.deepEqual(fetchedOf(ask, frameAt(a, 0)), [false, false], 'the read\u2019s beam is not landed on the search')
+  assert.deepEqual(fetchedOf(ask, frameAt(a, 1)), [true, false])
+  assert.deepEqual(frameAt(a, 1).counts, { writes: 0, searches: 1, reads: 1, empty: 0 })
+  // The other agent alone: its own search, never fetched — agent one\u2019s read of the same document is another agent\u2019s.
+  const b = agentModel(m, 'other')
+  assert.deepEqual(b.events.map((e) => e.kind), ['search'])
+  assert.deepEqual([searchOnStage(b, 0), searchLanded(b, 0, true), searchOnStage(b, -1)], [0, 0, -1])
+  assert.deepEqual(askOf(b, 0).rows.map((row) => [row.path, row.reads]), [
+    ['print', []],
+    ['run', []],
+  ])
+  // A search of the console\u2019s own is a model of one event, and its card is its own.
+  const mine = buildReplay({ ...rows, graph: { nodes, links: [], truncated: false }, changes: { rows: [], cut: false }, tokens, journal, queries: { rows: [q(7, undefined, ['run'])], cut: false }, now: NOW })
+  const c = agentModel(mine, CONSOLE)
+  assert.equal(searchLanded(c, c.events.length - 1, true), 0)
+  assert.deepEqual(askOf(c, 0).rows.map((row) => row.path), ['run'])
 })

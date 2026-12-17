@@ -34,6 +34,28 @@
   color: var(--color-muted);
 }
 
+/* The row of the two selects — the window and the agent — wraps: on a narrow
+   page each takes a line of its own, and a long agent’s name is cut by its
+   select, never widening the page. */
+.state-actions.replay-filters {
+  flex-wrap: wrap;
+}
+
+.replay-window.replay-agent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.replay-window.replay-agent select {
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 0;
+}
+
 .replay-window select {
   min-height: 32px;
   margin-left: var(--space-1);

@@ -18,7 +18,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
 import { merge } from '../src/board-data.js'
-import { applyEvent, frameAt, newFrame } from '../src/replay-data.js'
+import { agentModel, applyEvent, buildReplay, frameAt, newFrame, NO_AGENT } from '../src/replay-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -57,8 +57,8 @@ import { setInspect } from '../../src/inspect.js'
 import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import AskCard from '../../src/replay-ask.jsx'
-import { askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
-import { Caption, Controls, ReplayFallback, figuresOf } from '../../src/replay.jsx'
+import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
+import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
@@ -148,6 +148,13 @@ export function askCard(slug, model, search, frame) {
 export const askModel = buildReplay
 export const searchStage = searchOnStage
 export const searchLandedAt = searchLanded
+export const agentOf = agentModel
+export function agentSelect(props) {
+  return renderToString(createElement(AgentSelect, props)).replaceAll('<!-- -->', '')
+}
+export function hover(props) {
+  return renderToString(createElement(Hover, props)).replaceAll('<!-- -->', '')
+}
 export function controls(props) {
   return renderToString(createElement(Controls, { slug: 'notes', at: null, ...props })).replaceAll('<!-- -->', '')
 }
@@ -361,6 +368,45 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.deepEqual([0, 1, 2, 3].map((k) => bundle.searchStage(rpAsk, k)), [0, 0, -1, 0])
   // At the end of the window the selector is given the end, so the last search's card stays beside the summary.
   assert.deepEqual([bundle.searchLandedAt(rpAsk, 2, false), bundle.searchLandedAt(rpAsk, 2, true)], [-1, 0])
+  // With one agent chosen the card is that agent's alone, by the same rule over its own events: another agent's
+  // search and read between its search and its read are not on its stage, its own read fetches, the other agent's read
+  // of the same document marks nothing, and at the end the agent's last card stays beside the summary.
+  const rpTwo = bundle.askModel({
+    slug: 'notes',
+    bundleId: 'id-notes',
+    days: 0,
+    graph: { nodes: [node('run', 'Getting started'), node('print', '')], links: [], truncated: false },
+    changes: { rows: [], cut: false },
+    queries: {
+      rows: [
+        { id: 7, created_at: '2026-12-01T10:01:00Z', tool: 'memory_search', query: 'an invented ask', mode: 'fts', results: 2, bundle: 'id-notes', token_id: 't-alpha', hits: ['notes/run', 'notes/print'] },
+        { id: 8, created_at: '2026-12-01T10:01:30Z', tool: 'memory_search', query: 'a second invented ask', mode: 'fts', results: 1, bundle: 'id-notes', token_id: 't-beta', hits: ['notes/run'] },
+      ],
+      cut: false,
+    },
+    journal: { rows: [askRead(4, '2026-12-01T10:02:00Z', 't-alpha', 'notes/run'), askRead(5, '2026-12-01T10:02:10Z', 't-beta', 'notes/run')], cut: false },
+    tokens: [
+      { id: 't-alpha', name: 'alpha' },
+      { id: 't-beta', name: 'beta' },
+    ],
+    now: Date.parse('2026-12-08T12:00:00Z'),
+  })
+  assert.deepEqual([0, 1, 2, 3].map((k) => bundle.searchStage(rpTwo, k)), [0, 1, 0, 1], 'with all agents each search is on stage at its walk’s events')
+  const rpAlpha = bundle.agentOf(rpTwo, 'alpha')
+  const cardAlpha = bundle.askCard('notes', rpAlpha, bundle.searchLandedAt(rpAlpha, 1, true), frameAt(rpAlpha, 1))
+  assert.match(cardAlpha, /<strong>Asked<\/strong> an invented ask<\/span>/, 'the chosen agent\u2019s ask, never the other\u2019s')
+  assert.match(cardAlpha, / · alpha · /)
+  assert.doesNotMatch(cardAlpha, /beta|second invented/)
+  assert.equal(cardAlpha.match(/is-fetched/g).length, 1, 'the agent\u2019s own read fetches its row; the other agent\u2019s read of nothing of its')
+  assert.match(cardAlpha, /<li class="is-fetched"><span class="num replay-ask-rank">1<\/span>/, 'the first row, run, is the fetched one')
+  assert.deepEqual([0, 1].map((k) => bundle.searchStage(rpAlpha, k)), [0, 0])
+  const rpBeta = bundle.agentOf(rpTwo, 'beta')
+  const cardBeta = bundle.askCard('notes', rpBeta, bundle.searchLandedAt(rpBeta, 1, true), frameAt(rpBeta, 1))
+  assert.match(cardBeta, /<strong>Asked<\/strong> a second invented ask<\/span>/)
+  assert.match(cardBeta, / · beta · /)
+  assert.doesNotMatch(cardBeta, /alpha/)
+  assert.equal(cardBeta.match(/is-fetched/g).length, 1, 'beta\u2019s own read fetches its one row')
+  assert.equal(cardBeta.match(/replay-ask-doc/g).length, 1, 'one hit: print, alpha\u2019s second document, is not of beta\u2019s ask')
   // The ask is cut at two lines with an ellipsis — the whole text is in the title —, and the line under it never
   // breaks a time in two.
   const askCss = readFileSync(path.join(ui, 'src', 'replay.css'), 'utf8')
@@ -457,6 +503,61 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // The same array stands while no mark moved, so the rows — a memo component — render when a mark moves alone.
   assert.match(replay, /if \(next && last && next\.length === last\.length && next\.every\(\(on, j\) => on === last\[j\]\)\) return last\n\s+lastFetched\.current = next/)
   assert.match(replay, /\{ask && <ReplayAsk key=\{ask\.search\} slug=\{slug\} model=\{model\} ask=\{ask\} fetched=\{fetched\} \/>\}/)
+
+  // The filter by agent: «all agents» — the default — or one of the model’s
+  // actors, the busiest first; the console’s own searches and the writes
+  // without an actor are entries of their own. The choice is the model’s: the
+  // caption names the agent chosen and the strip counts its events alone.
+  const agents = [
+    { name: 'alpha', events: 4, hue: 10 },
+    { name: 'beta', events: 4, hue: 20 },
+    { name: 'gamma', events: 2, hue: 30 },
+    { name: 'the console', events: 1, hue: 40 },
+    { name: 'no actor', events: 1, hue: 50 },
+  ]
+  const agentHtml = (value) => bundle.agentSelect({ choices: agents, value, onChange() {} })
+  assert.match(agentHtml(NO_AGENT), /^<label class="replay-window replay-agent">Agent <select><option value="" selected="">all agents<\/option><option value="alpha">alpha<\/option>/)
+  assert.match(agentHtml('beta'), /<option value="alpha">alpha<\/option><option value="beta" selected="">beta<\/option>/)
+  assert.equal((agentHtml(NO_AGENT).match(/<option /g) || []).length, 6, '«all agents» and the five actors')
+  assert.ok(agentHtml(NO_AGENT).indexOf('alpha</option>') < agentHtml(NO_AGENT).indexOf('gamma</option>') && agentHtml(NO_AGENT).indexOf('gamma</option>') < agentHtml(NO_AGENT).indexOf('the console</option>') && agentHtml(NO_AGENT).indexOf('the console</option>') < agentHtml(NO_AGENT).indexOf('no actor</option>'), 'the busiest first, as the model lists them')
+  const rpAgents = buildReplay({
+    slug: 'notes',
+    bundleId: 'id-notes',
+    days: 0,
+    graph: { nodes: [{ path: 'notes/run', type: 'Concept', title: 'Getting started', version: 1 }], links: [], truncated: false },
+    changes: { rows: [{ at: '2026-12-01T10:00:00Z', kind: 'concept.put', actor: 'api:alpha', path: 'notes/run', version: 2 }], cut: false },
+    queries: { rows: [{ id: 1, created_at: '2026-12-01T10:01:00Z', token_id: 't-beta', mode: 'hybrid', results: 2, bundle: 'id-notes' }], cut: false },
+    tokens: [{ id: 't-alpha', name: 'alpha' }, { id: 't-beta', name: 'beta' }],
+    now: Date.parse('2026-12-02T00:00:00Z'),
+  })
+  const one = agentModel(rpAgents, 'beta')
+  const allEnd = bundle.replayFigures(frameAt(rpAgents, 1))
+  const oneEnd = bundle.replayFigures(frameAt(one, 0))
+  assert.deepEqual([allEnd.writes, allEnd.searches, allEnd.reads, allEnd.empty], [1, 1, 0, 0], 'the strip counts the window')
+  assert.deepEqual([oneEnd.writes, oneEnd.searches, oneEnd.reads, oneEnd.empty], [0, 1, 0, 0], 'the strip counts the agent alone')
+  assert.match(bundle.caption({ model: rpAgents, k: 0, ended: false, counts: allEnd }), /<strong>Born<\/strong><span class="mono">Getting started<\/span> · alpha · <time /)
+  assert.match(bundle.caption({ model: one, k: 0, ended: false, counts: oneEnd }), /<strong>Searched<\/strong><span class="mono">word and vector · 2 answered<\/span> · beta · <time /)
+  assert.equal(bundle.caption({ model: one, k: 0, ended: true, counts: oneEnd }), '<p class="replay-caption is-end">The end of the window · 1 events · 0 writes · 1 searches</p>')
+  // The control stands in the row of the Window select, on the engine and off it alike, and the row wraps: at 390 each takes a line of its own.
+  const row = replay.slice(replay.indexOf('className="state-actions replay-filters"'))
+  assert.ok(row.indexOf('Window') < row.indexOf('<AgentSelect ') && row.indexOf('<AgentSelect ') < row.indexOf('</div>'), 'beside the Window select')
+  assert.match(row, /<AgentSelect choices=\{choices\} value=\{choice\} onChange=\{chooseAgent\} \/>/)
+  // A token may be called «all agents»: it is one actor, and the option of no agent is empty.
+  const named = bundle.agentSelect({ choices: [{ name: 'all agents', events: 9, hue: 10 }], value: NO_AGENT, onChange() {} })
+  assert.match(named, /^<label class="replay-window replay-agent">Agent <select><option value="" selected="">all agents<\/option><option value="all agents">all agents<\/option><\/select>/)
+  assert.match(bundle.agentSelect({ choices: [{ name: 'all agents', events: 9, hue: 10 }], value: 'all agents', onChange() {} }), /<option value="">all agents<\/option><option value="all agents" selected="">all agents<\/option>/)
+  // A pointer left over an actor of the window when the keyboard chooses one agent: the hover is let go in the same render, and a model with fewer actors renders the hint — never a throw.
+  assert.match(replay, /const chooseAgent = \(name\) => \{\s*setUnder\(null\)\s*setAgent\(name\)\s*\}/, 'the choice lets the hover go')
+  const hint = '<p class="replay-hover">Hover a star for its path and its last write, an actor for its name; click a star to read the concept here.</p>'
+  assert.equal(bundle.hover({ model: one, frame: frameAt(one, 0), under: { kind: 'actor', i: 0 } }), '<p class="replay-hover"><strong class="mono">beta</strong> — <span class="num">1</span> events</p>')
+  assert.equal(bundle.hover({ model: one, frame: frameAt(one, 0), under: { kind: 'actor', i: 2 } }), hint)
+  assert.equal(bundle.hover({ model: one, frame: frameAt(one, 0), under: null }), hint)
+  const replayCss = readFileSync(path.join(ui, 'src', 'replay.css'), 'utf8')
+  assert.match(replayCss, /\.state-actions\.replay-filters \{\n  flex-wrap: wrap;/)
+  assert.match(replayCss, /\.replay-window\.replay-agent select \{[^}]*max-width: 100%;/)
+  assert.match(replay, /const model = useMemo\(\(\) => agentModel\(q\.data, agent\), \[q\.data, agent\]\)/, 'the filter is the model’s, made for the choice alone')
+  assert.match(replay, /const choices = useMemo\(\(\) => agentChoices\(q\.data\), \[q\.data\]\)/, 'the choices are made for the window’s model alone')
+  assert.match(replay, /export const AgentSelect = memo\(function AgentSelect\(/, 'the control is a memo with stable props')
 
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A

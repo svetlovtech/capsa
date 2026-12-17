@@ -389,6 +389,53 @@ export function askOf(model, i) {
 // read's event.
 export const fetchedOf = (ask, frame) => ask.rows.map((row) => row.reads.some((r) => frame.fetched[r] === 1))
 
+// The filter by agent is the model's, never the scene's: «all agents» — the
+// default — or one of the model's actors, a token by its name, the console's
+// own searches or the writes without an actor. One agent's model is the
+// window's with its events alone, in their order: its walks made among them,
+// each star born and last written by its writes alone, and the ring's one
+// mark. The field is the window's own — its stars and their lines stand as
+// they were — so a star another agent wrote in the window is drawn from the
+// first frame, as one written before it. agentChoices is the actors busiest
+// first, the window's order among equals; agentModel answers the model
+// itself for «all agents» and for a name the window does not carry.
+export const ALL_AGENTS = 'all agents'
+// NO_AGENT is the value of the choice «all agents»: empty, which no token's
+// name takes — a token may be called «all agents», and it is then one actor.
+export const NO_AGENT = ''
+export const agentChoices = (model) => [...(model ? model.actors : [])].sort((a, b) => b.events - a.events)
+export function agentModel(model, name) {
+  if (!model || !name) return model
+  const i = model.actors.findIndex((a) => a.name === name)
+  if (i < 0) return model
+  const events = []
+  for (const e of model.events) {
+    if (e.actor !== i) continue
+    // A copy, without the marks of the window's walks: they are made again
+    // below, by the agent's own order.
+    const c = { ...e }
+    delete c.walk
+    delete c.refined
+    delete c.hop
+    delete c.glowUntil
+    c.actor = 0
+    events.push(c)
+  }
+  const born = new Int32Array(model.nodes.length).fill(-1)
+  const lastWrite = new Int32Array(model.nodes.length).fill(-1)
+  // A star the agent deletes before it writes it existed from the first frame,
+  // as one written before the window — hollow from its delete on — and a later
+  // write of it is no birth: only a write is, when no delete came before it.
+  const deleted = new Uint8Array(model.nodes.length)
+  events.forEach((e, k) => {
+    if (e.kind !== 'write' && e.kind !== 'delete') return
+    if (e.kind === 'delete') deleted[e.star] = 1
+    else if (!deleted[e.star] && born[e.star] < 0) born[e.star] = k
+    lastWrite[e.star] = k
+  })
+  return { ...model, actors: [model.actors[i]], events, walks: walksOf(events, model.ends), born, lastWrite, agent: model.actors[i].name }
+}
+
 // A frame is the memory after event k: which stars are drawn and which are
 // hollow rings (deleted, and not written since), the version of each star
 // and the event of its last write (-1: before the log), the frame's
