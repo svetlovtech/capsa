@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyEvent, buildReplay, CONSOLE, endedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, WALK_GAP, walksOf } from '../src/replay-data.js'
+import { agentChoices, agentModel, ALL_AGENTS, applyEvent, buildReplay, CONSOLE, endedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, WALK_GAP, walksOf } from '../src/replay-data.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -414,4 +414,93 @@ test('a journal the session is not answered leaves no read, and the model says s
   const m = await loadReplay('guide', 30)
   assert.equal(m.noJournal, true)
   assert.deepEqual(m.events, [])
+})
+
+test('one agent’s model is the window’s with its events alone in their order; «all agents» is the window’s model itself', () => {
+  const journal = { cut: false, rows: [row(1, when(60), 'guide/run', 't-alpha'), row(2, when(150), 'guide/run', 't-beta'), row(3, when(240), 'guide/print', 't-alpha'), row(4, when(300), 'guide/print', 't-beta')] }
+  const m = buildReplay({
+    ...rows,
+    changes: { rows: [change('concept.put', 'run', 1, 'api:alpha'), change('concept.edit', 'print', 2, 'beta'), change('concept.put', 'tasks/one', 3, ''), change('task.claim', 'tasks/one', 4, 'api:gamma'), change('bundle.import', '', 5, 'cli:user')], cut: false },
+    queries: { rows: [search(9, 5, { bundle: 'id-guide', token_id: 't-alpha', hits: ['guide/run'], results: 1 }), search(8, 5, { results: 0 }), search(7, 4, { bundle: 'id-guide', token_id: 't-beta', results: 0 }), search(6, 3, { bundle: 'id-guide', token_id: 't-gamma', results: 2 })], cut: false },
+    tokens: [{ id: 't-alpha', name: 'alpha' }, { id: 't-beta', name: 'beta' }, { id: 't-gamma', name: 'gamma' }],
+    journal,
+    now: NOW,
+  })
+  // The choices are the actors busiest first, the window’s order among equals; the console’s searches and the writes without an actor are entries of their own.
+  assert.deepEqual(
+    agentChoices(m).map((a) => [a.name, a.events]),
+    [
+      ['alpha', 4],
+      ['beta', 4],
+      ['gamma', 2],
+      [NO_ACTOR, 1],
+      ['cli:user', 1],
+      [CONSOLE, 1],
+    ]
+  )
+  assert.equal(agentModel(m, ALL_AGENTS), m, '«all agents» is the model as it stands')
+  assert.equal(agentModel(m, 'nobody'), m, 'a name the window does not carry')
+  const alpha = agentModel(m, 'alpha')
+  assert.equal(alpha.nodes, m.nodes, 'the field is the window’s own')
+  assert.equal(alpha.ends, m.ends)
+  assert.deepEqual(alpha.actors.map((a) => a.name), ['alpha'])
+  assert.equal(alpha.agent, 'alpha')
+  // Its events alone, in their order, each the ring’s one mark.
+  assert.deepEqual(
+    alpha.events.map((e) => [e.kind, e.actor, e.star ?? -1]),
+    [
+      ['write', 0, 0],
+      ['read', 0, 0],
+      ['read', 0, 1],
+      ['search', 0, -1],
+    ]
+  )
+  // The walk is made among its own events: the glow of a read ends at the agent’s next event, and the hop is its own.
+  assert.deepEqual(
+    alpha.walks.map((w) => [w.reads, w.searches, w.hops]),
+    [
+      [2, 0, 1],
+      [0, 1, 0],
+    ]
+  )
+  assert.equal(alpha.events[1].glowUntil, 2, 'in the agent’s model: the next event of its walk, the other agent’s read between them left out')
+  assert.equal(alpha.events[2].hop.from, 0)
+  assert.equal(m.events.filter((e) => e.kind === 'read')[0].glowUntil, 6)
+  // The strip counts the agent’s alone.
+  assert.deepEqual(frameAt(alpha, alpha.events.length - 1).counts, { writes: 1, searches: 1, reads: 2, empty: 0 })
+  const beta = agentModel(m, 'beta')
+  assert.deepEqual(
+    beta.events.map((e) => [e.kind, e.actor]),
+    [
+      ['write', 0],
+      ['read', 0],
+      ['read', 0],
+      ['search', 0],
+    ]
+  )
+  assert.deepEqual(frameAt(beta, beta.events.length - 1).counts, { writes: 1, searches: 1, reads: 2, empty: 1 })
+  assert.deepEqual(frameAt(agentModel(m, CONSOLE), 0).counts, { writes: 0, searches: 1, reads: 0, empty: 1 })
+  assert.deepEqual(frameAt(agentModel(m, NO_ACTOR), 0).counts, { writes: 1, searches: 0, reads: 0, empty: 0 })
+  assert.deepEqual(agentModel(m, CONSOLE).events.map((e) => e.kind), ['search'])
+  // A star another agent wrote is drawn from the first frame, as one written before the window; the agent’s own is born at its write.
+  assert.ok(m.born[1] >= 0, 'in the window print is born at beta’s write')
+  assert.equal(alpha.born[1], -1)
+  assert.equal(alpha.lastWrite[1], -1)
+  assert.equal(alpha.born[0], 0)
+  assert.deepEqual(
+    [frameAt(alpha, -1).visible[0], frameAt(alpha, -1).visible[1]],
+    [0, 1]
+  )
+  assert.deepEqual(
+    [frameAt(m, -1).visible[0], frameAt(m, -1).visible[1]],
+    [0, 0]
+  )
+  // The window’s model is not written into.
+  assert.equal(m.actors.length, 6)
+  assert.deepEqual(
+    m.events.filter((e) => e.kind === 'read').map((e) => m.actors[e.actor].name),
+    ['alpha', 'beta', 'alpha', 'beta']
+  )
+  assert.equal(agentModel(null, 'alpha'), null)
+  assert.deepEqual(agentChoices(null), [])
 })
