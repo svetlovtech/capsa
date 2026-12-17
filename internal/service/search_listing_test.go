@@ -175,6 +175,53 @@ func TestSearchHitCarriesTheListingKeys(t *testing.T) {
 	assert.Equal(t, 2, counter.counts)
 }
 
+// The query's terms are read once a search, never again for a line of a hit: a page of hits — one of them
+// with many lines before the one that holds a term — tokenizes the query once, counted through the seam, and
+// every snippet is what Snippet answers under those terms.
+func TestASearchReadsItsQuerysTermsOnce(t *testing.T) {
+	calls := 0
+	read := queryTermsOf
+	queryTermsOf = func(q string) map[string]struct{} {
+		calls++
+		return read(q)
+	}
+	t.Cleanup(func() { queryTermsOf = read })
+
+	svc := listingService(t, teststore.Store(t))
+	seedListing(t, svc)
+	lines := make([]string, 0, 61)
+	for i := range 60 {
+		lines = append(lines, fmt.Sprintf("Nothing of the query here, line %02d.", i))
+	}
+	lines = append(lines, listingQuery+" at the end.")
+	writer := token(t, svc, store.ScopeWrite)
+	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/long", "---\ntype: Note\ntitle: Long\n---\n# Long\n\n"+strings.Join(lines, "\n")+"\n")
+	require.NoError(t, err)
+	reader := token(t, svc, store.ScopeRead)
+
+	res, err := svc.Search(t.Context(), reader, &Query{Text: listingQuery, Bundle: "kb", Mode: ModeVector})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 4)
+	assert.Equal(t, 1, calls, "one tokenization of the query serves every hit of the page and every line of a hit")
+	for _, h := range res.Hits {
+		assert.Equal(t, Snippet(h.Text, listingQuery), h.Snippet, "%s: the snippet is the same as under a terms map of its own", h.Path)
+	}
+	assert.Equal(t, listingQuery+" at the end.", hitByPath(res.Hits)["notes/long"].Snippet, "the last line of a long chunk is found under the same map")
+
+	_, err = svc.Search(t.Context(), reader, &Query{Text: listingQuery, Bundle: "kb", Mode: ModeVector, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls, "once a search")
+}
+
+// hitByPath is a page's hits by their path.
+func hitByPath(hits []Hit) map[string]Hit {
+	out := make(map[string]Hit, len(hits))
+	for _, h := range hits {
+		out[h.Path] = h
+	}
+	return out
+}
+
 // A read of the listing that fails ends the search, as a read of the chunks would: neither read is skipped in
 // silence, and no hit is answered without its keys.
 func TestSearchFailsWhenItsListingCannotBeRead(t *testing.T) {

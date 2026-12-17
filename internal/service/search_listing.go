@@ -24,18 +24,25 @@ const headShort = 80
 // ellipsis ends a snippet that was cut.
 const ellipsis = "…"
 
+// queryTermsOf reads a search's query as the snippet reads its terms: once a search, for the snippet of
+// every hit of its page. A variable: a test counts its calls.
+var queryTermsOf = termsOf
+
 // Snippet is one or two lines of a chunk's text about a query: the first line that holds a term of the query — a term
 // as the word search's tokeniser reads it, a run of letters and digits in either's case —; when no line holds one (a
 // vector hit, a question in another language), the first line and, while that is short, the second. Blank lines are
 // not lines; runs of spaces are one; the line is cut at a word boundary before SnippetMaxRunes characters and ends
 // with an ellipsis when it was cut. An empty text answers an empty snippet.
-func Snippet(text, query string) string {
+func Snippet(text, query string) string { return snippetOf(text, termsOf(query)) }
+
+// snippetOf is Snippet under the query's terms, read once for a search's page.
+func snippetOf(text string, terms map[string]struct{}) string {
 	lines := snippetLines(text)
 	if len(lines) == 0 {
 		return ""
 	}
 	for _, line := range lines {
-		if holdsTerm(line, termsOf(query)) {
+		if holdsTerm(line, terms) {
 			return clipLine(line)
 		}
 	}
@@ -112,8 +119,9 @@ func ClipSnippet(line string, n int) string {
 // A read that fails ends the search, as a read of the chunks would; a concept a read does not answer keeps the keys
 // empty — a concept in the trash, taken between the search and the read.
 func (s *Service) listing(ctx context.Context, st *searchState, res *Result, text string) error {
+	terms := queryTermsOf(text)
 	for i := range res.Hits {
-		res.Hits[i].Snippet = Snippet(res.Hits[i].Text, text)
+		res.Hits[i].Snippet = snippetOf(res.Hits[i].Text, terms)
 		if res.Hits[i].Tags == nil {
 			res.Hits[i].Tags = []string{} // a hit's tags are an array, empty when the concept has none
 		}
