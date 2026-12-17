@@ -1372,12 +1372,17 @@ page's thread and nothing is painted at rest.
   event of another walk comes on stage; an event of no walk, or one before the
   first search of its walk, has none, and at the end of the window the last
   search's card stays beside the summary. The head is the ask — the whole text,
-  two lines at the most —, the mode's word, «N answered», the actor and the
-  time; under it the documents the search was answered with, in their order: the
+  cut at two lines with an ellipsis —, and under it a line of its own: the
+  mode's word, «N answered», the actor and the time, a time never broken in
+  two; under them the documents the search was answered with, in their order: the
   rank, the title from the link graph (the last segment of the path for a
   concept without one) and the path as its id, in segments as the Journal draws
-  it, the row a link to the concept in Browse. «fetched» marks a document the
-  same walk read after the search, as that read lands. A concept the link graph
+  it; the row is a link to the concept in Browse for a document the link graph
+  holds that is not deleted, and a row without a link for any other. «fetched»
+  marks a document the same walk read after the search — by its star, or by its
+  path when the graph does not hold it — as that read lands: the mark is the
+  read's landing and never the frame's count, so a read whose beam is in flight
+  marks nothing. A concept the link graph
   does not hold — gone, or left out of a truncated graph — is a row of its path
   alone, marked, and links nothing; a ghost is marked deleted. The list is
   bounded to its first twenty hits, «+N more» after them; at 390 the card is the
