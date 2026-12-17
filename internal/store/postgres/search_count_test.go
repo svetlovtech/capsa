@@ -234,26 +234,28 @@ func TestWhatTheCountReads(t *testing.T) {
 	qv, bundle := filteredChunks(t, s, 200)
 	f := &store.Filter{EmbeddingModel: "fake", BundleID: bundle, Type: "Rare"}
 	extraChunk(t, db, bundle, "kb", "notes/waiting", "Rare", nil, "", true)
-	kept, err := s.vectorCountStatement(f, nil).count(ctx, s.db)
-	require.NoError(t, err)
-	require.Equal(t, int64(4), kept, "a chunk with no vector is not counted")
 	hits, err := s.SearchVector(ctx, qv, f, 100)
 	require.NoError(t, err)
 	require.Len(t, hits, 4, "four are ranked and four are answered")
 	require.Equal(t, [3]int64{1, 1, 0}, seen.read(), "the index and the count: nothing more runs")
-	extraChunk(t, db, bundle, "kb", "notes/other-width", "Rare", []float32{1, 0, 0}, "fake", false)
-	kept, err = s.vectorCountStatement(f, nil).count(ctx, s.db)
+	kept, err := s.vectorCountStatement(f, nil).count(ctx, s.db)
 	require.NoError(t, err)
-	require.Equal(t, int64(5), kept, "a chunk of another width is counted: its width is not read")
+	require.Equal(t, int64(4), kept, "a chunk with no vector is not counted")
+
+	extraChunk(t, db, bundle, "kb", "notes/other-width", "Rare", []float32{1, 0, 0}, "fake", false)
 	hits, err = s.SearchVector(ctx, qv, f, 100)
 	require.NoError(t, err)
 	require.Len(t, hits, 4, "the exact statement answers without the chunk of another width")
 	for _, h := range hits {
 		require.NotEqual(t, "notes/other-width", h.Path)
 	}
-	require.Equal(t, [3]int64{2, 2, 1}, seen.read(), "the index, the count and the exact statement")
+	require.Equal(t, [3]int64{2, 3, 1}, seen.read(), "the index, the count and the exact statement; the third count is the test's own, of the block before")
+	kept, err = s.vectorCountStatement(f, nil).count(ctx, s.db)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), kept, "a chunk of another width is counted: its width is not read")
+
 	hits, err = s.SearchVector(ctx, qv, &store.Filter{EmbeddingModel: "fake", BundleID: bundle}, 100)
 	require.NoError(t, err)
 	require.Len(t, hits, 100, "a full answer")
-	require.Equal(t, [3]int64{3, 2, 1}, seen.read(), "a full answer is the index statement alone")
+	require.Equal(t, [3]int64{3, 4, 1}, seen.read(), "a full answer is the index statement alone: the counts but two are the test's own")
 }

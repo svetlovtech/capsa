@@ -24,12 +24,15 @@ func (s *Store) countWithWidth(f *store.Filter) *stmt {
 	return q
 }
 
+// standLimit is the limit every statement of the stand asks for.
+const standLimit = 100
+
 // exactFromConcepts is the exact statement read from the concepts: the concepts the filter keeps, as a materialized
-// CTE, then their chunks — a vector stands, is as wide and was made by the model — the distance, the order and the
-// limit. A measure's form, not the store's: it is better under a filter that keeps a thousand of fifty thousand and
+// CTE, then their chunks — a vector stands, is as wide and was made by the model — the distance, the order and
+// standLimit. A measure's form, not the store's: it is better under a filter that keeps a thousand of fifty thousand and
 // worse under no filter, which reads every concept by its key where one sequential scan passes them (2026-12-17,
 // docs/postgresql.md). It stands beside countWithWidth so both figures can be read again.
-func (s *Store) exactFromConcepts(query []float32, f *store.Filter, limit int) *stmt {
+func (s *Store) exactFromConcepts(query []float32, f *store.Filter) *stmt {
 	kept := &stmt{sql: `SELECT c.id FROM concepts c JOIN bundles b ON b.id = c.bundle_id WHERE c.deleted_at IS NULL`}
 	kept.filter(f, nil)
 	q := &stmt{args: slices.Clone(kept.args)}
@@ -40,7 +43,7 @@ func (s *Store) exactFromConcepts(query []float32, f *store.Filter, limit int) *
 	if s.dim == store.FirstVectorDim {
 		q.add(` OR k.embedding_model IS NULL`)
 	}
-	q.add(`) ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
+	q.add(`) ORDER BY ` + distance + ` LIMIT ` + strconv.Itoa(standLimit))
 	return q
 }
 
@@ -104,7 +107,7 @@ func TestAShortAnswerByTheFilterTimed(t *testing.T) {
 			answered["exact"] = len(hits)
 		})
 		m50, m95 := timed(t, 100, func() {
-			hits, err := s.exactFromConcepts(qv, f, 100).hits(ctx, tx, "probe")
+			hits, err := s.exactFromConcepts(qv, f).hits(ctx, tx, "probe")
 			require.NoError(t, err)
 			answered["from concepts"] = len(hits)
 		})
@@ -116,7 +119,7 @@ func TestAShortAnswerByTheFilterTimed(t *testing.T) {
 			q    *stmt
 		}{
 			{"count", s.vectorCountStatement(f, nil)},
-			{"exact statement from the concepts", s.exactFromConcepts(qv, f, 100)},
+			{"exact statement from the concepts", s.exactFromConcepts(qv, f)},
 		} {
 			plan, err := explain(ctx, tx, statement.q)
 			require.NoError(t, err)
@@ -137,10 +140,10 @@ func TestAShortAnswerByTheFilterTimed(t *testing.T) {
 
 // The count and the exact statement on the largest base a direct insert makes in a minute: fifty thousand chunks
 // of the fake's vectors, the vector index built in bulk behind them. The count with the width and without, the
-// exact statement from the chunks and from the concepts — ten asks each, under three filters: the bundle alone, a
-// type and a where that keep a thousand each — then the index statement alone and the whole search through the
-// store. Logged, with the plans' first lines: a person reads whether a bound is wanted. Nothing is asserted but
-// the counts.
+// exact statement from the chunks and from the concepts — thirty asks of the index statement and of the count, ten
+// of the rest, under three filters: the bundle alone, a type and a where that keep a thousand each — and a hundred
+// asks through the store, so the suite's time stays bounded. Logged, with the plans' first lines: a person reads
+// whether a bound is wanted. Nothing is asserted but the counts.
 func TestTheCountAndTheExactStatementOnALargeBase(t *testing.T) {
 	s, db := opened(t)
 	ctx := t.Context()
@@ -166,7 +169,7 @@ func TestTheCountAndTheExactStatementOnALargeBase(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, wide, kept, "%s: the width leaves the count where it stands", name)
 		answered := map[string]int{}
-		i50, i95 := timed(t, 100, func() {
+		i50, i95 := timed(t, 30, func() {
 			hits, err := s.vectorStatement(qv, f, nil, 100).hits(ctx, tx, "probe")
 			require.NoError(t, err)
 			answered["index"] = len(hits)
@@ -175,7 +178,7 @@ func TestTheCountAndTheExactStatementOnALargeBase(t *testing.T) {
 			_, err := s.countWithWidth(f).count(ctx, tx)
 			require.NoError(t, err)
 		})
-		c50, c95 := timed(t, 100, func() {
+		c50, c95 := timed(t, 30, func() {
 			_, err := s.vectorCountStatement(f, nil).count(ctx, tx)
 			require.NoError(t, err)
 		})
@@ -184,8 +187,8 @@ func TestTheCountAndTheExactStatementOnALargeBase(t *testing.T) {
 			require.NoError(t, err)
 			answered["exact"] = len(hits)
 		})
-		m50, m95 := timed(t, 100, func() {
-			hits, err := s.exactFromConcepts(qv, f, 100).hits(ctx, tx, "probe")
+		m50, m95 := timed(t, 30, func() {
+			hits, err := s.exactFromConcepts(qv, f).hits(ctx, tx, "probe")
 			require.NoError(t, err)
 			answered["from concepts"] = len(hits)
 		})
@@ -197,7 +200,7 @@ func TestTheCountAndTheExactStatementOnALargeBase(t *testing.T) {
 			q    *stmt
 		}{
 			{"count", s.vectorCountStatement(f, nil)},
-			{"exact statement from the concepts", s.exactFromConcepts(qv, f, 100)},
+			{"exact statement from the concepts", s.exactFromConcepts(qv, f)},
 		} {
 			plan, err := explain(ctx, tx, statement.q)
 			require.NoError(t, err)
@@ -207,7 +210,7 @@ func TestTheCountAndTheExactStatementOnALargeBase(t *testing.T) {
 	require.NoError(t, tx.Rollback())
 	for _, name := range []string{"bundle", "type", "where"} {
 		answered := 0
-		s50, s95 := timed(t, 300, func() {
+		s50, s95 := timed(t, 100, func() {
 			hits, err := s.SearchVector(ctx, qv, shortAnswerFilters(bundle)[name], 100)
 			require.NoError(t, err)
 			answered = len(hits)
