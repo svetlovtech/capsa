@@ -625,7 +625,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
 		Door: service.DoorMCP, Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
-		IncludeNotCurrent: in.IncludeDeprecated, Limit: in.Limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
+		IncludeNotCurrent: in.IncludeDeprecated, Limit: searchLimit(in.Limit), PathPrefix: in.PathPrefix, Stale: in.Stale,
 		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
 		Where: in.Where,
 	})
@@ -637,6 +637,19 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
 	return nil, out, nil
+}
+
+// searchDefaultLimit is how many hits memory_search answers with no limit: the tool's own default. A
+// search answers a listing, so twenty cost what eight passages did; the service's default is the HTTP
+// doors' and capsa eval names its own, and neither moves with this.
+const searchDefaultLimit = 20
+
+// searchLimit is the limit the service is asked with: the one given, or the tool's default when none is.
+func searchLimit(given int) int {
+	if given == 0 {
+		return searchDefaultLimit
+	}
+	return given
 }
 
 // SearchAnswer is a search's answer as memory_search shapes it, before the
