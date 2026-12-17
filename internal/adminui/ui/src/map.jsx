@@ -530,6 +530,7 @@ function StarMap({ slug }) {
   const queryRef = useRef(query)
   const findRef = useRef(null)
   const flight = useRef(null) // a star to fly to when the graph comes to rest
+  const pathFlight = useRef(null) // a path's stars to frame when the graph comes to rest
   const phaseAt = useRef(null)
   const focused = useRef(undefined) // the constellation the scene lights
   constellationRef.current = constellation
@@ -717,6 +718,11 @@ function StarMap({ slug }) {
               flight.current = null
               flyTo(path)
             }
+            // A path read from the address frames its stars then, the same way.
+            if (at === 'rest' && pathFlight.current) {
+              scene.current?.frame?.(pathFlight.current)
+              pathFlight.current = null
+            }
           },
           progress: (f) => {
             if (progressRef.current) progressRef.current.textContent = `${Math.min(99, Math.round(100 * f))} %`
@@ -760,6 +766,7 @@ function StarMap({ slug }) {
       setTurn({ pressed: false, can: false })
       focused.current = undefined
       flight.current = null
+      pathFlight.current = null
       phaseAt.current = null
     }
   }, [drawn, three, nodes, ends])
@@ -778,7 +785,11 @@ function StarMap({ slug }) {
       // motion is reduced.
       focused.current = key
       scene.current.focus?.(now.path ? now.path.stars : now.constellation ? [...now.constellation.stars] : null)
-      if (now.path && !now.calm && phaseAt.current === 'rest') scene.current?.frame?.(now.path.stars)
+      if (now.path && !now.calm) {
+        // A graph still assembling takes the flight at its rest.
+        if (phaseAt.current === 'rest') scene.current?.frame?.(now.path.stars)
+        else pathFlight.current = now.path.stars
+      }
     }
   })
   // An input anywhere on the stage — a pointer down or a key on a control
