@@ -380,6 +380,15 @@ func (v dated) under(n *yaml.Node) dated {
 // field is the value of key k under a mapping.
 func (v dated) field(k string) dated { return v.under(sub(v.node, k)) }
 
+// line is the file line a value is read on: the first alias met on the way to it, else the node's own; fallback
+// when there is neither.
+func (v dated) line(d *fileDoc, fallback int) int {
+	if v.alias != 0 {
+		return v.alias
+	}
+	return nodeLine(d, v.node, fallback)
+}
+
 // entries lists the entries of a list value, each under v.
 func (v dated) entries() []dated {
 	ns := items(v.node)
@@ -401,11 +410,7 @@ func (l *linter) recordDate(d *fileDoc, field, section string, v dated) {
 	if !ok || !laterThanNow(t, n.Value, l.now) {
 		return
 	}
-	line := v.alias
-	if line == 0 {
-		line = d.fileLine(n)
-	}
-	l.emitf("OKF-W025", d.path, line, "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (%s)", field, n.Value, l.now.Format("2006-01-02"), section)
+	l.emitf("OKF-W025", d.path, v.line(d, 0), "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (%s)", field, n.Value, l.now.Format("2006-01-02"), section)
 }
 
 // laterThanNow tells whether a date of record is later than now. A date-time is an instant. A full-date is a day that the

@@ -967,3 +967,27 @@ func TestLintPublicCorpusConformant(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, rep.Errors, "conformant")
 }
+
+// OKF-W002 reads a timestamp through a YAML alias as OKF-W025 does: the value the alias stands for is judged, and
+// the finding is on the alias-use line — the list's for an entry of a list reached through one.
+func TestLintTimestampThroughAlias(t *testing.T) {
+	const head = "type: Fact\ntitle: A dated fact\ndescription: When it was made.\n"
+	const bad, good = "June the first", "2020-01-01T00:00:00Z"
+	const said = " is not an RFC 3339 date-time with an offset (2026-06-30T14:00:00Z), nor a full-date (2026-06-30); capsa reads it as absent (§5)"
+	body := "# A dated fact\n\nWhen it was made.\n"
+	t.Run("an event through an alias: on the alias's line", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  shape: &shape { by: human:bob, at: " + bad + " }\ngenerated: *shape\n"
+		assert.Equal(t, []string{"7: generated.at" + said}, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+	t.Run("a list through an alias: each entry on the list's alias line", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  events: &events\n    - { by: human:bob, at: " + bad + " }\n    - { by: human:bob, at: " + good + " }\n" +
+			"  list: &list\n    - { id: s1, resource: /a.md, last_modified: " + bad + " }\nverified: *events\nsources: *list\n"
+		assert.Equal(t, []string{"11: verified[0].at" + said, "12: sources[0].last_modified" + said}, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+	t.Run("an alias to a well-formed one is not reported", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  shape: &shape { by: human:bob, at: &when " + good + " }\ngenerated: *shape\n" +
+			"verified:\n  - { by: human:bob, at: *when }\nsources:\n  - { id: s1, resource: /a.md, last_modified: *when }\n"
+		assert.Empty(t, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+}
+
