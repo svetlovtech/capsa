@@ -659,7 +659,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 60)
+	require.Len(t, rules, 61)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)
@@ -1123,7 +1123,13 @@ func TestLintURLUnreachable(t *testing.T) {
 		assert.Empty(t, urlFindings(t, b, nil))
 		rep, err := LintBundle(b, LintOptions{})
 		require.NoError(t, err)
-		assert.Empty(t, rep.Warnings, "no URL was asked, so no warning of one")
+		var asked int
+		for _, f := range rep.Findings {
+			if f.Rule == RuleURL {
+				asked++
+			}
+		}
+		assert.Zero(t, asked, "no URL was asked, so no warning of one")
 		assert.Equal(t, hits, srv.hits.Load())
 	})
 }
