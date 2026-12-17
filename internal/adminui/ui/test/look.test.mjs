@@ -282,6 +282,13 @@ test('the tour’s caption keeps its counts under a long title: the title is cut
   assert.match(source('map.jsx'), /<p className="graph-caption" role="status">\s*<strong>\{stop\.title\}<\/strong> — \{stop\.line\}\s*<\/p>/, 'the counts follow the title as text of their own')
 })
 
+test('the legend’s key of a path is the accent’s dot: its rule stands after .map-key, whose ink won when it stood before', () => {
+  const css = source('map.css')
+  assert.match(rule(css, '.map-key-path'), /background: var\(--color-accent\)/)
+  assert.ok(css.indexOf('\n.map-key-path {') > css.indexOf('\n.map-key {'), 'after the key’s own rule, of the same weight')
+  assert.match(source('map.jsx'), /<span className="map-key map-key-path" aria-hidden="true" \/>/, 'the key is a .map-key with the path’s class beside')
+})
+
 test('«Turn» is disabled where the galaxy would not turn, and disabled it takes no hover colour', () => {
   const css = source('map.css')
   const disabled = rule(css, '.graph-controls button:disabled')

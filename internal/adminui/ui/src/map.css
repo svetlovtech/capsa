@@ -154,9 +154,6 @@
   color: var(--color-muted);
   cursor: default;
 }
-.map-key-path {
-  background: var(--color-accent);
-}
 /* Back and Forward: the trail of the stars opened in turn. */
 .map-trail {
   display: flex;
@@ -218,6 +215,12 @@
   border-radius: var(--radius-pill);
   background: var(--color-fg);
   vertical-align: -1px;
+}
+
+/* The path between two stars, as the flat Map lights it: the accent's dot.
+   The rule stands after .map-key, whose ink won when it stood before. */
+.map-key-path {
+  background: var(--color-accent);
 }
 
 /* A constellation: a haze at the sky's hue on the canvas, named in the legend
