@@ -69,8 +69,9 @@ func FuzzParseConcept(f *testing.F) {
 		if c.ID != id || c.Dir != dir || c.Type == "" || c.Type != strings.TrimSpace(c.Type) {
 			t.Fatalf("a parsed concept lost what it was given: id %q, dir %q, type %q", c.ID, c.Dir, c.Type)
 		}
-		// The body is the file's own text after the block, a tail of it, with the byte order mark and CRLF normalised.
-		text := strings.ReplaceAll(strings.TrimPrefix(string(content), "\ufeff"), "\r\n", "\n")
+		// The body is the file's own text after the block, a tail of it, with the byte order mark stripped and every
+		// line end a line feed — a CRLF and a lone return, as the parser reads them.
+		text := normaliseLineEnds(strings.TrimPrefix(string(content), "\ufeff"))
 		if !strings.HasSuffix(text, c.Body) {
 			t.Fatalf("the body is not a tail of the file: %d bytes of %d", len(c.Body), len(text))
 		}
