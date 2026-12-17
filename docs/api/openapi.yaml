@@ -1555,6 +1555,18 @@ paths:
                           type: number
                         version:
                           type: integer
+                        snippet:
+                          type: string
+                        links:
+                          type: integer
+                        tags:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                        updated:
+                          type: string
                   low_confidence:
                     type: boolean
                   fallback_reason:

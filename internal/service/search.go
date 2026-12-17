@@ -119,6 +119,17 @@ type Hit struct {
 	Text        string  `json:"text"`
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
+	// Snippet is one or two lines of the chunk about the match, made of the chunk's text by no model
+	// (Snippet); empty when the chunk is. The key is always in a hit, as links, tags and updated are.
+	Snippet string `json:"snippet"`
+	// Links is how many links the concept has in the link graph, both ways: 0 when it has none.
+	Links int `json:"links"`
+	// Tags is the concept's tags as its file names them; an empty list when it has none — never nil in an
+	// answer, so the key is an array.
+	Tags []string `json:"tags"`
+	// Updated is the time of the concept's last change, RFC 3339 — the figure memory_list and the change feed
+	// answer.
+	Updated string `json:"updated"`
 	// Ord is the chunk's place in its concept, from 0; Source is the leg that placed the hit ("vector" or
 	// "word"); SearchScore is the source's score before a reranker ordered the hits. The admin route's alone.
 	Ord         int      `json:"-"`
@@ -229,6 +240,9 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	s.rerankStage(ctx, text, &st, q, limit)
 	st.order(text, limit)
 	res := s.hitsView(&st, start)
+	if err := s.listing(ctx, &st, res, text); err != nil {
+		return nil, err
+	}
 	res.QueryRunes = cutFrom
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, &st, len(res.Hits), res.LowConfidence, start)
