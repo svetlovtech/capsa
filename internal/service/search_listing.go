@@ -36,15 +36,15 @@ func Snippet(text, query string) string {
 	}
 	for _, line := range lines {
 		if holdsTerm(line, termsOf(query)) {
-			return clipSnippet(line)
+			return clipLine(line)
 		}
 	}
 	// No line holds a term — a vector hit, a question in another language: the head answers, two lines while the
 	// first is short.
 	if len(lines) > 1 && utf8.RuneCountInString(lines[0]) < headShort {
-		return clipSnippet(lines[0] + "\n" + lines[1])
+		return clipLine(lines[0] + "\n" + lines[1])
 	}
-	return clipSnippet(lines[0])
+	return clipLine(lines[0])
 }
 
 // snippetLines is a text as the snippet reads its lines: the ends of a line as a file writes them (LF, CRLF, a lone
@@ -83,8 +83,8 @@ func holdsTerm(line string, terms map[string]struct{}) bool {
 	return false
 }
 
-// clipSnippet is a line within SnippetMaxRunes characters (ClipSnippet).
-func clipSnippet(line string) string { return ClipSnippet(line, SnippetMaxRunes) }
+// clipLine is a line within SnippetMaxRunes characters (ClipSnippet).
+func clipLine(line string) string { return ClipSnippet(line, SnippetMaxRunes) }
 
 // ClipSnippet is a line within n characters: whole when it fits, else its beginning to the last word boundary
 // before the bound, the ellipsis in the bound's place — never a character in two. n of one is the ellipsis alone,
