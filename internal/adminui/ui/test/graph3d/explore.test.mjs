@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MATCHES, PATH_HOPS, alightOf, hazeOf, keptPlace, lightAt, lightOf, matchesOf, newTrail, pathOf, placeSearch, prunedPlace, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
+import { MATCHES, PATH_HOPS, alightOf, hazeOf, keptPlace, lightAt, lightOf, matchesOf, missedTo, newTrail, pathOf, placeSearch, prunedPlace, readPlace, reach, searchOf, trailBack, trailForward, trailPush } from '../../src/graph3d/explore.js'
 import { chance } from './graphs.js'
 
 const star = (path, title, links = 0, type = 'Concept') => ({ path, title, type, links_in: links, links_out: 0 })
@@ -232,4 +232,12 @@ test('a thousand pairs over five thousand stars are answered, the worst time pri
     lengths.set(p.stars.length - 1, (lengths.get(p.stars.length - 1) || 0) + 1)
   }
   console.log(`node ${process.version}; the worst of a thousand pairs ${worst.toFixed(2)} ms; ${none} not reached within ${PATH_HOPS}; the hops: ${[...lengths].sort((a, b) => a[0] - b[0]).map(([h, c]) => `${h}:${c}`).join(' ')}`)
+})
+
+test('the second star a pruning drops is kept for the caption, a star drawn is no miss', () => {
+  const base = [{ path: 'a' }, { path: 'b' }]
+  assert.equal(missedTo({ star: 'a', to: 'gone' }, base), 'gone')
+  assert.equal(missedTo({ star: 'a', to: 'b' }, base), null, 'a star the map draws')
+  assert.equal(missedTo({ star: 'a' }, base), null, 'no second star asked')
+  assert.equal(missedTo({ star: '', to: 'gone' }, base), 'gone', 'named whatever star is opened; the caption asks one')
 })

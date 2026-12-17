@@ -229,6 +229,14 @@ export function keptPlace(place, paths) {
 // asked from no opened star opens the star chosen for it. The page asks with
 // the base's stars — on load, when the graph comes or changes, and on
 // popstate, where the address is read again and the graph does not change.
+// missedTo is the second star a pruning drops: the path the address named
+// and the map does not draw. The address drops it, as it drops every star it
+// does not draw; the page keeps it for the caption, which says that no path
+// was walked. Null when the pruning dropped no second star.
+export function missedTo(place, nodes) {
+  return place.to && !nodes.some((n) => n.path === place.to) ? place.to : null
+}
+
 export function prunedPlace(place, nodes) {
   const drawn = (path) => nodes.some((n) => n.path === path)
   let star = place.star && !drawn(place.star) ? '' : place.star

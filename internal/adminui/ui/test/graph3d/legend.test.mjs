@@ -150,4 +150,9 @@ test('the caption of a path counts the hops when it is found and never says «no
     'the map cut: said beside the bound',
   )
   assert.notEqual(pathSaid(false, { bound: 8, truncated: true, drawn: 2000, total: 3000 }), 'No path', 'never «no path» alone')
+  assert.equal(
+    pathSaid(false, { bound: 8, undrawn: true, truncated: true, drawn: 2000, total: 5183 }),
+    'No path within 8 hops — the second star is not among the stars the map draws',
+    'a second star the map does not draw is named, before the cut',
+  )
 })

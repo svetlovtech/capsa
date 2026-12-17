@@ -25,7 +25,7 @@ import { Failure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
-import { HOPS, PATH_HOPS, alightOf, lightOf, matchesOf, newTrail, pathOf, placeSearch, prunedPlace, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
+import { HOPS, PATH_HOPS, alightOf, lightOf, matchesOf, missedTo, newTrail, pathOf, placeSearch, prunedPlace, reach, readPlace, searchOf, trailBack, trailForward, trailPush } from './graph3d/explore.js'
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { communitiesOf } from './graph3d/communities.js'
 import { captionOf, hubsOf, listOf, maskOf, matchOf, pathSaid, saidOf, sentences } from './graph3d/legend.js' // the kinds the legend keeps pressed, the hubs and the constellations it lists
@@ -540,6 +540,11 @@ function StarMap({ slug }) {
   // ref, for the popstate reader, which must ask of the graph as it stands.
   const pruned = useRef((place) => place)
   pruned.current = (place) => (g ? prunedPlace(place, nodes) : place)
+  // missed is the second star of a path the address named and the map does not
+  // draw: the address drops it, as it drops every star it does not draw, and
+  // the caption says so — no path was walked — until the path is asked again
+  // or cleared.
+  const [missed, setMissed] = useState(null)
   const trailRef = useRef(trail)
   const constellationRef = useRef(constellation)
   const queryRef = useRef(query)
@@ -834,6 +839,7 @@ function StarMap({ slug }) {
       const before = placeRef.current.star
       const read = readPlace(window.location.search)
       const next = pruned.current(read)
+      setMissed(next === read ? null : missedTo(read, nodes))
       if (next === read) {
         placeRef.current = next
         setPlace(next)
@@ -855,7 +861,10 @@ function StarMap({ slug }) {
     if (!g) return
     const here = placeRef.current
     const next = prunedPlace(here, nodes)
-    if (next !== here) writePlace(next)
+    if (next !== here) {
+      setMissed(missedTo(here, nodes))
+      writePlace(next)
+    }
   }, [g, nodes])
   // `/` focuses the finder when no field has the focus; Esc clears the choice
   // — a constellation, then the hops — then the query, then the kinds. The
@@ -1169,11 +1178,13 @@ function StarMap({ slug }) {
       return
     }
     scene.current?.input?.()
+    setMissed(null)
     writePlace({ to: nodes[i].path === placeRef.current.star ? '' : nodes[i].path })
   }
   // clearPath is the path's end: the second star leaves the address.
   const clearPath = () => {
     scene.current?.input?.()
+    setMissed(null)
     writePlace({ to: '' })
   }
   // The «Path to» keys: the arrows move the choice, Enter takes it, Esc
@@ -1457,7 +1468,7 @@ function StarMap({ slug }) {
             {g.tasks > 0 ? ` · ${g.tasks} tasks are on the Board, not here` : ''}
             {g.truncated ? ` · the ${nodes.length} most linked of ${g.total}: ${g.left_out} are left out, links outside the view are counted below` : ''}
           </p>
-          {asked && (
+          {(asked || (missed && selectedIndex >= 0 && !showNear)) && (
             <div className="map-path" role="status">
               {lit ? (
                 <>
@@ -1483,14 +1494,19 @@ function StarMap({ slug }) {
                 </>
               ) : (
                 <span>
-                  {pathSaid(false, { bound: PATH_HOPS, truncated: Boolean(g.truncated), drawn: nodes.length, total: g.total })} from{' '}
+                  {pathSaid(false, { bound: PATH_HOPS, truncated: Boolean(g.truncated), drawn: nodes.length, total: g.total, undrawn: Boolean(missed) })} from{' '}
                   <button type="button" className={hopClass(star)} onClick={() => openStar(star.path)}>
                     {hopSaid(star)}
                   </button>{' '}
                   to{' '}
-                  <button type="button" className={hopClass(nodes[toIndex])} onClick={() => openStar(nodes[toIndex].path)}>
-                    {hopSaid(nodes[toIndex])}
-                  </button>{' '}
+                  {missed ? (
+                    // A star the map does not draw is named by its path alone: it opens nothing.
+                    <span className="map-path-hop is-path">{missed}</span>
+                  ) : (
+                    <button type="button" className={hopClass(nodes[toIndex])} onClick={() => openStar(nodes[toIndex].path)}>
+                      {hopSaid(nodes[toIndex])}
+                    </button>
+                  )}{' '}
                   along the links ·{' '}
                   <button type="button" className="map-path-hop" onClick={clearPath}>
                     clear
