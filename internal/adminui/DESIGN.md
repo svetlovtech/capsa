@@ -1023,6 +1023,21 @@ take the same rule. A star drawn dim is named by no label — the opened star
 alone is named whatever dims it, after Back as after Forward. The flat Map
 takes the same masks — the search, the hops, a constellation — and its view
 does not move: the flight is the 3D view's.
+**Two stars chosen give the shortest path between them.** `Path to` beside
+the finder lists the stars drawn as the finder does, and its choice stands in
+the address as `to`, beside `star`: the path survives a reload and is shared
+as every place is. The path is the shortest along the links the page holds —
+breadth-first, each line walked both ways, a tie in the order of the lines —
+looked for within eight hops (`PATH_HOPS`). A path found is named «N hops,
+within 8»; one not found «No path within 8 hops», never «no path», for the map
+may be cut and the bound ends the walk — with the map cut, the caption says
+so. Its stars and its lines are lit whole, as a constellation chosen lights
+its stars, and the rest is at a tenth: in 3D by the focus a constellation
+takes, flying to its stars unless motion is reduced; on the flat Map with its
+lines and its second end's ring in the accent. A caption under the canvas
+counts the hops and names each of its stars as a link that opens it. Near
+edges are not links: under Near no path is walked, and the control says so.
+The bound is eight at first, and it moves only by a measurement written here.
 **The finder lists, the trail walks, the address remembers.** `Find` keeps
 dimming the stars that do not match and lists up to eight under the box, the
 title and the path, the most linked first, ties in path order: ↑ and ↓ move
