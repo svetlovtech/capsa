@@ -293,11 +293,12 @@ func TestLintUsage(t *testing.T) {
 }
 
 // lintRules is the count of the linter's registry, as its documents name it.
-const lintRules = 60
+const lintRules = 61
 
-// lintRulesRead are rules of the registry — a date of record in the future, two headings of one body alike and a
-// document too long — that every format is read for beside the count: an entry is compared with the registry's own.
-var lintRulesRead = []string{"OKF-W025", "OKF-W026", "CAPSA-I019"}
+// lintRulesRead are rules of the registry — a date of record in the future, two headings of one body alike, a
+// document too long and personal data in a line — that every format is read for beside the count: an entry is
+// compared with the registry's own.
+var lintRulesRead = []string{"OKF-W025", "OKF-W026", "CAPSA-I019", "CAPSA-W011"}
 
 func registryRule(t *testing.T, id string) okf.Rule {
 	t.Helper()
