@@ -84,6 +84,7 @@ func TestTheIndexScanAnswersShortOverNearIdenticalVectors(t *testing.T) {
 		complete, err := s.vectorExactStatement(qv, f, nil, 200).hits(ctx, tx, "probe")
 		require.NoError(t, err)
 		require.Len(t, complete, 60)
+		t.Logf("an index made again: the index's scan answered %d of sixty, the exact statement %d", len(hits), len(complete))
 		require.NoError(t, tx.Rollback())
 		require.NoError(t, conn.Close())
 	}
