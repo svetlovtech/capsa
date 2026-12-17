@@ -828,7 +828,15 @@ candidates until the filter is satisfied, in the exact order of the distance)
 and `hnsw.max_scan_tuples = 20000` (where that scan ends, so a filter that
 keeps nothing does not walk the whole index). The score is `1 −` the cosine
 distance. The order among equal scores is set in Go: the nearest first, among
-equals the older concept, then the chunk's place.
+equals the older concept, then the chunk's place. When the index answers fewer
+rows than the limit asks, the store asks the same question once more as an
+exact scan — the distance of the column as it stands, an expression the index
+does not hold, so the chunks the filter keeps are read and sorted — and answers
+that: a full answer is one statement, the short case alone is two. The index
+can be short with nothing to filter out: its graph over near-identical vectors
+is not always whole from its entry point, and over sixty such chunks its scan
+answered 33 to 36 where two hundred were asked, whatever the width of its
+candidates (2026-12-17).
 
 The bound is of the tuples the scan visits, and the filter stands behind the
 index in the plan: when the tuples nearest the query belong to other bundles —
