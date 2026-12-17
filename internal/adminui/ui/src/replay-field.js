@@ -111,16 +111,24 @@ export const nameOf = (speed) => (speed < 1 ? `one every ${count(Math.round(1 / 
 // or its path; a search's mode in the console's words and how many it
 // answered; for a hop, the concept read and the one it is linked to) and by
 // whom (an actor's name). The time is the event's own: the page writes it.
-// Identifiers alone — a query's text is on no event, and nothing here reads
-// one. i is the event's index in the window, born the event each star is
-// born at.
+// A search says its ask: the first ASK_SAID characters of its query's text,
+// an ellipsis where it was cut — the card under the stage carries the whole.
+// i is the event's index in the window, born the event each star is born at.
 // A search's mode as the Search page names its legs: the log's `fts` is the
 // word search, and the hybrid is both legs. A reranker's suffix (`+rerank`)
 // says who ordered the answer, not a leg: the words are the base mode's.
 const MODES = { fts: 'word', word: 'word', vector: 'vector', hybrid: 'word and vector' }
-const modeOf = (mode) => {
+export const modeOf = (mode) => {
   const asWritten = String(mode || '')
   return MODES[asWritten.split('+')[0]] || asWritten
+}
+
+// ASK_SAID is how much of a search's ask the caption says; askSaid is that
+// much of a text, an ellipsis where it was cut.
+export const ASK_SAID = 40
+export const askSaid = (text) => {
+  const chars = Array.from(String(text || ''))
+  return chars.length > ASK_SAID ? `${chars.slice(0, ASK_SAID).join('')}…` : chars.join('')
 }
 export function captionOf(model, e, i) {
   const actor = e.actor >= 0 && model.actors ? model.actors[e.actor] : null
@@ -134,7 +142,11 @@ export function captionOf(model, e, i) {
     const what = named(e.star, e.path)
     return e.hop ? { verb: 'Read', what: `${what} — linked to ${named(e.hop.from, '')}`, who } : { verb: 'Asked for', what, who }
   }
-  if (e.kind === 'search') return { verb: e.refined ? 'Searched again, refined' : e.results ? 'Searched' : 'No answer', what: [modeOf(e.mode), `${e.results} answered`].filter(Boolean).join(' · '), who }
+  if (e.kind === 'search') {
+    const ask = askSaid(e.query)
+    const said = { verb: e.refined ? 'Searched again, refined' : e.results ? 'Searched' : 'No answer', what: [modeOf(e.mode), `${e.results} answered`].filter(Boolean).join(' · '), who }
+    return ask ? { ...said, ask } : said
+  }
   return { verb: e.feed || e.kind, what: e.path || '', who }
 }
 

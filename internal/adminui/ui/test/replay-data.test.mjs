@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { agentChoices, agentModel, NO_AGENT, applyEvent, buildReplay, CONSOLE, endedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, WALK_GAP, walksOf } from '../src/replay-data.js'
+import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf, agentChoices, agentModel, NO_AGENT } from '../src/replay-data.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -79,7 +79,12 @@ test('a search keeps this bundle alone, the console asks without a token, and a 
       ['agent one', 'fts', 3, [1]],
     ],
   )
-  assert.equal(JSON.stringify(m).includes('not kept'), false)
+  // A search's event keeps its query's text — for the card under the stage and the caption alone — with its row
+  // among this base's documents (a star's index, -1 for one the link graph does not hold, its path in unlinked).
+  const [second, own, agent] = searches
+  assert.deepEqual([second.query, own.query, agent.query], ['not kept', 'not kept', 'not kept'])
+  assert.deepEqual([agent.answered, agent.unlinked], [[1, -1], ['nowhere']])
+  assert.deepEqual([second.answered, second.unlinked, own.answered, own.unlinked], [[], [], [], []])
 })
 
 test('a window opens on its own day: an event before it is not played, and no star is born', () => {
@@ -242,6 +247,172 @@ test('a delete a later write of its star has outrun changes no star: the star st
   resetFrame(m, f, 2)
   assert.deepEqual([...f.written], [...frameAt(m, 2).written])
   assert.equal(f.hollow[0], 0)
+})
+
+test('the card of a search: its rows by rank, titled from the link graph or by the last segment of the path, «fetched» by a later read of the same walk alone, a hit not in the graph, and the bound of twenty', () => {
+  const at = (h) => new Date(Date.UTC(2026, 11, 6, h)).toISOString()
+  const n = (path, title, extra = {}) => ({ path, type: 'Concept', title, status: 'stable', chunks: 1, version: 1, ...extra })
+  const nodes = [n('run', 'Run it'), n('print', ''), n('gone/before', 'Was here'), n('ghost', 'A ghost', { type: GONE, ghost: true })]
+  const hit = Array.from({ length: 24 }, (_, j) => (j === 2 ? 'guide/vanished' : `guide/${nodes[j % nodes.length].path}`))
+  const when = (h, m = 0, s = 0) => new Date(Date.UTC(2026, 11, 6, h, m, s)).toISOString()
+  const q = (id, extra) => ({ id, created_at: when(6), tool: 'memory_search', query: 'an invented ask', mode: 'fts', results: 40, ...extra })
+  const read = (seq, path, token, at) => ({ seq, at, token_id: token, actor: 'api:x', kind: 'api', name: 'memory_get', bundle: 'guide', target: `guide/${path}`, status: '200', ms: 1 })
+  const graph = { nodes, links: [], truncated: false }
+  const changes = { rows: [], cut: false }
+  const tokens = [{ id: 't-agent', name: 'agent one' }, { id: 't-other', name: 'other' }]
+  // A read before the search, a read of another token after it, and two reads of this walk after it.
+  const journal = { rows: [read(1, 'run', 't-agent', when(5)), read(2, 'run', 't-other', when(6, 0, 20)), read(3, 'run', 't-agent', when(6, 0, 40)), read(4, 'print', 't-agent', when(6, 0, 50)), read(0, 'vanished', 't-agent', when(5, 0, 10)), read(5, 'vanished', 't-agent', when(6, 0, 55))], cut: false }
+  const m = buildReplay({ ...rows, graph, changes, tokens, journal, queries: { rows: [q(9, { bundle: 'id-guide', token_id: 't-agent', hits: ['other/x', ...hit] })], cut: false }, now: NOW })
+  const i = m.events.findIndex((e) => e.kind === 'search')
+  const card = askOf(m, i)
+  assert.equal(card.query, 'an invented ask')
+  assert.equal(card.results, 40)
+  assert.equal(card.more, 4, 'the first twenty of twenty-four hits')
+  const lastOf = (path) => path.split('/').pop()
+  assert.deepEqual(
+    card.rows.map((r) => [r.rank, r.title, r.path, r.missing, r.gone]),
+    hit.slice(0, ASKED).map((k, j) => {
+      const path = k.slice('guide/'.length)
+      const n = nodes.find((x) => x.path === path)
+      return [j + 1, n ? n.title || lastOf(path) : '', path, !n, Boolean(n && n.ghost)]
+    }),
+    'the rank among this base\u2019s hits, a title from the graph, the last segment for one without, a hit not in the graph marked',
+  )
+  assert.equal(card.rows.length, ASKED)
+  assert.equal(card.more, hit.length - ASKED)
+  // «fetched»: the walk's read after the search marks every row of that concept; the read before the search and the
+  // other token's read mark nothing.
+  const run = card.rows.filter((r) => r.path === 'run')
+  assert.ok(run.length > 1)
+  for (const r of run) assert.deepEqual(r.reads, [i + 2])
+  assert.deepEqual(card.rows[1].reads, [i + 3])
+  // A hit the link graph does not hold is a row without a star, and so is its read: the walk's read of it after the
+  // search finds the row by its path, and a read before the search marks nothing.
+  assert.deepEqual([card.rows[2].reads, card.rows[3].reads], [[i + 4], []])
+  assert.equal(m.events[i + 4].star, -1, 'the read of a concept the graph does not hold has no star')
+  assert.deepEqual([m.events[i + 1].path, m.events[i + 2].path, m.events[i + 3].path, m.events[i + 4].path], ['run', 'run', 'print', 'vanished'])
+})
+
+test('the search on stage is the latest search at or before the event in its walk, none for an event of no walk or before the walk\u2019s first search, and the window\u2019s last search at the end', () => {
+  const m = buildReplay({ ...rows, now: NOW })
+  const kinds = m.events.map((e) => e.kind)
+  // The events in their order: the import's row and a write, a write, the second agent's write and its search, the
+  // agent's delete, the console's search and the task's row, the agent's search.
+  assert.deepEqual(kinds, ['row', 'write', 'write', 'write', 'search', 'delete', 'search', 'row', 'search'])
+  const on = (k) => searchOnStage(m, k)
+  assert.equal(on(-1), -1, 'before the first event')
+  assert.equal(on(0), -1, 'a row of no walk')
+  assert.equal(on(1), -1, 'a write of a walk before its search')
+  assert.equal(on(3), -1, 'the second agent\u2019s write, before its search')
+  assert.equal(on(4), 4, 'the second agent\u2019s search is its own card')
+  assert.equal(on(5), -1, 'the agent\u2019s delete: a walk of no search')
+  assert.equal(on(6), 6, 'the console\u2019s search takes the place: another walk')
+  assert.equal(on(7), -1, 'the task\u2019s row is of no walk')
+  assert.equal(on(8), 8, 'the agent\u2019s search')
+  assert.equal(on(m.events.length), 8, 'at the end of the window the last search stays')
+  assert.equal(searchOnStage({ events: [], walks: [] }, 0), -1)
+})
+
+test('a «fetched» mark waits for its read to land, and at the end of the window the last search\u2019s card stays beside the summary', () => {
+  // The events of the case: a search, its read, and a task\u2019s row. The words are invented.
+  const at = (m) => new Date(Date.UTC(2026, 11, 6, 6, m)).toISOString()
+  const events = [
+    { kind: 'search', actor: 0, walk: 0, mode: 'fts', results: 1, hits: [0], answered: [0], unlinked: [], query: 'an invented ask', at: at(0) },
+    { kind: 'read', actor: 0, walk: 0, star: 0, path: 'notes/run', at: at(1) },
+    { kind: 'row', actor: -1, path: '', at: at(2) },
+  ]
+  const m = { events, nodes: [{ path: 'notes/run', title: 'Run it', version: 1 }], actors: [{ name: 'alpha' }], walks: [{ first: 0, last: 2 }], born: new Int32Array([-1]), ends: [] }
+  const ask = askOf(m, 0)
+  assert.deepEqual(ask.rows[0].reads, [1])
+  // The search lands; the read\u2019s beam is in flight; the row — of no star — lands at once.
+  const f = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  landEvent(m, f, events[0], 0, landed)
+  landEvent(m, f, events[2], 2, landed)
+  assert.equal(f.k, 1, 'the frame has taken two events: its count stands for the read by number')
+  assert.deepEqual(fetchedOf(ask, f), [false], 'and nothing is fetched: the read has not landed')
+  // The beam lands.
+  assert.equal(landEvent(m, f, events[1], 1, landed), true, 'out of order: the frame had stepped past the read')
+  assert.deepEqual(fetchedOf(ask, f), [true])
+  assert.equal(f.landings, 1)
+  // A scrub makes the frame again: after the search alone the read has not landed; after the read it has.
+  resetFrame(m, f, 0)
+  assert.deepEqual(fetchedOf(ask, f), [false])
+  resetFrame(m, f, 1)
+  assert.deepEqual(fetchedOf(ask, f), [true])
+  assert.equal(f.landings, 3)
+  // The card on stage: the row has none; at the end of the window the last search\u2019s card stays beside the summary.
+  assert.equal(searchOnStage(m, 2), -1)
+  assert.equal(searchLanded(m, 2, false), -1)
+  assert.equal(searchLanded(m, 2, true), 0)
+  assert.equal(searchLanded(m, 1, true), 0)
+  assert.equal(searchLanded({ events: [], walks: [] }, 0, true), -1)
+})
+
+test('a document is «fetched» when any read of it has landed: the first matching read in flight — the comet slots taken — and a later one landed', () => {
+  // The events of the case: a search, two reads of its first hit by the star and two of its second by the path. The words are invented.
+  const at = (m) => new Date(Date.UTC(2026, 11, 6, 6, m)).toISOString()
+  const read = (m, star, path) => ({ kind: 'read', actor: 0, walk: 0, star, path, at: at(m) })
+  const events = [
+    { kind: 'search', actor: 0, walk: 0, mode: 'fts', results: 2, hits: [0, -1], answered: [0, -1], unlinked: ['notes/vanished'], query: 'an invented ask', at: at(0) },
+    read(1, 0, 'notes/run'),
+    read(2, 0, 'notes/run'),
+    read(3, -1, 'notes/vanished'),
+    read(4, -1, 'notes/vanished'),
+  ]
+  const m = { events, nodes: [{ path: 'notes/run', title: 'Run it', version: 1 }], actors: [{ name: 'alpha' }], walks: [{ first: 0, last: 4 }], born: new Int32Array([-1]), ends: [] }
+  const ask = askOf(m, 0)
+  assert.deepEqual(ask.rows.map((r) => r.reads), [[1, 2], [3, 4]], 'every read of the walk after the search, by the star and by the path alike')
+  const f = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  landEvent(m, f, events[0], 0, landed)
+  assert.deepEqual(fetchedOf(ask, f), [false, false], 'while every matching read is in flight nothing is fetched')
+  // The first read of each took a comet; the second of each finds every slot taken and lands at once.
+  landEvent(m, f, events[2], 2, landed)
+  landEvent(m, f, events[4], 4, landed)
+  assert.deepEqual(fetchedOf(ask, f), [true, true], 'a later read of each has landed: the marks stand')
+  // The first beams land: nothing moves.
+  landEvent(m, f, events[1], 1, landed)
+  landEvent(m, f, events[3], 3, landed)
+  assert.deepEqual(fetchedOf(ask, f), [true, true])
+  // A scrub makes the frame again: after the search alone, after the star's second read, after them all.
+  resetFrame(m, f, 0)
+  assert.deepEqual(fetchedOf(ask, f), [false, false])
+  resetFrame(m, f, 2)
+  assert.deepEqual(fetchedOf(ask, f), [true, false])
+  resetFrame(m, f, 4)
+  assert.deepEqual(fetchedOf(ask, f), [true, true])
+})
+
+test('the card is the search of the event that landed last, never of the count: a search B in flight while a task\u2019s row lands at once — B\u2019s card waits for B\u2019s landing', () => {
+  // The events of the case: two searches of a walk and a task's row. The words are invented.
+  const at = (m) => new Date(Date.UTC(2026, 11, 6, 6, m)).toISOString()
+  const search = (query, m) => ({ kind: 'search', actor: 0, walk: 0, mode: 'fts', results: 1, hits: [0], answered: [0], unlinked: [], query, at: at(m) })
+  const events = [search('an invented ask', 0), search('a refined ask', 1), { kind: 'row', actor: -1, path: '', at: at(2) }]
+  const m = { events, nodes: [{ path: 'notes/run', title: 'Run it', version: 1 }], actors: [{ name: 'alpha' }], walks: [{ first: 0, last: 2 }], born: new Int32Array([-1]), ends: [] }
+  const f = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  assert.equal(f.event, -1, 'before the first event')
+  // A lands; B's comet is in flight; the row — of no star — lands at once.
+  landEvent(m, f, events[0], 0, landed)
+  assert.equal(searchLanded(m, f.event, false), 0, 'A is on stage')
+  assert.equal(askOf(m, searchLanded(m, f.event, false)).query, 'an invented ask')
+  landEvent(m, f, events[2], 2, landed)
+  assert.equal(f.k, 1, 'the frame has taken two events: its count stands for B by number')
+  assert.equal(searchOnStage(m, f.k), 1)
+  assert.equal(searchLanded(m, f.event, false), -1, 'and by the event that landed — the row, of no walk — there is no card: B\u2019s card waits')
+  // B lands.
+  landEvent(m, f, events[1], 1, landed)
+  assert.equal(searchLanded(m, f.event, false), 1, 'B\u2019s card')
+  assert.equal(askOf(m, searchLanded(m, f.event, false)).query, 'a refined ask')
+  assert.equal(searchLanded(m, f.event, true), 1, 'at the end of the window the last search\u2019s card stays beside the summary')
+  // A scrub makes the frame again: the event it stands after is the one that landed.
+  resetFrame(m, f, 0)
+  assert.equal(searchLanded(m, f.event, false), 0)
+  resetFrame(m, f, 1)
+  assert.equal(searchLanded(m, f.event, false), 1)
+  resetFrame(m, f, -1)
+  assert.equal(f.event, -1)
 })
 
 test('the window has ended when the clock stands still after its last event and nothing is in flight; a Next on the last event waits for its landing, and under reduced motion nothing waits', () => {
@@ -531,4 +702,60 @@ test('one agent’s model is the window’s with its events alone in their order
   )
   assert.equal(agentModel(null, 'alpha'), null)
   assert.deepEqual(agentChoices(null), [])
+})
+
+test('with one agent chosen the card follows that agent\u2019s events alone: its search is fetched by its own later read, another agent\u2019s search at the same tick is never the card of its stage, and at the end its last search stays beside the summary', () => {
+  const when = (h, m = 0, s = 0) => new Date(Date.UTC(2026, 11, 6, h, m, s)).toISOString()
+  const n = (path, title) => ({ path, type: 'Concept', title, status: 'stable', chunks: 1, version: 1 })
+  const nodes = [n('run', 'Run it'), n('print', 'Print')]
+  const read = (seq, path, token, at) => ({ seq, at, token_id: token, actor: 'api:x', kind: 'api', name: 'memory_get', bundle: 'guide', target: `guide/${path}`, status: '200', ms: 1 })
+  const q = (id, token, hits) => ({ id, created_at: when(6), tool: 'memory_search', query: 'an invented ask', mode: 'fts', results: hits.length, bundle: 'id-guide', token_id: token, hits: hits.map((hit) => `guide/${hit}`) })
+  const tokens = [
+    { id: 't-agent', name: 'agent one' },
+    { id: 't-other', name: 'other' },
+  ]
+  // Both agents search at the same tick, for the same two documents; agent one reads one of them a minute later, the other never does.
+  const journal = { rows: [read(1, 'run', 't-agent', when(6, 1))], cut: false }
+  const m = buildReplay({ ...rows, graph: { nodes, links: [], truncated: false }, changes: { rows: [], cut: false }, tokens, journal, queries: { rows: [q(9, 't-agent', ['run', 'print']), q(8, 't-other', ['print', 'run'])], cut: false }, now: NOW })
+  const of = (model, name) => model.events.findIndex((e) => e.kind === 'search' && model.actors[e.actor].name === name)
+  const first = of(m, 'agent one')
+  const second = of(m, 'other')
+  const r = m.events.findIndex((e) => e.kind === 'read')
+  assert.deepEqual(m.events.map((e) => e.kind), ['search', 'search', 'read'])
+  assert.notEqual(first, second)
+  assert.equal(m.events[first].at, m.events[second].at, 'the two searches are at one tick')
+  // With all agents each search is its own card on its tick, and agent one\u2019s search is back on stage at its read.
+  assert.deepEqual([first, second, r].map((k) => searchOnStage(m, k)), [first, second, first])
+  assert.deepEqual(askOf(m, second).rows.map((row) => row.path), ['print', 'run'])
+  assert.deepEqual([askOf(m, second).rows[0].reads, askOf(m, second).rows[1].reads], [[], []], 'another agent\u2019s read marks nothing')
+  const a = agentModel(m, 'agent one')
+  // The chosen agent\u2019s timeline is its search and its read: the card is its search on both, and fetched after the read.
+  assert.deepEqual(a.events.map((e) => [e.kind, e.actor]), [
+    ['search', 0],
+    ['read', 0],
+  ])
+  assert.deepEqual([searchOnStage(a, -1), searchOnStage(a, 0), searchOnStage(a, 1)], [-1, 0, 0])
+  assert.equal(searchLanded(a, 1, true), 0, 'at the end of the window the agent\u2019s last search stays beside the summary')
+  assert.equal(searchLanded(a, 1, false), 0)
+  const ask = askOf(a, 0)
+  assert.deepEqual(ask.rows.map((row) => [row.path, row.reads]), [
+    ['run', [1]],
+    ['print', []],
+  ])
+  assert.deepEqual(fetchedOf(ask, frameAt(a, 0)), [false, false], 'the read\u2019s beam is not landed on the search')
+  assert.deepEqual(fetchedOf(ask, frameAt(a, 1)), [true, false])
+  assert.deepEqual(frameAt(a, 1).counts, { writes: 0, searches: 1, reads: 1, empty: 0 })
+  // The other agent alone: its own search, never fetched — agent one\u2019s read of the same document is another agent\u2019s.
+  const b = agentModel(m, 'other')
+  assert.deepEqual(b.events.map((e) => e.kind), ['search'])
+  assert.deepEqual([searchOnStage(b, 0), searchLanded(b, 0, true), searchOnStage(b, -1)], [0, 0, -1])
+  assert.deepEqual(askOf(b, 0).rows.map((row) => [row.path, row.reads]), [
+    ['print', []],
+    ['run', []],
+  ])
+  // A search of the console\u2019s own is a model of one event, and its card is its own.
+  const mine = buildReplay({ ...rows, graph: { nodes, links: [], truncated: false }, changes: { rows: [], cut: false }, tokens, journal, queries: { rows: [q(7, undefined, ['run'])], cut: false }, now: NOW })
+  const c = agentModel(mine, CONSOLE)
+  assert.equal(searchLanded(c, c.events.length - 1, true), 0)
+  assert.deepEqual(askOf(c, 0).rows.map((row) => row.path), ['run'])
 })

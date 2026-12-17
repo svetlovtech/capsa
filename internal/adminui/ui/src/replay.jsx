@@ -26,6 +26,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { StarReader } from './map.jsx'
+import ReplayAsk from './replay-ask.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
@@ -35,7 +36,7 @@ import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
-import { agentChoices, agentModel, ALL_AGENTS, NO_AGENT, HIT, endedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, walksOf } from './replay-data.js'
+import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -600,16 +601,17 @@ const ReplayHelp = memo(function ReplayHelp({ reduced, engineOn, tasks }) {
 // Caption is the event in words over the stage: the event the clock is at —
 // what happened, to what, by whom and when — one line, replaced at each
 // event. At the end of the window it says the end: how many events were
-// played and what the frame counts. Identifiers alone: a query's text is on
-// no event, and nothing here reads one.
+// played and what the frame counts. A search says what was asked: the first
+// words of its query, a text node — the card under the stage carries the whole.
 export function Caption({ model, k, ended, counts }) {
   if (ended) return <p className="replay-caption is-end">{endOf(model.events.length, counts)}</p>
   const e = k >= 0 ? model.events[k] : null
   if (!e) return null
-  const { verb, what, who } = captionOf(model, e, k)
+  const { verb, what, who, ask } = captionOf(model, e, k)
   return (
     <p className="replay-caption">
       <strong>{verb}</strong>
+      {ask && <span className="replay-ask-said">«{ask}»</span>}
       {what && <span className="mono">{what}</span>}
       {who ? ` · ${who}` : ''} · <When at={e.at} />
     </p>
@@ -1678,6 +1680,28 @@ function Replay({ slug, admin }) {
   // The opened star's lines are its own: made again for the star alone, not
   // at an event — the reader is not rendered again while the window plays.
   const lines = useMemo(() => (star ? linesOf(nodes, ends, selectedIndex) : null), [star, nodes, ends, selectedIndex])
+  // The search on stage is the latest search at or before the event that
+  // landed last, in its walk; at the end of the window it is the window's
+  // last search. It is the frame's own record of the event, never its count,
+  // which a row applied while a search's comet is in flight steps to the
+  // search, whose card waits for its landing. The card's «fetched» marks are
+  // the reads that have landed — by the same rule. The card's props change
+  // when the search changes and when a read lands, so under a search the
+  // card renders at its events alone, never per frame.
+  const ended = Boolean(clock && clock.ended)
+  const landings = frame ? frame.landings : -1
+  const landed = frame ? frame.event : -1
+  const search = useMemo(() => (model ? searchLanded(model, landed, ended) : -1), [model, landed, ended])
+  const ask = useMemo(() => (search >= 0 && model ? askOf(model, search) : null), [model, search])
+  // The same array stands while no mark moved: the rows are a memo component.
+  const lastFetched = useRef(null)
+  const fetched = useMemo(() => {
+    const next = ask && frame ? fetchedOf(ask, frame) : null
+    const last = lastFetched.current
+    if (next && last && next.length === last.length && next.every((on, j) => on === last[j])) return last
+    lastFetched.current = next
+    return next
+  }, [ask, frame, landings])
   const preparing = three && (loading || phase === 'running' || phase === 'failed')
   return (
     <View title={`Replay · ${slug}`}>
@@ -1795,6 +1819,7 @@ function Replay({ slug, admin }) {
                 {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />}
               </div>
               <Hover model={model} frame={frame} under={under} />
+              {ask && <ReplayAsk key={ask.search} slug={slug} model={model} ask={ask} fetched={fetched} />}
               <ReplayHelp reduced={reduced} engineOn={engineOn} tasks={model.tasks} />
               <div className="table-wrap">
                 <table className="table">

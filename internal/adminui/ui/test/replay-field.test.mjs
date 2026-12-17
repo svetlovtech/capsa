@@ -3,7 +3,7 @@
 // and the hit test on the places the still projected. Run by `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BIRTH, CHANGE_MS, COOL, COMETS, DELETE, FLARE, FLIGHT_MS, GLOW_HOLD, GLOW_MS, HALO_ALPHA, HOP_FADE, NEVER, OPEN, PULSE_FROM, PULSE_TO, REFINED, REFINED_INK, RING_ALPHA, TAIL, THREAD_ALPHA, THREADS, TURN_MS, WARM, WRITE, beamOf, beamStar, captionOf, flareOf, glowOf, haloAlpha, hitAt, newEvents, pulseInk, pulseOf, ringOf, tailOf, threadAlpha, turnOf, warmthOf } from '../src/replay-field.js'
+import { ASK_SAID, askSaid, BIRTH, CHANGE_MS, COOL, COMETS, DELETE, FLARE, FLIGHT_MS, GLOW_HOLD, GLOW_MS, HALO_ALPHA, HOP_FADE, NEVER, OPEN, PULSE_FROM, PULSE_TO, REFINED, REFINED_INK, RING_ALPHA, TAIL, THREAD_ALPHA, THREADS, TURN_MS, WARM, WRITE, beamOf, beamStar, captionOf, flareOf, glowOf, haloAlpha, hitAt, newEvents, pulseInk, pulseOf, ringOf, tailOf, threadAlpha, turnOf, warmthOf } from '../src/replay-field.js'
 import { VIEW_ELEVATION } from '../src/graph3d/view.js'
 import { REST } from '../src/graph3d/still.js'
 import * as pace from '../src/replay-field.js'
@@ -216,17 +216,19 @@ test('a refined ask’s pulse at the centre is the smaller and the brighter', ()
   assert.equal(pulseInk(600, true), 0)
 })
 
-test('an event in words: a document asked for, a read along a link, a search again refined — identifiers alone, and a query’s text on none', () => {
+test('an event in words: a document asked for, a read along a link, a search again refined — identifiers alone, and a search says what was asked', () => {
   const model = { nodes: [{ path: 'run', title: 'Run it' }, { path: 'print', title: '' }, { path: 'gone/before' }], actors: [{ name: 'agent one' }], born: new Int32Array([0, 1, -1]) }
   assert.deepEqual(captionOf(model, { kind: 'read', actor: 0, star: 0, path: 'run' }, 3), { verb: 'Asked for', what: 'Run it', who: 'agent one' })
   assert.deepEqual(captionOf(model, { kind: 'read', actor: 0, star: 1, path: 'print', hop: { from: 0 } }, 4), { verb: 'Read', what: 'print — linked to Run it', who: 'agent one' })
-  assert.deepEqual(captionOf(model, { kind: 'search', actor: 0, mode: 'hybrid', results: 2, refined: { of: 2, shared: [0] }, query: 'not kept' }, 5), { verb: 'Searched again, refined', what: 'word and vector · 2 answered', who: 'agent one' }, 'the mode is said in the console’s words')
+  assert.deepEqual(captionOf(model, { kind: 'search', actor: 0, mode: 'hybrid', results: 2, refined: { of: 2, shared: [0] }, query: 'not kept' }, 5), { verb: 'Searched again, refined', what: 'word and vector · 2 answered', who: 'agent one', ask: 'not kept' }, 'the mode is said in the console’s words, and the ask is said')
   // A concept the link graph does not hold is asked for by its path.
   assert.deepEqual(captionOf(model, { kind: 'read', actor: 0, star: -1, path: 'gone/before' }, 6), { verb: 'Asked for', what: 'gone/before', who: 'agent one' })
   // The writes and a plain search, as before.
   assert.deepEqual(captionOf(model, { kind: 'write', actor: 0, star: 0, path: 'run' }, 0), { verb: 'Born', what: 'Run it', who: 'agent one' })
   assert.deepEqual(captionOf(model, { kind: 'search', actor: 0, mode: 'fts', results: 0 }, 1), { verb: 'No answer', what: 'word · 0 answered', who: 'agent one' })
-  assert.equal(JSON.stringify([captionOf(model, { kind: 'search', actor: 0, mode: 'fts', results: 1, query: 'never drawn' }, 1)]).includes('never drawn'), false)
+  // A search with no text to its row says no ask.
+  assert.deepEqual(captionOf(model, { kind: 'search', actor: 0, mode: 'fts', results: 1, query: '' }, 1), { verb: 'Searched', what: 'word · 1 answered', who: 'agent one' })
+  assert.deepEqual([captionOf(model, { kind: 'search', actor: 0, mode: 'fts', results: 1, query: 'said' }, 1).ask, askSaid('x'.repeat(ASK_SAID)), askSaid(`${'x'.repeat(ASK_SAID)}y`), askSaid('короткий вопрос')], ['said', 'x'.repeat(ASK_SAID), `${'x'.repeat(ASK_SAID)}…`, 'короткий вопрос'], 'forty characters, an ellipsis where it was cut')
 })
 
 test('the pace is the window in about a minute: fifty events at one a second, two thousand at thirty-three, never under one; the speeds are its half, it and four times it', () => {
@@ -272,7 +274,7 @@ test('the length of the window is said in words: about a minute, two minutes, a 
   assert.equal(nameOf(0.5), 'one every two seconds')
 })
 
-test('an event in words: born, written, deleted, searched, no answer — a title or a path, an actor — and never a query', () => {
+test('an event in words: born, written, deleted, searched, no answer — a title or a path, an actor — and a search says its ask', () => {
   const m = model()
   m.nodes[0].title = 'Getting started'
   m.actors = [{ name: 'alpha' }, { name: 'cli' }]
@@ -282,7 +284,7 @@ test('an event in words: born, written, deleted, searched, no answer — a title
   m.events[5].actor = 0
   m.events[5].mode = 'hybrid'
   const secret = 'the words that were asked'
-  // A query's text stands on the row the route answered; it is on no event.
+  // A search's event keeps its query's text: the caption says the first words of it, the card the whole.
   for (const e of m.events) e.query = secret
   const words = (i) => captionOf(m, m.events[i], i)
   assert.deepEqual(words(0), { verb: 'Born', what: 'Getting started', who: 'alpha' }, 'a star the window wrote first is born')
@@ -290,30 +292,30 @@ test('an event in words: born, written, deleted, searched, no answer — a title
   assert.deepEqual(words(2), { verb: 'Born', what: 'c', who: '' }, 'written first in the window: born')
   assert.deepEqual(words(6), { verb: 'Written', what: 'b', who: '' }, 'written again: written')
   assert.deepEqual(words(3), { verb: 'Deleted', what: 'c', who: 'cli' })
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'word and vector · 3 answered', who: 'alpha' }, 'the hybrid in the console’s words: both legs')
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'word and vector · 3 answered', who: 'alpha', ask: secret }, 'the hybrid in the console’s words: both legs, and what was asked')
   m.events[5].results = 0
-  assert.deepEqual(words(5), { verb: 'No answer', what: 'word and vector · 0 answered', who: 'alpha' }, 'an empty answer')
+  assert.deepEqual(words(5), { verb: 'No answer', what: 'word and vector · 0 answered', who: 'alpha', ask: secret }, 'an empty answer')
   // The log's names are the console’s: `fts` is the word search, as the Search page names the leg.
   m.events[5].results = 8
   m.events[5].mode = 'fts'
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'word · 8 answered', who: 'alpha' })
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'word · 8 answered', who: 'alpha', ask: secret })
   m.events[5].mode = 'vector'
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'vector · 8 answered', who: 'alpha' })
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'vector · 8 answered', who: 'alpha', ask: secret })
   m.events[5].mode = 'rerank'
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'rerank · 8 answered', who: 'alpha' }, 'a mode the console does not name is said as written')
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'rerank · 8 answered', who: 'alpha', ask: secret }, 'a mode the console does not name is said as written')
   // A reranker ordered the answer: the suffix is no leg, and the words are the base mode's.
   m.events[5].mode = 'fts+rerank'
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'word · 8 answered', who: 'alpha' })
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'word · 8 answered', who: 'alpha', ask: secret })
   m.events[5].mode = 'vector+rerank'
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'vector · 8 answered', who: 'alpha' })
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'vector · 8 answered', who: 'alpha', ask: secret })
   m.events[5].mode = 'hybrid+rerank'
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'word and vector · 8 answered', who: 'alpha' })
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'word and vector · 8 answered', who: 'alpha', ask: secret })
   m.events[5].mode = 'rerank+rerank'
-  assert.deepEqual(words(5), { verb: 'Searched', what: 'rerank+rerank · 8 answered', who: 'alpha' }, 'a base the console does not name is said as written')
+  assert.deepEqual(words(5), { verb: 'Searched', what: 'rerank+rerank · 8 answered', who: 'alpha', ask: secret }, 'a base the console does not name is said as written')
   m.events[5].mode = ''
-  assert.deepEqual(words(5), { verb: 'Searched', what: '8 answered', who: 'alpha' }, 'no mode: the count alone')
+  assert.deepEqual(words(5), { verb: 'Searched', what: '8 answered', who: 'alpha', ask: secret }, 'no mode: the count alone')
   assert.deepEqual(words(4), { verb: 'bundle.import', what: '', who: '' }, 'a row of the feed is named by its kind')
-  for (let i = 0; i < m.events.length; i++) assert.ok(!JSON.stringify(words(i)).includes(secret), `event ${i} says the query`)
+  for (let i = 0; i < m.events.length; i++) assert.equal(JSON.stringify(words(i)).includes(secret), i === 5, `event ${i}: the search alone says the query`)
   assert.equal(endOf(9, { writes: 3, searches: 2 }), 'The end of the window · 9 events · 3 writes · 2 searches')
 })
 
