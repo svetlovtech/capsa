@@ -706,8 +706,9 @@ func createdRange(tool string, after, before, updatedAfter, updatedBefore *strin
 // fitSearch brings a search answer within the byte budget: first every chunk text is shortened,
 // all to the same number of bytes, so every hit stays with its path and score; then hits go from
 // the end, counted in hits_dropped. A shortened text ends with a marker saying how many bytes
-// were left out, so a cut is never read for the end of a chunk. A listing carries no passage to
-// shorten: its hits go from the end when their listing alone is over the budget.
+// were left out, so a cut is never read for the end of a chunk. A listing over the budget loses its
+// snippets' length first — clipped, all to one cap of characters, never under one —; its hits go from
+// the end when the listing alone is over it.
 func (s *Server) fitSearch(out *searchOutput) {
 	if s.fits(out) {
 		return
@@ -745,7 +746,8 @@ func (s *Server) fitSearch(out *searchOutput) {
 	}
 	// A listing over the budget loses its snippets' length before its hits: every snippet longer than one cap
 	// in characters is clipped to it, all to the same cap — the longest that fits, so a hit that has room
-	// keeps its two hundred — and a clipped snippet ends with an ellipsis, as a cut one does.
+	// keeps its two hundred — and a clipped snippet ends with an ellipsis, as a cut one does. The cap is never
+	// under one character: a hit keeps its key.
 	if carriesSnippet(out.Hits) {
 		longest := 0
 		for i := range out.Hits {
@@ -761,7 +763,7 @@ func (s *Server) fitSearch(out *searchOutput) {
 			}
 			return &c
 		}
-		lo, hi := 0, longest
+		lo, hi := 1, longest
 		for lo < hi {
 			mid := (lo + hi + 1) / 2
 			if s.fits(shortened(mid)) {
