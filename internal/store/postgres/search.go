@@ -94,12 +94,12 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 	// The count reads plain columns alone and asks the width of no vector: a vector is read whole for its width, and
 	// a count that asked it of every chunk walked the base. So it may count one chunk more than a search ranks — one
 	// of another width, which the search's predicate keeps out — never one less; the exact statement keeps its whole
-	// predicate and answers without that chunk. On the test server, with the fake's vectors (2026-12-17), p50: over
-	// two thousand chunks the count took 1 to 5 ms by the filter — 10 to 19 ms while it read the width — and over
-	// fifty thousand, 12 to 31 ms under a type and a where that keep a thousand, 43 ms under no filter — 386 to
-	// 527 ms before. A full answer pays none of it. The exact statement begins from the chunks: read from the
-	// concepts the filter keeps, it is better by a sixth under a filter that keeps a thousand and worse by a sixth
-	// under none, over fifty thousand (docs/postgresql.md) — not taken.
+	// predicate and answers without that chunk. By the store's benchmarks, with the fake's vectors (2026-12-17),
+	// p50: over two thousand chunks the count took 1 to 5 ms by the filter — 9 to 17 ms while it read the width —
+	// and over fifty thousand, 11 to 29 ms under a type and a where that keep a thousand, 45 ms under no filter —
+	// 364 to 474 ms before. A full answer pays none of it. The exact statement begins from the chunks: read from
+	// the concepts the filter keeps, it is better by a sixth to a fifth under a filter that keeps a thousand and
+	// worse by a fifth under none, over fifty thousand (docs/postgresql.md) — not taken.
 	count := s.vectorCountStatement(f, allowed)
 	var kept int64
 	if err = tx.QueryRowContext(ctx, count.sql, count.args...).Scan(&kept); err != nil {
