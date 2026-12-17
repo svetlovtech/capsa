@@ -303,9 +303,12 @@ export function walksOf(events, ends) {
 // first, the window's order among equals; agentModel answers the model
 // itself for «all agents» and for a name the window does not carry.
 export const ALL_AGENTS = 'all agents'
+// NO_AGENT is the value of the choice «all agents»: empty, which no token's
+// name takes — a token may be called «all agents», and it is then one actor.
+export const NO_AGENT = ''
 export const agentChoices = (model) => [...(model ? model.actors : [])].sort((a, b) => b.events - a.events)
 export function agentModel(model, name) {
-  if (!model || !name || name === ALL_AGENTS) return model
+  if (!model || !name) return model
   const i = model.actors.findIndex((a) => a.name === name)
   if (i < 0) return model
   const events = []
@@ -323,9 +326,14 @@ export function agentModel(model, name) {
   }
   const born = new Int32Array(model.nodes.length).fill(-1)
   const lastWrite = new Int32Array(model.nodes.length).fill(-1)
+  // A star the agent deletes before it writes it existed from the first frame,
+  // as one written before the window — hollow from its delete on — and a later
+  // write of it is no birth: only a write is, when no delete came before it.
+  const deleted = new Uint8Array(model.nodes.length)
   events.forEach((e, k) => {
     if (e.kind !== 'write' && e.kind !== 'delete') return
-    if (born[e.star] < 0) born[e.star] = k
+    if (e.kind === 'delete') deleted[e.star] = 1
+    else if (!deleted[e.star] && born[e.star] < 0) born[e.star] = k
     lastWrite[e.star] = k
   })
   return { ...model, actors: [model.actors[i]], events, walks: walksOf(events, model.ends), born, lastWrite, agent: model.actors[i].name }

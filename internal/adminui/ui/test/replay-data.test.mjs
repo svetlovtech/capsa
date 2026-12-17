@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { agentChoices, agentModel, ALL_AGENTS, applyEvent, buildReplay, CONSOLE, endedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, WALK_GAP, walksOf } from '../src/replay-data.js'
+import { agentChoices, agentModel, NO_AGENT, applyEvent, buildReplay, CONSOLE, endedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, WALK_GAP, walksOf } from '../src/replay-data.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -416,6 +416,34 @@ test('a journal the session is not answered leaves no read, and the model says s
   assert.deepEqual(m.events, [])
 })
 
+test('a token called «all agents» is one actor — the choice of no agent is empty; a star the agent deletes before it writes is drawn from the first frame', () => {
+  const m = buildReplay({
+    ...rows,
+    changes: { rows: [change('concept.put', 'run', 1, 'all agents'), change('concept.delete', 'print', 2, 'beta'), change('concept.put', 'print', 3, 'beta'), change('concept.put', 'run', 4, 'beta'), change('concept.delete', 'run', 5, 'beta')], cut: false },
+    queries: { rows: [], cut: false },
+    journal: { rows: [], cut: false },
+    tokens: [{ id: 't-a', name: 'all agents' }, { id: 't-b', name: 'beta' }],
+    now: NOW,
+  })
+  // The words of the default are a token’s name like any other: the actor is one, and no actor is the empty choice.
+  assert.deepEqual(agentChoices(m).map((a) => a.name), ['beta', 'all agents'])
+  assert.equal(agentModel(m, ''), m)
+  assert.equal(agentModel(m, NO_AGENT), m)
+  const named = agentModel(m, 'all agents')
+  assert.notEqual(named, m)
+  assert.deepEqual(named.events.map((e) => [e.kind, e.actor, e.path]), [['write', 0, 'run']])
+  // print: deleted by the agent before it wrote it — it existed from the first frame, hollow from the delete on, whole after the write.
+  // run: written by the agent, born at its write, hollow after its delete — the window’s rule is its own and stands.
+  const beta = agentModel(m, 'beta')
+  assert.deepEqual(beta.events.map((e) => e.kind), ['delete', 'write', 'write', 'delete'])
+  assert.deepEqual([beta.born[0], beta.born[1]], [2, -1])
+  assert.deepEqual([beta.lastWrite[0], beta.lastWrite[1]], [3, 1])
+  assert.deepEqual([frameAt(beta, -1).visible[0], frameAt(beta, -1).visible[1]], [0, 1])
+  assert.deepEqual([frameAt(beta, 0).hollow[1], frameAt(beta, 1).hollow[1]], [1, 0])
+  assert.deepEqual([frameAt(beta, 2).visible[0], frameAt(beta, 2).hollow[0], frameAt(beta, 3).hollow[0]], [1, 0, 1])
+  assert.ok(m.born[1] >= 0, 'in the window print is born at its first row, the delete')
+})
+
 test('one agent’s model is the window’s with its events alone in their order; «all agents» is the window’s model itself', () => {
   const journal = { cut: false, rows: [row(1, when(60), 'guide/run', 't-alpha'), row(2, when(150), 'guide/run', 't-beta'), row(3, when(240), 'guide/print', 't-alpha'), row(4, when(300), 'guide/print', 't-beta')] }
   const m = buildReplay({
@@ -438,7 +466,7 @@ test('one agent’s model is the window’s with its events alone in their order
       [CONSOLE, 1],
     ]
   )
-  assert.equal(agentModel(m, ALL_AGENTS), m, '«all agents» is the model as it stands')
+  assert.equal(agentModel(m, NO_AGENT), m, '«all agents» — no agent — is the model as it stands')
   assert.equal(agentModel(m, 'nobody'), m, 'a name the window does not carry')
   const alpha = agentModel(m, 'alpha')
   assert.equal(alpha.nodes, m.nodes, 'the field is the window’s own')
