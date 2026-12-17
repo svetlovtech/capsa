@@ -1151,9 +1151,11 @@ function StarMap({ slug }) {
   // constellation's —, its stars lit while the legend named the constellation.
   // The flight a path queued for the graph's rest is dropped first: the
   // constellation's frame lands the graph, and the landing would take it.
+  // And before clearPath, whose input lands the graph the same way: the page
+  // is told at once, and would frame the path being cleared.
   const chooseConstellation = (g) => {
-    if (placeRef.current.to) clearPath()
     pathFlight.current = null
+    if (placeRef.current.to) clearPath()
     setConstellation(g)
     scene.current?.frame?.([...g.stars])
   }

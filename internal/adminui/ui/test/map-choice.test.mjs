@@ -26,6 +26,20 @@ function piece(marker, standIns, name) {
   return new Function(...names, name ? `${text}\nreturn ${name}` : text)(...values)
 }
 
+// handed gives a handler the page hands the engine — a property of its
+// options, at their indentation — over stand-ins for its names. The engine
+// calls it while a handler of the page still runs, and a test does the same.
+function handed(name, standIns) {
+  const indent = ' '.repeat(10)
+  const at = page.indexOf(`\n${indent}${name}: (`)
+  assert.ok(at >= 0, `${name} is handed to the engine`)
+  const lines = page.slice(at + 1).split('\n')
+  const close = lines.findIndex((line, k) => k > 0 && line === `${indent}},`)
+  assert.ok(close > 0, `${name} closes at the options' indentation`)
+  const text = lines.slice(0, close + 1).join('\n')
+  return new Function(...Object.keys(standIns), `return {${text}}`)(...Object.values(standIns))[name]
+}
+
 test('a path is the address’s second star: none in the address, no path is asked or lit', () => {
   assert.match(page, /const toIndex = place\.to \? nodes\.findIndex\(\(n\) => n\.path === place\.to\) : -1/)
   assert.match(page, /const asked = selectedIndex >= 0 && toIndex >= 0 && !showNear/)
@@ -35,18 +49,33 @@ test('a path is the address’s second star: none in the address, no path is ask
 test('a constellation chosen replaces a path active: the path leaves the address, and its queued flight, before the constellation is framed', () => {
   const asked = []
   const log = []
-  const flight = { current: [0, 3, 4] } // a path's stars, queued while the graph assembles
+  const queued = { current: [0, 3, 4] } // a path's stars, queued while the graph assembles
   const address = { star: 'notes/a', to: 'notes/b' }
   const scene = {
     current: {
-      input: () => asked.push('input'),
-      // The frame lands the graph, and the landing takes a queued flight.
-      frame: (stars) => log.push(`frame ${stars.join(' ')} with the queue ${flight.current === null ? 'empty' : 'kept'}`),
+      // The engine's input lands a graph that arrives, and the landing tells
+      // the page at once — through its own onPhase, read below. A path queued
+      // is the graph arriving.
+      input: () => {
+        asked.push('input')
+        if (queued.current) onPhase('rest')
+      },
+      frame: (stars) => log.push(`frame ${stars.join(' ')} with the queue ${queued.current === null ? 'empty' : 'kept'}`),
     },
   }
+  // The page's onPhase as the engine is handed it: at the graph's rest the
+  // path queued is framed.
+  const onPhase = handed('onPhase', {
+    setPhase() {},
+    phaseAt: { current: 'running' },
+    flight: { current: null }, // a star's flight: none queued
+    flyTo: () => assert.fail('no star is queued: no flight'),
+    pathFlight: queued,
+    scene,
+  })
   const stands = {
     scene,
-    pathFlight: flight,
+    pathFlight: queued,
     placeRef: { current: address },
     writePlace: (patch) => asked.push(patch),
     setMissed: (m) => asked.push(['missed', m]),
@@ -58,13 +87,13 @@ test('a constellation chosen replaces a path active: the path leaves the address
   const g = { id: 'community', stars: [2, 5] }
   chooseConstellation(g)
   assert.deepEqual(asked, ['input', ['missed', null], { to: '' }], 'the second star leaves the address, as by hand: the path is gone')
-  assert.equal(flight.current, null, 'the flight queued for the path is dropped')
-  assert.deepEqual(log, ['constellation community', 'frame 2 5 with the queue empty'], 'the constellation is framed after the path is no more')
+  assert.equal(queued.current, null, 'the flight queued for the path is dropped')
+  assert.deepEqual(log, ['constellation community', 'frame 2 5 with the queue empty'], 'the constellation is framed after the path is no more: the queued path is never framed — by the landing of the clearing’s input too —, the constellation alone is')
 
   // With no path active the choice writes no address.
   asked.length = 0
   address.to = ''
-  flight.current = null
+  queued.current = null
   chooseConstellation(g)
   assert.deepEqual(asked, [], 'no path, no write')
 
@@ -78,7 +107,7 @@ test('a constellation chosen replaces a path active: the path leaves the address
       latest: { current: now },
       scene: { current: { lines() {}, match() {}, select() {}, focus: (stars) => calls.push(stars), frame() {} } },
       focused: { current: focusedOn },
-      pathFlight: flight,
+      pathFlight: queued,
       phaseAt: { current: 'rest' },
     })
     return calls
