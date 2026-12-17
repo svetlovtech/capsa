@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,7 +19,7 @@ import (
 
 // manyChunks stores n concepts of one chunk whose texts are words drawn apart by their index, so no two vectors
 // are near-identical, every chunk with one vector of the fake's, and answers the query's vector.
-func manyChunks(t *testing.T, s *Store, n int) ([]float32, string) {
+func manyChunks(t *testing.T, s *Store, n int) (query []float32, bundle string) {
 	t.Helper()
 	ctx := t.Context()
 	kb, err := s.UpsertBundle(ctx, "kb", "kb", "", "0.3", json.RawMessage(`{}`))
@@ -67,7 +67,7 @@ func TestVectorSearchAsksOverTwoThousandChunks(t *testing.T) {
 			times = append(times, time.Since(start))
 			require.Len(t, hits, limit, "limit %d: the index answers it in full", limit)
 		}
-		sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+		slices.Sort(times)
 		t.Logf("limit %d: 300 asks p50 %v p95 %v", limit, times[150], times[285])
 	}
 }

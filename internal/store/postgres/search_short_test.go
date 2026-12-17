@@ -21,7 +21,7 @@ import (
 
 // nearIdenticalChunks stores n concepts of one chunk whose texts differ by one token, so their vectors of the fake's
 // are near-identical, and answers the query's vector and the bundle's id.
-func nearIdenticalChunks(t *testing.T, s *Store, n int) ([]float32, string) {
+func nearIdenticalChunks(t *testing.T, s *Store, n int) (query []float32, bundle string) {
 	t.Helper()
 	ctx := t.Context()
 	kb, err := s.UpsertBundle(ctx, "kb", "kb", "", "0.3", json.RawMessage(`{}`))
