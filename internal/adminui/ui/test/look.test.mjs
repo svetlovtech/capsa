@@ -312,6 +312,10 @@ test('a path cleared while the galaxy assembles takes no flight when the galaxy 
   assert.match(page, /else pathFlight\.current = now\.path\.stars\n\s+\} else \{\n(?:\s+\/\/[^\n]*\n)+\s+pathFlight\.current = null\n\s+\}/, 'the flight queued is dropped with the path')
 })
 
+test('Esc in the «Path to» box closes its list and clears its query alone: the document’s handler leaves the box to its own', () => {
+  assert.match(source('map.jsx'), /e\.key === 'Escape' && t !== findRef\.current && t !== toRef\.current/, 'the document’s Esc leaves the «Path to» box to its own handler')
+})
+
 test('«Turn» is disabled where the galaxy would not turn, and disabled it takes no hover colour', () => {
   const css = source('map.css')
   const disabled = rule(css, '.graph-controls button:disabled')

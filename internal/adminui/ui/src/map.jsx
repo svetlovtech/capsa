@@ -847,7 +847,8 @@ function StarMap({ slug }) {
   }, [g, nodes])
   // `/` focuses the finder when no field has the focus; Esc clears the choice
   // — a constellation, then the hops — then the query, then the kinds. The
-  // finder's own Esc closes its list and clears the query.
+  // finder's own Esc closes its list and clears the query — and the «Path to»
+  // box's does the same with its own: the rest stands.
   useEffect(() => {
     const onKey = (e) => {
       const t = e.target
@@ -856,7 +857,7 @@ function StarMap({ slug }) {
         e.preventDefault()
         findRef.current?.focus()
         setListing(true)
-      } else if (e.key === 'Escape' && t !== findRef.current) {
+      } else if (e.key === 'Escape' && t !== findRef.current && t !== toRef.current) {
         // A tour under way ends by Esc: the whole galaxy again, nothing opened.
         if (touring.current) scene.current?.tour(null)
         else if (constellationRef.current) clearConstellation()
