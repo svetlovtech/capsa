@@ -307,6 +307,11 @@ test('a path’s caption is never wider than the page: a title wraps where it mu
   assert.match(source('map.jsx'), /const hopClass = \(star\) => `map-path-hop\$\{star\.title \? '' : ' is-path'\}`/, 'the class is the star’s: a path only where no title is')
 })
 
+test('a path cleared while the galaxy assembles takes no flight when the galaxy comes to rest', () => {
+  const page = source('map.jsx')
+  assert.match(page, /else pathFlight\.current = now\.path\.stars\n\s+\} else \{\n(?:\s+\/\/[^\n]*\n)+\s+pathFlight\.current = null\n\s+\}/, 'the flight queued is dropped with the path')
+})
+
 test('«Turn» is disabled where the galaxy would not turn, and disabled it takes no hover colour', () => {
   const css = source('map.css')
   const disabled = rule(css, '.graph-controls button:disabled')

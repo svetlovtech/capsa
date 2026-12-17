@@ -792,6 +792,10 @@ function StarMap({ slug }) {
         // A graph still assembling takes the flight at its rest.
         if (phaseAt.current === 'rest') scene.current?.frame?.(now.path.stars)
         else pathFlight.current = now.path.stars
+      } else {
+        // A path cleared — or left for a constellation — while the graph
+        // assembles takes no flight when the graph comes to rest.
+        pathFlight.current = null
       }
     }
   })
