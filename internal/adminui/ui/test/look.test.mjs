@@ -305,6 +305,16 @@ test('a path’s caption is never wider than the page: a title wraps where it mu
   assert.match(path, /word-break: normal/)
   assert.doesNotMatch(rule(css, '.map-path'), /overflow/, 'the caption is no scroll container: a hop’s ring is whole')
   assert.match(source('map.jsx'), /const hopClass = \(star\) => `map-path-hop\$\{star\.title \? '' : ' is-path'\}`/, 'the class is the star’s: a path only where no title is')
+  // A path is its segments, each a box that cannot break inside: the break stands after a slash alone, whatever rule
+  // the browser has for a hyphen or a dot in a segment (measured in headless Chromium at 390, 2026-12-17).
+  const seg = rule(css, '.map-path-seg')
+  assert.match(seg, /display: inline-block/, 'a segment is a box')
+  assert.match(seg, /white-space: nowrap/, 'and nothing breaks inside it')
+  assert.match(seg, /text-decoration: inherit/, 'the hop’s underline reaches its segments: a decoration is not drawn in a box')
+  const page = source('map.jsx')
+  assert.match(page, /\{i > 0 && '\/'\}\s*<span className="map-path-seg">\{seg\}<\/span>/, 'the slash stands between the boxes, so a break is after it')
+  assert.match(page, /const hopSaid = \(star\) => star\.title \|\| pathSegments\(star\.path\)/, 'a hop says the title, or the path as its segments')
+  assert.match(page, /onClick=\{\(\) => openStar\(nodes\[toIndex\]\.path\)\}>\s*\{hopSaid\(nodes\[toIndex\]\)\}/, 'the second end of a path that was not found says its path as its segments too')
 })
 
 test('a path cleared while the galaxy assembles takes no flight when the galaxy comes to rest', () => {

@@ -141,11 +141,11 @@
 }
 /* A path's caption is never wider than the page. Its hops are one run of text
    that may be narrower than what it says, and a title wraps where it must. A
-   star without a title is its path, which breaks between its segments alone —
-   as the reader's path does — and a segment wider than the caption scrolls
-   inside its own hop, whose ring nothing clips: the caption is no scroll
-   container. The hop is the top of its line, so a path of several lines is
-   read from its first. */
+   star without a title is its path: each segment a box that cannot break
+   inside (.map-path-seg), so the break stands after a slash alone, and a
+   segment wider than the caption scrolls inside its own hop, whose ring
+   nothing clips: the caption is no scroll container. The hop is the top of
+   its line, so a path of several lines is read from its first. */
 .map-path > span {
   min-width: 0;
   max-width: 100%;
@@ -169,6 +169,15 @@
   overflow-x: auto;
   overflow-wrap: normal;
   word-break: normal;
+}
+/* A segment of a path is a box that cannot break inside: a hyphen or a dot in
+   it is no break, whatever the browser's rule says, and the path breaks after
+   its slashes alone. A segment wider than the hop overflows its box and
+   scrolls with the hop; its underline is the hop's own. */
+.map-path-seg {
+  display: inline-block;
+  white-space: nowrap;
+  text-decoration: inherit;
 }
 .map-path-hop:disabled {
   color: var(--color-muted);

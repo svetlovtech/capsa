@@ -40,8 +40,20 @@ const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name
 // field reads a view's field under both key shapes the API answers with.
 const field = (obj, go, json) => (obj && typeof obj[go] !== 'undefined' ? obj[go] : obj ? obj[json] : undefined)
 // A hop of a path's caption shows a star's title, or its path when it has
-// none — a path breaks between its segments alone, as the reader's does.
+// none — drawn as its segments, each a box that cannot break inside
+// (`.map-path-seg`): the break stands after a slash alone, whatever rule the
+// browser has for a hyphen inside a segment.
 const hopClass = (star) => `map-path-hop${star.title ? '' : ' is-path'}`
+const pathSegments = (p) =>
+  String(p || '')
+    .split('/')
+    .map((seg, i) => (
+      <Fragment key={i}>
+        {i > 0 && '/'}
+        <span className="map-path-seg">{seg}</span>
+      </Fragment>
+    ))
+const hopSaid = (star) => star.title || pathSegments(star.path)
 
 // drawMap paints the flat map: the lines, the stubs that leave the view, the
 // stars with their rings, and — under the pointer — a star's
@@ -1460,7 +1472,7 @@ function StarMap({ slug }) {
                           aria-label={`${k === 0 ? 'From' : k === lit.stars.length - 1 ? 'to' : 'via'} ${nodes[i].title || nodes[i].path}`}
                           onClick={() => openStar(nodes[i].path)}
                         >
-                          {nodes[i].title || nodes[i].path}
+                          {hopSaid(nodes[i])}
                         </button>
                       </Fragment>
                     ))}
@@ -1473,11 +1485,11 @@ function StarMap({ slug }) {
                 <span>
                   {pathSaid(false, { bound: PATH_HOPS, truncated: Boolean(g.truncated), drawn: nodes.length, total: g.total })} from{' '}
                   <button type="button" className={hopClass(star)} onClick={() => openStar(star.path)}>
-                    {star.title || star.path}
+                    {hopSaid(star)}
                   </button>{' '}
                   to{' '}
                   <button type="button" className={hopClass(nodes[toIndex])} onClick={() => openStar(nodes[toIndex].path)}>
-                    {nodes[toIndex].title || nodes[toIndex].path}
+                    {hopSaid(nodes[toIndex])}
                   </button>{' '}
                   along the links ·{' '}
                   <button type="button" className="map-path-hop" onClick={clearPath}>
