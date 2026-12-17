@@ -55,7 +55,9 @@ func (s *Store) SearchVector(ctx context.Context, query []float32, f *store.Filt
 // What the vector search's transaction sets: how wide the index's list of candidates is, the scan that goes on past
 // the first candidates until the filter is satisfied — in the exact order of the distance — and where that scan
 // ends, so a filter that keeps nothing does not walk the whole index. The end is of tuples visited: a filter that
-// keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own.
+// keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own —
+// and so can the index itself, whose graph is not always whole from its entry point. An answer shorter than the
+// limit is completed by the exact statement (vectorExactStatement), in that case alone.
 const (
 	vectorEFSearch       = `SET LOCAL hnsw.ef_search = 100`
 	vectorIterativeScan  = `SET LOCAL hnsw.iterative_scan = strict_order`
@@ -78,6 +80,15 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 	if err != nil {
 		return nil, err
 	}
+	if len(hits) < limit {
+		// The index answered fewer rows than were asked for. The filter may keep fewer — or the index's graph may not
+		// reach all it keeps: over sixty near-identical vectors its scan answers 33 to 36 of them where two hundred are
+		// asked, whatever the width of its candidate list (2026-12-17; the tests beside). The exact statement is
+		// certain and runs in this case alone: a full answer is still one statement.
+		if hits, err = s.vectorExactStatement(query, f, allowed, limit).hits(ctx, tx, "vector search"); err != nil {
+			return nil, err
+		}
+	}
 	return hits, mapErr(tx.Commit())
 }
 
@@ -91,13 +102,31 @@ func setVectorSettings(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// vectorStatement is the statement of the vector search, on the store's width. The index is over the expression the
-// order names, under the predicate the WHERE repeats: a vector stands, is as wide, and was made by the configured
-// model — or, at the first width, by no recorded model. The filter stands before the order, and the score is
-// 1 − the cosine distance.
+// vectorStatement is the statement of the vector search: the index serves its order.
 func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
+	return s.vectorQuery(false, query, f, allowed, limit)
+}
+
+// vectorExactStatement is the statement that completes a short answer: the same question, read as an exact scan.
+// Its distance is asked of the column as it stands against a query of the store's width — not of the column cast
+// to the width, the expression the index holds — so no plan serves the order from the index: the chunks the
+// filter keeps are read and sorted, and the nearest of them answer. The predicate keeps every vector as wide as
+// the query, so the distance is the index statement's, to the digit.
+func (s *Store) vectorExactStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
+	return s.vectorQuery(true, query, f, allowed, limit)
+}
+
+// vectorQuery is the statement of the vector search, on the store's width: by the index (exact false), or as an
+// exact scan (exact true). The index is over the expression the order names, under the predicate the WHERE
+// repeats: a vector stands, is as wide, and was made by the configured model — or, at the first width, by no
+// recorded model. The filter stands before the order, and the score is 1 − the cosine distance.
+func (s *Store) vectorQuery(exact bool, query []float32, f *store.Filter, allowed []string, limit int) *stmt {
 	q := &stmt{}
-	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, q.param(pgvector.NewVector(query).String()))
+	vector := q.param(pgvector.NewVector(query).String())
+	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, vector)
+	if exact {
+		distance = `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)
+	}
 	score := `1 - ` + distance
 	model := q.param(f.EmbeddingModel)
 	q.sql = hitColumns + score + rankedFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
