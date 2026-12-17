@@ -354,8 +354,8 @@ Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
 The store on PostgreSQL is measured the same way, and its figures stand in the
 same document with their day: the word search 52.9 % R@5 and MRR@10 0.375 with
-`CAPSA_FTS_NORM=0`, and 60.0 % and 0.427 under the default (2026-12-12); no
-figure of the vector search stands there yet. A
+`CAPSA_FTS_NORM=0`, and 60.0 % and 0.427 under the default (2026-12-12), and
+the vector search's on the part of SciFact the CI gate asks — R@5 86.7 % (2026-12-17). A
 number is written only after it is measured, with its day and its conditions,
 and the README quotes it from there (`TestReadmeQuotesTheBenchmark`).
 `capsa eval run` writes the JSON that `capsa eval compare` sets against the last
@@ -564,9 +564,11 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   `CAPSA_HARNESS` and `CAPSA_MACHINE` of its environment as the three headers of who is working.
   The token is in the environment of the bridge, which every child process of the client reads: the
   bridge gets the least token that suffices.
-- The vector indexes are pgvector's; no recall of the vector search measured
-  through the product stands in [the benchmark](docs/benchmark.md) yet, and no
-  figure for pgvector's indexes does.
+- The vector indexes are pgvector's; one recall of the vector search measured
+  through the product stands in [the benchmark](docs/benchmark.md), on the part
+  of SciFact the CI gate asks — R@5 86.7 % (2026-12-17,
+  [the section](docs/benchmark.md#the-hybrids-arms-on-a-public-sets-part-2026-12-17)) —
+  and none on a private corpus, and no figure for pgvector's indexes does.
   `CAPSA_VECTOR_EF_SEARCH` is no setting.
 - A vector another *known* model made is never ranked; one with no recorded
   model keeps being ranked and is pending. Do not re-import — `capsa index` is
