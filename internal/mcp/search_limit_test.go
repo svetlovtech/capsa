@@ -204,6 +204,64 @@ func TestListingWithSnippetsFitsTheBudget(t *testing.T) {
 		jsonBytes(over)/searchDefaultLimit, capOf, jsonBytes(over), room, huge.HitsDropped)
 }
 
+// The cap is the longest that fits where a clip's size does not grow with its cap: a cut text ends in an
+// ellipsis of three bytes and a whole one does not, so `aaaa` weighs five bytes at a cap of three and four
+// at a cap of four. Six hits — three with a short snippet, three with a long one — under a budget the caps
+// of four and five meet exactly and the cap of three does not: the short stay whole, the long are cut to
+// one character and no hit goes. A search by bisection asks six, three and two here and answers two — the
+// three whole snippets cut to `a…`.
+func TestListingOfMixedLengthsKeepsTheLongestCap(t *testing.T) {
+	const short, long = "aaaa", "a aa bbbbb"
+	const capThatFits = 5
+	assert.Greater(t, len(service.ClipSnippet(short, 3)), len(service.ClipSnippet(short, 4)), "a clip's size is not monotone in its cap")
+	answer := func() *searchOutput {
+		out := &searchOutput{Truncated: true} // a cut answer says so, and the flag is in its weight
+		for i := range 6 {
+			snippet := long
+			if i < 3 {
+				snippet = short
+			}
+			h := service.Hit{Bundle: opsBundle, Path: "notes/" + pad(i), Type: typeNote, Title: "A title of the concept",
+				Status: statusStable, TrustTier: tierUnverified, Heading: "Where it matched", Score: 0.5, Version: 1, Snippet: snippet}
+			out.Hits = append(out.Hits, hitView{Hit: h, keep: projection(listingKeys)})
+		}
+		return out
+	}
+	// What the answer weighs with every snippet clipped to one cap.
+	at := func(a *searchOutput, n int) int {
+		c := *a
+		c.Hits = slices.Clone(a.Hits)
+		for i := range c.Hits {
+			c.Hits[i].Snippet = service.ClipSnippet(c.Hits[i].Snippet, n)
+		}
+		return jsonBytes(&c)
+	}
+	s := New(nil, &Options{})
+	base := answer()
+	s.opts.MaxResultBytes = at(base, capThatFits)
+	assert.Equal(t, s.opts.MaxResultBytes, at(base, 4), "the caps of four and five meet the budget exactly")
+	assert.Greater(t, at(base, 3), s.opts.MaxResultBytes, "and the cap of three is over it")
+
+	over := answer()
+	s.fitSearch(over)
+	assert.True(t, over.Truncated, "the answer as it stands is over the budget")
+	require.Len(t, over.Hits, 6, "clipped first: every hit stays")
+	assert.Zero(t, over.HitsDropped)
+	assert.True(t, s.fits(over), "the cap fits")
+	for i := range over.Hits {
+		snippet := long
+		if i < 3 {
+			snippet = short
+		}
+		assert.Equal(t, service.ClipSnippet(snippet, capThatFits), over.Hits[i].Snippet, "hit %d: the cap is five", i)
+	}
+	assert.Equal(t, short, over.Hits[0].Snippet, "a short snippet is whole at the cap that fits")
+	assert.Equal(t, "a…", over.Hits[3].Snippet, "a long one is cut to the same cap")
+	assert.Greater(t, at(base, capThatFits+1), s.opts.MaxResultBytes, "the cap of six does not fit: five is the longest that fits")
+	t.Logf("six hits, three snippets of %d and three of %d characters: %d B whole, %d B at the cap of six, %d B at five, %d B at three",
+		utf8.RuneCountInString(short), utf8.RuneCountInString(long), at(base, 10), at(base, 6), at(base, 5), at(base, 3))
+}
+
 // TestSearchAnswerBytesOnSmoke measures, through tools/call, what one memory_search with no limit
 // costs on the smoke bundle's concepts: the listing — the default — and the passage by fields. The
 // figures are logged on every run; what is asserted is the shape: every concept answers, no more

@@ -763,16 +763,18 @@ func (s *Server) fitSearch(out *searchOutput) {
 			}
 			return &c
 		}
-		lo, hi := 1, longest
-		for lo < hi {
-			mid := (lo + hi + 1) / 2
-			if s.fits(shortened(mid)) {
-				lo = mid
-			} else {
-				hi = mid - 1
+		// The longest cap that fits, read from the largest down to one: a clip's size does not grow with its
+		// cap — a cut text ends in an ellipsis of three bytes and a whole one does not — so a search by halves
+		// could step over the cap that fits and cut more than the budget asks. At most SnippetMaxRunes
+		// candidates, and the first that fits ends the search.
+		capThatFits := 1
+		for n := longest; n >= 1; n-- {
+			if s.fits(shortened(n)) {
+				capThatFits = n
+				break
 			}
 		}
-		*out = *shortened(lo)
+		*out = *shortened(capThatFits)
 		if s.fits(out) {
 			return
 		}
