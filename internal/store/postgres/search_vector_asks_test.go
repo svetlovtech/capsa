@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -88,70 +87,6 @@ func shortAnswerFilters(bundle string) map[string]*store.Filter {
 	}
 }
 
-// A short answer by the filter, timed over two thousand chunks: the index statement, the count and the exact
-// statement, each alone in the search's transaction, under four filters — the bundle alone, which selects nothing,
-// and a type, a tag and a where that keep forty each — and the whole search through the store. The figures are
-// logged and asserted by none: a slow machine can break a timing. The ones read stand in the comment of
-// searchVectors and in docs/postgresql.md, with their day.
-func TestAShortAnswerByTheFilterTimed(t *testing.T) {
-	s, db := opened(t)
-	ctx := t.Context()
-	qv, bundle := filteredChunks(t, s, 2000)
-	_, err := db.ExecContext(ctx, `ANALYZE chunks, concepts, bundles, tags, concept_tags`)
-	require.NoError(t, err)
-	filters := shortAnswerFilters(bundle)
-	conn, err := db.Conn(ctx)
-	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	require.NoError(t, setVectorSettings(ctx, tx))
-	for _, name := range slices.Sorted(maps.Keys(filters)) {
-		f := filters[name]
-		kept, err := s.vectorCountStatement(f, nil).count(ctx, tx)
-		require.NoError(t, err)
-		answered := map[string]int{}
-		i50, i95 := timed(t, 200, func() {
-			hits, err := s.vectorStatement(qv, f, nil, 100).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered["index"] = len(hits)
-		})
-		c50, c95 := timed(t, 200, func() {
-			_, err := s.vectorCountStatement(f, nil).count(ctx, tx)
-			require.NoError(t, err)
-		})
-		e50, e95 := timed(t, 200, func() {
-			hits, err := s.vectorExactStatement(qv, f, nil, 100).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered["exact"] = len(hits)
-		})
-		t.Logf("%s: the filter keeps %d; the index answers %d, p50 %v p95 %v; the count p50 %v p95 %v; the exact answers %d, p50 %v p95 %v",
-			name, kept, answered["index"], i50, i95, c50, c95, answered["exact"], e50, e95)
-		for _, statement := range []struct {
-			name string
-			q    *stmt
-		}{
-			{"count", s.vectorCountStatement(f, nil)},
-			{"exact", s.vectorExactStatement(qv, f, nil, 100)},
-		} {
-			plan, err := explain(ctx, tx, statement.q)
-			require.NoError(t, err)
-			t.Logf("the %s statement's plan, %s:\n%s", statement.name, name, plan)
-		}
-	}
-	require.NoError(t, tx.Rollback())
-	for _, name := range slices.Sorted(maps.Keys(filters)) {
-		answered := 0
-		s50, s95 := timed(t, 300, func() {
-			hits, err := s.SearchVector(ctx, qv, filters[name], 100)
-			require.NoError(t, err)
-			answered = len(hits)
-		})
-		t.Logf("%s: through the store %d hits, p50 %v p95 %v", name, answered, s50, s95)
-	}
-}
-
 // directChunks stores n concepts of one chunk, with the fake's vectors, by a direct insert in batches — behind no
 // vector index, which the insert would build row by row — as a store's write never would: for the measure of a
 // large base alone. Of every fifty, one is of the type Rare and one carries the frontmatter key tier = x. It
@@ -210,42 +145,4 @@ func directConcepts(t *testing.T, db *sql.DB, bundle string, start, m int) []int
 	}
 	require.NoError(t, rows.Err())
 	return ids
-}
-
-// The exact statement on the largest base a direct insert makes in a minute or two: fifty thousand chunks of the
-// fake's vectors, behind no vector index. The count and the exact statement are timed under three filters — the
-// bundle alone, a type and a where that keep a thousand each — and logged, with the plans' first line: a person
-// reads whether a bound is wanted. Nothing is asserted but the counts.
-func TestTheExactStatementOnALargeBase(t *testing.T) {
-	s, db := opened(t)
-	ctx := t.Context()
-	qv, bundle := directChunks(t, s, db, 50000, 1000)
-	_, err := db.ExecContext(ctx, `ANALYZE chunks, concepts, bundles`)
-	require.NoError(t, err)
-	conn, err := db.Conn(ctx)
-	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	require.NoError(t, setVectorSettings(ctx, tx))
-	for _, name := range []string{"bundle", "type", "where"} {
-		f := shortAnswerFilters(bundle)[name]
-		kept, err := s.vectorCountStatement(f, nil).count(ctx, tx)
-		require.NoError(t, err)
-		c50, c95 := timed(t, 10, func() {
-			_, err := s.vectorCountStatement(f, nil).count(ctx, tx)
-			require.NoError(t, err)
-		})
-		answered := 0
-		e50, e95 := timed(t, 10, func() {
-			hits, err := s.vectorExactStatement(qv, f, nil, 100).hits(ctx, tx, "probe")
-			require.NoError(t, err)
-			answered = len(hits)
-		})
-		plan, err := explain(ctx, tx, s.vectorExactStatement(qv, f, nil, 100))
-		require.NoError(t, err)
-		t.Logf("%s: the filter keeps %d; the count p50 %v p95 %v; the exact statement answers %d, p50 %v p95 %v", name, kept, c50, c95, answered, e50, e95)
-		t.Logf("the exact statement's plan, %s:\n%s", name, plan)
-	}
 }

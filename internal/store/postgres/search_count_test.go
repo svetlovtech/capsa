@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pgvector/pgvector-go"
 	"github.com/stretchr/testify/require"
-
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -77,7 +77,6 @@ func (c *countedConnector) Connect(context.Context) (sqldriver.Conn, error) {
 	}
 	return &countedConn{Conn: conn, seen: c.seen}, nil
 }
-
 func (c *countedConnector) Driver() sqldriver.Driver { return &stdlib.Driver{} }
 
 // countedConn is a connection of the pool's that counts a query before the pool's connection runs it. The
@@ -98,11 +97,9 @@ func (c *countedConn) QueryContext(ctx context.Context, query string, args []sql
 func (c *countedConn) ExecContext(ctx context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Result, error) {
 	return c.Conn.(sqldriver.ExecerContext).ExecContext(ctx, query, args)
 }
-
 func (c *countedConn) CheckNamedValue(value *sqldriver.NamedValue) error {
 	return c.Conn.(sqldriver.NamedValueChecker).CheckNamedValue(value)
 }
-
 func (c *countedConn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sqldriver.Tx, error) {
 	return c.Conn.(sqldriver.ConnBeginTx).BeginTx(ctx, opts)
 }
@@ -168,12 +165,10 @@ func TestAShortAnswerByTheFilterIsCompleteWithOneCount(t *testing.T) {
 		require.Len(t, hits, 4, "%s: the filter keeps four and four are answered", name)
 	}
 	require.Equal(t, [3]int64{3, 3, 0}, seen.read(), "each search: the index and the count, never the exact statement")
-
 	hits, err := s.SearchVector(ctx, qv, &store.Filter{EmbeddingModel: "fake", BundleID: bundle}, 100)
 	require.NoError(t, err)
 	require.Len(t, hits, 100, "a full answer")
 	require.Equal(t, [3]int64{4, 3, 0}, seen.read(), "a full answer is the index statement alone")
-
 	// What the three counts said, asked once more outside the searches.
 	for name, f := range map[string]*store.Filter{
 		"type":  {EmbeddingModel: "fake", BundleID: bundle, Type: "Rare"},
@@ -205,4 +200,60 @@ func timed(t *testing.T, n int, what func()) (p50, p95 time.Duration) {
 	}
 	slices.Sort(times)
 	return times[n/2], times[n*95/100]
+}
+
+// extraChunk stores one concept of one chunk by a direct insert — outside every write path, as a store's write would
+// not make it: a chunk waiting for its vector, or one whose vector is of another width. The concept is of the type
+// given, and its key is the bundle's slug and its path.
+func extraChunk(t *testing.T, db *sql.DB, bundle, slug, path, typ string, vector []float32, model string, pending bool) {
+	t.Helper()
+	var id int64
+	require.NoError(t, db.QueryRowContext(t.Context(), `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash,
+		data, created_at, updated_at) VALUES ($1, $2, $3, $4, 'stable', 1, 'h', '{"type":"Note"}', now(), now()) RETURNING id`,
+		bundle, path, slug+"/"+path, typ).Scan(&id))
+	var v, m any
+	if vector != nil {
+		v = pgvector.NewVector(vector).String()
+	}
+	if model != "" {
+		m = model
+	}
+	_, err := db.ExecContext(t.Context(), `INSERT INTO chunks (concept_id, ord, text, embedding, embedding_model, pending, data)
+		VALUES ($1, 0, 'note', $2::vector, $3::text, $4, '{}')`, id, v, m, pending)
+	require.NoError(t, err)
+}
+
+// What the count reads, pinned: plain columns alone. A chunk waiting for its vector is not counted — no search ranks
+// it — so an answer the filter keeps short stays one index scan and one count. A chunk of another width is counted,
+// its width not being read: the count says one more than were answered, and the exact statement, which keeps the
+// whole predicate, runs once and answers without it. A full answer stays one statement. The completable case stays
+// three (TestTheVectorSearchCompletesAShortAnswer).
+func TestWhatTheCountReads(t *testing.T) {
+	s, db, seen := openedCounted(t)
+	ctx := t.Context()
+	qv, bundle := filteredChunks(t, s, 200)
+	f := &store.Filter{EmbeddingModel: "fake", BundleID: bundle, Type: "Rare"}
+	extraChunk(t, db, bundle, "kb", "notes/waiting", "Rare", nil, "", true)
+	kept, err := s.vectorCountStatement(f, nil).count(ctx, s.db)
+	require.NoError(t, err)
+	require.Equal(t, int64(4), kept, "a chunk with no vector is not counted")
+	hits, err := s.SearchVector(ctx, qv, f, 100)
+	require.NoError(t, err)
+	require.Len(t, hits, 4, "four are ranked and four are answered")
+	require.Equal(t, [3]int64{1, 1, 0}, seen.read(), "the index and the count: nothing more runs")
+	extraChunk(t, db, bundle, "kb", "notes/other-width", "Rare", []float32{1, 0, 0}, "fake", false)
+	kept, err = s.vectorCountStatement(f, nil).count(ctx, s.db)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), kept, "a chunk of another width is counted: its width is not read")
+	hits, err = s.SearchVector(ctx, qv, f, 100)
+	require.NoError(t, err)
+	require.Len(t, hits, 4, "the exact statement answers without the chunk of another width")
+	for _, h := range hits {
+		require.NotEqual(t, "notes/other-width", h.Path)
+	}
+	require.Equal(t, [3]int64{2, 2, 1}, seen.read(), "the index, the count and the exact statement")
+	hits, err = s.SearchVector(ctx, qv, &store.Filter{EmbeddingModel: "fake", BundleID: bundle}, 100)
+	require.NoError(t, err)
+	require.Len(t, hits, 100, "a full answer")
+	require.Equal(t, [3]int64{3, 2, 1}, seen.read(), "a full answer is the index statement alone")
 }
