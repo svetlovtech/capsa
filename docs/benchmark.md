@@ -153,6 +153,36 @@ The gold files belong to the corpus imported under `--slug`, which may differ fr
 
 **Where a result is shared.** An issue of this repository with the label [`benchmark`](https://github.com/svetlovtech/capsa/labels/benchmark). It carries aggregates alone: no question, no path, no chunk. It names the size of the corpus, the model, the day and the conditions.
 
+## The hybrid's arms on a public set's part (2026-12-17)
+
+**Measured through the product, and nothing moved.** The part of SciFact that the CI gate asks ([above](#measure-on-your-own-corpus)) was asked five times on one stand, each run `capsa eval run` with `--rerank none` and `limit` 50: the vector search alone, the word search alone, the two fusion arms `rrf-60` and `rrf-doc`, and the product's own hybrid. `--arm` is a second ranking over what the search returned, with no model in it, and its fusions ask the vectors and the words: `rrf-60` over the chunks, `rrf-doc` over the files. `--mode hybrid` is the two legs fused by reciprocal rank in the service — the server's default — asked with no `--arm`.
+
+**The conditions.** The day 2026-12-17; one host of four cores (4 × Intel Core Haswell, Linux 6.14); PostgreSQL 17 with pgvector and pg_textsearch, the tests' image; the embeddings by an Ollama (0.40.22) on the same host — `nomic-embed-text` (id `0a109f422b47`), 768 wide — capped at two CPUs; the binary built from `main` at `6ac4a25b`. The part is the one `subset()` of [scripts/eval_ci.py](../scripts/eval_ci.py) makes of SciFact — every question with the documents it judges, the other documents by the seed: **1,200 documents, 1,754 chunks, 300 answerable questions**. The split is [eval/splits/scifact.json](../eval/splits/scifact.json) (seed 42): dev 60, holdout 240. The five runs: `--mode vector`; `--mode fts`, the BM25 of pg_textsearch with no endpoint; `--mode vector --arm rrf-60`; `--mode vector --arm rrf-doc`; and `--mode hybrid`.
+
+**The figures** — in percent, MRR@10 as a fraction; the whole part's 300 questions, then R@5 over dev and over holdout:
+
+| What was asked | R@1 | R@3 | R@5 | R@10 | MRR@10 | nDCG@10 | R@5, dev | R@5, holdout |
+|---|---|---|---|---|---|---|---|---|
+| The vector search | 71.3 % | 82.3 % | 86.7 % | 89.0 % | 0.776 | 79.8 % | 91.7 % | 85.4 % |
+| The word search | 73.7 % | 83.0 % | 87.3 % | 90.3 % | 0.792 | 81.3 % | 90.0 % | 86.7 % |
+| The arm `rrf-60` | 66.3 % | 74.7 % | 77.0 % | 83.0 % | 0.715 | 73.2 % | 76.7 % | 77.1 % |
+| The arm `rrf-doc` | 75.7 % | 85.0 % | 87.0 % | 91.7 % | 0.810 | 82.8 % | 86.7 % | 87.1 % |
+| The product's hybrid | 74.3 % | 85.7 % | 89.0 % | 92.0 % | 0.806 | 82.8 % | 88.3 % | 89.2 % |
+
+| What was asked | MRR@10, dev / holdout | nDCG@10, dev / holdout |
+|---|---|---|
+| The vector search | 0.833 / 0.762 | 84.9 % / 78.5 % |
+| The word search | 0.818 / 0.786 | 83.4 % / 80.7 % |
+| The arm `rrf-60` | 0.754 / 0.705 | 76.8 % / 72.3 % |
+| The arm `rrf-doc` | 0.851 / 0.800 | 86.9 % / 81.8 % |
+| The product's hybrid | 0.853 / 0.794 | 86.8 % / 81.8 % |
+
+**What they say.** On this part the two legs are as good as each other: R@5 86.7 % and 87.3 %, 0.6 points between them — two questions of three hundred. The product's hybrid answers 89.0 % — 2.3 points above the vector leg and 1.7 above the word leg — with an MRR@10 (0.806) beside `rrf-doc`'s (0.810). `rrf-60` is below every other: 77.0 % at R@5, and the lowest of the five in each column of the first table. The vector search's figure is the CI gate's own on the same part — the baseline's first run, 2026-12-16: the stand reproduces the gate's figure, and quotes nothing from it.
+
+**One part of one public set, a lexical one.** A private corpus on the graph answered otherwise: there the fusion stands below the vectors. A corpus decides, and **no default is moved by these figures** — the hybrid stays the search's default, and the word search answers alone when no provider is configured or when it fails, as [AGENTS.md](../AGENTS.md) says.
+
+**The times, once, and as no promise.** They are not compared and they are no figure of the product. The two legs alone were asked on a quiet host at 05:03–05:06 UTC of the same day: the words p50 53 ms, p95 68 ms; the vectors p50 418 ms, p95 1,521 ms — the query's embedding through an Ollama on two CPUs. The arms and the product's hybrid were asked while the host carried another measurement's stand, in one process: the first arm makes a question's vector and the second takes it from the cache. The part's 1,754 chunks took 8,661 s to embed on this stand.
+
 ## The method
 
 **Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`. An arm that names a reranker (`--rerank MODEL`) asks for it on every question, whatever the switch of the mode says; its JSON names the model only when an answer came in its order, and a run where none did exits 1.
