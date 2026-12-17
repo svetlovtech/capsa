@@ -843,15 +843,26 @@ always whole from its entry point, and over sixty such chunks its scan answered
 33 to 36 where two hundred were asked, whatever the width of its candidates
 (2026-12-17).
 
-The count is cheaper than the exact statement and not cheap: its plan reads the
-chunks by a sequential scan and the width of every vector it meets — a
-vector stands outside its row and is read with its width whole — so it
-walks what the exact statement walks, without the distances. Measured on the
-test server, with a fake's vectors (2026-12-17): over two thousand chunks the
-count took 9 to 16 ms, p50, beside the exact statement's 14 to 33 ms; over
-fifty thousand, 371 to 562 ms beside 475 to 1130 ms — the least under a
-type that keeps a thousand, the most under no filter at all. A full answer pays
-none of it.
+The count reads plain columns alone — that a vector stands, the model, the
+filter — and asks the width of no vector: a vector stands outside its row and
+is read whole for its width, and a count that asked it of every chunk walked
+the base. It may count one chunk more than a search ranks — a vector of
+another width, which the search's predicate keeps out — never one less: the
+exact statement, which keeps its whole predicate, answers without that chunk.
+Measured on the test server, with a fake's vectors (2026-12-17), p50: over two
+thousand chunks the count took 1 to 5 ms, by the filter — 9 to 16 ms while it
+read the width — and over fifty thousand, 12 ms under a type and 31 ms under a
+`where` that keep a thousand each, 43 ms under no filter — 371 to 562 ms
+before. A search the filter keeps short is the index scan and that. The exact
+statement begins from the chunks: it reads every vector of the bundles allowed
+whole, for its width, then for its distance — 1.0 s over fifty thousand chunks
+under no filter, 0.47 to 0.50 s under a filter that keeps a thousand. Read from
+the concepts instead — the concepts the filter keeps, as a materialized CTE,
+then their chunks — it took 0.39 to 0.42 s under a filter that keeps a
+thousand and 1.17 s under no filter: worse by a sixth where the filter keeps
+everything, since every concept is looked up by its key where one sequential
+scan reads the same rows in passing. The store keeps the statement from the
+chunks. A full answer pays none of this.
 
 The bound is of the tuples the scan visits, and the filter stands behind the
 index in the plan: when the tuples nearest the query belong to other bundles —
