@@ -426,11 +426,13 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // The control stands in the row of the Window select, on the engine and off it alike, and the row wraps: at 390 each takes a line of its own.
   const row = replay.slice(replay.indexOf('className="state-actions replay-filters"'))
   assert.ok(row.indexOf('Window') < row.indexOf('<AgentSelect ') && row.indexOf('<AgentSelect ') < row.indexOf('</div>'), 'beside the Window select')
-  assert.match(row, /<AgentSelect choices=\{agentChoices\(q\.data\)\} value=\{choice\} onChange=\{setAgent\} \/>/)
+  assert.match(row, /<AgentSelect choices=\{choices\} value=\{choice\} onChange=\{setAgent\} \/>/)
   const replayCss = readFileSync(path.join(ui, 'src', 'replay.css'), 'utf8')
   assert.match(replayCss, /\.state-actions\.replay-filters \{\n  flex-wrap: wrap;/)
   assert.match(replayCss, /\.replay-window\.replay-agent select \{[^}]*max-width: 100%;/)
   assert.match(replay, /const model = useMemo\(\(\) => agentModel\(q\.data, agent\), \[q\.data, agent\]\)/, 'the filter is the model’s, made for the choice alone')
+  assert.match(replay, /const choices = useMemo\(\(\) => agentChoices\(q\.data\), \[q\.data\]\)/, 'the choices are made for the window’s model alone')
+  assert.match(replay, /export const AgentSelect = memo\(function AgentSelect\(/, 'the control is a memo with stable props')
 
   // A card of the gallery whose read failed: what capsa answered — the status
   // and the detail, as a text node — the retry, and no link around them. A

@@ -1262,7 +1262,7 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
 // its name, the console's own searches, the writes without an actor. The
 // choice is the page's memory — no storage, no address — and the model of it
 // is the Replay's alone: the reads are the window's, whatever is chosen.
-export function AgentSelect({ choices, value, onChange }) {
+export const AgentSelect = memo(function AgentSelect({ choices, value, onChange }) {
   return (
     <label className="replay-window replay-agent">
       Agent{' '}
@@ -1276,7 +1276,7 @@ export function AgentSelect({ choices, value, onChange }) {
       </select>
     </label>
   )
-}
+})
 
 // Replay is /replay/<slug>: the stage — the engine's once its layout is at
 // rest, the still's field until then and wherever WebGL 2 is refused or lost
@@ -1292,7 +1292,10 @@ function Replay({ slug, admin }) {
   // model itself. The clock is made for the model it is given, so the choice
   // begins the window again; the field, its layout and the engine stand.
   const model = useMemo(() => agentModel(q.data, agent), [q.data, agent])
-  const choice = q.data && agentChoices(q.data).some((a) => a.name === agent) ? agent : ALL_AGENTS
+  // The choices are the window's actors, made for its model alone — a stable
+  // prop for the control while the clock renders at an event.
+  const choices = useMemo(() => agentChoices(q.data), [q.data])
+  const choice = choices.some((a) => a.name === agent) ? agent : ALL_AGENTS
   const [layout, setLayout] = useState(null) // { positions }: the still's stars at rest, or { failed }
   const [layTick, setLayTick] = useState(0)
   const [box, setBox] = useState({ w: 0, h: 0 })
@@ -1688,7 +1691,7 @@ function Replay({ slug, admin }) {
                 <option value={0}>all</option>
               </select>
             </label>
-            <AgentSelect choices={agentChoices(q.data)} value={choice} onChange={setAgent} />
+            <AgentSelect choices={choices} value={choice} onChange={setAgent} />
           </div>
           {model.noSearches && (
             <p className="state">
