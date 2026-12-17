@@ -23,6 +23,7 @@ capsa lint --dir PATH --fix           # dry run: what would change, exit 1 if an
 capsa lint --dir PATH --fix --yes     # write the files (through the bundle root)
 capsa lint --slug SLUG --fix --yes    # a new version of each fixed concept, actor cli:lint
 capsa lint --dir PATH --exclude PATTERN  # left out of the lint and of its hygiene (repeatable; capsa import's patterns)
+capsa lint --dir PATH --check-urls      # ask the external URLs whether they answer (CAPSA-W010); the linter's one network call
 capsa lint --rules                    # id, severity, spec section, description
 ```
 
@@ -111,9 +112,10 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-I016` | info | capsa: hygiene | The title is one word: not distinctive beside its likes in search and the console. |  |
 | `CAPSA-I017` | info | capsa: hygiene | Two current concepts share a title once case and whitespace are normalised. |  |
 | `CAPSA-I018` | info | capsa: hygiene | A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import. |  |
+| `CAPSA-W010` | warning | capsa: hygiene | An external URL of a concept — a `resource`, a source's `resource`, a link of the body — does not answer in ten seconds or answers 404, 410 or a 5xx. It runs by the flag alone (`capsa lint --dir --check-urls`): without it the linter asks nothing. A finding prints the URL without its query and without its fragment, and nothing of the answer. |  |
 | `CAPSA-I019` | info | capsa: hygiene | The body is over 400 words: the 90th percentile of the words of a document's body on the public corpus, rounded to the next hundred. Split it in concepts that each hold one thing, linked. |  |
 
-59 rules: 5 errors, 34 warnings, 20 infos. `capsa lint --rules` prints the same
+60 rules: 5 errors, 35 warnings, 20 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
@@ -125,6 +127,16 @@ A finding may quote a heading, a key, a link target, an actor string or a
 vocabulary value of the file it names — never body prose — and it goes back
 to the caller and never into a log line. A heading that looks like a secret is
 never quoted. The service logs the slug and the counts.
+
+`--check-urls` turns on `CAPSA-W010` for a directory alone: every external URL
+of a concept — `http` and `https`, a `resource`, a source's `resource` and the
+links of its body — is asked once, eight at a time, by `HEAD` and on 405 or 501
+by `GET`, ten seconds an ask. A 401, a 403, a 429 and a redirect that ends well
+are answers; a 404, a 410, a 5xx and a URL that does not answer are findings, on
+every line the URL is written on, with the URL's query and fragment left out. The
+URLs are asked from the machine the command runs on, whatever host they name.
+Without the flag the linter makes no network call, and a stored bundle is never
+asked for: the service has no such door.
 
 | Hygiene rule | What counts |
 | --- | --- |
@@ -154,7 +166,7 @@ it is: `"source": "directory"` or `"stored"`.
 
 | Over a stored bundle | |
 | --- | --- |
-| Do not run | `OKF-E004`, `OKF-E005`, `OKF-W015`, `OKF-I008`, `OKF-I009` (the reserved files), `CAPSA-W008` and `CAPSA-I018` (the manifest, in the root `index.md`) and `OKF-I014` (a plain `.md` file); `OKF-W011` sees the concepts only. |
+| Do not run | `OKF-E004`, `OKF-E005`, `OKF-W015`, `OKF-I008`, `OKF-I009` (the reserved files), `CAPSA-W008` and `CAPSA-I018` (the manifest, in the root `index.md`), `CAPSA-W010` (the network's, by the flag alone) and `OKF-I014` (a plain `.md` file); `OKF-W011` sees the concepts only. |
 | Cannot fire | `OKF-W020` (no root `index.md`; the recorded version stands in for `OKF-W018`, `OKF-I013`); `OKF-I010` for a byte order mark. |
 | Read as broken (`OKF-I007`) | A link to an asset, a plain `.md` file, a directory, `index.md` or `log.md`. |
 

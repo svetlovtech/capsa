@@ -3,11 +3,15 @@ package okf
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -655,7 +659,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 59)
+	require.Len(t, rules, 60)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)
@@ -966,4 +970,186 @@ func TestLintPublicCorpusConformant(t *testing.T) {
 	rep, err := LintBundle(b, LintOptions{Now: lintNow})
 	require.NoError(t, err)
 	assert.Zero(t, rep.Errors, "conformant")
+}
+
+// OKF-W002 reads a timestamp through a YAML alias as OKF-W025 does: the value the alias stands for is judged, and
+// the finding is on the alias-use line — the list's for an entry of a list reached through one.
+func TestLintTimestampThroughAlias(t *testing.T) {
+	const head = "type: Fact\ntitle: A dated fact\ndescription: When it was made.\n"
+	const bad, good = "June the first", "2020-01-01T00:00:00Z"
+	const said = " is not an RFC 3339 date-time with an offset (2026-06-30T14:00:00Z), nor a full-date (2026-06-30); capsa reads it as absent (§5)"
+	body := "# A dated fact\n\nWhen it was made.\n"
+	t.Run("an event through an alias: on the alias's line", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  shape: &shape { by: human:bob, at: " + bad + " }\ngenerated: *shape\n"
+		assert.Equal(t, []string{"7: generated.at" + said}, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+	t.Run("a list through an alias: each entry on the list's alias line", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  events: &events\n    - { by: human:bob, at: " + bad + " }\n    - { by: human:bob, at: " + good + " }\n" +
+			"  list: &list\n    - { id: s1, resource: /a.md, last_modified: " + bad + " }\nverified: *events\nsources: *list\n"
+		assert.Equal(t, []string{"11: verified[0].at" + said, "12: sources[0].last_modified" + said}, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+	t.Run("an alias to a well-formed one is not reported", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  shape: &shape { by: human:bob, at: &when " + good + " }\ngenerated: *shape\n" +
+			"verified:\n  - { by: human:bob, at: *when }\nsources:\n  - { id: s1, resource: /a.md, last_modified: *when }\n"
+		assert.Empty(t, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+}
+
+// A concept written with bare returns lints as its twin of line feeds: the linter reads a line end as the parser
+// does, in one pass.
+func TestLintBareReturns(t *testing.T) {
+	cr := "---\rtype: Note\rtitle: A note\rdescription: What it says.\rgenerated: { by: human:bob, at: June the first }\r---\r\r# A note\r\rText.\r"
+	var a, b []string
+	for content, out := range map[string]*[]string{cr: &a, strings.ReplaceAll(cr, "\r", "\n"): &b} {
+		for _, f := range LintContent("concepts/one", "concepts", []byte(content), LintOptions{Now: lintNow}) {
+			*out = append(*out, strconv.Itoa(f.Line)+":"+f.Rule)
+		}
+	}
+	assert.Equal(t, []string{"5:OKF-W002"}, b)
+	assert.Equal(t, b, a)
+}
+
+// A urlServer answers as its routes say and counts its hits; one of them is slow, one answers a HEAD with 405.
+type urlServer struct {
+	*httptest.Server
+	hits   atomic.Int32
+	method atomic.Int32 // the GETs /method had
+}
+
+func newURLServer(t *testing.T) *urlServer {
+	t.Helper()
+	s := &urlServer{}
+	status := map[string]int{"/ok": http.StatusOK, "/gone": http.StatusNotFound, "/moved": http.StatusGone, "/down": http.StatusInternalServerError,
+		"/q": http.StatusNotFound, "/closed": http.StatusForbidden, "/teapot": http.StatusTeapot}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.hits.Add(1)
+		if r.URL.Path == "/slow" {
+			time.Sleep(300 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.URL.Path == "/method" {
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			s.method.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(status[r.URL.Path])
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// urlDoc is a concept carrying external URLs, as a bundle in memory.
+func urlDoc(t *testing.T, id, body string) *Concept {
+	t.Helper()
+	c, err := ParseConcept(id, "concepts", []byte("---\ntype: Note\ntitle: A note\ndescription: What it says.\ngenerated: { by: human:bob, at: \"2026-06-20T00:00:00Z\" }\n---\n"+body))
+	require.NoError(t, err)
+	return c
+}
+
+func urlFindings(t *testing.T, b *Bundle, client *http.Client) []string {
+	t.Helper()
+	rep, err := LintBundle(b, LintOptions{URLClient: client})
+	require.NoError(t, err)
+	var out []string
+	for _, f := range rep.Findings {
+		if f.Rule == RuleURL {
+			assert.Equal(t, SeverityWarning, f.Severity)
+			out = append(out, f.Path+":"+strconv.Itoa(f.Line)+": "+f.Message)
+		}
+	}
+	return out
+}
+
+// CAPSA-W010 asks an external URL once, by HEAD and by GET on 405, and reports one that does not answer or
+// answers 404, 410 or a 5xx — without the query and the fragment of the URL, and with nothing of the answer.
+func TestLintURLUnreachable(t *testing.T) {
+	srv := newURLServer(t)
+	base := srv.URL
+	b := &Bundle{Concepts: []*Concept{
+		urlDoc(t, "concepts/one", "# One\n\nSee [a]( "+base+"/ok) and [b]("+base+"/gone) and [c]("+base+"/moved).\n\n[d]("+base+"/down)\n"),
+		urlDoc(t, "concepts/two", "# Two\n\n[e]("+base+"/closed) [f]("+base+"/teapot) [g]("+base+"/method) [h](mailto:a@example.com) [i](ftp://example.com/x).\n"),
+	}}
+	got := urlFindings(t, b, srv.Client())
+	assert.Equal(t, []string{
+		"concepts/one.md:9: the link " + base + "/gone answers 404: a reader following it finds nothing",
+		"concepts/one.md:9: the link " + base + "/moved answers 410: a reader following it finds nothing",
+		"concepts/one.md:11: the link " + base + "/down answers 500: a reader following it finds nothing",
+		"concepts/two.md:9: the link " + base + "/method answers 404: a reader following it finds nothing",
+	}, got, "a 200, a 403, a 418 and a URL of another scheme are answers")
+	assert.Equal(t, int32(1), srv.method.Load(), "the HEAD refused with 405 was asked again, by GET alone")
+
+	t.Run("the same URL in two concepts is one ask, a finding on each line", func(t *testing.T) {
+		hits := srv.hits.Load()
+		got := urlFindings(t, &Bundle{Concepts: []*Concept{
+			urlDoc(t, "concepts/a", "# A\n\n[x]("+base+"/gone) and [y]("+base+"/gone#top).\n"),
+			urlDoc(t, "concepts/b", "# B\n\n[z]("+base+"/gone).\n"),
+		}}, srv.Client())
+		assert.Equal(t, []string{
+			"concepts/a.md:9: the link " + base + "/gone answers 404: a reader following it finds nothing",
+			"concepts/a.md:9: the link " + base + "/gone answers 404: a reader following it finds nothing",
+			"concepts/b.md:9: the link " + base + "/gone answers 404: a reader following it finds nothing",
+		}, got)
+		assert.Equal(t, int32(1), srv.hits.Load()-hits, "a fragment is no part of a URL's ask")
+	})
+
+	t.Run("a URL with a query is printed without it", func(t *testing.T) {
+		got := urlFindings(t, &Bundle{Concepts: []*Concept{urlDoc(t, "concepts/q", "# Q\n\n[x]("+base+"/q?token=abc123#frag).\n")}}, srv.Client())
+		assert.Equal(t, []string{"concepts/q.md:9: the link " + base + "/q answers 404: a reader following it finds nothing"}, got)
+	})
+
+	t.Run("a timeout is unreachable, by the client's own clock", func(t *testing.T) {
+		got := urlFindings(t, &Bundle{Concepts: []*Concept{urlDoc(t, "concepts/slow", "# Slow\n\n[x]("+base+"/slow).\n")}}, &http.Client{Timeout: 50 * time.Millisecond})
+		assert.Equal(t, []string{"concepts/slow.md:9: the link " + base + "/slow did not answer in ten seconds: a reader following it finds nothing"}, got)
+	})
+
+	t.Run("the frontmatter's URLs are read as the body's", func(t *testing.T) {
+		c, err := ParseConcept("concepts/fm", "concepts", []byte("---\ntype: Note\ntitle: A note\ndescription: What it says.\nresource: "+base+"/gone\nsources:\n  - id: s1\n    resource: "+base+"/moved\ngenerated: { by: human:bob, at: \"2026-06-20T00:00:00Z\" }\n---\n# A note\n\nSee [it]("+base+"/down).\n"))
+		require.NoError(t, err)
+		got := urlFindings(t, &Bundle{Concepts: []*Concept{c}}, srv.Client())
+		assert.Equal(t, []string{
+			"concepts/fm.md:5: `resource` " + base + "/gone answers 404: a reader following it finds nothing",
+			"concepts/fm.md:8: `sources[0].resource` " + base + "/moved answers 410: a reader following it finds nothing",
+			"concepts/fm.md:13: the link " + base + "/down answers 500: a reader following it finds nothing",
+		}, got)
+	})
+
+	t.Run("without a client the server is never asked", func(t *testing.T) {
+		hits := srv.hits.Load()
+		assert.Empty(t, urlFindings(t, b, nil))
+		rep, err := LintBundle(b, LintOptions{})
+		require.NoError(t, err)
+		assert.Empty(t, rep.Warnings, "no URL was asked, so no warning of one")
+		assert.Equal(t, hits, srv.hits.Load())
+	})
+}
+
+// At most eight URLs are asked at a time.
+func TestLintURLsEightAtATime(t *testing.T) {
+	var mu sync.Mutex
+	live, most := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		live++
+		most = max(most, live)
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		live--
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	links := make([]string, 0, 20)
+	for i := range 20 {
+		links = append(links, fmt.Sprintf("[x%d](%s/%d)", i, srv.URL, i))
+	}
+	assert.Empty(t, urlFindings(t, &Bundle{Concepts: []*Concept{urlDoc(t, "concepts/many", "# Many\n\n"+strings.Join(links, " ")+"\n")}}, srv.Client()))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.LessOrEqual(t, most, 8)
 }

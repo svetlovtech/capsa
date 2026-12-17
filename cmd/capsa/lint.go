@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -26,15 +28,17 @@ const cliLintActor = "cli:lint"
 func newLintCmd(c *cli) *cobra.Command {
 	var dir, slug, format string
 	var exclude []string
-	var listRules, strict, fix, yes bool
+	var listRules, strict, fix, yes, checkURLs bool
 	cmd := &cobra.Command{
-		Use:   "lint (--dir PATH | --slug SLUG) [--format text|json|sarif] [--strict] [--fix [--yes]]",
+		Use:   "lint (--dir PATH | --slug SLUG) [--format text|json|sarif] [--strict] [--fix [--yes]] [--check-urls]",
 		Short: "Lint an OKF bundle: a directory, or a stored bundle",
 		Long: `capsa lint checks a bundle against the OKF v0.3 spec and the capsa Task model.
 
 An error means the bundle is not conformant, or a file cannot be read as OKF. A warning is a SHOULD of
 the spec that is violated, or something an agent will trip on. An info is worth knowing: trust,
-staleness, history, structure. The spec is permissive on purpose: a conformant bundle has zero errors
+staleness, history, structure. --check-urls asks the external URLs of a concept whether they answer
+(CAPSA-W010, a warning: no answer in ten seconds, a 404, a 410 or a 5xx); without it the linter
+makes no network call, and a stored bundle is never asked for. The spec is permissive on purpose: a conformant bundle has zero errors
 however ugly it is. ` + "`capsa lint --rules`" + ` lists every rule.
 
 Exit status: 0 without errors; 1 with errors, with warnings under --strict, or when a --fix dry run
@@ -48,6 +52,9 @@ would change something; 2 for a usage error.`,
 			if err := lintTargetUsage(dir, slug); err != nil || slug == "" {
 				return err // a misuse; or a directory, which needs no configuration
 			}
+			if err := lintCheckURLsUsage(checkURLs, slug); err != nil {
+				return err
+			}
 			if err := lintExcludeUsage(exclude, dir); err != nil {
 				return err
 			}
@@ -58,7 +65,7 @@ would change something; 2 for a usage error.`,
 				return printRules(cmd.OutOrStdout(), format)
 			}
 			if dir != "" {
-				return lintDirectory(cmd, dir, exclude, format, strict, fix, yes)
+				return lintDirectory(cmd, dir, exclude, format, strict, fix, yes, checkURLs)
 			}
 			return lintStored(c, cmd, slug, format, strict, fix, yes)
 		},
@@ -72,6 +79,7 @@ would change something; 2 for a usage error.`,
 	cmd.Flags().BoolVar(&strict, "strict", false, "warnings fail too")
 	cmd.Flags().BoolVar(&fix, "fix", false, "apply the fixes that are deterministic and lossless; a dry run without --yes")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write the fixes (the directory, or new versions of the concepts)")
+	cmd.Flags().BoolVar(&checkURLs, "check-urls", false, "ask the external URLs of a concept whether they answer (CAPSA-W010); without it the linter makes no network call. With --dir alone")
 	return cmd
 }
 
@@ -131,6 +139,13 @@ func lintTargetUsage(dir, slug string) error {
 	return nil
 }
 
+func lintCheckURLsUsage(checkURLs bool, slug string) error {
+	if checkURLs && slug != "" {
+		return usagef("--check-urls is read against --dir: a stored bundle's lint makes no network call")
+	}
+	return nil
+}
+
 func lintExcludeUsage(exclude []string, dir string) error {
 	if len(exclude) > 0 && dir == "" {
 		return usagef("--exclude is read against --dir: its patterns name paths of a directory, and a stored bundle has none")
@@ -140,12 +155,16 @@ func lintExcludeUsage(exclude []string, dir string) error {
 
 // lintDirectory lints a bundle directory. The scan leaves out what the
 // excludes name before the lint and the hygiene both read it.
-func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format string, strict, fix, yes bool) error {
+func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format string, strict, fix, yes, checkURLs bool) error {
 	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Lenient: true, Exclude: exclude})
 	if err != nil {
 		return fmt.Errorf("lint: %w", err)
 	}
-	report, err := lintScanned(dir, b)
+	var urls *http.Client // nil: CAPSA-W010 does not run and nothing is asked
+	if checkURLs {
+		urls = &http.Client{Timeout: urlAskTimeout}
+	}
+	report, err := lintScanned(dir, b, urls)
 	if err != nil {
 		return err
 	}
@@ -154,7 +173,7 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 		h := okf.HygieneOf(dir, &report.LintReport, okf.FactsOf(b.Concepts))
 		return printWithHygiene(cmd.OutOrStdout(), format, report, h, directoryReport{LintReport: report, Hygiene: h}, strict)
 	}
-	report, applied, err := fixDirectory(dir, exclude, report, yes)
+	report, applied, err := fixDirectory(dir, exclude, report, yes, urls)
 	if err != nil {
 		return err
 	}
@@ -163,7 +182,7 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 
 // fixDirectory applies the fixes of a directory's report. Without yes nothing
 // is written: `applied` is the plan and the report is the one linted.
-func fixDirectory(dir string, exclude []string, report *service.LintReport, yes bool) (*service.LintReport, []string, error) {
+func fixDirectory(dir string, exclude []string, report *service.LintReport, yes bool, urls *http.Client) (*service.LintReport, []string, error) {
 	rt, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint: %w", err)
@@ -191,7 +210,7 @@ func fixDirectory(dir string, exclude []string, report *service.LintReport, yes 
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint: %w", err)
 	}
-	after, err := lintScanned(dir, b)
+	after, err := lintScanned(dir, b, urls)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -242,8 +261,11 @@ func lintStored(c *cli, cmd *cobra.Command, slug, format string, strict, fix, ye
 	return printFixRun(cmd.OutOrStdout(), format, report, fixed, !yes, strict)
 }
 
-func lintScanned(source string, b *okf.Bundle) (*service.LintReport, error) {
-	rep, err := okf.LintBundle(b, okf.LintOptions{})
+// urlAskTimeout is how long --check-urls waits for one URL to answer.
+const urlAskTimeout = 10 * time.Second
+
+func lintScanned(source string, b *okf.Bundle, urls *http.Client) (*service.LintReport, error) {
+	rep, err := okf.LintBundle(b, okf.LintOptions{URLClient: urls})
 	if err != nil {
 		return nil, fmt.Errorf("lint: %w", err)
 	}
