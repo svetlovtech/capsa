@@ -130,6 +130,12 @@ export function ago(at, now = Date.now()) {
   return 'just now'
 }
 
+// The stamp of the title — the day in the browser's words and zone — is one
+// formatter for the module, made at its load: a render only asks it to format
+// where `toLocaleString` made one at every call. A locale changed in the
+// browser is read at the next load, as every module constant is.
+const STAMP = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' })
+
 // When is one stamp told one way on every screen: the age in the body, the
 // stamp in the title, in the browser's zone. An absent or an unparsable time
 // is the screen's own word — `none`, «—» unless the screen says another. The
@@ -139,7 +145,7 @@ export function When({ at, none = '—', className }) {
   if (word === null) return className ? <span className={className}>{none}</span> : none
   const d = new Date(at)
   return (
-    <time className={className ? `when ${className}` : 'when'} dateTime={d.toISOString()} title={d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' })}>
+    <time className={className ? `when ${className}` : 'when'} dateTime={d.toISOString()} title={STAMP.format(d)}>
       {word}
     </time>
   )
