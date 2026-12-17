@@ -7,9 +7,12 @@ import (
 	"flag"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -290,7 +293,7 @@ func TestLintUsage(t *testing.T) {
 }
 
 // lintRules is the count of the linter's registry, as its documents name it.
-const lintRules = 59
+const lintRules = 60
 
 // lintRulesRead are rules of the registry — a date of record in the future, two headings of one body alike and a
 // document too long — that every format is read for beside the count: an entry is compared with the registry's own.
@@ -702,4 +705,40 @@ func requireCaseSensitive(t *testing.T) {
 	if string(text) == "upper" {
 		t.Skip("two files cannot differ by case alone on this filesystem: the second replaced the first")
 	}
+}
+
+// --check-urls turns on CAPSA-W010 for a directory alone: without it the linter asks nothing, and a stored
+// bundle's lint never does.
+func TestLintCheckURLs(t *testing.T) {
+	_, err := cliRun(t, cmdLint, flagSlug, "kb", "--check-urls")
+	assert.Equal(t, 2, exitCode(err))
+	assert.ErrorContains(t, err, "--check-urls is read against --dir")
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	doc := "---\ntype: Note\ntitle: A note\ndescription: What it says.\ngenerated: { by: human:bob, at: \"2026-06-20T00:00:00Z\" }\n---\n# A note\n\nSee [it](" + srv.URL + "/x?token=abc).\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte(doc), 0o644))
+
+	out, err := cliRun(t, cmdLint, flagDir, dir)
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "CAPSA-W010")
+	assert.Zero(t, hits.Load(), "without the flag the server is never asked")
+
+	out, err = cliRun(t, cmdLint, flagDir, dir, "--check-urls")
+	require.NoError(t, err, out, "a warning is not a failure")
+	assert.Contains(t, out, "CAPSA-W010")
+	assert.Contains(t, out, srv.URL+"/x answers 404")
+	assert.NotContains(t, out, "token", "the query is never printed")
+	assert.Equal(t, int32(1), hits.Load())
+
+	_, err = cliRun(t, cmdLint, flagDir, dir, "--check-urls", "--strict")
+	assert.Equal(t, 1, exitCode(err), "under --strict the warning fails the command")
+
+	out, _ = cliRun(t, cmdLint, "--help")
+	assert.Contains(t, out, "--check-urls")
 }

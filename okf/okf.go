@@ -105,7 +105,7 @@ var (
 // any other error is malformed frontmatter of a file that claims to be one.
 func ParseConcept(id, dir string, content []byte) (*Concept, error) {
 	raw := strings.TrimPrefix(string(content), "\ufeff")
-	text := strings.ReplaceAll(raw, "\r\n", "\n")
+	text := normaliseLineEnds(raw)
 	// The file MUST start with a line that is exactly "---" (§4).
 	front, body, ok := SplitFrontmatter(text)
 	if !ok {
@@ -356,7 +356,7 @@ const DocumentType = "Document"
 func WrapDocument(id, dir string, raw []byte, now time.Time) *Concept {
 	text := strings.TrimPrefix(string(raw), "\ufeff")
 	title := path.Base(id)
-	for _, s := range SplitSections(strings.ReplaceAll(text, "\r\n", "\n")).secs {
+	for _, s := range SplitSections(normaliseLineEnds(text)).secs {
 		if len(s.breadcrumb) > 0 {
 			title = strings.Join(s.breadcrumb, " > ")
 			break
@@ -410,7 +410,7 @@ func WrapSource(id, dir, title, text, sha256, reader string, now time.Time) *Con
 		SourceReaderKey: reader,
 	}
 	head, _ := yaml.Marshal(fm)
-	content := "---\n" + string(head) + "---\n\n" + strings.TrimPrefix(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	content := "---\n" + string(head) + "---\n\n" + strings.TrimPrefix(normaliseLineEnds(text), "\n")
 	c, err := ParseConcept(id, dir, []byte(content))
 	if err != nil {
 		// A synthesized frontmatter with plain values cannot fail to parse.
@@ -422,7 +422,7 @@ func WrapSource(id, dir, title, text, sha256, reader string, now time.Time) *Con
 // firstProseLine is the first line of the body that reads as text: not blank, not a heading, not a table row, not code, cut to 200 runes.
 func firstProseLine(text string) string {
 	inFence := false
-	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(normaliseLineEnds(text), "\n") {
 		t := strings.TrimSpace(line)
 		if isFenceLine(t) {
 			inFence = !inFence

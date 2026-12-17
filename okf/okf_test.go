@@ -406,3 +406,36 @@ func TestWrapSource(t *testing.T) {
 	require.Len(t, secs, 1)
 	assert.Equal(t, []string{"Heading"}, secs[0].breadcrumb)
 }
+
+// A concept written with bare returns parses as its twin of line feeds — the type, the title, the links, the body —:
+// a line end is read in one pass before the frontmatter is found. Content is the file as it was given, so an
+// export writes it byte for byte.
+func TestConceptWithBareReturns(t *testing.T) {
+	cr := "---\rtype: Note\rtitle: A note\rstatus: draft\r---\r\r# A note\r\rSee [the other](other.md) and [one][one].\r\r[one]: foot.md\r"
+	a, err := ParseConcept("notes/one", "notes", []byte(cr))
+	require.NoError(t, err, "a lone return is a line break")
+	b, err := ParseConcept("notes/one", "notes", []byte(strings.ReplaceAll(cr, "\r", "\n")))
+	require.NoError(t, err)
+	assert.Equal(t, "Note", a.Type)
+	assert.Equal(t, "A note", a.Title)
+	assert.Equal(t, StatusDraft, a.Status)
+	assert.Equal(t, []string{"other.md", "foot.md"}, a.Links)
+	assert.Equal(t, b.Body, a.Body)
+	assert.Equal(t, b.Links, a.Links)
+	assert.Equal(t, b.Frontmatter, a.Frontmatter)
+	assert.Equal(t, cr, a.Content)
+}
+
+// A plain file written with bare returns is a Document whose title is its first heading and whose description its
+// first prose line, as the same file of line feeds is.
+func TestWrapDocumentWithBareReturns(t *testing.T) {
+	now := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+	cr := []byte("# Read me\r\rThe text as it is.\r")
+	a := WrapDocument("readme", "", cr, now)
+	b := WrapDocument("readme", "", []byte(strings.ReplaceAll(string(cr), "\r", "\n")), now)
+	assert.Equal(t, "Read me", a.Title)
+	assert.Equal(t, "The text as it is.", a.Description)
+	assert.Equal(t, b.Title, a.Title)
+	assert.Equal(t, b.Description, a.Description)
+	assert.Equal(t, b.Body, a.Body)
+}
