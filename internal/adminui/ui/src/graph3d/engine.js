@@ -119,11 +119,11 @@ varying float vWarm;
 void main() {
   float size = iLit >= 0.8 ? 1.0 : iLit >= 0.3 ? 0.6667 : 0.3333;
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
-  mv.xy += position.xy * iSize * ${QUAD} * size * iGrow;
+  mv.xy += position.xy * iSize * ${QUAD.toFixed(1)} * size * iGrow;
   gl_Position = projectionMatrix * mv;
   // A star a page's frame has not seen is sent outside the clip volume.
   if (iSeen < 0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-  vUv = position.xy * ${QUAD};
+  vUv = position.xy * ${QUAD.toFixed(1)};
   vColor = iColor;
   vFlag = iFlag;
   vLit = iLit;
@@ -199,7 +199,7 @@ varying float vLit;
 varying float vDim;
 void main() {
   float d = length(vUv);
-  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE} * vLit * vDim;
+  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE.toFixed(1)} * vLit * vDim;
   gl_FragColor = vec4(vColor * a, a);
 }`
 // The distant field: faint points on a sphere beyond the galaxy, one object
@@ -221,7 +221,7 @@ uniform vec3 uInk;
 varying float vShare;
 void main() {
   float d = length(gl_PointCoord - 0.5) * 2.0;
-  float a = (1.0 - smoothstep(0.0, 1.0, d)) * ${FIELD_INK} * vShare;
+  float a = (1.0 - smoothstep(0.0, 1.0, d)) * ${FIELD_INK.toFixed(1)} * vShare;
   gl_FragColor = vec4(uInk * a, a);
 }`
 
@@ -287,6 +287,30 @@ export function starState(st, draw) {
     if (was !== draw.seen[i]) seen = true
   }
   return seen
+}
+
+// warmDue says whether a frame asks for the warm frame (createGraph): the
+// effects were not warmed yet, the layout is at rest — every post applied and
+// no glide and no arrival —, and no Replay plays. A Replay's record says
+// whether it plays; a graph with no Replay hands null. The galaxy turning of
+// itself is a rest — a play, a glide and an arrival are what is not —, and so
+// is the pointer over the canvas: nothing of either is read here. A layout
+// still assembling is no rest, though its queue of posts stand empty: before
+// the worker's first post, and between two of its batches, no frame asks.
+export function warmDue(warmed, rest, clock, head, posts, glide, arrival) {
+  return !warmed && rest && !(clock && clock.playing) && head >= posts && !glide && !arrival
+}
+
+// warmDraws says whether the warm frame draws now (createGraph): the effects
+// are not warmed yet, the graph is live, its canvas in view, the tab shown,
+// and at rest as at the ask — a play of the posts, a glide, an arrival,
+// another graph's assembly or a Replay's play may have begun since the frame
+// that asked for it, and a second warm frame may stand behind the first: a
+// frame registered before the warm frame asks again. Where it draws nothing it
+// is warm no sooner, and the next frame at rest asks again. The turn is not
+// read: the warm frame draws over a turning galaxy as over a standing one.
+export function warmDraws(warmed, live, inView, hidden, rest, clock, head, posts, glide, arrival) {
+  return !warmed && live && inView && !hidden && rest && !(clock && clock.playing) && head >= posts && !glide && !arrival
 }
 
 // unpixel is where a point of the camera's own space stands in the scene —
@@ -360,6 +384,7 @@ export function createGraph(canvas, layer, options) {
   let draw = null // the draw's own: seen, grow, glow and warm, a star each
   let fx = null // the effects' arrays (effects.js), made with a graph
   let shown = null // the effects' objects, as the scene shows them
+  let warmed = false // the effects' programs were made in a frame of the load (warmFrame), set once that frame drew
   let clockState = null // a Replay's clock (out.replay): what stands is stepped into the effects before every frame
   let actors = null // the actors whose colours were made: a new record of them is made again
   let actorColour = new Float32Array(0) // an actor's colour, three of the array, in linear light
@@ -931,6 +956,7 @@ export function createGraph(canvas, layer, options) {
       surround(t)
       stepReplay()
       composer.render()
+      askWarm()
       raf = requestAnimationFrame(frame)
       return
     } else if (selected >= 0 && motionOn) pulse = 0.5 - 0.5 * Math.cos((t * 2 * Math.PI) / PULSE_MS)
@@ -939,7 +965,38 @@ export function createGraph(canvas, layer, options) {
     surround(t)
     stepReplay()
     composer.render()
+    askWarm()
     if (head < posts.length || glide || arrival || (selected >= 0 && motionOn)) raf = requestAnimationFrame(frame)
+  }
+  // askWarm asks for the warm frame after a frame at rest drew — the turning
+  // frame's too: the galaxy turning of itself is a rest for the warm (no play
+  // runs, no glide, no arrival), and a canvas back in view in a turn is warm
+  // at its next frame. The effects' programs are made once, in the frame after
+  // the first at rest (effects.js: warm). A Replay that plays is no rest: the
+  // warm is asked for again at the frame at rest that comes after the play.
+  // A frame that drew nothing asks nothing.
+  const askWarm = () => {
+    if (shown && warmDue(warmed, atRest, clockState, head, posts.length, glide, arrival)) {
+      requestAnimationFrame(warmFrame)
+    }
+  }
+  // warmFrame draws the effects shown and empty, once — their programs are
+  // linked and read here, at the load, not at the first event of a play, where
+  // each read stands before a frame — and then the frame at rest again with
+  // what stands in them: a glow or a thread a page wrote while the warm
+  // waited — a Replay paused on a read — stays on the canvas after it, under
+  // reduced motion too, where no frame of a turn follows to draw it. Both
+  // draws are one frame's: the browser shows the second alone. The frame is
+  // warm once it drew: out of the view, hidden, or with the rest gone since
+  // the frame that asked for it — a glide, a play or another graph begun —,
+  // nothing is drawn, and the next frame at rest asks again.
+  const warmFrame = () => {
+    if (!warmDraws(warmed, live, inView, document.hidden, atRest, clockState, head, posts.length, glide, arrival)) return
+    shown.warm()
+    composer.render()
+    shown.unwarm()
+    composer.render()
+    warmed = true
   }
   // turnBy is the turn's step: the camera about the centre of its linked
   // stars — the controls' target at rest — by the turn's share of `dt`, its
@@ -1135,6 +1192,7 @@ export function createGraph(canvas, layer, options) {
     if (shown) shown.dispose()
     fx = newEffects(n)
     shown = mountEffects(fx, scene, stars.attributes)
+    warmed = false
     stars.instanceCount = n
     wires.dispose()
     wires.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pairs.length * 6), 3))
@@ -1437,7 +1495,8 @@ export function createGraph(canvas, layer, options) {
   // out.replay is a page's clock: what stands in it is stepped into the
   // effects before every frame — comets, the change each star is under, the
   // stars a search's row lit and the pulse —, and a frame is asked for. null
-  // takes it away. The clock is the page's own; nothing here steps it.
+  // takes it away. The clock is the page's own; nothing here steps it. The
+  // record says whether the clock plays: the warm frame waits for a rest.
   out.replay = (st) => {
     clockState = st
     need()

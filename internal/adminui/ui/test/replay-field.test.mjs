@@ -145,6 +145,7 @@ test('the pace is one for the still and the engine, and the clock keeps its even
   assert.equal(e.comets.mark.length, COMETS * 2)
   assert.ok(e.flare.at.every((v) => v === NEVER) && e.hit.at.every((v) => v === NEVER) && e.centre === NEVER, 'nothing was ever at')
   assert.deepEqual(Object.keys(e.stars), ['seen', 'hollow', 'grow', 'glow', 'warm'], 'what a frame says of each star, as the still draws it')
+  assert.equal(e.playing, 0, 'the clock stands: the engine reads from the record whether a play runs, and makes its effects\' programs in a frame at rest alone')
   // A comet's slot is written in place: the clock makes nothing while it runs.
   const c = e.comets
   const before = [c.live, c.mark, c.start]

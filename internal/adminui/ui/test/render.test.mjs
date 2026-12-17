@@ -319,6 +319,23 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // render React may choose to defer stands behind a busy thread, and the stage — painted by the clock — ran ahead of
   // the strip beside it. Inside the loop a render's wake is the loop's own: no second loop begins beside the first.
   assert.match(replay, /flushSync\(\(\) => setStamp\(\(n\) => n \+ 1\)\)/)
+  // The rest of the tree is held at a step: the rows that stay, the walks and the help paragraph are memo components
+  // under React's shallow compare, and the walks and the opened star's lines are made for what they depend on alone —
+  // a render flushed at an event renders the strip's figures, the scrubber and the caption, and no list again.
+  for (const name of ['EventRow', 'WalksTable', 'ReplayHelp']) assert.match(replay, new RegExp(`const ${name} = memo\\(function ${name}\\(`))
+  assert.match(replay, /const walks = useMemo\(/)
+  assert.match(replay, /const lines = useMemo\(/)
+  // The actors' ring is painted when one of its own inputs changes — its box, its actors, the mark under the pointer,
+  // the scheme — and never because a render stood: each paint after a commit read the page's style again.
+  assert.match(replay, /\}, \[ring, actors, under, box, model, schemeTick\]\)/)
+  assert.match(replay, /ringPaint\.current = null\n\s+if \(field\.current\) field\.current\.poster = null\n\s+setSchemeTick\(\(t\) => t \+ 1\)/)
+  // The clock's play is written into its record at every change, in one place: the engine reads it there — it makes
+  // its effects' programs in a frame at rest alone (graph3d/engine.js: warmDue) — and reads it again in the frame
+  // it draws, so a play begun after that frame was asked for is seen.
+  assert.match(replay, /const play = \(on\) => \{\s*C\.playing = on\s*E\.playing = on \? 1 : 0\s*\}/)
+  assert.equal((replay.match(/C\.playing = /g) || []).length, 1, 'the play is written in one place alone')
+  assert.equal((replay.match(/\bplay\(false\)/g) || []).length, 4, 'the end, a step, a scrub and a hidden tab stand the clock')
+  assert.equal((replay.match(/\bplay\(!C\.playing\)/g) || []).length, 1, 'the control turns the play')
   assert.equal((replay.match(/setStamp\(/g) || []).length, 1, 'the stamp is asked for in announce alone')
   assert.match(replay, /if \(C\.inside\) \{\s*C\.again = true\s*return\s*\}/)
   // The Replay's controls at the cinematic pace: three speeds — half the pace,

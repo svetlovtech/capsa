@@ -149,6 +149,8 @@ Both arms use reciprocal rank fusion with k = 60. `rrf-60` combines matches on t
 
 The gold files belong to the corpus imported under `--slug`, which may differ from the source directory name. An unrestricted run can return files from other bundles. They take places in the ranking and earn no credit, even for an identical relative path. In private `--raw` output, `other_bundles` maps those zero-based positions in `paths` to bundle slugs. Older lists without this field are scored as a single corpus. Rerun mixed-bundle measurements to recover the missing identities.
 
+**A gate in CI.** The repository's own CI asks SciFact — a fixed part of it: every question with the documents it judges and the other documents by a seed — of the vector search under an open model, `nomic-embed-text`, served by an Ollama in the runner: on a pull request that changes what can move a recall, on a push to `main` on the same paths and every night. `capsa eval compare --gate` sets each run against a baseline the job itself wrote, under `eval/baselines/`, and a drop of recall is a red check ([the workflow](../.github/workflows/eval.yml)). **The gate's figure is a gate's**: it names its part, its model and its day, and is no figure of this benchmark — nothing here is quoted from it.
+
 **Where a result is shared.** An issue of this repository with the label [`benchmark`](https://github.com/svetlovtech/capsa/labels/benchmark). It carries aggregates alone: no question, no path, no chunk. It names the size of the corpus, the model, the day and the conditions.
 
 ## The method
