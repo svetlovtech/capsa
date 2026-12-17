@@ -3,6 +3,7 @@ package okf
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -175,6 +176,8 @@ var registry = []Rule{
 		Description: "A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had."},
 	{ID: "CAPSA-W009", Name: "mapped-target-missing", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle: no edge is made."},
+	{ID: "CAPSA-W010", Name: "url-unreachable", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "An external URL of a concept — a resource, a source's resource, a link of the body — does not answer in ten seconds or answers 404, 410 or a 5xx. It runs by the flag alone (capsa lint --check-urls): without it the linter asks nothing."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,
@@ -209,6 +212,9 @@ type LintOptions struct {
 	Now time.Time
 	// OKFVersion is the version the bundle declares (§12); "" takes the one the scan read from the root index.md.
 	OKFVersion string
+	// URLClient turns on CAPSA-W010 and is how a URL is asked; nil — the zero value — the rule does not run and
+	// the linter makes no network call. One ask is bounded by ten seconds whatever the client's own timeout.
+	URLClient *http.Client
 }
 
 // LintReport is the result of LintBundle.
@@ -301,6 +307,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	l.sharedTitles()
 	l.caseCollisions()
 	l.versionRules()
+	l.checkURLs()
 	return l.report(), nil
 }
 
@@ -501,6 +508,9 @@ type linter struct {
 	missing map[string]int
 	// mapped is the manifest's mapping of a frontmatter field to the kind of the edge it makes; nil lints no mapped field.
 	mapped map[string]string
+	// urlClient is how CAPSA-W010 asks a URL, nil when the rule does not run; urls are the places the concepts carry one.
+	urlClient *http.Client
+	urls      []urlPlace
 	// steps counts the successors the supersession walk follows. A test asserts the count over a bundle that is
 	// walked once through; nothing else reads it.
 	steps int
@@ -516,7 +526,7 @@ func newLinter(opts LintOptions, version string) *linter {
 	}
 	return &linter{now: now, version: version, counted: map[string]bool{},
 		files: map[string]bool{}, dirs: map[string]bool{}, concepts: map[string]*conceptSummary{},
-		linked: map[string]map[string]bool{}, missing: map[string]int{}}
+		linked: map[string]map[string]bool{}, missing: map[string]int{}, urlClient: opts.URLClient}
 }
 
 func (l *linter) emit(id, p string, line int, msg, fix string) {

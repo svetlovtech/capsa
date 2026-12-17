@@ -421,6 +421,7 @@ func (f *fileLint) provenance() {
 		}
 		f.source(i, item, item.line(d, d.keyLine("sources")), m)
 	}
+	f.askURL(str(d.fm["resource"]), "resource", d.keyLine("resource"))
 	if r := str(d.fm["resource"]); looksLikePath(r) {
 		f.target(r, "resource", d.keyLine("resource"), false)
 	}
@@ -441,6 +442,7 @@ func (f *fileLint) source(i int, e dated, line int, m map[string]any) {
 		l.emitf("OKF-W005", p, e.field("author").line(d, line), "sources[%d].author is not an actor: write <scheme>:<id> (human:alice) or <tool>/<model> (§7)", i)
 	}
 	f.timestamp(m["last_modified"], fmt.Sprintf("sources[%d].last_modified", i), e.field("last_modified"), line)
+	f.askURL(str(m["resource"]), fmt.Sprintf("sources[%d].resource", i), e.field("resource").line(d, line))
 	if looksLikePath(str(m["resource"])) {
 		f.target(str(m["resource"]), fmt.Sprintf("sources[%d].resource", i), e.field("resource").line(d, line), false)
 	}
@@ -595,6 +597,7 @@ func (f *fileLint) body() {
 	f.footnoteRules()
 	for _, ln := range sc.links {
 		f.target(ln.target, "", ln.line, false)
+		f.askURL(ln.target, "", ln.line)
 	}
 }
 
