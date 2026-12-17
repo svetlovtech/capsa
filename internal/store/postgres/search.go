@@ -57,7 +57,8 @@ func (s *Store) SearchVector(ctx context.Context, query []float32, f *store.Filt
 // ends, so a filter that keeps nothing does not walk the whole index. The end is of tuples visited: a filter that
 // keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own —
 // and so can the index itself, whose graph is not always whole from its entry point. An answer shorter than the
-// limit is completed by the exact statement (vectorExactStatement), in that case alone.
+// limit is completed by the exact statement (vectorExactStatement) when a count says the filter keeps more chunks
+// than were answered — in that case alone.
 const (
 	vectorEFSearch       = `SET LOCAL hnsw.ef_search = 100`
 	vectorIterativeScan  = `SET LOCAL hnsw.iterative_scan = strict_order`
@@ -80,14 +81,32 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 	if err != nil {
 		return nil, err
 	}
-	if len(hits) < limit {
-		// The index answered fewer rows than were asked for. The filter may keep fewer — or the index's graph may not
-		// reach all it keeps: over sixty near-identical vectors its scan answers 33 to 36 of them where two hundred are
-		// asked, whatever the width of its candidate list (2026-12-17; the tests beside). The exact statement is
-		// certain and runs in this case alone: a full answer is still one statement.
-		if hits, err = s.vectorExactStatement(query, f, allowed, limit).hits(ctx, tx, "vector search"); err != nil {
-			return nil, err
-		}
+	if len(hits) >= limit {
+		return hits, mapErr(tx.Commit())
+	}
+	// The index answered fewer rows than were asked for. Two things make an answer short: the filter keeps fewer
+	// chunks than the limit — a type, a tag, a where — or the index's graph does not reach all it keeps: over sixty
+	// near-identical vectors its scan answers 33 to 36 of them where two hundred are asked, whatever the width of
+	// its candidate list (2026-12-17; the tests beside). A count decides between the two before anything dearer runs:
+	// it keeps no more than were answered, the answer is complete and nothing more runs — a search whose filter keeps
+	// few stays one index scan and one count; it keeps more, the exact statement runs, certain, in that case alone.
+	//
+	// The count is cheaper than the exact statement and not cheap: its plan reads the chunks by a sequential scan and
+	// the width of every vector it meets — a vector stands outside its row, and its width is read with it whole — so
+	// it walks what the exact statement walks, without the distances. On the test server, with the fake's vectors
+	// (2026-12-17): over two thousand chunks the count took 9 to 16 ms, p50, beside the exact statement's 14 to
+	// 33 ms; over fifty thousand, 371 to 562 ms beside 475 to 1130 ms — the least under a type that keeps a
+	// thousand, the most under no filter at all. A full answer pays none of it.
+	count := s.vectorCountStatement(f, allowed)
+	var kept int64
+	if err = tx.QueryRowContext(ctx, count.sql, count.args...).Scan(&kept); err != nil {
+		return nil, fmt.Errorf("vector search: %w", mapErr(err))
+	}
+	if kept <= int64(len(hits)) {
+		return hits, mapErr(tx.Commit())
+	}
+	if hits, err = s.vectorExactStatement(query, f, allowed, limit).hits(ctx, tx, "vector search"); err != nil {
+		return nil, err
 	}
 	return hits, mapErr(tx.Commit())
 }
@@ -127,17 +146,34 @@ func (s *Store) vectorQuery(exact bool, query []float32, f *store.Filter, allowe
 	if exact {
 		distance = `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)
 	}
-	score := `1 - ` + distance
+	q.sql = hitColumns + `1 - ` + distance + rankedFrom
+	s.vectorPredicate(q, f, allowed)
+	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
+	return q
+}
+
+// vectorPredicate appends the WHERE of the vector search, shared by its three statements: a vector stands, is as
+// wide as the store's, and was made by the configured model — or, at the first width, by no recorded model — and
+// the filter stands before any order.
+func (s *Store) vectorPredicate(q *stmt, f *store.Filter, allowed []string) {
 	model := q.param(f.EmbeddingModel)
-	q.sql = hitColumns + score + rankedFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
-		` AND (k.embedding_model = ` + model
+	q.add(` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
+		` AND (k.embedding_model = ` + model)
 	if s.dim == store.FirstVectorDim {
 		// A vector of the time before the model was kept is ranked at the first width alone.
 		q.add(` OR k.embedding_model IS NULL`)
 	}
 	q.add(`)`)
 	q.filter(f, allowed)
-	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
+}
+
+// vectorCountStatement is the count that decides whether a short answer is completed: how many chunks the filter
+// keeps — the WHERE of the vector search, the distance and the order left out — under count(*). Its join is the one
+// the planner orders as it will: no order is served here, so a filter that keeps few may be walked from its own
+// side — the concepts of one type — and not from every chunk of the bundles allowed.
+func (s *Store) vectorCountStatement(f *store.Filter, allowed []string) *stmt {
+	q := &stmt{sql: `SELECT count(*)` + hitFrom}
+	s.vectorPredicate(q, f, allowed)
 	return q
 }
 
