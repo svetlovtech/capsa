@@ -317,6 +317,15 @@ test('a path’s caption is never wider than the page: a title wraps where it mu
   assert.match(page, /onClick=\{\(\) => openStar\(nodes\[toIndex\]\.path\)\}>\s*\{hopSaid\(nodes\[toIndex\]\)\}/, 'the second end of a path that was not found says its path as its segments too')
 })
 
+test('a title without a break wraps in the reader’s head, as it does in the caption: the heading may be narrower than what it says and the page is not widened (the head is no scroll container)', () => {
+  const css = source('map.css')
+  const head = rule(css, '.map-reader-head > h2')
+  assert.match(head, /min-width: 0/)
+  assert.match(head, /overflow-wrap: anywhere/)
+  assert.doesNotMatch(rule(css, '.map-reader-head'), /overflow/, 'the head is no scroll container')
+  assert.match(source('map.jsx'), /<h2 id="map-reader-title" tabIndex=\{-1\} ref=\{heading\}>/, 'the heading is the reader’s own')
+})
+
 test('a path cleared while the galaxy assembles takes no flight when the galaxy comes to rest', () => {
   const page = source('map.jsx')
   assert.match(page, /else pathFlight\.current = now\.path\.stars\n\s+\} else \{\n(?:\s+\/\/[^\n]*\n)+\s+pathFlight\.current = null\n\s+\}/, 'the flight queued is dropped with the path')

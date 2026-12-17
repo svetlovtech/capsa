@@ -439,6 +439,12 @@
   justify-content: space-between;
   gap: var(--space-3);
 }
+/* A title without a break wraps in the reader's head: the heading may be
+   narrower than what it says, and the page is not widened by it. */
+.map-reader-head > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
 .map-reader-path {
   margin: 0;
