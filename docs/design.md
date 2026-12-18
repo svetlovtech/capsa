@@ -500,10 +500,11 @@ purges the trash yet.
   (2026-12-10).
 
 - Memory and forgetting — an agent stores while the session lives and capsa
-  calls no model; no queue is built or planned. `memory_restore` is not planned, by
-  choice: `memory_get` reads a version and a write stores what was read. capsa
-  forgets nothing; the agent curates (`skills/capsa-curate`), a pass that
-  starts from the bundle's review.
+  calls no model; no queue is built or planned: the episode log stays gone.
+  `memory_restore` brings a concept back from the trash; a version's restore is
+  not planned, by choice: `memory_get` reads a version and a write stores what
+  was read. capsa forgets nothing; the agent curates (`skills/capsa-curate`), a
+  pass that starts from the bundle's review.
 
 A `verified` event is an admin's to write, and a text that changes under the
     mark reads as unverified until a person confirms it again. A contradiction
