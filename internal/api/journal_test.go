@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -265,4 +266,76 @@ func TestJournalRouteNameIsThePattern(t *testing.T) {
 	rt := adminOnly(http.MethodGet, "/bundles/{slug}/concepts/{path...}", nil)
 	assert.Equal(t, "GET /api/admin/bundles/{slug}/concepts/{path...}", routeName(Prefix, &rt))
 	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", routeName(V1Prefix, &rt))
+}
+
+// The facts under the reader — a concept's chunks, a next page of them, its versions and one of its
+// versions — take inspect on both HTTP doors as the concept's GET does: with inspect=true the journal
+// keeps no row and the answer is the one a read of to-day gives; with the parameter absent a row is
+// written, as before, and inspect=false is the same; another value is a 400. Nothing else changes:
+// no opening and no show is counted either way.
+func TestAdminInspectedFactsLeaveNoJournalRow(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	// /api/v1 takes each route's least scope: a token of the three scopes walks both doors.
+	admin, _, err := svc.CreateToken(t.Context(), nameTest, "facts-reader", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	// Stored twice: two versions for the versions' page, and a chunk for the chunks'.
+	for _, body := range []string{"One.", "One, written again."} {
+		_, _, err = svc.PutConcept(t.Context(), tok, slugOps, "notes/a", "---\ntype: Note\n---\n"+body+"\n")
+		require.NoError(t, err)
+	}
+	// pattern is a route of the chunks or of the versions on a door; one version names its number.
+	const pattern = "GET %s/bundles/{slug}/%s/{path...}"
+	names := []string{
+		fmt.Sprintf(pattern, "/api/admin", "chunks"), fmt.Sprintf(pattern, "/api/v1", "chunks"),
+		fmt.Sprintf(pattern, "/api/admin", "versions"), fmt.Sprintf(pattern, "/api/v1", "versions"),
+		"GET /api/admin/bundles/{slug}/version/{n}/{path...}", "GET /api/v1/bundles/{slug}/version/{n}/{path...}",
+	}
+	// rows is the journal's length, and factRows the rows of the six routes' patterns on the two doors.
+	counts := func() (rows, factRows int) {
+		page, err := svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		for _, row := range page.Journal {
+			if slices.Contains(names, row.Name) {
+				factRows++
+			}
+		}
+		return len(page.Journal), factRows
+	}
+	facts := []struct{ name, path, query string }{
+		{"the chunks' first page", "/bundles/ops/chunks/notes/a", ""},
+		{"a next page of the chunks", "/bundles/ops/chunks/notes/a", "?after=0"},
+		{"the versions' page", "/bundles/ops/versions/notes/a", ""},
+		{"one version", "/bundles/ops/version/1/notes/a", ""},
+	}
+	for _, door := range []string{"/api/admin", "/api/v1"} {
+		hadRows, hadFacts := counts()
+		for _, f := range facts {
+			sep := "&"
+			if f.query == "" {
+				sep = "?"
+			}
+			plain := call(t, h, http.MethodGet, door+f.path+f.query, admin, "")
+			require.Equal(t, http.StatusOK, plain.status, plain.raw)
+			inspected := call(t, h, http.MethodGet, door+f.path+f.query+sep+"inspect=true", admin, "")
+			require.Equal(t, http.StatusOK, inspected.status, inspected.raw)
+			assert.JSONEq(t, plain.raw, inspected.raw, "%s: inspected, the answer is the read's: %s%s", f.name, door, f.path)
+		}
+		rows, factRows := counts()
+		assert.Equal(t, hadRows+4, rows, "%s: a read of to-day is a row, an inspected one is none", door)
+		assert.Equal(t, hadFacts+4, factRows, "%s: the rows are the facts' own", door)
+		// inspect=false is a read of to-day, and another value is a 400.
+		for _, f := range facts {
+			sep := "&"
+			if f.query == "" {
+				sep = "?"
+			}
+			r := call(t, h, http.MethodGet, door+f.path+f.query+sep+"inspect=false", admin, "")
+			require.Equal(t, http.StatusOK, r.status, r.raw)
+			refused := call(t, h, http.MethodGet, door+f.path+f.query+sep+"inspect=maybe", admin, "")
+			assert.Equal(t, http.StatusBadRequest, refused.status, "%s%s%s: inspect=maybe", door, f.path, f.query)
+		}
+	}
 }
