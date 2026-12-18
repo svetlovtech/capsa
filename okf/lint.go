@@ -173,13 +173,15 @@ var registry = []Rule{
 	{ID: "CAPSA-W007", Name: "looks-like-a-secret", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told."},
 	{ID: "CAPSA-W008", Name: "manifest-value", Severity: SeverityWarning, Section: sectionHygiene,
-		Description: "A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had."},
+		Description: "A value of the bundle's manifest (x-capsa-links, x-capsa-write, x-capsa-required in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had."},
 	{ID: "CAPSA-W009", Name: "mapped-target-missing", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle: no edge is made."},
 	{ID: "CAPSA-W010", Name: "url-unreachable", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "An external URL of a concept — a resource, a source's resource, a link of the body — does not answer in ten seconds or answers 404, 410 or a 5xx. It runs by the flag alone (capsa lint --check-urls): without it the linter asks nothing."},
 	{ID: "CAPSA-W011", Name: "personal-data", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A line, or a value of the frontmatter, looks like personal data — an email address, a phone number, a bank card number, a passport-like number: capsa stores it as written and sends it to the embeddings provider. An email address under a key the spec gives to an actor is the bundle's own record."},
+	{ID: "CAPSA-W012", Name: "type-field-missing", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "The bundle's manifest names, for the concept's type (x-capsa-required in the root index.md), a frontmatter field the concept does not carry. memory_store does not check it."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,
@@ -275,6 +277,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	}
 	l := newLinter(opts, b.Version)
 	l.mapped = b.Manifest.Links
+	l.required = b.Manifest.Required
 	l.bom = make(map[string]bool, len(b.ByteOrderMark))
 	for _, rel := range b.ByteOrderMark {
 		l.bom[rel] = true
@@ -510,6 +513,9 @@ type linter struct {
 	missing map[string]int
 	// mapped is the manifest's mapping of a frontmatter field to the kind of the edge it makes; nil lints no mapped field.
 	mapped map[string]string
+	// required is the manifest's mapping of a type's name to the frontmatter fields its concepts carry; nil lints no
+	// required field — CAPSA-W012 runs by LintBundle alone.
+	required map[string][]string
 	// urlClient is how CAPSA-W010 asks a URL, nil when the rule does not run; urls are the places the concepts carry one.
 	urlClient *http.Client
 	urls      []urlPlace

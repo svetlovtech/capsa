@@ -249,6 +249,7 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	f.frontmatter()
 	f.body()
 	f.whole()
+	l.requiredFields(d, c)
 }
 
 // fileLint is one concept being linted.
