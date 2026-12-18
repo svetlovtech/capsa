@@ -185,7 +185,11 @@ is present, and no value reaches a finding. A type the manifest names whose
 concepts the bundle has none of is no finding. The rule runs on both doors of the
 linter — a directory through the root `index.md`, a stored bundle through the
 manifest its settings keep — and by `LintBundle` alone: `memory_store` does not
-check the required fields, and `--fix` offers nothing.
+check the required fields, and `--fix` offers nothing. On the public corpus
+(5 186 Markdown files, 2026-12-18) the report is the same before the rule and
+after it — no concept there is of a type the manifest names — and the time of
+`capsa lint --dir` stood at 1.845 s before and 1.832 s after (the best of three,
+three times, interleaved).
 
 | Hygiene rule | What counts |
 | --- | --- |
