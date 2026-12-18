@@ -151,6 +151,20 @@ func TestManifestRequiredRoundTrips(t *testing.T) {
 	assert.JSONEq(t, `{"links":{"related":"related"}}`, string(none), "no required field, no key on the wire")
 }
 
+// A name the YAML decoder would read as another scalar — a number, a boolean, a null — is quoted on the way out,
+// so the manifest an export writes reads back whole, the write policy with it; an ordinary name is written as it
+// stands. Written bare, such a name made the re-import answer CAPSA-W008 and store no manifest.
+func TestManifestRequiredQuotesAmbiguousNames(t *testing.T) {
+	m := Manifest{Required: map[string][]string{"null": {"owner"}, "Run": {"123", "true", "service"}}, Write: WriteReadOnly}
+	lines := m.Frontmatter()
+	assert.Equal(t, "x-capsa-required:\n  Run:\n    - \"123\"\n    - \"true\"\n    - service\n  \"null\":\n    - owner\n"+
+		"x-capsa-write: read_only\n", lines)
+	back, problems, err := ParseManifest(index(lines))
+	require.NoError(t, err)
+	assert.Empty(t, problems)
+	assert.Equal(t, m, back)
+}
+
 // The defaults are nothing in a file and nothing on the wire.
 func TestDefaultManifestIsNothing(t *testing.T) {
 	for _, m := range []Manifest{{}, {Links: map[string]string{}}, {Write: WriteWritable}, {Required: map[string][]string{}}} {

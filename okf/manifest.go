@@ -49,8 +49,9 @@ func (m Manifest) ReadOnly() bool { return m.Write == WriteReadOnly }
 func (m Manifest) IsDefault() bool { return !m.ReadOnly() && len(m.Links) == 0 && len(m.Required) == 0 }
 
 // Frontmatter is the manifest as the lines of a frontmatter block, the keys sorted; nothing for the defaults. A
-// field, a kind, a type's name and a required field are letters, digits, - and _, so no value needs a quote. The
-// types are sorted and a type's fields as written, one a line.
+// type's name and a required field are letters, digits, - and _, written plain unless the YAML decoder would read
+// that as another scalar — a number, a boolean, a null — which is quoted, so the block reads back as the same
+// manifest. The types are sorted and a type's fields as written, one a line.
 func (m Manifest) Frontmatter() string {
 	var sb strings.Builder
 	if len(m.Links) > 0 {
@@ -62,9 +63,9 @@ func (m Manifest) Frontmatter() string {
 	if len(m.Required) > 0 {
 		sb.WriteString(ManifestRequiredKey + ":\n")
 		for _, typ := range slices.Sorted(maps.Keys(m.Required)) {
-			fmt.Fprintf(&sb, "  %s:\n", typ)
+			fmt.Fprintf(&sb, "  %s:\n", yamlScalar(typ))
 			for _, field := range m.Required[typ] {
-				fmt.Fprintf(&sb, "    - %s\n", field)
+				fmt.Fprintf(&sb, "    - %s\n", yamlScalar(field))
 			}
 		}
 	}
