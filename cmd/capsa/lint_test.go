@@ -743,3 +743,40 @@ func TestLintCheckURLs(t *testing.T) {
 	out, _ = cliRun(t, cmdLint, "--help")
 	assert.Contains(t, out, "--check-urls")
 }
+
+// `x-capsa-required` in the root index.md: `--dir` reads it through the scan, `--slug` through the
+// manifest an import kept in the bundle's settings. The finding is a warning on the line of `type`,
+// in the three formats, and --rules names the rule.
+func TestLintRequiredFields(t *testing.T) {
+	clearSettings(t)
+	t.Setenv(envDatabaseURL, scratch(t))
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+	root := hygieneRoot(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "index.md"),
+		[]byte("---\nokf_version: \"0.3\"\nx-capsa-required: { How-to: [priority] }\n---\n# KB\n"), 0o644))
+
+	// The directory door: run/deploy carries priority, run/notes does not; the Services are not named.
+	out, err := cliRun(t, cmdLint, flagDir, root)
+	require.NoError(t, err, "a warning alone does not fail")
+	assert.Contains(t, out, "run/notes.md:2: warning [CAPSA-W012] ")
+	assert.Equal(t, 1, strings.Count(out, "CAPSA-W012"))
+	assert.NotContains(t, out, "high", "the finding carries no value")
+	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\"rule\": \"CAPSA-W012\"")
+	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "sarif")
+	require.NoError(t, err)
+	assert.Contains(t, out, "CAPSA-W012")
+
+	// The stored door: the import keeps the key with the bundle, and the export writes it back.
+	_, err = cliRun(t, "import", flagDir, root, flagSlug, "kb", "--index=false")
+	require.NoError(t, err)
+	out, err = cliRun(t, cmdLint, flagSlug, "kb")
+	require.NoError(t, err)
+	assert.Contains(t, out, "run/notes.md:2: warning [CAPSA-W012] ")
+	assert.Equal(t, 1, strings.Count(out, "CAPSA-W012"))
+	out, err = cliRun(t, cmdLint, "--rules")
+	require.NoError(t, err)
+	assert.Contains(t, out, "CAPSA-W012 ")
+}
