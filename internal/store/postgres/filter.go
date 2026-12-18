@@ -140,8 +140,9 @@ func sourceStartsWith(param func(any) string, source string) string {
 // answers its placeholder.
 func generatedBetween(param func(any) string, after, before time.Time) string {
 	stamp := `(c.data->>'frontmatter')::jsonb -> 'generated' ->> 'at'`
-	read := `CASE WHEN ` + stamp + ` ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-		THEN ` + stamp + `::date::timestamp AT TIME ZONE 'UTC' ELSE ` + stamp + `::timestamptz END`
+	value := `(` + stamp + `)` // in parentheses: a cast binds closer than the operator that reads it
+	read := `CASE WHEN ` + value + ` ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		THEN ` + value + `::date::timestamp AT TIME ZONE 'UTC' ELSE ` + value + `::timestamptz END`
 	sql := ` AND CASE WHEN pg_input_is_valid(` + stamp + `, 'timestamptz') THEN `
 	sep := ""
 	if !after.IsZero() {

@@ -85,6 +85,9 @@ func seedNarrow(t *testing.T, r store.Store, b *store.Bundle) {
 // excluded path, a source that starts with the one named, and a document's date inside the range, when each
 // is named.
 func narrowKept(i int, f *store.Filter) bool {
+	if f.PathPrefix != "" && !strings.HasPrefix(datedPath(i), f.PathPrefix) {
+		return false
+	}
 	for _, prefix := range f.ExcludePathPrefixes {
 		if strings.HasPrefix(datedPath(i), prefix) {
 			return false
@@ -114,9 +117,10 @@ func narrowKept(i int, f *store.Filter) bool {
 	return true
 }
 
-// narrowWant is the paths the filter keeps, in each of bundles many bundles: the litter's order twice over.
+// narrowWant is the paths the filter keeps, in each of bundles many bundles — the litter's order, once a bundle
+// — as an answer names them: never nil.
 func narrowWant(f *store.Filter, bundles int) []string {
-	var want []string
+	want := []string{}
 	for i := range narrowLitter {
 		if narrowKept(i, f) {
 			for range bundles {
@@ -197,7 +201,7 @@ func ExcludedPathsSourceAndGenerated(t *testing.T, open Factory) {
 	// The token's bundle restriction holds with the three set: the named bundle alone inside it, and
 	// nothing from the one outside.
 	for _, m := range datedModes(t, r) {
-		three := store.Filter{ExcludePathPrefixes: []string{"notes/00007"}, Source: "https://", GeneratedAfter: at(4), GeneratedBefore: at(9)}
+		three := store.Filter{ExcludePathPrefixes: []string{"notes/00007"}, Source: "https://", GeneratedAfter: at(6), GeneratedBefore: at(10)}
 		restricted := three
 		restricted.BundleIDs = []string{ops.ID}
 		hits, err := m.run(&restricted, 50)
