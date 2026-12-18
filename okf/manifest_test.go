@@ -165,6 +165,20 @@ func TestManifestRequiredQuotesAmbiguousNames(t *testing.T) {
 	assert.Equal(t, m, back)
 }
 
+// The links' names take the same rule: a field the YAML decoder would read as a number or as a null, and a kind
+// it would read as a boolean, are quoted on the way out, so the mapping an export writes reads back whole; an
+// ordinary field and kind are written as they stand. Written bare, the mapping did not survive the re-import.
+func TestManifestLinksQuoteAmbiguousNames(t *testing.T) {
+	m := Manifest{Links: map[string]string{"123": "related", "null": "related", "related": "true"}, Write: WriteReadOnly}
+	lines := m.Frontmatter()
+	assert.Equal(t, "x-capsa-links:\n  \"123\": related\n  \"null\": related\n  related: \"true\"\n"+
+		"x-capsa-write: read_only\n", lines)
+	back, problems, err := ParseManifest(index(lines))
+	require.NoError(t, err)
+	assert.Empty(t, problems)
+	assert.Equal(t, m, back)
+}
+
 // The defaults are nothing in a file and nothing on the wire.
 func TestDefaultManifestIsNothing(t *testing.T) {
 	for _, m := range []Manifest{{}, {Links: map[string]string{}}, {Write: WriteWritable}, {Required: map[string][]string{}}} {
