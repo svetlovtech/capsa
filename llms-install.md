@@ -14,15 +14,15 @@ capsa example --dir ~/kb
 capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose and makes the console's login and two tokens (`admin` and `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one.
+`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose, makes the console's login and two tokens (`admin`, `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one.
 
-All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary and no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; its commands run through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
+All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary, no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; its commands run through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
 
 The questions cover the database, the embeddings, a reranker, the clients found (`claude`, `opencode`, `codex`): yes writes the client's entry, Claude Code's token into its settings (mode 0600), its plugin too.
 
 An existing database takes `--database URL`; `capsa serve start` runs its server, `capsa serve stop` ends it.
 
-Search by meaning needs an embeddings endpoint. Set `CAPSA_EMBEDDINGS_BASE_URL` before `capsa init` runs, and `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees every text of the bundle. `--local-embeddings` starts a local model, with `--docker` alone. Without an endpoint the word search answers.
+Search by meaning needs an embeddings endpoint: `CAPSA_EMBEDDINGS_BASE_URL`, set before `capsa init` runs; `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees the bundle's every text. `--local-embeddings` starts a local model, with `--docker` alone. Without an endpoint the word search answers.
 
 ## Check
 
@@ -41,7 +41,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's own command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither the command line nor the file: set it in the environment. All in one, `--apply` finds no client: its `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it, and `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither command line nor file: set it in the environment. All in one, `--apply` finds no client: its `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it; `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {
@@ -72,7 +72,7 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb` — all in one, a directory mounted into the container. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model or width too. Through the client: `memory_search` before a guess and `memory_store` for a decision — a draft when its place is unsure.
+It becomes the bundle `kb` — all in one, a directory mounted into the container. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model or width too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
@@ -89,6 +89,7 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 - `memory_store` (`write`): stores a concept.
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.
+- `memory_restore` (`write`): brings a concept back from the trash.
 - `memory_attach` (`write`): a file becomes a Document.
 - `task_create` (`write`): creates a task.
 - `task_claim` (`write`): claims a task.

@@ -64,6 +64,9 @@ var (
 	destructive = gomcp.ToolAnnotations{
 		IdempotentHint: true, DestructiveHint: new(true), OpenWorldHint: new(false),
 	}
+	// restored brings something back and loses nothing, as every write that makes a version; it is not
+	// idempotent: a path that is live again answers the write's conflict.
+	restored = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
 )
 
 var (
@@ -113,6 +116,13 @@ var (
 		Description: "When a concept is wrong or replaced, retire it: status deprecated, with superseded_by. Nothing is deleted; it leaves search results.",
 		Annotations: &destructive,
 		InputSchema: json.RawMessage(deprecateSchema),
+	}
+	restoreTool = &gomcp.Tool{
+		Name: "memory_restore",
+		Description: "When a concept was deleted by mistake, bring it back from the trash: live again, its version grown by one. A live path answers a conflict. " +
+			"It answers no content — memory_get reads the concept. Nothing else comes back: not another concept, not an old version.",
+		Annotations: &restored,
+		InputSchema: json.RawMessage(restoreSchema),
 	}
 	whoamiTool = &gomcp.Tool{
 		Name:        "memory_whoami",
@@ -600,6 +610,20 @@ type deprecateOutput struct {
 	Version      int    `json:"version"`
 	// Changed is false when the concept was deprecated already.
 	Changed bool `json:"changed"`
+}
+
+type restoreInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+}
+
+// restoreOutput is the concept as it stands after the restore. It carries no content: the tool answers the
+// fact, and memory_get reads the concept.
+type restoreOutput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
 }
 
 type whoamiInput struct{}
@@ -1344,6 +1368,30 @@ func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in dep
 		return orFail(s.notFound(ctx, "memory_deprecate", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_deprecate", s.conflict(in.Path, err)), out, nil
 	}
 	out = deprecateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, SupersededBy: v.SupersededBy, Version: v.Version, Changed: v.Changed}
+	return nil, out, nil
+}
+
+// restore brings a concept back from the trash by the service's door, which writes the audit row itself:
+// the tool adds none. A path not in the trash is as an unknown one, and a base the token may not write
+// as an unknown one. A path that is live is the write's conflict, in the words a restore leaves room for:
+// there is nothing to bring back.
+func (s *Server) restore(ctx context.Context, _ *gomcp.CallToolRequest, in restoreInput) (*gomcp.CallToolResult, restoreOutput, error) {
+	var out restoreOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	v, err := s.svc.RestoreConcept(ctx, tok, in.Bundle, in.Path)
+	if err != nil {
+		if res := s.notFound(ctx, "memory_restore", in.Bundle, in.Path, "the trash holds what a delete took; memory_search or memory_list shows the paths of "+in.Bundle, err); res != nil {
+			return res, out, nil
+		}
+		if stored, expected, ok := service.StoredVersion(err); ok && expected == 0 {
+			return fail("memory_restore", fmt.Errorf("%s is live, at version %d: nothing to bring back — memory_get reads it", service.NormalizePath(in.Path), stored)), out, nil
+		}
+		return fail("memory_restore", err), out, nil
+	}
+	out = restoreOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version}
 	return nil, out, nil
 }
 
