@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
@@ -14,8 +15,9 @@ import (
 )
 
 // The search route's parameters that memory_search takes too: a path, the
-// stale filter and the bounds of the created and the updated range. One
-// search, and what narrows the tool narrows the route.
+// stale filter, the bounds of the created and the updated range, the excluded
+// paths, the source and the bounds of the generated range. One search, and
+// what narrows the tool narrows the route.
 const (
 	paramPathPrefix    = "path_prefix"
 	paramStale         = "stale"
@@ -23,6 +25,12 @@ const (
 	paramCreatedBefore = "created_before"
 	paramUpdatedAfter  = "updated_after"
 	paramUpdatedBefore = "updated_before"
+	// The three that narrow the search alone: the excluded paths, given once a prefix; the source; and the
+	// bounds of the generated range — the document's own date.
+	paramExcludePathPrefixes = "exclude_path_prefixes"
+	paramSource              = "source"
+	paramGeneratedAfter      = "generated_after"
+	paramGeneratedBefore     = "generated_before"
 	// paramInspect marks a read as an inspection on the routes that take it: the GET of a concept and
 	// the search — a look, not a use.
 	paramInspect = "inspect"
@@ -119,6 +127,18 @@ func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request, door string)
 		respond(w, nil, err)
 		return nil, false
 	}
+	generatedAfter, generatedBefore, err := generatedRange(q)
+	if err != nil {
+		respond(w, nil, err)
+		return nil, false
+	}
+	// An exclusion and a source are bounded as memory_search holds them: past the bound they are refused
+	// before anything is searched.
+	exclude, source, err := pathAndSource(q)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return nil, false
+	}
 	// inspect marks a search that is a look, not a use: not logged, no show counted, no row of the journal.
 	inspect, ok := queryInspect(w, r)
 	if !ok {
@@ -129,20 +149,21 @@ func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request, door string)
 	}
 	// mode names the leg — vector or word; empty is the server's choice.
 	out, err := h.svc.Search(r.Context(), adminToken(r), &service.Query{
-		Door:          door,
-		Text:          q.Get("q"),
-		Bundle:        q.Get(keyBundle),
-		Limit:         httpx.QueryInt(r, paramLimit, 0),
-		Mode:          q.Get("mode"),
-		SkipRerank:    rerank == "off",
-		RerankOn:      rerank == "on",
-		PathPrefix:    q.Get(paramPathPrefix),
-		Stale:         store.StaleFilter(q.Get(paramStale)),
-		CreatedAfter:  after,
-		CreatedBefore: before,
-		UpdatedAfter:  updatedAfter,
-		UpdatedBefore: updatedBefore,
-		Unlogged:      inspect,
+		Door:                door,
+		Text:                q.Get("q"),
+		Bundle:              q.Get(keyBundle),
+		Limit:               httpx.QueryInt(r, paramLimit, 0),
+		Mode:                q.Get("mode"),
+		SkipRerank:          rerank == "off",
+		RerankOn:            rerank == "on",
+		PathPrefix:          q.Get(paramPathPrefix),
+		Stale:               store.StaleFilter(q.Get(paramStale)),
+		CreatedAfter:        after,
+		CreatedBefore:       before,
+		UpdatedAfter:        updatedAfter,
+		UpdatedBefore:       updatedBefore,
+		ExcludePathPrefixes: exclude, Source: source, GeneratedAfter: generatedAfter, GeneratedBefore: generatedBefore,
+		Unlogged: inspect,
 	})
 	if err != nil {
 		respond(w, nil, err)
@@ -168,4 +189,51 @@ func createdRange(q url.Values) (after, before, updatedAfter, updatedBefore time
 		}
 	}
 	return after, before, updatedAfter, updatedBefore, nil
+}
+
+// generatedRange reads the bounds of the generated range — the document's own date — as createdRange reads
+// its four: absent is the zero, and a value given is read as memory_search reads it or refused, the
+// parameter named and never its value.
+func generatedRange(q url.Values) (after, before time.Time, err error) {
+	for _, b := range []struct {
+		name string
+		at   *time.Time
+	}{{paramGeneratedAfter, &after}, {paramGeneratedBefore, &before}} {
+		if !q.Has(b.name) {
+			continue
+		}
+		if *b.at, err = service.ParseTimeBound(q.Get(b.name)); err != nil {
+			return time.Time{}, time.Time{}, fmt.Errorf("%s: %w", b.name, service.ErrInvalidTime)
+		}
+	}
+	return after, before, nil
+}
+
+// searchPathBounds are the excluded paths' and the source's, as memory_search's are: a prefix and a source
+// of 1 to 256 characters, at most 16 prefixes. The excluded paths are given once a prefix each; the source once.
+const (
+	maxExcludePrefixes = 16
+	maxPathSourceValue = 256
+)
+
+// pathAndSource reads the excluded paths and the source from the query and refuses what the tool refuses:
+// an exclusion or a source that is empty or over the bound, and more exclusions than are taken. The error
+// names the parameter and its bound, never a value.
+func pathAndSource(q url.Values) (exclude []string, source string, err error) {
+	exclude = q[paramExcludePathPrefixes]
+	if len(exclude) > maxExcludePrefixes {
+		return nil, "", fmt.Errorf("%s: at most %d", paramExcludePathPrefixes, maxExcludePrefixes)
+	}
+	for _, prefix := range exclude {
+		if n := utf8.RuneCountInString(prefix); n == 0 || n > maxPathSourceValue {
+			return nil, "", fmt.Errorf("%s: each is 1 to %d characters", paramExcludePathPrefixes, maxPathSourceValue)
+		}
+	}
+	if q.Has(paramSource) {
+		if n := utf8.RuneCountInString(q.Get(paramSource)); n == 0 || n > maxPathSourceValue {
+			return nil, "", fmt.Errorf("%s: 1 to %d characters", paramSource, maxPathSourceValue)
+		}
+		source = q.Get(paramSource)
+	}
+	return exclude, source, nil
 }

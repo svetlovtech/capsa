@@ -48,8 +48,8 @@ func allowedBundles(f *store.Filter) (ids []string, ok bool) {
 
 // filter appends the condition of the filter on the concept's row: the allowed bundles, the type, the statuses —
 // draft and stable unless the rest is asked for — the path prefix, the created range, the updated range, the
-// tags and the frontmatter's keys. What the filter does not name is not written, so a search without it has no
-// dead comparison to plan around.
+// excluded paths, the source, the generated range, the tags and the frontmatter's keys. What the filter does
+// not name is not written, so a search without it has no dead comparison to plan around.
 func (b *stmt) filter(f *store.Filter, allowed []string) {
 	if len(allowed) > 0 {
 		b.sql += ` AND c.bundle_id = ANY(` + b.param(allowed) + `::text[])`
@@ -74,6 +74,15 @@ func (b *stmt) filter(f *store.Filter, allowed []string) {
 	}
 	if !f.UpdatedBefore.IsZero() {
 		b.sql += ` AND c.updated_at <= ` + b.param(f.UpdatedBefore.Truncate(time.Millisecond).UTC())
+	}
+	for _, prefix := range f.ExcludePathPrefixes {
+		b.sql += ` AND NOT starts_with(c.path, ` + b.param(prefix) + `)`
+	}
+	if f.Source != "" {
+		b.add(sourceStartsWith(b.param, f.Source))
+	}
+	if !f.GeneratedAfter.IsZero() || !f.GeneratedBefore.IsZero() {
+		b.add(generatedBetween(b.param, f.GeneratedAfter, f.GeneratedBefore))
 	}
 	if len(f.Tags) > 0 {
 		if f.TagsAll {
@@ -104,6 +113,46 @@ func frontmatterIs(param func(any) string, key, value string) string {
 	return ` AND CASE WHEN pg_input_is_valid(` + fm + `, 'jsonb')
 		THEN jsonb_typeof(` + fm + `::jsonb -> ` + k + `) IN ('string', 'number', 'boolean') AND ` + fm + `::jsonb ->> ` + k + ` = ` + v + `
 		ELSE false END`
+}
+
+// sourceStartsWith is the condition of Filter.Source on the concept's row: a `sources` entry whose
+// `resource` starts with the value. The entries are read where frontmatterIs reads a key — a list, or a bare
+// mapping as the one entry OKF reads it as — and a resource is compared as the scalar it is, never as the
+// JSON text of an array or an object. A row with no entry, and one whose frontmatter is no JSON, is
+// outside. param takes the value and answers its placeholder.
+func sourceStartsWith(param func(any) string, source string) string {
+	const fm = `(c.data->>'frontmatter')`
+	sources := fm + `::jsonb -> 'sources'`
+	return ` AND CASE WHEN pg_input_is_valid(` + fm + `, 'jsonb')
+		THEN EXISTS (SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(` + sources + `)
+			WHEN 'array' THEN ` + sources + ` WHEN 'object' THEN jsonb_build_array(` + sources + `) END) e
+			WHERE jsonb_typeof(e -> 'resource') IN ('string', 'number', 'boolean') AND starts_with(e ->> 'resource', ` + param(source) + `))
+		ELSE false END`
+}
+
+// generatedBetween is the condition of the generated range on the concept's row: `generated.at` of the
+// frontmatter, the document's own date, at or after the one bound and at or before the other — the sides
+// the filter names alone. The stamp is read as a time when the base reads it so (pg_input_is_valid keeps
+// a row it cannot from failing the cast); a row without one is outside, as one outside a range is never a
+// candidate. A full date is its midnight UTC — as OKF reads it — and not the session's zone: every other
+// shape the base reads itself. The bounds are compared as they stand, never raised to the next
+// millisecond as a column's are: the stamp keeps the fraction its file wrote. param takes a bound and
+// answers its placeholder.
+func generatedBetween(param func(any) string, after, before time.Time) string {
+	stamp := `(c.data->>'frontmatter')::jsonb -> 'generated' ->> 'at'`
+	value := `(` + stamp + `)` // in parentheses: a cast binds closer than the operator that reads it
+	read := `CASE WHEN ` + value + ` ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		THEN ` + value + `::date::timestamp AT TIME ZONE 'UTC' ELSE ` + value + `::timestamptz END`
+	sql := ` AND CASE WHEN pg_input_is_valid(` + stamp + `, 'timestamptz') THEN `
+	sep := ""
+	if !after.IsZero() {
+		sql += `(` + read + `) >= ` + param(after.UTC())
+		sep = " AND "
+	}
+	if !before.IsZero() {
+		sql += sep + `(` + read + `) <= ` + param(before.UTC())
+	}
+	return sql + ` ELSE false END`
 }
 
 // lowerBound is where a created range's lower bound stands: the instant itself at a whole millisecond, the next

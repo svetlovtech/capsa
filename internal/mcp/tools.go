@@ -154,6 +154,45 @@ func whereRefused(tool string, where map[string]string) *gomcp.CallToolResult {
 	return nil
 }
 
+// pathAndSourceRefused names the excluded paths and the source past where's bounds — the schema names them and
+// the handlers ask again, so nothing past them reaches a statement. An exclusion is one to maxWhereValue
+// characters and at most maxWhereKeys of them; the source is one to maxWhereValue. A client's text is echoed nowhere.
+func pathAndSourceRefused(tool string, exclude []string, source *string) *gomcp.CallToolResult {
+	if len(exclude) > maxWhereKeys {
+		return invalid(tool, "exclude_path_prefixes: at most %d", maxWhereKeys)
+	}
+	for _, prefix := range exclude {
+		if n := utf8.RuneCountInString(prefix); n == 0 || n > maxWhereValue {
+			return invalid(tool, "exclude_path_prefixes: each is 1 to %d characters", maxWhereValue)
+		}
+	}
+	if source != nil && (utf8.RuneCountInString(*source) == 0 || utf8.RuneCountInString(*source) > maxWhereValue) {
+		return invalid(tool, "source: 1 to %d characters", maxWhereValue)
+	}
+	return nil
+}
+
+// sourceOf is the source a search names: absent is "" — every source. A source given is read after its bounds were asked.
+func sourceOf(given *string) string {
+	if given == nil {
+		return ""
+	}
+	return *given
+}
+
+// oneBound reads one time bound of a search, as createdRange reads its four: absent is the zero — that side
+// is open — and a string given, empty or not, is read or refused.
+func oneBound(tool, name string, given *string) (time.Time, *gomcp.CallToolResult) {
+	if given == nil {
+		return time.Time{}, nil
+	}
+	at, err := service.ParseTimeBound(*given)
+	if err != nil {
+		return time.Time{}, invalid(tool, "%s: %v", name, err)
+	}
+	return at, nil
+}
+
 type searchInput struct {
 	Query  string   `json:"query"`
 	Bundle string   `json:"bundle"`
@@ -179,6 +218,15 @@ type searchInput struct {
 	// or after the one and at or before the other; absent is that side open.
 	UpdatedAfter  *string `json:"updated_after"`
 	UpdatedBefore *string `json:"updated_before"`
+	// ExcludePathPrefixes keeps out the concepts whose path starts with any of them; with PathPrefix both
+	// hold: inside the one and outside the others. Absent: nothing is excluded.
+	ExcludePathPrefixes []string `json:"exclude_path_prefixes"`
+	// Source keeps the concepts with a `sources` entry whose `resource` starts with it; absent is every source.
+	Source *string `json:"source"`
+	// GeneratedAfter and GeneratedBefore narrow the search to the documents whose frontmatter carries
+	// `generated.at` at or after the one and at or before the other — the document's own date; absent is that side open.
+	GeneratedAfter  *string `json:"generated_after"`
+	GeneratedBefore *string `json:"generated_before"`
 	// Where keeps the concepts whose frontmatter carries every named key with the value as its
 	// scalar text; absent is no filter.
 	Where map[string]string `json:"where"`
@@ -633,10 +681,22 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if res := whereRefused("memory_search", in.Where); res != nil {
 		return res, out, nil
 	}
+	if res := pathAndSourceRefused("memory_search", in.ExcludePathPrefixes, in.Source); res != nil {
+		return res, out, nil
+	}
+	generatedAfter, res := oneBound("memory_search", "generated_after", in.GeneratedAfter)
+	if res != nil {
+		return res, out, nil
+	}
+	generatedBefore, res := oneBound("memory_search", "generated_before", in.GeneratedBefore)
+	if res != nil {
+		return res, out, nil
+	}
 	r, err := s.svc.Search(ctx, tok, &service.Query{
 		Door: service.DoorMCP, Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: searchLimit(in.Limit), PathPrefix: in.PathPrefix, Stale: in.Stale,
 		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
+		ExcludePathPrefixes: in.ExcludePathPrefixes, Source: sourceOf(in.Source), GeneratedAfter: generatedAfter, GeneratedBefore: generatedBefore,
 		Where: in.Where,
 	})
 	if err != nil {

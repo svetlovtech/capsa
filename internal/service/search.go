@@ -93,6 +93,17 @@ type Query struct {
 	// that side open.
 	UpdatedAfter  time.Time `json:"updated_after,omitzero"`
 	UpdatedBefore time.Time `json:"updated_before,omitzero"`
+	// ExcludePathPrefixes keeps out the concepts whose path starts with any of them; with PathPrefix both
+	// hold: inside the one and outside the others. nil excludes nothing.
+	ExcludePathPrefixes []string `json:"exclude_path_prefixes,omitempty"`
+	// Source keeps the concepts with a `sources` entry whose `resource` starts with it, as PathPrefix
+	// stands to a path ("" — every source).
+	Source string `json:"source,omitempty"`
+	// GeneratedAfter and GeneratedBefore narrow the search to the concepts whose frontmatter carries
+	// `generated.at` at or after the one and at or before the other: the document's own date, never the
+	// store's time of a write. The zero leaves that side open.
+	GeneratedAfter  time.Time `json:"generated_after,omitzero"`
+	GeneratedBefore time.Time `json:"generated_before,omitzero"`
 	// Where keeps the concepts whose frontmatter carries every named key with the value as its scalar
 	// text; nil is no filter.
 	Where map[string]string `json:"where,omitempty"`
