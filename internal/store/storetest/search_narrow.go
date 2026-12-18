@@ -185,7 +185,8 @@ func ExcludedPathsSourceAndGenerated(t *testing.T, open Factory) {
 		}},
 	}
 	for _, group := range groups {
-		for _, c := range group.cases {
+		for i := range group.cases {
+			c := &group.cases[i]
 			t.Run(group.name+": "+c.name, func(t *testing.T) {
 				narrowHolds(t, r, &c.f, 2)
 			})
