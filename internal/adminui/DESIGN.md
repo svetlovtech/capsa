@@ -262,7 +262,9 @@ table of contents. «Raw file» is the verbatim content. Beside the two, **Inspe
 look, not a use, for a cleanup of a bundle: on, the concept is asked with
 `inspect=true`, its reads stand as they are and no opening is counted, no row
 is written in the journal, and a badge says so; the switch is the Search page's
-own. Under the facts: the
+own. The facts under it are asked the same way while the switch is on — the
+chunks and a next page of them, the versions and the two of the compare: no row
+in the journal — and asked again when the switch moves. Under the facts: the
 chunks (a number, a heading, a size, the model or «pending» — never the text,
 never the vector) and the versions, newest first. The compare of the versions
 answers what moved between two of them: a version chosen in the list is «from»
