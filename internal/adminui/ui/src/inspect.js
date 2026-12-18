@@ -1,8 +1,8 @@
 // Whether the console reads a concept without counting the read: «Inspect» —
 // a look, not a use, for a cleanup of a bundle. On, the reader's GET of a
-// concept (Browse) and the Search page's query carry `inspect=true`: no
-// opening is counted, no show, and the journal and the query log keep no row
-// of the call. Off — the first render's — every read counts, as it always
+// concept (Browse), the facts under it — its chunks and its versions — and
+// the Search page's query carry `inspect=true`: no opening is counted, no
+// show, and the journal and the query log keep no row of the call. Off — the first render's — every read counts, as it always
 // did. The choice is the page's memory alone, as the Journal's «Live» and the
 // Replay's «Follow» keep theirs: in no storage and in no address, and a
 // reload begins with it off. One state for every page: a switch turned on the

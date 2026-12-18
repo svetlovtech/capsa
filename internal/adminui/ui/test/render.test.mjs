@@ -915,4 +915,18 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const search = source('search.jsx')
   assert.match(search, /api\.get\(withInspect\(`\/api\/admin\/search\?\$\{params\}&mode=\$\{id\}`, inspect\)\)/)
   assert.doesNotMatch(search + pane, /inspect=false/)
+  // The facts under the reader — the chunks' first page and a next page of them, the versions' list and
+  // the two versions of the compare — are asked through withInspect from the same switch. useFetch is
+  // keyed by its address, and the address is made of the switch's state: a move of the switch changes
+  // it, and the read is asked again; a next page is asked as the switch stands when it is asked for.
+  const chunks = pane.slice(pane.indexOf('function Chunks('), pane.indexOf('\nfunction ', pane.indexOf('function Chunks(') + 1))
+  const versions = pane.slice(pane.indexOf('function Versions('), pane.indexOf('\nfunction ', pane.indexOf('function Versions(') + 1))
+  assert.match(chunks, /const inspect = useInspect\(\)\n\s+const first = useFetch\(withInspect\(`\$\{apiBase\(slug\)\}\/chunks\/\$\{encKey\(path\)\}`, inspect\)\)/)
+  assert.match(chunks, /api\.get\(withInspect\(`\$\{apiBase\(slug\)\}\/chunks\/\$\{encKey\(path\)\}\?after=\$\{enc\(tail\)\}`, inspect\)\)/)
+  assert.match(versions, /const inspect = useInspect\(\)\n\s+const list = useFetch\(withInspect\(`\$\{apiBase\(slug\)\}\/versions\/\$\{encKey\(view\.path\)\}`, inspect\)\)/)
+  assert.match(versions, /const one = useFetch\(picked \? withInspect\(`\$\{apiBase\(slug\)\}\/version\/\$\{picked\}\/\$\{encPath\(view\.path\)\}`, inspect\) : null\)/)
+  assert.match(versions, /const two = useFetch\(other \? withInspect\(`\$\{apiBase\(slug\)\}\/version\/\$\{other\}\/\$\{encPath\(view\.path\)\}`, inspect\) : null\)/)
+  assert.doesNotMatch(pane, /useFetch\(`\$\{apiBase\(slug\)\}\/(chunks|versions|version)\//)
+  assert.doesNotMatch(pane, /api\.get\(`\$\{apiBase\(slug\)\}\/chunks\//)
+  assert.match(pane, /\}, \[url, key, tick\]\)/)
 })

@@ -315,7 +315,11 @@ function Editor({ slug, initial, onSaved, onClosed }) {
 // never the vector. #chunk-<ord> names one: a link that carries it scrolls
 // there and moves the focus.
 function Chunks({ slug, path }) {
-  const first = useFetch(`${apiBase(slug)}/chunks/${encKey(path)}`)
+  // Inspect: the facts are asked with `inspect=true` while the switch is on — no row in the journal —
+  // and the first page is asked again when the switch moves, as the concept's GET is: the address
+  // changes with it. A next page is asked as the switch stands when it is asked for.
+  const inspect = useInspect()
+  const first = useFetch(withInspect(`${apiBase(slug)}/chunks/${encKey(path)}`, inspect))
   // The pages after the first, in the order they came.
   const [pages, setPages] = useState([])
   const tail = pages.length ? pages[pages.length - 1].next_after : first.data?.next_after
@@ -368,7 +372,7 @@ function Chunks({ slug, path }) {
           type="button"
           className="btn btn-quiet btn-sm"
           onClick={async () => {
-            const page = await api.get(`${apiBase(slug)}/chunks/${encKey(path)}?after=${enc(tail)}`)
+            const page = await api.get(withInspect(`${apiBase(slug)}/chunks/${encKey(path)}?after=${enc(tail)}`, inspect))
             setPages((all) => [...all, page])
           }}
         >
@@ -515,13 +519,16 @@ function DiffLine({ kind, line, paired }) {
 }
 
 function Versions({ slug, view, onSaved, may }) {
-  const list = useFetch(`${apiBase(slug)}/versions/${encKey(view.path)}`)
+  // Inspect, as in Chunks: the list and the two versions of the compare are asked inspected while the
+  // switch is on, and the list again when it moves.
+  const inspect = useInspect()
+  const list = useFetch(withInspect(`${apiBase(slug)}/versions/${encKey(view.path)}`, inspect))
   // picked is «from»; other is «to» — null, the current version.
   const [picked, setPicked] = useState(null)
   const [other, setOther] = useState(null)
   const [way, setWay] = useState(SIDE)
-  const one = useFetch(picked ? `${apiBase(slug)}/version/${picked}/${encPath(view.path)}` : null)
-  const two = useFetch(other ? `${apiBase(slug)}/version/${other}/${encPath(view.path)}` : null)
+  const one = useFetch(picked ? withInspect(`${apiBase(slug)}/version/${picked}/${encPath(view.path)}`, inspect) : null)
+  const two = useFetch(other ? withInspect(`${apiBase(slug)}/version/${other}/${encPath(view.path)}`, inspect) : null)
   const [confirming, setConfirming] = useState(null)
   const st = useSave(onSaved, (path) => setPicked(null))
   // The restore's dialog stays, locked, while the write is in flight: its
