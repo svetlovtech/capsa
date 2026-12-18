@@ -1505,6 +1505,33 @@ paths:
             the same two shapes: last changed in the store at or before it; any other value is refused
           schema:
             type: string
+        - name: exclude_path_prefixes
+          in: query
+          required: false
+          description: >-
+            given once a prefix, at most 16 of 256 characters: never the concepts whose path starts with any of them; with path_prefix both hold; any other value is refused
+          schema:
+            type: string
+        - name: source
+          in: query
+          required: false
+          description: >-
+            1 to 256 characters: only the concepts with a sources entry whose resource starts with it, as path_prefix stands to a path; absent is every source; any other value is refused
+          schema:
+            type: string
+        - name: generated_after
+          in: query
+          required: false
+          description: >-
+            the same two shapes: the document's own date, generated.at in its frontmatter, at or after it — a concept without the stamp is left out; any other value is refused
+          schema:
+            type: string
+        - name: generated_before
+          in: query
+          required: false
+          description: 'the same two shapes: generated.at at or before it; any other value is refused'
+          schema:
+            type: string
         - name: inspect
           in: query
           required: false
