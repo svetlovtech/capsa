@@ -142,6 +142,18 @@ const deprecateSchema = `{
   "additionalProperties": false
 }`
 
+// restoreSchema is memory_restore's input: a bundle and the path of a concept in the trash — nothing else, as the
+// service's door takes nothing else.
+const restoreSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "path": {"type": "string"}
+  },
+  "required": ["bundle", "path"],
+  "additionalProperties": false
+}`
+
 // expectedVersion is memory_store's `expected_version` property: absent is no check, 0 is create-only,
 // n must be the stored version. A deprecation or an edit makes no sense for a concept that does not
 // exist, so their properties have a minimum of 1.
