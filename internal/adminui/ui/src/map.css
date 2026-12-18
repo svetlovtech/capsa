@@ -128,6 +128,61 @@
   cursor: default;
   font: var(--type-control) var(--font-body);
 }
+/* The path between two stars: a caption under the canvas, each of its stars a
+   link that opens it; the second end is the finder's box again. */
+.map-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  color: var(--color-fg);
+  font: var(--type-control) var(--font-body);
+}
+/* A path's caption is never wider than the page. Its hops are one run of text
+   that may be narrower than what it says, and a title wraps where it must. A
+   star without a title is its path: each segment a box that cannot break
+   inside (.map-path-seg), so the break stands after a slash alone, and a
+   segment wider than the caption scrolls inside its own hop, whose ring
+   nothing clips: the caption is no scroll container. The hop is the top of
+   its line, so a path of several lines is read from its first. */
+.map-path > span {
+  min-width: 0;
+  max-width: 100%;
+}
+.map-path-hop {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: from-font;
+  text-underline-offset: 0.15em;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.map-path-hop.is-path {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+/* A segment of a path is a box that cannot break inside: a hyphen or a dot in
+   it is no break, whatever the browser's rule says, and the path breaks after
+   its slashes alone. A segment wider than the hop overflows its box and
+   scrolls with the hop; its underline is the hop's own. */
+.map-path-seg {
+  display: inline-block;
+  white-space: nowrap;
+  text-decoration: inherit;
+}
+.map-path-hop:disabled {
+  color: var(--color-muted);
+  cursor: default;
+}
 /* Back and Forward: the trail of the stars opened in turn. */
 .map-trail {
   display: flex;
@@ -189,6 +244,12 @@
   border-radius: var(--radius-pill);
   background: var(--color-fg);
   vertical-align: -1px;
+}
+
+/* The path between two stars, as the flat Map lights it: the accent's dot.
+   The rule stands after .map-key, whose ink won when it stood before. */
+.map-key-path {
+  background: var(--color-accent);
 }
 
 /* A constellation: a haze at the sky's hue on the canvas, named in the legend
@@ -377,6 +438,12 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
+}
+/* A title without a break wraps in the reader's head: the heading may be
+   narrower than what it says, and the page is not widened by it. */
+.map-reader-head > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .map-reader-path {

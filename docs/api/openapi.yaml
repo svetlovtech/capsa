@@ -1146,6 +1146,13 @@ paths:
           description: '0: the default page'
           schema:
             type: integer
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the call leaves no row in the journal; false or absent: a row is written. The answer is the same either way, and this route counts no opening and no show. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: >-
@@ -1218,6 +1225,13 @@ paths:
             the concept's path under the bundle
           schema:
             type: string
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the call leaves no row in the journal; false or absent: a row is written. The answer is the same either way, and this route counts no opening and no show. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: >-
@@ -1381,6 +1395,13 @@ paths:
           description: '0: the default page'
           schema:
             type: integer
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the call leaves no row in the journal; false or absent: a row is written. The answer is the same either way, and this route counts no opening and no show. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: >-

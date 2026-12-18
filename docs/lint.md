@@ -113,9 +113,10 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-I017` | info | capsa: hygiene | Two current concepts share a title once case and whitespace are normalised. |  |
 | `CAPSA-I018` | info | capsa: hygiene | A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import. |  |
 | `CAPSA-W010` | warning | capsa: hygiene | An external URL of a concept — a `resource`, a source's `resource`, a link of the body — does not answer in ten seconds or answers 404, 410 or a 5xx. It runs by the flag alone (`capsa lint --dir --check-urls`): without it the linter asks nothing. A finding prints the URL without its query and without its fragment, and nothing of the answer. |  |
+| `CAPSA-W011` | warning | capsa: hygiene | A line, or a value of the frontmatter, looks like personal data: an email address, a phone number, a bank card number, a passport-like number. capsa stores it as written and sends it to the embeddings provider. An email address under a key the spec gives to an actor — `sources[].author` (§5.1), `generated.by` and a `verified` event's `by` (§5.2) — is the bundle's own record and no finding. The message names the kind and the place — the key, or the line — and never the value; `--fix` offers nothing. |  |
 | `CAPSA-I019` | info | capsa: hygiene | The body is over 400 words: the 90th percentile of the words of a document's body on the public corpus, rounded to the next hundred. Split it in concepts that each hold one thing, linked. |  |
 
-60 rules: 5 errors, 35 warnings, 20 infos. `capsa lint --rules` prints the same
+61 rules: 5 errors, 36 warnings, 20 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
@@ -137,6 +138,33 @@ every line the URL is written on, with the URL's query and fragment left out. Th
 URLs are asked from the machine the command runs on, whatever host they name.
 Without the flag the linter makes no network call, and a stored bundle is never
 asked for: the service has no such door.
+
+`CAPSA-W011` is four patterns, read by shape alone — no model, no network —
+over every line of every Markdown file, a fenced block as any line, in a
+directory and in a stored bundle alike:
+
+- **email** — `local@domain.tld`. Not a finding under a key the spec gives to
+  an actor: `sources[].author`, `generated.by`, a `verified` event's `by`.
+- **phone** — ten to eleven digits with separators and a leading `+`, or a
+  leading `8` and ten more (`+7 999 123-45-67`, `8 (999) 123-45-67`,
+  `+1 415 555 0132`). A bare run of digits is no phone by itself.
+- **card** — thirteen to nineteen digits, spaces and dashes allowed, whose
+  Luhn check holds; one that fails it is no finding.
+- **passport-like** — the shaped numbers of documents: a Russian passport
+  (four digits, a space, six), an INN (ten or twelve, its check digit), a
+  SNILS (eleven, `XXX-XXX-XXX YY` or bare, its check), a foreign passport
+  (nine digits beside the word). The digits alone are not enough: the shape
+  holds or the word stands beside, so a date, a version, a unix time, an id of
+  digits and an ordinal are no finding.
+
+Of two patterns that match one run the more specific names it: a card, then a
+passport-like number, then a phone. On the public corpus (5 186 Markdown files,
+2026-12-17) the rule found nine lines — eight with an address, one with a phone
+number — and none of a card or a document; each was read on its own, an address
+of an institution in an author's line and a phone with a fax, and none was
+false. The lint of the corpus by `LintContent` stood at 1.79–2.17 s before the
+rule and at 1.82–1.89 s after it (the best of three, three times, interleaved):
+the rule is within the machine's spread, 2.5 % of the lint's CPU by a profile.
 
 | Hygiene rule | What counts |
 | --- | --- |

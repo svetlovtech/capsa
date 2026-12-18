@@ -31,3 +31,17 @@ test('the switch is off at the start, one state for every page, and each change 
   assert.equal(inspecting(), true)
   setInspect(false)
 })
+
+
+test('the facts under the reader — the chunks, a next page of them, the versions, one version — carry it the same way', () => {
+  const facts = [
+    ['/api/admin/bundles/notes/chunks/one.md', '?inspect=true'],
+    ['/api/admin/bundles/notes/chunks/one.md?after=3', '&inspect=true'],
+    ['/api/admin/bundles/notes/versions/one.md', '?inspect=true'],
+    ['/api/admin/bundles/notes/version/2/one.md', '?inspect=true'],
+  ]
+  for (const [url, added] of facts) {
+    assert.equal(withInspect(url, false), url)
+    assert.equal(withInspect(url, true), url + added)
+  }
+})

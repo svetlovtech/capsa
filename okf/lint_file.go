@@ -223,7 +223,9 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	}
 	// Before the parse: a block that never closes (OKF-E001) is stored by --wrap all the same, and a key in it is a key.
 	l.secrets(d)
-	if !l.parse(d) {
+	parsed := l.parse(d)
+	l.personal(d) // after the parse: a frontmatter line is placed by the key the tree gives it
+	if !parsed {
 		return
 	}
 	if !d.hasFrontmatter {

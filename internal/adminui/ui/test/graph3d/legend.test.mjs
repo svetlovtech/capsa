@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, matchOf, readKinds, saidOf, sentences, writeKinds } from '../../src/graph3d/legend.js'
+import { CONSTELLATIONS, HUBS, captionOf, hubsOf, keptOf, listOf, listed, maskOf, matchOf, pathSaid, readKinds, saidOf, sentences, writeKinds } from '../../src/graph3d/legend.js'
 import { placeSearch, rawOf, readPlace, searchOf } from '../../src/graph3d/explore.js'
 
 const star = (path, type, links = 0, title = '') => ({ path, title, type, links_in: links, links_out: 0 })
@@ -59,9 +59,9 @@ test('the address carries the set of kinds — written, read, each once — with
   assert.equal(placeSearch({ star: '', near: false, hop: 0, kinds: ['Note', 'Decision'] }), 'kind=Note,Decision')
   assert.equal(placeSearch({ star: 'ops/deploy', near: true, hop: 1, kinds: ['Note'] }), 'star=ops%2Fdeploy&near=1&hop=1&kind=Note', 'combined with star= and hop=')
   assert.equal(placeSearch({ star: 'a', near: false, hop: 0, kinds: [] }), 'star=a', 'no kind pressed writes nothing')
-  assert.deepEqual(readPlace('?kind=Note,Decision&star=a%20b&hop=2'), { star: 'a b', near: false, hop: 2, kinds: ['Note', 'Decision'] })
-  assert.deepEqual(readPlace('?star=a'), { star: 'a', near: false, hop: 0, kinds: [] }, 'no kind in the address: none pressed')
-  assert.deepEqual(readPlace(placeSearch({ star: 'a/b', near: false, hop: 0, kinds: ['Note', 'Decision'] })).kinds, ['Note', 'Decision'], 'what is written is read back')
+  assert.deepEqual(readPlace('?kind=Note,Decision&star=a%20b&hop=2'), { star: 'a b', near: false, hop: 2, to: '', kinds: ['Note', 'Decision'] })
+  assert.deepEqual(readPlace('?star=a'), { star: 'a', near: false, hop: 0, to: '', kinds: [] }, 'no kind in the address: none pressed')
+  assert.deepEqual(readPlace(placeSearch({ star: 'a/b', near: false, hop: 0, to: '', kinds: ['Note', 'Decision'] })).kinds, ['Note', 'Decision'], 'what is written is read back')
   // A kind the base lacks is dropped: the set keeps what the stars have.
   const kept = (kinds) => kinds.filter((k) => nodes.some((n) => n.type === k))
   assert.deepEqual(kept(readPlace('?kind=Note,Task').kinds), ['Note'])
@@ -71,8 +71,8 @@ test('the address carries the set of kinds — written, read, each once — with
 test('a comma inside a kind is written encoded and is no separator: the list is split before each kind is decoded', () => {
   assert.equal(writeKinds(['A,B', 'Note']), 'A%2CB,Note')
   assert.deepEqual(readKinds('A%2CB,Note'), ['A,B', 'Note'])
-  assert.deepEqual(readPlace(placeSearch({ star: '', near: false, hop: 0, kinds: ['A,B', 'Note'] })).kinds, ['A,B', 'Note'], 'what is written is read back')
-  assert.deepEqual(readPlace('?kind=A%2CB&star=a%20b'), { star: 'a b', near: false, hop: 0, kinds: ['A,B'] }, 'a kind with a comma, a star as before')
+  assert.deepEqual(readPlace(placeSearch({ star: '', near: false, hop: 0, to: '', kinds: ['A,B', 'Note'] })).kinds, ['A,B', 'Note'], 'what is written is read back')
+  assert.deepEqual(readPlace('?kind=A%2CB&star=a%20b'), { star: 'a b', near: false, hop: 0, to: '', kinds: ['A,B'] }, 'a kind with a comma, a star as before')
   assert.deepEqual(readKinds('Note%2CDecision,Note'), ['Note,Decision', 'Note'], 'each decoded apart')
   assert.deepEqual(readKinds('Note+Decision'), ['Note Decision'], 'a plus is a space, as a browser reads the address')
   assert.deepEqual(readKinds(rawOf('?kind=Task&other=x', 'kind')), ['Task'], 'the list ends at the next parameter')
@@ -137,4 +137,22 @@ test('the constellations are listed by size, ten at the most, a tie in the order
   assert.deepEqual(listOf([]), [])
   assert.equal(found.length, 5, 'the list given is not changed')
   assert.equal(found[0].id, 0)
+})
+
+test('the caption of a path counts the hops when it is found and never says «no path» when it is not', () => {
+  assert.equal(pathSaid(true, { hops: 3, bound: 8 }), '3 hops, within 8')
+  assert.equal(pathSaid(true, { hops: 1, bound: 8 }), '1 hop, within 8')
+  assert.equal(pathSaid(true, { hops: 0, bound: 8 }), 'the same star')
+  assert.equal(pathSaid(false, { bound: 8 }), 'No path within 8 hops', 'the bound ended the walk')
+  assert.equal(
+    pathSaid(false, { bound: 8, truncated: true, drawn: 5000, total: 5183 }),
+    'No path within 8 hops — the map draws 5000 of 5183 stars, and a path may run through one left out',
+    'the map cut: said beside the bound',
+  )
+  assert.notEqual(pathSaid(false, { bound: 8, truncated: true, drawn: 2000, total: 3000 }), 'No path', 'never «no path» alone')
+  assert.equal(
+    pathSaid(false, { bound: 8, undrawn: true, truncated: true, drawn: 2000, total: 5183 }),
+    'No path within 8 hops — the second star is not among the stars the map draws',
+    'a second star the map does not draw is named, before the cut',
+  )
 })

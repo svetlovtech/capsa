@@ -178,6 +178,8 @@ var registry = []Rule{
 		Description: "A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle: no edge is made."},
 	{ID: "CAPSA-W010", Name: "url-unreachable", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "An external URL of a concept — a resource, a source's resource, a link of the body — does not answer in ten seconds or answers 404, 410 or a 5xx. It runs by the flag alone (capsa lint --check-urls): without it the linter asks nothing."},
+	{ID: "CAPSA-W011", Name: "personal-data", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "A line, or a value of the frontmatter, looks like personal data — an email address, a phone number, a bank card number, a passport-like number: capsa stores it as written and sends it to the embeddings provider. An email address under a key the spec gives to an actor is the bundle's own record."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,
