@@ -17,11 +17,11 @@ func requiredIndex(required string) string {
 	return string(index("okf_version: \"0.3\"\n" + ManifestRequiredKey + ": " + required + "\n"))
 }
 
-// ofRule lists a rule's findings as "path:line", in report order.
-func ofRule(rep *LintReport, id string) []string {
+// requiredKeys lists CAPSA-W012's findings as "path:line", in report order.
+func requiredKeys(rep *LintReport) []string {
 	var out []string
 	for _, f := range rep.Findings {
-		if f.Rule == id {
+		if f.Rule == "CAPSA-W012" {
 			out = append(out, f.Path+":"+strconv.Itoa(f.Line))
 		}
 	}
@@ -60,7 +60,7 @@ func TestLintTypeFieldMissing(t *testing.T) {
 			}
 			files[cName] = concept(tc.fm, "# Deploy\n\nRun the playbook.\n")
 			rep := lintFiles(t, files, LintOptions{Now: lintNow})
-			assert.Equal(t, tc.want, ofRule(rep, "CAPSA-W012"))
+			assert.Equal(t, tc.want, requiredKeys(rep))
 			assert.Zero(t, rep.Errors, "the rule is never an error")
 			for _, f := range rep.Findings {
 				if f.Rule == "CAPSA-W012" {
@@ -78,7 +78,7 @@ func TestLintTypeFieldMissingNamesNoValue(t *testing.T) {
 	files[indexName] = requiredIndex("{ Run: [owner, service] }")
 	files[cName] = concept(runFM+"owner: quiet-wolf-73\n", "# Deploy\n\nRun the playbook.\n")
 	rep := lintFiles(t, files, LintOptions{Now: lintNow})
-	assert.Equal(t, []string{"c.md:2"}, ofRule(rep, "CAPSA-W012"))
+	assert.Equal(t, []string{"c.md:2"}, requiredKeys(rep))
 	require.Len(t, rep.Fixable(), 0)
 	for _, f := range rep.Findings {
 		if f.Rule == "CAPSA-W012" {
@@ -113,10 +113,10 @@ func TestLintStoredBundleRequiresFields(t *testing.T) {
 	rep, err := LintBundle(&Bundle{Version: "0.3", Concepts: []*Concept{a, b},
 		Manifest: Manifest{Required: map[string][]string{"Run": {"owner", "service"}}}}, LintOptions{Now: lintNow})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"a.md:2", "a.md:2"}, ofRule(rep, "CAPSA-W012"), "a lacks both, b carries both; the line is that of `type`")
+	assert.Equal(t, []string{"a.md:2", "a.md:2"}, requiredKeys(rep), "a lacks both, b carries both; the line is that of `type`")
 	assert.Zero(t, rep.Errors)
 
 	rep, err = LintBundle(&Bundle{Version: "0.3", Concepts: []*Concept{a, b}}, LintOptions{Now: lintNow})
 	require.NoError(t, err)
-	assert.Empty(t, ofRule(rep, "CAPSA-W012"), "a manifest stored without the key is the default")
+	assert.Empty(t, requiredKeys(rep), "a manifest stored without the key is the default")
 }
