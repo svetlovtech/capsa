@@ -376,6 +376,18 @@ func TestLintRules(t *testing.T) {
 			want: []string{"index.md:5:CAPSA-W008"}},
 		{name: "a manifest key capsa does not know", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-vectors: dense\n"))},
 			want: []string{"index.md:3:CAPSA-I018"}, noWant: []string{"CAPSA-W008"}},
+		{name: "a concept lacks a field its type requires", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-required: { x: [owner] }\n")),
+			cName:     concept("type: x\n", "# T\n")},
+			want: bare("c", "c.md:2:CAPSA-W012")},
+		{name: "a concept carries the field its type requires", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-required: { x: [owner] }\n")),
+			cName:     concept("type: x\nowner: refs/hub\n", "# T\n")},
+			want: bare("c", "c.md:3:CAPSA-W005"), noWant: []string{"CAPSA-W012"}},
+		{name: "a manifest of the wrong shape requires nothing", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-required: { x: owner }\n")),
+			cName:     concept("type: x\n", "# T\n")},
+			want: append(bare("c"), "index.md:3:CAPSA-W008"), noWant: []string{"CAPSA-W012"}},
 
 		// ---- a field the manifest maps: an edge, or a warning ----
 		{name: "the manifest maps the dependency key", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { x-capsa-depends-on: waits_for }\n"))},
@@ -659,7 +671,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 61)
+	require.Len(t, rules, 62)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)

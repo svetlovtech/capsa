@@ -358,7 +358,7 @@ and 60.0 % and 0.427 as the default stands since 2026-12-12. Engines of one
 quality, three questions of seventy apart: the licence chose.
 
 2026-12-09: a bundle's manifest is the frontmatter of its root `index.md`, under capsa's prefix
-(`x-capsa-links`, `x-capsa-write`). It stands there because that file is the bundle's reserved entry
+(`x-capsa-links`, `x-capsa-write`, `x-capsa-required`). It stands there because that file is the bundle's reserved entry
 (OKF §3.1) and a bundle travels as files: what stands in another place does not go with it. An
 import keeps the manifest under `manifest` in the bundle's `settings` and an export writes it into
 the `index.md` it makes. The export makes that file again, so a key left only in the file would be
