@@ -18,7 +18,9 @@ func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Quer
 	filter := store.Filter{
 		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
 		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
-		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore, Where: q.Where,
+		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore,
+		ExcludePathPrefixes: q.ExcludePathPrefixes, Source: q.Source, GeneratedAfter: q.GeneratedAfter, GeneratedBefore: q.GeneratedBefore,
+		Where: q.Where,
 	}
 	if !q.Stale.Valid() {
 		return filter, everyBase{}, ErrInvalidStale
