@@ -106,7 +106,7 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-W005` | warning | §4.1 | A top-level frontmatter key is neither in OKF v0.3's vocabulary nor x-prefixed: capsa keeps it as written and never reads it. |  |
 | `CAPSA-W006` | warning | capsa: hygiene | The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts. |  |
 | `CAPSA-W007` | warning | capsa: hygiene | A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told. |  |
-| `CAPSA-W008` | warning | capsa: hygiene | A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had. |  |
+| `CAPSA-W008` | warning | capsa: hygiene | A value of the bundle's manifest (x-capsa-links, x-capsa-write, x-capsa-required in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had. |  |
 | `CAPSA-W009` | warning | capsa: hygiene | A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle: no edge is made. |  |
 | `CAPSA-I015` | info | capsa: hygiene | A current concept has no link in and no link out: it is found by its own words alone. |  |
 | `CAPSA-I016` | info | capsa: hygiene | The title is one word: not distinctive beside its likes in search and the console. |  |
@@ -114,9 +114,10 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-I018` | info | capsa: hygiene | A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import. |  |
 | `CAPSA-W010` | warning | capsa: hygiene | An external URL of a concept — a `resource`, a source's `resource`, a link of the body — does not answer in ten seconds or answers 404, 410 or a 5xx. It runs by the flag alone (`capsa lint --dir --check-urls`): without it the linter asks nothing. A finding prints the URL without its query and without its fragment, and nothing of the answer. |  |
 | `CAPSA-W011` | warning | capsa: hygiene | A line, or a value of the frontmatter, looks like personal data: an email address, a phone number, a bank card number, a passport-like number. capsa stores it as written and sends it to the embeddings provider. An email address under a key the spec gives to an actor — `sources[].author` (§5.1), `generated.by` and a `verified` event's `by` (§5.2) — is the bundle's own record and no finding. The message names the kind and the place — the key, or the line — and never the value; `--fix` offers nothing. |  |
+| `CAPSA-W012` | warning | capsa: hygiene | The bundle's manifest names, for the concept's type (x-capsa-required in the root index.md), a frontmatter field the concept does not carry. memory_store does not check it. |  |
 | `CAPSA-I019` | info | capsa: hygiene | The body is over 400 words: the 90th percentile of the words of a document's body on the public corpus, rounded to the next hundred. Split it in concepts that each hold one thing, linked. |  |
 
-61 rules: 5 errors, 36 warnings, 20 infos. `capsa lint --rules` prints the same
+62 rules: 5 errors, 37 warnings, 20 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
@@ -166,17 +167,37 @@ false. The lint of the corpus by `LintContent` stood at 1.79–2.17 s before the
 rule and at 1.82–1.89 s after it (the best of three, three times, interleaved):
 the rule is within the machine's spread, 2.5 % of the lint's CPU by a profile.
 
+`CAPSA-W012` reads the manifest's third key, `x-capsa-required`: a mapping of a
+type's name to the list of the frontmatter fields a concept of that type carries —
+`x-capsa-required: { Run: [owner, service] }` in the root `index.md`. A type's
+name and a field's name are letters, digits, `-` and `_`. A null and an empty
+mapping are an absent key; a type that names no field is not named. The key is
+kept by an import and written by an export as the two others are, and a manifest
+stored without it is the default — nothing is required, nothing is backfilled.
+A wrong shape is `CAPSA-W008` as the other keys' are: the key not a mapping, a
+type not a name, a value not a list, a field not a name — the import stores no
+manifest and the bundle keeps what it had.
+
+For each concept whose type the manifest names, a required field absent from its
+frontmatter is one finding on the concept, on the line of `type`, naming the type
+and the field. The rule reads presence alone: a field present with an empty value
+is present, and no value reaches a finding. A type the manifest names whose
+concepts the bundle has none of is no finding. The rule runs on both doors of the
+linter — a directory through the root `index.md`, a stored bundle through the
+manifest its settings keep — and by `LintBundle` alone: `memory_store` does not
+check the required fields, and `--fix` offers nothing.
+
 | Hygiene rule | What counts |
 | --- | --- |
 | `CAPSA-W005` | A top-level key outside the vocabulary: `type`, `title`, `description`, `resource`, `tags`, the families of §5 (`sources`, `generated`, `verified`, `status`, `superseded_by`, `stale_after`), the contract fields of §10.2 (`runtime`, `parameters`, `computation`, `executor`, `attester`), `usage_window` and `timestamp` — unless it starts with `x-` or the manifest maps it (`x-capsa-links`). One finding a key. |
 | `CAPSA-W009` | A value of a mapped field that is not a concept of the bundle. It counts with `OKF-I007` under `dangling_links`, and its target under `missing_targets`. |
 | `CAPSA-W006` | Over 32,768 bytes of body: the default byte budget of one answer (`CAPSA_MCP_MAX_RESULT_BYTES`). |
 | `CAPSA-W007` | A private key's block, a JWT, an API key by its vendor's prefix (the patterns are named beside each in `okf/lint_secret.go`), a long value assigned to a secret's name — over every line of every Markdown file, a fenced block as any line. A placeholder is not a finding; the message names the line and the kind, never the value. `capsa import` refuses a directory in which the rule finds something, before anything is written. |
-| `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`. A field and a kind are a non-empty name of letters, digits, `-` and `_`. |
+| `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`, or `x-capsa-required` not a mapping of a type's name to a list of field names. A field, a kind, a type's name and a required field are a non-empty name of letters, digits, `-` and `_`. |
 | `CAPSA-I015` | A current concept with no link in and no link out. An edge is a body link that resolves to a concept of the bundle; a path field, an index entry or a link to itself makes none. |
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
 | `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each. |
-| `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is neither `x-capsa-links` nor `x-capsa-write`. |
+| `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is none of `x-capsa-links`, `x-capsa-write` and `x-capsa-required`. |
 | `OKF-W024` | A deprecated concept whose `superseded_by` reaches no current concept — itself, or a chain that closes on itself. It counts under `supersession_loops`: one finding on each deprecated concept whose chain reaches a loop, a concept that only leads into the loop among them — one concept leading into a loop of two counts three. |
 | `OKF-I015` | A current concept's link or mapped field that resolves to a deprecated one. It counts under `links_to_deprecated`, one finding on the current concept. |
 
