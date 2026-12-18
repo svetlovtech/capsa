@@ -19,6 +19,9 @@ const (
 	ManifestLinksKey = "x-capsa-links"
 	// ManifestWriteKey is the bundle's write policy: WriteReadOnly, or WriteWritable.
 	ManifestWriteKey = "x-capsa-write"
+	// ManifestRequiredKey maps the name of a type to the frontmatter fields a concept of that type carries; the
+	// linter warns on a concept that lacks one (CAPSA-W012).
+	ManifestRequiredKey = "x-capsa-required"
 )
 
 // The write policies of a manifest.
@@ -29,28 +32,40 @@ const (
 	WriteWritable = "writable"
 )
 
-// Manifest is what a bundle says of itself. The zero value is the defaults: no mapping, writable.
+// Manifest is what a bundle says of itself. The zero value is the defaults: no mapping, no required field, writable.
 type Manifest struct {
 	// Links maps a frontmatter field of a concept to the kind of the edge the path in that field makes.
 	Links map[string]string `json:"links,omitempty"`
 	// Write is WriteReadOnly for a bundle that is not to be written into; "" is writable.
 	Write string `json:"write,omitempty"`
+	// Required maps the name of a type to the frontmatter fields a concept of that type carries (CAPSA-W012).
+	Required map[string][]string `json:"required,omitempty"`
 }
 
 // ReadOnly reports whether the manifest makes the bundle read-only.
 func (m Manifest) ReadOnly() bool { return m.Write == WriteReadOnly }
 
 // IsDefault reports whether the manifest says nothing beyond the defaults.
-func (m Manifest) IsDefault() bool { return !m.ReadOnly() && len(m.Links) == 0 }
+func (m Manifest) IsDefault() bool { return !m.ReadOnly() && len(m.Links) == 0 && len(m.Required) == 0 }
 
 // Frontmatter is the manifest as the lines of a frontmatter block, the keys sorted; nothing for the defaults. A
-// field and a kind are letters, digits, - and _, so no value needs a quote.
+// field, a kind, a type's name and a required field are letters, digits, - and _, so no value needs a quote. The
+// types are sorted and a type's fields as written, one a line.
 func (m Manifest) Frontmatter() string {
 	var sb strings.Builder
 	if len(m.Links) > 0 {
 		sb.WriteString(ManifestLinksKey + ":\n")
 		for _, field := range slices.Sorted(maps.Keys(m.Links)) {
 			fmt.Fprintf(&sb, "  %s: %s\n", field, m.Links[field])
+		}
+	}
+	if len(m.Required) > 0 {
+		sb.WriteString(ManifestRequiredKey + ":\n")
+		for _, typ := range slices.Sorted(maps.Keys(m.Required)) {
+			fmt.Fprintf(&sb, "  %s:\n", typ)
+			for _, field := range m.Required[typ] {
+				fmt.Fprintf(&sb, "    - %s\n", field)
+			}
 		}
 	}
 	if m.ReadOnly() {
@@ -61,7 +76,8 @@ func (m Manifest) Frontmatter() string {
 
 // ManifestProblem is a key of a manifest that capsa cannot read as written.
 type ManifestProblem struct {
-	// Key is the manifest key; Field is the entry of x-capsa-links that is wrong, "" for the key itself.
+	// Key is the manifest key; Field is the entry of x-capsa-links or of x-capsa-required that is wrong, "" for the
+	// key itself.
 	Key, Field string
 	// Unknown is set for a key under capsa's prefix that capsa does not know: the other keys are read all the same.
 	// Else a value has the wrong shape, and the manifest is not to be stored.
@@ -96,13 +112,57 @@ func manifestOf(fm map[string]any) (m Manifest, problems []ManifestProblem) {
 			m.Links, problems = manifestLinks(fm[key], problems)
 		case ManifestWriteKey:
 			m.Write, problems = manifestWrite(fm[key], problems)
+		case ManifestRequiredKey:
+			m.Required, problems = manifestRequired(fm[key], problems)
 		default:
 			problems = append(problems, ManifestProblem{Key: key, Unknown: true, Message: fmt.Sprintf(
-				"%s is under capsa's prefix and is not a key capsa knows: it is not kept at an import (capsa's keys are %s and %s)",
-				key, ManifestLinksKey, ManifestWriteKey)})
+				"%s is under capsa's prefix and is not a key capsa knows: it is not kept at an import (capsa's keys are %s, %s and %s)",
+				key, ManifestLinksKey, ManifestRequiredKey, ManifestWriteKey)})
 		}
 	}
 	return m, problems
+}
+
+// manifestRequired reads x-capsa-required; a null and an empty value are an absent key (§11.2 rule 1), and so is a
+// type that names no field.
+func manifestRequired(v any, problems []ManifestProblem) (map[string][]string, []ManifestProblem) {
+	if isNull(v) {
+		return nil, problems
+	}
+	entries, ok := v.(map[string]any)
+	if !ok {
+		return nil, append(problems, ManifestProblem{Key: ManifestRequiredKey, Message: fmt.Sprintf(
+			"%s is %s, not a mapping of a type's name to the list of the frontmatter fields its concepts carry%s",
+			ManifestRequiredKey, valueKind(v), keptTail)})
+	}
+	required := make(map[string][]string, len(entries))
+	for _, typ := range slices.Sorted(maps.Keys(entries)) {
+		if !manifestName(typ) {
+			problems = append(problems, ManifestProblem{Key: ManifestRequiredKey, Field: typ, Message: fmt.Sprintf(
+				"%s maps %q: a type's name is a non-empty name of letters, digits, - and _%s", ManifestRequiredKey, typ, keptTail)})
+			continue
+		}
+		list, isList := entries[typ].([]any)
+		if !isList {
+			problems = append(problems, ManifestProblem{Key: ManifestRequiredKey, Field: typ, Message: fmt.Sprintf(
+				"%s maps %q to %s, not a list of field names%s", ManifestRequiredKey, typ, valueKind(entries[typ]), keptTail)})
+			continue
+		}
+		for _, field := range list {
+			name, isStr := field.(string)
+			if !isStr || !manifestName(name) {
+				problems = append(problems, ManifestProblem{Key: ManifestRequiredKey, Field: typ, Message: fmt.Sprintf(
+					"%s lists under %q an entry that is %s: a field is a non-empty name of letters, digits, - and _%s",
+					ManifestRequiredKey, typ, valueKind(field), keptTail)})
+				continue
+			}
+			required[typ] = append(required[typ], name)
+		}
+	}
+	if len(required) == 0 {
+		return nil, problems // an empty mapping is no mapping
+	}
+	return required, problems
 }
 
 // manifestLinks reads x-capsa-links; a null and an empty value are an absent key (§11.2 rule 1).
