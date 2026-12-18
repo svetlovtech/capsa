@@ -180,9 +180,10 @@ manifest and the bundle keeps what it had.
 
 For each concept whose type the manifest names, a required field absent from its
 frontmatter is one finding on the concept, on the line of `type`, naming the type
-and the field. The rule reads presence alone: a field present with an empty value
-is present, and no value reaches a finding. A type the manifest names whose
-concepts the bundle has none of is no finding. The rule runs on both doors of the
+and the field. The rule reads presence alone, as the frontmatter decodes: a field
+present with an empty value is present, and so is one a YAML merge key (`<<:`)
+brings; no value reaches a finding. A type the manifest names whose concepts the
+bundle has none of is no finding. The rule runs on both doors of the
 linter — a directory through the root `index.md`, a stored bundle through the
 manifest its settings keep — and by `LintBundle` alone: `memory_store` does not
 check the required fields, and `--fix` offers nothing. On the public corpus

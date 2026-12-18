@@ -29,8 +29,9 @@ func requiredKeys(rep *LintReport) []string {
 }
 
 // CAPSA-W012 over a directory: the scan reads the key out of the root index.md. The finding is on the line of
-// `type`, one a field a concept lacks; a field present with an empty value is present, and a type the bundle has
-// no concept of is no finding. The rule is a warning and offers no fix.
+// `type`, one a field a concept lacks; a field present with an empty value is present, and so is one a YAML merge
+// key brings — presence is what the frontmatter decodes to, as a consumer reads it — and a type the bundle has no
+// concept of is no finding. The rule is a warning and offers no fix.
 func TestLintTypeFieldMissing(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -45,6 +46,13 @@ func TestLintTypeFieldMissing(t *testing.T) {
 			fm: runFM + "owner: alice\nservice: billing\n"},
 		{name: "a field present with an empty value", required: "{ Run: [owner, service] }",
 			fm: runFM + "owner:\nservice: \"\"\n"},
+		{name: "a field present with a null value", required: "{ Run: [owner, service] }",
+			fm: runFM + "owner: null\nservice: billing\n"},
+		{name: "a field a YAML merge key brings", required: "{ Run: [owner, service] }",
+			fm: runFM + "x-defaults: &defaults { owner: null }\n<<: *defaults\nservice: billing\n"},
+		{name: "a merge key whose anchor lacks the field", required: "{ Run: [owner] }",
+			fm:   runFM + "x-defaults: &defaults { service: billing }\n<<: *defaults\n",
+			want: []string{"c.md:2"}},
 		{name: "a type the manifest does not name", required: "{ Run: [owner] }", fm: cleanFM},
 		{name: "a bundle with no manifest key", fm: runFM},
 		{name: "a type the bundle has no concept of", required: "{ Nothing: [owner], Run: [owner] }",
