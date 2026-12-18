@@ -36,6 +36,11 @@ const (
 // defaultPageDoc is what the document says of a limit left at 0.
 const defaultPageDoc = "0: the default page"
 
+// inspectFactDoc is the inspect parameter on the routes under the reader's facts — a concept's chunks
+// and its versions. They count no opening and no show either way, and answer the same: the journal's
+// row is all the parameter takes, as on the concept's GET.
+const inspectFactDoc = "true: a look, not a use — the call leaves no row in the journal; false or absent: a row is written. The answer is the same either way, and this route counts no opening and no show. Any other value is refused"
+
 // tasksOffDoc is what the document says of every tasks line: the routes are the tasks plugin's, and are
 // gone while it is off.
 const tasksOffDoc = "404 while the tasks plugin is off"
@@ -229,13 +234,15 @@ func (h *Handler) routes() []route {
 			refuses: "404 a path not in the trash, as an unknown one; 409 a path that is live; 403 a read_only base"}),
 		// A concept's versions and chunks are named by the path after the kind:
 		// the mux cannot follow a {path...} wildcard with a literal. One
-		// version is the singular, its number before the path.
+		// version is the singular, its number before the path. The three read inspect as
+		// the concept's GET does: true leaves no row in the journal (factsInspect).
 		both("GET", "/bundles/{slug}/versions/{path...}", store.ScopeRead, h.listVersions, &opDoc{summary: "A concept's versions, newest first; while CAPSA_VERSIONS_KEEP is set an old version may be gone", kind: kindConcepts, answer: reflect.TypeFor[*service.VersionPage](),
-			query: []queryDoc{{"before", typeInteger, "the lowest version the last page showed"}, {paramLimit, typeInteger, defaultPageDoc}}}),
-		both("GET", "/bundles/{slug}/version/{n}/{path...}", store.ScopeRead, h.getVersion, &opDoc{summary: "One version of a concept, as it was written; a version the retention deleted answers 404", kind: kindConcepts, answer: reflect.TypeFor[*store.Version]()}),
+			query: []queryDoc{{"before", typeInteger, "the lowest version the last page showed"}, {paramLimit, typeInteger, defaultPageDoc}, {paramInspect, typeBoolean, inspectFactDoc}}}),
+		both("GET", "/bundles/{slug}/version/{n}/{path...}", store.ScopeRead, h.getVersion, &opDoc{summary: "One version of a concept, as it was written; a version the retention deleted answers 404", kind: kindConcepts, answer: reflect.TypeFor[*store.Version](),
+			query: []queryDoc{{paramInspect, typeBoolean, inspectFactDoc}}}),
 		both("GET", "/bundles/{slug}/succession/{path...}", store.ScopeRead, h.getSuccession, &opDoc{summary: "A concept's succession: the walk over superseded_by to what replaces it, or the stop that ended it", kind: kindConcepts, answer: reflect.TypeFor[*service.Succession]()}),
 		both("GET", "/bundles/{slug}/chunks/{path...}", store.ScopeRead, h.listChunks, &opDoc{summary: "A concept's chunks in ordinal order", kind: kindConcepts, answer: reflect.TypeFor[*service.ChunkPage](),
-			query: []queryDoc{{"after", typeInteger, "the last ordinal the previous page showed"}, {paramLimit, typeInteger, defaultPageDoc}}}),
+			query: []queryDoc{{"after", typeInteger, "the last ordinal the previous page showed"}, {paramLimit, typeInteger, defaultPageDoc}, {paramInspect, typeBoolean, inspectFactDoc}}}),
 		consoleOnly("GET", "/bundles/{slug}/lease/{path...}", store.ScopeRead, h.getLease),
 		consoleOnly("GET", "/bundles/{slug}/graph", store.ScopeRead, h.bundleGraph),
 		consoleOnly("GET", "/pulse", store.ScopeRead, h.pulse),
@@ -245,6 +252,9 @@ func (h *Handler) routes() []route {
 				{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
 				{paramCreatedAfter, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused"}, {paramCreatedBefore, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused"},
 				{paramUpdatedAfter, typeString, "the same two shapes: last changed in the store at or after it; any other value is refused"}, {paramUpdatedBefore, typeString, "the same two shapes: last changed in the store at or before it; any other value is refused"},
+				{paramExcludePathPrefixes, typeString, "given once a prefix, at most 16 of 256 characters: never the concepts whose path starts with any of them; with path_prefix both hold; any other value is refused"},
+				{paramSource, typeString, "1 to 256 characters: only the concepts with a sources entry whose resource starts with it, as path_prefix stands to a path; absent is every source; any other value is refused"},
+				{paramGeneratedAfter, typeString, "the same two shapes: the document's own date, generated.at in its frontmatter, at or after it — a concept without the stamp is left out; any other value is refused"}, {paramGeneratedBefore, typeString, "the same two shapes: generated.at at or before it; any other value is refused"},
 				{paramInspect, typeBoolean, "true: a look, not a use — the search is not logged and counts no show, and no row is written in the journal; false or absent: as any search. Any other value is refused"}}}).namesBundle(),
 		adminOnly("GET", "/status", h.status),
 		adminOnly("GET", "/usage", h.usage),

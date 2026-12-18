@@ -356,6 +356,19 @@ type Filter struct {
 	// own date, and a concept outside is never a candidate.
 	UpdatedAfter  time.Time
 	UpdatedBefore time.Time
+	// ExcludePathPrefixes keeps out the concepts whose path starts with any one of them; with PathPrefix
+	// both hold — inside the one and outside the others. nil excludes nothing.
+	ExcludePathPrefixes []string
+	// Source keeps the concepts with a `sources` entry whose `resource` starts with it, as PathPrefix
+	// stands to a path — an exact resource is a prefix of itself ("" — every source). A concept with no
+	// entry is outside when it is named.
+	Source string
+	// GeneratedAfter and GeneratedBefore keep the concepts whose frontmatter carries `generated.at` at or
+	// after the one and at or before the other: the document's own date, never the store's time of a
+	// write. The zero leaves that side open. A concept without the stamp, or with one that is not a time,
+	// is outside a range that names a side.
+	GeneratedAfter  time.Time
+	GeneratedBefore time.Time
 	// Where keeps the concepts whose frontmatter carries every named key with
 	// the value as its scalar text — a string, a number or a boolean: a key
 	// that is absent, or whose stored value is an array, an object or a null,

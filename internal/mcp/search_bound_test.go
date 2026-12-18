@@ -146,8 +146,9 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the value", tool.Name, name)
 		}
 	}
-	// Seven: memory_changes.cursor joined the six when the feed took a position over several logs.
-	assert.Equal(t, 7, bounded, "the bounded arguments of the writer's catalog")
+	// Eight: memory_search's source joined memory_changes.cursor and the six when the search took the excluded
+	// paths, the source and the generated range.
+	assert.Equal(t, 8, bounded, "the bounded arguments of the writer's catalog")
 }
 
 // The values of an object of strings (where, on memory_search and memory_list) carry a bound in the
