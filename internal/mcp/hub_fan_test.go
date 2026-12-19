@@ -28,9 +28,7 @@ func fanHit(path string) string {
 func searchOf(hits []string, extra string) func(http.ResponseWriter, string) {
 	return func(w http.ResponseWriter, id string) {
 		list := make([]string, len(hits))
-		for i, h := range hits {
-			list[i] = h
-		}
+		copy(list, hits)
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"as text"}],"structuredContent":{"mode":"hybrid","hits":[%s]%s}}}`,
 			id, strings.Join(list, ","), extra)
 	}
@@ -54,12 +52,12 @@ func fanAway(t *testing.T, name string) HubServer {
 }
 
 // startHubBudgeted is the hub with a byte budget of its own.
-func startHubBudgeted(t *testing.T, max int, servers ...HubServer) *session {
+func startHubBudgeted(t *testing.T, budget int, servers ...HubServer) *session {
 	t.Helper()
 	pr, pw := io.Pipe()
 	s := &session{t: t, in: pw, out: &sink{}, done: make(chan error, 1)}
 	go func() {
-		s.done <- Hub(context.Background(), pr, s.out, HubOptions{Servers: servers, MaxResultBytes: max, Version: hubVersion})
+		s.done <- Hub(context.Background(), pr, s.out, HubOptions{Servers: servers, MaxResultBytes: budget, Version: hubVersion})
 	}()
 	t.Cleanup(func() { _ = s.end() })
 	return s
@@ -92,8 +90,9 @@ func fanned(t *testing.T, line string) (out map[string]any, text string, isError
 
 // walk is the one list as "server:path", in its order.
 func fanWalk(out map[string]any) []string {
-	var got []string
-	for _, h := range out["hits"].([]any) {
+	list := out["hits"].([]any)
+	got := make([]string, 0, len(list))
+	for _, h := range list {
 		hit := h.(map[string]any)
 		got = append(got, fmt.Sprint(hit["server"], ":", hit["path"]))
 	}
@@ -263,7 +262,10 @@ func TestHubFanEightAtATime(t *testing.T) {
 		spoke := newSpoke(t, workCatalog)
 		spoke.answerCall = func(w http.ResponseWriter, id string) {
 			n := live.Add(1)
-			for old := top.Load(); n > old && !top.CompareAndSwap(old, n); old = top.Load() {
+			for old := top.Load(); n > old; old = top.Load() {
+				if top.CompareAndSwap(old, n) {
+					break
+				}
 			}
 			<-release
 			live.Add(-1)

@@ -10,7 +10,9 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -41,7 +43,7 @@ const (
 var federatedTools = []string{fanSearchTool, fanWhoamiTool, fanHealthTool}
 
 // callOf is a tools/call's tool name and its arguments as they came.
-func callOf(req *jsonrpc.Request) (string, map[string]json.RawMessage) {
+func callOf(req *jsonrpc.Request) (name string, arguments map[string]json.RawMessage) {
 	var params struct {
 		Name      string                     `json:"name"`
 		Arguments map[string]json.RawMessage `json:"arguments"`
@@ -84,7 +86,7 @@ type fanPlan struct {
 // reads that take it, or a search that names no server while the file names several. Anything else
 // is one server's call — nil — or the hub's refusal, as route's. With one server `all` is that one,
 // and the call is carried as every call is.
-func (h *hub) fanOf(req *jsonrpc.Request) (*fanPlan, json.RawMessage) {
+func (h *hub) fanOf(req *jsonrpc.Request) (plan *fanPlan, refusal json.RawMessage) {
 	name, arguments := callOf(req)
 	raw, named := arguments[serverArg]
 	var server string
@@ -94,7 +96,7 @@ func (h *hub) fanOf(req *jsonrpc.Request) (*fanPlan, json.RawMessage) {
 	if len(h.peers) < 2 || !slices.Contains(federatedTools, name) {
 		return nil, nil
 	}
-	if !(named && server == allServers || !named && name == fanSearchTool) {
+	if named && server != allServers || !named && name != fanSearchTool {
 		return nil, nil
 	}
 	return &fanPlan{peers: slices.Clone(h.peers), posted: withoutServer(req)}, nil
@@ -285,15 +287,16 @@ func (fc *fanCall) compose() (v any, text string, everyFailed bool) {
 
 // named words a call every server of which failed.
 func (fc *fanCall) named() string {
-	text := "every server failed to answer the call"
+	var text strings.Builder
+	text.WriteString("every server failed to answer the call")
 	for i, a := range fc.rows {
 		_, said, _ := a.read()
 		if said == "" {
 			said = "without a word"
 		}
-		text += "; " + fc.names[i] + ": " + said
+		text.WriteString("; " + fc.names[i] + ": " + said)
 	}
-	return text
+	return text.String()
 }
 
 // read is a server's answer: its output as the JSON the hub reads when it answered one; else its
@@ -313,7 +316,7 @@ func outputOf(resp *jsonrpc.Response) (out json.RawMessage, said string, ok bool
 		return nil, "the server answered nothing", false
 	}
 	if resp.Error != nil {
-		if e, ok := resp.Error.(*jsonrpc.Error); ok {
+		if e, ok := errors.AsType[*jsonrpc.Error](resp.Error); ok {
 			return nil, e.Message, false
 		}
 		return nil, resp.Error.Error(), false
@@ -448,16 +451,16 @@ func (fc *fanCall) search() (*fanSearch, bool) {
 	var merged []map[string]any
 	var owners []int
 	for k := 0; ; k++ {
-		any := false
+		more := false
 		for i, hits := range lists {
 			if k < len(hits) {
-				any = true
+				more = true
 				hits[k][fanServerKey] = fc.names[i]
 				merged = append(merged, hits[k])
 				owners = append(owners, i)
 			}
 		}
-		if !any {
+		if !more {
 			break
 		}
 	}
@@ -520,9 +523,7 @@ func (fc *fanCall) entries() (*fanEntries, bool) {
 	build := func(kept []map[string]json.RawMessage) any {
 		out := &fanEntries{Servers: kept}
 		if out.Truncated = len(kept) < len(rows); out.Truncated {
-			for _, name := range fc.names[len(kept):] {
-				out.Dropped = append(out.Dropped, name)
-			}
+			out.Dropped = append(out.Dropped, fc.names[len(kept):]...)
 		}
 		return out
 	}
