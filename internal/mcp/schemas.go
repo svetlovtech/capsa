@@ -1,5 +1,10 @@
 package mcp
 
+import (
+	"encoding/json"
+	"maps"
+)
+
 // The input schemas of the tools, JSON Schema 2020-12 as the clients see them. Each tool's arguments are
 // validated against its schema before the handler runs, then unmarshaled into the tool's input type
 // (tools.go): the two must agree on every property. additionalProperties is false on purpose: a
@@ -69,6 +74,42 @@ const linksSchema = `{
   "required": ["bundle", "path"],
   "additionalProperties": false
 }`
+
+// contextSchema is memory_context's input: the search's choosing arguments as memory_search's schema
+// spells them — read from that schema, so a filter added there is the pack's too: never a second
+// spelling — without the listing's limit and fields, and with the pack's own four. The properties are
+// written in the name's order, so the bytes never depend on a map's.
+func contextSchema() json.RawMessage {
+	var search struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+		Required   []string                   `json:"required"`
+	}
+	if err := json.Unmarshal([]byte(searchSchema), &search); err != nil {
+		panic("memory_search's input schema: " + err.Error()) // a constant of this package
+	}
+	delete(search.Properties, "limit")
+	delete(search.Properties, "fields")
+	maps.Copy(search.Properties, packProperties)
+	raw, err := json.Marshal(struct {
+		Type                 string                     `json:"type"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+		Required             []string                   `json:"required"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+	}{"object", search.Properties, search.Required, false})
+	if err != nil {
+		panic("memory_context's input schema: " + err.Error()) // the properties encode, as the search's did
+	}
+	return raw
+}
+
+// packProperties are the pack's own four arguments, described as memory_get describes inspect: each a
+// bound the schema names.
+var packProperties = map[string]json.RawMessage{
+	"limit":         json.RawMessage(`{"type":"integer","minimum":1,"maximum":20,"description":"Hits the pack holds, 1 to 20; default 5"}`),
+	"passage_bytes": json.RawMessage(`{"type":"integer","minimum":0,"maximum":4000,"description":"Bytes of each hit's passage, 0 to 4000; default 800; 0: no passage — titles, ids and links alone"}`),
+	"hops":          json.RawMessage(`{"type":"integer","minimum":0,"maximum":2,"description":"How far the links are walked from each hit, 0 to 2; default 1; 0: no neighbour. A hop holds at most 20 neighbours"}`),
+	"inspect":       json.RawMessage(`{"type":"boolean","description":"A look, not a use: no show is counted, the query log keeps no row and the journal none"}`),
+}
 
 const listSchema = `{
   "type": "object",
