@@ -377,7 +377,7 @@ func TestHubOwnMethods(t *testing.T) {
 	s.say(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"client","version":"1"}}}`,
 		initialised,
 		`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
-		`{"jsonrpc":"2.0","id":3,"method":"events/poll","params":{}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"events/stream","params":{}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"resources/list"}`)
 	// The hub's answers are written as they are made, beside the others: each is read by its id.
@@ -409,7 +409,7 @@ func TestHubOwnMethods(t *testing.T) {
 	assert.Contains(t, byID["4"], `"protocolVersion":"`+gomcp.SupportedProtocolVersions()[0]+`"`, "a version the hub does not speak: the SDK's latest")
 	assert.Contains(t, byID["4"], `"name":"capsa-hub"`)
 	require.NoError(t, s.end())
-	for _, method := range []string{"initialize", "tools/list", "events/poll", "resources/list", "notifications/initialized"} {
+	for _, method := range []string{"initialize", "tools/list", "events/poll", "events/stream", "resources/list", "notifications/initialized"} {
 		assert.Empty(t, work.callsOf(method), "work is not asked %s", method)
 		assert.Empty(t, home.callsOf(method), "home is not asked %s", method)
 	}
