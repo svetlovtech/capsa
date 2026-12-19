@@ -46,7 +46,7 @@ import './globals.mjs'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
-import { Freshness, perCent, staleWords } from '../../src/pulse.jsx'
+import { DaysStandOut, Freshness, perCent, QueriesByDay, staleWords, Timeline } from '../../src/pulse.jsx'
 import BoardTable, { ViewControl } from '../../src/board-table.jsx'
 import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
@@ -134,6 +134,24 @@ export function render(me, route) {
 }
 export function freshness(props) {
   return renderToString(createElement(Freshness, props)).replaceAll('<!-- -->', '')
+}
+// «Days that stand out» on Pulse, the block rendered alone with what its ask answers; no effect runs.
+export function standOut(props) {
+  return renderToString(createElement(DaysStandOut, props)).replaceAll('<!-- -->', '')
+}
+// The timeline of a window of 35 days that ends on 2026-12-19, one kind, a day at 312 and the others at 10 —
+// with the days whose cells carry a ring, or without.
+export function timeline(marked) {
+  const days = Array.from({ length: 35 }, (_, i) => new Date(Date.UTC(2026, 11, 19) - (34 - i) * 86400000).toISOString().slice(0, 10))
+  const counts = { kinds: ['concept.put'], days: days.map((day, i) => ({ day, kinds: { 'concept.put': i === 32 ? 312 : 10 }, total: i === 32 ? 312 : 10 })), rows: 652, cut: false }
+  return renderToString(createElement(Timeline, { counts, day: null, onDay() {}, marked }))
+}
+// «The queries by day» over a week that ends on 2026-12-19, a day at 44 empty — with the days that carry a tick;
+// with a cut the walk stopped inside the third day, and the two before it are outside the count.
+export function byDayMarked(marked, cut = false) {
+  const days = Array.from({ length: 7 }, (_, i) => new Date(Date.UTC(2026, 11, 19) - (6 - i) * 86400000).toISOString().slice(0, 10))
+  const answer = { from: days[0], days: days.map((day, i) => ({ day, queries: 60, empty: i === 5 ? 44 : 0, p50_ms: 10, p95_ms: 20 })), bundles: [], tokens: [], rows: 420, cut, oldest: cut ? days[2] : undefined }
+  return renderToString(createElement(QueriesByDay, { n: 7, day: null, onDay() {}, answer, marked })).replaceAll('<!-- -->', '')
 }
 export { perCent, staleWords }
 export function control(view) {
@@ -264,6 +282,64 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(loader, /useEffect\(\(\) => \{[\s\S]*api\.get\('\/api\/admin\/pulse\/freshness\?inspect=true'\)[\s\S]*\}, \[\]\)/)
   assert.doesNotMatch(loader, /refresh/)
   assert.match(pulse, /<FreshnessBlock \/>\n/)
+
+  // «Days that stand out» on Pulse — the block rendered alone with what its ask answers, for each session as the
+  // screens above are: with two lines, with none, with a window too short; refused and loading. The block takes
+  // nothing of the session, and its words are the same four times. The counts below are invented.
+  const stood = { days: 35, weeks_before: 4, from: '2026-11-15', judged: true, writes: [{ day: '2026-12-17', count: 312, mean: 41, growth: 7.6 }], misses: [{ day: '2026-12-18', count: 44, mean: 0, growth: null }], cut: { writes: false, misses: false } }
+  for (const [who] of SESSIONS) {
+    const two = bundle.standOut({ found: stood })
+    assert.match(two, /<h2 id="pulse-stand-out-h">Days that stand out<\/h2>/)
+    assert.match(two, /role="status">Writes — Thu 17 Dec: 312 against a mean of 41 \(7\.6×\)<\/p>/)
+    assert.match(two, /role="status">Misses — Fri 18 Dec: 44, none the four weeks before<\/p>/)
+    assert.equal((two.match(/role="status"/g) || []).length, 2, `${who}: a line a series`)
+    assert.doesNotMatch(two, /score|probability|anomaly rate|trend/, 'no other figure is named')
+    const none = bundle.standOut({ found: { ...stood, writes: [], misses: [] } })
+    assert.match(none, /role="status">No day stands out against the four weeks before\./)
+    assert.equal((none.match(/role="status"/g) || []).length, 1, `${who}: nothing standing out is one line`)
+    const tooShort = bundle.standOut({ found: { ...stood, judged: false, writes: [], misses: [] } })
+    assert.match(tooShort, /role="status">Four weeks before are needed to judge a week\./)
+    assert.doesNotMatch(tooShort, /no day stands out|not judged/)
+  }
+  // One series with a day and one without is a line each: the one without says so, and a walk that was cut too.
+  const oneSeries = bundle.standOut({ found: { ...stood, misses: [] } })
+  assert.match(oneSeries, /role="status">Misses — no day stands out against the four weeks before<\/p>/)
+  assert.equal((oneSeries.match(/role="status"/g) || []).length, 2)
+  const cutSeries = bundle.standOut({ found: { ...stood, misses: [], cut: { writes: false, misses: true } } })
+  assert.match(cutSeries, /role="status">Misses — not judged: the window holds more searches than capsa read<\/p>/)
+  assert.match(bundle.standOut({ error: { status: 403, detail: 'no' } }), /capsa answered 403 for the pulse: no/)
+  assert.match(bundle.standOut({ error: { status: 0, detail: 'away' } }), /capsa did not answer\. away/)
+  const asking = bundle.standOut({})
+  assert.match(asking, /role="status">The four weeks before are asked of capsa\./)
+  assert.doesNotMatch(asking, /pulse-ring|pulse-mark|undefined|null|NaN/)
+
+  // The ring on the cell of the day that stands out and on no other; none without a day marked, and none on a
+  // timeline that marks nothing — the Logs screen's.
+  const ringed = bundle.timeline(new Set(['2026-12-17']))
+  assert.equal((ringed.match(/<span class="pulse-ring" aria-hidden="true"><\/span>/g) || []).length, 1)
+  assert.equal((ringed.match(/pulse-cell-stands/g) || []).length, 1)
+  assert.match(ringed, /title="2026-12-17: 312 concept\.put"><span class="pulse-ring" aria-hidden="true"><\/span><\/span>/, 'the ring is inside the cell of that day, after its bar')
+  assert.equal((ringed.match(/class="pulse-cell /g) || []).length, 35, 'a cell a day, as before')
+  assert.doesNotMatch(bundle.timeline(new Set()), /pulse-ring|pulse-cell-stands/)
+  assert.doesNotMatch(bundle.timeline(undefined), /pulse-ring|pulse-cell-stands/)
+  // The tick on the point of the day that stands out — at its place on the day line — and on no other.
+  const ticked = bundle.byDayMarked(new Set(['2026-12-18']))
+  assert.equal((ticked.match(/pulse-mark/g) || []).length, 1)
+  assert.match(ticked, /<line class="pulse-mark" aria-hidden="true" x1="522.4" x2="522.4" y1="54" y2="66"><\/line>/)
+  assert.doesNotMatch(bundle.byDayMarked(new Set()), /pulse-mark/)
+  // A day outside the count has no point on the line, and carries no tick though it is marked.
+  assert.equal((bundle.byDayMarked(new Set(['2026-12-14', '2026-12-18']), true).match(/pulse-mark/g) || []).length, 1)
+  assert.equal((bundle.byDayMarked(new Set(['2026-12-14', '2026-12-18']), true).match(/pulse-mark/g) || []).length, 1)
+
+  // What the page asks of the server for the block, read in its source: the first render of the page is its
+  // loading, so no render reaches the request. The window is the rule's own — 35 days, apart from the page's —
+  // and the ask follows the page's Refresh; the marks are the block's days, and no others.
+  const standOutLoader = pulse.slice(pulse.indexOf('// useStandOut asks'), pulse.indexOf('// Freshness is the block'))
+  assert.match(standOutLoader, /api\.get\(`\/api\/admin\/pulse\?days=\$\{ANOMALY_DAYS\}`\)/)
+  assert.match(standOutLoader, /\}, \[again\]\)/)
+  assert.match(pulse, /<Timeline counts=\{changes\} day=\{day\} onDay=\{setDay\} marked=\{rings\} \/>/)
+  assert.match(pulse, /answer=\{byServer && hours\.days \? hours : null\} marked=\{ticks\} \/>/)
+  assert.match(pulse, /<DaysStandOut found=\{found\} error=\{stand\.error\} \/>/)
 
   // The rail after a turn on the Plugins screen. The shell's read of the
   // session (app.jsx, `reread`) is asked by api.js with what brought it: a
