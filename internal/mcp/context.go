@@ -324,9 +324,8 @@ func (s *Server) fitContext(out *contextOutput, texts []string, passageBytes int
 	slices.Sort(points)
 	points = slices.Compact(points)
 	above := longest + 1 // the smallest cap known not to fit: none, past the largest
-	cap := 0
-	for i := len(points) - 1; i >= 0; i-- {
-		p := points[i]
+	capThatFits := 0
+	for _, p := range slices.Backward(points) {
 		if !s.fits(cutTo(p)) {
 			above = p
 			continue
@@ -341,10 +340,10 @@ func (s *Server) fitContext(out *contextOutput, texts []string, passageBytes int
 				hi = mid - 1
 			}
 		}
-		cap = lo
+		capThatFits = lo
 		break
 	}
-	*out = cutTo(cap)
+	*out = cutTo(capThatFits)
 	if s.fits(out) {
 		return
 	}
