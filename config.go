@@ -995,7 +995,7 @@ func (c *Config) validateServerURL() error {
 		return fmt.Errorf("%s must be a base address with the scheme http or https and a host (http://127.0.0.1:8116, https://capsa.example.com)", envServerURL)
 	case u.User != nil:
 		return fmt.Errorf("%s must not carry user information: the token is set apart, in CAPSA_TOKEN", envServerURL)
-	case u.Path != "" || u.RawQuery != "" || u.Fragment != "":
+	case u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(c.ServerURL, "?#"):
 		return fmt.Errorf("%s must name the server alone: no path, no query, no fragment", envServerURL)
 	}
 	return nil

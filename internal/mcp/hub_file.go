@@ -189,7 +189,7 @@ func hubAddress(who, address string) error {
 			ServersFileEnv, who)
 	case u.User != nil:
 		return hubFileErrorf("%s: %s: url must not carry user information: the token is read from the variable token_env names", ServersFileEnv, who)
-	case u.Path != "" || u.RawQuery != "" || u.Fragment != "":
+	case u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(address, "?#"):
 		return hubFileErrorf("%s: %s: url must name the server alone: no path, no query, no fragment", ServersFileEnv, who)
 	}
 	return nil

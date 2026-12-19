@@ -90,6 +90,14 @@ func TestHubFileRefused(t *testing.T) {
 			wants: []string{`server "work": url must name the server alone`}},
 		{name: "a url with a query", body: `{"servers":[{"name":"work","url":"https://capsa.example.com?x=1","token_env":"CAPSA_TOKEN_WORK"}]}`,
 			wants: []string{`server "work": url must name the server alone`}, never: []string{"x=1"}},
+		// A delimiter alone leaves no query and no fragment to see: the /mcp the client appends
+		// would land in the one or in the other. It is refused wherever it stands.
+		{name: "a url ending in a question mark", body: `{"servers":[{"name":"work","url":"https://capsa.example.com?","token_env":"CAPSA_TOKEN_WORK"}]}`,
+			wants: []string{`server "work": url must name the server alone`}},
+		{name: "a url ending in a hash", body: `{"servers":[{"name":"work","url":"https://capsa.example.com#","token_env":"CAPSA_TOKEN_WORK"}]}`,
+			wants: []string{`server "work": url must name the server alone`}},
+		{name: "a url with a fragment", body: `{"servers":[{"name":"work","url":"https://capsa.example.com#mcp","token_env":"CAPSA_TOKEN_WORK"}]}`,
+			wants: []string{`server "work": url must name the server alone`}},
 		{name: "no url", body: `{"servers":[{"name":"work","token_env":"CAPSA_TOKEN_WORK"}]}`, wants: []string{`server "work": url is required`}},
 		{name: "a url that is not a string", body: `{"servers":[{"name":"work","url":7,"token_env":"CAPSA_TOKEN_WORK"}]}`, wants: []string{`server "work": url must be a string`}},
 		{name: "the key token", body: `{"servers":[{"name":"work","url":"https://capsa.example.com","token":"a value of a token","token_env":"CAPSA_TOKEN_WORK"}]}`,

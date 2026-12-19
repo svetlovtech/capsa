@@ -344,6 +344,11 @@ func TestServerURLShape(t *testing.T) {
 		{"a path", "http://127.0.0.1:8116/mcp", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		{"a trailing slash", "https://capsa.example.com/", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		{"a query", "https://capsa.example.com?x=1", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		// A delimiter alone leaves no query and no fragment to see: the /mcp the client appends
+		// would land in the one or in the other. It is refused wherever it stands.
+		{"an empty query", "https://capsa.example.com?", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		{"an empty fragment", "https://capsa.example.com#", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		{"a fragment", "https://capsa.example.com#mcp", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		// The address is made of pieces: a fixture must not read as a credential.
 		{"user information", "https://agent:" + wordOfMouth + "@capsa.example.com", "CAPSA_SERVER_URL must not carry user information: the token is set apart, in CAPSA_TOKEN"},
 		{"no scheme", "capsa.example.com/mcp", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
