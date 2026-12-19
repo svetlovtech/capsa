@@ -125,6 +125,11 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 	}
 }
 
+// bodyHead is the body's head a row carries with it: its first 1 024 characters, as PostgreSQL counts them. The
+// service shows the first line of prose among them in place of a description the frontmatter has none of. It is
+// content: it goes as far as the service, which clears it before the row leaves.
+const bodyHead = `left(c.data->>'body', 1024)`
+
 // ListConcepts lists every concept of the bundle under a path prefix, in path order. Not-current concepts
 // (deprecated, of an unknown status) are listed only on request.
 func (s *Store) ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]store.ConceptSummary, error) {
@@ -141,11 +146,11 @@ func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string
 	}
 	var out []store.ConceptSummary
 	err := s.listBundle(ctx, slug, prefix, after, "", statuses, where, limit,
-		`c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at`,
+		`c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, `+bodyHead,
 		func(rows *sql.Rows) (string, error) {
 			var v store.ConceptSummary
 			var key string
-			if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &key); err != nil {
+			if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &v.BodyHead, &key); err != nil {
 				return "", mapErr(err)
 			}
 			if strings.HasPrefix(v.Path, prefix) {
