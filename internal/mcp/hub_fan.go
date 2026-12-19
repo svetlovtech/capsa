@@ -113,12 +113,12 @@ type fanCall struct {
 	tool     string
 	names    []string
 	outbound chan<- []byte
-	// limit is the call's, when it named one: the one list is cut to it. callCtx is the client's
-	// call's: its end is the client's cancellation.
-	limit   int
-	callCtx context.Context
-	mu      sync.Mutex
-	rows    []fanAnswer
+	// limit is the call's, when it named one: the one list is cut to it. callDone closes when the
+	// client's call ends: the client's cancellation.
+	limit    int
+	callDone <-chan struct{}
+	mu       sync.Mutex
+	rows     []fanAnswer
 	// waits hands a server's answer to the goroutine that posted it; left counts the servers
 	// still to answer.
 	waits []chan fanAnswer
@@ -201,7 +201,7 @@ func (h *hub) maxBytes() int {
 func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanPlan, outbound chan<- []byte) {
 	tool, arguments := callOf(req)
 	fc := &fanCall{
-		h: h, id: req.ID, tool: tool, outbound: outbound, left: len(plan.peers), callCtx: callCtx,
+		h: h, id: req.ID, tool: tool, outbound: outbound, left: len(plan.peers), callDone: callCtx.Done(),
 		rows: make([]fanAnswer, len(plan.peers)), waits: make([]chan fanAnswer, len(plan.peers)),
 		names: make([]string, len(plan.peers)),
 	}
@@ -333,8 +333,12 @@ func (fc *fanCall) leave(key string, id jsonrpc.ID, p *peer) {
 	fc.left--
 	last := fc.left == 0
 	fc.mu.Unlock()
-	if last && fc.callCtx.Err() != nil {
-		fc.h.b.answerArrived(fc.id)
+	if last {
+		select {
+		case <-fc.callDone:
+			fc.h.b.answerArrived(fc.id)
+		default:
+		}
 	}
 }
 
