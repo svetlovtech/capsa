@@ -313,16 +313,17 @@ func checkFrontmatter(e *Edit) error {
 // plainKeyRule is the rule of a key of the frontmatter, as a refusal says it on every door.
 const plainKeyRule = "a key of the frontmatter is a plain name: letters, digits, underscore, hyphen and dot, its first a letter, a digit or an underscore, at most 256 characters"
 
-// refusePlainKey refuses a key that is not a plain name, saying the rule — and the key when it is short enough
-// to be one; never a value. A key is read as the parser reads it: a quoted `"status"` or `status :` would be
+// refusePlainKey refuses a key that is not a plain name, saying the rule — and the key when its quoted form is
+// short enough to be one: a control character is escaped four bytes wide, and a key of such bytes is not named.
+// Never a value. A key is read as the parser reads it: a quoted `"status"` or `status :` would be
 // the model's key under another spelling, `x:y` another key, and the line edit matches a plain name alone.
 func refusePlainKey(key string) error {
 	if isPlainKey(key) {
 		return nil
 	}
 	named := ""
-	if key != "" && len(key) <= maxKeyBytes {
-		named = " — " + strconv.Quote(key) + " is not one"
+	if quoted := strconv.Quote(key); key != "" && len(quoted) <= maxKeyBytes {
+		named = " — " + quoted + " is not one"
 	}
 	return fmt.Errorf("%w: %s%s", ErrInvalidSection, plainKeyRule, named)
 }

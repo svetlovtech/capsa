@@ -1849,6 +1849,11 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 	long := e.fails(toolMemoryEdit, call+`"set":{"`+strings.Repeat("k", 40000)+`":"v"}`+`}`)
 	assert.Contains(t, long, "Error: memory_edit: capsa: invalid section: "+plainKeyRule)
 	assert.Less(t, len(long), 512, "no answer echoes a key of 40000 characters")
+	// A key whose quoted form is past the bound is not named: a control character is escaped four bytes wide.
+	nul := e.fails(toolMemoryEdit, call+`"set":{"`+strings.Repeat("\\u0000", 256)+`":"v"}`+`}`)
+	assert.Contains(t, nul, "Error: memory_edit: capsa: invalid section: "+plainKeyRule)
+	assert.NotContains(t, nul, "x00", "a key whose quoted form is past the bound is not named")
+	assert.Less(t, len(nul), 512)
 	assert.Equal(t, file, content(), "and nothing is written")
 
 	// Set in place: the line where it stands; every other byte stands.

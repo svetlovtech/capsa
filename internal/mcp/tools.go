@@ -1944,7 +1944,7 @@ func (in *editInput) frontmatterOp() bool { return in.Set != nil || in.Clear != 
 // refuseEditFrontmatter refuses a set or a clear the schema cannot refuse — set and clear together, beside the
 // text or the flag of a section's operation, a set with no key or with two, a key that is not a plain name and a
 // value of more than one line. The texts are the service's, so one call answers alike on every door, and a value
-// is echoed nowhere; a key is named only when it is short, so the answer stays inside the byte budget. The
+// is echoed nowhere; a key is named only when its quoted form is short: the answer stays inside the byte budget. The
 // model's keys and a key the frontmatter lacks are read first: the service refuses them.
 func refuseEditFrontmatter(in *editInput) *gomcp.CallToolResult {
 	switch {
@@ -1963,8 +1963,8 @@ func refuseEditFrontmatter(in *editInput) *gomcp.CallToolResult {
 	}
 	if !isPlainKey(key) {
 		named := ""
-		if key != "" && len(key) <= maxKeyBytes {
-			named = " — " + strconv.Quote(key) + " is not one"
+		if quoted := strconv.Quote(key); key != "" && len(quoted) <= maxKeyBytes {
+			named = " — " + quoted + " is not one"
 		}
 		return invalid("memory_edit", "capsa: invalid section: %s%s", plainKeyRule, named)
 	}

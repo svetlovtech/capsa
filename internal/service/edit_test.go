@@ -942,6 +942,10 @@ func TestPlainKey(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidSection)
 	assert.Less(t, len(err.Error()), 256, "the answer stays inside the byte budget")
 	assert.NotContains(t, err.Error(), "kkkk", "a key past the bound is not named")
+	err = refusePlainKey(strings.Repeat("\x00", 256))
+	assert.ErrorIs(t, err, ErrInvalidSection)
+	assert.NotContains(t, err.Error(), "x00", "a key whose quoted form is past the bound is not named")
+	assert.Less(t, len(err.Error()), 512, "the answer stays inside the byte budget")
 }
 
 // keyLine ends a key's span at a sibling, at a line at its indentation that is no item, and takes an indentless
