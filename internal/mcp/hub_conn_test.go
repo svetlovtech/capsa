@@ -1,10 +1,12 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,4 +53,33 @@ func TestHubConnectionEndedAnswersItsCalls(t *testing.T) {
 	assert.JSONEq(t, `{"jsonrpc":"2.0","id":5,"result":`+answerResult+`}`, byID["5"])
 	require.NoError(t, s.end())
 	work.awaitCalls(t, "tools/call", 5)
+}
+
+// A posting that fails under a call the client cancelled takes the call's note off the peer: the
+// connection's end answers nothing for that id, and the peer holds no note of it.
+func TestHubCancelledPostingLeavesNoNote(t *testing.T) {
+	work := newSpoke(t, workCatalog)
+	h := newHub(HubOptions{Servers: []HubServer{work.server("work")}, Version: hubVersion})
+	p := h.peers[0]
+	conn, err := dial(context.Background(), p.server.URL, p.server.Token, h.who, h.b)
+	require.NoError(t, err)
+	p.conn = conn
+	t.Cleanup(h.close)
+	msg, err := jsonrpc.DecodeMessage([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"work"}}}`))
+	require.NoError(t, err)
+	req, ok := msg.(*jsonrpc.Request)
+	require.True(t, ok)
+	ctx := context.Background()
+	callCtx, f := h.b.admit(ctx, msg)
+	outbound := make(chan []byte, 4)
+	// Cancelled before its posting: the client's notification, as the loop reads it.
+	h.b.cancelCall([]byte(`{"requestId":1}`))
+	require.NoError(t, h.call(ctx, callCtx, f, req, outbound))
+	assert.Len(t, outbound, 0)
+	p.mu.Lock()
+	assert.Empty(t, p.calls, "the failed posting leaves no note on the peer")
+	p.mu.Unlock()
+	// The connection ends afterwards: nothing is answered for the cancelled id.
+	h.ended(p, p.renew(conn), outbound)
+	assert.Empty(t, outbound)
 }

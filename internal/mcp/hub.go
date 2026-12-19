@@ -339,11 +339,16 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 	}
 	err = conn.Write(callCtx, posted)
 	// The context of a cancelled call is not the hub's to blame: closing the posting is what the
-	// cancellation asked. A call whose posting failed is out of flight — unless the connection's end
-	// answered it already, or the client cancelled it.
+	// cancellation asked.
 	cancelled := callCtx.Err() != nil
-	if err != nil && f.key != "" && !h.b.takeCall(f.key) {
-		return nil // the client cancelled this call, or the connection's end answered it
+	if err != nil && f.key != "" {
+		// The call's note leaves the peer with its failed posting — the client cancelled it, the
+		// connection's end answered it already, or it is answered below — so a later end answers
+		// no call twice, and none the client cancelled.
+		p.arrived(req.ID)
+		if !h.b.takeCall(f.key) {
+			return nil // the client cancelled this call, or the connection's end answered it
+		}
 	}
 	switch {
 	case err == nil, cancelled:
