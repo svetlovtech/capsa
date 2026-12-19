@@ -91,6 +91,7 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 	identity := s.chunkIdentity()
 	for i := range st.hits {
 		h := &st.hits[i]
+		h.BodyHead = "" // the head is content: cleared before the row is ranked on
 		var search, cosine *float32
 		if sc, ok := st.before[keyOf(h)]; ok {
 			search = &sc
@@ -100,7 +101,7 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 			cosine = &sc
 		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
-			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
+			Description: shownDescription(h.Description, h.BodyHead), Status: h.Status, TrustTier: h.TrustTier,
 			Stale:          h.StaleAt(start),
 			Heading:        h.Heading,
 			Text:           h.Text,

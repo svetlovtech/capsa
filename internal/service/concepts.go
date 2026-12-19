@@ -64,7 +64,7 @@ func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (
 		return nil, fmt.Errorf("neighbors of %s: %w", c.Path, err)
 	}
 	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
-	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: c.Description,
+	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: shownDescription(c.Description, c.Body),
 		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
 		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb,
 		Source: sourceAnswered(c), id: c.ID, base: repo}, nil
@@ -195,7 +195,11 @@ func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, pref
 		return nil, err
 	}
 	concepts, err := repo.ListConcepts(ctx, b.Slug, NormalizePath(prefix), includeNotCurrent)
-	return concepts, wrap("list concepts", err)
+	if err != nil {
+		return nil, wrap("list concepts", err)
+	}
+	showDescriptions(concepts)
+	return concepts, nil
 }
 
 // Page sizes of a bundle listing.
@@ -238,6 +242,7 @@ func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, 
 	if err != nil {
 		return nil, wrap("list concepts", err)
 	}
+	showDescriptions(rows)
 	page := &ConceptPage{Concepts: rows}
 	if len(rows) > limit {
 		page.Concepts, page.NextCursor = rows[:limit], rows[limit-1].Path
