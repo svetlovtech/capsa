@@ -209,6 +209,7 @@ func TestTokenCreateHubLine(t *testing.T) {
 		{"a name supplied and empty", []string{flagHub, ""}, "name must match [a-z][a-z0-9-]{0,31}"},
 		{"an address with no host", []string{flagHub, "work", flagURL, "http://:8116"}, "url must be a base address with the scheme http or https and a host"},
 		{"an address with a path", []string{flagHub, "work", flagURL, "https://capsa.example.com/api"}, "url must name the server alone"},
+		{"an address whose port does not parse", []string{flagHub, "work", flagURL, "http://host:bad"}, "--url must be an http(s) URL"},
 		{"a client's entry beside it", []string{flagHub, "work", flagClient, clientOpencode}, "--hub goes alone: a client's entry"},
 		{"a transport beside it", []string{flagHub, "work", flagTransport, transportStdio}, "--hub goes alone: --transport goes with --client"},
 	} {

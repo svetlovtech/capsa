@@ -215,7 +215,7 @@ func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *strin
 		if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
 			return err
 		}
-	} else if err := checkHubFlags(*clientName, *transport); err != nil {
+	} else if err := checkHubFlags(*clientName, *transport, mcpURL); err != nil {
 		return err
 	}
 	if err := checkApplyFlag(apply, *clientName); err != nil {
@@ -492,13 +492,16 @@ func planHubLine(name, flag string, c *cli) (*mcp.HubLine, error) {
 
 // checkHubFlags refuses the flags of a client's entry beside --hub — it is asked when --hub stands: a
 // client's entry and a server's line for the hub's file are two documents, and a line is carried by no
-// transport. --url is the line's address there.
-func checkHubFlags(clientName, transport string) error {
+// transport. --url is the line's address there, under the client's rule: an http(s) URL — a scheme, a
+// host, a port that parses — so a malformed one is a usage error before it reaches a warning.
+func checkHubFlags(clientName, transport, mcpURL string) error {
 	switch {
 	case clientName != "":
 		return usagef("--hub goes alone: a client's entry (--client) and a server's line for the hub's file are two documents")
 	case transport != "":
 		return usagef("--hub goes alone: --transport goes with --client")
+	case mcpURL != "" && !httpURL(mcpURL):
+		return usagef("--url must be an http(s) URL, got %q", mcpURL)
 	}
 	return nil
 }
@@ -670,10 +673,15 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	return "http://" + target + "/mcp", warnings
 }
 
-// urlWarnings warns of a plain http address to a host that is not loopback.
+// urlWarnings warns of a plain http address to a host that is not loopback. An address that does not
+// parse warns of nothing: both paths ask httpURL before it, and what reaches the hub's line from
+// CAPSA_HTTP_ADDR is refused there by the file's rules — never a dereference of a nil URL.
 func urlWarnings(flag string) []string {
 	var warnings []string
-	parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
+	parsed, err := url.Parse(flag) // the client's and the hub's paths refused what does not parse
+	if err != nil {
+		return nil
+	}
 	if parsed.Scheme == httpScheme && !bearer.LoopbackName(parsed.Hostname()) {
 		warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
 	}
