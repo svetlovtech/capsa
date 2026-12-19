@@ -1109,6 +1109,88 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/trash:
+    get:
+      operationId: get-bundles-slug-trash
+      summary: >-
+        A base's trash: the deleted concepts, the newest deletion first, each with the days left to the purge and whether the restore would take it
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: '0: the default page'
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            where the last page stopped, next_cursor's value; one of another base is refused
+          schema:
+            type: string
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — no row in the journal; false or absent: the call is journaled. Any other value is refused
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: >-
+            A base's trash: the deleted concepts, the newest deletion first, each with the days left to the purge and whether the restore would take it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  concepts:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        type:
+                          type: string
+                        title:
+                          type: string
+                        version:
+                          type: integer
+                        deleted_at:
+                          type: string
+                        days_left:
+                          type: integer
+                        restorable:
+                          type: boolean
+                        reason:
+                          type: string
+                  next_cursor:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 an unknown base, and one outside a restricted token's list, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/versions/{path}:
     get:
       operationId: get-bundles-slug-versions-path

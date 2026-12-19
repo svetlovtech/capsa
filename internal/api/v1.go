@@ -242,6 +242,12 @@ func (h *Handler) routes() []route {
 		both("POST", "/bundles/{slug}/restore/{path...}", store.ScopeWrite, h.restoreConcept, &opDoc{summary: "A concept brought back from the trash: live and readable again, its version grown by one", kind: kindConcepts,
 			answer:  reflect.TypeFor[*service.ConceptView](),
 			refuses: "404 a path not in the trash, as an unknown one; 409 a path that is live; 403 a read_only base"}),
+		// The trash is the base's, a literal of its own: the listing answers what the restore takes.
+		both("GET", "/bundles/{slug}/trash", store.ScopeRead, h.listTrash, &opDoc{summary: "A base's trash: the deleted concepts, the newest deletion first, each with the days left to the purge and whether the restore would take it", kind: kindConcepts,
+			answer: reflect.TypeFor[trashListView](),
+			query: []queryDoc{{paramLimit, typeInteger, "0: the default page"}, {"cursor", typeString, "where the last page stopped, next_cursor's value; one of another base is refused"},
+				{paramInspect, typeBoolean, "true: a look, not a use — no row in the journal; false or absent: the call is journaled. Any other value is refused"}},
+			refuses: "404 an unknown base, and one outside a restricted token's list"}),
 		// A concept's versions and chunks are named by the path after the kind:
 		// the mux cannot follow a {path...} wildcard with a literal. One
 		// version is the singular, its number before the path. The three read inspect as
