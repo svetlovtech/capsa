@@ -473,7 +473,9 @@ func TestHubServerNotReachedMidRun(t *testing.T) {
 	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"back"}}}`)
 	got := s.out.await(t, 1)
 	require.Len(t, got, 1)
+	// Nothing was sent: no connection was made. The hub may say the call was not carried.
 	assert.Contains(t, toolSaid(t, got[0]), `the server "back"`)
+	assert.Contains(t, toolSaid(t, got[0]), "was not carried to it")
 	// The server is back on its address.
 	again, err := net.Listen("tcp", address)
 	require.NoError(t, err)

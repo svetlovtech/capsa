@@ -55,13 +55,15 @@ writer; `notifications/cancelled` closes that call's stream and its answer is no
 `CAPSA_HARNESS` and `CAPSA_MACHINE` of the environment go to every server as the headers of who is working.
 
 **A server not reached answers its calls with an `isError` naming it** — the hub's own text, the one answer of
-one server that is not the server's — and the next call tries again: a connection whose posting failed is
-made again. A server that refuses its token mid-run answers the same way, and one line on stderr names the
-variable `token_env` named, never its value. **A connection that ends before the answer of a call came answers
-that call with an `isError` naming the server**: the call's outcome is unknown — a read may be sent again by the
-client, the outcome of a write stays unknown — and the hub posts no call again. A call of the revision, whose
-`_meta` names the protocol version, is answered by the client library itself, an error for its id, and that
-answer is written as it came.
+one server that is not the server's — and the next call tries again: a connection that could not be made is
+made again. A call the server refused at its door — a status of the fourth hundred and no message of the
+protocol, a token it refuses mid-run among them — answers the same way, with one line on stderr naming the
+variable `token_env` named, never its value. **A posting that failed after its request left answers the call as a
+connection that ends does — an `isError` naming the server: the call's outcome is unknown**: the connection
+ended before the answer came, or the server answered a status of the fifth hundred and no message of the
+protocol — a read may be sent again by the client, the outcome of a write stays unknown — and the hub posts no
+call again. A call of the revision, whose `_meta` names the protocol version, is answered by the client
+library itself, an error for its id, and that answer is written as it came.
 
 ## 4. The catalog
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -82,4 +83,61 @@ func TestHubCancelledPostingLeavesNoNote(t *testing.T) {
 	// The connection ends afterwards: nothing is answered for the cancelled id.
 	h.ended(p, p.renew(conn), outbound)
 	assert.Empty(t, outbound)
+}
+
+// A posting that failed after its request left is answered as a call whose outcome is unknown —
+// never as a call that was not carried: the hub does not know whether the server did what it
+// asked. The server that takes the POST and ends the connection before its headers is the case; so
+// is a status of the fifth hundred with no message of the protocol. A status of the fourth hundred
+// is a refusal at the door: the call was not carried, and the next call tries again.
+func TestHubPostingFailedAfterTheRequestLeft(t *testing.T) {
+	// The hub's own probes are answered: a tool's call alone is refused, so the hub starts.
+	cut := func(w http.ResponseWriter) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}
+	refused := func(status int) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			w.WriteHeader(status)
+			_, _ = fmt.Fprint(w, `{"detail":"not admitted"}`)
+		}
+	}
+	for _, tt := range []struct {
+		name   string
+		answer func(http.ResponseWriter)
+		said   string
+		never  string
+	}{
+		{name: "the connection ended before the headers", answer: cut, said: "outcome is unknown", never: "not carried"},
+		{name: "a status of the fifth hundred", answer: refused(http.StatusInternalServerError), said: "outcome is unknown", never: "not carried"},
+		{name: "a status of the fourth hundred", answer: refused(http.StatusNotFound), said: "was not carried to it", never: "outcome is unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			work := newSpoke(t, workCatalog)
+			// The first call alone is answered as the case says; the next is the server's own answer.
+			var calls atomic.Int32
+			work.answerCall = func(w http.ResponseWriter, id string) {
+				if calls.Add(1) == 1 {
+					tt.answer(w)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, id, answerResult)
+			}
+			s := startHub(t, nil, work.server("work"))
+			s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_store","arguments":{"server":"work"}}}`)
+			got := s.out.await(t, 1)
+			require.Len(t, got, 1)
+			said := toolSaid(t, got[0])
+			assert.Contains(t, said, tt.said)
+			assert.NotContains(t, said, tt.never)
+			// The hub stands, and the next call is carried on a connection of its own.
+			s.say(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"work"}}}`)
+			byID := answersByID(t, s.out.await(t, 2), 2)
+			assert.JSONEq(t, `{"jsonrpc":"2.0","id":2,"result":`+answerResult+`}`, byID["2"])
+			require.NoError(t, s.end())
+			work.awaitCalls(t, "tools/call", 2)
+		})
+	}
 }

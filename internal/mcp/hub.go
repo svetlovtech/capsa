@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -360,7 +362,7 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 	if ctx.Err() == nil {
 		h.ended(p, cut, outbound)
 	}
-	return h.notCarried(ctx, p, req, f, outbound)
+	return h.notCarried(ctx, p, req, f, err, outbound)
 }
 
 // ended answers the calls a connection took with it: every one still in flight has the hub's error
@@ -415,10 +417,13 @@ func (h *hub) route(req *jsonrpc.Request) (p *peer, posted *jsonrpc.Request, ref
 }
 
 // notCarried answers a call whose posting failed. The server's own refusal — a JSON-RPC message
-// under a status that is not 2xx — is written as it came. A server not reached answers its call with
-// the hub's error naming it, and the next call tries again; a token the server refused is said on
-// stderr once, the variable named.
-func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *flight, outbound chan<- []byte) error {
+// under a status that is not 2xx — is written as it came. A call the server refused at its door —
+// a status of the fourth hundred and no message of the protocol, the token's refusal among them —
+// or one whose request was never sent answers the hub's error naming the server, and the next call
+// tries again; a token the server refused is said on stderr once, the variable named. Any other
+// failure — the request left and the connection ended before the answer came, a status of the
+// fifth hundred — answers as a connection that ends: the call's outcome is unknown.
+func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *flight, err error, outbound chan<- []byte) error {
 	if f.rep.body != nil && f.rep.body.Len() > 0 {
 		if _, derr := jsonrpc.DecodeMessage(f.rep.body.Bytes()); derr == nil {
 			outbound <- append(f.rep.body.Bytes(), '\n')
@@ -432,18 +437,39 @@ func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *
 		h.logger.Warn("a server of the hub refused the token of a call: its calls answer an error naming it until the variable names an active token",
 			"server", p.server.Name, "token_env", p.server.TokenEnv)
 	}
-	h.answer(req.ID, unreached(p.server), outbound)
+	if atTheDoor(f.rep.status) || neverLeft(err) {
+		h.answer(req.ID, unreached(p.server), outbound)
+		return nil
+	}
+	h.answer(req.ID, endedCall(p.server), outbound)
 	return nil
 }
 
-// unreached is the hub's error for a call a server did not answer: it names the server and nothing
-// of the transport.
+// atTheDoor: the status of a request the server refused before a message of the protocol — the
+// fourth hundred. Nothing of the call was done, and the hub may say so.
+func atTheDoor(status int) bool {
+	return status >= http.StatusBadRequest && status < http.StatusInternalServerError
+}
+
+// neverLeft: a posting's failure means the request was not sent — no connection was made. A
+// dial's failure is that, a name that does not resolve or a port nothing listens on among them.
+// Any other failure says nothing: a connection that ended before the answer's headers came, a
+// write that failed on a connection of its own, a timeout — the server may have had the request
+// and done what it asked.
+func neverLeft(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// unreached is the hub's error for a call the hub knows was not carried: nothing of it was sent,
+// or the server refused it at its door. It names the server and nothing of the transport.
 func unreached(s HubServer) json.RawMessage {
 	return toolError(fmt.Sprintf("the server %q did not answer: the call was not carried to it; the next call tries again", s.Name))
 }
 
-// endedCall is the hub's error for a call whose connection ended before its answer came: the call
-// reached the server or did not, and the hub knows not which — it posts no call again.
+// endedCall is the hub's error for a call whose outcome it does not know: the connection ended
+// before its answer came, or its posting failed after the request left. The call reached the
+// server or did not, and the hub knows not which — it posts no call again.
 func endedCall(s HubServer) json.RawMessage {
 	return toolError(fmt.Sprintf("the server %q ended the connection before the answer of this call came: the call's outcome is unknown. A read may be sent again by the client; the outcome of a write stays unknown — the hub posts no call again", s.Name))
 }
