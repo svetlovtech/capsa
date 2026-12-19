@@ -34,6 +34,23 @@ Mint a token where each server runs: `capsa token create --name agent --scopes r
 holds every token in its environment, which each child process of the client reads: give the hub the least
 token that suffices on each server.
 
+**A server's line.** Where the server runs, `capsa token create --name hub-work --scopes read,write --hub work
+--url <the address the hub reaches this server at>` — a name `capsa init` has not taken, and an address another
+machine can reach — mints the token as every `token create` does, and its document carries the line to
+paste under `servers`:
+
+```json
+{"name": "work", "url": "https://capsa.example.com", "token_env": "CAPSA_TOKEN_WORK"}
+```
+
+Set the variable it names to the token — `CAPSA_TOKEN_WORK` here, derived from the name: `my-lab` gives
+`CAPSA_TOKEN_MY_LAB` — and paste the line into the file: the note of the document says both. The line carries
+no token. Its `url` is `--url`'s — a base address, as the file wants it; a trailing `/mcp` is taken off
+the path alone — and without the flag the address of this machine's server as `CAPSA_HTTP_ADDR` names it,
+which another machine reaches only behind an address of its own: pass `--url`. The name and the address are
+checked by the file's own rules before the token is made — a refused one is exit 2 and mints nothing.
+`--hub` goes alone: with `--client` or `--transport` it is a usage error.
+
 ## 2. One door
 
 `capsa hub` opens no database and takes no `CAPSA_SERVER_URL`. The two named together is exit 2 — the
