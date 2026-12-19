@@ -72,7 +72,7 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb` — all in one, a directory mounted into the container. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model or width too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
+It becomes the bundle `kb` — all in one, mounted into the container. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
@@ -87,7 +87,7 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 - `task_list` (`read`): lists a bundle's tasks.
 - `memory_grep` (`read`): a literal search.
 - `memory_whoami` (any token): its scopes.
-- `memory_store` (`write`): stores a concept.
+- `memory_store` (`write`): stores a concept; refuses a linter error.
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.
 - `memory_restore` (`write`): back from the trash.
