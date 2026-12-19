@@ -11,8 +11,8 @@ import (
 // at the size that read answers. A heading inside a code fence is none; the text before the first
 // heading is no heading; a name is answered as a section read answers it, found or not.
 func TestFileOutlineSizesASectionAsItsReadDoes(t *testing.T) {
-	content := "---\ntype: Note\n---\nIntro.\n\n# A\n\nA text.\n\n## B\n\nB text.\n\n### C\n\nC text.\n\n# D\n\n```md\n# not a heading\n```\n\n" +
-		"## B\n\nB again.\n"
+	content := "---\ntype: Note\n---\nIntro.\n\n# A\n\nA text.\n\n## B\n\nB text.\n\n### C\n\nC text.\n\n# D\n\n```md\n# not a heading\n```\n\n" + //nolint:dupword // each heading's text opens with its letter: the fixture's shape
+		"## B\n\nB again.\n" //nolint:dupword // the same
 	shapes := []struct {
 		heading string
 		level   int

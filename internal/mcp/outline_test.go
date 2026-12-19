@@ -14,8 +14,8 @@ import (
 // outlined is a file of six headings on three levels, each with a text longer than a small budget
 // cuts: a section read of it answers content_bytes, the figure an outline's entry carries.
 func outlined(long string) string {
-	return "---\ntype: How-to\ntitle: Runbook\n---\nIntro text.\n\n# Start\n\nStart " + long + "\n\n## Check\n\nCheck one. " + long +
-		"\n\n### Deep\n\nDeep " + long + "\n\n## Stop\n\nStop " + long + "\n\n# After\n\nAfter " + long + "\n\n## Last\n\nLast " + long + "\n"
+	return "---\ntype: How-to\ntitle: Runbook\n---\nIntro text.\n\n# Start\n\nStart " + long + "\n\n## Check\n\nCheck one. " + long + //nolint:dupword // each heading's text opens with its word: the fixture's shape
+		"\n\n### Deep\n\nDeep " + long + "\n\n## Stop\n\nStop " + long + "\n\n# After\n\nAfter " + long + "\n\n## Last\n\nLast " + long + "\n" //nolint:dupword // the same
 }
 
 // entries is an answer's outline as the test reads it.
