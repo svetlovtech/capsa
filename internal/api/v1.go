@@ -93,6 +93,9 @@ type route struct {
 	owners bool
 	// notJournaled: the route's own call is no row of the journal — the journal's read.
 	notJournaled bool
+	// keptRow: the route's call is a row whatever a session's switch says — an export, a read out of the
+	// installation, is never a look.
+	keptRow bool
 	// bundleQuery: the route reads a bundle's slug from its query, and the journal keeps that slug alone.
 	bundleQuery bool
 }
@@ -161,6 +164,13 @@ func (rt route) unjournaled() route { //nolint:gocritic // hugeParam: a line of 
 	return rt
 }
 
+// alwaysJournaled is the line whose call the journal keeps whatever a session's switch says: an export is
+// a read out of the installation, not a page's look, and its row stays with inspect=true as without it.
+func (rt route) alwaysJournaled() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
+	rt.keptRow = true
+	return rt
+}
+
 // namesBundle is the line that reads `bundle` from its query: its row of the journal names that slug.
 func (rt route) namesBundle() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
 	rt.bundleQuery = true
@@ -208,7 +218,7 @@ func (h *Handler) routes() []route {
 			refuses: "an archive that is not one or that ends early, an entry that is not a regular file or a directory, a name that is not a plain relative path, an exclude the scan cannot read, a bundle whose line looks like a secret (allow-secrets stores it as written); 415 a body of another content type"}),
 		both("GET", "/bundles/{slug}/export", store.ScopeRead, h.exportBundle, &opDoc{summary: "A bundle as a tar archive in gzip, streamed: what capsa export writes into a directory", kind: "bundles", archive: true,
 			query:   []queryDoc{{"since", typeInteger, "the cursor of an earlier export: only what the change feed named since; absent is the whole bundle"}},
-			refuses: "a since that is not a cursor"}),
+			refuses: "a since that is not a cursor"}).alwaysJournaled(),
 		both("GET", "/bundles/{slug}/concepts", store.ScopeRead, h.listConcepts, &opDoc{summary: "A bundle's concepts", kind: kindConcepts, answer: reflect.TypeFor[conceptListView](),
 			query: []queryDoc{{"prefix", typeString, "only the paths under it"}, {"include_deprecated", typeBoolean, "deprecated concepts too: true"},
 				{"sort", typeString, "orders the listing by a concept's reads — use, opened, shown (the two legs together), last_read (the later of the two stamps) or path — and pages it; each row then carries reads. use is a key to sort by, never a verdict"},
@@ -315,6 +325,7 @@ func (h *Handler) routes() []route {
 		adminOnly("PUT", "/plugins/{id}", h.setPlugin),
 		adminOnly("GET", "/stats", h.stats),
 		adminOnly("GET", "/queries", h.queries),
+		adminOnly("GET", "/recent", h.recent),
 		adminOnly("GET", "/queries/{id}", h.query),
 		// What the agents asked and did not find: a read of content, on both doors (misses.go).
 		both("GET", "/queries/misses", store.ScopeRead, h.queryMisses, &opDoc{summary: "What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches, and attempts, the same window counted by ask — empty, weak with their shares of the searches, and the recoveries, a search with hits after an empty ask of the same words, base, tool and mode in the window; weak is the row's own signal, never a threshold of this read's, and a row logged before the signal was kept is not counted weak; a later result can reflect changed filters and does not prove relevance", kind: "queries",

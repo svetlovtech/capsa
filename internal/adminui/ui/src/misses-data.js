@@ -5,15 +5,17 @@
 // mode and the counts. The words are content: they reach Search through the
 // page's memory alone — never an address, a link or a history row.
 
+import { inspecting, withInspect } from './inspect.js'
+
 // The windows of Search's block: seven days, as the card and the hook read
 // them, and thirty.
 export const MISS_DAYS = [7, 30]
 
-// missUrl is the list's one read: the window, the page's bound and the cursor.
+// missUrl is the list's one read: the window, the page's bound and the cursor — inspected as the console's switch stands, like every read of Today and of Search.
 export function missUrl(days, limit, cursor) {
   const params = new URLSearchParams({ days: String(days), limit: String(limit) })
   if (cursor) params.set('cursor', cursor)
-  return `/api/admin/queries/misses?${params}`
+  return withInspect(`/api/admin/queries/misses?${params}`, inspecting())
 }
 
 // legsOf is where the playground runs a row's words again: the leg the search
