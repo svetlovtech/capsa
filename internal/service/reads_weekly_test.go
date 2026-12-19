@@ -92,6 +92,14 @@ func TestGrowthRows(t *testing.T) {
 		// The new by their reads — across the two pages —, then the ratios: 3.5 on 7000 over 1.5 on 9000.
 		assert.Equal(t, []string{"base-new", "home-new", "home-ratio", "base-ratio"}, paths)
 	})
+	t.Run("a tie across two pages is broken by the bundle, then the path — the keys of each page's own cut", func(t *testing.T) {
+		names := map[string]store.Bundle{"home": {ID: "home", Slug: "aaa"}, "base": {ID: "base", Slug: "zzz"}}
+		home := growthRows([]store.WeekReads{{BundleID: "home", Path: "second", Last: 6000}}, last, before, store.WeeksStanding{First: before}, names)
+		base := growthRows([]store.WeekReads{{BundleID: "base", Path: "first", Last: 6000}}, last, before, store.WeeksStanding{First: before}, names)
+		merged := append(append([]GrowthRow{}, home...), base...)
+		sortGrowth(merged)
+		assert.Equal(t, []string{"aaa", "zzz"}, []string{merged[0].Bundle, merged[1].Bundle}, "the home's row stands first: its slug, whatever its path")
+	})
 }
 
 func TestGrowthOrderIsTheListsOrder(t *testing.T) {
@@ -110,6 +118,17 @@ func TestGrowthOrderIsTheListsOrder(t *testing.T) {
 	sortGrowth(given)
 	for i, path := range want {
 		assert.Equal(t, path, given[i].Path)
+	}
+	// Among equals the bundle, then the path: two keys in bytes, as the statement orders a database's rows before it
+	// cuts them — never the two joined, where a hyphen stands under the slash: ops/z is not after ops-2024/a.
+	tied := []GrowthRow{
+		{Bundle: "ops-2024", Path: "a", ReadsLastWeek: 5, New: true},
+		{Bundle: "ops", Path: "z", ReadsLastWeek: 5, New: true},
+		{Bundle: "ops", Path: "a", ReadsLastWeek: 5, New: true},
+	}
+	sortGrowth(tied)
+	for i, want := range []string{"ops/a", "ops/z", "ops-2024/a"} {
+		assert.Equal(t, want, tied[i].Bundle+"/"+tied[i].Path)
 	}
 	// The list names twenty: the rest are cut after the order.
 	many := make([]GrowthRow, 0, GrowthRows+5)

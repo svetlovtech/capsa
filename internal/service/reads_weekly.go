@@ -269,7 +269,9 @@ func growthRows(rows []store.WeekReads, last, before time.Time, stood store.Week
 
 // growthOrder is the list's order: the new documents first, by their reads; then those with a ratio, the greatest
 // first and by the reads among equals; then those whose week before is not measured, by their reads; among equals
-// by base and path. The store's statement writes the same rule over one database's rows.
+// the bundle, then the path — two keys, compared in bytes, as the store's statement orders one database's rows
+// before it cuts them. So a page cut there is cut here: had the keys been another's, a document this order puts
+// first could be missing from every page.
 func growthOrder(a, b *GrowthRow) int {
 	if ka, kb := growthKind(a), growthKind(b); ka != kb {
 		return ka - kb
@@ -280,7 +282,10 @@ func growthOrder(a, b *GrowthRow) int {
 	if a.ReadsLastWeek != b.ReadsLastWeek {
 		return cmp.Compare(b.ReadsLastWeek, a.ReadsLastWeek) // the most read first
 	}
-	return strings.Compare(a.Bundle+"/"+a.Path, b.Bundle+"/"+b.Path)
+	if a.Bundle != b.Bundle {
+		return strings.Compare(a.Bundle, b.Bundle)
+	}
+	return strings.Compare(a.Path, b.Path)
 }
 
 // sortGrowth orders the rows as the list answers them: growthOrder over the merged page of several databases.
