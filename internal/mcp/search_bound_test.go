@@ -146,9 +146,9 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the value", tool.Name, name)
 		}
 	}
-	// Eight: memory_search's source joined memory_changes.cursor and the six when the search took the excluded
-	// paths, the source and the generated range.
-	assert.Equal(t, 8, bounded, "the bounded arguments of the writer's catalog")
+	// Nine: memory_context mirrors memory_search's source, which joined memory_changes.cursor and the six
+	// when the search took the excluded paths, the source and the generated range.
+	assert.Equal(t, 9, bounded, "the bounded arguments of the writer's catalog")
 }
 
 // The values of an object of strings (where, on memory_search and memory_list) carry a bound in the
@@ -193,5 +193,5 @@ func TestAValueOfWhereOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the key or the value", tool.Name, name)
 		}
 	}
-	assert.Equal(t, 2, bounded, "where on memory_search and on memory_list, in the writer's catalog")
+	assert.Equal(t, 3, bounded, "where on memory_search, on memory_context and on memory_list, in the writer's catalog")
 }
