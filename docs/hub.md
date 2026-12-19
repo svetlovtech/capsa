@@ -47,9 +47,16 @@ Set the variable it names to the token — `CAPSA_TOKEN_WORK` here, derived from
 `CAPSA_TOKEN_MY_LAB` — and paste the line into the file: the note of the document says both. The line carries
 no token. Its `url` is `--url`'s — a base address, as the file wants it; a trailing `/mcp` is taken off
 the path alone — and without the flag the address of this machine's server as `CAPSA_HTTP_ADDR` names it,
-which another machine reaches only behind an address of its own: pass `--url`. The name and the address are
-checked by the file's own rules before the token is made — a refused one is exit 2 and mints nothing.
-`--hub` goes alone: with `--client` or `--transport` it is a usage error.
+which another machine reaches only behind an address of its own: pass `--url`. Without the flag the address
+is warned of when it is plain http to a host another machine reaches, as `--url` is — the bearer token
+travels to that host in clear: put TLS in front of `/mcp`. The name and the address are checked by the
+file's own rules before the token is made — a refused one is exit 2 and mints nothing; a warning refuses
+nothing, and the token is minted all the same. A name the file already has is not refused here: the line
+is checked by the file's rules and not against the hub's file — usually on another machine — and at its
+start the hub refuses a name that stands twice, naming the server; the token stands until it is revoked.
+The variable a line names is derived from the name: two lines minted by capsa never share one, a line
+written by hand may, and the reader allows a variable shared on purpose. `--hub` goes alone: with
+`--client` or `--transport` it is a usage error.
 
 ## 2. One door
 
