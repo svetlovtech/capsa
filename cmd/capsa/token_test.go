@@ -45,6 +45,8 @@ const (
 	addrLoopback8116     = "127.0.0.1:8116"
 	addrWildcard8116     = "0.0.0.0:8116"
 	addrIPv6Loopback8116 = "[::1]:8116"
+	addrConcrete8116     = "10.0.0.5:8116"
+	warnCleartext        = "the URL is not https: the bearer token travels to 10.0.0.5:8116 in clear — put TLS in front of /mcp"
 	scopeRead            = "read"
 )
 
@@ -252,6 +254,19 @@ func TestTokenCreateHubLine(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(out.stdout, got[cmdToken].(string)))
 	assert.NotContains(t, out.stderr, warnEveryInterface, "--url stands over CAPSA_HTTP_ADDR")
 
+	// Without --url, a concrete CAPSA_HTTP_ADDR over plain http is warned of by --url's line: on
+	// stderr, and the token is minted and the line carried — a warning, never a refusal.
+	t.Setenv(envHTTPAddr, addrConcrete8116)
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "cleartext", flagHub, "work")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.Equal(t, map[string]any{"name": "work", urlKey: "http://10.0.0.5:8116", "token_env": "CAPSA_TOKEN_WORK"}, got[keyHub],
+		"the base address of a concrete bind, /mcp's path taken off")
+	assert.Contains(t, out.stderr, warnCleartext)
+	assert.NotContains(t, out.stderr, warnEveryInterface)
+	assert.NotContains(t, out.stderr, warnListensOn, "the address is neither a wildcard bind nor a loopback name")
+	assert.Equal(t, 1, strings.Count(out.stdout, got[cmdToken].(string)), "the token is minted as to-day, and shown once")
+
 	// /mcp is taken off the path alone: a host called mcp keeps its name, with the path after it or without.
 	for _, tt := range []struct{ name, flag, want string }{
 		{"with-the-path-and-a-slash", "http://mcp/mcp/", "http://mcp"},
@@ -386,7 +401,8 @@ func TestTokenCreateClientHTTP(t *testing.T) {
 	}{
 		{"the default from a wildcard bind", "0.0.0.0:9000", "", urlMCPAlt, warnEveryInterface, ""},
 		{"the default from IPv6 loopback", addrIPv6Loopback8116, "", "http://[::1]:8116/mcp", "listens on [::1]:8116", ""},
-		{"the default from a public address", "capsa.example.com:8116", "", "http://capsa.example.com:8116/mcp", "", warnListensOn},
+		{"the default from a public address", "capsa.example.com:8116", "", "http://capsa.example.com:8116/mcp", "not https", warnListensOn},
+		{"the default from a concrete address", addrConcrete8116, "", "http://10.0.0.5:8116/mcp", warnCleartext, warnListensOn},
 		{"a plain http url elsewhere", addrLoopback8116, "http://10.0.0.5:8116/mcp", "http://10.0.0.5:8116/mcp", msgNotHTTPS, warnListensOn},
 		{"an https url", addrLoopback8116, "https://capsa.example.com/mcp", "https://capsa.example.com/mcp", "", msgNotHTTPS},
 	}
@@ -513,8 +529,13 @@ func TestMCPAddress(t *testing.T) {
 		{warnEveryInterface, "", addrWildcard8116, urlMCPLoopback, []string{warnEveryInterface}},
 		{"IPv6 any", "", "[::]:8116", urlMCPLoopback, []string{warnEveryInterface}},
 		{"IPv6 loopback", "", addrIPv6Loopback8116, "http://[::1]:8116/mcp", []string{warnListensOn}},
-		{"a public address", "", "capsa.example.com:8116", "http://capsa.example.com:8116/mcp", nil},
+		// A concrete host over plain http is warned of by the line --url gets for the same address, and by
+		// no other: the address built from CAPSA_HTTP_ADDR is not less clear than a flag's.
+		{"a concrete address", "", addrConcrete8116, "http://10.0.0.5:8116/mcp", []string{msgNotHTTPS}},
+		{"a public address", "", "capsa.example.com:8116", "http://capsa.example.com:8116/mcp", []string{msgNotHTTPS}},
+		{"a concrete address by flag", "http://10.0.0.5:8116", addrWildcard8116, "http://10.0.0.5:8116", []string{msgNotHTTPS}},
 		{"an https url", "https://x.example/mcp", addrLoopback8116, "https://x.example/mcp", nil},
+		{"an https url by flag", "https://capsa.example.com", addrWildcard8116, "https://capsa.example.com", nil},
 		{"a plain http url elsewhere", "http://x.example/mcp", addrLoopback8116, "http://x.example/mcp", []string{msgNotHTTPS}},
 		{"a loopback url by flag", urlMCPAlt, addrWildcard8116, urlMCPAlt, nil},
 	}
@@ -528,6 +549,13 @@ func TestMCPAddress(t *testing.T) {
 			}
 		})
 	}
+
+	// The address built from CAPSA_HTTP_ADDR carries --url's line for it, to the character.
+	_, byFlag := mcpAddress("http://"+addrConcrete8116+"/mcp", addrWildcard8116)
+	got, built := mcpAddress("", addrConcrete8116)
+	assert.Equal(t, byFlag, built)
+	assert.Equal(t, []string{warnCleartext}, built, "the cleartext line, whole")
+	assert.Equal(t, "http://"+addrConcrete8116+"/mcp", got)
 }
 
 // homeWithEnvFile makes the default home a directory of the test's own with an env file in it, until the
