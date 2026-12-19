@@ -46,6 +46,7 @@ import './globals.mjs'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
+import { Freshness, perCent, staleWords } from '../../src/pulse.jsx'
 import BoardTable, { ViewControl } from '../../src/board-table.jsx'
 import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
@@ -131,6 +132,10 @@ export function render(me, route) {
   window.location.search = search
   return renderToString(createElement(Shell, { me, onSignOut() {}, route: pathname })).length
 }
+export function freshness(props) {
+  return renderToString(createElement(Freshness, props)).replaceAll('<!-- -->', '')
+}
+export { perCent, staleWords }
 export function control(view) {
   return renderToString(createElement(ViewControl, { view, onView() {} })).replaceAll('<!-- -->', '')
 }
@@ -217,6 +222,36 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // What the agents asked and did not find: the three states of the list, as
   // Today's card and Search's block draw them. The words below are invented.
   const bundle = await import(pathToFileURL(path.join(out, file)).href)
+
+  // «Freshness» on Pulse — the block rendered alone with the props its loader
+  // passes it: with numbers, with no document, refused, and loading. The bases
+  // and the counts below are invented for the test.
+  const freshDrawn = bundle.freshness({
+    answer: { documents: 412, stale: 37, malformed: 2, share: 0.0898, bases_total: 2,
+      bases: [{ slug: 'notes', title: 'Notes', documents: 400, stale: 35, malformed: 2, share: 0.0875 }, { slug: 'ops', title: 'Ops', documents: 12, stale: 2, share: 0.1667 }] },
+  })
+  assert.match(freshDrawn, /Freshness/)
+  assert.match(freshDrawn, /9%/) // the share as a percentage
+  assert.match(freshDrawn, /37 of 412 documents past their stale_after, 2 unreadable/)
+  assert.match(freshDrawn, /role="img" aria-label="37 of 412 documents past their stale_after, 2 unreadable"/)
+  assert.match(freshDrawn, /class="pulse-bar-stale"/)
+  assert.match(freshDrawn, /href="\/admin\/browse\/notes"/, "a base's row is a link to its Browse")
+  assert.match(freshDrawn, /Notes/, 'the name over its path')
+  assert.match(freshDrawn, /8.8%/, "a base's share, one decimal at the most")
+  assert.doesNotMatch(freshDrawn, /not listed/, 'every base with a document is named')
+  const freshEmpty = bundle.freshness({ answer: { documents: 0, stale: 0, malformed: 0, share: null, bases: [], bases_total: 0 } })
+  assert.match(freshEmpty, /No document to measure\./)
+  assert.doesNotMatch(freshEmpty, /pulse-bar/, 'no bar with no document')
+  assert.doesNotMatch(freshEmpty, /NaN|undefined|null/, 'no share is guessed')
+  const freshCut = bundle.freshness({ answer: { documents: 30, stale: 3, malformed: 0, share: 0.1, bases_total: 3,
+    bases: [{ slug: 'a', title: 'A', documents: 10, stale: 1, share: 0.1 }, { slug: 'b', title: 'B', documents: 10, stale: 1, share: 0.1 }] } })
+  assert.match(freshCut, /1 more base is not listed\./)
+  const refusedFreshness = bundle.freshness({ error: { status: 403, detail: 'no' } })
+  assert.match(refusedFreshness, /capsa answered 403 for the freshness: no/)
+  assert.match(bundle.freshness({}), /The freshness is asked of capsa\./)
+  assert.equal(bundle.perCent(0.5), '50%')
+  assert.equal(bundle.perCent(0.0898), '9%')
+  assert.equal(bundle.staleWords({ stale: 37, documents: 412, malformed: 0 }), '37 of 412 documents past their stale_after')
 
   // The rail after a turn on the Plugins screen. The shell's read of the
   // session (app.jsx, `reread`) is asked by api.js with what brought it: a

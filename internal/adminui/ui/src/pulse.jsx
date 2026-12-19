@@ -4,6 +4,7 @@ import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
 import { Failure, Loading, View, When, dayKey } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
+import { Link } from './router.jsx'
 import './pulse.css'
 
 // The pulse: is the memory alive — who writes, when, how much — and what do
@@ -660,6 +661,118 @@ export function QueriesByDay({ n, day, onDay, answer }) {
 
 export const emptyCells = (cells) => cells.reduce((sum, c) => sum + c.empty, 0)
 
+// perCent is a share — 0 to 1, four decimals at the most from the server — as a percentage, one decimal at the
+// most and none when it is whole: 0.087 is 8.7%, 0.5 is 50%.
+export const perCent = (share) => `${Math.round(share * 1000) / 10}%`
+
+// staleWords is the sentence beside the share: how many documents stand past their stale_after, of how many, and
+// how many carry a stale_after that could not be read — the clause only when some do.
+export function staleWords({ stale, documents, malformed }) {
+  return `${stale} of ${documents} documents past their stale_after${malformed > 0 ? `, ${malformed} unreadable` : ''}`
+}
+
+// Freshness is the block «Freshness»: the share of the documents past their stale_after, measured from the rows by
+// the server (GET /api/admin/pulse/freshness), a bar of two inks — the stale part in a surface's muted ink, no
+// colour of good or bad —, and under it the bases, the greatest share first, each a link to its Browse. With no
+// document the words say so and no bar is drawn. A share without a count behind it is never shown.
+export function Freshness({ answer, error }) {
+  return (
+    <section className="pulse-block pulse-freshness" aria-labelledby="pulse-freshness-h">
+      <h2 id="pulse-freshness-h">Freshness</h2>
+      {error ? (
+        <p className="state">
+          capsa answered {error.status} for the freshness: {error.detail}
+        </p>
+      ) : !answer ? (
+        <p className="state">The freshness is asked of capsa.</p>
+      ) : !answer.documents ? (
+        <p>No document to measure.</p>
+      ) : (
+        <>
+          <p>
+            <span className="num">{perCent(answer.share)}</span> — <span className="num">{answer.stale}</span> of{' '}
+            <span className="num">{answer.documents}</span> documents past their <span className="mono">stale_after</span>
+            {answer.malformed > 0 && (
+              <>
+                , <span className="num">{answer.malformed}</span> unreadable
+              </>
+            )}
+            .
+          </p>
+          <div className="pulse-bar" role="img" aria-label={staleWords(answer)}>
+            <span className="pulse-bar-stale" style={{ '--stale': `${(answer.share * 100).toFixed(2)}%` }} />
+          </div>
+          {answer.bases?.length > 0 && (
+            <div className="table-wrap">
+              <table className="table">
+                <caption>The bases with a document, the greatest share first; twenty are named at the most</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Base</th>
+                    <th scope="col" className="num">
+                      Share
+                    </th>
+                    <th scope="col" className="num">
+                      Documents
+                    </th>
+                    <th scope="col" className="num">
+                      Past
+                    </th>
+                    <th scope="col" className="num">
+                      Unreadable
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {answer.bases.map((b) => (
+                    <tr key={b.slug}>
+                      <th scope="row">
+                        <Link to={`/browse/${encodeURIComponent(b.slug)}`} className="pulse-base">
+                          <span>{b.title || b.slug}</span>
+                          <span className="mono pulse-base-slug">{b.slug}</span>
+                        </Link>
+                      </th>
+                      <td className="num">{perCent(b.share)}</td>
+                      <td className="num">{b.documents}</td>
+                      <td className="num">{b.stale}</td>
+                      <td className="num">{b.malformed || ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {answer.bases_total > answer.bases.length && (
+                <p className="state">
+                  {answer.bases_total - answer.bases.length} more {answer.bases_total - answer.bases.length === 1 ? 'base is' : 'bases are'} not listed.
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+// FreshnessBlock asks the server for the freshness once a load of the page, and stands whatever it answered: the
+// block fails alone — a refusal is a line in it, never the page's.
+export function FreshnessBlock({ refresh = 0 }) {
+  const [answer, setAnswer] = useState(null)
+  const [error, setError] = useState(null)
+  useEffect(() => {
+    let live = true
+    setAnswer(null)
+    setError(null)
+    api.get('/api/admin/pulse/freshness?inspect=true').then(
+      (a) => live && setAnswer(a),
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [refresh])
+  return <Freshness answer={answer} error={error} />
+}
+
 export default function PulseScreen({ me }) {
   // The two listings are the installation's: a user's session is not asked them, and capsa counts over the bases it is given.
   const admin = isAdmin(me)
@@ -921,8 +1034,12 @@ export default function PulseScreen({ me }) {
         </section>
       )}
 
-      // The rows are the two listings — the installation's, an administrator's to read. A user sees
-      // the figures and the timeline over the bases they are given, and the feed on the Logs screen.
+      {/* The third block: the documents' freshness, asked of the server on its own — the two listings above
+          stand as they were, and the block fails alone. */}
+      <FreshnessBlock refresh={refresh} />
+
+      {/* The rows are the two listings — the installation's, an administrator's to read. A user sees
+      the figures and the timeline over the bases they are given, and the feed on the Logs screen. */}
       {admin ? (
         <section className="pulse-block" aria-labelledby="pulse-rows-h">
           <h2 id="pulse-rows-h">The rows</h2>
