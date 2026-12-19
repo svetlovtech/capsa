@@ -1878,6 +1878,24 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(4), "changed": true, "op": "frontmatter", "key": "tags"}, r)
 	assert.Equal(t, strings.Replace(stamped, "tags:\n  - a\n", "x-reviewer: ops\n", 1), content())
 
+	// A key's line is the line the parser gives its node: `title: secret` inside the scalar of another key is no
+	// key — a set adds it as the block's last line, the scalar standing byte for byte, and a clear is refused.
+	const quoted = "---\ntype: How-to\nx-quoted: \"hello\ntitle: secret\nend\"\nowner: team\n---\n# Quoted\n\nText.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/quoted","content":`+js(quoted)+`}`)
+	at := `{"bundle":"ops","path":"runbooks/quoted",`
+	quotedNow := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/quoted"}`)["content"].(string)
+	}
+	assert.Contains(t, e.fails(toolMemoryEdit, at+`"clear":"title"}`), `the frontmatter has no key "title" to clear`)
+	assert.Equal(t, quoted, quotedNow(), "the refused clear writes nothing")
+	r = e.must(toolMemoryEdit, at+`"set":{"title":"changed"}}`)
+	assert.Equal(t, [4]any{opsBundle, "runbooks/quoted", float64(2), true}, [4]any{r[keyBundle], r[keyPath], r[keyVersion], r["changed"]})
+	assert.Equal(t, [2]any{"frontmatter", "title"}, [2]any{r["op"], r["key"]})
+	assert.Equal(t, strings.Replace(quoted, "owner: team\n---", "owner: team\ntitle: changed\n---", 1), quotedNow(), "the scalar stands byte for byte, and the key is the block's last line")
+	r = e.must(toolMemoryEdit, at+`"set":{"x-quoted":"plain"}}`)
+	assert.Equal(t, "x-quoted", r["key"])
+	assert.Equal(t, "---\ntype: How-to\nx-quoted: plain\nowner: team\ntitle: changed\n---\n# Quoted\n\nText.\n", quotedNow(), "the scalar's lines are replaced with its key's line")
+
 	// The five operations answer as before: no key stands in their answer.
 	r = edit(`"section":"Backup","content":"Take two backups first."`)
 	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(5), "changed": true, "op": "replace"}, r)
