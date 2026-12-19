@@ -248,8 +248,8 @@ func TestHubWithOneServer(t *testing.T) {
 	assert.JSONEq(t, `{"name":"memory_search","arguments":{}}`, string(calls[1].params), "server naming the one server is taken out too")
 }
 
-// listed is a tool of the catalog as a test reads it.
-type listed struct {
+// catalogued is a tool of the catalog as a test reads it.
+type catalogued struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	InputSchema struct {
@@ -264,11 +264,11 @@ type listed struct {
 }
 
 // catalogOf reads the tools of a tools/list answer.
-func catalogOf(t *testing.T, line string) []listed {
+func catalogOf(t *testing.T, line string) []catalogued {
 	t.Helper()
 	var resp struct {
 		Result struct {
-			Tools      []listed        `json:"tools"`
+			Tools      []catalogued        `json:"tools"`
 			NextCursor json.RawMessage `json:"nextCursor"`
 		} `json:"result"`
 	}
