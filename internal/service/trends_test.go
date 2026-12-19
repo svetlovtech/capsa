@@ -2,6 +2,7 @@ package service
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,6 +39,15 @@ func TestTrendsReadsEveryBasesDatabase(t *testing.T) {
 		"tasks in progress": got.Numbers.TasksInProgress, "stale": got.Numbers.Stale, "leases": got.Numbers.ExpiredLeases} {
 		assert.NotEmpty(t, unanswered.Why, "%s: a why names the record it would need", name)
 	}
+
+	// A search that found nothing is logged in the home's query log, whatever base it asked: the pair of the misses
+	// counts it beside the bases' databases, which hold the concepts and none of the searches. The home's bundles
+	// are the registry's: they are not added, or every bundle would stand twice.
+	require.NoError(t, svc.repo.QueryLog(ctx, "", "memory_search", "a search with nothing", "", "hybrid", time.Millisecond, 0, nil, nil, nil))
+	got, err = svc.Trends(ctx, admin, 7)
+	require.NoError(t, err)
+	assert.Equal(t, []int{got.Numbers.Misses.ThisWeek, got.Numbers.Misses.LastWeek}, []int{1, 0}, "the home's query log is the record of the misses")
+	assert.Equal(t, []int{got.Numbers.Bundles.ThisWeek, got.Numbers.Bundles.LastWeek}, []int{2, 0}, "the home's registry adds no bundle")
 
 	restricted := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}, BundleIDs: []string{beta.ID}}
 	got, err = svc.Trends(ctx, restricted, 7)

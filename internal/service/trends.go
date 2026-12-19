@@ -76,8 +76,9 @@ var (
 // Trends is each number of Home beside last week's (0 days: the default; 1 to 31, as the misses bound theirs).
 // One instant bounds the two windows: this one ends now, the last one ends where this one begins. With the
 // setting of a database a base off, the home's store alone answers; with it on, every base's database is asked in
-// turn — a batch of stores held at a time —, and the counts sum. The token's restriction is each statement's
-// filter. A read that fails ends the answer with its error, as one database's does.
+// turn — a batch of stores held at a time —, and the counts sum; the logs are the home's beside them (addHomeLogs).
+// The token's restriction is each statement's filter. A read that fails ends the answer with its error, as one
+// database's does.
 func (s *Service) Trends(ctx context.Context, tok *store.Token, days int) (*TrendsView, error) {
 	days, err := missesDays(days)
 	if err != nil {
@@ -111,6 +112,9 @@ func (s *Service) Trends(ctx context.Context, tok *store.Token, days int) (*Tren
 		}
 		return viewOf(days, w, total), nil
 	}
+	if err := s.addHomeLogs(ctx, tok, w, total); err != nil {
+		return nil, err
+	}
 	for start := 0; start < len(dbs.rows); start += maxHeldStores {
 		batch, err := s.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], "trends")
 		if err != nil {
@@ -125,6 +129,22 @@ func (s *Service) Trends(ctx context.Context, tok *store.Token, days int) (*Tren
 		batch.release()
 	}
 	return viewOf(days, w, total), nil
+}
+
+// addHomeLogs adds the home's counts of the logs to the bases': the query log is the home's alone — a search is
+// logged there whatever base it asked — and the audit rows of the installation are the home's. Its concepts, its
+// documents and its bundles are not added: a base's database holds its content, and the home's table of bundles is
+// the registry, where every bundle would stand twice.
+func (s *Service) addHomeLogs(ctx context.Context, tok *store.Token, w store.TrendWindow, total *store.TrendsCounts) error {
+	home, err := s.repo.Trends(ctx, w, tok.BundleIDs)
+	if err != nil {
+		return fmt.Errorf("the trends: %w", err)
+	}
+	total.Misses[0] += home.Misses[0]
+	total.Misses[1] += home.Misses[1]
+	total.Changes[0] += home.Changes[0]
+	total.Changes[1] += home.Changes[1]
+	return nil
 }
 
 // viewOf is the counts as the route answers them: a pair where the store recorded last week, why where not.
