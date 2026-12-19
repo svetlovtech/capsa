@@ -107,8 +107,11 @@ func (s *Store) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mo
 		return fmt.Errorf("query log: %w", err)
 	}
 	// The id is the row's own: unique where the time ties at a millisecond, and the newest-first listing's key.
+	// The time is the server's clock at the start of its millisecond, the column's own scale. Stored as the
+	// server rounds it, a record named the half-millisecond after the search: a window ending between the two
+	// — the trends', at the clock of the process that asked it — left the row in neither of its weeks.
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO query_log (at, tool, mode, data)
-		VALUES (clock_timestamp(), $1, $2, $3::jsonb)`, tool, mode, raw); err != nil {
+		VALUES (date_trunc('milliseconds', clock_timestamp()), $1, $2, $3::jsonb)`, tool, mode, raw); err != nil {
 		return fmt.Errorf("query log: %w", mapErr(err))
 	}
 	return nil
