@@ -1588,11 +1588,12 @@ one. The table is a base's: a move copies its rows with the base's.
   stands, and none where it does not: the document is new. The record's first
   week in a database — `min(week)` — is answered beside the rows, and a week
   before it is not measured. The order — the new by their reads, then the
-  ratios, the greatest first, then the not measured by their reads, by base and
-  path among equals — is taken by the statement before it is cut to five
+  ratios, the greatest first, then the not measured by their reads, by the
+  bundle's slug and the path among equals, in bytes — never by the id — is
+  taken by the statement before it is cut to five
   hundred rows, so a document the order puts first is never removed by the
   bound; the service writes the same rule again over the pages of several
-  databases. A Task and a concept in the trash are in no row, and the token's
+  databases, so a page cut there is cut in the same place. A Task and a concept in the trash are in no row, and the token's
   restriction is the statement's filter.
 - **No audit row.** The record is use, not knowledge: a read writes no row of
   the feed and grows no counter, as the counters do not.
