@@ -262,6 +262,7 @@ func (h *Handler) routes() []route {
 		consoleOnly("GET", "/bundles/{slug}/lease/{path...}", store.ScopeRead, h.getLease),
 		consoleOnly("GET", "/bundles/{slug}/graph", store.ScopeRead, h.bundleGraph),
 		consoleOnly("GET", "/pulse", store.ScopeRead, h.pulse),
+		consoleOnly("GET", "/pulse/freshness", store.ScopeRead, h.freshness),
 		consoleOnly("GET", "/search", store.ScopeRead, h.search).namesBundle(),
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
 			query: []queryDoc{{"q", typeString, queryDescription()}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "hybrid (the default: both searches, fused by reciprocal rank), vector or word; empty is the default"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},

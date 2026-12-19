@@ -166,6 +166,10 @@ type Store interface {
 	// and the live bundles —, over the given bundles, none given every bundle. One statement answers every count,
 	// each from a column that carries its time.
 	Trends(ctx context.Context, w TrendWindow, bundleIDs []string) (*TrendsCounts, error)
+	// Freshness counts, by base, the live documents of the given bundles — none given, every bundle — as they stand
+	// at now: every one, those past their stale_after and those whose stale_after is malformed, apart. One
+	// statement answers every count.
+	Freshness(ctx context.Context, now time.Time, bundleIDs []string) ([]FreshnessCounts, error)
 	QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error)
 	QueryByID(ctx context.Context, id int64) (QueryLogEntry, error)
 	QueryStats(ctx context.Context) ([]QueryStats, error)
