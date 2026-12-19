@@ -211,18 +211,20 @@ func TestHubCarriesCallToItsServer(t *testing.T) {
 	}
 }
 
-// With several servers a call that names none, or a name the file does not have, is refused before
-// anything is sent: an isError answer naming what was asked and the file's names.
+// With several servers a call that names none — to a tool but the search, which asks every server
+// —, or a name the file does not have, is refused before anything is sent: an isError answer naming
+// what was asked and the file's names.
 func TestHubRefusesCallThatNamesNoServer(t *testing.T) {
-	for _, tt := range []struct{ name, arguments, said string }{
-		{name: "no server", arguments: `"arguments":{"query":"a query"}`, said: "the call names no server: name one of work, home as `server`"},
-		{name: "a name the file does not have", arguments: `"arguments":{"server":"lab"}`, said: `the call names the server "lab", which CAPSA_SERVERS_FILE does not have: work, home`},
-		{name: "not a string", arguments: `"arguments":{"server":3}`, said: "the call's `server` must be a string: the name of a server"},
+	for _, tt := range []struct{ name, tool, arguments, said string }{
+		{name: "no server", tool: "home_tool", arguments: `"arguments":{"query":"a query"}`, said: "the call names no server: name one of work, home as `server`"},
+		{name: "no server, memory_whoami", tool: "memory_whoami", arguments: `"arguments":{}`, said: "the call names no server: name one of work, home as `server`"},
+		{name: "a name the file does not have", tool: "memory_search", arguments: `"arguments":{"server":"lab"}`, said: `the call names the server "lab", which CAPSA_SERVERS_FILE does not have: work, home`},
+		{name: "not a string", tool: "memory_search", arguments: `"arguments":{"server":3}`, said: "the call's `server` must be a string: the name of a server"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
 			s := startHub(t, nil, work.server("work"), home.server("home"))
-			s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search",` + tt.arguments + `}}`)
+			s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tt.tool + `",` + tt.arguments + `}}`)
 			got := s.out.await(t, 1)
 			require.Len(t, got, 1)
 			assert.Equal(t, tt.said, toolSaid(t, got[0]))
@@ -292,7 +294,8 @@ func catalogOf(t *testing.T, line string) []catalogued {
 }
 
 // The catalog is the union by tool name: the first server's word and order, what only the others
-// have after, `server` in every input schema and in `required`. A server that does not answer
+// have after, `server` in every input schema and in `required` — of the search it is not, which
+// asks every server unnamed. A server that does not answer
 // contributes nothing and is named nowhere.
 func TestHubCatalogIsTheUnion(t *testing.T) {
 	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
@@ -309,8 +312,9 @@ func TestHubCatalogIsTheUnion(t *testing.T) {
 	assert.Equal(t, "work's word", tools[0].Description, "the first server's word")
 	assert.JSONEq(t, `{"type":"object"}`, string(tools[0].OutputSchema))
 	assert.JSONEq(t, `{"readOnlyHint":true}`, string(tools[0].Annotations))
-	assert.Equal(t, []string{"query", "server"}, tools[0].InputSchema.Required)
-	assert.Equal(t, "The server of this call, by its name: work, home", tools[0].InputSchema.Properties["server"].Description)
+	assert.Equal(t, []string{"query"}, tools[0].InputSchema.Required, "a search that names no server asks every server: server is not required")
+	assert.Equal(t, `The server of this call, by its name: work, home — or "all", which asks every server at once and answers one list; a search that names none asks every server`,
+		tools[0].InputSchema.Properties["server"].Description)
 	assert.Equal(t, "string", tools[0].InputSchema.Properties["server"].Type)
 	assert.Equal(t, []string{"server"}, tools[2].InputSchema.Required)
 	require.NoError(t, s.end())
@@ -345,7 +349,7 @@ func TestHubCatalogOfTheServersThatAnswer(t *testing.T) {
 	tools := catalogOf(t, got[0])
 	require.Len(t, tools, 2, "the catalog of the server that answered alone")
 	assert.Equal(t, "memory_search", tools[0].Name)
-	assert.Equal(t, []string{"query", "server"}, tools[0].InputSchema.Required, "two servers in the file: server is required")
+	assert.Equal(t, []string{"query"}, tools[0].InputSchema.Required, "two servers in the file: a search asks every server, and server is not required")
 	require.NoError(t, s.end())
 }
 
@@ -458,6 +462,28 @@ func TestHubStart(t *testing.T) {
 		assert.Contains(t, lines[0], "CAPSA_TOKEN_GRUMPY", "the variable is named")
 		assert.NotContains(t, stderr.String(), testBearer, "never its value")
 	})
+}
+
+// The start keeps the ping's connection of a server that answered alone. Any other — its token
+// refused, or nothing reached — is ended there: the library failed it, and a write on it returns
+// that failure and sends nothing. No reader runs yet to renew it.
+func TestHubStartEndsTheConnectionItsPingFailed(t *testing.T) {
+	work := newSpoke(t, workCatalog)
+	grumpy := newSpoke(t, homeCatalog)
+	grumpy.refuse.Store(http.StatusUnauthorized)
+	away := newSpoke(t, homeCatalog)
+	away.Close()
+	h := newHub(HubOptions{Servers: []HubServer{work.server("work"), grumpy.server("grumpy"), away.server("away")}})
+	for _, p := range h.peers {
+		conn, err := dial(context.Background(), p.server.URL, p.server.Token, h.who, h.b)
+		require.NoError(t, err)
+		p.conn = conn
+	}
+	require.NoError(t, h.start(context.Background()))
+	defer h.close()
+	assert.NotNil(t, h.byName["work"].conn, "a server that answered keeps its connection")
+	assert.Nil(t, h.byName["grumpy"].conn, "the connection the library failed on the refusal is not the peer's")
+	assert.Nil(t, h.byName["away"].conn, "nor the one that reached nothing")
 }
 
 // A server not reached answers its call with an isError naming it, and the next call reaches it

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -19,6 +20,9 @@ const (
 	hubCommand = "hub"
 	// serversFileEnv names the hub's file: the capsa servers `capsa hub` carries a client's stdio to.
 	serversFileEnv = "CAPSA_SERVERS_FILE"
+	// maxResultBytesEnv bounds the answer of a call asked of several servers, as it bounds a
+	// server's own.
+	maxResultBytesEnv = "CAPSA_MCP_MAX_RESULT_BYTES"
 )
 
 // hubDoor is the door of `capsa hub` as the environment and the files leave it.
@@ -52,8 +56,9 @@ func (c *cli) throughHub(load func() error) (hubDoor, error) {
 	}
 	if err != nil {
 		// The load's own error is dropped: the environment's file stands. The hub needs nothing of
-		// the configuration but the file, and a logger for its diagnostics.
-		c.cfg = capsa.Config{ServersFile: file}
+		// the configuration but the file, a logger for its diagnostics and the byte budget of an
+		// answer asked of several servers.
+		c.cfg = capsa.Config{ServersFile: file, MaxResultBytes: hubBudget(d.lookup(maxResultBytesEnv))}
 		c.logger = c.cfg.NewLogger()
 		return d, nil //nolint:nilerr // the environment's file stands: the load's error is dropped
 	}
@@ -74,6 +79,20 @@ func (d hubDoor) lookup(name string) string {
 		return strings.TrimSpace(v)
 	}
 	return strings.TrimSpace(os.Getenv(name))
+}
+
+// leastBudget is the least byte budget the configuration admits (CAPSA_MCP_MAX_RESULT_BYTES, as
+// Validate refuses what is under it): a value under it here is the default's too.
+const leastBudget = 1 << 10
+
+// hubBudget is the byte budget as a variable names it when no configuration stands: a number the
+// configuration would admit, else 0 — the hub's default — for a value the load would have refused.
+func hubBudget(value string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < leastBudget {
+		return 0
+	}
+	return n
 }
 
 // environOf is an environment as a table.
@@ -146,7 +165,9 @@ func runHub(c *cli, plan hubDoor, check bool) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	opts := mcp.HubOptions{Servers: servers, Logger: c.logger, Version: buildVersion()}
+	// The setting bounds the one list of a search asked of several servers, as a server's own
+	// bounds its answer; 0 there is the default.
+	opts := mcp.HubOptions{Servers: servers, Logger: c.logger, Version: buildVersion(), MaxResultBytes: c.cfg.MaxResultBytes}
 	if !check {
 		if err := mcp.Hub(ctx, os.Stdin, os.Stdout, opts); err != nil {
 			return fmt.Errorf("hub: %w", err)
