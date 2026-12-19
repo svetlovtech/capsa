@@ -63,7 +63,8 @@ func listConceptsPageIsAKeysetOnTheKey(t *testing.T, newStore Factory) {
 	require.Len(t, page, 2)
 	assert.Equal(t, []string{pathA1, pathA2}, listed(page))
 	assert.Equal(t, store.ConceptSummary{BundleID: kb.ID, Path: pathA1, Type: typeNote, Title: pathA1, Description: "note a/1",
-		Status: okf.StatusStable, Version: 3, UpdatedAt: page[0].UpdatedAt}, page[0], "the bundle's uuid is the concept's own property")
+		Status: okf.StatusStable, Version: 3, UpdatedAt: page[0].UpdatedAt, BodyHead: "body " + pathA1}, page[0],
+		"the bundle's uuid is the concept's own property, and the head is the row's: the body as the seed stores it")
 	assert.False(t, page[0].UpdatedAt.IsZero(), "the write's time")
 
 	for _, tc := range []struct {

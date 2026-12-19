@@ -310,7 +310,8 @@ func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, a
 // order Go reads from it is the statement's own.
 const theRowKey = `b.slug COLLATE "C", c.path COLLATE "C", k.ord`
 
-// hitColumns, hitFrom and rankedFrom are what a search reads of a hit — the chunk's, its concept's and its bundle's slug — and the join
+// hitColumns, hitFrom and rankedFrom are what a search reads of a hit — the chunk's, its concept's and its bundle's slug, the
+// concept's body head and the join
 // that gives it: a chunk, its concept (one in the trash is not joined) and its bundle. hitFrom is a join the planner orders as it will: the
 // grep's, whose order no index serves. rankedFrom is for the searches an index orders — the vector search, the word search and the similar
 // words: the chunk leads and its concept is read by its key behind it. Its subquery stands as one — OFFSET 0 keeps the planner from
@@ -319,7 +320,7 @@ const theRowKey = `b.slug COLLATE "C", c.path COLLATE "C", k.ord`
 // them, the index serving nothing of the order. The plan tests pin the vector search's walk of its index.
 const (
 	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
-	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, `
+	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, ` + bodyHead + `,`
 	hitFrom    = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id AND c.deleted_at IS NULL`
 	rankedFrom = ` FROM chunks k JOIN LATERAL (SELECT ` + conceptColumns + ` FROM concepts c
 		WHERE c.id = k.concept_id AND c.deleted_at IS NULL OFFSET 0) c ON true JOIN bundles b ON b.id = c.bundle_id`
@@ -340,7 +341,7 @@ func (b *stmt) hits(ctx context.Context, q querier, op string) ([]store.Hit, err
 			raw   []byte
 		)
 		if err := rows.Scan(&h.Ord, &h.Heading, &h.Text, &h.EmbeddingModel,
-			&h.ConceptID, &h.BundleID, &h.BundleSlug, &h.Path, &h.Type, &h.Status, &h.Version, &raw, &score); err != nil {
+			&h.ConceptID, &h.BundleID, &h.BundleSlug, &h.Path, &h.Type, &h.Status, &h.Version, &raw, &h.BodyHead, &score); err != nil {
 			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		var d conceptData

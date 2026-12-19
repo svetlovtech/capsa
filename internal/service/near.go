@@ -23,10 +23,19 @@ const noTextReason = "the concept has neither a title nor a description to searc
 // Near is what a write that created a concept answers beside its lint: the
 // concepts of its bundle nearest to it — a mirror, never a gate. The
 // concepts are one search by the new concept's title and description (never
-// the body: it is long, and a query's vector is one call), the call
-// memory_search makes, with a configured reranker left out. Mode and
+// the body: it is long, and a query's vector is one call): the vector
+// search's call, by name, with a configured reranker left out. Mode and
 // Fallback say which leg answered; a concept with neither a title nor a
 // description answers none, with the reason.
+//
+// The vector search and not the hybrid: near is the mirror of a create —
+// what the writer nearly repeated — and that is a question of cosine. The
+// fused order ranks word matches above neighbours, and a paraphrase that
+// stands first by cosine (a translation: no word shared) can be left out of a
+// four-row page by four notes that share the words; the mirror must not miss
+// it. With no provider configured, or the provider failing, the vector mode
+// answers by the word search with its fallback_reason, and no cosine stands
+// then. A chunk waiting for its vector is not in the mirror until it has one.
 type Near struct {
 	Mode     string `json:"mode"`
 	Fallback string `json:"fallback_reason,omitempty"`
@@ -60,7 +69,7 @@ func (s *Service) NearOf(ctx context.Context, tok *store.Token, slug, conceptPat
 		out.Fallback = noTextReason
 		return out, nil
 	}
-	res, err := s.Search(ctx, tok, &Query{Text: text, Bundle: b.Slug, Limit: nearHits + 1, SkipRerank: true, Unlogged: true})
+	res, err := s.Search(ctx, tok, &Query{Text: text, Bundle: b.Slug, Mode: ModeVector, Limit: nearHits + 1, SkipRerank: true, Unlogged: true})
 	if err != nil {
 		return nil, wrap("the near search", err)
 	}

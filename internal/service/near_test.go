@@ -1,6 +1,9 @@
 package service
 
 import (
+	"errors"
+	"io"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,10 +38,12 @@ func storeNear(t *testing.T, svc *Service, reader *store.Token) *Near {
 
 // NearOf answers the concepts nearest to a concept a write created — one search by its title
 // and description, without the reranker, unlogged — the three written like it first, never the
-// new concept itself, never a Task.
+// new concept itself, never a Task. The search is the vector search's, by name: the answer's mode
+// is vector under a service whose default is hybrid, and every hit carries the cosine its leg measured.
 func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	rr := &fakeReranker{order: []int{0}}
-	svc, _ := newService(t, embedtest.NewFake(store.VectorDim))
+	fake := embedtest.NewFake(store.VectorDim)
+	svc, repo := newService(t, fake)
 	svc.cfg.Reranker = rr
 	seedContext(t, svc)
 	reader := token(t, svc, store.ScopeRead)
@@ -46,16 +51,36 @@ func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	require.NoError(t, err)
 
 	got := storeNear(t, svc, reader)
-	assert.Equal(t, ModeHybrid, got.Mode, "no reranker on this path")
+	assert.Equal(t, ModeVector, got.Mode, "the vector search by name, whatever the service's default")
 	assert.Empty(t, got.Fallback)
 	assert.LessOrEqual(t, len(got.Related), nearHits, "the nearest three, and no more")
 	nearestFirst(t, got.Related)
 	assert.NotContains(t, paths(got.Related), nearPath, "never the new concept itself")
+	for _, h := range got.Related {
+		require.NotNil(t, h.Cosine, "%s: a hit of the vector leg carries its cosine", h.Path)
+		assert.LessOrEqual(t, *h.Cosine, float32(1), "a cosine, never above 1")
+	}
+	plain, err := svc.Search(t.Context(), reader, &Query{Text: nearTitle, Bundle: contextSlug, Unlogged: true})
+	require.NoError(t, err)
+	assert.Equal(t, ModeHybrid, plain.Mode, "the service's default stands for every other caller")
 
 	after, err := svc.RecentQueries(t.Context(), 10)
 	require.NoError(t, err)
 	assert.Len(t, after, len(before), "the near search writes no row of the query log")
 	assert.Zero(t, rr.seen, "the reranker saw nothing of the near search")
+
+	// A provider that fails: the vector mode answers by the word search, the reason names the
+	// provider, and no hit carries a cosine.
+	fake.Err = errors.New("provider down")
+	weak := New(repo, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	got, err = weak.NearOf(t.Context(), token(t, weak, store.ScopeRead), contextSlug, nearPath)
+	require.NoError(t, err)
+	assert.Equal(t, modeFTS, got.Mode)
+	assert.Contains(t, got.Fallback, "embedding provider failed")
+	assert.NotEmpty(t, got.Related)
+	for _, h := range got.Related {
+		assert.Nil(t, h.Cosine, "%s: the words placed it", h.Path)
+	}
 }
 
 // Without an embeddings provider the word search answers, and the reason says so; a concept with
@@ -70,6 +95,9 @@ func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 	assert.Equal(t, modeFTS, got.Mode)
 	assert.Equal(t, "no embedding provider configured", got.Fallback)
 	assert.ElementsMatch(t, storedPaths(contextNotes), paths(got.Related), "found by the words whole: the three written like it, in their rank order")
+	for _, h := range got.Related {
+		assert.Nil(t, h.Cosine, "%s: the words answered, no cosine stands", h.Path)
+	}
 
 	// A file with a title and no description is stored as the write takes it; the title is blanked by
 	// a statement of the fixture's — the kind the store has no way of its own to make — as near must answer a concept written with neither.

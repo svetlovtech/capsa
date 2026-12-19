@@ -91,12 +91,16 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 	identity := s.chunkIdentity()
 	for i := range st.hits {
 		h := &st.hits[i]
-		var search *float32
+		var search, cosine *float32
 		if sc, ok := st.before[keyOf(h)]; ok {
 			search = &sc
 		}
+		// A reranked answer carries no cosine, as it carries no confidence: the reranker's hits are its own order.
+		if sc, ok := st.vecScore[keyOf(h)]; ok && !strings.HasSuffix(st.mode, rerankSuffix) {
+			cosine = &sc
+		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
-			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
+			Description: shownDescription(h.Description, h.BodyHead), Status: h.Status, TrustTier: h.TrustTier,
 			Stale:          h.StaleAt(start),
 			Heading:        h.Heading,
 			Text:           h.Text,
@@ -105,9 +109,11 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 			Ord:            h.Ord,
 			Source:         placed(h),
 			SearchScore:    search,
+			Cosine:         cosine,
 			EmbeddingModel: h.EmbeddingModel,
 			Pending:        identity != "" && h.EmbeddingModel != identity,
 		})
+		h.BodyHead = "" // the head is content: cleared once its line of prose is shown
 	}
 	res.LowConfidence = lowConfidenceOf(st)
 	if st.similar {
