@@ -1388,6 +1388,20 @@ all — three closed until a keyboard opens them. What it leaves out: a write th
 changed nothing, a kind the feed does not carry, an import's concepts (an import
 is one `bundle.import` row), and a lone hour of searches, which draws no line.
 
+**Freshness** is Pulse's third block, under the two: what share of the documents
+stand past their `stale_after`. It is measured, never counted on the page — the block asks
+`GET /api/admin/pulse/freshness` once when the page loads, and again with «Refresh»; the two
+listings above stand as they were. The share stands as a percentage beside its words («9% —
+37 of 412 documents past their stale_after», and «, 2 unreadable» only when some carry a
+`stale_after` that parses as no instant — counted apart, never among the stale). Under the
+words a bar of two inks: the stale part is a surface's muted ink over the track, and there is
+no colour of good or bad — as the trends' lines rule. Under the bar the bases, a row a base:
+its name over its slug, both one link to its Browse, then its share, its documents, the stale
+and the unreadable; the greatest share first, twenty named at the most, and a line says how
+many more are not listed. With no document the block says «No document to measure» and draws
+no bar — a share of nothing is neither 0 nor 100. A refusal is one line — the API's `detail`
+with its status — and the block fails alone. A Task is not a document.
+
 **The replay** (`/replay`, `/replay/<slug>`). Activity's third screen: `/admin/replay`
 is the gallery — every base a card with a still of its own galaxy, the whole card
 the way into its replay, the bases as a list under it — and `/admin/replay/<slug>`

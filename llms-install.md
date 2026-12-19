@@ -76,8 +76,9 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 
 ## The tools
 
-- `memory_search` (`read`): finds by meaning or by words; titles and ids, passages by `fields: text`.
-- `memory_get` (`read`): a concept, `outline`, `paths`, `sections`; `inspect: true` reads uncounted.
+- `memory_search` (`read`): finds by meaning or by words; a listing.
+- `memory_context` (`read`): a context pack: hits, passages, links.
+- `memory_get` (`read`): a concept, `outline`, `paths`, `sections`; `inspect` reads uncounted.
 - `memory_links` (`read`): a concept's links: titles and ids, both ways.
 - `memory_list` (`read`): lists a bundle's concepts.
 - `memory_changes` (`read`): every write's feed.
@@ -89,7 +90,7 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 - `memory_store` (`write`): stores a concept.
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.
-- `memory_restore` (`write`): brings a concept back from the trash.
+- `memory_restore` (`write`): back from the trash.
 - `memory_attach` (`write`): a file becomes a Document.
 - `task_create` (`write`): creates a task.
 - `task_claim` (`write`): claims a task.
