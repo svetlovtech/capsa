@@ -830,8 +830,8 @@ keeps nothing does not walk the whole index). The score is `1 −` the cosine
 distance. The order among equal scores is the row's key — the bundle's slug,
 the concept's path, the chunk's place: the statement's second key, sorted in
 step with the index's scan (an incremental sort above it, the distance its
-presorted key, so no row beyond a tie at the page's edge is read for it) and
-the last comparator of every ranking made in Go, alike. When the index answers fewer
+presorted key, so no row beyond a tie at the page's edge is read for it), and
+the last comparator of every ranking made in Go. When the index answers fewer
 rows than the limit asks, a count decides what the short answer is: one
 statement asks how many chunks the filter keeps — the search's own `WHERE`,
 the distance and the order left out. The count keeps no more than were
