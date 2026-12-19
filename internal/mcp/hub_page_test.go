@@ -46,18 +46,20 @@ func eventRow(at string) string {
 // place before it answers it.
 type feedSpoke struct {
 	*spoke
+	t    *testing.T
 	rows []string
 }
 
 func newFeedSpoke(t *testing.T, tool string, rows ...string) *feedSpoke {
 	t.Helper()
-	s := &feedSpoke{spoke: newSpoke(t, workCatalog), rows: rows}
-	s.spoke.answerCall = func(w http.ResponseWriter, id string) { s.answer(t, tool, w, id) }
+	s := &feedSpoke{spoke: newSpoke(t, workCatalog), t: t, rows: rows}
+	s.answerCall = func(w http.ResponseWriter, id string) { s.answer(tool, w, id) }
 	return s
 }
 
 // pageSpoke is a spoke over rows that do not grow.
 func pageSpoke(t *testing.T, tool string, rows []string) *spoke {
+	t.Helper()
 	return newFeedSpoke(t, tool, rows...).spoke
 }
 
@@ -67,7 +69,8 @@ func (s *feedSpoke) add(row string) {
 	s.rows = append(s.rows, row)
 }
 
-func (s *feedSpoke) answer(t *testing.T, tool string, w http.ResponseWriter, id string) {
+func (s *feedSpoke) answer(tool string, w http.ResponseWriter, id string) {
+	t := s.t
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	require.NotEmpty(t, s.had)
@@ -147,8 +150,10 @@ func feedPage(t *testing.T, tool, line string) map[string]any {
 	t.Helper()
 	if tool == fanPollMethod {
 		var resp struct {
-			Result json.RawMessage           `json:"result"`
-			Error  *struct{ Message string } `json:"error"`
+			Result json.RawMessage `json:"result"`
+			Error  *struct {
+				Message string `json:"message"`
+			} `json:"error"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(line), &resp))
 		require.Nil(t, resp.Error)
@@ -585,8 +590,10 @@ func TestHubPollAsksEveryServer(t *testing.T) {
 	}
 	read := func(line string) page {
 		var resp struct {
-			Result page                      `json:"result"`
-			Error  *struct{ Message string } `json:"error"`
+			Result page `json:"result"`
+			Error  *struct {
+				Message string `json:"message"`
+			} `json:"error"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(line), &resp))
 		require.Nil(t, resp.Error)
@@ -800,8 +807,8 @@ func TestHubFeedFailedServerIsAskedAgain(t *testing.T) {
 			s.say(feedCall(5, tt.tool, tt.from))
 			out := feedPage(t, tt.tool, s.out.await(t, 1)[0])
 			storeRows(storedRow{work, tt.row(stamp1)}, storedRow{work, tt.row(stamp3)}, storedRow{home, tt.row(stamp2)})
-			away := home.spoke.answerCall
-			home.spoke.answerCall = failing("down")
+			away := home.answerCall
+			home.answerCall = failing("down")
 			s.say(feedCall(6, tt.tool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
 			out = feedPage(t, tt.tool, newest(t, s.out.await(t, 2)))
 			assert.Equal(t, []string{"work:" + stamp1}, pageRows(out, "changes"))
@@ -809,7 +816,7 @@ func TestHubFeedFailedServerIsAskedAgain(t *testing.T) {
 			c, ok := decodeHubCursor(out["next_cursor"].(string))
 			require.True(t, ok)
 			assert.True(t, c.Servers["home"].More, "a failed server is never a walk's end")
-			home.spoke.answerCall = away
+			home.answerCall = away
 			s.say(feedCall(7, tt.tool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
 			out = feedPage(t, tt.tool, newest(t, s.out.await(t, 3)))
 			assert.Equal(t, []string{"home:" + stamp2, "work:" + stamp3}, pageRows(out, "changes"), "the failed server answers its rows on the next page")
@@ -823,8 +830,8 @@ func TestHubFeedFailedServerIsAskedAgain(t *testing.T) {
 			s := startHub(t, nil, work.server("work"), home.server("home"))
 			s.say(feedCall(5, tt.tool, `{"server":"all"}`))
 			out := feedPage(t, tt.tool, s.out.await(t, 1)[0])
-			away := home.spoke.answerCall
-			home.spoke.answerCall = failing("down")
+			away := home.answerCall
+			home.answerCall = failing("down")
 			s.say(feedCall(6, tt.tool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
 			out = feedPage(t, tt.tool, newest(t, s.out.await(t, 2)))
 			assert.Equal(t, "down", pageEntries(t, out)["home"]["error"])
@@ -834,7 +841,7 @@ func TestHubFeedFailedServerIsAskedAgain(t *testing.T) {
 			place := c.Servers["home"]
 			assert.Equal(t, "0", placeNumber(place), "the cursor the call sent it")
 			assert.True(t, place.More)
-			home.spoke.answerCall = away
+			home.answerCall = away
 			s.say(feedCall(7, tt.tool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
 			out = feedPage(t, tt.tool, newest(t, s.out.await(t, 3)))
 			assert.Empty(t, pageRows(out, "changes"))
