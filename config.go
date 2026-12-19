@@ -107,6 +107,10 @@ const envDatabaseURL = "CAPSA_DATABASE_URL"
 // bridge from stdio to its /mcp, and no database is opened. It is no secret: it may not carry user information.
 const envServerURL = "CAPSA_SERVER_URL"
 
+// envServersFile names the hub's file (CAPSA_SERVERS_FILE): the capsa servers `capsa hub` carries a client's stdio to,
+// each with the name of the variable its token is read from. The token is never in the file.
+const envServersFile = "CAPSA_SERVERS_FILE"
+
 // The first administrator is a setting: CAPSA_ADMIN_LOGIN (admin by default) names the account and
 // CAPSA_ADMIN_PASSWORD its password; at every start the server asserts the account against them. The
 // password unset names no account, and nothing is asserted.
@@ -151,6 +155,9 @@ type Config struct {
 	// ServerURL is the capsa server this binary is the client of (CAPSA_SERVER_URL): a base address — a scheme,
 	// a host and a port at most. Set alone, no database is opened and `capsa mcp` is the bridge to its /mcp.
 	ServerURL string
+	// ServersFile is the hub's file (CAPSA_SERVERS_FILE): the servers `capsa hub` carries stdio to. It names a path of
+	// this machine: an export to another machine does not carry it.
+	ServersFile string
 	// Databases are the other PostgreSQL databases of the installation (CAPSA_DATABASES), in the order named: each
 	// meant for content — nothing is stored in or read from one yet — at the connection string that is its own
 	// credentials. The home — the database CAPSA_DATABASE_URL names, which holds the installation — is not among
@@ -465,6 +472,7 @@ func defaultConfig() Config {
 	return Config{
 		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
 		ServerURL:                  strings.TrimSpace(os.Getenv(envServerURL)),
+		ServersFile:                strings.TrimSpace(os.Getenv(envServersFile)),
 		AdminLogin:                 envOr(envAdminLogin, defaultAdminLogin),
 		AdminPassword:              os.Getenv(envAdminPassword),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
@@ -964,8 +972,8 @@ func (c *Config) validateDoor() error {
 			return fmt.Errorf("%s was removed: capsa stores on PostgreSQL; name %s (a postgres:// address)", name, envDatabaseURL)
 		}
 	}
-	if c.DatabaseURL == "" && c.ServerURL == "" {
-		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database) unless " + envServerURL + " names a server this binary is the client of")
+	if c.DatabaseURL == "" && c.ServerURL == "" && c.ServersFile == "" {
+		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database) unless " + envServerURL + " names a server, or " + envServersFile + " names the servers, this binary is the client of")
 	}
 	if c.DatabaseURL != "" {
 		if err := postgres.CheckURL(c.DatabaseURL); err != nil {

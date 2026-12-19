@@ -79,7 +79,7 @@ const (
 )
 
 // settings are every variable LoadConfig reads.
-var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envServerURL, envAdminLogin, envAdminPassword,
+var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envServerURL, envServersFile, envAdminLogin, envAdminPassword,
 	"CAPSA_HTTP_ADDR", envLogLevel, envLogFormat, bearer.EnvTrustedProxies,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
@@ -314,6 +314,23 @@ func TestServerURLConfig(t *testing.T) {
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.NoError(t, cfg.OneDoor(), "a database alone is one door")
+}
+
+// The hub's file alone loads: a third door, the hub's — `capsa hub` reads it and opens no database.
+// Beside a server the configuration loads alike; the two together are `capsa hub`'s to refuse.
+func TestServersFileConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envServersFile, "/srv/capsa/servers.json")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err, "the hub's file alone loads")
+	assert.Equal(t, "/srv/capsa/servers.json", cfg.ServersFile)
+	assert.Empty(t, cfg.DatabaseURL)
+	assert.Empty(t, cfg.ServerURL)
+	t.Setenv(envServerURL, "http://127.0.0.1:8116")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:8116", cfg.ServerURL)
+	assert.Equal(t, "/srv/capsa/servers.json", cfg.ServersFile)
 }
 
 // wordOfMouth is the password of the one address of a test that carries user information.
