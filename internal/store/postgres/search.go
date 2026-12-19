@@ -18,7 +18,8 @@ import (
 
 // The two searches. Each is one statement over the chunks of the concepts the filter keeps, and the ranking is the
 // index's: the vector search asks the index of the configured width, the word search the BM25 index. Neither calls
-// a model. The order among equal scores is Go's: the engine's tie is not an answer.
+// a model. Every statement orders by its score and then by theRowKey, and the Go orderings end with the same key
+// (byPath): the order of equals is the path's — the bundle's slug, the concept's path, the chunk's place.
 
 // wordsIndex is the word search's index, over a chunk's text: the migration 0002 builds it with the schema.
 const wordsIndex = "chunks_by_words"
@@ -151,7 +152,7 @@ func (s *Store) vectorQuery(exact bool, query []float32, f *store.Filter, allowe
 	}
 	q.sql = hitColumns + `1 - ` + distance + rankedFrom
 	s.vectorPredicate(q, f, allowed, true)
-	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
+	q.add(` ORDER BY ` + distance + `, ` + theRowKey + ` LIMIT ` + q.param(limit))
 	return q
 }
 
@@ -220,7 +221,7 @@ func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, lim
 	if len(hits) == 0 {
 		return nil, nil
 	}
-	orderWords(hits)
+	orderHits(hits)
 	return hits, nil
 }
 
@@ -258,7 +259,7 @@ func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter)
 	similarity := `word_similarity(` + query + `, k.text_norm)`
 	q.sql = hitColumns + similarity + rankedFrom + ` WHERE ` + query + ` <% k.text_norm`
 	q.filter(f, allowed)
-	q.add(` ORDER BY ` + similarity + ` DESC LIMIT ` + strconv.Itoa(similarLimit))
+	q.add(` ORDER BY ` + similarity + ` DESC, ` + theRowKey + ` LIMIT ` + strconv.Itoa(similarLimit))
 	hits, err := s.similarStatement(ctx, q)
 	if err != nil {
 		return nil, err
@@ -266,7 +267,7 @@ func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter)
 	if len(hits) == 0 {
 		return nil, nil
 	}
-	orderWords(hits)
+	orderHits(hits)
 	return hits, nil
 }
 
@@ -299,9 +300,15 @@ func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, a
 	rank := column + ` <@> to_bm25query(` + query + `, ` + index + `)`
 	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + rankedFrom + ` WHERE true`
 	q.filter(f, allowed)
-	q.add(` ORDER BY ` + rank + ` LIMIT ` + q.param(limit))
+	q.add(` ORDER BY ` + rank + `, ` + theRowKey + ` LIMIT ` + q.param(limit))
 	return q
 }
+
+// theRowKey is the second key of every search's statement: among rows at one score — one distance, one rank, one
+// similarity — the bundle's slug, then the concept's path, then the chunk's place, in bytes whatever the database's
+// collation, as Go compares them (byPath). So a statement's page is the same rows whatever plan answered it, and the
+// order Go reads from it is the statement's own.
+const theRowKey = `b.slug COLLATE "C", c.path COLLATE "C", k.ord`
 
 // hitColumns, hitFrom and rankedFrom are what a search reads of a hit — the chunk's, its concept's and its bundle's slug — and the join
 // that gives it: a chunk, its concept (one in the trash is not joined) and its bundle. hitFrom is a join the planner orders as it will: the
@@ -353,20 +360,19 @@ func (b *stmt) hits(ctx context.Context, q querier, op string) ([]store.Hit, err
 	return hits, nil
 }
 
-// orderHits puts a vector search's hits in the promised order: the nearest first, among equal scores the older
-// concept first, then the chunk's place. The index returns equal distances in its own order.
+// orderHits puts a search's hits in the promised order: the best score first — the nearest for the vectors, the
+// best rank for the words — and among equal scores theRowKey's order. The index returns equal scores in its own
+// order, and the score Go reads is rounded to float32 where the statement's was wider.
 func orderHits(hits []store.Hit) {
 	slices.SortStableFunc(hits, func(a, b store.Hit) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
+		return cmp.Or(cmp.Compare(b.Score, a.Score), byPath(&a, &b))
 	})
 }
 
-// orderWords puts a word search's hits in the promised order: the best score first, among equal scores the path,
-// the concept, the chunk's place.
-func orderWords(hits []store.Hit) {
-	slices.SortStableFunc(hits, func(a, b store.Hit) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
-	})
+// byPath is the row's stable key: the bundle's slug, the concept's path, the chunk's place — the statements' second
+// key, in bytes. Every Go ranking of a search ends with it.
+func byPath(a, b *store.Hit) int {
+	return cmp.Or(cmp.Compare(a.BundleSlug, b.BundleSlug), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Ord, b.Ord))
 }
 
 // hasTerm reports whether the text has a letter or a digit: a query of anything else names no term.

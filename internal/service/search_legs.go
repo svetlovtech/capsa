@@ -3,7 +3,6 @@ package service
 // The legs of the search and their fusion: the words, the vectors, and the two together.
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -49,7 +48,7 @@ func union(mode string, states []searchState, rows []store.BundleDatabase, leg f
 	if len(found) == 0 && !regular {
 		out.hits, out.similar = nearest, len(nearest) > 0
 	}
-	slices.SortStableFunc(out.hits, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+	slices.SortStableFunc(out.hits, byScoreThenPath)
 	return out
 }
 
