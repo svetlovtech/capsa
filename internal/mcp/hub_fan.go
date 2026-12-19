@@ -124,8 +124,12 @@ type fanAnswer struct {
 	hubText string
 }
 
-// fanKey is the key of a fanned call's request to one server.
-func fanKey(id jsonrpc.ID, server string) string { return hubFanID + idKey(id) + "-" + server }
+// fanID is the id of a fanned call's request to one server; its key is what the hub's notes and
+// the peer's calls stand under, as for any call.
+func fanID(id jsonrpc.ID, server string) jsonrpc.ID {
+	key, _ := jsonrpc.MakeID(hubFanID + idKey(id) + "-" + server)
+	return key
+}
 
 // fanNote, fanForget and fanDeliver are the hub's notes of the fanned calls in flight, by the key
 // of a server's request: its answer — or the end of its connection — is handed to the call waiting
@@ -182,7 +186,7 @@ func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanP
 	for i, p := range plan.peers {
 		fc.names[i] = p.server.Name
 		fc.waits[i] = make(chan fanAnswer, 1)
-		h.fanNote(fanKey(fc.id, p.server.Name), fc.waits[i])
+		h.fanNote(idKey(fanID(fc.id, p.server.Name)), fc.waits[i])
 	}
 	for i, p := range plan.peers {
 		go fc.ask(ctx, callCtx, i, p, plan.posted)
@@ -195,8 +199,8 @@ func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanP
 func (fc *fanCall) ask(ctx, callCtx context.Context, i int, p *peer, posted *jsonrpc.Request) {
 	fc.h.fanSem <- struct{}{}
 	defer func() { <-fc.h.fanSem }()
-	key := fanKey(fc.id, p.server.Name)
-	id, _ := jsonrpc.MakeID(key)
+	id := fanID(fc.id, p.server.Name)
+	key := idKey(id)
 	call := &jsonrpc.Request{ID: id, Method: posted.Method, Params: posted.Params}
 	rep := &reply{}
 	subCtx := context.WithValue(callCtx, replyKey{}, rep)

@@ -1,0 +1,375 @@
+package mcp
+
+// The fan-out against spokes: a call asked of every server at once answers once, a server never
+// silently.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// hit is a search's hit as a spoke answers it.
+func fanHit(path string) string {
+	return `{"bundle":"ops","path":"` + path + `","title":"` + path + `","score":0.5}`
+}
+
+// searchOf is a spoke's answer to a search: the hits in their order, and the rest of its output.
+func searchOf(hits []string, extra string) func(http.ResponseWriter, string) {
+	return func(w http.ResponseWriter, id string) {
+		list := make([]string, len(hits))
+		for i, h := range hits {
+			list[i] = h
+		}
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"as text"}],"structuredContent":{"mode":"hybrid","hits":[%s]%s}}}`,
+			id, strings.Join(list, ","), extra)
+	}
+}
+
+// answeredWith is a spoke's answer to any call: the object as its structured content.
+func answeredWith(object string) func(http.ResponseWriter, string) {
+	return func(w http.ResponseWriter, id string) {
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"as text"}],"structuredContent":%s}}`, id, object)
+	}
+}
+
+// away is a server nothing listens on: not reached.
+func fanAway(t *testing.T, name string) HubServer {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	address := l.Addr().String()
+	require.NoError(t, l.Close())
+	return HubServer{Name: name, URL: "http://" + address, TokenEnv: "CAPSA_TOKEN_" + strings.ToUpper(name), Token: testBearer}
+}
+
+// startHubBudgeted is the hub with a byte budget of its own.
+func startHubBudgeted(t *testing.T, max int, servers ...HubServer) *session {
+	t.Helper()
+	pr, pw := io.Pipe()
+	s := &session{t: t, in: pw, out: &sink{}, done: make(chan error, 1)}
+	go func() {
+		s.done <- Hub(context.Background(), pr, s.out, HubOptions{Servers: servers, MaxResultBytes: max, Version: hubVersion})
+	}()
+	t.Cleanup(func() { _ = s.end() })
+	return s
+}
+
+// fanned reads the hub's answer to a call asked of several servers: the structured content, the
+// text, and isError.
+func fanned(t *testing.T, line string) (out map[string]any, text string, isError bool) {
+	t.Helper()
+	var resp struct {
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+		Result struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			StructuredContent json.RawMessage `json:"structuredContent"`
+			IsError           bool            `json:"isError"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(line), &resp), line)
+	require.Nil(t, resp.Error, line)
+	require.Len(t, resp.Result.Content, 1, line)
+	require.NoError(t, json.Unmarshal(resp.Result.StructuredContent, &out), line)
+	return out, resp.Result.Content[0].Text, resp.Result.IsError
+}
+
+// walk is the one list as "server:path", in its order.
+func fanWalk(out map[string]any) []string {
+	var got []string
+	for _, h := range out["hits"].([]any) {
+		hit := h.(map[string]any)
+		got = append(got, fmt.Sprint(hit["server"], ":", hit["path"]))
+	}
+	return got
+}
+
+// entries is the answer's `servers`, by name.
+func fanEntriesOf(t *testing.T, out map[string]any) map[string]map[string]any {
+	t.Helper()
+	byName := map[string]map[string]any{}
+	for _, e := range out["servers"].([]any) {
+		entry := e.(map[string]any)
+		byName[entry["server"].(string)] = entry
+	}
+	return byName
+}
+
+// A search that names no server asks every server once and answers one list: each server's hits in
+// the order it gave them, round-robin in the file's order, every hit with `server`; `servers` an
+// entry each; the call's `limit` cuts the list; no cursor.
+func TestHubSearchAsksEveryServer(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		arguments string
+		limit     []string
+		dropped   map[string]float64
+	}{
+		{name: "no limit", arguments: `{"query":"a query"}`},
+		{name: "limit 4", arguments: `{"query":"a query","limit":4}`, limit: []string{"work:w1", "home:h1", "work:w2", "home:h2"},
+			dropped: map[string]float64{"work": 0, "home": 1}},
+		{name: "all named", arguments: `{"query":"a query","server":"all","limit":4}`, limit: []string{"work:w1", "home:h1", "work:w2", "home:h2"},
+			dropped: map[string]float64{"work": 0, "home": 1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+			work.answerCall = searchOf([]string{fanHit("w1"), fanHit("w2")}, `,"low_confidence":false,"fallback_reason":"no embeddings provider"`)
+			home.answerCall = searchOf([]string{fanHit("h1"), fanHit("h2"), fanHit("h3")}, `,"low_confidence":true,"truncated":true,"hits_dropped":2,"reranker":"on","next_cursor":"page-2"`)
+			s := startHub(t, nil, work.server("work"), home.server("home"))
+			s.say(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_search","arguments":` + tt.arguments + `}}`)
+			got := s.out.await(t, 1)
+			require.Len(t, got, 1)
+			out, text, isError := fanned(t, got[0])
+			assert.False(t, isError)
+			assert.Contains(t, got[0], `"structuredContent"`, "the object is the structured content and the text, as a server answers")
+			assert.JSONEq(t, string(fanJSON(t, out)), text)
+			if tt.limit == nil {
+				tt.limit = []string{"work:w1", "home:h1", "work:w2", "home:h2", "home:h3"}
+				tt.dropped = map[string]float64{"work": 0, "home": 0}
+			}
+			assert.Equal(t, tt.limit, fanWalk(out))
+			byName := fanEntriesOf(t, out)
+			workWant := map[string]any{"server": "work", "mode": "hybrid", "hits": float64(2), "low_confidence": false,
+				"has_more": false, "fallback_reason": "no embeddings provider"}
+			homeWant := map[string]any{"server": "home", "mode": "hybrid", "hits": float64(3), "low_confidence": true,
+				"has_more": true, "truncated": true, "reranker": "on"}
+			for name, want := range map[string]map[string]any{"work": workWant, "home": homeWant} {
+				if tt.dropped[name] > 0 {
+					want["hits_dropped"] = tt.dropped[name] // what of ITS hits the one list left out; the server's own count is not carried
+				}
+				assert.Equal(t, want, byName[name])
+			}
+			for key, want := range map[string]any{"mode": "federated", "low_confidence": false} {
+				assert.Equal(t, want, out[key], key)
+			}
+			for _, key := range []string{"truncated", "hits_dropped", "next_cursor", "fallback_reason", "fallback", "reranker"} {
+				assert.NotContains(t, out, key, "absent at the top when nothing names it")
+			}
+			assert.Equal(t, []any{byName["work"], byName["home"]}, out["servers"], "the file's order")
+			require.NoError(t, s.end())
+			for _, spoke := range []*spoke{work, home} {
+				calls := spoke.awaitCalls(t, "tools/call", 1)
+				assert.Len(t, calls, 1, "each server is asked once")
+				assert.NotContains(t, string(calls[0].params), `"server"`, "server is taken out")
+			}
+		})
+	}
+}
+
+func fanJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	return raw
+}
+
+// A server not reached, one answering an isError and one refusing its token are entries with
+// their errors — the hub's words or the server's — and the others' hits stand. With every server
+// failing the call is an isError naming each.
+func TestHubFanNeverSilent(t *testing.T) {
+	good := newSpoke(t, workCatalog)
+	good.answerCall = searchOf([]string{fanHit("g1")}, "")
+	grumpy := newSpoke(t, homeCatalog)
+	grumpy.refuse.Store(http.StatusUnauthorized)
+	cross := newSpoke(t, homeCatalog)
+	cross.answerCall = func(w http.ResponseWriter, id string) {
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"no such bundle"}],"isError":true}}`, id)
+	}
+	s := startHub(t, nil, good.server("good"), fanAway(t, "gone"), grumpy.server("grumpy"), cross.server("cross"))
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"all","query":"q"}}}`)
+	out, _, isError := fanned(t, s.out.await(t, 1)[0])
+	assert.False(t, isError, "one server answering is not a failed call")
+	assert.Equal(t, []string{"good:g1"}, fanWalk(out))
+	byName := fanEntriesOf(t, out)
+	assert.NotContains(t, byName["good"], "error")
+	assert.Contains(t, byName["gone"], "error")
+	assert.Contains(t, byName["gone"]["error"], `the server "gone"`)
+	assert.Contains(t, byName["grumpy"]["error"], "was not carried to it")
+	assert.Equal(t, "no such bundle", byName["cross"]["error"], "the server's words")
+	assert.Equal(t, float64(0), byName["cross"]["hits"])
+	require.NoError(t, s.end())
+	assert.Len(t, good.callsOf("tools/call"), 1, "asked once")
+
+	// Every server fails: an isError naming each.
+	one, two := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	one.refuse.Store(http.StatusForbidden)
+	two.answerCall = func(w http.ResponseWriter, id string) {
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"query is required"}}`, id)
+	}
+	s = startHub(t, nil, one.server("one"), two.server("two"))
+	s.say(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_search","arguments":{}}}`)
+	out, text, isError := fanned(t, s.out.await(t, 1)[0])
+	assert.True(t, isError)
+	assert.Empty(t, out["hits"])
+	assert.Contains(t, text, "every server failed")
+	assert.Contains(t, text, "one:")
+	assert.Contains(t, text, "two: query is required", "the server's words")
+	byName = fanEntriesOf(t, out)
+	assert.Equal(t, "query is required", byName["two"]["error"])
+	assert.Contains(t, byName["one"]["error"], `the server "one" did not answer`)
+	require.NoError(t, s.end())
+}
+
+// The budget: two answers of 20 KiB under a hub's 32 KiB — the one list is cut whole from the
+// end, `truncated`, `hits_dropped` at the top and in the entry of the server that lost a hit.
+func TestHubFanFitsTheHubsBudget(t *testing.T) {
+	big := `{"bundle":"ops","path":"%s","title":"%s","score":0.5,"text":"` + strings.Repeat("a", 10_000) + `"}`
+	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	work.answerCall = searchOf([]string{fmt.Sprintf(big, "w1", "w1"), fmt.Sprintf(big, "w2", "w2")}, "")
+	home.answerCall = searchOf([]string{fmt.Sprintf(big, "h1", "h1"), fmt.Sprintf(big, "h2", "h2")}, "")
+	s := startHubBudgeted(t, 32<<10, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	line := s.out.await(t, 1)[0]
+	out, _, _ := fanned(t, line)
+	assert.Equal(t, []string{"work:w1", "home:h1", "work:w2"}, fanWalk(out), "whole hits from the end")
+	assert.Equal(t, true, out["truncated"])
+	assert.Equal(t, float64(1), out["hits_dropped"])
+	byName := fanEntriesOf(t, out)
+	assert.NotContains(t, byName["work"], "hits_dropped", "nothing of work's hits went")
+	assert.Equal(t, float64(1), byName["home"]["hits_dropped"])
+	var resp struct {
+		Result struct {
+			StructuredContent json.RawMessage `json:"structuredContent"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(line), &resp))
+	assert.LessOrEqual(t, len(resp.Result.StructuredContent), 32<<10)
+	require.NoError(t, s.end())
+}
+
+// Eight at a time: nine servers — the ninth is asked after a place is free.
+func TestHubFanEightAtATime(t *testing.T) {
+	var live, top atomic.Int32
+	release := make(chan struct{})
+	servers := make([]HubServer, 0, 9)
+	spokes := make([]*spoke, 0, 9)
+	for _, name := range []string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"} {
+		spoke := newSpoke(t, workCatalog)
+		spoke.answerCall = func(w http.ResponseWriter, id string) {
+			n := live.Add(1)
+			for old := top.Load(); n > old && !top.CompareAndSwap(old, n); old = top.Load() {
+			}
+			<-release
+			live.Add(-1)
+			searchOf([]string{fanHit("x")}, "")(w, id)
+		}
+		spokes = append(spokes, spoke)
+		servers = append(servers, spoke.server(name))
+	}
+	s := startHub(t, nil, servers...)
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{}}}`)
+	// Eight are in the spokes — a place is held to the answer — and one is not asked yet: no
+	// place is free before the release. Which eight go first is the goroutines' to say.
+	require.Eventually(t, func() bool { return top.Load() == 8 }, 10*time.Second, 5*time.Millisecond, "eight at once")
+	asked := func() (spokesAsked, calls int) {
+		for _, spoke := range spokes {
+			if n := len(spoke.callsOf("tools/call")); n > 0 {
+				spokesAsked++
+				calls += n
+			}
+		}
+		return spokesAsked, calls
+	}
+	spokesAsked, calls := asked()
+	assert.Equal(t, 8, spokesAsked, "eight servers are asked at once, each once (%d calls)", calls)
+	assert.Equal(t, 8, calls)
+	assert.Equal(t, int32(8), top.Load(), "never more than eight in a spoke at once")
+	close(release)
+	out, _, _ := fanned(t, s.out.await(t, 1)[0])
+	assert.Len(t, out["hits"], 9, "every server answered once the places were free")
+	assert.LessOrEqual(t, top.Load(), int32(8))
+	require.NoError(t, s.end())
+	for _, spoke := range spokes {
+		assert.Len(t, spoke.callsOf("tools/call"), 1, "each server is asked once, none twice")
+	}
+}
+
+// memory_whoami and memory_health with `all` answer an entry a server as it came — or its error;
+// named, they are carried as every call is.
+func TestHubWhoamiAndHealthAskEveryServer(t *testing.T) {
+	for _, tool := range []string{"memory_whoami", "memory_health"} {
+		t.Run(tool, func(t *testing.T) {
+			work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+			work.answerCall = answeredWith(`{"name":"the work token","scopes":["read"],"version":"1.2.3"}`)
+			home.answerCall = func(w http.ResponseWriter, id string) {
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"read scope needed"}],"isError":true}}`, id)
+			}
+			s := startHub(t, nil, work.server("work"), fanAway(t, "gone"), home.server("home"))
+			s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tool + `","arguments":{"server":"all"}}}`)
+			out, _, isError := fanned(t, s.out.await(t, 1)[0])
+			assert.False(t, isError, "one server answering is not a failed call")
+			assert.NotContains(t, out, "truncated")
+			assert.Equal(t, []any{
+				map[string]any{"server": "work", "name": "the work token", "scopes": []any{"read"}, "version": "1.2.3"},
+				map[string]any{"server": "gone", "error": `the server "gone" did not answer: the call was not carried to it; the next call tries again`},
+				map[string]any{"server": "home", "error": "read scope needed"},
+			}, out["servers"], "the file's order, each as it came")
+			require.NoError(t, s.end())
+		})
+	}
+	// Named, carried as HUB1 carries any call.
+	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	work.answerCall = answeredWith(`{"name":"the work token"}`)
+	s := startHub(t, nil, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_whoami","arguments":{"server":"work"}}}`)
+	got := s.out.await(t, 1)
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"as text"}],"structuredContent":{"name":"the work token"}}}`, got[0])
+	require.NoError(t, s.end())
+	assert.Empty(t, home.callsOf("tools/call"))
+}
+
+// The catalog: the search's `server` leaves `required` and is described in its two forms; the
+// other two name `all` and keep `server` in `required`. The instructions say the search asks every
+// server.
+func TestHubFanCatalogAndInstructions(t *testing.T) {
+	catalog := `[{"name":"memory_search","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},
+		{"name":"memory_whoami","inputSchema":{"type":"object","properties":{}}},
+		{"name":"memory_health","inputSchema":{"type":"object","properties":{}}}]`
+	work, home := newSpoke(t, catalog), newSpoke(t, homeCatalog)
+	s := startHub(t, nil, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	got := s.out.await(t, 2)
+	byID := answersByID(t, got, 2)
+	assert.Contains(t, byID["1"], "A search that names no server asks every server and answers one list — each hit names its server; the next page of a server is asked from it by name.")
+	tools := catalogOf(t, byID["2"])
+	byName := map[string]catalogued{}
+	for _, tool := range tools {
+		byName[tool.Name] = tool
+	}
+	search := byName["memory_search"]
+	assert.Equal(t, []string{"query"}, search.InputSchema.Required)
+	assert.Contains(t, search.InputSchema.Properties["server"].Description, `"all", which asks every server at once and answers one list`)
+	for _, name := range []string{"memory_whoami", "memory_health"} {
+		assert.Contains(t, byName[name].InputSchema.Properties["server"].Description, `"all", which asks every server at once`, name)
+		assert.Contains(t, byName[name].InputSchema.Required, "server", name)
+	}
+	require.NoError(t, s.end())
+}
+
+// With one server `all` is that one: the call is carried as every call is.
+func TestHubFanWithOneServer(t *testing.T) {
+	only := newSpoke(t, workCatalog)
+	s := startHub(t, nil, only.server("work"))
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"all","query":"one"}}}`)
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":1,"result":`+answerResult+`}`, s.out.await(t, 1)[0])
+	require.NoError(t, s.end())
+	calls := only.awaitCalls(t, "tools/call", 1)
+	assert.JSONEq(t, `{"name":"memory_search","arguments":{"query":"one"}}`, string(calls[0].params))
+}
