@@ -77,15 +77,15 @@ It becomes the bundle `kb` — all in one, a directory mounted into the containe
 ## The tools
 
 - `memory_search` (`read`): finds by meaning or by words; titles and ids, passages by `fields: text`.
-- `memory_get` (`read`): a concept whole; `inspect: true` reads uncounted.
-- `memory_links` (`read`): a concept's links — titles and ids, both ways.
+- `memory_get` (`read`): a concept or its `outline`; `inspect: true` reads uncounted.
+- `memory_links` (`read`): a concept's links: titles and ids, both ways.
 - `memory_list` (`read`): lists a bundle's concepts.
 - `memory_changes` (`read`): every write's feed.
 - `memory_health` (`read`): a bundle's hygiene.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
 - `task_list` (`read`): lists a bundle's tasks.
 - `memory_grep` (`read`): a literal search.
-- `memory_whoami` (any token): its own scopes.
+- `memory_whoami` (any token): its scopes.
 - `memory_store` (`write`): stores a concept.
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.

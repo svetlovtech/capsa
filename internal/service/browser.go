@@ -183,11 +183,10 @@ func (s *Service) fileAt(ctx context.Context, tok *store.Token, slug, conceptPat
 
 // sectionOf is the section a name addresses in a file, and the file's headings when it addresses none.
 func sectionOf(content, name string) (*SectionView, error) {
-	_, body, ok := okf.SplitFrontmatter(content)
-	if !ok {
-		return nil, ErrInvalidConcept
+	o, body, err := bodyOutline(content)
+	if err != nil {
+		return nil, err
 	}
-	o := okf.SplitSections(body)
 	i, _, err := addressedSection(o, name)
 	if _, missing := errors.AsType[*SectionNotFoundError](err); missing {
 		return &SectionView{Headings: headingsOf(o)}, nil
@@ -195,12 +194,97 @@ func sectionOf(content, name string) (*SectionView, error) {
 	if err != nil {
 		return nil, err
 	}
+	return sectionView(o, body, i), nil
+}
+
+// bodyOutline is a file's body cut at its headings: the one reading of a heading that a section read
+// and an outline share. A file that carries no frontmatter is invalid.
+func bodyOutline(content string) (*okf.Outline, string, error) {
+	_, body, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return nil, "", ErrInvalidConcept
+	}
+	return okf.SplitSections(body), body, nil
+}
+
+// sectionView is section i of a cut body as a read answers it: its heading, the heading that follows
+// and its text, up to the next heading of any level.
+func sectionView(o *okf.Outline, body string, i int) *SectionView {
 	sec := o.At(i)
 	next := ""
 	if i+1 < o.Len() {
 		next = o.At(i + 1).Title
 	}
-	return &SectionView{Found: true, Heading: sec.Title, Next: next, Content: body[sec.Start+sec.HeadingLen : o.End(i)]}, nil
+	return &SectionView{Found: true, Heading: sec.Title, Next: next, Content: textUnderHeading(o, body, i)}
+}
+
+// textUnderHeading is a section's text in a cut body: from the end of its heading line to the next heading
+// of any level. An outline sizes a section by it, so its figure is the length a read of that section
+// answers.
+func textUnderHeading(o *okf.Outline, body string, i int) string {
+	sec := o.At(i)
+	return body[sec.Start+sec.HeadingLen : o.End(i)]
+}
+
+// OutlineEntry is one heading of a file's outline: the heading as the file writes it, its level — the
+// count of its hashes — and the size in bytes of its section's text, which is the length a read of that
+// section answers.
+type OutlineEntry struct {
+	Heading string `json:"heading"`
+	Level   int    `json:"level"`
+	Bytes   int    `json:"bytes"`
+}
+
+// ConceptOutline is a concept and the outline of its file: its headings in their order, each with its
+// level and the size of its section's text. A section named narrows the outline to the headings under
+// it, to the next heading of its level or above, and is answered as ConceptSection answers one, found
+// or not; without one, the section is nil. n is the version read, 0 the latest. The outline and a
+// section read are one reading of a heading: what the one lists the other matches, at the size the
+// other answers.
+func (s *Service) ConceptOutline(ctx context.Context, tok *store.Token, slug, conceptPath, section string, n int) (*ConceptView, *SectionView, []OutlineEntry, error) {
+	v, err := s.fileAt(ctx, tok, slug, conceptPath, n)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	sec, outline, err := fileOutline(v.Content, section)
+	return v, sec, outline, err
+}
+
+// fileOutline is the outline of a file and, when a section is named, that section as sectionOf answers
+// it: both from one cut of the body. Without a section, every heading of the body; with one, the
+// headings under it, in their order, up to the heading that closes it. A body without a heading
+// answers no entries, never an error.
+func fileOutline(content, section string) (*SectionView, []OutlineEntry, error) {
+	o, body, err := bodyOutline(content)
+	if err != nil {
+		return nil, nil, err
+	}
+	under := -1
+	if section != "" {
+		i, _, err := addressedSection(o, section)
+		if _, missing := errors.AsType[*SectionNotFoundError](err); missing {
+			return &SectionView{Headings: headingsOf(o)}, nil, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		under = i
+	}
+	var outline []OutlineEntry
+	for i := under + 1; i < o.Len(); i++ {
+		sec := o.At(i)
+		if sec.Level == 0 {
+			continue // the text before the first heading is no heading
+		}
+		if under >= 0 && sec.Level <= o.At(under).Level {
+			break // the next heading of the section's level or above
+		}
+		outline = append(outline, OutlineEntry{Heading: sec.Title, Level: sec.Level, Bytes: len(textUnderHeading(o, body, i))})
+	}
+	if under < 0 {
+		return nil, outline, nil
+	}
+	return sectionView(o, body, under), outline, nil
 }
 
 // headingsOf lists the headings of a body as a caller names them, each once.
