@@ -118,6 +118,12 @@ type hub struct {
 	byName map[string]*peer
 }
 
+// inFlightCall is a client's call posted on a connection: the connection and the call's id.
+type inFlightCall struct {
+	conn sdkConn
+	id   jsonrpc.ID
+}
+
 // peer is one server of the file: its connection, which is made again when the SDK ends it — a
 // legacy call the server refused, a ping that refused the token — so that the next call is posted
 // anew.
@@ -127,6 +133,9 @@ type peer struct {
 	mu     sync.Mutex
 	// conn is nil between a renewal and the next request.
 	conn sdkConn
+	// calls are the calls in flight on the peer's connection, by the key of their id: a connection
+	// that ends takes them, and an answer takes its own out.
+	calls map[string]inFlightCall
 	// said: the token's refusal was said once.
 	said atomic.Bool
 }
@@ -139,7 +148,7 @@ func newHub(opts HubOptions) *hub {
 	h.b = &bridge{logger: opts.Logger, inFlight: map[string]*pending{}, hub: h}
 	h.who = whoOf(opts.Logger, envCaller())
 	for _, s := range opts.Servers {
-		p := &peer{server: s, h: h}
+		p := &peer{server: s, h: h, calls: map[string]inFlightCall{}}
 		h.peers = append(h.peers, p)
 		h.byName[s.Name] = p
 	}
@@ -155,8 +164,9 @@ func (h *hub) names() []string {
 	return names
 }
 
-// current is the peer's connection, made when there is none.
-func (p *peer) current(ctx context.Context) (sdkConn, error) {
+// posting is the peer's connection, made when there is none, with the call of key noted on it: a
+// connection that ends takes the calls noted on it.
+func (p *peer) posting(ctx context.Context, key string, id jsonrpc.ID) (sdkConn, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.conn == nil {
@@ -166,19 +176,38 @@ func (p *peer) current(ctx context.Context) (sdkConn, error) {
 		}
 		p.conn = conn
 	}
+	if key != "" {
+		p.calls[key] = inFlightCall{conn: p.conn, id: id}
+	}
 	return p.conn, nil
 }
 
 // renew ends the connection old when it is still the peer's: the SDK ended it, and a fresh one
-// carries the next request.
-func (p *peer) renew(old sdkConn) {
+// carries the next request. The calls noted on it are taken out with it — their answers never come
+// on it — and answered are their ids.
+func (p *peer) renew(old sdkConn) []jsonrpc.ID {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	var taken []jsonrpc.ID
+	for key, call := range p.calls {
+		if call.conn == old {
+			taken = append(taken, call.id)
+			delete(p.calls, key)
+		}
+	}
 	if p.conn != old {
-		return
+		return taken
 	}
 	p.conn = nil
 	_ = old.Close()
+	return taken
+}
+
+// arrived: the call's answer came on the peer's connection; the call is none in flight any more.
+func (p *peer) arrived(id jsonrpc.ID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.calls, idKey(id))
 }
 
 // take is the peer's connection, leaving none: the end of the hub.
@@ -230,7 +259,7 @@ func (h *hub) read(ctx context.Context, outbound chan []byte, stop func(error)) 
 
 func (h *hub) readPeer(ctx context.Context, p *peer, outbound chan []byte, stop func(error)) {
 	for {
-		conn, err := p.current(ctx)
+		conn, err := p.posting(ctx, "", jsonrpc.ID{})
 		if err != nil {
 			stop(fmt.Errorf("%s: server %q cannot be addressed: %w", ServersFileEnv, p.server.Name, cause(err)))
 			return
@@ -240,11 +269,16 @@ func (h *hub) readPeer(ctx context.Context, p *peer, outbound chan []byte, stop 
 			if ctx.Err() != nil {
 				return
 			}
-			p.renew(conn) // ended while the hub stands: a fresh one carries what comes next
+			// Ended while the hub stands: a fresh one carries what comes next, and the calls posted
+			// on this one are answered by the hub — their answer never comes on it.
+			h.ended(p, p.renew(conn), outbound)
 			continue
 		}
-		if resp, ok := msg.(*jsonrpc.Response); ok && !h.b.answerArrived(resp.ID) {
-			continue
+		if resp, ok := msg.(*jsonrpc.Response); ok {
+			p.arrived(resp.ID)
+			if !h.b.answerArrived(resp.ID) {
+				continue
+			}
 		}
 		data, err := jsonrpc.EncodeMessage(msg)
 		if err != nil {
@@ -298,26 +332,41 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 		h.answer(req.ID, refusal, outbound)
 		return nil
 	}
-	conn, err := p.current(ctx)
+	conn, err := p.posting(ctx, f.key, req.ID)
 	if err != nil {
 		h.answer(req.ID, unreached(p.server), outbound)
 		return nil //nolint:nilerr // the call's answer names the server; the hub stands
 	}
 	err = conn.Write(callCtx, posted)
 	// The context of a cancelled call is not the hub's to blame: closing the posting is what the
-	// cancellation asked. A call whose posting failed is out of flight.
+	// cancellation asked. A call whose posting failed is out of flight — unless the connection's end
+	// answered it already, or the client cancelled it.
 	cancelled := callCtx.Err() != nil
-	if err != nil && f.key != "" {
-		h.b.forget(f.key)
+	if err != nil && f.key != "" && !h.b.takeCall(f.key) {
+		return nil //nolint:nilerr // the client cancelled this call, or the connection's end answered it
 	}
 	switch {
 	case err == nil, cancelled:
 		return nil //nolint:nilerr // the client cancelled this call: a posting closed by that is not a failure
 	}
 	// The connection that failed a posting is ended — the SDK ends it on some answers — and the
-	// next call is tried again on one of its own.
-	p.renew(conn)
+	// next call is tried again on one of its own. The other calls posted on it go with it.
+	cut := p.renew(conn)
+	if ctx.Err() == nil {
+		h.ended(p, cut, outbound)
+	}
 	return h.notCarried(ctx, p, req, f, outbound)
+}
+
+// ended answers the calls a connection took with it: every one still in flight has the hub's error
+// — the client cancelled none other — and leaves the flight. The hub posts a call again never: the
+// outcome of a call whose answer did not come is unknown, and the client is told so.
+func (h *hub) ended(p *peer, taken []jsonrpc.ID, outbound chan<- []byte) {
+	for _, id := range taken {
+		if h.b.takeCall(idKey(id)) {
+			h.answer(id, endedCall(p.server), outbound)
+		}
+	}
 }
 
 // route says which server a call goes to and the request as it is posted; or, in its place, the
@@ -386,6 +435,27 @@ func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *
 // of the transport.
 func unreached(s HubServer) json.RawMessage {
 	return toolError(fmt.Sprintf("the server %q did not answer: the call was not carried to it; the next call tries again", s.Name))
+}
+
+// endedCall is the hub's error for a call whose connection ended before its answer came: the call
+// reached the server or did not, and the hub knows not which — it posts no call again.
+func endedCall(s HubServer) json.RawMessage {
+	return toolError(fmt.Sprintf("the server %q ended the connection before the answer of this call came: the call's outcome is unknown. A read may be sent again by the client; the outcome of a write stays unknown — the hub posts no call again", s.Name))
+}
+
+// takeCall: the hub answers a call in flight itself. True when the call was in flight and the client
+// did not cancel it — then it is out of flight and its answer is the hub's to write; false when
+// its answer is not to be written: the call left the flight already, or the client cancelled it.
+func (b *bridge) takeCall(key string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	call, ok := b.inFlight[key]
+	if !ok {
+		return false
+	}
+	delete(b.inFlight, key)
+	call.cancel()
+	return !call.dropped
 }
 
 // initialised is the hub's answer to initialize: the protocol version the client names when the hub
