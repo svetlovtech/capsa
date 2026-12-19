@@ -55,6 +55,18 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		return readPathsOfWeekly(rows)
 	}
+	// keysOf asks the growth over every bundle and names each row by the slug of its bundle — of its id, in names —
+	// and its path.
+	keysOf := func(last, before time.Time, minReads, limit int, names map[string]string) []string {
+		t.Helper()
+		rows, _, err := r.ReadsGrowth(ctx, last, before, minReads, limit, nil)
+		require.NoError(t, err)
+		out := make([]string, len(rows))
+		for i, w := range rows {
+			out[i] = names[w.BundleID] + "/" + w.Path
+		}
+		return out
+	}
 
 	// The record, each row written by the read that made it. Use in thousandths — an opening 1000, a show at its
 	// weight. The week before: a 3000 in two reads; b 1500; c 1000; e 1000; p and q 1000. A delta of nothing and
@@ -133,6 +145,26 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 		require.Len(t, got, 500)
 		assert.Equal(t, "fresh", got[0], "new at five reads: first, over five hundred at ten")
 		assert.Equal(t, "doc-000", got[1])
+	})
+	t.Run("among equals the bundle's slug, then the path — never its id: the cut falls where the service's order cuts", func(t *testing.T) {
+		// Eight bundles, two documents in each, equal in the class and the reads: the new at five. Their ids are the
+		// store's own, in no order of the slugs: a statement ordering by them stands in the slugs' order once in
+		// sixteen factorial runs.
+		slugs := []string{"aid", "bay", "cod", "den", "elm", "fir", "gem", "hub"}
+		names := map[string]string{}
+		deltas := make([]store.ReadDelta, 0, 2*len(slugs))
+		for _, slug := range slugs {
+			b := seedBundle(t, r, slug)
+			names[b.ID] = slug
+			for _, path := range []string{"second", "first"} {
+				deltas = append(deltas, store.ReadDelta{ConceptID: note(b, path), Opened: 5})
+			}
+		}
+		grow(week(5), deltas...)
+		assert.Equal(t, []string{"aid/first", "aid/second", "bay/first", "bay/second", "cod/first", "cod/second", "den/first", "den/second",
+			"elm/first", "elm/second", "fir/first", "fir/second", "gem/first", "gem/second", "hub/first", "hub/second"}, keysOf(week(5), week(4), 5000, 20, names))
+		// Six of the sixteen asked: the first three bundles' — a document of a later slug is not kept by an earlier id.
+		assert.Equal(t, []string{"aid/first", "aid/second", "bay/first", "bay/second", "cod/first", "cod/second"}, keysOf(week(5), week(4), 5000, 6, names))
 	})
 	t.Run("a concept in the trash is in no row", func(t *testing.T) {
 		_, err := r.TrashConcept(ctx, beta.ID, "c", store.WriteOptions{}, store.AuditRow{Actor: actorAnn, Action: store.ActionConceptDelete})

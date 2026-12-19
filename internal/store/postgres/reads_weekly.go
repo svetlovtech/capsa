@@ -53,8 +53,9 @@ func (s *Store) weeksStanding(ctx context.Context, last, before time.Time) (stor
 
 // readsGrowthHead is the growth's statement over the weeks' rows: a document with a row of the last closed week —
 // live, and no Task —, beside its own row of the week before where one stands. Only a document whose reads in the
-// last closed week reach $4 (thousandths) is in the answer, at most $4 rows. The record's first week is read beside
-// them: the week before is not measured where it is earlier than that.
+// last closed week reach $3 (thousandths) is in the answer, at most $4 rows. The record's first week is read beside
+// them: the week before is not measured where it is earlier than that. The bundle of each row is joined for its slug
+// alone, the last key of the order.
 const readsGrowthHead = `WITH record AS (SELECT min(week) AS first FROM concept_reads_weekly),
 	l AS (SELECT concept_id, ` + weeklyUse + ` AS use FROM concept_reads_weekly WHERE week = $1),
 	b AS (SELECT concept_id, ` + weeklyUse + ` AS use FROM concept_reads_weekly WHERE week = $2)
@@ -62,6 +63,7 @@ SELECT c.bundle_id, c.path, COALESCE(c.data->>'title', ''), l.use, b.use
 FROM l
 	CROSS JOIN record
 	JOIN concepts c ON c.id = l.concept_id AND c.deleted_at IS NULL AND c.type <> 'Task'
+	JOIN bundles bu ON bu.id = c.bundle_id
 	LEFT JOIN b ON b.concept_id = l.concept_id
 WHERE l.use >= $3`
 
@@ -70,8 +72,9 @@ const readsGrowthOfBundles = ` AND c.bundle_id = ANY($5)`
 
 // readsGrowthTail is the growth's order — the list's own, taken before the cut, so a document the order puts first
 // is never removed by the bound: the new first, by their reads; then those with a ratio, the greatest first and by
-// their reads among equals; then those whose week before is not measured, by their reads; among equals by base and
-// path. The service writes the same rule in Go over the page of several databases.
+// their reads among equals; then those whose week before is not measured, by their reads; among equals the
+// bundle's slug, then the path, in bytes — the id orders nothing, being the store's own and no list's. The
+// service writes the same rule in Go over the pages of several databases: a page cut here is cut there.
 const readsGrowthTail = ` ORDER BY
 	CASE
 		WHEN $2 < record.first THEN 2
@@ -80,7 +83,7 @@ const readsGrowthTail = ` ORDER BY
 	END,
 	round(l.use::numeric / b.use, 1) DESC NULLS LAST,
 	l.use DESC,
-	c.bundle_id, c.path
+	bu.slug COLLATE "C", c.path COLLATE "C"
 LIMIT $4`
 
 // ReadsGrowth lists the documents whose reads in the week last — its own row of that week, as Use weighs them — are
