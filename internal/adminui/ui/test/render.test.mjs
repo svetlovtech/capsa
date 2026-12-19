@@ -23,7 +23,7 @@ import { agentModel, applyEvent, buildReplay, frameAt, newFrame, NO_AGENT } from
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Every login and slug below is invented for the test.
-const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
+const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/trash', '/trash/notes', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
 const SESSIONS = [
   ['an administrator', { login: 'ada', role: 'admin' }],
   ['an owner', { login: 'mia', role: 'user', bases: [{ slug: 'notes', level: 'owner' }] }],
@@ -53,6 +53,7 @@ import { ExpiredLeasesCard, NewDocumentsCard, StaleCard, Trend } from '../../src
 import { Overview } from '../../src/home.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { Row as JournalRow } from '../../src/journal.jsx'
+import { Row as TrashRow } from '../../src/trash.jsx'
 import { browseTo } from '../../src/reader.jsx'
 import { InspectSwitch } from '../../src/inspect.jsx'
 import { setInspect } from '../../src/inspect.js'
@@ -91,6 +92,10 @@ export function staleCard(q) {
 // A row of the Journal, as the screen draws it; no effect runs.
 export function journalRow(row) {
   return renderToString(createElement(JournalRow, { row })).replaceAll('<!-- -->', '')
+}
+// A row of the Trash, as the screen draws it for a session that may restore (may) or may not; no effect runs.
+export function trashRow(row, may = true) {
+  return renderToString(createElement(TrashRow, { slug: 'notes', row, may, onRestored() {} })).replaceAll('<!-- -->', '')
 }
 // A card of the gallery with the read and the layout the test gives it; no effect runs.
 export function galleryCard(read, layout, given = true) {
@@ -1060,4 +1065,26 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(bundle.staleCard({ bundles: null, answers: new Map() }), /Reading…/)
   // One base with a stale concept is one base.
   assert.match(bundle.staleCard({ bundles: [{ slug: 'play' }], answers: new Map([['play', { data: { stale: 2 } }]]) }), /<span class="num">2<\/span> stale in <span class="num">1<\/span> base<\/p>/)
+
+  // A row of the Trash: its name, its path segment by segment, the day of its deletion, the version it was
+  // deleted at and its days left; the button stands for a session that may write where the route says the
+  // restore would take it. A row the restore would not take shows the reason and no button — for anybody.
+  const lost = (extra) => ({ path: 'guide/run.md', type: 'Note', title: 'How to run', version: 3, deleted_at: '2026-12-12T09:00:00Z', days_left: 12, restorable: true, ...extra })
+  const restorable = bundle.trashRow(lost({}))
+  assert.match(restorable, /<strong>How to run<\/strong>/)
+  assert.match(restorable, /<span class="trash-seg">guide<\/span>\/<span class="trash-seg">run\.md<\/span>/)
+  assert.match(restorable, /<time dateTime="2026-12-12T09:00:00Z">[^<]+<\/time> \(<time class="when"/, 'the day of the deletion, and its age')
+  assert.match(restorable, /<span class="mono">v3<\/span>/)
+  assert.match(restorable, /12 days left/)
+  assert.match(restorable, /<button type="button" class="btn btn-quiet"[^>]*>Restore<\/button>/)
+  assert.doesNotMatch(restorable, /trash-why|Purge|purge now/)
+  const live = bundle.trashRow(lost({ restorable: false, reason: 'live' }))
+  assert.match(live, /A live concept stands at this path: the restore would answer a conflict\./)
+  assert.doesNotMatch(live, /<button/, 'a path that is live again has no button')
+  const leased = bundle.trashRow(lost({ restorable: false, reason: 'lease', days_left: 0 }))
+  assert.match(leased, /A task’s live lease sits on it: it waits until the lease runs out\./)
+  assert.match(leased, /Goes at the worker’s next pass/)
+  assert.doesNotMatch(leased, /<button/)
+  assert.doesNotMatch(bundle.trashRow(lost({}), false), /<button/, 'a reader is offered no restore')
+  assert.match(bundle.trashRow(lost({ title: '' }), false), /<strong>run\.md<\/strong>/, 'a row without a title is named by its last segment')
 })

@@ -1,0 +1,132 @@
+/* Trash: the list of a base's deleted documents — a row is a name over its path, its facts under it
+   and the button at the right; a narrow screen puts the button under the facts. The shapes are the
+   console's: the ruled rows of a feed, the muted ink of a help line. */
+
+.trash-back {
+  margin: 0 0 var(--space-1);
+  font-size: var(--type-control);
+}
+
+.trash-toolbar {
+  margin-bottom: var(--space-3);
+}
+
+.trash-section {
+  margin-top: var(--space-6);
+}
+
+.trash-section > h2 {
+  margin: 0 0 var(--space-2);
+}
+
+.trash-section > .help {
+  margin-bottom: var(--space-4);
+}
+
+/* The line of what came back: the success' wash and ink, the word saying it — the colour
+   alone never does — and the focus it takes from the button that is gone. */
+.trash-restored {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.trash-restored:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.trash-list,
+.trash-bases {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trash-list {
+  border-top: 1px solid var(--color-border);
+}
+
+/* A row takes the width it is given and never the page's: every box of it may shrink, a name wraps
+   anywhere, and the button stands beside the facts where the width allows and under them where it
+   does not. */
+.trash-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.trash-row-main {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.trash-act {
+  flex: 0 0 auto;
+}
+
+.trash-name {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.trash-path {
+  display: block;
+  max-width: 100%;
+  margin-top: var(--space-1);
+  color: var(--color-muted);
+}
+
+/* A segment is a box of its own and is never cut between its characters — the path breaks after a
+   slash alone; a segment wider than the row scrolls inside its box. */
+.trash-seg {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.trash-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+  color: var(--color-muted);
+  font-size: var(--type-data);
+}
+
+.trash-left,
+.trash-why,
+.trash-error {
+  margin: var(--space-1) 0 0;
+}
+
+.trash-left {
+  font-weight: 600;
+}
+
+.trash-why {
+  color: var(--color-muted);
+  font-size: var(--type-note);
+}
+
+.trash-error {
+  color: var(--color-danger);
+}
+
+.trash-bases li {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
