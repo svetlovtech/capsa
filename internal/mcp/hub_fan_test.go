@@ -11,10 +11,12 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -130,7 +132,7 @@ func TestHubSearchAsksEveryServer(t *testing.T) {
 			work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
 			work.answerCall = searchOf([]string{fanHit("w1"), fanHit("w2")}, `,"low_confidence":false,"fallback_reason":"no embeddings provider"`)
 			// home's answer carries a cursor: the hub reads nothing of it — a search has no next page.
-		home.answerCall = searchOf([]string{fanHit("h1"), fanHit("h2"), fanHit("h3")}, `,"low_confidence":true,"truncated":true,"hits_dropped":2,"reranker":"on","next_cursor":"page-2"`)
+			home.answerCall = searchOf([]string{fanHit("h1"), fanHit("h2"), fanHit("h3")}, `,"low_confidence":true,"truncated":true,"hits_dropped":2,"reranker":"on","next_cursor":"page-2"`)
 			s := startHub(t, nil, work.server("work"), home.server("home"))
 			s.say(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_search","arguments":` + tt.arguments + `}}`)
 			got := s.out.await(t, 1)
@@ -552,4 +554,153 @@ func TestHubFanEndsWhileWorkersWait(t *testing.T) {
 	for _, spoke := range spokes {
 		assert.LessOrEqual(t, len(spoke.callsOf("tools/call")), 1, "asked once at the most")
 	}
+}
+
+// Eight calls asked of every server are cancelled by the client while the servers are silent:
+// each worker leaves its place at once, and a ninth is asked and answered. Before, the eight kept
+// their places to the hub's end and no fan-out started again.
+func TestHubFanCancelledCallsLeaveTheirPlaces(t *testing.T) {
+	release := make(chan struct{})
+	var once sync.Once
+	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	// The hub's id of a fanned request carries the client's key (a number's: n9). The eight are
+	// answered with a stream that stands open — the hub's posting is done, its worker waits for the
+	// answer — and the ninth is answered at once.
+	hold := func(w http.ResponseWriter, id string) {
+		if strings.Contains(id, "-n9-") {
+			searchOf([]string{fanHit("x")}, "")(w, id)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progress\":1}}\n\n")
+		w.(http.Flusher).Flush()
+		<-release
+		_, _ = fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"as text\"}],\"structuredContent\":{\"mode\":\"hybrid\",\"hits\":[%s]}}}\n\n", id, fanHit("x"))
+	}
+	work.answerCall, home.answerCall = hold, hold
+	s := startHub(t, nil, work.server("work"), home.server("home"))
+	t.Cleanup(func() { once.Do(func() { close(release) }) }) // after the hub ended, before the spokes close
+	for i := 1; i <= 8; i++ {
+		s.say(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`, i))
+	}
+	// Eight places are held — a request a place, over both servers — and the rest of the sixteen wait.
+	asked := func() int { return len(work.callsOf("tools/call")) + len(home.callsOf("tools/call")) }
+	require.Eventually(t, func() bool { return asked() == 8 }, 10*time.Second, 5*time.Millisecond, "eight requests in flight")
+	for i := 1; i <= 8; i++ {
+		s.say(fmt.Sprintf(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d}}`, i))
+	}
+	s.say(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	// The streams' notifications are carried as they came; an answer is the ninth's alone.
+	awaitAnswer := func() string {
+		t.Helper()
+		var answer string
+		require.Eventually(t, func() bool {
+			for _, line := range s.out.of() {
+				if strings.Contains(line, `"id":9,`) {
+					answer = line
+					return true
+				}
+			}
+			return false
+		}, 10*time.Second, 5*time.Millisecond, "the ninth is answered")
+		return answer
+	}
+	out, _, isError := fanned(t, awaitAnswer())
+	assert.False(t, isError)
+	assert.Len(t, out["hits"], 2, "the ninth is asked of both servers and answered")
+	// The eight are answered by the servers at last: no answer of theirs is written.
+	once.Do(func() { close(release) })
+	require.Eventually(t, func() bool { return asked() >= 10 }, 10*time.Second, 5*time.Millisecond, "the ninth's two, beside the eight held")
+	require.NoError(t, s.end())
+	responses := 0
+	for _, line := range s.out.of() {
+		if strings.Contains(line, `"result"`) || strings.Contains(line, `"error"`) {
+			responses++
+			assert.Contains(t, line, `"id":9,`)
+		}
+	}
+	assert.Equal(t, 1, responses, "the ninth's answer alone")
+}
+
+// fakeConn is a server's connection as a test drives it: what the hub wrote to it, and the
+// messages the test reads from it.
+type fakeConn struct {
+	written  chan *jsonrpc.Request
+	incoming chan jsonrpc.Message
+}
+
+func (c *fakeConn) Read(ctx context.Context) (jsonrpc.Message, error) {
+	select {
+	case m := <-c.incoming:
+		return m, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (c *fakeConn) Write(_ context.Context, msg jsonrpc.Message) error {
+	c.written <- msg.(*jsonrpc.Request)
+	return nil
+}
+
+func (*fakeConn) Close() error { return nil }
+
+// A call the client cancelled while its servers are silent: the notes are forgotten, and an answer
+// which comes after finds no waiter — it is written never, and not as an ordinary answer under
+// the id the hub made. An ordinary call read after it on the same connection is the proof that the
+// late answer was read past.
+func TestHubFanALateAnswerIsWrittenNever(t *testing.T) {
+	h := newHub(HubOptions{Servers: []HubServer{{Name: "work", Token: testBearer}, {Name: "home", Token: testBearer}}, Version: hubVersion})
+	work := &fakeConn{written: make(chan *jsonrpc.Request, 4), incoming: make(chan jsonrpc.Message, 4)}
+	home := &fakeConn{written: make(chan *jsonrpc.Request, 4), incoming: make(chan jsonrpc.Message, 4)}
+	h.peers[0].conn, h.peers[1].conn = work, home
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	outbound := make(chan []byte, 8)
+	go h.read(ctx, outbound, func(error) { cancel() })
+	admit := func(line string) (*jsonrpc.Request, context.Context, *flight) {
+		t.Helper()
+		msg, err := jsonrpc.DecodeMessage([]byte(line))
+		require.NoError(t, err)
+		callCtx, f := h.b.admit(ctx, msg)
+		return msg.(*jsonrpc.Request), callCtx, f
+	}
+	req, callCtx, _ := admit(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	plan, refusal := h.fanOf(req)
+	require.Nil(t, refusal)
+	go h.fan(ctx, callCtx, req, plan, outbound)
+	asked := map[*fakeConn]*jsonrpc.Request{}
+	for len(asked) < 2 {
+		select {
+		case r := <-work.written:
+			asked[work] = r
+		case r := <-home.written:
+			asked[home] = r
+		case <-time.After(10 * time.Second):
+			t.Fatal("both servers are asked")
+		}
+	}
+	h.b.cancelCall([]byte(`{"requestId":1}`))
+	require.Eventually(t, func() bool { h.fanMu.Lock(); defer h.fanMu.Unlock(); return len(h.fans) == 0 },
+		10*time.Second, 5*time.Millisecond, "the cancelled call's notes are forgotten")
+	for conn, r := range asked {
+		conn.incoming <- &jsonrpc.Response{ID: r.ID, Result: json.RawMessage(`{"content":[{"type":"text","text":"as text"}],"structuredContent":{"mode":"hybrid","hits":[{"path":"late"}]}}`)}
+	}
+	for _, tt := range []struct {
+		conn *fakeConn
+		name string
+		id   string
+	}{{work, "work", "7"}, {home, "home", "8"}} {
+		req, callCtx, f := admit(`{"jsonrpc":"2.0","id":` + tt.id + `,"method":"tools/call","params":{"name":"memory_whoami","arguments":{"server":"` + tt.name + `"}}}`)
+		require.NoError(t, h.call(ctx, callCtx, f, req, outbound))
+		written := <-tt.conn.written
+		tt.conn.incoming <- &jsonrpc.Response{ID: written.ID, Result: json.RawMessage(answerResult)}
+		select {
+		case line := <-outbound:
+			assert.Contains(t, string(line), `"id":`+tt.id, "the ordinary call is answered as it came")
+		case <-time.After(10 * time.Second):
+			t.Fatal("the ordinary call is answered")
+		}
+	}
+	assert.Empty(t, outbound, "the late answers are written never")
 }

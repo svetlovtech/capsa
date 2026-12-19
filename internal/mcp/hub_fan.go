@@ -113,10 +113,12 @@ type fanCall struct {
 	tool     string
 	names    []string
 	outbound chan<- []byte
-	// limit is the call's, when it named one: the one list is cut to it.
-	limit int
-	mu    sync.Mutex
-	rows  []fanAnswer
+	// limit is the call's, when it named one: the one list is cut to it. callCtx is the client's
+	// call's: its end is the client's cancellation.
+	limit   int
+	callCtx context.Context
+	mu      sync.Mutex
+	rows    []fanAnswer
 	// waits hands a server's answer to the goroutine that posted it; left counts the servers
 	// still to answer.
 	waits []chan fanAnswer
@@ -199,7 +201,7 @@ func (h *hub) maxBytes() int {
 func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanPlan, outbound chan<- []byte) {
 	tool, arguments := callOf(req)
 	fc := &fanCall{
-		h: h, id: req.ID, tool: tool, outbound: outbound, left: len(plan.peers),
+		h: h, id: req.ID, tool: tool, outbound: outbound, left: len(plan.peers), callCtx: callCtx,
 		rows: make([]fanAnswer, len(plan.peers)), waits: make([]chan fanAnswer, len(plan.peers)),
 		names: make([]string, len(plan.peers)),
 	}
@@ -259,10 +261,10 @@ func (fc *fanCall) ask(ctx, callCtx context.Context, i int, p *peer, posted *jso
 	select {
 	case fc.h.fanSem <- struct{}{}:
 	case <-ctx.Done():
-		fc.h.fanForget(key)
+		fc.leave(key, id, p)
 		return // the hub ends: no place is waited for
 	case <-callCtx.Done():
-		fc.h.fanForget(key)
+		fc.leave(key, id, p)
 		return // the client cancelled the call
 	}
 	defer func() { <-fc.h.fanSem }()
@@ -281,6 +283,9 @@ func (fc *fanCall) ask(ctx, callCtx context.Context, i int, p *peer, posted *jso
 		case a := <-fc.waits[i]:
 			fc.done(i, a)
 		case <-ctx.Done(): // the hub ends: what is in flight is dropped
+			fc.leave(key, id, p)
+		case <-callCtx.Done(): // the client cancelled the call: its answer is written never
+			fc.leave(key, id, p)
 		}
 		return
 	}
@@ -288,6 +293,7 @@ func (fc *fanCall) ask(ctx, callCtx context.Context, i int, p *peer, posted *jso
 	p.arrived(id)
 	fc.h.fanForget(key)
 	if ctx.Err() != nil || callCtx.Err() != nil {
+		fc.leave(key, id, p)
 		return // the hub ends, or the client cancelled this call: no answer is written
 	}
 	// The connection that failed a posting is ended, and the other calls posted on it go with it.
@@ -314,6 +320,22 @@ func failedAnswer(h *hub, p *peer, rep *reply, err error) fanAnswer {
 		return fanAnswer{hubText: unreachedText(p.server)}
 	}
 	return fanAnswer{hubText: endedCallText(p.server)}
+}
+
+// leave is a worker going without an answer — the hub ends, or the client cancelled the call: the
+// hub's note and the peer's are forgotten, so that an answer which comes later finds no waiter and
+// is written never, and the last to leave takes the cancelled call out of the flight. The place
+// was never the leaver's, or its defer gives it back.
+func (fc *fanCall) leave(key string, id jsonrpc.ID, p *peer) {
+	fc.h.fanForget(key)
+	p.arrived(id)
+	fc.mu.Lock()
+	fc.left--
+	last := fc.left == 0
+	fc.mu.Unlock()
+	if last && fc.callCtx.Err() != nil {
+		fc.h.b.answerArrived(fc.id)
+	}
 }
 
 // done keeps a server's answer; the last one composes the client's answer, unless the client
