@@ -82,7 +82,8 @@ server's pages followed until its list is whole.
   call, by its name: work, home») — and with several servers adds it to `required`, of every tool but
   `memory_search`: its `server` is described in its two forms and is not required — a search that names none asks
   every server ([§8](#8-several-servers-at-once)). `memory_whoami` and `memory_health` say in their description that
-  `all` is taken.
+  `all` is taken; `memory_changes` and `memory_list` say it in the description of their `server` — `all` asks every
+  server and answers one page ([§9](#9-a-page-across-servers)).
 - **With one server the catalog is the server's own**: `{"tools": […]}` with every tool exactly as the server
   listed it, no tool re-described and no `server` added.
 - A server that does not answer contributes nothing and is named nowhere; with one server that does not
@@ -96,8 +97,10 @@ server's pages followed until its list is whole.
   `instructions` — a short text naming every server of the file in its order and the rule of `server`.
 - `ping` — the hub's own.
 - The client's notifications are swallowed: no server is initialized by the hub (`/mcp` is stateless).
-- `events/*`, `resources/*`, `prompts/*`, `logging/*` and `completion/*` — `MethodNotFound` (-32601): not
-  built in the hub. A client that wants the Events extension connects to that server's `/mcp`.
+- `events/poll` is carried as a call is: to the server it names as `server` — taken out of its params before it
+  is posted — and with `server: "all"` answered as one page ([§9](#9-a-page-across-servers)).
+- `events/stream`, `events/list`, `resources/*`, `prompts/*`, `logging/*` and `completion/*` — `MethodNotFound`
+  (-32601): not built in the hub. A client that wants a stream connects to that server's `/mcp`.
 
 ## 6. The start, and `--check`
 
@@ -161,12 +164,54 @@ default. With one server `all` is that one, and the call is carried as every cal
   in the file's order — or `{server, error}` for one that failed; an entry the byte budget took is named under
   `dropped`. Asked of one server by name, both are carried as every call is.
 
-## 9. What is not built
+## 9. A page across servers
+
+Three calls answer a page, and each takes `server: "all"`: `memory_changes`, `memory_list` and `events/poll`. Every
+server is asked once and the hub answers **one page and one cursor**, which a client walks to its end. With one server
+`all` is that one, and the call is carried as every call is.
+
+- **The page is one.** Every row carries `server` beside its other keys, its bytes as the server sent them. The two
+  feeds — `memory_changes` and `events/poll` — are merged **by their stamps, the oldest first**; the listing **by its
+  own order, the concept's key ascending** across the servers asked; a tie by the file's order. The page is a prefix of
+  that order: the first rows that the call's page size and the hub's byte budget hold, whole rows from the end.
+- **The page's keys are a server's**, and each page carries `servers` — one entry a server asked, in the file's order:
+  `{server, rows, more, error?}` — `rows` how many of its rows the page keeps, `more` whether its walk goes on,
+  `error` the server's words, or the hub's, when it failed. `memory_changes` answers `changes` and `has_more`;
+  `memory_list` answers `concepts` and `next_cursor` alone, as a server does — present while more follows, absent at the
+  end; `events/poll` answers `events`, `cursor`, `hasMore`, `truncated` and `nextPollMs` — the last the largest any
+  server asked for, and `truncated` true when the page keeps fewer rows than the servers answered: they follow on the
+  next page.
+- **A page size named is a share a server.** When the call names its size (`limit`, `limit`, `maxEvents`) the hub sends
+  each server asked the size rounded up over the servers asked, so the whole pages stand near the call's size, and the
+  merged page is cut to the call's size. With none named nothing is narrowed: each server answers its own default, and
+  the budget's cut stands. The other arguments go to a server as they came, `server` taken out.
+- **The cursor is the hub's** — `next_cursor`, `cursor` for `events/poll`: opaque, the base64url of a JSON object, as a
+  server's is made. It names a position a server — the server's own `next_cursor` when every row it answered stands in
+  the page, the cursor the call sent it otherwise — and the page size the continuation sends it. **A continuation asks
+  only the servers that have more**, each from its own position; a server that has no more is not asked again, and a
+  server the cursor does not name — added to the file since — is not asked on it: a new call takes it in from the start.
+- **After a page a server is whole, cut or untouched.** Whole — every row it answered is in the page: asked again only
+  if it said more follows, from its own next. Cut — some of its rows are in the page and some stand past the cut: asked
+  again from the cursor the call sent it, with the rows this page kept as its page size. Untouched — it answered rows
+  and none reached the page: asked again from the cursor the call sent it, with the page size it was asked. **A row may
+  repeat once, after a cut; none is ever lost**, and the walk keeps the merged order — a reader that marks its place by
+  the last stamp is right.
+- **A failed server is never silent and never a walk's end.** One not reached, refusing the call or answering an
+  `isError` is its entry with its error ([§3](#3-the-routing)), and a continuation asks it again. The call is an
+  `isError` only when every server failed, its text naming each.
+- **The cursor is bound to its call.** The tool's name and the arguments a server's cursor binds — the listing's
+  filters, the feed's `bundle` and `path` — are in it. A cursor sent to another tool, with other arguments, or beside
+  an opening of its own (`since`, `since_time`, another `cursor`) is refused before any server is asked, never
+  reinterpreted. It is not signed: it grants nothing a token could not ask for itself.
+- **A budget that cannot hold the page's cursor** — the entry of every server with no row — refuses the call before
+  any server is asked, naming the setting.
+
+## 10. What is not built
 
 | Not built | Why |
 |---|---|
 | A stream of events (`events/stream`) | A stream is one server's; the hub swallows the client's notifications and initialises no server. Connect to that server's `/mcp` for the Events extension. |
-| A page across servers | A cursor is one server's: a federated search answers one list and no cursor — what is left out is asked of a server by name, with a larger `limit` or a narrower `query` ([§8](#8-several-servers-at-once)); a list that pages over several is a design of its own. |
+| A feed polled for what is new | The hub's cursor is a walk's: at the end of a walk none is answered, and a call that starts anew opens as a server's does — a baseline at the head for `events/poll`. A client that polls a feed for what is new asks the server by name. |
 | The hub behind a URL | A door others reach needs a token of its own and a say over who reaches what: that is a server, with its rights, not a client's process. |
 | A claim across servers | A lease is one server's: a task is claimed where it lives, and no lease spans two. |
 | A tool renamed by its server | The union is by name as the server lists it; the hub renames nothing. Two servers that list one name differently are described by the first, and a call to the second is sent as the first described it. |
