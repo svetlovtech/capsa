@@ -419,7 +419,7 @@ type Hit struct {
 	// a chunk with no vector and for one made before the model was kept.
 	// The vector itself is never read here.
 	EmbeddingModel string
-	// BodyHead is the body's first 1 024 runes as the row keeps it: what the service shows in place of a
+	// BodyHead is the body's first BodyHeadRunes runes as the row keeps it: what the service shows in place of a
 	// description the frontmatter has none of. It is content — never answered, never written, never a line of a
 	// log — and the service clears it before the row leaves.
 	BodyHead string `json:"-"`

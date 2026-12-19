@@ -11,12 +11,25 @@ import (
 // description of spaces is none — else the first line of prose of the body, by the one rule of okf.FirstProseLine.
 // The stand-in is shown and never written: the file keeps no description, and the linter's warning stands. Nothing
 // is shown for a body with no line of prose (a fence alone, headings alone, a table alone), for an empty body and
-// for a body whose first line of prose stands past the head the store carries with the row.
+// for a body whose first line of prose stands past the body's head. The head bounds every door alike — a read that
+// holds the whole body shows what a listing and a hit show.
 func shownDescription(desc, body string) string {
 	if strings.TrimSpace(desc) != "" {
 		return desc
 	}
-	return okf.FirstProseLine(body)
+	return okf.FirstProseLine(headOf(body))
+}
+
+// headOf is the body's head: its first store.BodyHeadRunes runes, the whole body when it is shorter.
+func headOf(body string) string {
+	n := 0
+	for i := range body {
+		if n == store.BodyHeadRunes {
+			return body[:i]
+		}
+		n++
+	}
+	return body
 }
 
 // shown is the row of a listing as a read answers it: its description shown, and its head cleared — the head is

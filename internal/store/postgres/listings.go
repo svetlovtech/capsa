@@ -125,7 +125,8 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 	}
 }
 
-// bodyHead is the body's head a row carries with it: its first 1 024 characters, as PostgreSQL counts them. The
+// bodyHead is the body's head a row carries with it: its first 1 024 characters — store.BodyHeadRunes, as PostgreSQL
+// counts them; the suite pins the two together. The
 // service shows the first line of prose among them in place of a description the frontmatter has none of. It is
 // content: it goes as far as the service, which clears it before the row leaves.
 const bodyHead = `COALESCE(left(c.data->>'body', 1024), '')`

@@ -20,7 +20,7 @@ import (
 // bodyHeadRows are the three bodies and the head each answers: a long one is cut, a short one is itself, an empty
 // one is nothing.
 var bodyHeadRows = map[string]struct{ body, head string }{
-	"a/long":  {strings.Repeat("ж", 2000), strings.Repeat("ж", 1024)},
+	"a/long":  {strings.Repeat("ж", 2000), strings.Repeat("ж", store.BodyHeadRunes)},
 	"b/short": {"A short body.", "A short body."},
 	"c/empty": {"", ""},
 }

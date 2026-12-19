@@ -91,7 +91,6 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 	identity := s.chunkIdentity()
 	for i := range st.hits {
 		h := &st.hits[i]
-		h.BodyHead = "" // the head is content: cleared before the row is ranked on
 		var search, cosine *float32
 		if sc, ok := st.before[keyOf(h)]; ok {
 			search = &sc
@@ -114,6 +113,7 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 			EmbeddingModel: h.EmbeddingModel,
 			Pending:        identity != "" && h.EmbeddingModel != identity,
 		})
+		h.BodyHead = "" // the head is content: cleared once its line of prose is shown
 	}
 	res.LowConfidence = lowConfidenceOf(st)
 	if st.similar {
