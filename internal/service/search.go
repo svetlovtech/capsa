@@ -146,6 +146,10 @@ type Hit struct {
 	Ord         int      `json:"-"`
 	Source      string   `json:"-"`
 	SearchScore *float32 `json:"-"`
+	// Cosine is the cosine the vector leg measured for the hit before the fusion or the lexical boost
+	// changed Score; nil when the vector leg did not place the hit. It is never in an answer: the mirror of a
+	// create reads it (service.NearOf).
+	Cosine *float32 `json:"-"`
 	// EmbeddingModel is the model recorded with the chunk's vector ("" for none recorded); Pending says
 	// it is not the configured identity's. The admin route's alone; the vector itself is read nowhere.
 	EmbeddingModel string `json:"-"`

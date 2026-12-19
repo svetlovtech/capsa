@@ -87,7 +87,7 @@ It becomes the bundle `kb` — all in one, mounted into the container. `pending_
 - `task_list` (`read`): lists a bundle's tasks.
 - `memory_grep` (`read`): a literal search.
 - `memory_whoami` (any token): its scopes.
-- `memory_store` (`write`): stores a concept; refuses a linter error.
+- `memory_store` (`write`): stores; warns of near-duplicates; refuses lint errors.
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.
 - `memory_restore` (`write`): back from the trash.
