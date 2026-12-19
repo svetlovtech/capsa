@@ -11,6 +11,7 @@ const (
 	ActionConceptDeprecate = "concept.deprecate"
 	ActionConceptDelete    = "concept.delete"
 	ActionConceptRestore   = "concept.restore"
+	ActionConceptPurge     = "concept.purge"
 
 	ActionTaskCreate   = "task.create"
 	ActionTaskClaim    = "task.claim"
@@ -67,6 +68,11 @@ const (
 // `concept.restore` is a concept brought back from the trash. The feed shows
 // it as it shows the delete: a client that took the delete away fetches the
 // concept again, and an export since a cursor writes its file.
+//
+// `concept.purge` is the worker's: a concept older than the trash's days is
+// deleted for good, with everything of it. It is not among them — the
+// delete's row said the change already — and the feed never shows it; the
+// audit log keeps the row.
 //
 // `bundle.migrate` is a base's move out of the home into a database of its
 // own. Its row stands in both logs under one number — the home's next — and
