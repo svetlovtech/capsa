@@ -865,11 +865,12 @@ export function FreshnessBlock() {
 }
 
 // growthWords is a document's reads in the list: the last closed week against the week before, the ratio to one
-// decimal at the most; «new this week» where the week before had none — a ratio against nothing is not a number —;
-// and where the week before was not recorded, the count and the words that say so. The last week is always five
-// reads or more, so the word is «reads».
+// decimal at the most; «new in the last closed week» where the week before had none — a ratio against
+// nothing is not a number —; and where the week before was not recorded, the count and the words that say so.
+// The interval named is the last closed week, never «this week»: the week still open is not measured. The
+// last week is always five reads or more, so the word is «reads».
 export function growthWords(r) {
-  if (r.new) return `${r.reads_last_week} reads, new this week`
+  if (r.new) return `${r.reads_last_week} reads, new in the last closed week`
   if (r.growth != null) return `${r.reads_last_week} reads against ${r.reads_week_before} (×${r.growth})`
   return `${r.reads_last_week} reads; the week before is not measured`
 }
@@ -900,7 +901,7 @@ export function Growing({ answer, error }) {
         </p>
       ) : rows.length === 0 ? (
         <p className="state" role="status">
-          No document was read five times this week.
+          No document was read five times in the last closed week.
         </p>
       ) : (
         <>
