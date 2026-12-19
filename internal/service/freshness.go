@@ -69,7 +69,7 @@ func (s *Service) Freshness(ctx context.Context, tok *store.Token, now time.Time
 	}
 	add(home)
 	if s.baseStores == nil {
-		return s.named(ctx, tok, byBase)
+		return s.named(ctx, byBase)
 	}
 	dbs, err := s.storesOfEveryBase(ctx, tok)
 	if err != nil {
@@ -98,11 +98,11 @@ func (s *Service) Freshness(ctx context.Context, tok *store.Token, now time.Time
 		}
 		batch.release()
 	}
-	return s.named(ctx, tok, byBase)
+	return s.named(ctx, byBase)
 }
 
 // named is the counts under the registry's names, as the route answers them.
-func (s *Service) named(ctx context.Context, tok *store.Token, byBase map[string]store.FreshnessCounts) (*FreshnessView, error) {
+func (s *Service) named(ctx context.Context, byBase map[string]store.FreshnessCounts) (*FreshnessView, error) {
 	names, err := s.namesOf(ctx, byBase)
 	if err != nil {
 		return nil, err
@@ -120,9 +120,9 @@ func (s *Service) namesOf(ctx context.Context, byBase map[string]store.Freshness
 		if err != nil {
 			return nil, fmt.Errorf("the registry: %w", err)
 		}
-		for _, b := range page {
-			if _, counted := byBase[b.ID]; counted {
-				out[b.ID] = b
+		for i := range page {
+			if _, counted := byBase[page[i].ID]; counted {
+				out[page[i].ID] = page[i]
 			}
 		}
 		if next == "" {
