@@ -286,7 +286,7 @@ func TestCatalogRatchet(t *testing.T) {
 	for tool, needs := range map[*gomcp.Tool][]string{
 		searchTool:     {"any language", "low_confidence"},
 		getTool:        {"trimmed", "offset=next_offset"},
-		putTool:        {"frontmatter", "new version", "answers near"},
+		putTool:        {"frontmatter", "new version", "answers its nearest concepts"},
 		changesTool:    {"since a cursor", "never content", "reads its log, wherever it lives"},
 		lintTool:       {"Changes nothing unless fix is apply"},
 		healthTool:     {"okf_lint", "changes nothing"},

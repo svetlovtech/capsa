@@ -104,9 +104,9 @@ var (
 	}
 	putTool = &gomcp.Tool{
 		Name: "memory_store",
-		Description: "Before a context is lost, store a concept as OKF (frontmatter, then markdown); " +
+		Description: "Before a context is lost, store a concept as OKF (frontmatter, markdown) to find later; " +
 			"items stores up to 16, all or nothing. " +
-			"A new path creates it and answers near, its nearest concepts: update one unless apart; changed content is a new version. " +
+			"A new path creates it and answers its nearest concepts: update one unless apart; changed content is a new version. " +
 			"A linter error refuses. Section edits: memory_edit.",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(putSchema),
