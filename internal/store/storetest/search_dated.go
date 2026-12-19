@@ -201,19 +201,31 @@ func runRangeSuite(t *testing.T, open DatedStore, b rangeBounds) {
 				require.NoError(t, err, "%s: %s", m.name, rng.name)
 				require.NotEmpty(t, hits, "%s: %s", m.name, rng.name)
 				// Both modes rank the litter in the order of its paths — the
-				// vectors by their distance, the words by their tie — and a
-				// path's two bundles by the older concept first.
+				// vectors by their distance, the words by their tie — and among
+				// rows at one score the bundle's slug first: the words answer a
+				// bundle's litter whole, a path's two bundles side by side only
+				// in the vectors, where their distances differ.
 				var want []string
-				for i := range concepts {
-					if b.keptBy(i, concepts, &rng.f) {
-						want = append(want, datedPath(i), datedPath(i))
+				if m.name == modeVector {
+					for i := range concepts {
+						if b.keptBy(i, concepts, &rng.f) {
+							want = append(want, datedPath(i), datedPath(i))
+						}
+					}
+				} else {
+					for range 2 {
+						for i := range concepts {
+							if b.keptBy(i, concepts, &rng.f) {
+								want = append(want, datedPath(i))
+							}
+						}
 					}
 				}
 				got := hitPaths(hits)
 				assert.Equal(t, want, got, "%s: %s: the kept concepts alone, in order", m.name, rng.name)
-				if b.ordered {
+				if b.ordered && m.name == modeVector {
 					for i := 0; i < len(hits)-1; i += 2 {
-						assert.Less(t, hits[i].ConceptID, hits[i+1].ConceptID, "%s: %s: a path's two bundles, the older concept first", m.name, rng.name)
+						assert.Less(t, hits[i].BundleSlug, hits[i+1].BundleSlug, "%s: %s: a path's two bundles, the bundle's slug first", m.name, rng.name)
 					}
 				}
 				narrowed, err := m.run(&rng.f, 1)
