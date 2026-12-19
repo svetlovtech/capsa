@@ -1425,6 +1425,23 @@ many more are not listed. With no document the block says «No document to measu
 no bar — a share of nothing is neither 0 nor 100. A refusal is one line — the API's `detail`
 with its status — and the block fails alone. A Task is not a document.
 
+**Growing fastest** is Pulse's fifth block, under the freshness: the documents
+read more in the last closed week than in the one before. It is measured, never
+counted on the page — a record of the weeks the worker makes stands behind every
+figure, and the block asks `GET /api/admin/pulse/growth` once when the page loads
+and again with «Refresh»; the blocks above stand as they were. A line names the two
+weeks — «Reads of the week of Mon 7 Dec against the week before; a document stands
+here from five reads» — and under it a row a document, in the route's order, twenty
+at the most: its name over its path, both one link to the document in Browse, the
+base's slug under them, and at the row's end the reads in words — «31 reads against
+12 (×2.6)»; «7 reads, new this week» where the week before had none, and no ratio
+is dressed against nothing; «6 reads; the week before is not measured» for the
+record's first weeks. Before two closed weeks stand the block says «Two closed
+weeks are needed»; ready with nothing, «No document was read five times this week».
+A refusal is one line — the API's `detail` with its status — and the block fails
+alone. The name's column gives way to a long path; the reads stay whole, and the
+page widens by nothing at 390.
+
 **The replay** (`/replay`, `/replay/<slug>`). Activity's third screen: `/admin/replay`
 is the gallery — every base a card with a still of its own galaxy, the whole card
 the way into its replay, the bases as a list under it — and `/admin/replay/<slug>`
