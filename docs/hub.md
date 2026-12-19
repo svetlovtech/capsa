@@ -133,9 +133,9 @@ default. With one server `all` is that one, and the call is carried as every cal
   `server` taken out. The hub posts a call again never.
 - **A search answers one list** — the search's own shape, which a client parses as before, with `mode: "federated"`
   and two differences. Every hit carries `server`. And `servers` holds one entry a server asked, in the file's order:
-  `{server, mode, hits, low_confidence, truncated, hits_dropped, has_more, fallback_reason?, fallback?, reranker?, error?}`
+  `{server, mode, hits, low_confidence, truncated?, hits_dropped?, fallback_reason?, fallback?, reranker?, error?}`
   — its own words as it sent them. `hits` is how many it answered, `hits_dropped` how many of its hits the one list
-  left out, `has_more` that its answer carried a cursor.
+  left out.
 - **The order is round-robin**: the first hit of each answering server in the file's order, then the second of each,
   and so on — each server's hits in the order it gave them. No score crosses a server: the models differ, and the hub
   ranks nothing and diversifies nothing.
@@ -144,8 +144,9 @@ default. With one server `all` is that one, and the call is carried as every cal
   hub's byte budget — `CAPSA_MCP_MAX_RESULT_BYTES`, read as a server reads it, 32 KiB by default: whole hits from the
   end. `truncated` is true then, and the top-level `hits_dropped` counts what the hub dropped.
 - `low_confidence` is true only when every answering server says so.
-- **One page, no cursor**: a federated search never answers `next_cursor`. A server with more says so in its entry
-  (`has_more`), and its next page is asked from that server by name.
+- **One list, no cursor**: a federated search never answers `next_cursor`, and a server's `memory_search` has none
+  to give. The one list is cut to the call's `limit` and to the hub's byte budget; what is left out is had by a
+  larger `limit` or a narrower `query`, asked of a server by name.
 - **Never a silent server**: one not reached, refusing the call or answering an `isError` is an entry with its error —
   the server's words, or the hub's («not carried», or the outcome unknown: the same two a one-server call answers,
   [§3](#3-the-routing)). One server failing does not fail the call; the call is an `isError` only when every server
@@ -159,7 +160,7 @@ default. With one server `all` is that one, and the call is carried as every cal
 | Not built | Why |
 |---|---|
 | A stream of events (`events/stream`) | A stream is one server's; the hub swallows the client's notifications and initialises no server. Connect to that server's `/mcp` for the Events extension. |
-| A page across servers | A cursor is one server's: a federated search answers one page and no cursor — a server with more is asked for it by name ([§8](#8-several-servers-at-once)); a list that pages over several is a design of its own. |
+| A page across servers | A cursor is one server's: a federated search answers one list and no cursor — what is left out is asked of a server by name, with a larger `limit` or a narrower `query` ([§8](#8-several-servers-at-once)); a list that pages over several is a design of its own. |
 | The hub behind a URL | A door others reach needs a token of its own and a say over who reaches what: that is a server, with its rights, not a client's process. |
 | A claim across servers | A lease is one server's: a task is claimed where it lives, and no lease spans two. |
 | A tool renamed by its server | The union is by name as the server lists it; the hub renames nothing. Two servers that list one name differently are described by the first, and a call to the second is sent as the first described it. |

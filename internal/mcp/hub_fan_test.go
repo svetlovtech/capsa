@@ -129,7 +129,8 @@ func TestHubSearchAsksEveryServer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
 			work.answerCall = searchOf([]string{fanHit("w1"), fanHit("w2")}, `,"low_confidence":false,"fallback_reason":"no embeddings provider"`)
-			home.answerCall = searchOf([]string{fanHit("h1"), fanHit("h2"), fanHit("h3")}, `,"low_confidence":true,"truncated":true,"hits_dropped":2,"reranker":"on","next_cursor":"page-2"`)
+			// home's answer carries a cursor: the hub reads nothing of it — a search has no next page.
+		home.answerCall = searchOf([]string{fanHit("h1"), fanHit("h2"), fanHit("h3")}, `,"low_confidence":true,"truncated":true,"hits_dropped":2,"reranker":"on","next_cursor":"page-2"`)
 			s := startHub(t, nil, work.server("work"), home.server("home"))
 			s.say(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_search","arguments":` + tt.arguments + `}}`)
 			got := s.out.await(t, 1)
@@ -145,9 +146,9 @@ func TestHubSearchAsksEveryServer(t *testing.T) {
 			assert.Equal(t, tt.limit, fanWalk(out))
 			byName := fanEntriesOf(t, out)
 			workWant := map[string]any{"server": "work", "mode": "hybrid", "hits": float64(2), "low_confidence": false,
-				"has_more": false, "fallback_reason": "no embeddings provider"}
+				"fallback_reason": "no embeddings provider"}
 			homeWant := map[string]any{"server": "home", "mode": "hybrid", "hits": float64(3), "low_confidence": true,
-				"has_more": true, "truncated": true, "reranker": "on"}
+				"truncated": true, "reranker": "on"}
 			for name, want := range map[string]map[string]any{"work": workWant, "home": homeWant} {
 				if tt.dropped[name] > 0 {
 					want["hits_dropped"] = tt.dropped[name] // what of ITS hits the one list left out; the server's own count is not carried
@@ -349,7 +350,7 @@ func TestHubFanCatalogAndInstructions(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	got := s.out.await(t, 2)
 	byID := answersByID(t, got, 2)
-	assert.Contains(t, byID["1"], "A search that names no server asks every server and answers one list — each hit names its server; the next page of a server is asked from it by name.")
+	assert.Contains(t, byID["1"], "A search that names no server asks every server and answers one list — each hit names its server; the list is cut to the call's `limit` and to the hub's byte budget, and what is left out is had by a larger `limit` or a narrower `query`, asked of a server by name.")
 	tools := catalogOf(t, byID["2"])
 	byName := map[string]catalogued{}
 	for _, tool := range tools {

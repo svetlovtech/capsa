@@ -389,7 +389,6 @@ type serverSearch struct {
 	FallbackReason string           `json:"fallback_reason"`
 	Fallback       string           `json:"fallback"`
 	Reranker       string           `json:"reranker"`
-	NextCursor     json.RawMessage  `json:"next_cursor"`
 }
 
 // fanServer is one server's entry in a federated search's answer: what it answered in its own
@@ -401,7 +400,6 @@ type fanServer struct {
 	LowConfidence  bool   `json:"low_confidence"`
 	Truncated      bool   `json:"truncated,omitempty"`
 	HitsDropped    int    `json:"hits_dropped,omitempty"`
-	HasMore        bool   `json:"has_more"`
 	FallbackReason string `json:"fallback_reason,omitempty"`
 	Fallback       string `json:"fallback,omitempty"`
 	Reranker       string `json:"reranker,omitempty"`
@@ -409,7 +407,8 @@ type fanServer struct {
 }
 
 // fanSearch is a federated search's answer: the search's own shape with `server` on every hit and
-// an entry a server. No cursor: a server with more says so in its entry.
+// an entry a server. No cursor: the one list is cut to the call's limit and to the hub's budget,
+// and what is left out is had by a larger limit or a narrower query, asked of a server by name.
 type fanSearch struct {
 	Mode          string           `json:"mode"`
 	Hits          []map[string]any `json:"hits"`
@@ -438,7 +437,7 @@ func (fc *fanCall) search() (*fanSearch, bool) {
 			e.Error = "the server answered what is not a search"
 		default:
 			e.Mode, e.LowConfidence, e.Truncated = s.Mode, s.LowConfidence, s.Truncated
-			e.Hits, e.HasMore = len(s.Hits), hasCursor(s.NextCursor)
+			e.Hits = len(s.Hits)
 			e.FallbackReason, e.Fallback, e.Reranker = s.FallbackReason, s.Fallback, s.Reranker
 			lists[i] = s.Hits
 			answering++
@@ -528,9 +527,4 @@ func (fc *fanCall) entries() (*fanEntries, bool) {
 		return out
 	}
 	return build(fitRowsTo(fc.h.maxBytes(), rows, build)).(*fanEntries), live == 0
-}
-
-// hasCursor: the server's answer carried a cursor — it has a next page, asked of it by name.
-func hasCursor(raw json.RawMessage) bool {
-	return len(raw) > 0 && string(raw) != "null" && string(raw) != `""`
 }

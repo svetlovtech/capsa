@@ -539,7 +539,7 @@ func (h *hub) initialised(params json.RawMessage) json.RawMessage {
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]bool{"listChanged": false}},
 		"serverInfo":      map[string]string{"name": hubServerName, "version": h.version},
-		"instructions": fmt.Sprintf("capsa hub is one door to %d capsa servers, in this order: %s. A call to a tool names its server in the argument `server`, and reaches that server alone. tools/list is the union of their catalogs: a tool is described by the first server that lists it. A server that does not answer a call answers an error naming itself; the next call tries again. A search that names no server asks every server and answers one list — each hit names its server; the next page of a server is asked from it by name.",
+		"instructions": fmt.Sprintf("capsa hub is one door to %d capsa servers, in this order: %s. A call to a tool names its server in the argument `server`, and reaches that server alone. tools/list is the union of their catalogs: a tool is described by the first server that lists it. A server that does not answer a call answers an error naming itself; the next call tries again. A search that names no server asks every server and answers one list — each hit names its server; the list is cut to the call's `limit` and to the hub's byte budget, and what is left out is had by a larger `limit` or a narrower `query`, asked of a server by name.",
 			len(h.peers), strings.Join(h.names(), ", ")),
 	})
 	return result
