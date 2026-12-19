@@ -1388,7 +1388,30 @@ all — three closed until a keyboard opens them. What it leaves out: a write th
 changed nothing, a kind the feed does not carry, an import's concepts (an import
 is one `bundle.import` row), and a lone hour of searches, which draws no line.
 
-**Freshness** is Pulse's third block, under the two: what share of the documents
+**Days that stand out** is Pulse's third block, under the two sections that carry
+its marks: the last week's days whose writes, or whose empty answers, stand out
+against the four weeks before. The rule is arithmetic and nothing else — a day
+stands out when its count is at least 5 and more than 3 times the mean of the same
+weekday in the four weeks before it (a week against the mean of the four before:
+the week is the rhythm of a team's work, and four weeks make a mean one busy week
+cannot carry alone); with a mean of 0 the day stands out as «none the four weeks
+before». No score, no probability and no rate is computed, named or claimed: a
+count, a mean and the ratio, to one decimal. The block asks
+`GET /api/admin/pulse?days=35` once more when the page loads and again with
+«Refresh» — four whole weeks and the week they judge; the page's own listings and
+their window are kept as they are, and no route and no statement changes. Only the
+last seven days are judged, the newest first; a window shorter than 35 days judges
+nothing, and a listing the walk cut is not judged and says so. The words are a
+`role="status"` line a series: «Writes — Thu 17 Dec: 312 against a mean of 41
+(7.6×)», «Misses — Fri 18 Dec: 44, none the four weeks before»; with nothing
+standing out, «No day stands out against the four weeks before»; with a window too
+short, «Four weeks before are needed to judge a week». A day that stands out
+carries a ring on its cell in the timeline (`pulse-ring`) and a tick on its point
+in the day lines (`pulse-mark`), in a surface's muted ink — no colour of good or
+bad, as the trends' lines rule; the marks are `aria-hidden`, and the block's lines
+are their text. A refusal is one line in the block, and the rest of the page stands.
+
+**Freshness** is Pulse's fourth block, under the three: what share of the documents
 stand past their `stale_after`. It is measured, never counted on the page — the block asks
 `GET /api/admin/pulse/freshness` once when the page loads, and again with «Refresh»; the two
 listings above stand as they were. The share stands as a percentage beside its words («9% —

@@ -286,6 +286,14 @@ findings.
 nothing unless `fix` is `apply`. It is not marked read-only: a host that
 auto-approved reads would store fixes without asking.
 
+`memory_store` is the write that refuses: before anything is written it
+lints the content as it would be stored, by the rules of one file, and an
+error — `OKF-E…`, non-conformance alone — stores nothing and leaves no audit
+row; the answer names the path, the count and the findings, each its id, its
+line and its sentence ([docs/mcp.md](mcp.md) §6). A warning and an info are
+counted in the answer's `lint` and cost the write nothing. `memory_edit`, the
+tasks' writes, the admin routes and `capsa import` answer as they did.
+
 | parameter | | |
 |---|---|---|
 | `bundle` | string | a stored bundle: lint it |

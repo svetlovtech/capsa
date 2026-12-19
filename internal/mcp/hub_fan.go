@@ -297,7 +297,7 @@ func (fc *fanCall) ask(ctx, callCtx context.Context, i int, p *peer, posted *jso
 		return // the hub ends, or the client cancelled this call: no answer is written
 	}
 	// The connection that failed a posting is ended, and the other calls posted on it go with it.
-	fc.h.ended(p, p.renew(conn), fc.outbound)
+	fc.h.ended(ctx, p, p.renew(conn), fc.outbound)
 	fc.done(i, failedAnswer(fc.h, p, rep, err))
 }
 

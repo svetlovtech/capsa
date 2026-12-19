@@ -104,10 +104,10 @@ var (
 	}
 	putTool = &gomcp.Tool{
 		Name: "memory_store",
-		Description: "Before a context is lost, store a concept as OKF (frontmatter, then markdown) to find later; " +
+		Description: "Before a context is lost, store a concept as OKF (frontmatter, markdown) to find later; " +
 			"items stores up to 16, all or nothing. " +
-			"A new path creates it and answers near, its nearest concepts: update one unless apart; changed content is a new version. " +
-			"Section edits: memory_edit.",
+			"A new path creates it and answers its nearest concepts: update one unless apart; changed content is a new version. " +
+			"A linter error refuses. Section edits: memory_edit.",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(putSchema),
 	}
@@ -1724,6 +1724,9 @@ func (s *Server) putOne(ctx context.Context, tok *store.Token, in *putInput) (*g
 	if err != nil {
 		return invalid("memory_store", "%v", err), out, nil
 	}
+	if errs := s.lintErrors(in.Path, in.Content); len(errs) > 0 {
+		return s.lintRefusal(service.NormalizePath(in.Path), errs, 0, 0), out, nil
+	}
 	v, created, err := s.svc.PutConcept(ctx, tok, in.Bundle, in.Path, in.Content, opts...)
 	if err != nil {
 		return orFail(s.missingVersion(ctx, in, err), "memory_store", s.conflict(in.Path, err)), out, nil
@@ -1737,12 +1740,17 @@ func (s *Server) putOne(ctx context.Context, tok *store.Token, in *putInput) (*g
 // and its path, and words its reason as the single write words the same one: never a content.
 func (s *Server) putMany(ctx context.Context, tok *store.Token, in *putInput) (*gomcp.CallToolResult, putOutput, error) {
 	var out putOutput
+	var where string // the first item the linter refuses, as itemRefusal words an item
 	switch {
 	case in.Path != "" || in.Content != "" || in.ExpectedVersion != nil:
 		return invalid("memory_store", "items takes the list alone: a concept's path, content and expected_version go in its item"), out, nil
 	case len(in.Items) == 0 || len(in.Items) > maxStoreItems:
 		return invalid("memory_store", "items takes 1 to %d concepts, not %d", maxStoreItems, len(in.Items)), out, nil
 	}
+	// The first item the linter answers with an error refuses the list; the errors of the items after it
+	// are counted in the refusal and never printed.
+	var firstErrs []okf.Finding
+	elsewhere, elsewhereN := 0, 0
 	list := make([]service.ConceptWrite, 0, len(in.Items))
 	for i := range in.Items {
 		it := &in.Items[i]
@@ -1750,7 +1758,18 @@ func (s *Server) putMany(ctx context.Context, tok *store.Token, in *putInput) (*
 		if err != nil {
 			return invalid("memory_store", "item %d of %d (%s): %v", i+1, len(in.Items), it.Path, err), out, nil
 		}
+		if errs := s.lintErrors(it.Path, it.Content); len(errs) > 0 {
+			if firstErrs == nil {
+				firstErrs = errs
+				where = fmt.Sprintf("item %d of %d (%s)", i+1, len(in.Items), service.NormalizePath(it.Path))
+			} else {
+				elsewhere, elsewhereN = elsewhere+len(errs), elsewhereN+1
+			}
+		}
 		list = append(list, service.ConceptWrite{Path: it.Path, Content: it.Content, Opts: opts})
+	}
+	if firstErrs != nil {
+		return s.lintRefusal(where, firstErrs, elsewhere, elsewhereN), out, nil
 	}
 	views, err := s.svc.PutConcepts(ctx, tok, in.Bundle, list)
 	if err != nil {
@@ -2151,4 +2170,61 @@ func (s *Server) lintCounts(v *service.ConceptView) *service.LintCounts {
 		return nil
 	}
 	return &c
+}
+
+// lintErrors is what the linter refuses a write for: the findings of the severity error in a content as it
+// would be stored, by the rules of one file — read as the counts of a stored write read them. Nil when
+// there is none: a warning and an info cost a write nothing.
+func (s *Server) lintErrors(path, content string) []okf.Finding {
+	var errs []okf.Finding
+	for _, f := range s.svc.LintContent(path, content, okf.LintOptions{}) {
+		if f.Severity == okf.SeverityError {
+			errs = append(errs, f)
+		}
+	}
+	return errs
+}
+
+// lintRefusal is the answer to a content the linter answers with an error: nothing is written. where is
+// the path, or an item of a list as itemRefusal words one. The text says the count of the errors, then
+// the findings — each its id, its line and its sentence — as many as the byte budget holds; the rest are
+// counted, with the errors the list's other items carry (elsewhere in elsewhereN items), which are
+// never printed. A sentence is the linter's own: it may name a key or a heading, never the content.
+func (s *Server) lintRefusal(where string, findings []okf.Finding, elsewhere, elsewhereN int) *gomcp.CallToolResult {
+	answer := func(shown []okf.Finding) *gomcp.CallToolResult {
+		text := fmt.Sprintf("%s: %d error%s of the linter, nothing stored", where, len(findings), plural(len(findings)))
+		if parts := findingLines(shown); len(parts) > 0 {
+			text += ": " + strings.Join(parts, "; ")
+		}
+		if more := len(findings) - len(shown); more > 0 {
+			text += fmt.Sprintf(" (and %d more)", more)
+		}
+		if elsewhere > 0 {
+			text += fmt.Sprintf("; %d error%s in %d other item%s, not printed", elsewhere, plural(elsewhere), elsewhereN, plural(elsewhereN))
+		}
+		return invalid("memory_store", "%s", text)
+	}
+	return answer(fitRows(s, findings, func(rows []okf.Finding) any { return answer(rows) }))
+}
+
+// findingLines is the findings as a refusal prints them: the rule's id, its line (the file as a whole
+// has none), and its sentence.
+func findingLines(findings []okf.Finding) []string {
+	lines := make([]string, 0, len(findings))
+	for _, f := range findings {
+		line := f.Rule
+		if f.Line > 0 {
+			line += fmt.Sprintf(" line %d", f.Line)
+		}
+		lines = append(lines, line+": "+f.Message)
+	}
+	return lines
+}
+
+// plural is "" for one and "s" for any other count.
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
