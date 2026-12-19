@@ -96,6 +96,8 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 	had := opened()
 	for args, want := range map[string]string{
 		`{"bundle":"ops","path":"notes/a","paths":["notes/b"]}`:                            "paths stands for path",
+		`{"bundle":"ops","paths":["notes/b"],"section":"A"}`:                               "section is asked with path alone",
+		`{"bundle":"ops","paths":["notes/b"],"section":"A","outline":true}`:                "section is asked with path alone",
 		`{"bundle":"ops","path":"notes/a","section":"A","sections":["A"]}`:                 "sections stands for section",
 		`{"bundle":"ops","paths":["notes/b"],"sections":["A"]}`:                            "one at a time",
 		`{"bundle":"ops","paths":["notes/a"],"offset":1}`:                                  "offset and limit are the window of one document",

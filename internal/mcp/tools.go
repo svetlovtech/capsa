@@ -1017,7 +1017,8 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 }
 
 // listRefused is the answer to the arguments of a list the schema could not refuse: paths with path,
-// sections with section, the two lists together, offset or limit with either, sections without a path,
+// paths with section, sections with section, the two lists together, offset or limit with either, sections
+// without a path,
 // a call that names no document — neither path nor paths, an empty path among them, refused before
 // any read —, a list over its bound, an empty list and an empty or blank name in one. Nil when the
 // arguments stand.
@@ -1025,6 +1026,8 @@ func (in *getInput) listRefused() *gomcp.CallToolResult {
 	switch {
 	case len(in.Paths) > 0 && in.Path != "":
 		return invalid("memory_get", "paths stands for path: ask the one or the other")
+	case len(in.Paths) > 0 && in.Section != "":
+		return invalid("memory_get", "section is asked with path alone: paths answer whole documents; sections of one document are asked with sections")
 	case len(in.Sections) > 0 && in.Section != "":
 		return invalid("memory_get", "sections stands for section: ask the one or the other")
 	case len(in.Paths) > 0 && len(in.Sections) > 0:
