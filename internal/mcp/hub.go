@@ -249,8 +249,8 @@ func (p *peer) take() sdkConn {
 
 // start asks each server once, in parallel, before stdin is read: a server that does not answer, or
 // that refuses its token, is one line on stderr — the variable named, never its value — and the hub
-// goes on with the servers that answered. None answered is an error. The ping's connection is kept
-// by a server that answered alone: any other is ended, and its next call makes one of its own.
+// goes on with the servers that answered. None answered is an error. A server whose ping answered
+// keeps the ping's connection; any other's is ended, and its next call makes one of its own.
 func (h *hub) start(ctx context.Context) error {
 	var live atomic.Int32
 	var wg sync.WaitGroup
@@ -267,11 +267,11 @@ func (h *hub) start(ctx context.Context) error {
 				h.logger.Warn("a server of the hub did not answer a ping: its calls answer an error naming it until it does",
 					"server", p.server.Name)
 			}
-			// The ping's connection is kept by a server that answered alone. Any other is ended
-			// here: the library fails a connection whose request it refused and keeps the failure,
-			// and a write on it returns that failure and sends nothing. No reader runs yet to
-			// renew it, so the first call would be posted on it and answer «outcome unknown» where
-			// nothing left; the next call makes a connection of its own.
+			// A server whose ping answered keeps its connection. Any other is ended here: the
+			// library fails a connection whose request it refused and keeps the failure, and a write on
+			// it returns that failure and sends nothing. No reader runs yet to renew it, so the first
+			// call would be posted on it and answer «outcome unknown» where nothing left; the next call
+			// makes a connection of its own.
 			p.renew(p.conn)
 		})
 	}

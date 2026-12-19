@@ -104,8 +104,8 @@ server's pages followed until its list is whole.
 Before the first byte of stdin is read, one `ping` asks each server, in parallel, whether it is there and its
 token is active. A server not reached, or refusing its token: one line on stderr naming the server — and for a
 refused token the variable `token_env` names, never its value. **The hub goes on with the servers that
-answered; none answered is exit 1.** The ping's connection is kept by a server that answered alone: any other is
-ended at the start, and its next call makes a connection of its own — nothing is posted on one the client
+answered; none answered is exit 1.** A server whose ping answered keeps the ping's connection; any other's is ended
+at the start, and its next call makes a connection of its own — nothing is posted on a connection the client
 library failed.
 
 `capsa hub --check` makes the same probes and reads no stdin: one JSON object a server on stdout, in the
