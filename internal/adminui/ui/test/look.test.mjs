@@ -229,6 +229,33 @@ test('a path in the review breaks between its segments alone: a segment is one l
   assert.doesNotMatch(jsx, /setMarkError\(\{ status: 409/)
 })
 
+test('a document of «Growing fastest» keeps its path and its slug: the path breaks between its segments alone — under a name and as the name of a document without one —, a segment scrolls inside its box, and the base’s slug never breaks', () => {
+  const css = source('pulse.css')
+  const jsx = source('pulse.jsx')
+  // A path is drawn as its segments in both places: under a title, and as the name where there is none — the class
+  // `is-path` is on that name alone, and a title keeps a name that wraps inside its words.
+  assert.match(jsx, /const pathSegments = \(p\) =>\s+String\(p \|\| ''\)\s+\.split\('\/'\)\s+\.map\(\(seg, i\) => \(\s+<Fragment key=\{i\}>\s+\{i > 0 && '\/'\}\s+<span className="pulse-seg">\{seg\}<\/span>/, 'the slash stands between the boxes, so a break is after it')
+  assert.match(jsx, /<span className=\{r\.title \? 'pulse-doc-name' : 'pulse-doc-name is-path'\}>\s+\{r\.title \|\| pathSegments\(r\.path\)\}/, 'a document without a title is named by its path as its segments')
+  assert.match(jsx, /\{r\.title && <span className="mono pulse-doc-path">\{pathSegments\(r\.path\)\}<\/span>\}/, 'and under a title the path is its segments')
+  assert.doesNotMatch(jsx, /\{r\.path\}/, 'no path of a document is drawn as one text')
+  // The path wraps nothing inside a segment, in both places; a title still does.
+  assert.match(rule(css, '.pulse-doc-name'), /overflow-wrap: break-word/)
+  assert.match(css, /\.pulse-doc-name\.is-path,\n\.pulse-doc-path \{\n  overflow-wrap: normal;\n  word-break: normal;\n\}/)
+  const seg = rule(css, '.pulse-seg')
+  assert.match(seg, /display: inline-block/, 'a segment is a box')
+  assert.match(seg, /max-width: 100%/)
+  assert.match(seg, /overflow-x: auto/, 'a wide one scrolls inside its box')
+  assert.match(seg, /white-space: nowrap/, 'and nothing breaks inside it')
+  assert.match(seg, /text-decoration: inherit/, 'the link’s underline reaches its segments')
+  // The base’s slug is an identifier: one line, contained, in no rule that wraps a word.
+  const slug = rule(css, '.pulse-doc-base')
+  assert.match(slug, /white-space: nowrap/)
+  assert.match(slug, /max-width: 100%/)
+  assert.match(slug, /overflow-x: auto/)
+  assert.doesNotMatch(slug, /overflow-wrap/)
+  assert.doesNotMatch(css, /\.pulse-doc-path,\n\.pulse-doc-base/, 'the slug stands in no rule it shares with a path')
+})
+
 test('a card of the gallery is asked for when the session is given its base while the card is in view: the grant is in what re-runs the watch, and it is read before every read', () => {
   const jsx = source('gallery.jsx')
   const head = 'useEffect(() => watch(canvas.current, card.slug, index), '

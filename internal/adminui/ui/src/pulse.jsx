@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
@@ -875,6 +875,19 @@ export function growthWords(r) {
   return `${r.reads_last_week} reads; the week before is not measured`
 }
 
+// pathSegments draws a document's path as its segments, as the Journal and Home draw one (DESIGN.md: a path breaks
+// between its segments and never inside one): each segment a box of its own (`.pulse-seg`), the slash between them
+// a text node — the place a line may break. A segment wider than the row's column scrolls inside its box.
+const pathSegments = (p) =>
+  String(p || '')
+    .split('/')
+    .map((seg, i) => (
+      <Fragment key={i}>
+        {i > 0 && '/'}
+        <span className="pulse-seg">{seg}</span>
+      </Fragment>
+    ))
+
 // Growing is the block «Growing fastest»: the documents read more in the last closed week than in the one before,
 // measured from the record of the weeks the server keeps (GET /api/admin/pulse/growth) — the rows in the route's
 // order, a name over its path as one link to the document in Browse, the bundle's slug, and the reads in words. A
@@ -913,8 +926,10 @@ export function Growing({ answer, error }) {
             {rows.map((r) => (
               <li key={r.bundle + '/' + r.path} className="pulse-growing-row">
                 <Link to={browseTo(r.bundle, r.path)} className="pulse-doc">
-                  <span className="pulse-doc-name">{r.title || r.path}</span>
-                  {r.title && <span className="mono pulse-doc-path">{r.path}</span>}
+                  <span className={r.title ? 'pulse-doc-name' : 'pulse-doc-name is-path'}>
+                    {r.title || pathSegments(r.path)}
+                  </span>
+                  {r.title && <span className="mono pulse-doc-path">{pathSegments(r.path)}</span>}
                   <span className="pulse-doc-base">{r.bundle}</span>
                 </Link>
                 <span className="num pulse-doc-reads">{growthWords(r)}</span>
