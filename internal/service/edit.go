@@ -630,7 +630,9 @@ func keyLine(front okf.Frontmatter, key string) (at, end int, indent string, err
 
 // pairEnd is where the value of the pair i ends: the line before the next pair's key node, or the end of the
 // block, without the lines that end it (precedesNextKey) — they are the next key's own and stay. No pair (i
-// below zero) ends at the block's first line.
+// below zero) ends at the block's first line. The document's end ends the last pair's span wherever a comment
+// stands after it: a line indented deeper after `...` is no line of the value, though the trim from the end
+// stops at such a line under a block scalar.
 func pairEnd(pairs []fmPair, lines []string, i int) int {
 	if i < 0 {
 		return 0
@@ -638,6 +640,8 @@ func pairEnd(pairs []fmPair, lines []string, i int) int {
 	end := len(lines)
 	if i+1 < len(pairs) {
 		end = pairs[i+1].line
+	} else if doc := documentEnd(lines, pairs[i].line+1); doc < end {
+		end = doc
 	}
 	root := rootIndent(lines)
 	for end > pairs[i].line+1 && precedesNextKey(lines[end-1], root, pairs[i].oneLine()) {

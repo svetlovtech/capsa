@@ -1930,6 +1930,15 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 	assert.Equal(t, [2]any{float64(3), true}, [2]any{r[keyVersion], r["changed"]})
 	assert.Equal(t, "---\ntype: How-to\n...\n---\n# End\n\nText.\n", now("runbooks/ended"))
 
+	// The document's end ends the span of a block scalar too: a comment indented deeper after it stays.
+	const after = "---\ntype: How-to\nx: |\n  old\n...\n  # keep\n---\n# End\n\nText.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/after","content":`+js(after)+`}`)
+	r = e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/after","clear":"x"}`)
+	assert.Equal(t, [2]any{"x", true}, [2]any{r["key"], r["changed"]})
+	assert.Equal(t, "---\ntype: How-to\n...\n  # keep\n---\n# End\n\nText.\n", now("runbooks/after"))
+	e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/after","set":{"x":"new"}}`)
+	assert.Equal(t, "---\ntype: How-to\nx: new\n...\n  # keep\n---\n# End\n\nText.\n", now("runbooks/after"), "an absent key lands above the document's end")
+
 	// The five operations answer as before: no key stands in their answer.
 	r = edit(`"section":"Backup","content":"Take two backups first."`)
 	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(5), "changed": true, "op": "replace"}, r)

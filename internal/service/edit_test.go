@@ -1057,6 +1057,10 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 			"---\ntype: Note\n  # keep me\nb: two\n" + body, ""},
 		{"a value that is an alias does not read alone", "type: Note\nowner: &g team\nx: old\n", &Edit{Set: one("x", "*g")},
 			"", `setting "x" would not read as written`},
+		{"the document's end with a deeper comment after it: a set", "type: Note\nx: |\n  old\n...\n  # keep\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n...\n  # keep\n" + body, ""},
+		{"the document's end with a deeper comment after it: a clear", "type: Note\nx: |\n  old\n...\n  # keep\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n...\n  # keep\n" + body, ""},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1163,6 +1167,8 @@ func TestKeyLine(t *testing.T) {
 	assert.Equal(t, -1, got([]string{"title : a\n", "x: 1\n"}, "title")[0], "a space before the colon is not the plain form")
 	assert.Equal(t, -1, got([]string{"x:y: keep\n"}, "x")[0], "no line of the key")
 	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"a: 1\n", "...\n"}, "a"), "the document's end is no line of the key's value")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: |\n", "  old\n", "...\n", "  # keep\n"}, "x"),
+		"the document's end ends the span of a block scalar too: a comment indented deeper after it is no line of the key's")
 	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: old\n", "?\n", "  owner\n", ": team\n"}, "x"), "the next pair's ? is the next pair's")
 	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"a: one\n", "  # keep me\n", "b: two\n"}, "a"), "a comment under a plain scalar ends the span wherever it is indented")
 	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "a: |\n", "  # keep me\n", "b: two\n"}, "a"), "a block scalar's deeper lines are its own")
