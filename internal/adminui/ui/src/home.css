@@ -74,6 +74,14 @@
 .today-held { color: var(--color-fg); background: var(--color-surface); border-radius: 6px; padding: 3px 8px; font-weight: 570 }
 .today-state .when { font: inherit }
 .today-unread { color: var(--color-warning); overflow-wrap: anywhere }
+/* The cards under the open work: a document's day, the count by bundle and a card's caption. */
+.today-documents li { grid-template-columns: minmax(0, 1fr) auto }
+.today-day { color: var(--color-muted); font: var(--type-body) var(--font-body); white-space: nowrap }
+.today-by-bundle { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: var(--type-body); color: var(--color-muted) }
+.today-by-bundle a { color: var(--color-fg); text-decoration: none; font-weight: 570 }
+.today-by-bundle a:hover { text-decoration: underline }
+.today-by-bundle .num, .today-counts .num { font-variant-numeric: tabular-nums }
+.today-caption { font-size: var(--type-label) }
 .workspace-guide { margin-top: 24px; color: var(--color-muted) }
 .workspace-guide summary { cursor: pointer; min-height: 40px; font-weight: 550 }
 .workspace-guide .contents { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)) }

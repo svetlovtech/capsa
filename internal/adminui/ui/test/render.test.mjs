@@ -49,6 +49,7 @@ import { Shell } from '../../src/shell.jsx'
 import BoardTable, { ViewControl } from '../../src/board-table.jsx'
 import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
+import { ExpiredLeasesCard, NewDocumentsCard, StaleCard } from '../../src/home-widgets.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { Row as JournalRow } from '../../src/journal.jsx'
 import { browseTo } from '../../src/reader.jsx'
@@ -63,6 +64,16 @@ import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
+}
+// A card under the open work, as Today draws it from a read's state; no effect runs.
+export function newDocuments(data, admin = true, error = null) {
+  return renderToString(createElement(NewDocumentsCard, { data, admin, error, again() {} })).replaceAll('<!-- -->', '')
+}
+export function expiredLeases(q) {
+  return renderToString(createElement(ExpiredLeasesCard, { q })).replaceAll('<!-- -->', '')
+}
+export function staleCard(q) {
+  return renderToString(createElement(StaleCard, { q })).replaceAll('<!-- -->', '')
 }
 // A row of the Journal, as the screen draws it; no effect runs.
 export function journalRow(row) {
@@ -929,4 +940,78 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(pane, /useFetch\(`\$\{apiBase\(slug\)\}\/(chunks|versions|version)\//)
   assert.doesNotMatch(pane, /api\.get\(`\$\{apiBase\(slug\)\}\/chunks\//)
   assert.match(pane, /\}, \[url, key, tick\]\)/)
+
+  // The cards under the open work (`home-widgets.jsx`), as Today draws them from a read's state — the
+  // words with data and without. The documents, tasks and bundles below are invented.
+  // New documents: nothing written in the week; the count, the count by bundle and the rows, each a way to its concept — the
+  // title, or the path when the file has none; a session without the admin scope, which is never asked; a failure.
+  const recent = { days: 7, concepts: 9, by_bundle: [{ bundle: 'notes', concepts: 7 }, { bundle: 'ops', concepts: 2 }], newest: [
+    { bundle: 'notes', path: 'notes/proofs', title: 'The proofs', created_at: '2026-12-18T10:00:00Z' },
+    { bundle: 'ops', path: 'ops/roll', title: '', created_at: '2026-12-17T10:00:00Z' },
+  ] }
+  const nothingNew = bundle.newDocuments({ ...recent, concepts: 0, by_bundle: [], newest: [] })
+  assert.match(nothingNew, /<h2 id="today-new">New documents<\/h2>/)
+  assert.match(nothingNew, /<p class="muted">Nothing was first written in the last 7 days\.<\/p>/)
+  assert.doesNotMatch(nothingNew, /today-documents|class="num"|today-by-bundle/)
+  const someNew = bundle.newDocuments(recent)
+  assert.match(someNew, /<p class="today-counts"><span class="num">9<\/span> first written in the last 7 days<\/p>/)
+  assert.match(someNew, /<a href="\/admin\/browse\/notes">notes<\/a> <span class="num">7<\/span><\/span><span><a href="\/admin\/browse\/ops">ops<\/a> <span class="num">2<\/span>/)
+  assert.match(someNew, /<a href="\/admin\/browse\/notes\/notes\/proofs">The proofs<\/a><small><span class="today-slug">notes<\/span> · notes\/proofs<\/small>/)
+  assert.match(someNew, /<a href="\/admin\/browse\/ops\/ops\/roll">ops\/roll<\/a><small><span class="today-slug">ops<\/span> · ops\/roll<\/small>/)
+  assert.equal((someNew.match(/<span class="today-day">[A-Z][a-z]{2} \d{1,2}<\/span>/g) ?? []).length, 2, 'the day of each row')
+  assert.doesNotMatch(someNew, /Reading…|created_at/)
+  const memberNew = bundle.newDocuments(recent, false)
+  assert.match(memberNew, /<p class="muted">The documents first written in the week are an administrator’s read\.<\/p>/)
+  assert.doesNotMatch(memberNew, /today-documents|Reading…|class="num"/)
+  const failedNew = bundle.newDocuments(null, true, { status: 500, detail: 'The engine is away.' })
+  assert.match(failedNew, /<strong>capsa answered 500\.<\/strong> The engine is away\./)
+  assert.match(failedNew, /Try again/)
+  assert.doesNotMatch(failedNew, /Reading…|today-documents/)
+  assert.match(bundle.newDocuments(null), /Reading…/, 'the read on its way')
+
+  // Leases that ran out: none, over a task in progress that holds no lease; a lease that ran out — held by whom since when and
+  // when it ran out —, a lane past its page, and a bundle whose board was not read; the listing itself not read. A lane cut
+  // by its page says so with rows or without them: the same board, cut, never says that no lease ran out.
+  const ranLease = { holder: 'worker-7', claimed_at: '2026-12-18T09:00:00Z', expires_at: '2026-12-18T10:00:00Z' }
+  const attentionBoard = (slug, cards, more = false) => ({ bundle: slug, total: cards.length, lanes: [{ lane: 'attention', count: cards.length, cards, more, attention: { in_progress: cards.length } }] })
+  const noLease = [{ path: 'tasks/nobody', status: 'in_progress' }]
+  const ofNotes = (data) => ({ bundles: [{ slug: 'notes' }], answers: new Map([['notes', { data }]]) })
+  const quietLeases = bundle.expiredLeases(ofNotes(attentionBoard('notes', noLease)))
+  assert.match(quietLeases, /<h2 id="today-leases">Leases that ran out<\/h2>/)
+  assert.match(quietLeases, /<p class="muted">No lease has run out\.<\/p>/)
+  assert.doesNotMatch(quietLeases, /today-counts|today-work|Try again|Reading|today-caption/)
+  const cutLeases = bundle.expiredLeases(ofNotes(attentionBoard('notes', noLease, true)))
+  assert.match(cutLeases, /<p class="muted today-caption">Counted over the cards the boards answer — a lane holds more than this card reads\.<\/p>/, 'a lane cut by its page is said with no row among the cards answered')
+  assert.doesNotMatch(cutLeases, /No lease has run out|today-counts|today-work/, 'a board read in part is no complete empty answer')
+  const ran = bundle.expiredLeases({
+    bundles: [{ slug: 'notes' }, { slug: 'ops' }],
+    answers: new Map([['notes', { data: attentionBoard('notes', [{ path: 'tasks/one', title: 'One', status: 'in_progress', health: 'ran_out', lease: ranLease }], true) }], ['ops', { error: { status: 404, detail: 'The tasks plugin is off.' } }]]),
+  })
+  assert.match(ran, /<p class="today-counts"><span class="num">1<\/span> ran out and not released<\/p>/)
+  assert.match(ran, /<a href="\/admin\/board\/notes" class="today-task">/)
+  assert.match(ran, /<span class="today-task-title">One<\/span><span class="today-task-path"><span class="today-slug">notes<\/span> · tasks\/one<\/span>/)
+  assert.match(ran, /held by worker-7 since <time /)
+  assert.match(ran, /ran out <time /)
+  assert.match(ran, /<p class="muted today-caption">Counted over the cards the boards answer — a lane holds more than this card reads\.<\/p>/)
+  assert.match(ran, /its board was not read — capsa answered 404\. The tasks plugin is off\./)
+  assert.match(ran, /Try again/)
+  assert.doesNotMatch(ran, /No lease has run out|Reading the boards/)
+  assert.match(bundle.expiredLeases({ bundles: null, error: { status: 0, detail: 'The server may be down.' }, answers: new Map() }), /<strong>capsa did not answer\.<\/strong> The server may be down\./)
+  assert.match(bundle.expiredLeases({ bundles: [{ slug: 'notes' }], answers: new Map() }), /Reading the boards…/)
+  assert.match(bundle.expiredLeases({ bundles: [], answers: new Map() }), /No bundle holds a task yet\./)
+
+  // Stale concepts: none; the bundles with any named, the worst first, each a way to its hygiene, the count their sum.
+  const cleanStale = bundle.staleCard({ bundles: [{ slug: 'notes' }], answers: new Map([['notes', { data: { stale: 0 } }]]) })
+  assert.match(cleanStale, /<h2 id="today-stale">Stale concepts<\/h2>/)
+  assert.match(cleanStale, /<p class="muted">No concept is stale in the bases you reach\.<\/p>/)
+  assert.doesNotMatch(cleanStale, /today-counts|today-work/)
+  const stale = bundle.staleCard({ bundles: [{ slug: 'notes' }, { slug: 'play' }], answers: new Map([['notes', { data: { stale: 3 } }], ['play', { data: { stale: 11 } }]]) })
+  assert.match(stale, /<p class="today-counts"><span class="num">14<\/span> stale in <span class="num">2<\/span> bases<\/p>/)
+  assert.match(stale, /<a href="\/admin\/hygiene\/play" class="today-task">/)
+  assert.match(stale, /<span class="today-held">11 stale<\/span>/)
+  assert.ok(stale.indexOf('/admin/hygiene/play') < stale.indexOf('/admin/hygiene/notes'), 'the worst first')
+  assert.doesNotMatch(stale, /No concept is stale/)
+  assert.match(bundle.staleCard({ bundles: null, answers: new Map() }), /Reading…/)
+  // One base with a stale concept is one base.
+  assert.match(bundle.staleCard({ bundles: [{ slug: 'play' }], answers: new Map([['play', { data: { stale: 2 } }]]) }), /<span class="num">2<\/span> stale in <span class="num">1<\/span> base<\/p>/)
 })

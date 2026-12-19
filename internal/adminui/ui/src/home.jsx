@@ -6,38 +6,23 @@ import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import Misses from './misses.jsx'
 import { targetOf } from './logs.jsx'
+import { inspecting, withInspect } from './inspect.js'
 import { PAGE, countsLine, leftOut, rowsOf, totalsOf, workOf } from './open-work.js'
 import { conceptsOf, edgesOf, lineOf } from './home-data.js'
 import { Failure, View, When } from './ui.jsx'
+import { ExpiredLeases, NewDocuments, Stale, useGet } from './home-widgets.jsx'
 import './home.css'
 
 // All reads happen on mount or manual refresh. The board reads can fail independently.
 // Beside the changes stands what the agents asked and did not find: the memory's
-// gaps, each a way to read the answer.
+// gaps, each a way to read the answer. Under the open work stand the cards of
+// `home-widgets.jsx`: the week's new documents, the leases that ran out and
+// the stale concepts. Every read of the page carries `inspect` as the
+// console's switch stands (`home-widgets.jsx`).
 const CHANGES = 8
 
 const enc = encodeURIComponent
 const count = (n) => n.toLocaleString()
-
-// useGet reads one route: the answer, its error, when it came; `again` re-reads.
-// No url — a route the session is not answered — is never asked: the answer
-// stays empty and no error comes of it.
-function useGet(url) {
-  const [state, setState] = useState({ data: null, error: null, at: 0 })
-  const [tick, setTick] = useState(0)
-  useEffect(() => {
-    if (!url) return undefined
-    let live = true
-    api.get(url).then(
-      (d) => live && setState({ data: d, error: null, at: Date.now() }),
-      (e) => live && setState((s) => ({ ...s, error: e })),
-    )
-    return () => {
-      live = false
-    }
-  }, [url, tick])
-  return { ...state, again: () => setTick((n) => n + 1) }
-}
 
 // Show totals only after the appropriate route for this session answers.
 // An unavailable index and an empty one have different remedies.
@@ -179,13 +164,14 @@ function useOpenWork() {
     setBundles(null)
     setError(null)
     setAnswers(new Map())
-    api.get('/api/admin/bundles').then(
+    const inspect = inspecting()
+    api.get(withInspect('/api/admin/bundles', inspect)).then(
       (rows) => {
         if (!on) return
         setBundles(rows)
         if (!Array.isArray(rows)) return
         for (const b of rows) {
-          api.get(`/api/admin/bundles/${enc(b.slug)}/tasks/board?limit=${PAGE}`).then(
+          api.get(withInspect(`/api/admin/bundles/${enc(b.slug)}/tasks/board?limit=${PAGE}`, inspect)).then(
             (d) => on && setAnswers((m) => new Map(m).set(b.slug, { work: workOf(d) })),
             (e) => on && setAnswers((m) => new Map(m).set(b.slug, { error: e })),
           )
@@ -395,6 +381,11 @@ function Snapshot({ sections, me }) {
       </div>
       <div className="today today-wide">
         <OpenWork admin={admin} />
+      </div>
+      <div className="today today-trio">
+        <NewDocuments admin={admin} />
+        <ExpiredLeases />
+        <Stale />
       </div>
       <Sections sections={sections.filter((section) => section.path !== '/')} />
     </>
