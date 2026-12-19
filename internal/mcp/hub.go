@@ -273,7 +273,7 @@ func (h *hub) readPeer(ctx context.Context, p *peer, outbound chan []byte, stop 
 			}
 			// Ended while the hub stands: a fresh one carries what comes next, and the calls posted
 			// on this one are answered by the hub — their answer never comes on it.
-			h.ended(p, p.renew(conn), outbound)
+			h.ended(ctx, p, p.renew(conn), outbound)
 			continue
 		}
 		if resp, ok := msg.(*jsonrpc.Response); ok {
@@ -346,9 +346,11 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 	if err != nil && f.key != "" {
 		// The call's note leaves the peer with its failed posting — the client cancelled it, the
 		// connection's end answered it already, or it is answered below — so a later end answers
-		// no call twice, and none the client cancelled.
+		// no call twice, and none the client cancelled. The connection's end comes first when the
+		// SDK fails the connection on a status the carrier saw: then its answer is the same, by
+		// what was seen.
 		p.arrived(req.ID)
-		if !h.b.takeCall(f.key) {
+		if h.b.takeCall(f.key) == nil {
 			return nil // the client cancelled this call, or the connection's end answered it
 		}
 	}
@@ -360,18 +362,20 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 	// next call is tried again on one of its own. The other calls posted on it go with it.
 	cut := p.renew(conn)
 	if ctx.Err() == nil {
-		h.ended(p, cut, outbound)
+		h.ended(ctx, p, cut, outbound)
 	}
 	return h.notCarried(ctx, p, req, f, err, outbound)
 }
 
-// ended answers the calls a connection took with it: every one still in flight has the hub's error
-// — the client cancelled none other — and leaves the flight. The hub posts a call again never: the
-// outcome of a call whose answer did not come is unknown, and the client is told so.
-func (h *hub) ended(p *peer, taken []jsonrpc.ID, outbound chan<- []byte) {
+// ended answers the calls a connection took with it — by what the carrier saw of each, as the
+// poster of a failed posting answers its own: one classification, whoever comes to the call first.
+// The hub posts a call again never: the outcome of a call whose answer did not come is unknown
+// when no status was seen, and the client is told so.
+func (h *hub) ended(ctx context.Context, p *peer, taken []jsonrpc.ID, outbound chan<- []byte) {
 	for _, id := range taken {
-		if h.b.takeCall(idKey(id)) {
-			h.answer(id, endedCall(p.server), outbound)
+		// A nil reply: the client cancelled the call, or it left the flight already.
+		if rep := h.b.takeCall(idKey(id)); rep != nil {
+			h.settle(ctx, p, id, rep, nil, outbound)
 		}
 	}
 }
@@ -416,33 +420,44 @@ func (h *hub) route(req *jsonrpc.Request) (p *peer, posted *jsonrpc.Request, ref
 	return p, req, nil
 }
 
-// notCarried answers a call whose posting failed. The server's own refusal — a JSON-RPC message
-// under a status that is not 2xx — is written as it came. A call the server refused at its door —
-// a status of the fourth hundred and no message of the protocol, the token's refusal among them —
-// or one whose request was never sent answers the hub's error naming the server, and the next call
-// tries again; a token the server refused is said on stderr once, the variable named. Any other
-// failure — the request left and the connection ended before the answer came, a status of the
-// fifth hundred — answers as a connection that ends: the call's outcome is unknown.
+// notCarried answers a call whose posting failed: by what the carrier saw (settle), with the
+// posting's failure beside it.
 func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *flight, err error, outbound chan<- []byte) error {
-	if f.rep.body != nil && f.rep.body.Len() > 0 {
-		if _, derr := jsonrpc.DecodeMessage(f.rep.body.Bytes()); derr == nil {
-			outbound <- append(f.rep.body.Bytes(), '\n')
-			return nil
+	h.settle(ctx, p, req.ID, f.rep, err, outbound)
+	return nil
+}
+
+// settle answers a call that came to no answer of its own, by what the carrier saw — the reply of
+// the call's flight — and never by who of the hub asks. Two come to a failed call: the poster, when
+// Write answers an error, and the reader of the connection, which wakes when the SDK fails the
+// connection on a status that is not 2xx — before the posting answers, so as often as not first.
+// The server's own refusal — a JSON-RPC message under a status that is not 2xx — is written as it
+// came. A call the server refused at its door — a status of the fourth hundred and no message of
+// the protocol, the token's refusal among them — answers the hub's error naming the server, and the
+// next call tries again; a token the server refused is said on stderr once, the variable named.
+// err is the posting's failure, which the reader never has: a dial's means the request was never
+// sent, and answers as at the door. Any other failure — the request left and the connection ended
+// before the answer came, a status of the fifth hundred — answers as a connection that ends: the
+// call's outcome is unknown.
+func (h *hub) settle(ctx context.Context, p *peer, id jsonrpc.ID, rep *reply, err error, outbound chan<- []byte) {
+	if rep.body != nil && rep.body.Len() > 0 {
+		if _, derr := jsonrpc.DecodeMessage(rep.body.Bytes()); derr == nil {
+			outbound <- append(rep.body.Bytes(), '\n')
+			return
 		}
 	}
 	if ctx.Err() != nil {
-		return nil //nolint:nilerr // stdin ended, or a signal: the message is dropped with what is in flight
+		return // stdin ended, or a signal: the message is dropped with what is in flight
 	}
-	if refused(f.rep.status) && p.said.CompareAndSwap(false, true) {
+	if refused(rep.status) && p.said.CompareAndSwap(false, true) {
 		h.logger.Warn("a server of the hub refused the token of a call: its calls answer an error naming it until the variable names an active token",
 			"server", p.server.Name, "token_env", p.server.TokenEnv)
 	}
-	if atTheDoor(f.rep.status) || neverLeft(err) {
-		h.answer(req.ID, unreached(p.server), outbound)
-		return nil
+	if atTheDoor(rep.status) || neverLeft(err) {
+		h.answer(id, unreached(p.server), outbound)
+		return
 	}
-	h.answer(req.ID, endedCall(p.server), outbound)
-	return nil
+	h.answer(id, endedCall(p.server), outbound)
 }
 
 // atTheDoor: the status of a request the server refused before a message of the protocol — the
@@ -474,19 +489,23 @@ func endedCall(s HubServer) json.RawMessage {
 	return toolError(fmt.Sprintf("the server %q ended the connection before the answer of this call came: the call's outcome is unknown. A read may be sent again by the client; the outcome of a write stays unknown — the hub posts no call again", s.Name))
 }
 
-// takeCall: the hub answers a call in flight itself. True when the call was in flight and the client
-// did not cancel it — then it is out of flight and its answer is the hub's to write; false when
-// its answer is not to be written: the call left the flight already, or the client cancelled it.
-func (b *bridge) takeCall(key string) bool {
+// takeCall: the hub answers a call in flight itself. What comes back is the call's reply — what
+// the carrier saw of it — when the call was in flight and the client did not cancel it: then it is
+// out of flight and its answer is the hub's to write. A nil reply when its answer is not to be
+// written: the call left the flight already, or the client cancelled it.
+func (b *bridge) takeCall(key string) *reply {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	call, ok := b.inFlight[key]
 	if !ok {
-		return false
+		return nil
 	}
 	delete(b.inFlight, key)
 	call.cancel()
-	return !call.dropped
+	if call.dropped {
+		return nil
+	}
+	return call.rep
 }
 
 // initialised is the hub's answer to initialize: the protocol version the client names when the hub
