@@ -516,3 +516,41 @@ circle.pulse-dot {
   color: var(--color-muted);
   font-size: var(--type-data);
 }
+/* «Growing fastest»: a row a document — its name over its path, a link to the document in Browse, the base's slug
+   under them — and its reads at the row's end, whole at every width. The name's column gives way: a path breaks
+   between its segments and a segment wider than the column inside it, so the page widens by nothing at 390. */
+.pulse-growing-list {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pulse-growing-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+}
+.pulse-growing-row:first-child {
+  border-top: 0;
+}
+.pulse-doc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--color-fg);
+}
+.pulse-doc-name {
+  overflow-wrap: break-word;
+}
+.pulse-doc-path,
+.pulse-doc-base {
+  color: var(--color-muted);
+  font-size: var(--type-data);
+  overflow-wrap: break-word;
+}
+.pulse-doc-reads {
+  white-space: nowrap;
+  color: var(--color-fg);
+}

@@ -145,7 +145,7 @@ func (b *baseStore) leg(score float32) ([]store.Hit, error) {
 	return []store.Hit{{BundleID: b.bundle, ConceptID: 1, Path: "one", Score: score}}, nil
 }
 
-func (b *baseStore) GrowReads(context.Context, []store.ReadDelta, ...store.SendOption) error {
+func (b *baseStore) GrowReads(context.Context, []store.ReadDelta, time.Time, ...store.SendOption) error {
 	b.grown.Add(1)
 	if b.onCount != nil {
 		b.onCount()

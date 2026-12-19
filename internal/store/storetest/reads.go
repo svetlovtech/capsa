@@ -11,6 +11,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// weekOfReads is the week the tests of the counters name for their reads: a Monday. They read the counters alone;
+// the record of the weeks has its own suite.
+var weekOfReads = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+
 // readsOf is a concept's reads, by its id: the zero when it has no row.
 func readsOf(t *testing.T, r store.Store, id int64) store.Reads {
 	t.Helper()
@@ -70,14 +74,14 @@ func Reads(t *testing.T, newStore Factory) {
 		ctx := t.Context()
 		b := seedBundle(t, r, "reads")
 		a := seedFull(t, r, b, &conceptSpec{path: "a", typ: typeNote, content: "the body of a"})
-		require.NoError(t, r.GrowReads(ctx, nil, store.Unawaited()))
-		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: 1 << 40}}, store.Unawaited()), "a delta of nothing is no write")
+		require.NoError(t, r.GrowReads(ctx, nil, weekOfReads, store.Unawaited()))
+		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: 1 << 40}}, weekOfReads, store.Unawaited()), "a delta of nothing is no write")
 		assert.Equal(t, store.Reads{}, readsOf(t, r, a), "no row before the first read")
 		head, err := r.AuditHead(ctx)
 		require.NoError(t, err)
 		assert.Zero(t, head)
 
-		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, ShownVector: 1, ShownW: 1000}}, store.Unawaited()))
+		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, ShownVector: 1, ShownW: 1000}}, weekOfReads, store.Unawaited()))
 		first := readsOf(t, r, a)
 		assert.Equal(t, int64(1), first.ShownVector)
 		assert.Zero(t, first.ShownWord)
@@ -90,7 +94,7 @@ func Reads(t *testing.T, newStore Factory) {
 			{ConceptID: a, ShownVector: 1, ShownW: 500},
 			{ConceptID: a, Opened: 1},
 			{ConceptID: 1 << 40, Opened: 3},
-		}, store.Unawaited()))
+		}, weekOfReads, store.Unawaited()))
 		second := readsOf(t, r, a)
 		assert.Equal(t, int64(2), second.ShownVector)
 		assert.Equal(t, int64(1500), second.ShownW)
@@ -114,7 +118,7 @@ func Reads(t *testing.T, newStore Factory) {
 			for range writers {
 				go func() {
 					<-start
-					done <- r.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: a, ShownVector: 1, ShownWord: 2, ShownW: 3000, Opened: 3}}, store.Unawaited())
+					done <- r.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: a, ShownVector: 1, ShownWord: 2, ShownW: 3000, Opened: 3}}, weekOfReads, store.Unawaited())
 				}()
 			}
 			close(start)
@@ -140,7 +144,7 @@ func Reads(t *testing.T, newStore Factory) {
 			return res.ID
 		}
 		a, other := imported("a", "the first body"), imported("b", "another body")
-		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, ShownWord: 4, ShownW: 2000}, {ConceptID: other, Opened: 1}}, store.Unawaited()))
+		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, ShownWord: 4, ShownW: 2000}, {ConceptID: other, Opened: 1}}, weekOfReads, store.Unawaited()))
 		stood := readsOf(t, r, a)
 
 		// The edit: a changed file is a new version, the row the same.
@@ -180,7 +184,7 @@ func Reads(t *testing.T, newStore Factory) {
 			{"e", store.ReadDelta{Opened: 1}},
 		} {
 			d.grow.ConceptID = ids[d.path]
-			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{d.grow}, store.Unawaited()))
+			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{d.grow}, weekOfReads, store.Unawaited()))
 			// A slow machine widens the pauses and breaks nothing: the stamps only grow further apart.
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -243,7 +247,7 @@ func Reads(t *testing.T, newStore Factory) {
 			seedFull(t, r, nested, &conceptSpec{path: "dir", typ: typeNote})
 			in := seedFull(t, r, nested, &conceptSpec{path: "dir/in", typ: typeNote})
 			seedFull(t, r, nested, &conceptSpec{path: "other", typ: typeNote})
-			require.NoError(t, r.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: in, Opened: 1}}, store.Unawaited()))
+			require.NoError(t, r.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: in, Opened: 1}}, weekOfReads, store.Unawaited()))
 			q := store.ReadQuery{Prefix: "dir", Sort: store.ReadByUse, Desc: true}
 			whole, err := r.ListConceptsByReads(t.Context(), "nested", q, store.ReadCursor{}, 0)
 			require.NoError(t, err)
