@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -384,12 +385,13 @@ func refuseModelKey(key string) error {
 // frontmatterEdit is the file with one key of its frontmatter set or cleared, as a line edit: the key's line is
 // replaced where it stands — its indentation and its `key:` kept, the value's bytes the caller's — and what is
 // under it goes with it: the indented lines of a block value, the items of an indentless sequence, the other
-// lines of a quoted or a block scalar; a key the frontmatter lacks is added as the block's last line; a clear
-// takes the line and what is under it. Every other line of the frontmatter and the whole body stand byte for
-// byte, the file's own line endings kept. The result
-// is parsed before it is returned — the last guard: a frontmatter that no longer parses is refused naming the
-// key — never the value, which the parser's own message may quote — and nothing is written. A block the parser
-// does not read as a mapping is refused the same way, naming nothing of it.
+// lines of a quoted or a block scalar; a key the frontmatter lacks is added as the block's last line, above a
+// `...` that ends the document; a clear takes the line and what is under it. Every other line of the frontmatter
+// and the whole body stand byte for byte, the file's own line endings kept. The result is parsed before it is
+// returned — the last guard: a frontmatter that no longer parses is refused naming the key — never the value,
+// which the parser's own message may quote — and nothing is written. A block the parser does not read as a
+// mapping is refused the same way, naming nothing of it. Then the guard (frontmatterGuard): the splice changed
+// one key and nothing of what the block reads.
 func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editInfo, error) {
 	key, value, set := e.Clear, "", false
 	if e.Set != nil {
@@ -411,14 +413,20 @@ func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editI
 	if !set && at < 0 {
 		return "", editInfo{}, fmt.Errorf("%w: the frontmatter has no key %q to clear", ErrInvalidSection, key)
 	}
+	before, err := fmValues(front.Text())
+	if err != nil {
+		return "", editInfo{}, refused()
+	}
 	out := make([]string, 0, len(lines)+1)
 	switch {
 	case !set:
 		out = append(out, lines[:at]...)
 		out = append(out, lines[end:]...)
 	case at < 0:
-		out = append(out, lines...)
+		doc := documentEnd(lines, end)
+		out = append(out, lines[:doc]...)
 		out = append(out, rootIndent(lines)+key+": "+value+lineBreak(front.Open))
+		out = append(out, lines[doc:]...)
 	default:
 		out = append(out, lines[:at]...)
 		out = append(out, indent+key+": "+value+lineBreak(lines[at]))
@@ -429,7 +437,89 @@ func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editI
 	if _, err := parse("", content); err != nil {
 		return "", editInfo{}, refused()
 	}
+	if err := frontmatterGuard(before, front.Text(), key, value, set); err != nil {
+		return "", editInfo{}, err
+	}
 	return content, editInfo{op: opFrontmatter, key: key}, nil
+}
+
+// fmValues is a block as a reader gets it: the mapping of its root values, decoded as a bundle's index is
+// (yaml.Unmarshal into a map) — an alias is resolved, so two blocks compare by what a reader reads. A block that
+// does not decode is an error naming nothing of it.
+func fmValues(text string) (map[string]any, error) {
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(text), &m); err != nil {
+		return nil, errNotAMapping
+	}
+	return m, nil
+}
+
+// frontmatterGuard is what makes a set or a clear true rather than hoped: after the splice every other root
+// value is what it was, a set leaves the key reading as the value reads alone — an alias, an anchor or a tag that
+// does not read the same alone is refused; the caller's text is quoted by nobody — and a clear leaves the key
+// absent; or the edit is refused, nothing written. A block that does not decode after the splice does not
+// parse, and is refused as the last guard refuses it.
+func frontmatterGuard(before map[string]any, text, key, value string, set bool) error {
+	after, err := fmValues(text)
+	if err != nil {
+		return fmt.Errorf("%w after %s %q", ErrMalformedFrontmatter, verbOf(set), key)
+	}
+	for k, v := range before {
+		if w, ok := after[k]; k != key && (!ok || !reflect.DeepEqual(v, w)) {
+			return changedAnother(set, key)
+		}
+	}
+	for k := range after {
+		if k != key {
+			if _, ok := before[k]; !ok {
+				return changedAnother(set, key)
+			}
+		}
+	}
+	if set {
+		alone, err := fmValues(key + ": " + value + "\n")
+		v, ok := after[key]
+		if err != nil || !ok || !reflect.DeepEqual(v, alone[key]) {
+			return fmt.Errorf("%w: setting %q would not read as written", ErrInvalidSection, key)
+		}
+	} else if _, ok := after[key]; ok {
+		return fmt.Errorf("%w: clearing %q would not read as written", ErrInvalidSection, key)
+	}
+	return nil
+}
+
+// changedAnother is the guard's refusal of a splice that moved what another key reads — a retained blank line
+// a `|+` neighbour swallows, an anchor a value redefines.
+func changedAnother(set bool, key string) error {
+	return fmt.Errorf("%w: %s %q would change another key of the frontmatter", ErrInvalidSection, verbOf(set), key)
+}
+
+// verbOf is the operation as the guard's refusals name it.
+func verbOf(set bool) string {
+	if set {
+		return "setting"
+	}
+	return "clearing"
+}
+
+// documentEnd is the line of the block that ends its document — `...` at the block's own indentation, at or
+// after from — and the end of the block when no line does: a key added goes above it. The search starts at the
+// last pair's end, so a `...` inside a quoted scalar of that pair is no line of the document's end.
+func documentEnd(lines []string, from int) int {
+	root := rootIndent(lines)
+	for i := max(from, 0); i < len(lines); i++ {
+		if lead := leading(lines[i]); len(lead) == len(root) && isMarker(lines[i][len(lead):], "...") {
+			return i
+		}
+	}
+	return len(lines)
+}
+
+// isMarker says whether rest — a line without its indentation — is the marker alone: its text, then a space, a
+// tab or the end of the line.
+func isMarker(rest, text string) bool {
+	rest = strings.TrimRight(rest, "\r\n")
+	return strings.HasPrefix(rest, text) && (len(rest) == len(text) || rest[len(text)] == ' ' || rest[len(text)] == '\t')
 }
 
 // errNotAMapping says that the frontmatter's block is no mapping the YAML parser reads: it does not decode, it is
@@ -439,14 +529,23 @@ var errNotAMapping = errors.New("capsa: the frontmatter is not a YAML mapping")
 
 // fmPair is one pair of the frontmatter's top mapping, as the YAML parser reads the block.
 type fmPair struct {
-	name  string // the key as the parser reads it
-	line  int    // the line of the block its key node starts on
-	plain bool   // that line is the key's own line in the plain form
+	name  string     // the key as the parser reads it
+	line  int        // the line of the block its key node starts on
+	plain bool       // that line is the key's own line in the plain form
+	kind  yaml.Kind  // the kind of the pair's value node
+	style yaml.Style // and its style
+}
+
+// oneLine says whether the pair's value is one line the parser reads: a scalar that is no block scalar, or an
+// alias. A comment under such a value is no line of it, wherever it is indented; a block scalar's and a
+// collection's deeper lines are theirs.
+func (p fmPair) oneLine() bool {
+	return p.kind == yaml.AliasNode || p.kind == yaml.ScalarNode && p.style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0
 }
 
 // frontmatterPairs reads the block as the YAML parser reads it: each pair of the top mapping with the line of
-// the block its key node starts on. A block that does not decode as a mapping, or whose key node stands on no
-// line of the block, is an error naming nothing of it.
+// the block its key node starts on and the kind of its value. A block that does not decode as a mapping, or
+// whose key node stands on no line of the block, is an error naming nothing of it.
 func frontmatterPairs(front okf.Frontmatter) ([]fmPair, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(front.Text()), &doc); err != nil {
@@ -458,7 +557,7 @@ func frontmatterPairs(front okf.Frontmatter) ([]fmPair, error) {
 	root, of, lines := doc.Content[0], lineOf(front.Lines), front.Lines
 	pairs := make([]fmPair, 0, len(root.Content)/2)
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		k, line := root.Content[i], -1
+		k, v, line := root.Content[i], root.Content[i+1], -1
 		if k.Line >= 1 && k.Line <= len(of) {
 			line = of[k.Line-1]
 		}
@@ -466,7 +565,7 @@ func frontmatterPairs(front okf.Frontmatter) ([]fmPair, error) {
 			return nil, errNotAMapping
 		}
 		plain := k.Kind == yaml.ScalarNode && keyIsLine(lines[line][len(leading(lines[line])):], k.Value)
-		pairs = append(pairs, fmPair{name: k.Value, line: line, plain: plain})
+		pairs = append(pairs, fmPair{name: k.Value, line: line, plain: plain, kind: v.Kind, style: v.Style})
 	}
 	return pairs, nil
 }
@@ -507,38 +606,44 @@ func scannerLines(line string) int {
 }
 
 // keyLine finds a frontmatter key's own line among the lines of its block — the line the YAML parser gives its
-// key node, written in the plain form — and where what is under it ends: the line before the next pair's key
-// node, or the end of the block, without the blank lines and the comments at the block's own indentation that
-// end it — they precede the next key and stay with it. Inside the span: a block mapping, a sequence — indented
-// or indentless —, the lines of a quoted or a block scalar, and the comments between a sequence's items. The
-// parser's nodes say the keys and never the shape of a line: a line inside a quoted scalar that reads like a
-// key is no key's. at is -1 when the parser has no such key at the root, or when its key node sits on a line
-// that is not the plain form — quoted, a space before its colon, beside the key of its own pair's line.
+// key node, written in the plain form — and where what is under it ends (pairEnd). The parser's nodes say the
+// keys and never the shape of a line: a line inside a quoted scalar that reads like a key is no key's. at is -1
+// when the parser has no such key at the root, or when its key node sits on a line that is not the plain form —
+// quoted, a space before its colon, beside the key of its own pair's line —; and end is then the last pair's
+// end, where a new key's search for the document's end starts.
 func keyLine(front okf.Frontmatter, key string) (at, end int, indent string, err error) {
 	pairs, err := frontmatterPairs(front)
 	if err != nil {
 		return -1, 0, "", err
 	}
 	lines := front.Lines
-	at = -1
+	at, end = -1, pairEnd(pairs, lines, len(pairs)-1)
 	for i, p := range pairs {
 		if p.name != key || !p.plain || i+1 < len(pairs) && pairs[i+1].line <= p.line {
 			continue
 		}
-		at, indent, end = p.line, leading(lines[p.line]), len(lines)
-		if i+1 < len(pairs) {
-			end = pairs[i+1].line
-		}
+		at, indent, end = p.line, leading(lines[p.line]), pairEnd(pairs, lines, i)
 		break
 	}
-	if at < 0 {
-		return at, end, indent, nil
+	return at, end, indent, nil
+}
+
+// pairEnd is where the value of the pair i ends: the line before the next pair's key node, or the end of the
+// block, without the lines that end it (precedesNextKey) — they are the next key's own and stay. No pair (i
+// below zero) ends at the block's first line.
+func pairEnd(pairs []fmPair, lines []string, i int) int {
+	if i < 0 {
+		return 0
+	}
+	end := len(lines)
+	if i+1 < len(pairs) {
+		end = pairs[i+1].line
 	}
 	root := rootIndent(lines)
-	for end > at+1 && precedesNextKey(lines[end-1], root) {
+	for end > pairs[i].line+1 && precedesNextKey(lines[end-1], root, pairs[i].oneLine()) {
 		end--
 	}
-	return at, end, indent, nil
+	return end
 }
 
 // keyIsLine says whether rest — a line without its indentation — is the key's own line: the key, its colon, and
@@ -552,11 +657,21 @@ func keyIsLine(rest, key string) bool {
 }
 
 // precedesNextKey says whether a line at the end of a key's span is the next key's own rather than the value's:
-// blank, or a comment indented no deeper than the block's keys. A comment inside a block value stands deeper.
-func precedesNextKey(line, root string) bool {
+// blank; the document's end (`...`) or the `?` that opens the next pair's explicit key, each at the block's own
+// indentation; or a comment — under a value of one line (oneLine) wherever it is indented, and under any other
+// value indented no deeper than the block's keys: its deeper lines are the value's.
+func precedesNextKey(line, root string, oneLine bool) bool {
 	lead := leading(line)
 	rest := strings.TrimRight(line[len(lead):], "\r\n")
-	return rest == "" || strings.HasPrefix(rest, "#") && len(lead) <= len(root)
+	switch {
+	case rest == "":
+		return true
+	case strings.HasPrefix(rest, "#"):
+		return oneLine || len(lead) <= len(root)
+	case len(lead) == len(root):
+		return isMarker(rest, "...") || isMarker(rest, "?")
+	}
+	return false
 }
 
 // leading is a line's indentation: its spaces and tabs.

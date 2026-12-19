@@ -1018,6 +1018,87 @@ func TestEditConceptFrontmatterKeysOfTheParser(t *testing.T) {
 	}
 }
 
+// The guard: after the splice every other root value is what it was, and the edited key reads as the caller
+// wrote it — or the edit is refused, nothing written and no audit row. The lines a set or a clear must leave
+// stand are made true rather than left to the final parse: a blank line a `|+` neighbour swallows, an anchor a
+// value redefines, a `...` that ends the document, the next pair's `?`, a comment under a plain scalar.
+func TestEditConceptFrontmatterGuard(t *testing.T) {
+	const body = "---\n# T\n\nText.\n"
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	type tc struct {
+		name  string
+		front string
+		edit  *Edit
+		want  string // the whole file after the edit; empty when refused
+		refus string
+	}
+	const keep = "type: Note\ndescription: |+\n  Keep\nx: old\n\nowner: team\n"
+	const anchor = "type: Note\nowner: &g team\nx: old\ntitle: *g\n"
+	cases := []tc{
+		{"a blank line a |+ neighbour swallows: the clear is refused", keep, &Edit{Clear: "x"},
+			"", `clearing "x" would change another key of the frontmatter`},
+		{"a blank line a |+ neighbour swallows: the set stands", keep, &Edit{Set: one("x", "new")},
+			"---\ntype: Note\ndescription: |+\n  Keep\nx: new\n\nowner: team\n" + body, ""},
+		{"an anchor a value redefines: refused", anchor, &Edit{Set: one("x", "&g revised")},
+			"", `setting "x" would change another key of the frontmatter`},
+		{"an anchor nobody redefines: the set stands, the alias reads as before", anchor, &Edit{Set: one("x", "plain")},
+			"---\ntype: Note\nowner: &g team\nx: plain\ntitle: *g\n" + body, ""},
+		{"a key is added above the document's end", "type: Note\n...\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n...\n" + body, ""},
+		{"the last key's clear leaves the document's end", "type: Note\nx: old\n...\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n...\n" + body, ""},
+		{"the next pair's ? stays: a set", "type: Note\nx: old\n?\n  owner\n: team\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n?\n  owner\n: team\n" + body, ""},
+		{"the next pair's ? stays: a clear", "type: Note\nx: old\n?\n  owner\n: team\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n?\n  owner\n: team\n" + body, ""},
+		{"a comment under a plain scalar stays: a set", "type: Note\na: one\n  # keep me\nb: two\n", &Edit{Set: one("a", "new")},
+			"---\ntype: Note\na: new\n  # keep me\nb: two\n" + body, ""},
+		{"a comment under a plain scalar stays: a clear", "type: Note\na: one\n  # keep me\nb: two\n", &Edit{Clear: "a"},
+			"---\ntype: Note\n  # keep me\nb: two\n" + body, ""},
+		{"a value that is an alias does not read alone", "type: Note\nowner: &g team\nx: old\n", &Edit{Set: one("x", "*g")},
+			"", `setting "x" would not read as written`},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "guard/" + strconv.Itoa(i)
+			file, want := "---\n"+c.front+body, c.want
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit)
+			if c.refus != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), c.refus)
+				assert.Less(t, len(err.Error()), 512, "a refusal is short: inside the byte budget of every answer")
+				assert.Nil(t, v)
+				after, err := repo.GetConcept(t.Context(), b.ID, path)
+				require.NoError(t, err)
+				assert.Equal(t, file, after.Content, "a refusal writes nothing")
+				assert.Len(t, auditEntries(t, repo), rows, "and leaves no audit row")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, want, v.Content, "the whole file, byte for byte")
+			front, _, ok := okf.SplitFrontmatter(v.Content)
+			require.True(t, ok)
+			read, err := fmValues(front.Text())
+			require.NoError(t, err)
+			if len(c.edit.Set) == 1 {
+				for k, val := range c.edit.Set {
+					alone, err := fmValues(k + ": " + val + "\n")
+					require.NoError(t, err)
+					assert.Equal(t, alone[k], read[k], "the key reads as the value reads alone")
+				}
+			}
+			assert.Len(t, auditEntries(t, repo), rows+1, "one audit row")
+		})
+	}
+}
+
 // A key of the frontmatter is a plain name — the bound and the alphabet, as both doors name them; a refusal
 // names a key inside the bound and never one past it.
 func TestPlainKey(t *testing.T) {
@@ -1081,6 +1162,14 @@ func TestKeyLine(t *testing.T) {
 	assert.Equal(t, -1, got([]string{"\"title\": a\n", "x: 1\n"}, "title")[0], "a quoted key is left where it stands")
 	assert.Equal(t, -1, got([]string{"title : a\n", "x: 1\n"}, "title")[0], "a space before the colon is not the plain form")
 	assert.Equal(t, -1, got([]string{"x:y: keep\n"}, "x")[0], "no line of the key")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"a: 1\n", "...\n"}, "a"), "the document's end is no line of the key's value")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: old\n", "?\n", "  owner\n", ": team\n"}, "x"), "the next pair's ? is the next pair's")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"a: one\n", "  # keep me\n", "b: two\n"}, "a"), "a comment under a plain scalar ends the span wherever it is indented")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "a: |\n", "  # keep me\n", "b: two\n"}, "a"), "a block scalar's deeper lines are its own")
+	assert.Equal(t, [3]any{1, 4, ""}, got([]string{"type: Note\n", "a:\n", "- x\n", "  # keep me\n", "b: two\n"}, "a"), "and a sequence's")
+	_, end, _, err := keyLine(okf.Frontmatter{Lines: []string{"a: 1\n", "b:\n", "- x\n", "# about\n", "...\n"}}, "x")
+	require.NoError(t, err)
+	assert.Equal(t, 3, end, "an absent key ends at the last pair's end: the document's end is looked for after it")
 
 	for _, block := range [][]string{{"- a\n", "- b\n"}, nil, {"~\n"}, {"x: [\n"}, {"a: 1\n", "b: 2\n", "- late\n"}} {
 		_, _, _, err := keyLine(okf.Frontmatter{Lines: block}, "x")
