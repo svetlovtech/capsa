@@ -286,6 +286,18 @@ type Store interface {
 	GrowReads(ctx context.Context, deltas []ReadDelta, opts ...SendOption) error
 	ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]Reads, error)
 	ListConceptsByReads(ctx context.Context, slug string, q ReadQuery, after ReadCursor, limit int) ([]ConceptWithReads, error)
+	// LatestReadsWeek answers the newest week of the record of the weeks — its Monday — and whether one stands.
+	LatestReadsWeek(ctx context.Context) (time.Time, bool, error)
+	// SnapshotReads writes the record of the closed week week — the counters of every concept read as they stand at now —
+	// a row a concept, in bounded pages by the concept's id; a row that stands is left as it is. It answers how many rows
+	// it wrote. No audit row, no feed.
+	SnapshotReads(ctx context.Context, week, now time.Time) (int, error)
+	// PruneReadsWeekly deletes the rows of a week before before, and answers how many went.
+	PruneReadsWeekly(ctx context.Context, before time.Time) (int, error)
+	// ReadsGrowth lists the documents whose reads in the week last — its snapshot less the one of the week before, Use in
+	// thousandths — are minReads or more: at most limit, the most read first, the snapshot of the week before that one
+	// beside them where it stands; and whether a row of each of the three weeks stands. bundleIDs is the statement's filter.
+	ReadsGrowth(ctx context.Context, last, before, earlier time.Time, minReads, limit int, bundleIDs []string) ([]WeekReads, WeeksStanding, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
 	CreateUserAs(ctx context.Context, login, passwordHash, role string, grants []Grant, audit *AuditRow) (*User, error)
 	SetUserRole(ctx context.Context, id, role string, audit *AuditRow) error
