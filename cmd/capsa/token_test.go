@@ -542,3 +542,26 @@ func homeWithEnvFile(t *testing.T, text string) string {
 	require.NoError(t, os.WriteFile(file, []byte(text), 0o600))
 	return file
 }
+
+// A malformed --url is refused by name and never echoed: an address may carry a password, and a usage
+// error reaches stderr and every log that captures it — on the hub's path and on the client's.
+func TestTokenRefusesAMalformedURLWithoutEcho(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	t.Setenv(envHTTPAddr, addrWildcard8116)
+
+	for _, args := range [][]string{
+		{flagHub, "work", flagURL, "htps://user:secret@capsa.example.com"},
+		{flagClient, clientOpencode, flagURL, "htps://user:secret@capsa.example.com"},
+	} {
+		code, out := runArgs(t, append([]string{cmdToken, cmdTokenCreate, flagName, "refused"}, args...)...)
+		require.Equal(t, exitUsage, code, out.stderr)
+		assert.Contains(t, out.stderr, "--url must be an http(s) URL")
+		assert.NotContains(t, out.stderr, "secret", "the password is not echoed")
+		assert.NotContains(t, out.stderr, "user:", "the user is not echoed")
+		assert.Empty(t, out.stdout, "nothing is printed as a result")
+	}
+	code, out := runArgs(t, cmdToken, cmdTokenList)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Empty(t, mustJSONArray(t, out), "a refused flag minted no token")
+}

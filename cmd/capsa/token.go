@@ -502,7 +502,9 @@ func planHubLine(name, flag string, c *cli) (*mcp.HubLine, error) {
 // checkHubFlags refuses the flags of a client's entry beside --hub — it is asked when --hub stands: a
 // client's entry and a server's line for the hub's file are two documents, and a line is carried by no
 // transport. --url is the line's address there, under the client's rule: an http(s) URL — a scheme, a
-// host, a port that parses — so a malformed one is a usage error before it reaches a warning.
+// host, a port that parses — so a malformed one is a usage error before it reaches a warning. The value
+// is never quoted back, here or in clientFlagsUsage: an address may carry a password, and a usage error
+// reaches stderr and every log that captures it.
 func checkHubFlags(clientName, transport, mcpURL string) error {
 	switch {
 	case clientName != "":
@@ -510,7 +512,7 @@ func checkHubFlags(clientName, transport, mcpURL string) error {
 	case transport != "":
 		return usagef("--hub goes alone: --transport goes with --client")
 	case mcpURL != "" && !httpURL(mcpURL):
-		return usagef("--url must be an http(s) URL, got %q", mcpURL)
+		return usagef("--url must be an http(s) URL")
 	}
 	return nil
 }
@@ -572,7 +574,7 @@ func clientFlagsUsage(cl *client, transport, mcpURL string) error {
 	case cl.stdioOnly && transport == transportHTTP:
 		return usagef("%s runs stdio servers from its configuration file; a remote server is a connector added in its settings — pass --transport stdio", cl.name)
 	case mcpURL != "" && !httpURL(mcpURL):
-		return usagef("--url must be an http(s) URL, got %q", mcpURL)
+		return usagef("--url must be an http(s) URL")
 	}
 	return nil
 }
