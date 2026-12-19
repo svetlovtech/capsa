@@ -121,7 +121,9 @@ func newHubCmd(c *cli) *cobra.Command {
 			if plan.file == "" {
 				return usagef("%s is required: capsa hub is the door of several servers — a JSON file of {name, url, token_env} under its one key servers, read from the process's environment or an env file; `capsa mcp` is the bridge of one server (%s, %s)", serversFileEnv, serverEnv, tokenEnv)
 			}
-			if os.Getenv(serverEnv) != "" {
+			// The environment's server stands whatever a file does, as the bridge reads its own door;
+			// a file's beside the environment's servers file is one door too many alike.
+			if strings.TrimSpace(plan.before[serverEnv]) != "" || os.Getenv(serverEnv) != "" {
 				return usagef("%s and %s are both set: one door at a time — capsa mcp is the bridge of the one server, capsa hub the door of the file's; unset the one this machine does not use", serverEnv, serversFileEnv)
 			}
 			if strings.TrimSpace(plan.before[databaseEnv]) != "" {

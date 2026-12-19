@@ -73,6 +73,14 @@ func TestHubCmdOneDoorAtATime(t *testing.T) {
 			want: "CAPSA_SERVER_URL and CAPSA_SERVERS_FILE are both set",
 		},
 		{
+			// The environment's server stands whatever the file does: one that clears it opens no
+			// door on the file alone.
+			name:  "the environment names the file and a server, and an env file clears the server",
+			env:   map[string]string{serversFileEnv: "none.json", serverEnv: "https://capsa.example.com"},
+			named: map[string]string{serverEnv: ""},
+			want:  "CAPSA_SERVER_URL and CAPSA_SERVERS_FILE are both set",
+		},
+		{
 			name:  "an env file names the file, and the environment a database",
 			env:   map[string]string{envDatabaseURL: dsn},
 			named: map[string]string{serversFileEnv: "none.json"},
