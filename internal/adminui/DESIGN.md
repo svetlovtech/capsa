@@ -1353,9 +1353,14 @@ back in view in a turn at the next frame.
 what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request
 of its own while its two listings hold their rows: the page counts
 `/api/admin/audit` and `/api/admin/queries` (a page of 1,000 each) and asks
-`GET /api/admin/pulse?days=` only when a listing is cut at its page or answers
-403 to a bundle-restricted admin token — with one exception, below. Identifiers
-and counters only, never a query's text. The timeline is a lane a kind and a column
+`GET /api/admin/pulse?days=` only when a listing is cut at its page, opens at
+the heads of several logs (a base in a database of its own: no row and a
+`next_cursor` — the answer that says a baseline, never an error) or answers 403
+to a bundle-restricted admin token — with one exception, below. Identifiers
+and counters only, never a query's text. **The timeline's number is the server's
+whenever the listing cannot count the window**, and the listing's rows alone when
+they are the window's whole: the page never shows no write beside a server that
+counted them. The timeline is a lane a kind and a column
 a day on a square-root scale; the heat map is weekday × hour, the count as the fill
 and the share that came back empty as the danger ink from the top of the cell;
 under them two lines, the latency's p50 and p95 an hour, with the empty share on
@@ -1372,7 +1377,7 @@ the window with its searches, the empty ones and the two latencies of that day
 alone; `bundles`, the busiest ten and one row for the rest; `tokens`, the busiest
 eight and one row for the rest. **The block's one exception to the page's
 economy:** when the page does not hold the route's answer — both listings held
-their rows — the block asks `GET /api/admin/pulse?days=` once, when the section
+the window's rows — the block asks `GET /api/admin/pulse?days=` once, when the section
 mounts; a cut listing or a user's session already has it. Until the answer comes
 the block says it is counting; a refusal is one line — the API's `detail` with its
 status — and the rest of the page stands. A day before the answer's `oldest` — the
